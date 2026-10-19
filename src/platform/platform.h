@@ -32,6 +32,17 @@ void coroutine_resume();
 // On the coroutine: back to coroutine_resume's caller; the next resume continues from here.
 void coroutine_yield();
 
+// ---- Fibers: any number of stacks on the calling thread (the kernel's EE threads, runtime/recomp/rc_kernel) ----
+// The thread that calls fiber_switch first is the host fiber (fiber_host()). A fiber's `entry(arg)` must not return.
+struct Fiber;
+Fiber* fiber_host();
+// A fiber of `bytes` of stack (a guard below it) that will run entry(arg) from its start, with the calling thread's
+// FPU modes, when first switched to.
+Fiber* fiber_create(std::size_t bytes, void (*entry)(void*), void* arg);
+void fiber_destroy(Fiber* f);  // (not the running one)
+// Suspends the running fiber `from` and runs `to` (from its start, or where it was suspended).
+void fiber_switch(Fiber* from, Fiber* to);
+
 // ---- Files ----
 
 // std::fopen on a path (on Windows a wide path, so any name works).

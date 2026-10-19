@@ -1,0 +1,113 @@
+// The run-time side of the recompiled code (ADR 1): the EE context, memory access, the dispatch of calls by
+// address across the resident code and the loaded overlay, and the services the generated code calls
+// (syscalls, COP0, COP2 / VU0).
+#ifndef RAC2_RUNTIME_RECOMP_RC_RUNTIME_H
+#define RAC2_RUNTIME_RECOMP_RC_RUNTIME_H
+
+#include <runtime/ee/ee_interpreter.h>  // EeCpu
+#include <runtime/kernel/ee_memory.h>
+
+#include <cstdint>
+#include <cstring>
+
+#define RC_INLINE [[gnu::always_inline]] inline
+#if defined(__clang__)
+#define RC_TAIL [[clang::musttail]]
+#else
+#define RC_TAIL
+#endif
+
+namespace rac2::rc {
+
+using Ctx = EeCpu;
+using Fn = void (*)(Ctx&);
+
+// --- memory: RAM (the low 32 MB) inline, everything else (mirrors, scratchpad, registers) in rc_memory.cpp ---------
+template <typename T> T rd_slow(uint32_t a);
+template <typename T> void wr_slow(uint32_t a, T v);
+u128 rd128_slow(uint32_t a);
+void wr128_slow(uint32_t a, const u128& v);
+
+template <typename T> RC_INLINE T rd(uint32_t a) {
+    if (a < 0x02000000u) {
+        T v;
+        std::memcpy(&v, ee_detail::g_ram + a, sizeof(T));
+        return v;
+    }
+    return rd_slow<T>(a);
+}
+template <typename T> RC_INLINE void wr(uint32_t a, T v) {
+    if (a < 0x02000000u) {
+        std::memcpy(ee_detail::g_ram + a, &v, sizeof(T));
+        return;
+    }
+    wr_slow<T>(a, v);
+}
+RC_INLINE u128 rd128(uint32_t a) {
+    if (a < 0x02000000u) {
+        u128 v;
+        std::memcpy(&v, ee_detail::g_ram + a, 16);
+        return v;
+    }
+    return rd128_slow(a);
+}
+RC_INLINE void wr128(uint32_t a, const u128& v) {
+    if (a < 0x02000000u) {
+        std::memcpy(ee_detail::g_ram + a, &v, 16);
+        return;
+    }
+    wr128_slow(a, v);
+}
+
+// Hardware registers (0x1000_0000 .. 0x1200_ffff, physical): the hardware layer installs these.
+struct Hw {
+    uint32_t (*read32)(uint32_t phys) = nullptr;
+    void (*write32)(uint32_t phys, uint32_t v) = nullptr;
+    void (*write128)(uint32_t phys, const u128& v) = nullptr;  // (FIFOs: VIF0 / VIF1 / GIF / IPU)
+    u128 (*read128)(uint32_t phys) = nullptr;
+};
+extern Hw g_hw;
+
+// --- calls by address -------------------------------------------------------------------------------------------
+// The function at `addr` in the resident code or the loaded overlay (the overlay is identified again when the
+// code there changed: rc::overlay_changed). An address with no function is fatal (it names the address and the
+// caller: a function the discovery missed goes into tools/recomp/seeds).
+Fn lookup(uint32_t addr);
+RC_INLINE void call(Ctx& c, uint32_t addr) { lookup(addr)(c); }
+// The overlay region was written (FlushCache after the loader's copy): the next lookup there identifies it again.
+void overlay_changed();
+
+// An image of generated code: its functions (sorted by address), its code range and the hash of that range's bytes.
+struct FnEntry {
+    uint32_t addr;
+    Fn fn;
+};
+struct ImageDesc {
+    const char* name;
+    uint32_t text_lo, text_hi;  // own code
+    uint64_t text_hash;         // fnv1a64 of the bytes
+    const FnEntry* fns;
+    uint32_t nfns;
+};
+void register_image(const ImageDesc* d);
+// A hand port (src/game, `// orig:`) in place of the generated function at addr in the named image ("core",
+// "front", "level01", ...); it wins over the generated one in the dispatch.
+void register_override(const char* image, uint32_t addr, Fn fn);
+// The generated function at addr in the named image (an override's way to the original), or null.
+Fn generated(const char* image, uint32_t addr);
+
+// --- services -----------------------------------------------------------------------------------------------------
+void syscall(Ctx& c, uint32_t pc);           // the number is in v1 (the libkernel stubs)
+void brk(Ctx& c, uint32_t pc, uint32_t code);
+[[noreturn]] void bad(Ctx& c, uint32_t pc, uint32_t insn, const char* why);
+uint32_t mfc0(int reg);
+void mtc0(int reg, uint32_t v);
+void cop2(Ctx& c, uint32_t insn);            // a COP2 macro operation or transfer (VU0)
+void vcallms(Ctx& c, uint32_t start);        // VCALLMS imm (start in instructions)
+void vcallmsr(Ctx& c);                       // VCALLMSR: CMSAR0
+void lqc2(int vf, const u128& v);
+u128 sqc2(int vf);
+
+}  // namespace rac2::rc
+
+#endif

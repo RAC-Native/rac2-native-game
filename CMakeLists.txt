@@ -39,7 +39,7 @@ if(WIN32)
     add_library(rac2_platform STATIC src/platform/platform_win32.cpp)
     target_link_libraries(rac2_platform PUBLIC winmm)
 else()
-    add_library(rac2_platform STATIC src/platform/platform_posix.cpp src/platform/coroutine_aarch64.S)
+    add_library(rac2_platform STATIC src/platform/platform_posix.cpp src/platform/fiber_posix.cpp src/platform/coroutine_aarch64.S)
 endif()
 target_include_directories(rac2_platform PUBLIC src)
 
@@ -55,6 +55,8 @@ target_link_libraries(rac2_formats PUBLIC rac2_platform)
 # ---- runtime/: the PS2 hardware layer only, no game logic ----
 add_library(rac2_runtime STATIC
     runtime/kernel/ee_memory.cpp
+    runtime/kernel/disc.cpp
+    runtime/ipu/movie_hw.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/ee/ee_interpreter.cpp
@@ -67,6 +69,7 @@ add_library(rac2_runtime STATIC
     runtime/vu/vu1.cpp
     runtime/gs/gs_state.cpp
     runtime/gs/gs_emu.cpp
+    runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp
     runtime/iop/snd989_stream.cpp
@@ -108,6 +111,8 @@ target_compile_options(imgui PRIVATE -w)
 rac2_add_spirv(rac2_render_shaders SOURCES
     src/render/vk/shaders/triangle.vert
     src/render/vk/shaders/triangle.frag
+    src/render/vk/shaders/picture.vert
+    src/render/vk/shaders/picture.frag
 )
 add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
 target_include_directories(rac2_render PUBLIC src)
@@ -116,3 +121,38 @@ target_link_libraries(rac2_render PUBLIC SDL3::SDL3 PRIVATE Vulkan::Vulkan imgui
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp)
 target_link_libraries(rac2-native PRIVATE rac2_render imgui SDL3::SDL3)
+
+# ==== The static recompiler's run time (ADR 1) and the generated code ====
+add_library(rac2_recomp STATIC
+    runtime/recomp/rc_runtime.cpp
+    runtime/recomp/rc_kernel.cpp
+    runtime/recomp/rc_libkernel.cpp
+    runtime/recomp/rc_iop.cpp
+    runtime/recomp/rc_hw.cpp
+    runtime/recomp/rc_mc.cpp
+    runtime/recomp/rc_game.cpp
+    runtime/recomp/rc_gpu.cpp
+    runtime/recomp/rc_pad.cpp
+)
+target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats)
+
+# The C++ that tools/recomp/recomp.py writes from the player's disc (never in the repository):
+#   python3 tools/recomp/recomp.py <iso> ${CMAKE_BINARY_DIR}/gen [images...]   then re-run cmake
+set(RAC2_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH "the recompiler's output")
+if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
+    file(GLOB_RECURSE RAC2_GEN_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/*.cpp")
+    add_library(rac2_gen STATIC ${RAC2_GEN_SOURCES})
+    target_link_libraries(rac2_gen PUBLIC rac2_recomp)
+    # (generated code: no warnings; -O1 keeps the compile time of the huge functions in check)
+    target_compile_options(rac2_gen PRIVATE -w -O1)
+    add_library(rac2_game STATIC src/host/game.cpp)
+    target_include_directories(rac2_game PUBLIC src)
+    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
+    add_executable(rac2-boot src/host/boot_main.cpp)
+    target_link_libraries(rac2-boot PRIVATE rac2_game)
+    # the windowed game
+    target_link_libraries(rac2-native PRIVATE rac2_game)
+    target_compile_definitions(rac2-native PRIVATE RAC2_HAVE_GAME=1)
+else()
+    message(STATUS "rac2: no generated code in ${RAC2_GEN_DIR} (tools/recomp/recomp.py): rac2-boot not built")
+endif()

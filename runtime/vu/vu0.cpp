@@ -1,6 +1,7 @@
 #include <runtime/vu/vu0.h>
 
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_prof.h>
 
 #include <chrono>
@@ -345,6 +346,76 @@ void call(uint32_t addr) {
     }
     v.run.start(v.st, v.micro.data(), v.micro.size(), addr, port);
     run_until_blocked();
+}
+
+// VIF0's registers (cycle, mode, mask, row, column; VU0 has no double buffer): kept in a Vu1 so that VU1's UNPACK
+// code serves both (its data memory a scratch copy of VU0's 4 KB around each UNPACK)
+namespace {
+vu1::Vu1& vif0_regs() {
+    static vu1::Vu1* r = new vu1::Vu1();
+    return *r;
+}
+std::vector<uint8_t> g_vif0_pending;  // a code whose data the next packet completes
+
+// The bytes a VIF0 code and its data take (0: the data not all here yet).
+uint32_t vif0_one(const uint8_t* p, uint32_t n) {
+    uint32_t code;
+    std::memcpy(&code, p, 4);
+    const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff, num = (code >> 16) & 0xff;
+    vu1::Vu1& r = vif0_regs();
+    uint32_t nb = vu1::vif_data_bytes(r, code);
+    if (4 + nb > n) return 0;
+    const uint8_t* d = p + 4;
+    Vu0& v = global();
+    switch (cmd) {
+    case 0x14: case 0x15: call(imm); r.next_pc = imm; break;  // MSCAL / MSCALF
+    case 0x17: call(r.next_pc); break;                          // MSCNT
+    case 0x10: case 0x11: case 0x13: drain(); break;            // FLUSHE / FLUSH / FLUSHA: the program's end
+    case 0x4a: {                                                // MPG
+        const uint32_t cnt = num == 0 ? 256 : num;
+        drain();
+        for (uint32_t i = 0; i < cnt; ++i) std::memcpy(&v.micro[(imm + i) & 0x1ff], d + 8 * i, 8);
+        ++g_micro_gen;
+        break;
+    }
+    default:
+        if (cmd >= 0x60) {  // UNPACK into VU0's data memory
+            drain();
+            std::memcpy(r.st.mem.data(), v.st.mem.data(), 4096);
+            vu1::vif1_command(r, code & ~0x8000u /* (no double buffer) */, d, {});
+            std::memcpy(v.st.mem.data(), r.st.mem.data(), 4096);
+        } else {
+            // STCYCL / STMOD / STMASK / STROW / STCOL; NOP, MARK and the rest without effect here
+            vu1::vif1_command(r, code, d, {});
+        }
+        break;
+    }
+    return 4 + nb;
+}
+}  // namespace
+
+void vif0_packet(const uint8_t* p, uint32_t n) {
+    std::vector<uint8_t>& q = g_vif0_pending;
+    if (!q.empty()) {
+        q.insert(q.end(), p, p + n);
+        std::vector<uint8_t> all;
+        all.swap(q);
+        vif0_packet_fresh(all.data(), static_cast<uint32_t>(all.size()));
+        return;
+    }
+    vif0_packet_fresh(p, n);
+}
+
+void vif0_packet_fresh(const uint8_t* p, uint32_t n) {
+    uint32_t i = 0;
+    while (i + 4 <= n) {
+        const uint32_t used = vif0_one(p + i, n - i);
+        if (used == 0) {  // its data in the next packet
+            g_vif0_pending.assign(p + i, p + n);
+            return;
+        }
+        i += used;
+    }
 }
 
 }  // namespace rac2::vu0

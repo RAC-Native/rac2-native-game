@@ -1,0 +1,145 @@
+// See rc_pad.h.
+#include <runtime/recomp/rc_pad.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_runtime.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace rac2::rc {
+
+namespace {
+
+PadState g_pad[2];
+
+uint32_t arg(const Ctx& c, int i) { return static_cast<uint32_t>(c.gpr[4 + i].lo); }
+void ret(Ctx& c, int32_t v) { c.set32(2, v); }
+int port_of(uint32_t socket) { return socket < 2 ? static_cast<int>(socket) : -1; }
+
+// 0x128900 CreateSocket(param {?, port, slot, ...}, buf (64-byte aligned)): the socket is the port
+void create_socket(Ctx& c) {
+    const uint32_t param = arg(c, 0);
+    ret(c, param != 0 ? static_cast<int32_t>(rd<uint32_t>(param + 4) & 1) : 0);
+}
+
+// 0x128c18 GetState(socket): 1 when a controller is there and ready
+void get_state(Ctx& c) {
+    const int p = port_of(arg(c, 0));
+    ret(c, p >= 0 && g_pad[p].connected ? 1 : 0);
+}
+
+// 0x128b28 GetButtonProfile(socket, out): the buttons the controller has (all: 0xffffffff, a DualShock 2), 4 bytes
+void get_button_profile(Ctx& c) {
+    wr<uint32_t>(arg(c, 1), 0xffffffffu);
+    ret(c, 4);
+}
+
+// 0x128f50 GetActProfile(socket, out): its motors (bit 0 the small, bit 1 the big)
+void get_act_profile(Ctx& c) {
+    wr<uint32_t>(arg(c, 1), 3);
+    ret(c, 4);
+}
+
+// 0x128a50 Read(socket, out): 18 bytes
+void read_pad(Ctx& c) {
+    const int p = port_of(arg(c, 0));
+    if (p < 0 || !g_pad[p].connected) {
+        ret(c, 0);
+        return;
+    }
+    const PadState& s = g_pad[p];
+    const uint32_t out = arg(c, 1);
+    const uint16_t raw = static_cast<uint16_t>(~s.buttons);
+    uint8_t d[18];
+    d[0] = static_cast<uint8_t>(raw >> 8);
+    d[1] = static_cast<uint8_t>(raw);
+    d[2] = s.rx;
+    d[3] = s.ry;
+    d[4] = s.lx;
+    d[5] = s.ly;
+    // the pressures: right left up down triangle circle cross square l1 r1 l2 r2
+    const uint16_t order[12] = {kPadRight, kPadLeft, kPadUp, kPadDown, kPadTriangle, kPadCircle, kPadCross, kPadSquare, kPadL1, kPadR1, kPadL2, kPadR2};
+    for (int i = 0; i < 12; ++i) d[6 + i] = (s.buttons & order[i]) != 0 ? 0xff : 0;
+    for (int i = 0; i < 18; ++i) wr<uint8_t>(out + static_cast<uint32_t>(i), d[i]);
+    ret(c, 18);
+}
+
+// 0x128fd0 SetAct(...): accepted
+void set_act(Ctx& c) { ret(c, 1); }
+
+// --- the script ---------------------------------------------------------------------------------------------------
+struct Step {
+    uint64_t vsync;
+    uint16_t buttons;
+};
+std::vector<Step> g_script;
+size_t g_next = 0;
+
+uint16_t button_of(const std::string& n) {
+    static const struct {
+        const char* name;
+        uint16_t bit;
+    } kNames[] = {{"start", kPadStart}, {"select", kPadSelect}, {"cross", kPadCross}, {"circle", kPadCircle}, {"square", kPadSquare},
+                  {"triangle", kPadTriangle}, {"up", kPadUp}, {"down", kPadDown}, {"left", kPadLeft}, {"right", kPadRight},
+                  {"l1", kPadL1}, {"l2", kPadL2}, {"r1", kPadR1}, {"r2", kPadR2}, {"l3", kPadL3}, {"r3", kPadR3}};
+    for (const auto& k : kNames)
+        if (n == k.name) return k.bit;
+    std::fprintf(stderr, "[pad] RAC2_PAD_SCRIPT: no button '%s'\n", n.c_str());
+    return 0;
+}
+
+void parse_script(const char* s) {
+    std::string all(s);
+    size_t i = 0;
+    while (i < all.size()) {
+        size_t j = all.find(',', i);
+        if (j == std::string::npos) j = all.size();
+        const std::string item = all.substr(i, j - i);
+        const size_t colon = item.find(':');
+        if (colon != std::string::npos) {
+            Step st{std::strtoull(item.c_str(), nullptr, 10), 0};
+            const std::string names = item.substr(colon + 1);
+            size_t k = 0;
+            while (k < names.size()) {
+                size_t e = names.find('+', k);
+                if (e == std::string::npos) e = names.size();
+                const std::string n = names.substr(k, e - k);
+                if (n != "-" && !n.empty()) st.buttons |= button_of(n);
+                k = e + 1;
+            }
+            g_script.push_back(st);
+        }
+        i = j + 1;
+    }
+}
+
+}  // namespace
+
+void pad_register() {
+    register_override("core", 0x00128900u, create_socket);
+    register_override("core", 0x00128c18u, get_state);
+    register_override("core", 0x00128b28u, get_button_profile);
+    register_override("core", 0x00128f50u, get_act_profile);
+    register_override("core", 0x00128a50u, read_pad);
+    register_override("core", 0x00128fd0u, set_act);
+    g_pad[0].connected = true;
+    if (const char* s = std::getenv("RAC2_PAD_SCRIPT")) parse_script(s);
+}
+
+void pad_set(int port, const PadState& s) {
+    if (port >= 0 && port < 2) g_pad[port] = s;
+}
+
+void pad_vsync() {
+    const uint64_t vs = kernel_vsyncs();
+    while (g_next < g_script.size() && g_script[g_next].vsync <= vs) {
+        g_pad[0].buttons = g_script[g_next].buttons;
+        std::fprintf(stderr, "[pad] vsync %llu: buttons %04x\n", static_cast<unsigned long long>(vs), g_pad[0].buttons);
+        ++g_next;
+    }
+}
+
+}  // namespace rac2::rc

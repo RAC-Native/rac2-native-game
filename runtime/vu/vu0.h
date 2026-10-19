@@ -29,6 +29,10 @@ inline Vu0& global() { return detail::g_instance; }
 // VIF0 DMA in source chain mode from `tadr` (tte: the tags carry VIF codes): MPG into the micro
 // memory; NOP / STCYCL / FLUSH* without effect here.
 void vif0_send_chain(uint32_t tadr, bool tte);
+// VIF0's DMA data (codes and their data, in order; a code's data may continue in the next packet): STCYCL / STMOD /
+// STMASK / STROW / STCOL, UNPACK into the data memory, MPG into the micro memory, MSCAL / MSCALF / MSCNT start a program.
+void vif0_packet(const uint8_t* p, uint32_t n);
+void vif0_packet_fresh(const uint8_t* p, uint32_t n);  // (the same, nothing pending)
 // VCALLMS / VCALLMSR: a program still running goes to its end first, then this one starts at
 // micro address `addr` (and runs until it waits or ends).
 void call(uint32_t addr);

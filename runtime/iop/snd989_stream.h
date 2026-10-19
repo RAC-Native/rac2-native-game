@@ -38,6 +38,11 @@ void snd989_movie_gain(float& left, float& right);
 // Called after each command batch (every frame), with the render lock held.
 void snd989_stream_update(Snd989Streams* io);
 void snd989_stream_reset(Snd989Streams* io);
+// Each vsync (the game's thread): a game disc read (command 0x38) started earlier told done to the EE.
+void snd989_stream_vsync();
+// The EE about to read EE memory [lo, hi] the IOP writes (InvalidDCache): if that is the game read's status word, a
+// poll; the read is told done at its second poll (the first can be the library's own, inside the call that started it).
+void snd989_stream_poll(uint32_t lo, uint32_t hi);
 int snd989_stream_active(Snd989Streams* io);  // a debug count
 // (testing) the live streams as text, "group:sector" each ("p" when paused), in slot order
 std::string snd989_stream_describe(Snd989Streams* io);

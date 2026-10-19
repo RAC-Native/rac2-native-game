@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -69,6 +70,9 @@ struct Primitive {
     uint8_t fx = 0;
     uint32_t fx_id = 0;
 };
+
+// (testing) log the GS transfers (TRXDIR writes)
+extern bool g_xfer_trace;
 
 class Gs {
 public:
@@ -146,6 +150,15 @@ public:
     bool fx_external() const { return fx_external_; }
 
     const std::vector<Primitive>& primitives() const { return prims_; }
+    // (host, the recompiled game's software GS) each primitive handed to `sink` at its kick instead of kept: drawn
+    // there and then, so a later primitive's texture read sees it (render to texture), as on the GS
+    using PrimitiveSink = std::function<void(const Primitive&)>;
+    void set_primitive_sink(PrimitiveSink sink) { prim_sink_ = std::move(sink); }
+    // (host) VIF1 data as the DMAC hands it over: VIF codes and their data (`bytes`, the codes' DIRECT data
+    // quadword-aligned from `p`)
+    void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes, true); }
+    // (host) a drawing changed the local memory's bytes [lo, hi): the textures read from them are decoded again
+    void note_drawn(uint32_t lo, uint32_t hi);
     // A texel of the texture TEX0 `tex0` (CLUT applied, TEXA for 16/24 bit): RGBA, alpha raw (0x80 = 1).
     uint32_t texel(uint64_t tex0, uint64_t texa, int x, int y) const;
     uint8_t* vram() { return vram_.data(); }
@@ -167,6 +180,14 @@ public:
     void write_ct32_rect(uint32_t bp, uint32_t bw, uint32_t w, uint32_t h, const uint32_t* px);
     std::shared_ptr<const TexImage> texture_at_kick(uint64_t tex0, uint64_t texa);
 
+    // The local -> host transfer (TRXDIR 1): the pixels of BITBLTBUF's source rectangle, packed as its format packs them
+    // (32 / 24 / 16 / 8 / 4 bits), read by the EE through the VIF1 FIFO (a DMA towards memory, or the FIFO register).
+    bool image_read_pending() const { return rd_left_ != 0; }
+    // Up to `qwc` quadwords of it into `dst`; the quadwords given (the rest of `dst` untouched).
+    uint32_t read_image(uint8_t* dst, uint32_t qwc);
+    // The FINISH register's writes so far (CSR.FINISH: the GS has drawn everything before it).
+    uint64_t finish_count() const { return finish_count_; }
+
 private:
     bool tag_skipped(uint32_t addr, size_t* range) const;
     template <class Mem>
@@ -184,7 +205,15 @@ private:
     bool xfer_ = false;
     uint32_t xx_ = 0, xy_ = 0;
     std::vector<uint8_t> xpend_;  // partial pixels between packets (24 / 4 bit)
+    // the local -> host transfer in progress: its pixels packed, the bytes not yet read
+    std::vector<uint8_t> rd_;
+    size_t rd_pos_ = 0, rd_left_ = 0;
+    uint64_t finish_count_ = 0;
+    void start_image_read();
     std::vector<Primitive> prims_;
+    PrimitiveSink prim_sink_;
+    uint64_t tex_uses_ = 0, draw_uses_ = 0;  // (note_drawn: a texture read since the last drawing starts a new log entry)
+    bool draw_open_ = false;
     // the GIF tag in progress (its data left: quadwords, or REGLIST double words)
     uint32_t tag_left_ = 0, tag_flg_ = 0, tag_nreg_ = 1, tag_reg_ = 0;
     uint64_t tag_regs_ = 0;

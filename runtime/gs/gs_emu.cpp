@@ -203,6 +203,7 @@ void Gs::write_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_
     if (n0 != 0) std::memcpy(before, &vram_[a0], n0);
     write_pixel_raw(psm, bp, bw, x, y, v);
     if (n0 != 0 && std::memcmp(before, &vram_[a0], n0) != 0) {
+        if (draw_open_) wr_open_ = draw_open_ = false;
         note_change(a0, n0);
         if (vundo_on_) {  // (the substitute's uploads, put back before the real range)
             uint32_t w = 0;
@@ -322,7 +323,17 @@ uint32_t Gs::texel(uint64_t tex0, uint64_t texa, int x, int y) const {
     return entry;
 }
 
+void Gs::note_drawn(uint32_t lo, uint32_t hi) {
+    if (hi <= lo) return;
+    ++gen_;
+    if (!draw_open_ || tex_uses_ != draw_uses_) wr_open_ = false;
+    note_change(lo, hi - lo);
+    draw_open_ = true;
+    draw_uses_ = tex_uses_;
+}
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
+    ++tex_uses_;
     TexSnap& s = tex_snaps_[{tex0 & 0x1fffffffffffffffull, texa}];  // CLD not part of the image
     if (s.img != nullptr) {
         if (s.gen == gen_) return s.img;
@@ -452,7 +463,8 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         if (sub_drop_) ++sub_dropped_;
         p.fx = fx_now_;
         p.fx_id = fx_id_;
-        prims_.push_back(std::move(p));
+        if (prim_sink_) prim_sink_(p);
+        else prims_.push_back(std::move(p));
     }
     switch (type) {
     case 2: queue_.erase(queue_.begin(), queue_.end() - 1); break;
@@ -461,6 +473,8 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     default: queue_.clear(); break;
     }
 }
+
+bool g_xfer_trace = false;
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
@@ -487,18 +501,68 @@ void Gs::write_reg(uint32_t reg, uint64_t v) {
         break;
     }
     case 0x53:  // TRXDIR: host -> local
+        if (g_xfer_trace)
+            std::fprintf(stderr, "[xfer] dir %u bitbltbuf %016llx trxpos %016llx trxreg %016llx (after %zu prims)\n",
+                         static_cast<unsigned>(bits(v, 0, 2)), (unsigned long long)regs_[0x50], (unsigned long long)regs_[0x51],
+                         (unsigned long long)regs_[0x52], prims_.size());
         if (bits(v, 0, 2) == 0) {
             xfer_ = true; xx_ = 0; xy_ = 0; xpend_.clear(); ++gen_;
             if (scr_bw_ != 0) screen_transfer(bits(regs_[0x50], 32, 14));
         }
-        else xfer_ = false;
+        else {
+            xfer_ = false;
+            if (bits(v, 0, 2) == 1) start_image_read();
+        }
         break;
+    case 0x61: ++finish_count_; break;  // FINISH
     default: break;
     }
 }
 
+void Gs::start_image_read() {
+    const uint64_t bb = regs_[0x50], pos = regs_[0x51], rg = regs_[0x52];
+    const uint32_t sbp = bits(bb, 0, 14), sbw = bits(bb, 16, 6), spsm = bits(bb, 24, 6);
+    const uint32_t sx = bits(pos, 0, 11), sy = bits(pos, 16, 11);
+    const uint32_t w = bits(rg, 0, 12), h = bits(rg, 32, 12);
+    if (StoreImageHook hook = store_image_hook()) hook(sbp, sbw, spsm);
+    rd_.clear();
+    rd_pos_ = 0;
+    uint32_t nib = 0;
+    bool half = false;
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t v = read_pixel(spsm, sbp, sbw, (sx + x) % 2048, (sy + y) % 2048);
+            switch (spsm) {
+            case CT32: for (int b = 0; b < 4; ++b) rd_.push_back(static_cast<uint8_t>(v >> (8 * b))); break;
+            case CT24: for (int b = 0; b < 3; ++b) rd_.push_back(static_cast<uint8_t>(v >> (8 * b))); break;
+            case CT16: case CT16S: rd_.push_back(static_cast<uint8_t>(v)); rd_.push_back(static_cast<uint8_t>(v >> 8)); break;
+            case T8: case T8H: rd_.push_back(static_cast<uint8_t>(v)); break;
+            default:  // 4 bit: two pixels a byte, the first in the low half
+                if (!half) nib = v & 0xf;
+                else rd_.push_back(static_cast<uint8_t>(nib | ((v & 0xf) << 4)));
+                half = !half;
+                break;
+            }
+        }
+    rd_.resize((rd_.size() + 15) & ~size_t{15}, 0);
+    rd_left_ = rd_.size();
+}
+
+uint32_t Gs::read_image(uint8_t* dst, uint32_t qwc) {
+    const uint32_t n = static_cast<uint32_t>(std::min<size_t>(qwc, rd_left_ / 16));
+    std::memcpy(dst, rd_.data() + rd_pos_, n * 16);
+    rd_pos_ += n * 16;
+    rd_left_ -= n * 16;
+    return n;
+}
+
 void Gs::image_data(const uint8_t* p, uint32_t n) {
     if (!xfer_) return;
+    if (g_xfer_trace && xx_ == 0 && xy_ == 0) {
+        const uint8_t* ram = ee_detail::g_ram;
+        std::fprintf(stderr, "[xfer] data at ee %08llx (%u bytes)\n",
+                     static_cast<unsigned long long>(p >= ram && p < ram + 0x2000000 ? p - ram : 0xffffffffull), n);
+    }
     const uint64_t bb = regs_[0x50], pos = regs_[0x51], rg = regs_[0x52];
     const uint32_t dbp = bits(bb, 32, 14), dbw = bits(bb, 48, 6), dpsm = bits(bb, 56, 6);
     const uint32_t sx = bits(pos, 32, 11), sy = bits(pos, 48, 11);

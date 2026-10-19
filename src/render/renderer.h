@@ -1,6 +1,7 @@
 // The renderer's interface: what the host and, later, the game's draw lists ask of the GPU.
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 
 namespace rac2::render {
@@ -23,6 +24,10 @@ public:
     virtual bool begin_frame() = 0;
     // Fills the whole frame with one colour (before any draw it costs nothing: it becomes the load clear).
     virtual void clear(Color c) = 0;
+    // The game's picture: `w` x `h` pixels (0xAABBGGRR), shown as large as the window allows at `aspect`
+    // (width / height of the shown picture, 4:3 for the PS2's TV frame), centred, the rest of the frame left
+    // as cleared. Call it first in a frame (its upload goes before the frame's rendering).
+    virtual void draw_picture(const std::uint32_t* rgba, int w, int h, float aspect) = 0;
     // The host shell's test draw: one flat-coloured triangle through the test pipeline.
     virtual void draw_test_triangle(Color c) = 0;
     // Draws the debug UI recorded this frame (if any), submits the frame and presents it.

@@ -43,28 +43,7 @@ void init_memory() {
     if (g_ram_buffer.empty()) {
         g_ram_buffer.resize(RAM_SIZE, 0);
         
-        // Load the base ELF PT_LOAD segment if available
-        // the disc's own boot ELF (SCUS_971.99, or the PAL disc's SCES_509.16), its PT_LOAD as its program
-        // header gives it (SCUS_971.99: offset 0x1000, 0x13d2e0 bytes at 0x100080)
-        const std::string elf_path = disc_boot_elf_path();
-        std::ifstream file(elf_path, std::ios::binary);
-        if (file.is_open()) {
-            u32 ph[8] = {};
-            u32 phoff = 0;
-            file.seekg(0x1c, std::ios::beg);
-            file.read(reinterpret_cast<char*>(&phoff), 4);
-            file.seekg(phoff, std::ios::beg);
-            file.read(reinterpret_cast<char*>(ph), sizeof ph);
-            file.seekg(ph[1], std::ios::beg);
-            const u32 segment_vaddr = ph[2];
-            const u32 segment_size = ph[4];
-            if (segment_vaddr + segment_size <= RAM_SIZE) {
-                file.read(reinterpret_cast<char*>(g_ram_buffer.data() + segment_vaddr), segment_size);
-                std::cout << "[EE Memory] Loaded base ELF segment (size: " << segment_size << " bytes) to 0x" << std::hex << segment_vaddr << std::dec << std::endl;
-            }
-        } else {
-            std::cerr << "[EE Memory] WARNING: Could not open base ELF dump: " << elf_path << std::endl;
-        }
+        // (the boot ELF is loaded by the boot (src/host/boot_main.cpp), from the player's disc)
     }
     if (g_scratchpad_buffer.empty()) {
         g_scratchpad_buffer.resize(SCRATCHPAD_SIZE, 0);

@@ -5,6 +5,8 @@
 
 #include <cstdio>
 #include <map>
+#include <set>
+#include <utility>
 
 namespace rac2 {
 
@@ -33,8 +35,9 @@ int32_t sif_bind_rpc(uint32_t client, uint32_t sid, uint32_t mode) {
     ee_write<uint32_t>(client + 0x24, 0);
     ee_write<uint32_t>(client + 0x00, 0);
     if (servers().count(sid) == 0) {
-        std::fprintf(stderr, "[sif] no host IOP server 0x%x\n", sid);
-        return 0;  // bound to nothing: the caller retries until serve is set
+        // no host module for it: bound all the same (the game's libraries retry a bind until serve is set, forever),
+        // every call answered with zeros (sif_call_rpc)
+        std::fprintf(stderr, "[sif] no host IOP server 0x%x: its calls answer zeros\n", sid);
     }
     clients()[client] = sid;
     ee_write<uint32_t>(client + 0x24, sid);  // serve: non-zero once bound (the IOP's server data)
@@ -51,10 +54,15 @@ int32_t sif_call_rpc(uint32_t client, uint32_t fno, uint32_t mode, uint32_t send
     const auto c = clients().find(client);
     if (c == clients().end()) return -1;
     const auto s = servers().find(c->second);
-    if (s == servers().end()) return -1;
+    if (s == servers().end()) {
+        static std::set<std::pair<uint32_t, uint32_t>> said;
+        if (said.insert({c->second, fno}).second)
+            std::fprintf(stderr, "[sif] call 0x%x of server 0x%x (none on the host): zeros\n", fno, c->second);
+        for (uint32_t i = 0; i < rsize; ++i) ee_write<uint8_t>(recv + i, 0);
+        return 0;
+    }
     s->second(fno, send, ssize, recv, rsize);
-    if (end != 0) std::fprintf(stderr, "[sif] end function 0x%08x not run (host)\n", end);
-    return 0;
+    return 0;  // (the end function is the caller's: it is EE code)
 }
 
 // orig: 0x0011b3b8 (libkernel sceSifCheckStatRpc)

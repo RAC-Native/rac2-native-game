@@ -1,0 +1,280 @@
+// The run-time side of the recompiled code: see rc_runtime.h.
+#include <runtime/recomp/rc_runtime.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/vu/vu0.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace rac2::rc {
+
+Hw g_hw;
+
+// --- memory ---------------------------------------------------------------------------------------------------
+namespace {
+
+constexpr uint32_t kRam = 0x02000000u;  // 32 MB
+
+// The host pointer for an address that is RAM or scratchpad (any mirror), else nullptr.
+uint8_t* host_ptr(uint32_t a) {
+    if ((a >> 28) == 0x7) {
+        if (a - SPR_BASE < SPR_SIZE) return ee_detail::g_spr + (a - SPR_BASE);
+        return nullptr;
+    }
+    const uint32_t phys = a & 0x1fffffffu;  // kseg0 / kseg1, the uncached mirrors (0x2000_0000, 0x3000_0000)
+    if (phys < 0x10000000u) return ee_detail::g_ram + (phys & (kRam - 1));
+    return nullptr;
+}
+
+bool is_hw(uint32_t phys) { return phys >= 0x10000000u && phys < 0x12010000u; }
+
+void unmapped(const char* what, uint32_t a) {
+    static const bool stop = std::getenv("RAC2_STOP_UNMAPPED") != nullptr;  // (debugging: a backtrace at the first)
+    if (stop) std::abort();
+    static int n = 0;
+    if (n++ < 32) std::fprintf(stderr, "[rc] %s of unmapped %08x\n", what, a);
+}
+
+}  // namespace
+
+template <typename T> T rd_slow(uint32_t a) {
+    if (uint8_t* p = host_ptr(a)) {
+        T v;
+        std::memcpy(&v, p, sizeof(T));
+        return v;
+    }
+    const uint32_t phys = a & 0x1fffffffu;
+    if (is_hw(phys)) {
+        if (!g_hw.read32) return T{};
+        if constexpr (sizeof(T) == 8) {
+            return static_cast<T>(g_hw.read32(phys) | (static_cast<uint64_t>(g_hw.read32(phys + 4)) << 32));
+        } else {
+            const uint32_t w = g_hw.read32(phys & ~3u);
+            return static_cast<T>(w >> ((phys & 3) * 8));
+        }
+    }
+    if (phys >= 0x1fc00000u && phys < 0x20000000u) return T{};  // BIOS ROM: not modelled
+    unmapped("read", a);
+    return T{};
+}
+template <typename T> void wr_slow(uint32_t a, T v) {
+    if (uint8_t* p = host_ptr(a)) {
+        std::memcpy(p, &v, sizeof(T));
+        return;
+    }
+    const uint32_t phys = a & 0x1fffffffu;
+    if (is_hw(phys)) {
+        if (!g_hw.write32) return;
+        if constexpr (sizeof(T) == 8) {
+            g_hw.write32(phys, static_cast<uint32_t>(v));
+            g_hw.write32(phys + 4, static_cast<uint32_t>(static_cast<uint64_t>(v) >> 32));
+        } else {
+            g_hw.write32(phys, static_cast<uint32_t>(v));  // (byte / halfword register writes: as the value)
+        }
+        return;
+    }
+    unmapped("write", a);
+}
+template uint8_t rd_slow<uint8_t>(uint32_t);
+template int8_t rd_slow<int8_t>(uint32_t);
+template uint16_t rd_slow<uint16_t>(uint32_t);
+template int16_t rd_slow<int16_t>(uint32_t);
+template uint32_t rd_slow<uint32_t>(uint32_t);
+template int32_t rd_slow<int32_t>(uint32_t);
+template uint64_t rd_slow<uint64_t>(uint32_t);
+template void wr_slow<uint8_t>(uint32_t, uint8_t);
+template void wr_slow<uint16_t>(uint32_t, uint16_t);
+template void wr_slow<uint32_t>(uint32_t, uint32_t);
+template void wr_slow<uint64_t>(uint32_t, uint64_t);
+
+u128 rd128_slow(uint32_t a) {
+    if (uint8_t* p = host_ptr(a)) {
+        u128 v;
+        std::memcpy(&v, p, 16);
+        return v;
+    }
+    const uint32_t phys = a & 0x1fffffffu;
+    if (is_hw(phys) && g_hw.read128) return g_hw.read128(phys);
+    if (is_hw(phys) && g_hw.read32)
+        return u128{g_hw.read32(phys) | (static_cast<uint64_t>(g_hw.read32(phys + 4)) << 32),
+                    g_hw.read32(phys + 8) | (static_cast<uint64_t>(g_hw.read32(phys + 12)) << 32)};
+    if (!is_hw(phys)) unmapped("read128", a);
+    return u128{0, 0};
+}
+void wr128_slow(uint32_t a, const u128& v) {
+    if (uint8_t* p = host_ptr(a)) {
+        std::memcpy(p, &v, 16);
+        return;
+    }
+    const uint32_t phys = a & 0x1fffffffu;
+    if (is_hw(phys)) {
+        if (g_hw.write128) g_hw.write128(phys, v);
+        return;
+    }
+    unmapped("write128", a);
+}
+
+// --- dispatch ---------------------------------------------------------------------------------------------------
+namespace {
+
+constexpr uint32_t kCodeLo = 0x00100000u, kCodeHi = 0x00500000u;  // every image's code lies here
+constexpr uint32_t kOverlayLo = 0x001a7c80u;                     // the overlays' place (the front end's too)
+
+struct Registry {
+    std::vector<const ImageDesc*> images;
+    std::unordered_map<std::string, std::unordered_map<uint32_t, Fn>> overrides;
+    std::vector<Fn> table = std::vector<Fn>((kCodeHi - kCodeLo) / 4, nullptr);
+    const ImageDesc* overlay = nullptr;  // the overlay whose functions are in the table
+    bool overlay_dirty = true;
+};
+Registry& reg() {
+    static Registry r;
+    return r;
+}
+
+uint64_t fnv1a64(const uint8_t* p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+
+void install(const ImageDesc* d, bool on) {
+    Registry& r = reg();
+    const auto ov = r.overrides.find(d->name);
+    for (uint32_t i = 0; i < d->nfns; ++i) {
+        const uint32_t a = d->fns[i].addr;
+        if (a < kCodeLo || a >= kCodeHi) continue;
+        Fn f = d->fns[i].fn;
+        if (ov != r.overrides.end()) {
+            const auto o = ov->second.find(a);
+            if (o != ov->second.end()) f = o->second;
+        }
+        r.table[(a - kCodeLo) / 4] = on ? f : nullptr;
+    }
+}
+
+bool matches(const ImageDesc* d) {
+    const uint32_t n = d->text_hi - d->text_lo;
+    if (d->text_hi > kRam) return false;
+    return fnv1a64(ee_detail::g_ram + d->text_lo, n) == d->text_hash;
+}
+
+void identify_overlay() {
+    Registry& r = reg();
+    r.overlay_dirty = false;
+    if (r.overlay != nullptr && matches(r.overlay)) return;
+    if (r.overlay != nullptr) install(r.overlay, false);
+    r.overlay = nullptr;
+    for (const ImageDesc* d : r.images) {
+        if (d->text_lo < kOverlayLo || !matches(d)) continue;
+        r.overlay = d;
+        install(d, true);
+        std::fprintf(stderr, "[rc] overlay %s\n", d->name);
+        return;
+    }
+    std::fprintf(stderr, "[rc] the code in the overlay region is none of the generated images\n");
+}
+
+}  // namespace
+
+void register_image(const ImageDesc* d) {
+    Registry& r = reg();
+    r.images.push_back(d);
+    if (d->text_lo < kOverlayLo) install(d, true);  // the resident code
+}
+
+void register_override(const char* image, uint32_t addr, Fn fn) {
+    Registry& r = reg();
+    r.overrides[image][addr] = fn;
+    for (const ImageDesc* d : r.images)
+        if (std::string(d->name) == image && (d->text_lo < kOverlayLo || d == r.overlay)) install(d, true);
+}
+
+Fn generated(const char* image, uint32_t addr) {
+    for (const ImageDesc* d : reg().images) {
+        if (std::string(d->name) != image) continue;
+        for (uint32_t i = 0; i < d->nfns; ++i)
+            if (d->fns[i].addr == addr) return d->fns[i].fn;
+    }
+    return nullptr;
+}
+
+void overlay_changed() { reg().overlay_dirty = true; }
+
+Fn lookup(uint32_t addr) {
+    Registry& r = reg();
+    if (addr >= kCodeLo && addr < kCodeHi && (addr & 3) == 0) {
+        if (addr >= kOverlayLo && r.overlay_dirty) identify_overlay();
+        if (Fn f = r.table[(addr - kCodeLo) / 4]) return f;
+        if (addr >= kOverlayLo && !r.overlay_dirty) {  // (the overlay was replaced without a FlushCache)
+            identify_overlay();
+            if (Fn f = r.table[(addr - kCodeLo) / 4]) return f;
+        }
+    }
+    std::fprintf(stderr, "[rc] no function at %08x (overlay %s): add it to tools/recomp/seeds\n", addr,
+                 r.overlay ? r.overlay->name : "none");
+    std::abort();
+}
+
+// --- services ---------------------------------------------------------------------------------------------------
+void syscall(Ctx& c, uint32_t pc) { kernel_syscall(c, pc); }
+
+void brk(Ctx& c, uint32_t pc, uint32_t code) {
+    (void)c;
+    std::fprintf(stderr, "[rc] break %u at %08x\n", code, pc);
+}
+
+void bad(Ctx& c, uint32_t pc, uint32_t insn, const char* why) {
+    std::fprintf(stderr, "[rc] %s at %08x (%08x), ra %08x\n", why, pc, insn, static_cast<uint32_t>(c.gpr[31].lo));
+    std::abort();
+}
+
+uint32_t mfc0(int reg) {
+    if (reg == 9) {  // Count: the EE clock, 294.912 MHz
+        using namespace std::chrono;
+        static const auto t0 = steady_clock::now();
+        const auto ns = duration_cast<nanoseconds>(steady_clock::now() - t0).count();
+        return static_cast<uint32_t>(static_cast<uint64_t>(ns) * 294912ull / 1000000ull);
+    }
+    if (reg == 15) return 0x2e20;  // PRId: the R5900
+    return 0;
+}
+void mtc0(int, uint32_t) {}
+
+void cop2(Ctx& c, uint32_t in) {
+    vu0::Vu0& v = vu0::global();
+    const uint32_t rs = (in >> 21) & 31, rt = (in >> 16) & 31, rd = (in >> 11) & 31;
+    const bool transfer = rs == 0x01 || rs == 0x02 || rs == 0x05 || rs == 0x06;
+    // macro operations and interlocked transfers wait for a running micro program; plain transfers reach its
+    // registers as they are
+    if (vu0::running() && (!transfer || (in & 1) != 0)) vu0::drain();
+    if (rd == 27 && (rs == 0x02 || rs == 0x06)) {  // CMSAR0
+        if (rs == 0x06) v.cmsar0 = static_cast<uint32_t>(c.gpr[rt].lo) & 0xffff;
+        else if (rt != 0) c.gpr[rt].lo = v.cmsar0;
+        return;
+    }
+    execute_cop2_instruction(v.st, in, c.gpr, true);
+    if (rs == 0x06 && vu0::running()) vu0::run_until_blocked();  // (a CTC2 releases a program waiting on the EE)
+}
+void vcallms(Ctx&, uint32_t start) { vu0::call(start); }
+void vcallmsr(Ctx&) { vu0::call(vu0::global().cmsar0); }
+
+// (no wait for a running program: LQC2 / SQC2 do not interlock, as in the EE interpreter)
+void lqc2(int vf, const u128& q) {
+    if (vf == 0) return;
+    auto& r = vu0::global().st.vf[vf];
+    r.u[0] = static_cast<uint32_t>(q.lo);
+    r.u[1] = static_cast<uint32_t>(q.lo >> 32);
+    r.u[2] = static_cast<uint32_t>(q.hi);
+    r.u[3] = static_cast<uint32_t>(q.hi >> 32);
+}
+u128 sqc2(int vf) {
+    const auto& r = vu0::global().st.vf[vf];
+    return u128{(static_cast<uint64_t>(r.u[1]) << 32) | r.u[0], (static_cast<uint64_t>(r.u[3]) << 32) | r.u[2]};
+}
+
+}  // namespace rac2::rc

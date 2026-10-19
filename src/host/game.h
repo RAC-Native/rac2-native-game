@@ -1,0 +1,64 @@
+// The recompiled game, run by a host: the boot ELF loaded from the player's ISO, the generated code registered, the
+// HLE kernel, the host IOP and the graphics replica started, then one vsync at a time.
+#pragma once
+
+#include <runtime/recomp/rc_pad.h>
+#include "formats/iso9660.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace rac2::formats {
+class Iso;
+}
+
+namespace rac2::host {
+
+// Loads and starts the game on the calling thread (the kernel's fibers live on it: every later vsync must run there
+// too). `iso` must outlive the game. False with the reason in `error`.
+bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& error);
+// One vsync: the controllers' state taken, the picture the PCRTC shows read into `rgba` (w x h, 0xAABBGGRR; false
+// when the display is off), the game run to its next vsync. `running` false: the game exited.
+bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running);
+
+// The game on a thread of its own, paced to the PS2's 59.94 vsyncs a second (slower when the host cannot keep up):
+// the window's thread reads the latest picture and hands it the controller.
+class GameThread {
+public:
+    GameThread() = default;
+    ~GameThread();
+    GameThread(const GameThread&) = delete;
+    GameThread& operator=(const GameThread&) = delete;
+
+    bool start(const std::string& iso_path, std::string& error);
+    // The latest picture if it is newer than `serial` (which it updates).
+    bool picture(std::vector<std::uint32_t>& rgba, int& w, int& h, std::uint64_t& serial);
+    void set_pad(const rc::PadState& s);
+    std::uint64_t vsyncs() const { return vsyncs_.load(std::memory_order_relaxed); }
+    bool exited() const { return exited_.load(); }
+
+private:
+    void run();
+
+    std::unique_ptr<formats::Iso> iso_;
+    std::string iso_path_;
+    std::thread thread_;
+    std::atomic<bool> stop_{false}, exited_{false};
+    std::atomic<std::uint64_t> vsyncs_{0};
+    std::mutex m_;
+    std::vector<std::uint32_t> pic_;
+    int pw_ = 0, ph_ = 0;
+    std::uint64_t serial_ = 0;
+    rc::PadState pad_ = [] { rc::PadState s; s.connected = true; return s; }();
+    // boot result handed back to start()
+    std::mutex boot_m_;
+    bool boot_done_ = false, boot_ok_ = false;
+    std::string boot_error_;
+};
+
+}  // namespace rac2::host

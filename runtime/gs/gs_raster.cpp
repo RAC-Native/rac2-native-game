@@ -1,0 +1,401 @@
+// See gs_raster.h.
+#include <runtime/gs/gs_raster.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <unordered_map>
+
+namespace rac2::gs {
+
+namespace {
+
+constexpr uint32_t kVram = 4u * 1024 * 1024;
+enum : uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa };
+
+uint32_t bits(uint64_t v, int lo, int n) { return static_cast<uint32_t>((v >> lo) & ((1ull << n) - 1)); }
+int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+struct Rgba {
+    int r = 0, g = 0, b = 0, a = 0;
+};
+
+// the depth buffers, per ZBUF base (block): 32-bit values, 2048 pixels wide (the GS's widest buffer), 2048 rows
+struct DepthBuffers {
+    std::unordered_map<uint32_t, std::vector<uint32_t>> bufs;
+    uint32_t* at(uint32_t zbp, int x, int y) {
+        auto& b = bufs[zbp];
+        if (b.empty()) b.assign(2048u * 2048u, 0);
+        return &b[(static_cast<size_t>(y) & 2047) * 2048 + (static_cast<size_t>(x) & 2047)];
+    }
+};
+DepthBuffers& depth() {
+    static DepthBuffers d;
+    return d;
+}
+
+// A frame's pixel as RGBA (16-bit: 5 bits a channel scaled up, the alpha bit as 0x80)
+Rgba fb_get(const Gs& gs, uint32_t psm, uint32_t bp, uint32_t bw, int x, int y) {
+    const uint32_t v = gs.read_pixel(psm, bp, bw, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+    if (psm == CT16 || psm == CT16S)
+        return {static_cast<int>((v & 0x1f) << 3), static_cast<int>(((v >> 5) & 0x1f) << 3), static_cast<int>(((v >> 10) & 0x1f) << 3),
+                (v & 0x8000) ? 0x80 : 0};
+    return {static_cast<int>(v & 0xff), static_cast<int>((v >> 8) & 0xff), static_cast<int>((v >> 16) & 0xff),
+            psm == CT24 ? 0x80 : static_cast<int>(v >> 24)};
+}
+
+// Writes `c` (FBMSK: the bits kept; `rgb_only`: the alpha kept too)
+void fb_put(Gs& gs, uint32_t psm, uint32_t bp, uint32_t bw, int x, int y, const Rgba& c, uint32_t fbmsk, bool rgb_only) {
+    if (rgb_only) fbmsk |= 0xff000000u;
+    const uint32_t v32 = static_cast<uint32_t>(c.r) | (static_cast<uint32_t>(c.g) << 8) | (static_cast<uint32_t>(c.b) << 16) |
+                         (static_cast<uint32_t>(c.a & 0xff) << 24);
+    if (psm == CT16 || psm == CT16S) {
+        uint32_t v = (static_cast<uint32_t>(c.r) >> 3) | ((static_cast<uint32_t>(c.g) >> 3) << 5) | ((static_cast<uint32_t>(c.b) >> 3) << 10) |
+                     ((c.a & 0x80) ? 0x8000u : 0u);
+        const uint32_t m = ((fbmsk >> 3) & 0x1f) | (((fbmsk >> 11) & 0x1f) << 5) | (((fbmsk >> 19) & 0x1f) << 10) | ((fbmsk >> 16) & 0x8000u);
+        if (m != 0) v = (gs.read_pixel(psm, bp, bw, static_cast<uint32_t>(x), static_cast<uint32_t>(y)) & m) | (v & ~m);
+        gs.write_pixel_raw(psm, bp, bw, static_cast<uint32_t>(x), static_cast<uint32_t>(y), v);
+        return;
+    }
+    if (psm == CT24) fbmsk |= 0xff000000u;
+    uint32_t v = v32;
+    if (fbmsk != 0) v = (gs.read_pixel(CT32, bp, bw, static_cast<uint32_t>(x), static_cast<uint32_t>(y)) & fbmsk) | (v & ~fbmsk);
+    gs.write_pixel_raw(CT32, bp, bw, static_cast<uint32_t>(x), static_cast<uint32_t>(y), v);
+}
+
+int wrap(int c, int size, uint32_t mode, uint32_t mn, uint32_t mx) {
+    switch (mode) {
+    case 0: return c & (size - 1);
+    case 1: return std::clamp(c, 0, size - 1);
+    case 2: return std::clamp(c, static_cast<int>(mn), static_cast<int>(mx));
+    default: return static_cast<int>((static_cast<uint32_t>(c) & mn) | mx) & (size - 1);
+    }
+}
+
+// The drawing state of one primitive, decoded once
+struct Ctx {
+    Gs* gs = nullptr;
+    const Primitive* p = nullptr;
+    uint32_t fbp = 0, fbw = 0, fpsm = 0, fbmsk = 0;
+    uint32_t zbp = 0, zpsm = 0;
+    bool zmsk = false;
+    int sx0 = 0, sx1 = 0, sy0 = 0, sy1 = 0;
+    bool ate = false, date = false, datm = false, zte = false;
+    uint32_t atst = 0, aref = 0, afail = 0, ztst = 1;
+    bool abe = false, pabe = false, colclamp = true, fba = false, tme = false, fst = false, fge = false;
+    uint32_t a_a = 0, a_b = 0, a_c = 0, a_d = 0, fix = 0;
+    uint32_t tfx = 0;
+    bool tcc = false;
+    uint32_t wms = 0, wmt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
+    Rgba fog;
+    uint32_t zmax = 0xffffffffu;
+    int dx0 = 1 << 30, dy0 = 1 << 30, dx1 = -1, dy1 = -1;  // the pixels drawn (for note_drawn)
+};
+
+void decode(Ctx& c, Gs& gs, const Primitive& p) {
+    const DrawState& s = p.st;
+    c.gs = &gs;
+    c.p = &p;
+    c.fbp = bits(s.frame, 0, 9) * 32;
+    c.fbw = bits(s.frame, 16, 6);
+    c.fpsm = bits(s.frame, 24, 6);
+    c.fbmsk = bits(s.frame, 32, 32);
+    c.zbp = bits(s.zbuf, 0, 9) * 32;
+    c.zpsm = bits(s.zbuf, 24, 4);
+    c.zmsk = bits(s.zbuf, 32, 1) != 0;
+    c.zmax = c.zpsm == 0 ? 0xffffffffu : c.zpsm == 1 ? 0xffffffu : 0xffffu;
+    c.sx0 = static_cast<int>(bits(s.scissor, 0, 11));
+    c.sx1 = static_cast<int>(bits(s.scissor, 16, 11));
+    c.sy0 = static_cast<int>(bits(s.scissor, 32, 11));
+    c.sy1 = static_cast<int>(bits(s.scissor, 48, 11));
+    c.ate = bits(s.test, 0, 1) != 0;
+    c.atst = bits(s.test, 1, 3);
+    c.aref = bits(s.test, 4, 8);
+    c.afail = bits(s.test, 12, 2);
+    c.date = bits(s.test, 14, 1) != 0;
+    c.datm = bits(s.test, 15, 1) != 0;
+    c.zte = bits(s.test, 16, 1) != 0;
+    c.ztst = bits(s.test, 17, 2);
+    if (!c.zte) c.ztst = 1;
+    c.tme = bits(s.prim, 4, 1) != 0 && p.tex != nullptr;
+    c.fge = bits(s.prim, 5, 1) != 0;
+    c.abe = bits(s.prim, 6, 1) != 0;
+    c.fst = bits(s.prim, 8, 1) != 0;
+    c.a_a = bits(s.alpha, 0, 2);
+    c.a_b = bits(s.alpha, 2, 2);
+    c.a_c = bits(s.alpha, 4, 2);
+    c.a_d = bits(s.alpha, 6, 2);
+    c.fix = bits(s.alpha, 32, 8);
+    c.pabe = bits(s.pabe, 0, 1) != 0;
+    c.colclamp = bits(s.colclamp, 0, 1) != 0;
+    c.fba = bits(s.fba, 0, 1) != 0;
+    c.tcc = bits(s.tex0, 34, 1) != 0;
+    c.tfx = bits(s.tex0, 35, 2);
+    c.wms = bits(s.clamp, 0, 2);
+    c.wmt = bits(s.clamp, 2, 2);
+    c.minu = bits(s.clamp, 4, 10);
+    c.maxu = bits(s.clamp, 14, 10);
+    c.minv = bits(s.clamp, 24, 10);
+    c.maxv = bits(s.clamp, 34, 10);
+    c.fog = {static_cast<int>(bits(s.fogcol, 0, 8)), static_cast<int>(bits(s.fogcol, 8, 8)), static_cast<int>(bits(s.fogcol, 16, 8)), 0};
+}
+
+Rgba sample(const Ctx& c, float u, float v) {
+    const TexImage& t = *c.p->tex;
+    const int x = wrap(static_cast<int>(std::floor(u)), t.w, c.wms, c.minu, c.maxu);
+    const int y = wrap(static_cast<int>(std::floor(v)), t.h, c.wmt, c.minv, c.maxv);
+    const uint32_t px = t.px[static_cast<size_t>(std::clamp(y, 0, t.h - 1)) * t.w + std::clamp(x, 0, t.w - 1)];
+    return {static_cast<int>(px & 0xff), static_cast<int>((px >> 8) & 0xff), static_cast<int>((px >> 16) & 0xff), static_cast<int>(px >> 24)};
+}
+
+// One pixel: its interpolated colour (0..255, alpha 0x80 = 1), depth, texture coordinates (texels) and fog
+void pixel(Ctx& c, int x, int y, Rgba col, uint32_t z, float u, float v, int fog) {
+    if (x < c.sx0 || x > c.sx1 || y < c.sy0 || y > c.sy1 || x < 0 || y < 0 || x >= 2048 || y >= 2048) return;
+    if (c.tme) {
+        const Rgba t = sample(c, u, v);
+        switch (c.tfx) {
+        case 0:  // modulate
+            col.r = clamp255((col.r * t.r) >> 7);
+            col.g = clamp255((col.g * t.g) >> 7);
+            col.b = clamp255((col.b * t.b) >> 7);
+            if (c.tcc) col.a = clamp255((col.a * t.a) >> 7);
+            break;
+        case 1:  // decal
+            col.r = t.r;
+            col.g = t.g;
+            col.b = t.b;
+            if (c.tcc) col.a = t.a;
+            break;
+        default: {  // highlight / highlight2
+            const int af = col.a;
+            col.r = clamp255(((col.r * t.r) >> 7) + af);
+            col.g = clamp255(((col.g * t.g) >> 7) + af);
+            col.b = clamp255(((col.b * t.b) >> 7) + af);
+            if (c.tcc) col.a = c.tfx == 2 ? clamp255(t.a + af) : t.a;
+            break;
+        }
+        }
+    }
+    if (c.fge) {
+        col.r = (fog * col.r + (255 - fog) * c.fog.r) >> 8;
+        col.g = (fog * col.g + (255 - fog) * c.fog.g) >> 8;
+        col.b = (fog * col.b + (255 - fog) * c.fog.b) >> 8;
+    }
+    // the tests
+    bool write_fb = true, write_z = !c.zmsk, write_a = true;
+    if (c.ate) {
+        bool pass = true;
+        const uint32_t a = static_cast<uint32_t>(col.a);
+        switch (c.atst) {
+        case 0: pass = false; break;
+        case 1: pass = true; break;
+        case 2: pass = a < c.aref; break;
+        case 3: pass = a <= c.aref; break;
+        case 4: pass = a == c.aref; break;
+        case 5: pass = a >= c.aref; break;
+        case 6: pass = a > c.aref; break;
+        default: pass = a != c.aref; break;
+        }
+        if (!pass) {
+            switch (c.afail) {
+            case 0: return;
+            case 1: write_z = false; break;
+            case 2: write_fb = false; break;
+            default: write_z = false; write_a = false; break;
+            }
+        }
+    }
+    Rgba dst;
+    const bool need_dst = c.date || (c.abe && (c.a_a == 1 || c.a_b == 1 || c.a_c == 1 || c.a_d == 1)) || c.fbmsk != 0;
+    if (need_dst) dst = fb_get(*c.gs, c.fpsm, c.fbp, c.fbw, x, y);
+    if (c.date && ((dst.a & 0x80) != 0) != c.datm) return;
+    if (z > c.zmax) z = c.zmax;
+    if (c.ztst != 1) {
+        uint32_t* zb = depth().at(c.zbp, x, y);
+        if (c.ztst == 0) return;
+        if (c.ztst == 2 ? z < *zb : z <= *zb) return;
+    }
+    if (write_z && c.zte) *depth().at(c.zbp, x, y) = z;
+    if (!write_fb) return;
+    if (c.abe && !(c.pabe && col.a < 0x80)) {
+        auto pick = [&](uint32_t sel, int cs, int cd) { return sel == 0 ? cs : sel == 1 ? cd : 0; };
+        const int ca = c.a_c == 0 ? col.a : c.a_c == 1 ? dst.a : static_cast<int>(c.fix);
+        auto blend = [&](int cs, int cd) {
+            const int v = (((pick(c.a_a, cs, cd) - pick(c.a_b, cs, cd)) * ca) >> 7) + pick(c.a_d, cs, cd);
+            return c.colclamp ? clamp255(v) : (v & 0xff);
+        };
+        col.r = blend(col.r, dst.r);
+        col.g = blend(col.g, dst.g);
+        col.b = blend(col.b, dst.b);
+    }
+    if (c.fba) col.a |= 0x80;
+    fb_put(*c.gs, c.fpsm, c.fbp, c.fbw, x, y, col, c.fbmsk, !write_a);
+    c.dx0 = std::min(c.dx0, x);
+    c.dy0 = std::min(c.dy0, y);
+    c.dx1 = std::max(c.dx1, x);
+    c.dy1 = std::max(c.dy1, y);
+}
+
+// texture coordinates of a vertex in texels (UV, or ST / Q scaled by the texture's size: done per pixel)
+struct Attr {
+    float r, g, b, a;
+    double z;
+    float s, t, q, u, v, f;
+};
+Attr attr_of(const Vertex& v) {
+    return {static_cast<float>(v.r), static_cast<float>(v.g), static_cast<float>(v.b), static_cast<float>(v.a), static_cast<double>(v.z),
+            v.s, v.t, v.q, v.u, v.v, static_cast<float>(v.fog)};
+}
+
+void shade(Ctx& c, int x, int y, const Attr& a) {
+    float u = a.u, v = a.v;
+    if (c.tme && !c.fst) {
+        const float q = a.q != 0.0f ? a.q : 1e-20f;
+        u = a.s / q * static_cast<float>(c.p->tex->w);
+        v = a.t / q * static_cast<float>(c.p->tex->h);
+    }
+    const double z = std::clamp(a.z, 0.0, 4294967295.0);
+    pixel(c, x, y, {clamp255(static_cast<int>(a.r)), clamp255(static_cast<int>(a.g)), clamp255(static_cast<int>(a.b)), clamp255(static_cast<int>(a.a))},
+          static_cast<uint32_t>(z), u, v, clamp255(static_cast<int>(a.f)));
+}
+
+void triangle(Ctx& c, const Vertex& v0, const Vertex& v1, const Vertex& v2) {
+    const float area = (v1.x - v0.x) * (v2.y - v0.y) - (v2.x - v0.x) * (v1.y - v0.y);
+    if (area == 0.0f || !std::isfinite(area)) return;
+    const int x0 = std::max(c.sx0, static_cast<int>(std::ceil(std::min({v0.x, v1.x, v2.x}))));
+    const int x1 = std::min(c.sx1, static_cast<int>(std::ceil(std::max({v0.x, v1.x, v2.x}))) - 1);
+    const int y0 = std::max(c.sy0, static_cast<int>(std::ceil(std::min({v0.y, v1.y, v2.y}))));
+    const int y1 = std::min(c.sy1, static_cast<int>(std::ceil(std::max({v0.y, v1.y, v2.y}))) - 1);
+    if (x0 > x1 || y0 > y1) return;
+    const Attr a0 = attr_of(v0), a1 = attr_of(v1), a2 = attr_of(v2);
+    const Vertex* vs[3] = {&v0, &v1, &v2};
+    // top-left rule: a pixel on an edge is drawn when the edge is a top or a left one
+    auto edge = [&](int i, int j, float px, float py) {
+        const Vertex& a = *vs[i];
+        const Vertex& b = *vs[j];
+        float w = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+        if (area < 0) w = -w;
+        if (w == 0.0f) {
+            const float dy = area < 0 ? a.y - b.y : b.y - a.y, dx = area < 0 ? a.x - b.x : b.x - a.x;
+            const bool top_left = dy < 0 || (dy == 0 && dx > 0);
+            return top_left ? 0.0f : -1.0f;
+        }
+        return w;
+    };
+    const float inv = 1.0f / std::fabs(area);
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            const float px = static_cast<float>(x), py = static_cast<float>(y);
+            const float w0 = edge(1, 2, px, py), w1 = edge(2, 0, px, py), w2 = edge(0, 1, px, py);
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            const float l0 = std::max(w0, 0.0f) * inv, l1 = std::max(w1, 0.0f) * inv, l2 = 1.0f - l0 - l1;
+            Attr a;
+            a.r = a0.r * l0 + a1.r * l1 + a2.r * l2;
+            a.g = a0.g * l0 + a1.g * l1 + a2.g * l2;
+            a.b = a0.b * l0 + a1.b * l1 + a2.b * l2;
+            a.a = a0.a * l0 + a1.a * l1 + a2.a * l2;
+            a.z = a0.z * l0 + a1.z * l1 + a2.z * l2;
+            a.s = a0.s * l0 + a1.s * l1 + a2.s * l2;
+            a.t = a0.t * l0 + a1.t * l1 + a2.t * l2;
+            a.q = a0.q * l0 + a1.q * l1 + a2.q * l2;
+            a.u = a0.u * l0 + a1.u * l1 + a2.u * l2;
+            a.v = a0.v * l0 + a1.v * l1 + a2.v * l2;
+            a.f = a0.f * l0 + a1.f * l1 + a2.f * l2;
+            shade(c, x, y, a);
+        }
+    }
+}
+
+void sprite(Ctx& c, const Vertex& v0, const Vertex& v1) {
+    const float xa = std::min(v0.x, v1.x), xb = std::max(v0.x, v1.x), ya = std::min(v0.y, v1.y), yb = std::max(v0.y, v1.y);
+    const int x0 = std::max(c.sx0, static_cast<int>(std::ceil(xa))), x1 = std::min(c.sx1, static_cast<int>(std::ceil(xb)) - 1);
+    const int y0 = std::max(c.sy0, static_cast<int>(std::ceil(ya))), y1 = std::min(c.sy1, static_cast<int>(std::ceil(yb)) - 1);
+    if (x0 > x1 || y0 > y1) return;
+    const Vertex& l = v0.x <= v1.x ? v0 : v1;
+    const Vertex& r = v0.x <= v1.x ? v1 : v0;
+    const Vertex& t = v0.y <= v1.y ? v0 : v1;
+    const Vertex& b = v0.y <= v1.y ? v1 : v0;
+    Attr a = attr_of(v1);
+    const float dx = xb - xa, dy = yb - ya;
+    for (int y = y0; y <= y1; ++y) {
+        const float fy = dy > 0 ? (static_cast<float>(y) - ya) / dy : 0.0f;
+        a.v = t.v + (b.v - t.v) * fy;
+        a.t = t.t + (b.t - t.t) * fy;
+        for (int x = x0; x <= x1; ++x) {
+            const float fx = dx > 0 ? (static_cast<float>(x) - xa) / dx : 0.0f;
+            a.u = l.u + (r.u - l.u) * fx;
+            a.s = l.s + (r.s - l.s) * fx;
+            shade(c, x, y, a);
+        }
+    }
+}
+
+void line(Ctx& c, const Vertex& v0, const Vertex& v1) {
+    const Attr a0 = attr_of(v0), a1 = attr_of(v1);
+    const float dx = v1.x - v0.x, dy = v1.y - v0.y;
+    const int n = std::max(1, static_cast<int>(std::ceil(std::max(std::fabs(dx), std::fabs(dy)))));
+    for (int i = 0; i < n; ++i) {
+        const float f = static_cast<float>(i) / static_cast<float>(n);
+        Attr a;
+        a.r = a0.r + (a1.r - a0.r) * f;
+        a.g = a0.g + (a1.g - a0.g) * f;
+        a.b = a0.b + (a1.b - a0.b) * f;
+        a.a = a0.a + (a1.a - a0.a) * f;
+        a.z = a0.z + (a1.z - a0.z) * static_cast<double>(f);
+        a.s = a0.s + (a1.s - a0.s) * f;
+        a.t = a0.t + (a1.t - a0.t) * f;
+        a.q = a0.q + (a1.q - a0.q) * f;
+        a.u = a0.u + (a1.u - a0.u) * f;
+        a.v = a0.v + (a1.v - a0.v) * f;
+        a.f = a0.f + (a1.f - a0.f) * f;
+        shade(c, static_cast<int>(std::floor(v0.x + dx * f)), static_cast<int>(std::floor(v0.y + dy * f)), a);
+    }
+}
+
+}  // namespace
+
+void raster(Gs& gs, const Primitive& p) {
+    if (p.type > 6 || p.v.empty()) return;
+    Ctx c;
+    decode(c, gs, p);
+    if (bits(p.st.prim, 4, 1) != 0 && p.tex == nullptr) return;
+    switch (p.type) {
+    case 0: shade(c, static_cast<int>(std::floor(p.v[0].x)), static_cast<int>(std::floor(p.v[0].y)), attr_of(p.v[0])); break;
+    case 1: case 2: if (p.v.size() >= 2) line(c, p.v[0], p.v[1]); break;
+    case 3: case 4: case 5: if (p.v.size() >= 3) triangle(c, p.v[0], p.v[1], p.v[2]); break;
+    case 6: if (p.v.size() >= 2) sprite(c, p.v[0], p.v[1]); break;
+    default: break;
+    }
+    if (c.dx1 < 0) return;
+    // the frame's pages the pixels drawn are in (a 32-bit page is 64 x 32 pixels, a 16-bit one 64 x 64)
+    const bool b16 = c.fpsm == CT16 || c.fpsm == CT16S;
+    const uint32_t ph = b16 ? 64 : 32, ppr = std::max(1u, c.fbw);
+    const uint32_t first = static_cast<uint32_t>(c.dy0) / ph * ppr + static_cast<uint32_t>(c.dx0) / 64;
+    const uint32_t last = static_cast<uint32_t>(c.dy1) / ph * ppr + static_cast<uint32_t>(c.dx1) / 64;
+    const uint32_t lo = c.fbp * 256 + first * 8192, hi = std::min(kVram, c.fbp * 256 + (last + 1) * 8192);
+    if (lo < kVram) gs.note_drawn(lo, hi);
+}
+
+bool read_display(const Gs& gs, const Pcrtc& crtc, std::vector<uint32_t>& rgba, int& w, int& h) {
+    const bool en1 = bits(crtc.pmode, 0, 1) != 0, en2 = bits(crtc.pmode, 1, 1) != 0;
+    if (!en1 && !en2) return false;
+    const uint64_t fb = en1 ? crtc.dispfb1 : crtc.dispfb2, disp = en1 ? crtc.display1 : crtc.display2;
+    const uint32_t fbp = bits(fb, 0, 9) * 32, fbw = bits(fb, 9, 6), psm = bits(fb, 15, 5);
+    const int dbx = static_cast<int>(bits(fb, 32, 11)), dby = static_cast<int>(bits(fb, 43, 11));
+    const int magh = static_cast<int>(bits(disp, 23, 4)) + 1, magv = static_cast<int>(bits(disp, 27, 2)) + 1;
+    w = (static_cast<int>(bits(disp, 32, 12)) + 1) / magh;
+    h = (static_cast<int>(bits(disp, 44, 11)) + 1) / magv;
+    // interlaced in field mode (SMODE2 INT and FFMD): each field shows every other line of the frame, the buffer holds one field
+    if (bits(crtc.smode2, 0, 1) != 0 && bits(crtc.smode2, 1, 1) != 0) h /= 2;
+    if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return false;
+    rgba.resize(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const Rgba c = fb_get(gs, psm, fbp, fbw, dbx + x, dby + y);
+            rgba[static_cast<size_t>(y) * w + x] =
+                static_cast<uint32_t>(c.r) | (static_cast<uint32_t>(c.g) << 8) | (static_cast<uint32_t>(c.b) << 16) | 0xff000000u;
+        }
+    return true;
+}
+
+}  // namespace rac2::gs

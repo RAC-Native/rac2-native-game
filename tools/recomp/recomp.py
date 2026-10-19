@@ -1,0 +1,686 @@
+#!/usr/bin/env python3
+"""The static recompiler (docs/decisions.md, ADR 1): the game's EE code -> C++, from the user's disc.
+
+usage: recomp.py <iso> <out dir> [image ...]     (images: core front level00..level26, default all)
+       recomp.py <iso> --check [image ...]       (discovery only: counts, compared with Ghidra's lists in work/decomp)
+
+For each image it writes <out>/<image>/{decls.h, fn_NN.cpp, image.cpp}, and <out>/images.cpp (the registration of
+all the generated images). Nothing generated goes into the repository.
+
+Discovery: the functions start at the image's entry, at every `jal` target, at every code address built by
+`lui`+`addiu`/`ori` and at every code address stored in the data (except jump-table entries), and at the target
+of every branch that leaves its function (splitting a function is always safe: the registers live in the context,
+a split is one more tail call). A function runs to the next one; falling off its end is a tail call to it.
+"""
+import os
+import struct
+import sys
+from collections import defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "codegen"))
+import images  # noqa: E402
+import mips  # noqa: E402
+
+try:
+    import r5900dis  # noqa: E402 (the comments: the instruction as the disassembler writes it)
+except ImportError:  # pragma: no cover
+    r5900dis = None
+
+FUNCS_PER_FILE = 400
+
+
+# --------------------------------------------------------------------------------------------------------------
+# decoding helpers
+
+class Code:
+    """The own code of an image as instructions."""
+
+    def __init__(self, im):
+        self.im = im
+        self.ins = {}
+        for s in im.code_segments():
+            n = len(s.data) // 4
+            for k, w in enumerate(struct.unpack_from("<%dI" % n, s.data, 0)):
+                self.ins[s.addr + 4 * k] = mips.Insn(s.addr + 4 * k, w)
+        self.lo, self.hi = im.text_range()
+
+    def own(self, a):
+        return a in self.ins
+
+
+def jal_targets(code):
+    return {i.jump_target for i in code.ins.values() if i.name == "JAL"}
+
+
+def lui_pairs(code, want):
+    """Addresses built by lui rX,hi then addiu/ori rY,rX,lo within the next 64 instructions (until rX is written
+    again: a callee-saved register keeps its lui across a function's body), for which want(a)."""
+    out = set()
+    for pc, i in code.ins.items():
+        if i.name != "LUI" or i.rt == 0:
+            continue
+        r, hi = i.rt, i.imm << 16
+        for k in range(1, 65):
+            j = code.ins.get(pc + 4 * k)
+            if j is None:
+                break
+            if j.name in ("ADDIU", "ORI") and j.rs == r:
+                a = (hi + (j.simm if j.name == "ADDIU" else j.imm)) & 0xFFFFFFFF
+                if a % 4 == 0 and want(a):
+                    out.add(a)
+            # the register redefined: stop
+            if _writes(j) == r:
+                break
+    return out
+
+
+def _writes(j):
+    """The GPR an instruction writes (0: none)."""
+    if j.name in ("LUI", "ADDIU", "ORI", "ADDI", "DADDIU", "ANDI", "XORI", "SLTI", "SLTIU") or j.name in mips.LOADS:
+        return j.rt
+    if j.op in (0, 0x1C) and j.name not in ("JR", "SYSCALL", "BREAK", "SYNC", "MTHI", "MTLO", "MTSA", "DIV", "DIVU"):
+        return j.rd
+    if j.name in ("MFC1", "CFC1", "MFC0"):
+        return j.rt
+    return 0
+
+
+def _def_before(code, pc, reg, limit=24):
+    """The last instruction before pc that writes reg (looking back at most `limit` instructions)."""
+    for k in range(1, limit + 1):
+        j = code.ins.get(pc - 4 * k)
+        if j is None:
+            return None
+        if _writes(j) == reg:
+            return j
+    return None
+
+
+def _const(code, pc, reg, depth=0):
+    if reg == 0:
+        return 0
+    if depth > 4:
+        return None
+    j = _def_before(code, pc, reg)
+    if j is None:
+        return None
+    if j.name == "LUI":
+        return (j.imm << 16) & 0xFFFFFFFF
+    if j.name in ("ADDIU", "DADDIU"):
+        b = _const(code, j.pc, j.rs, depth + 1)
+        return None if b is None else (b + j.simm) & 0xFFFFFFFF
+    if j.name == "ORI":
+        b = _const(code, j.pc, j.rs, depth + 1)
+        return None if b is None else b | j.imm
+    return None
+
+
+def jump_tables(code):
+    """jr sites -> their table's (word address, target)s. The game's compiler (ee-gcc) writes
+         sltiu v0, rI, N; beq v0, zero, default; lui v0, %hi(T); sll rI, rI, 2; addiu v0, v0, %lo(T);
+         addu rI, rI, v0; lw rX, 0(rI); jr rX
+       the table base is found by following the registers back (lui / addiu / addu), its size from the
+       sltiu bound when there is one, else the words that point into the code near the jr."""
+    out = {}
+    for pc, i in code.ins.items():
+        if i.name != "JR" or i.rs == 31:
+            continue
+        lw = _def_before(code, pc, i.rs)
+        if lw is None or lw.name != "LW":
+            continue
+        base = _const(code, lw.pc, lw.rs)
+        if base is None:
+            ad = _def_before(code, lw.pc, lw.rs)
+            if ad is not None and ad.name in ("ADDU", "DADDU"):
+                for r in (ad.rs, ad.rt):
+                    b = _const(code, ad.pc, r)
+                    if b is not None and b != 0:
+                        base = b
+                        break
+        if base is None:
+            continue
+        base = (base + lw.simm) & 0xFFFFFFFF
+        bound = None
+        for k in range(1, 24):
+            j = code.ins.get(pc - 4 * k)
+            if j is None:
+                break
+            if j.name == "SLTIU":
+                bound = j.imm
+                break
+        targets = []
+        n = bound if bound is not None else 4096
+        for e in range(n):
+            w = code.im.word(base + 4 * e)
+            if w is None or not code.own(w):
+                break
+            if bound is None and abs(w - pc) > 0x8000:
+                break
+            targets.append((base + 4 * e, w))
+        if targets:
+            out[pc] = targets
+    return out
+
+
+def computed_jumps(code):
+    """Every instruction a computed jump into an unrolled run can land on. The game's hand-written VU0 code does
+         lui t0, %hi(RUN); addiu t0, t0, %lo(RUN); add t1, t0, rN; jr t1
+       (a Duff's device: rN skips the first steps of RUN); RUN goes on to the next jr / j (its delay slot
+       included), any instruction of it a target."""
+    out = set()
+    for pc, i in code.ins.items():
+        if i.name != "JR" or i.rs == 31:
+            continue
+        ad = _def_before(code, pc, i.rs)
+        if ad is None or ad.name not in ("ADD", "ADDU", "DADD", "DADDU"):
+            continue
+        base = None
+        for r in (ad.rs, ad.rt):
+            b = _const(code, ad.pc, r)
+            if b is not None and b != 0 and code.own(b):
+                base = b
+                break
+        if base is None:
+            continue
+        a = base
+        while a in code.ins:
+            out.add(a)
+            j = code.ins[a]
+            if j.name in ("JR", "J", "JALR"):
+                break
+            a += 4
+    return out
+
+
+def data_pointers(im, want, skip):
+    """Words in the image's own data segments that point at code (want(a)), except the addresses in skip."""
+    out = set()
+    for s in im.segments:
+        if s.code:
+            continue
+        n = len(s.data) // 4
+        for k, w in enumerate(struct.unpack_from("<%dI" % n, s.data, 0)):
+            if w % 4 == 0 and want(w) and (s.addr + 4 * k) not in skip:
+                out.add(w)
+    return out
+
+
+# --------------------------------------------------------------------------------------------------------------
+# discovery
+
+class Function:
+    def __init__(self, start, end):
+        self.start, self.end = start, end
+
+    def __contains__(self, a):
+        return self.start <= a < self.end
+
+
+def discover(code, extra_seeds=()):
+    tables = jump_tables(code)
+    table_words = {wa for t in tables.values() for wa, _ in t}
+    table_targets = {w for t in tables.values() for _, w in t}
+    # every address a branch, a jump or a jump table reaches
+    reached = set(table_targets)
+    for i in code.ins.values():
+        if i.is_branch and not i.links:
+            reached.add(i.branch_target)
+        elif i.name == "J":
+            reached.add(i.jump_target)
+
+    def after_end(a):
+        """a follows the end of a function: (nop padding, then) the delay slot of a jr / j / b."""
+        p = a - 4
+        while p >= code.lo and code.ins[p].name == "NOP" and code.ins.get(p - 4) is not None \
+                and not code.ins[p - 4].has_delay:
+            p -= 4
+        if p < code.lo:
+            return True
+        j = code.ins.get(p - 4)
+        return j is not None and j.has_delay and j.ends_flow
+
+    def after_stack_restore(a):
+        """a follows (nop padding and) a stray addiu sp,sp,+n: the game's compiler leaves one after some
+        functions' jr ra and its delay slot."""
+        p = a - 4
+        while code.ins.get(p) is not None and code.ins[p].name == "NOP":
+            p -= 4
+        j = code.ins.get(p)
+        return j is not None and j.name == "ADDIU" and j.rs == 29 and j.rt == 29 and j.simm > 0
+
+    def plausible(a):  # a weak seed (a data word, a lui pair): where a function can start
+        if a in reached:
+            return False
+        i = code.ins[a]
+        return after_end(a) or after_stack_restore(a) or (i.name == "JR" and i.rs == 31) or \
+            (i.name in ("ADDIU", "DADDIU") and i.rs == 29 and i.rt == 29 and i.simm < 0)
+
+    seeds = {code.im.entry} if code.own(code.im.entry) else set()
+    seeds |= {a for a in jal_targets(code) if code.own(a)}
+    seeds |= {a for a in lui_pairs(code, code.own) if a not in table_targets and plausible(a)}
+    seeds |= {a for a in data_pointers(code.im, code.own, table_words) - table_targets if plausible(a)}
+    seeds |= {a for a in extra_seeds if code.own(a)}
+    seeds |= computed_jumps(code)
+    seeds.add(code.lo)
+    # code after the end of a function that nothing branches to: a function reached through a pointer
+    for i in code.ins.values():
+        if i.has_delay and i.ends_flow:
+            a = i.pc + 8
+            while a in code.ins and code.ins[a].name == "NOP":
+                a += 4
+            if a in code.ins and a not in reached:
+                seeds.add(a)
+    while True:
+        order = sorted(seeds)
+        nxt = {a: (order[k + 1] if k + 1 < len(order) else code.hi) for k, a in enumerate(order)}
+        new = set()
+        fstart = None
+        k = 0
+        for pc in range(code.lo, code.hi, 4):
+            if k < len(order) and order[k] == pc:
+                fstart = pc
+                k += 1
+            i = code.ins.get(pc)
+            if i is None or fstart is None:
+                continue
+            t = None
+            if i.is_branch:
+                t = i.branch_target
+            elif i.name == "J":
+                t = i.jump_target
+            if t is not None and code.own(t) and not (fstart <= t < nxt[fstart]) and t not in seeds:
+                new.add(t)
+        if not new:
+            break
+        seeds |= new
+    order = sorted(seeds)
+    funcs = [Function(a, order[k + 1] if k + 1 < len(order) else code.hi) for k, a in enumerate(order)]
+    return funcs, tables
+
+
+# --------------------------------------------------------------------------------------------------------------
+# emission
+
+FORM_DST = {"ADD", "ADDU", "SUB", "SUBU", "AND", "OR", "XOR", "NOR", "SLT", "SLTU", "DADD", "DADDU", "DSUB", "DSUBU",
+            "MOVZ", "MOVN", "MULT", "MULTU", "MULT1", "MULTU1", "MADD", "MADDU", "MADD1", "MADDU1",
+            "PADDW", "PSUBW", "PCGTW", "PMAXW", "PMINW", "PADDH", "PSUBH", "PCGTH", "PMAXH", "PMINH", "PADDB", "PSUBB",
+            "PSUBSB", "PADDUB", "PADDUW", "PCEQW", "PEXTLW", "PEXTUW", "PPACW", "PEXTLH", "PEXTUH", "PPACH", "PEXTLB",
+            "PEXTUB", "PPACB", "PEXT5", "PCPYLD", "PCPYUD", "PAND", "POR", "PXOR", "PNOR", "PROT3W", "PEXEW", "PEXCH",
+            "PCPYH", "PMULTH", "PMULTUW", "PMFHL_SH", "PMFHL_LW", "PMFHL_UW", "QFSRV", "PLZCW"}
+FORM_DTSA = {"SLL", "SRL", "SRA", "DSLL", "DSRL", "DSRA", "DSLL32", "DSRL32", "DSRA32",
+             "PSLLH", "PSRLH", "PSRAH", "PSLLW", "PSRLW", "PSRAW"}
+FORM_DTS = {"SLLV", "SRLV", "SRAV", "DSLLV", "DSRLV", "DSRAV"}
+FORM_ST = {"DIV", "DIVU", "DIV1", "DIVU1"}
+FORM_D = {"MFHI", "MFLO", "MFHI1", "MFLO1", "MFSA"}
+FORM_S = {"MTHI", "MTLO", "MTHI1", "MTLO1", "MTSA"}
+FORM_TSI = {"ADDI", "ADDIU", "SLTI", "SLTIU", "DADDI", "DADDIU", "LB", "LBU", "LH", "LHU", "LW", "LWU", "LD", "LQ",
+            "SB", "SH", "SW", "SD", "SQ", "LWL", "LWR", "LDL", "LDR", "SWL", "SWR", "SDL", "SDR", "LWC1", "SWC1",
+            "LQC2", "SQC2"}
+FORM_TSU = {"ANDI", "ORI", "XORI"}
+FORM_SU = {"MTSAB", "MTSAH"}
+FORM_TF = {"MFC1", "MTC1", "CFC1", "CTC1", "MFC0", "MTC0"}
+FORM_FFF = {"ADD_S", "SUB_S", "MUL_S", "DIV_S", "SQRT_S", "RSQRT_S", "ABS_S", "MOV_S", "NEG_S", "ADDA_S", "SUBA_S",
+            "MULA_S", "MADD_S", "MSUB_S", "MADDA_S", "MSUBA_S", "CVT_W_S", "CVT_S_W", "MAX_S", "MIN_S", "C_F_S",
+            "C_EQ_S", "C_LT_S", "C_LE_S"}
+NOOPS = {"NOP", "SYNC", "CACHE", "PREF", "EI", "DI", "TEQ", "TNE", "TGE", "TGEU", "TLT", "TLTU", "TEQI", "TNEI",
+         "TGEI", "TGEIU", "TLTI", "TLTIU"}
+
+COND = {
+    "BEQ": "B_EQ(c, {rs}, {rt})", "BEQL": "B_EQ(c, {rs}, {rt})", "BNE": "B_NE(c, {rs}, {rt})",
+    "BNEL": "B_NE(c, {rs}, {rt})", "BLEZ": "B_LEZ(c, {rs})", "BLEZL": "B_LEZ(c, {rs})", "BGTZ": "B_GTZ(c, {rs})",
+    "BGTZL": "B_GTZ(c, {rs})", "BLTZ": "B_LTZ(c, {rs})", "BLTZL": "B_LTZ(c, {rs})", "BGEZ": "B_GEZ(c, {rs})",
+    "BGEZL": "B_GEZ(c, {rs})", "BLTZAL": "B_LTZ(c, {rs})", "BGEZAL": "B_GEZ(c, {rs})", "BLTZALL": "B_LTZ(c, {rs})",
+    "BGEZALL": "B_GEZ(c, {rs})", "BC1F": "!B_C1(c)", "BC1T": "B_C1(c)", "BC1FL": "!B_C1(c)", "BC1TL": "B_C1(c)",
+    "BC0F": "!B_C0(c)", "BC0T": "B_C0(c)", "BC0FL": "!B_C0(c)", "BC0TL": "B_C0(c)",
+}
+
+
+def comment(i):
+    if r5900dis is None:
+        return ""
+    try:
+        mn, ops = r5900dis.text(i.w, i.pc)
+    except Exception:  # noqa: BLE001
+        return ""
+    return "  // %08x %s %s" % (i.pc, mn, ops)
+
+
+def simple(i):
+    """One instruction without control flow -> a C++ statement."""
+    n = i.name
+    if n in NOOPS:
+        return ";"
+    if n in FORM_DST:
+        return "I_%s(c, %d, %d, %d);" % (n, i.rd, i.rs, i.rt)
+    if n in FORM_DTSA:
+        return "I_%s(c, %d, %d, %d);" % (n, i.rd, i.rt, i.sa)
+    if n in FORM_DTS:
+        return "I_%s(c, %d, %d, %d);" % (n, i.rd, i.rt, i.rs)
+    if n in FORM_ST:
+        return "I_%s(c, %d, %d);" % (n, i.rs, i.rt)
+    if n in FORM_D:
+        return "I_%s(c, %d);" % (n, i.rd)
+    if n in FORM_S:
+        return "I_%s(c, %d);" % (n, i.rs)
+    if n in FORM_TSI:
+        return "I_%s(c, %d, %d, %d);" % (n, i.rt, i.rs, i.simm)
+    if n in FORM_TSU:
+        return "I_%s(c, %d, %d, 0x%xu);" % (n, i.rt, i.rs, i.imm)
+    if n in FORM_SU:
+        return "I_%s(c, %d, 0x%xu);" % (n, i.rs, i.imm)
+    if n == "LUI":
+        return "I_LUI(c, %d, 0x%xu);" % (i.rt, i.imm)
+    if n in FORM_TF:
+        return "I_%s(c, %d, %d);" % (n, i.rt, i.rd)
+    if n in FORM_FFF:
+        return "I_%s(c, %d, %d, %d);" % (n, i.sa, i.rd, i.rt)
+    if n == "SYSCALL":
+        return "rc::syscall(c, 0x%08xu);" % i.pc
+    if n == "BREAK":
+        return "rc::brk(c, 0x%08xu, 0x%xu);" % (i.pc, (i.w >> 6) & 0xFFFFF)
+    if n == "COP2":
+        return "rc::cop2(c, 0x%08xu);" % i.w
+    if n == "VCALLMS":
+        return "rc::vcallms(c, 0x%xu);" % ((i.w >> 6) & 0x7FFF)
+    if n == "VCALLMSR":
+        return "rc::vcallmsr(c);"
+    return 'rc::bad(c, 0x%08xu, 0x%08xu, "%s");' % (i.pc, i.w, n)
+
+
+def load_overrides():
+    out = set()
+    p = os.path.join(HERE, "overrides.txt")
+    if os.path.exists(p):
+        for line in open(p):
+            f = line.split("#")[0].split()
+            if len(f) == 2:
+                out.add((f[0], int(f[1], 0)))
+    return out
+
+
+OVERRIDES = load_overrides()
+
+
+class Emitter:
+    def __init__(self, code, funcs, tables, ns, core_ns, core_funcs):
+        self.code, self.funcs, self.tables, self.ns = code, funcs, tables, ns
+        self.image = code.im.name
+        self.starts = {f.start for f in funcs}
+        self.core_ns, self.core_funcs = core_ns, core_funcs
+        self.unknown_calls = set()
+        self.bad = defaultdict(int)
+
+    def callee(self, t):
+        """A direct call's C++ (as an expression without `c`): own function, resident one, or the dispatch."""
+        if (self.image, t) in OVERRIDES or ("core", t) in OVERRIDES:
+            return None
+        if t in self.starts:
+            return "f_%08x" % t
+        if self.core_funcs is not None and t in self.core_funcs:
+            return "%s::f_%08x" % (self.core_ns, t)
+        if not self.code.im.is_own_code(t):
+            self.unknown_calls.add(t)
+        return None
+
+    def call_stmt(self, t):
+        f = self.callee(t)
+        return ("%s(c);" % f) if f else ("rc::call(c, 0x%08xu);" % t)
+
+    def tail_stmt(self, t):
+        f = self.callee(t)
+        if f:
+            return "RC_TAIL return %s(c);" % f
+        return "RC_TAIL return rc::lookup(0x%08xu)(c);" % t
+
+    def function(self, f):
+        code = self.code
+        out = []
+        labels = set()
+        indirect = False
+        for pc in range(f.start, f.end, 4):
+            i = code.ins[pc]
+            if i.is_branch and not i.links and i.branch_target in f:
+                labels.add(i.branch_target)
+            elif i.name == "J" and i.jump_target in f:
+                labels.add(i.jump_target)
+            elif i.name == "JR" and i.rs != 31:
+                indirect = True
+                for _, t in self.tables.get(pc, ()):
+                    if t in f:
+                        labels.add(t)
+            if i.has_delay and (pc + 4) in labels:
+                labels.add(pc + 8)
+        # (a delay slot that is also a branch target: after the branch, `goto` past it)
+        for pc in list(labels):
+            j = code.ins.get(pc - 4)
+            if j is not None and j.has_delay and (pc - 4) >= f.start:
+                labels.add(pc + 4)
+        out.append("void f_%08x(Ctx& c) {" % f.start)
+        if indirect:
+            out.append("    const uint32_t ra0 = W(c, 31);")
+        out.append("    bool br = false; (void)br;")
+        pc = f.start
+        while pc < f.end:
+            i = code.ins[pc]
+            if pc in labels:
+                out.append("L_%08x:;" % pc)
+            if not i.has_delay:
+                out.append("    " + simple(i) + comment(i))
+                pc += 4
+                continue
+            ds_pc = pc + 4
+            ds = code.ins.get(ds_pc)
+            if ds is None or ds_pc >= f.end + 4:
+                out.append('    rc::bad(c, 0x%08xu, 0x%08xu, "delay slot past the code");' % (pc, i.w))
+                pc += 4
+                continue
+            if ds.has_delay:
+                ds_code = 'rc::bad(c, 0x%08xu, 0x%08xu, "branch in a delay slot");' % (ds.pc, ds.w)
+                self.bad["branch in delay slot"] += 1
+            else:
+                ds_code = simple(ds)
+            out.extend("    " + s for s in self.control(f, i, ds_code, comment(i) + " /" + comment(ds).strip("/ ")))
+            if ds_pc in labels:
+                if not i.ends_flow:
+                    out.append("    goto L_%08x;" % (pc + 8))
+                out.append("L_%08x:;" % ds_pc)
+                out.append("    " + ds_code + comment(ds))
+            pc += 8
+        out.append("    " + self.tail_stmt(f.end) if f.end in self.starts else
+                   '    rc::bad(c, 0x%08xu, 0, "fell off the end of the code");' % f.end)
+        out.append("}")
+        return out
+
+    def target(self, f, t):
+        if t in f:
+            return "goto L_%08x;" % t
+        return self.tail_stmt(t)
+
+    def control(self, f, i, ds, cm):
+        n, pc = i.name, i.pc
+        if n == "J":
+            return [ds + cm, self.target(f, i.jump_target)]
+        if n == "JAL":
+            return ["setw(c, 31, 0x%08xu);" % (pc + 8) + cm, ds, self.call_stmt(i.jump_target)]
+        if n == "JR":
+            if i.rs == 31:
+                return [ds + cm, "return;"]
+            cases = []
+            for _, t in self.tables.get(pc, ()):
+                if t in f and t not in [x for x, _ in cases]:
+                    cases.append((t, "goto L_%08x;" % t))
+            lines = ["{ const uint32_t t = W(c, %d);" % i.rs + cm, "  " + ds]
+            if cases:
+                lines.append("  switch (t) {")
+                lines += ["  case 0x%08xu: %s" % (t, s) for t, s in cases]
+                lines.append("  default: break; }")
+            lines += ["  if (t == ra0) return;", "  RC_TAIL return rc::lookup(t)(c); }"]
+            return lines
+        if n == "JALR":
+            return ["{ const uint32_t t = W(c, %d); setw(c, %d, 0x%08xu);" % (i.rs, i.rd, pc + 8) + cm,
+                    "  " + ds, "  rc::call(c, t); }"]
+        # conditional branches
+        cond = COND.get(n)
+        if cond is None:
+            self.bad[n] += 1
+            return ['rc::bad(c, 0x%08xu, 0x%08xu, "%s");' % (pc, i.w, n) + cm, ds]
+        cond = cond.format(rs=i.rs, rt=i.rt)
+        t = i.branch_target
+        link = ["setw(c, 31, 0x%08xu);" % (pc + 8)] if i.links else []
+        go = self.call_stmt(t) if i.links else self.target(f, t)
+        if i.likely:
+            return ["if (%s) {" % cond + cm] + ["  " + s for s in link] + ["  " + ds, "  " + go, "}"]
+        if i.always and not i.links:
+            return [ds + cm, go]
+        return ["br = %s;" % cond + cm] + link + [ds, "if (br) { %s }" % go]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# images
+
+def fnv1a64(b):
+    h = 0xCBF29CE484222325
+    for x in b:
+        h = ((h ^ x) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def text_bytes(im):
+    lo, hi = im.text_range()
+    buf = bytearray(hi - lo)
+    for s in im.code_segments():
+        buf[s.addr - lo:s.end - lo] = s.data
+    return bytes(buf)
+
+
+def ghidra_starts(name):
+    p = os.path.join(HERE, "..", "..", "work", "decomp", name, "functions.tsv")
+    if not os.path.exists(p):
+        return None
+    out = set()
+    for line in open(p):
+        f = line.split("\t")
+        if f and f[0] != "address":
+            out.add(int(f[0], 16))
+    return out
+
+
+def seeds_file(name):
+    p = os.path.join(HERE, "seeds", name + ".txt")
+    out = set()
+    if os.path.exists(p):
+        for line in open(p):
+            line = line.split("#")[0].strip()
+            if line:
+                out.add(int(line, 0))
+    return out
+
+
+def core_seeds_from(overlays, core_code):
+    """The resident functions the overlays call or point at."""
+    out = set()
+    for im in overlays:
+        oc = Code(im)
+        out |= {a for a in jal_targets(oc) if core_code.own(a)}
+        out |= lui_pairs(oc, core_code.own)
+        out |= data_pointers(im, core_code.own, set())
+    return out
+
+
+def write_image(out_dir, im, code, funcs, tables, core_funcs):
+    ns = "img_" + im.name
+    d = os.path.join(out_dir, im.name)
+    os.makedirs(d, exist_ok=True)
+    em = Emitter(code, funcs, tables, ns, "rac2::rc::img_core", core_funcs if im.name != "core" else None)
+    with open(os.path.join(d, "decls.h"), "w") as f:
+        f.write("// generated by tools/recomp/recomp.py from the user's disc: not to be committed\n#pragma once\n")
+        f.write("#include <runtime/recomp/rc_ops.h>\n")
+        if im.name != "core":
+            f.write('#include "../core/decls.h"\n')
+        f.write("namespace rac2::rc::%s {\n" % ns)
+        for fn in funcs:
+            f.write("void f_%08x(Ctx& c);\n" % fn.start)
+        f.write("}\n")
+    files = []
+    for k in range(0, len(funcs), FUNCS_PER_FILE):
+        name = "fn_%03d.cpp" % (k // FUNCS_PER_FILE)
+        files.append(name)
+        with open(os.path.join(d, name), "w") as f:
+            f.write("// generated by tools/recomp/recomp.py from the user's disc: not to be committed\n")
+            f.write('#include "decls.h"\nnamespace rac2::rc::%s {\n' % ns)
+            for fn in funcs[k:k + FUNCS_PER_FILE]:
+                f.write("\n".join(em.function(fn)) + "\n\n")
+            f.write("}\n")
+    lo, hi = im.text_range()
+    with open(os.path.join(d, "image.cpp"), "w") as f:
+        f.write("// generated by tools/recomp/recomp.py from the user's disc: not to be committed\n")
+        f.write('#include "decls.h"\nnamespace rac2::rc::%s {\nnamespace {\nconst FnEntry kFns[] = {\n' % ns)
+        for fn in funcs:
+            f.write("    {0x%08xu, f_%08x},\n" % (fn.start, fn.start))
+        f.write("};\nconst ImageDesc kImage{\"%s\", 0x%08xu, 0x%08xu, 0x%016xull, kFns, %du};\n}  // namespace\n"
+                % (im.name, lo, hi, fnv1a64(text_bytes(im)), len(funcs)))
+        f.write("const ImageDesc* image() { return &kImage; }\n}\n")
+    return files, em
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    iso = argv[0]
+    check = argv[1] == "--check"
+    out_dir = None if check else argv[1]
+    names = argv[2:] or images.all_names()
+    need = list(dict.fromkeys(["core"] + names)) if "core" in names else list(dict.fromkeys(names))
+    ims = {im.name: im for im in images.load(iso, need if not ("core" in names) else images.all_names())}
+    core_im = ims.get("core") or images.load(iso, ["core"])[0]
+    core_code = Code(core_im)
+    core_funcs = None
+    results = {}
+    if "core" in names:
+        extra = core_seeds_from([im for n, im in ims.items() if n != "core"], core_code) | seeds_file("core")
+        funcs, tables = discover(core_code, extra)
+        core_funcs = {f.start for f in funcs}
+        results["core"] = (core_code, funcs, tables)
+    for n in names:
+        if n == "core":
+            continue
+        code = Code(ims[n])
+        funcs, tables = discover(code, seeds_file(n))
+        results[n] = (code, funcs, tables)
+    if core_funcs is None:
+        # an overlay alone: the resident functions it calls exist when core is generated alongside
+        funcs, _ = discover(core_code, seeds_file("core"))
+        core_funcs = {f.start for f in funcs}
+    for n, (code, funcs, tables) in results.items():
+        g = ghidra_starts(n)
+        own = {f.start for f in funcs}
+        msg = "%-8s %6d functions, %4d jump tables" % (n, len(funcs), len(tables))
+        if g is not None:
+            gown = {a for a in g if code.own(a)}
+            msg += "; Ghidra %d: %d not found here, %d only here" % (len(gown), len(gown - own), len(own - gown))
+        print(msg)
+        if check:
+            continue
+        files, em = write_image(out_dir, code.im, code, funcs, tables, core_funcs)
+        if em.unknown_calls:
+            print("   %d call targets outside the image's functions (dispatched at run time)" % len(em.unknown_calls))
+        for k, v in sorted(em.bad.items()):
+            print("   %s: %d" % (k, v))
+    if not check:
+        with open(os.path.join(out_dir, "images.cpp"), "w") as f:
+            f.write("// generated by tools/recomp/recomp.py: the generated images\n")
+            f.write("#include <runtime/recomp/rc_runtime.h>\n")
+            for n in results:
+                f.write("namespace rac2::rc::img_%s { const ImageDesc* image(); }\n" % n)
+            f.write("namespace rac2::rc {\nvoid register_generated_images() {\n")
+            for n in results:
+                f.write("    register_image(img_%s::image());\n" % n)
+            f.write("}\n}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

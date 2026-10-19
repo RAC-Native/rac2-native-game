@@ -251,7 +251,7 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
     auto one = [&](uint32_t id, uint32_t at) {
         Op op;
         op.id = id;
-        for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = ee_read<uint32_t>(at + i * 4);
+        for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = at != 0 ? ee_read<uint32_t>(at + i * 4) : 0;  // (no send buffer: none)
         op.reply = command(io, id, op.w);
         const int32_t r = op.reply;
         if (rec) record(std::move(op));

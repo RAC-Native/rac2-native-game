@@ -1,0 +1,177 @@
+// See game.h.
+#include "host/game.h"
+
+#include <formats/iso9660.h>
+#include <runtime/ee/ps2_fpu.h>
+#include <runtime/iop/snd989_stream.h>
+#include <runtime/kernel/ee_memory.h>
+#include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_gpu.h>
+#include <runtime/recomp/rc_hw.h>
+#include <runtime/recomp/rc_iop.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_libkernel.h>
+#include <runtime/recomp/rc_pad.h>
+#include <runtime/recomp/rc_runtime.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+
+namespace rac2::rc {
+void register_generated_images();
+}
+
+namespace rac2::host {
+
+namespace {
+
+std::uint32_t rd32(const std::vector<std::uint8_t>& b, std::size_t o) {
+    std::uint32_t v;
+    std::memcpy(&v, b.data() + o, 4);
+    return v;
+}
+
+// The boot ELF named by SYSTEM.CNF's BOOT2 line ("cdrom0:\SCUS_972.68;1").
+bool boot_elf(const formats::Iso& iso, std::string& name, std::vector<std::uint8_t>& elf) {
+    std::vector<std::uint8_t> cnf;
+    if (!iso.read_file("SYSTEM.CNF", cnf)) return false;
+    const std::string s(cnf.begin(), cnf.end());
+    const std::size_t p = s.find("BOOT2");
+    if (p == std::string::npos) return false;
+    const std::size_t a = s.find('\\', p), e = s.find(';', p);
+    if (a == std::string::npos || e == std::string::npos) return false;
+    name = s.substr(a + 1, e - a - 1);
+    return iso.read_file(name, elf);
+}
+
+}  // namespace
+
+bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& error) {
+    std::string name;
+    std::vector<std::uint8_t> elf;
+    if (!boot_elf(iso, name, elf)) {
+        error = "no boot ELF on the disc";
+        return false;
+    }
+    init_memory();
+    std::uint8_t* ram = ee_detail::g_ram;
+    const std::uint32_t entry = rd32(elf, 0x18), phoff = rd32(elf, 0x1c);
+    std::uint16_t phnum;
+    std::memcpy(&phnum, elf.data() + 0x2c, 2);
+    for (std::uint32_t i = 0; i < phnum; ++i) {
+        const std::size_t ph = phoff + 32u * i;
+        if (rd32(elf, ph) != 1) continue;  // PT_LOAD
+        const std::uint32_t off = rd32(elf, ph + 4), vaddr = rd32(elf, ph + 8), filesz = rd32(elf, ph + 16), memsz = rd32(elf, ph + 20);
+        std::memset(ram + vaddr, 0, memsz);
+        std::memcpy(ram + vaddr, elf.data() + off, filesz);
+    }
+    rc::register_generated_images();
+    rc::libkernel_register();
+    rc::game_register();
+    rc::pad_register();
+    rc::iop_start(&iso, iso_path.c_str());
+    rc::hw_install();
+    rc::gpu_install();
+    ps2fpu::enter_ee_rounding();
+    rc::kernel_boot(entry, "cdrom0:\\" + name + ";1");
+    return true;
+}
+
+bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running) {
+    rc::pad_vsync();
+    const bool shown = rc::gpu_vsync(rgba, w, h);
+    snd989_stream_vsync();
+    running = rc::kernel_frame();
+    return shown;
+}
+
+GameThread::~GameThread() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+}
+
+bool GameThread::start(const std::string& iso_path, std::string& error) {
+    iso_ = std::make_unique<formats::Iso>();
+    if (!iso_->open(iso_path)) {
+        error = iso_->error();
+        return false;
+    }
+    iso_path_ = iso_path;
+    thread_ = std::thread([this] { run(); });
+    // wait for the boot's answer
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(boot_m_);
+            if (boot_done_) {
+                if (!boot_ok_) error = boot_error_;
+                return boot_ok_;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
+bool GameThread::picture(std::vector<std::uint32_t>& rgba, int& w, int& h, std::uint64_t& serial) {
+    std::lock_guard<std::mutex> lock(m_);
+    if (serial_ == serial || pic_.empty()) return false;
+    rgba = pic_;
+    w = pw_;
+    h = ph_;
+    serial = serial_;
+    return true;
+}
+
+void GameThread::set_pad(const rc::PadState& s) {
+    std::lock_guard<std::mutex> lock(m_);
+    pad_ = s;
+}
+
+void GameThread::run() {
+    {
+        std::string err;
+        const bool ok = game_boot(*iso_, iso_path_, err);
+        std::lock_guard<std::mutex> lock(boot_m_);
+        boot_ok_ = ok;
+        boot_error_ = err;
+        boot_done_ = true;
+        if (!ok) return;
+    }
+    using clock = std::chrono::steady_clock;
+    const auto period = std::chrono::nanoseconds(16683350);  // 1 / 59.94 s
+    auto next = clock::now();
+    std::vector<std::uint32_t> pic;
+    int w = 0, h = 0;
+    while (!stop_) {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            rc::pad_set(0, pad_);
+        }
+        bool running = true;
+        const bool shown = game_vsync(pic, w, h, running);
+        vsyncs_.fetch_add(1, std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            if (shown) {
+                pic_.swap(pic);
+                pw_ = w;
+                ph_ = h;
+            } else {
+                std::fill(pic_.begin(), pic_.end(), 0u);
+            }
+            ++serial_;
+        }
+        if (!running) {
+            std::fprintf(stderr, "rac2: the game exited\n");
+            break;
+        }
+        next += period;
+        const auto now = clock::now();
+        if (next > now) std::this_thread::sleep_until(next);
+        else if (now - next > std::chrono::milliseconds(100)) next = now;  // (behind: no catching up)
+    }
+    exited_ = true;
+}
+
+}  // namespace rac2::host

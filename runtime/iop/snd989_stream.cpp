@@ -73,6 +73,8 @@ struct Snd989Streams {
     uint32_t size = 0;  // the buffer per stream
     std::vector<Stream> streams;
     uint32_t status_addr = 0;  // command 0: the EE word cleared when a game read is done
+    int read_state = 0;        // a game read (0x38) in flight: 0 none, 1 done well, 2 failed (told at the next vsync)
+    int read_polls = 0;        // its status word polled since
     std::array<int32_t, 16> master{};
     uint32_t cached = 0xffffffffu;  // disc_bytes' sector
     uint8_t sec[kSector];
@@ -375,6 +377,19 @@ void snd989_stream_group_pause(Snd989Streams* io, uint32_t mask, bool pause) {
     }
 }
 
+namespace {
+// A game read (0x38) told done: the error word (status + 0x10) and the status word cleared.
+void finish_game_read(Snd989Streams& io) {
+    if (io.read_state == 0) return;
+    if (io.status_addr != 0) {
+        ee_write<uint32_t>(io.status_addr + 0x10, io.read_state == 1 ? 0u : 0xffffffffu);
+        ee_write<uint32_t>(io.status_addr, 0);
+    }
+    io.read_state = 0;
+    io.read_polls = 0;
+}
+}  // namespace
+
 // The stream commands, the IRX's handlers by the table 0x17bdc (see the file's head).
 // orig: (host) the IRX's command dispatch 0x15d4 for the stream ids
 bool snd989_stream_command(Snd989Streams* io, snd::Player& p, uint32_t id, const uint32_t* args, int32_t& result) {
@@ -448,15 +463,17 @@ bool snd989_stream_command(Snd989Streams* io, snd::Player& p, uint32_t id, const
     case 0x34:  // stop all
         for (Stream& s : st().streams) stream_free(s, "0x34");
         return true;
-    case 0x36: result = 1; return true;  // the reader idle (the host reads at once)
-    case 0x37: return true;              // a read broken off (none in flight)
+    case 0x36: result = st().read_state == 0 ? 1 : 0; return true;  // the reader idle
+    case 0x37:  // a read broken off: told done now
+        if (!st().mirror) finish_game_read(st());
+        return true;
     case 0x38: {  // a disc read for the game: sector, count, EE address
         if (st().mirror) return true;  // (the EE's RAM is the game's IOP's to write)
-        const bool ok = disc_read_ee(a(2), a(0), a(1));
-        if (st().status_addr != 0) {
-            ee_write<uint32_t>(st().status_addr + 0x10, ok ? 0u : 0xffffffffu);
-            ee_write<uint32_t>(st().status_addr, 0);
-        }
+        // The data land now, the status word is cleared at the next vsync: the EE library's completion
+        // callback must not run inside the call that started the read (the caller marks its read in flight
+        // after the call returns; level00's loader 0x32e4f8 would wait forever).
+        st().read_state = disc_read_ee(a(2), a(0), a(1)) ? 1 : 2;
+        st().read_polls = 0;
         return true;
     }
     case 0x4f: {  // started (0x108f8)
@@ -514,6 +531,17 @@ std::string snd989_stream_describe(Snd989Streams* io) {
         out += b;
     }
     return out;
+}
+
+// orig: (host) the CD's read done (the IRX's read thread waking): a game read started before this vsync told done.
+void snd989_stream_vsync() {
+    finish_game_read(game_streams());
+}
+
+void snd989_stream_poll(uint32_t lo, uint32_t hi) {
+    Snd989Streams& io = game_streams();
+    if (io.read_state == 0 || io.status_addr == 0 || io.status_addr < lo || io.status_addr > hi) return;
+    if (++io.read_polls >= 2) finish_game_read(io);
 }
 
 }  // namespace rac2

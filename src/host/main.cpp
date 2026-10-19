@@ -1,21 +1,33 @@
-// rac2-native's entry point: the host shell (SDL3 window, the renderer, the event loop). No game logic.
+// rac2-native's entry point: the host shell (SDL3 window, the renderer, the event loop) and, given the player's ISO,
+// the recompiled game on its own thread (host/game.h): its picture drawn each frame, the keyboard and the first
+// gamepad as the DualShock 2 in port 1.
+//
+// usage: rac2-native [--frames N] [<iso>]
+//   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
+//             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return start, Tab select, 1 2 3 4 d-pad up right down left
 #include "host/debug_overlay.h"
 #include "render/vk/vk_renderer.h"
+#ifdef RAC2_HAVE_GAME
+#include "host/game.h"
+#endif
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <imgui.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace rac2::host {
 namespace {
 
 struct Options {
     long frames = -1;  // --frames N: render N frames, then exit 0 (non-interactive checks); -1 runs until quit
+    std::string iso;   // the player's disc: the game runs
 };
 
 bool parse_args(int argc, char** argv, Options& opt) {
@@ -24,6 +36,8 @@ bool parse_args(int argc, char** argv, Options& opt) {
             char* end = nullptr;
             opt.frames = std::strtol(argv[++i], &end, 10);
             if (!end || *end || opt.frames < 0) return false;
+        } else if (argv[i][0] != '-' && opt.iso.empty()) {
+            opt.iso = argv[i];
         } else {
             return false;
         }
@@ -35,6 +49,78 @@ void toggle_fullscreen(SDL_Window* window) {
     const bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
     SDL_SetWindowFullscreen(window, !fullscreen);
 }
+
+#ifdef RAC2_HAVE_GAME
+// The controller from the keyboard and the first gamepad (either's presses count; a stick off centre wins).
+struct Input {
+    SDL_Gamepad* pad = nullptr;
+
+    void open_first() {
+        if (pad != nullptr) return;
+        int n = 0;
+        SDL_JoystickID* ids = SDL_GetGamepads(&n);
+        if (ids != nullptr && n > 0) {
+            pad = SDL_OpenGamepad(ids[0]);
+            if (pad != nullptr) std::fprintf(stderr, "rac2-native: gamepad %s\n", SDL_GetGamepadName(pad));
+        }
+        SDL_free(ids);
+    }
+    void closed(SDL_JoystickID id) {
+        if (pad != nullptr && SDL_GetGamepadID(pad) == id) {
+            SDL_CloseGamepad(pad);
+            pad = nullptr;
+        }
+    }
+
+    static std::uint8_t axis(Sint16 v) { return static_cast<std::uint8_t>((static_cast<int>(v) + 32768) >> 8); }
+
+    rc::PadState state(bool keys_free) const {
+        rc::PadState s;
+        s.connected = true;
+        const bool* k = SDL_GetKeyboardState(nullptr);
+        auto key = [&](SDL_Scancode c) { return keys_free && k[c]; };
+        struct Map { SDL_Scancode c; std::uint16_t b; };
+        static const Map keys[] = {
+            {SDL_SCANCODE_SPACE, rc::kPadCross}, {SDL_SCANCODE_J, rc::kPadSquare}, {SDL_SCANCODE_L, rc::kPadCircle},
+            {SDL_SCANCODE_I, rc::kPadTriangle}, {SDL_SCANCODE_LSHIFT, rc::kPadR1}, {SDL_SCANCODE_LCTRL, rc::kPadL1},
+            {SDL_SCANCODE_Q, rc::kPadL2}, {SDL_SCANCODE_E, rc::kPadR2}, {SDL_SCANCODE_RETURN, rc::kPadStart},
+            {SDL_SCANCODE_TAB, rc::kPadSelect}, {SDL_SCANCODE_1, rc::kPadUp}, {SDL_SCANCODE_2, rc::kPadRight},
+            {SDL_SCANCODE_3, rc::kPadDown}, {SDL_SCANCODE_4, rc::kPadLeft},
+        };
+        for (const Map& m : keys)
+            if (key(m.c)) s.buttons |= m.b;
+        auto stick = [](bool neg, bool pos) -> std::uint8_t { return neg == pos ? 0x80 : neg ? 0x00 : 0xff; };
+        s.lx = stick(key(SDL_SCANCODE_A), key(SDL_SCANCODE_D));
+        s.ly = stick(key(SDL_SCANCODE_W), key(SDL_SCANCODE_S));
+        s.rx = stick(key(SDL_SCANCODE_LEFT), key(SDL_SCANCODE_RIGHT));
+        s.ry = stick(key(SDL_SCANCODE_UP), key(SDL_SCANCODE_DOWN));
+        if (pad != nullptr) {
+            struct PMap { SDL_GamepadButton g; std::uint16_t b; };
+            static const PMap buttons[] = {
+                {SDL_GAMEPAD_BUTTON_SOUTH, rc::kPadCross}, {SDL_GAMEPAD_BUTTON_EAST, rc::kPadCircle},
+                {SDL_GAMEPAD_BUTTON_WEST, rc::kPadSquare}, {SDL_GAMEPAD_BUTTON_NORTH, rc::kPadTriangle},
+                {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, rc::kPadL1}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, rc::kPadR1},
+                {SDL_GAMEPAD_BUTTON_START, rc::kPadStart}, {SDL_GAMEPAD_BUTTON_BACK, rc::kPadSelect},
+                {SDL_GAMEPAD_BUTTON_LEFT_STICK, rc::kPadL3}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, rc::kPadR3},
+                {SDL_GAMEPAD_BUTTON_DPAD_UP, rc::kPadUp}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, rc::kPadRight},
+                {SDL_GAMEPAD_BUTTON_DPAD_DOWN, rc::kPadDown}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, rc::kPadLeft},
+            };
+            for (const PMap& m : buttons)
+                if (SDL_GetGamepadButton(pad, m.g)) s.buttons |= m.b;
+            if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000) s.buttons |= rc::kPadL2;
+            if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000) s.buttons |= rc::kPadR2;
+            auto merge = [](std::uint8_t& dst, Sint16 v) {
+                if (v > 6000 || v < -6000) dst = axis(v);  // (a dead zone: the keyboard's value otherwise)
+            };
+            merge(s.lx, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX));
+            merge(s.ly, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY));
+            merge(s.rx, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX));
+            merge(s.ry, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY));
+        }
+        return s;
+    }
+};
+#endif
 
 int run(const Options& opt) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
@@ -63,8 +149,27 @@ int run(const Options& opt) {
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
 
+#ifdef RAC2_HAVE_GAME
+            std::unique_ptr<GameThread> game;
+            Input input;
+            std::vector<std::uint32_t> picture;
+            int pw = 0, ph = 0;
+            std::uint64_t serial = 0;
+            if (!opt.iso.empty()) {
+                game = std::make_unique<GameThread>();
+                std::string game_error;
+                if (!game->start(opt.iso, game_error)) {
+                    std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
+                    status = 1;
+                    game.reset();
+                }
+                input.open_first();
+            }
+#else
+            if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: built without the generated code (tools/recomp/recomp.py): no game\n");
+#endif
             long frames = 0;
-            bool running = true;
+            bool running = status == 0;
             while (running && (opt.frames < 0 || frames < opt.frames)) {
                 SDL_Event e;
                 while (SDL_PollEvent(&e)) {
@@ -73,6 +178,10 @@ int run(const Options& opt) {
                     case SDL_EVENT_QUIT:
                     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
                     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2); break;
+#ifdef RAC2_HAVE_GAME
+                    case SDL_EVENT_GAMEPAD_ADDED: input.open_first(); break;
+                    case SDL_EVENT_GAMEPAD_REMOVED: input.closed(e.gdevice.which); break;
+#endif
                     case SDL_EVENT_KEY_DOWN:
                         if (imgui_keys || e.key.repeat) break;
                         if (e.key.key == SDLK_ESCAPE) running = false;
@@ -88,8 +197,30 @@ int run(const Options& opt) {
                     SDL_Delay(16);  // nothing to present into; do not spin
                     continue;
                 }
+#ifdef RAC2_HAVE_GAME
+                if (game) {
+                    game->set_pad(input.state(!ImGui::GetIO().WantCaptureKeyboard));
+                    if (game->exited()) running = false;
+                }
+#endif
                 if (!renderer->begin_frame()) continue;  // swapchain rebuilt or not drawable: try again
                 overlay.build_frame();
+#ifdef RAC2_HAVE_GAME
+                if (game) {
+                    game->picture(picture, pw, ph, serial);
+                    if (std::getenv("RAC2_DEBUG_PICTURE") != nullptr && frames % 120 == 0) {
+                        std::size_t lit = 0;
+                        for (std::uint32_t px : picture) lit += (px & 0xffffff) != 0;
+                        std::fprintf(stderr, "[host] frame %ld: vsync %llu picture %dx%d lit %zu\n", frames,
+                                     static_cast<unsigned long long>(game->vsyncs()), pw, ph, lit);
+                    }
+                    renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
+                    if (!picture.empty()) renderer->draw_picture(picture.data(), pw, ph, 4.0f / 3.0f);
+                    renderer->end_frame();
+                    ++frames;
+                    continue;
+                }
+#endif
                 renderer->clear({0.08f, 0.10f, 0.16f, 1.0f});
                 renderer->draw_test_triangle({0.95f, 0.55f, 0.10f, 1.0f});
                 renderer->end_frame();
@@ -109,7 +240,7 @@ int run(const Options& opt) {
 int main(int argc, char** argv) {
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
-        std::fprintf(stderr, "usage: rac2-native [--frames N]\n");
+        std::fprintf(stderr, "usage: rac2-native [--frames N] [<iso>]\n");
         return 2;
     }
     return rac2::host::run(opt);

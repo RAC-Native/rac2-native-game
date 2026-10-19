@@ -1,0 +1,322 @@
+// The hardware registers: see rc_hw.h. Layouts: the EE User's Manual (DMAC, timers), the GS User's Manual (CSR).
+#include <runtime/recomp/rc_hw.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_runtime.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <unordered_map>
+#include <utility>
+
+namespace rac2::rc {
+
+namespace {
+
+// The registers' storage: 0x1000_0000..0x1000_ffff (EE), 0x1200_0000..0x1200_1fff (GS privileged), else a map.
+uint32_t g_ee_regs[0x10000 / 4];
+uint32_t g_gs_regs[0x2000 / 4];
+std::unordered_map<uint32_t, uint32_t> g_other;
+bool g_trace = false;
+
+uint32_t& reg(uint32_t a) {
+    if (a - 0x10000000u < 0x10000u) return g_ee_regs[(a - 0x10000000u) >> 2];
+    if (a - 0x12000000u < 0x2000u) return g_gs_regs[(a - 0x12000000u) >> 2];
+    return g_other[a];
+}
+
+DmaSink g_sink[3];  // VIF0, VIF1, GIF
+HwGsLink g_gs;
+uint64_t g_finish_seen = 0;  // the FINISH writes CSR.FINISH has shown
+
+constexpr uint32_t kDStat = 0x1000e010u, kIStat = 0x1000f000u;
+// The channels' register blocks, by channel number.
+constexpr uint32_t kChannel[10] = {0x10008000u, 0x10009000u, 0x1000a000u, 0x1000b000u, 0x1000b400u,
+                                   0x1000c000u, 0x1000c400u, 0x1000c800u, 0x1000d000u, 0x1000d400u};
+const char* const kChannelName[10] = {"VIF0", "VIF1", "GIF", "fromIPU", "toIPU", "SIF0", "SIF1", "SIF2", "fromSPR", "toSPR"};
+
+int channel_of(uint32_t chcr_addr) {
+    for (int ch = 0; ch < 10; ++ch)
+        if (kChannel[ch] == chcr_addr) return ch;
+    return -1;
+}
+
+// A quadword of EE memory a DMA address names: RAM (any mirror), or the scratchpad (bit 31: the SPR).
+uint8_t* dma_ptr(uint32_t a) {
+    if (a & 0x80000000u) return ee_detail::g_spr + (a & 0x3ff0u);
+    return ee_detail::g_ram + (a & 0x01fffff0u);
+}
+
+void dma_spr(int ch) {
+    const uint32_t base = kChannel[ch];
+    const uint32_t chcr = reg(base);
+    uint32_t madr = reg(base + 0x10), qwc = reg(base + 0x20) & 0xffff, tadr = reg(base + 0x30);
+    uint32_t sadr = reg(base + 0x80) & 0x3ff0u;
+    auto copy_q = [&](uint32_t ram, uint32_t n) {
+        for (uint32_t q = 0; q < n; ++q) {
+            uint8_t* r = dma_ptr(ram + q * 16);
+            uint8_t* s = ee_detail::g_spr + ((sadr + q * 16) & 0x3ff0u);
+            if (ch == 9) std::memcpy(s, r, 16);
+            else std::memcpy(r, s, 16);
+        }
+        sadr = (sadr + n * 16) & 0x3ff0u;
+        return ram + n * 16;
+    };
+    const uint32_t mode = (chcr >> 2) & 3;
+    if (mode == 0) {  // normal
+        madr = copy_q(madr, qwc);
+        reg(base + 0x10) = madr;
+        reg(base + 0x20) = 0;
+    } else if (mode == 1 && ch == 9) {  // source chain (toSPR)
+        for (int guard = 0; guard < 65536; ++guard) {
+            uint64_t tag;
+            std::memcpy(&tag, dma_ptr(tadr), 8);
+            const uint32_t tq = static_cast<uint32_t>(tag & 0xffff), id = static_cast<uint32_t>(tag >> 28) & 7;
+            const uint32_t ta = static_cast<uint32_t>(tag >> 32) & 0x7ffffff0u;
+            bool end = false;
+            switch (id) {
+            case 0: copy_q(ta, tq); end = true; break;                  // refe
+            case 1: copy_q(tadr + 16, tq); tadr += 16 + tq * 16; break;  // cnt
+            case 2: copy_q(tadr + 16, tq); tadr = ta; break;             // next
+            case 3: case 4: copy_q(ta, tq); tadr += 16; break;           // ref / refs
+            case 7: copy_q(tadr + 16, tq); end = true; break;            // end
+            default: end = true; break;                                 // call / ret: not used by the game
+            }
+            if (end || (((tag >> 31) & 1) && (chcr & 0x80u))) break;     // IRQ + TIE stops the chain
+        }
+        reg(base + 0x30) = tadr;
+        reg(base + 0x20) = 0;
+    } else {
+        std::fprintf(stderr, "[hw] %s DMA mode %u not modelled\n", kChannelName[ch], mode);
+    }
+    reg(base + 0x80) = sadr;
+}
+
+// A source chain (VIF0 / VIF1 / GIF; the EE User's Manual's DMAtag): from TADR until an end tag, or a tag with IRQ
+// when CHCR.TIE is set. The data go to the channel's sink; MADR / TADR / QWC / CHCR's tag field / ASR0..1 are left
+// as the DMAC leaves them.
+void dma_chain(int ch) {
+    const uint32_t base = kChannel[ch];
+    uint32_t& chcr = reg(base);
+    uint32_t tadr = reg(base + 0x30);
+    const bool tte = (chcr & 0x40u) != 0, tie = (chcr & 0x80u) != 0;
+    const DmaSink& sink = g_sink[ch];
+    for (int guard = 0; guard < 1000000; ++guard) {
+        uint64_t tag[2];
+        std::memcpy(tag, dma_ptr(tadr), 16);
+        const uint32_t qwc = static_cast<uint32_t>(tag[0] & 0xffff), id = static_cast<uint32_t>(tag[0] >> 28) & 7;
+        const uint32_t addr = static_cast<uint32_t>(tag[0] >> 32) & 0x7ffffff0u;
+        const uint32_t addr_spr = static_cast<uint32_t>(tag[0] >> 32) & 0x80000000u ? addr | 0x80000000u : addr;
+        chcr = (chcr & 0xffffu) | (static_cast<uint32_t>(tag[0]) & 0xffff0000u);
+        uint32_t madr = tadr + 16, next = 0;
+        bool end = false;
+        uint32_t asp = (chcr >> 4) & 3;
+        switch (id) {
+        case 0: madr = addr_spr; end = true; break;           // refe
+        case 1: next = tadr + 16 + qwc * 16; break;           // cnt
+        case 2: next = addr; break;                           // next
+        case 3: case 4: madr = addr_spr; next = tadr + 16; break;  // ref / refs
+        case 5:                                               // call: the return address pushed
+            reg(base + 0x40 + asp * 0x10) = tadr + 16 + qwc * 16;
+            asp = std::min(asp + 1, 2u);
+            next = addr;
+            break;
+        case 6:  // ret: popped, or the end with none
+            if (asp == 0) end = true;
+            else {
+                --asp;
+                next = reg(base + 0x40 + asp * 0x10);
+            }
+            break;
+        case 7: end = true; break;  // end
+        }
+        chcr = (chcr & ~0x30u) | (asp << 4);
+        if (sink) {
+            if (tte) sink(reinterpret_cast<const uint8_t*>(&tag[1]), 0, true);
+            sink(dma_ptr(madr), qwc, false);
+        }
+        reg(base + 0x10) = madr + qwc * 16;
+        reg(base + 0x20) = 0;
+        if (!end) tadr = next;
+        reg(base + 0x30) = tadr;
+        if (end || (tie && (tag[0] >> 31) & 1)) return;
+    }
+    std::fprintf(stderr, "[hw] %s DMA chain at %08x does not end\n", kChannelName[ch], tadr);
+}
+
+void dma_start(int ch) {
+    const uint32_t base = kChannel[ch];
+    if (g_trace)
+        std::fprintf(stderr, "[hw] DMA %s chcr %08x madr %08x qwc %u tadr %08x\n", kChannelName[ch], reg(base), reg(base + 0x10),
+                     reg(base + 0x20) & 0xffff, reg(base + 0x30));
+    const uint32_t mode = (reg(base) >> 2) & 3;
+    if (ch == 8 || ch == 9) {
+        dma_spr(ch);
+    } else if (ch == 1 && (reg(base) & 1u) == 0) {  // VIF1 towards memory: the GS's local -> host transfer
+        const uint32_t qwc = reg(base + 0x20) & 0xffff;
+        uint32_t madr = reg(base + 0x10), got = 0;
+        if (g_gs.read != nullptr) {
+            for (uint32_t q = 0; q < qwc; ++q, madr += 16)
+                if (g_gs.read(dma_ptr(madr), 1) == 0) break;
+                else ++got;
+        }
+        if (got < qwc) std::fprintf(stderr, "[hw] VIF1 DMA from the GS: %u of %u quadwords\n", got, qwc);
+        reg(base + 0x10) = madr;
+        reg(base + 0x20) = 0;
+    } else if (ch <= 2) {
+        if (!g_sink[ch]) {
+            static bool said[3] = {};
+            if (!said[ch]) {
+                said[ch] = true;
+                std::fprintf(stderr, "[hw] %s DMA: its data not taken (yet)\n", kChannelName[ch]);
+            }
+        }
+        if (mode == 1) {
+            dma_chain(ch);
+        } else {  // normal (or interleave: as normal)
+            const uint32_t qwc = reg(base + 0x20) & 0xffff;
+            if (g_sink[ch]) g_sink[ch](dma_ptr(reg(base + 0x10)), qwc, false);
+            reg(base + 0x10) += qwc * 16;
+            reg(base + 0x20) = 0;
+        }
+    } else {
+        reg(base + 0x20) = 0;
+    }
+    reg(base) &= ~0x100u;  // STR: done
+    reg(kDStat) |= 1u << ch;
+    if (reg(kDStat) & (1u << (16 + ch))) kernel_dmac(ch);
+}
+
+// --- timers: counting on the host's clock -----------------------------------------------------------------------
+struct Timer {
+    uint32_t base = 0;  // the count at t0
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+};
+Timer g_timer[4];
+
+int timer_of(uint32_t a) {
+    if (a < 0x10000000u || a >= 0x10002000u) return -1;
+    return static_cast<int>((a - 0x10000000u) >> 11);
+}
+
+uint32_t timer_count(int t) {
+    const uint32_t mode = reg(0x10000000u + t * 0x800u + 0x10);
+    if ((mode & 0x80u) == 0) return g_timer[t].base;  // CUE: stopped
+    static constexpr double kHz[4] = {147456000.0, 147456000.0 / 16, 147456000.0 / 256, 15734.0};
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_timer[t].t0).count();
+    return (g_timer[t].base + static_cast<uint32_t>(s * kHz[mode & 3])) & 0xffffu;
+}
+
+void timer_restart(int t, uint32_t count) {
+    g_timer[t].base = count & 0xffffu;
+    g_timer[t].t0 = std::chrono::steady_clock::now();
+}
+
+// --- the registers ---------------------------------------------------------------------------------------------------
+uint32_t hw_read32(uint32_t a) {
+    if (const int t = timer_of(a); t >= 0 && (a & 0x7ffu) == 0) return timer_count(t);
+    if (a == 0x12001000u) {  // GS CSR: FIELD follows the vsyncs; FINISH set by the FINISH register; VSINT as the kernel left it
+        if (g_gs.finish_count != nullptr) {
+            const uint64_t n = g_gs.finish_count();
+            if (n != g_finish_seen) {
+                g_finish_seen = n;
+                reg(a) |= 2u;
+            }
+        }
+        return (reg(a) & ~0x2000u) | (static_cast<uint32_t>(kernel_vsyncs() & 1) << 13);
+    }
+    if (a == 0x10003c00u) {  // VIF1_STAT: idle; FQC (24..28) the FIFO's quadwords while the GS has data for the EE
+        return g_gs.read_pending != nullptr && g_gs.read_pending() ? 0x10000000u : 0u;
+    }
+    if (a == 0x10003020u) return 0;  // GIF_STAT: idle
+    if (a == kIStat) {  // a thread polling it waits for an interrupt (sceGsSyncV 0x11b140): the next event comes
+        static int polls = 0, by = -1;
+        const int t = kernel_current_thread();
+        polls = t == by ? polls + 1 : 1;
+        by = t;
+        if (t != 0 && polls >= 3) {
+            polls = 0;
+            kernel_spin_wait();
+        }
+        return reg(a);
+    }
+    return reg(a);
+}
+
+void hw_write32(uint32_t a, uint32_t v) {
+    if (a == kIStat) {  // a 1 clears
+        reg(a) &= ~v;
+        return;
+    }
+    if (a == kDStat) {  // CIS (0..9): a 1 clears; CIM (16..25): a 1 flips
+        uint32_t& s = reg(a);
+        s = (s & ~(v & 0xffffu)) ^ (v & 0xffff0000u);
+        return;
+    }
+    if (const int t = timer_of(a); t >= 0) {
+        if ((a & 0x7ffu) == 0) timer_restart(t, v);
+        else if ((a & 0x7ffu) == 0x10) {
+            const uint32_t count = timer_count(t);
+            reg(a) = v & 0x3ffu;  // (the interrupt flags, written 1 to clear, not kept)
+            timer_restart(t, count);
+            return;
+        }
+    }
+    if (a == 0x12001000u) {  // GS CSR: SIGNAL / FINISH / HSINT / VSINT are written 1 to clear; RESET clears it all
+        reg(a) = (v & 0x200u) ? 0 : reg(a) & ~(v & 0x1fu);
+        return;
+    }
+    reg(a) = v;
+    if ((v & 0x100u) != 0) {
+        const int ch = channel_of(a);
+        if (ch >= 0) dma_start(ch);
+    }
+}
+
+void hw_write128(uint32_t a, const u128& v) {  // the FIFOs (VIF0 / VIF1 / GIF / IPU): not taken yet
+    static bool said = false;
+    if (!said) {
+        said = true;
+        std::fprintf(stderr, "[hw] FIFO write at %08x: not taken (yet)\n", a);
+    }
+    (void)v;
+}
+
+u128 hw_read128(uint32_t a) {
+    if (a == 0x10005000u && g_gs.read != nullptr) {  // the VIF1 FIFO: the GS's local -> host data
+        uint8_t q[16] = {};
+        g_gs.read(q, 1);
+        u128 v;
+        std::memcpy(&v, q, 16);
+        return v;
+    }
+    return u128{hw_read32(a) | (static_cast<uint64_t>(hw_read32(a + 4)) << 32), hw_read32(a + 8) | (static_cast<uint64_t>(hw_read32(a + 12)) << 32)}; }
+
+}  // namespace
+
+void hw_trace_dma(bool on) { g_trace = on; }
+
+void hw_set_gs_link(const HwGsLink& link) { g_gs = link; }
+
+void hw_intc_raise(int cause) { reg(kIStat) |= 1u << cause; }
+
+uint64_t hw_gs_priv(uint32_t offset) {
+    const uint32_t i = (offset & 0x1ff8u) >> 2;
+    return g_gs_regs[i] | (static_cast<uint64_t>(g_gs_regs[i + 1]) << 32);
+}
+
+void hw_set_dma_sink(int ch, DmaSink sink) {
+    if (ch >= 0 && ch < 3) g_sink[ch] = std::move(sink);
+}
+
+void hw_install() {
+    if (const char* e = std::getenv("RAC2_TRACE_DMA")) g_trace = g_trace || std::atoi(e) != 0;
+    g_hw.read32 = hw_read32;
+    g_hw.write32 = hw_write32;
+    g_hw.write128 = hw_write128;
+    g_hw.read128 = hw_read128;
+}
+
+}  // namespace rac2::rc

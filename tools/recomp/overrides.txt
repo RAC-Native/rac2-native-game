@@ -1,0 +1,16 @@
+# Functions the run time replaces (runtime/recomp/rc_libkernel.cpp, src/game/ ports): the generated code reaches
+# them through the dispatch, never by a direct call. One per line: <image> <address>  # what it is
+# (addresses of SCUS-97268 v1.01)
+core 0x0011f718  # libkernel: finds the kernel's data by searching the kernel's code (the HLE kernel has none)
+core 0x0011cf78  # sceSifInitRpc: no IOP to hand the buffers to (rc_libkernel: the host's RPC layer)
+core 0x0011d450  # sceSifBindRpc: to a host IOP server (runtime/sif, rc_iop)
+core 0x0011d620  # sceSifCallRpc: the host server runs at once, then the end function
+core 0x0011b500  # InvalidDCache: no cache on the host (and 989snd's read status polls, rc_libkernel)
+core 0x0011d810  # sceSifCheckStatRpc: never a call in flight
+front 0x0034ef58  # the movie player (libmpeg on the IPU): skipped, no IPU model (rc_game)
+core 0x00128900  # scePad2CreateSocket: the socket is the port (rc_pad)
+core 0x00128c18  # scePad2GetState: the host's controller
+core 0x00128b28  # scePad2GetButtonProfile
+core 0x00128f50  # scePad2GetActProfile
+core 0x00128a50  # scePad2Read: the host's buttons and sticks
+core 0x00128fd0  # scePad2SetAct: no vibration yet
