@@ -37,6 +37,8 @@ struct Vu1 {
 Vu1& vu1_global();
 // Testing: run every program on the interpreter; see every kicked packet.
 extern bool g_force_interpreter;
+// A start on code with no port runs on the interpreter (instead of being skipped).
+extern bool g_interpreter_fallback;
 extern thread_local uint32_t g_last_start;  // the micro address of the program started last on this thread (testing)
 extern KickSink g_kick_tap;
 using StartHook = std::function<bool(Vu1& vu, uint32_t start, uint64_t hash, ProgramFn fn, const std::function<void(uint32_t)>& kick)>;
@@ -46,6 +48,10 @@ extern StartHook g_start_hook;
 // hash (fnv1a64 of their little-endian 64-bit words) to `hash`.
 void register_program(uint32_t addr, uint32_t n, uint64_t hash, ProgramFn fn, const char* name);
 uint64_t code_hash(const uint64_t* words, uint32_t n);
+// (testing, RAC2_VU1_VERIFY) a port's step functions: the fast form and the exact one, compared step by step with the interpreter
+void register_program_steps(uint64_t hash, VuNativeStep fast, VuNativeStep exact);
+// The fast step of the port for the code at `pc` of VU1's micro memory (null: none): a ported run's resolver (VuMicroRun::set_resolver).
+VuNativeStep port_step_at(uint32_t pc);
 // Testing (RAC2_VU_FALLBACK=1): the program starts no port ran (skipped, or on the interpreter with RAC2_VU1_INTERP), per start and micro image (stderr).
 void fallback_report();
 

@@ -8,7 +8,15 @@
 #include <cstdint>
 #include <vector>
 
+namespace rac2::gs {
+class Backend;
+}
+
 namespace rac2::rc {
+
+// The GPU renderer that draws the primitives instead of the software GS (null: the software GS). Set before the game
+// starts; it lives until the game ends. gpu_vsync then hands it the PCRTC and reads no picture.
+void gpu_set_backend(gs::Backend* backend);
 
 void gpu_install();  // after hw_install
 // A vsync: the picture shown now, into `rgba` (w x h, 0xAABBGGRR); false when the display is off.

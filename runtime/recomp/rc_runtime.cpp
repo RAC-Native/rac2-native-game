@@ -130,6 +130,7 @@ struct Registry {
     std::vector<Fn> table = std::vector<Fn>((kCodeHi - kCodeLo) / 4, nullptr);
     const ImageDesc* overlay = nullptr;  // the overlay whose functions are in the table
     bool overlay_dirty = true;
+    uint64_t overlay_sample = 0;  // sampled() of the overlay when it was identified
 };
 Registry& reg() {
     static Registry r;
@@ -163,15 +164,33 @@ bool matches(const ImageDesc* d) {
     return fnv1a64(ee_detail::g_ram + d->text_lo, n) == d->text_hash;
 }
 
+// A cheap fingerprint of an image's code range as it is in RAM: 64 spread chunks of 64 bytes. A FlushCache marks the
+// overlay dirty many times a frame; a loaded overlay replaces the whole range, so its fingerprint tells whether the
+// one identified is still there without hashing megabytes.
+uint64_t sampled(const ImageDesc* d) {
+    const uint32_t n = d->text_hi - d->text_lo;
+    uint64_t h = 0;
+    for (uint32_t i = 0; i < 64; ++i) {
+        const uint32_t off = static_cast<uint32_t>(static_cast<uint64_t>(n - 64) * i / 63);
+        h = h * 31 + fnv1a64(ee_detail::g_ram + d->text_lo + off, 64);
+    }
+    return h;
+}
+
 void identify_overlay() {
     Registry& r = reg();
     r.overlay_dirty = false;
-    if (r.overlay != nullptr && matches(r.overlay)) return;
+    if (r.overlay != nullptr && sampled(r.overlay) == r.overlay_sample) return;
+    if (r.overlay != nullptr && matches(r.overlay)) {
+        r.overlay_sample = sampled(r.overlay);
+        return;
+    }
     if (r.overlay != nullptr) install(r.overlay, false);
     r.overlay = nullptr;
     for (const ImageDesc* d : r.images) {
         if (d->text_lo < kOverlayLo || !matches(d)) continue;
         r.overlay = d;
+        r.overlay_sample = sampled(d);
         install(d, true);
         std::fprintf(stderr, "[rc] overlay %s\n", d->name);
         return;

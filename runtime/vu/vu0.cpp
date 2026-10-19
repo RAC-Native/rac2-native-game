@@ -209,28 +209,129 @@ uint64_t code_hash(const uint64_t* words, uint32_t n) {
         }
     return h;
 }
-VuNativeStep port_for_uncached(uint32_t addr) {
-    const auto& m = global().micro;
-    for (const Port& p : ports())
-        if (addr >= p.addr && addr < p.addr + p.n && p.addr + p.n <= m.size() && code_hash(m.data() + p.addr, p.n) == p.hash) return p.step;
-    return nullptr;
-}
-// (the hash of a program's few hundred instructions is not recomputed at every start: the answer holds until the micro memory is written)
+// the port for the code at each pc of the micro memory, found on demand, valid while the micro memory and the registered ports stay as
+// they are (g_micro_gen)
 VuNativeStep port_for(uint32_t addr) {
     static const bool interp = std::getenv("RAC2_VU0_INTERP") != nullptr;  // testing: the interpreter always
     if (interp) return nullptr;
-    struct Memo {
-        uint32_t addr = 0;
-        uint64_t gen = 0;
-        VuNativeStep step = nullptr;
-    };
-    static Memo memo[16];
-    static unsigned next = 0;
-    for (const Memo& e : memo)
-        if (e.gen == g_micro_gen && e.addr == addr) return e.step;
-    const VuNativeStep step = port_for_uncached(addr);
-    memo[next++ & 15] = Memo{addr, g_micro_gen, step};
-    return step;
+    static uint64_t gen = 0;
+    static std::array<VuNativeStep, 512> step{};
+    static std::array<bool, 512> known{};
+    if (gen != g_micro_gen) {
+        gen = g_micro_gen;
+        known.fill(false);
+    }
+    addr &= 0x1ff;
+    if (!known[addr]) {
+        const auto& m = global().micro;
+        const Port* found = nullptr;
+        for (const Port& p : ports())
+            if (addr >= p.addr && addr < p.addr + p.n && p.addr + p.n <= m.size() && code_hash(m.data() + p.addr, p.n) == p.hash) {
+                found = &p;
+                break;
+            }
+        if (found != nullptr)
+            for (uint32_t k = found->addr; k < found->addr + found->n; ++k) {
+                step[k] = found->step;
+                known[k] = true;
+            }
+        step[addr] = found != nullptr ? found->step : nullptr;
+        known[addr] = true;
+    }
+    return step[addr];
+}
+}  // namespace
+
+namespace {
+// Testing (RAC2_VU0_DUMP_IMAGES=<dir>): each micro image a program ran on the interpreter on (img_<hash>.bin, 512 instructions),
+// its starts (starts.txt) and the code the runs went through (cover_<hash>.txt: x a pc run, j a pc a taken jump landed on): the input of
+// tools/codegen/gen_vu.py
+const char* dump_dir() {
+    static const char* const d = std::getenv("RAC2_VU0_DUMP_IMAGES");
+    return d;
+}
+struct Cover {
+    std::set<uint32_t> ran, jumps;
+    bool grew = false;
+};
+std::map<uint64_t, Cover>& covers() {
+    static std::map<uint64_t, Cover> m;
+    return m;
+}
+Cover* g_cover = nullptr;  // the running program's, while it runs on the interpreter
+uint64_t g_cover_hash = 0;
+void dump_start(const Vu0& v, uint32_t addr) {
+    g_cover = nullptr;
+    if (dump_dir() == nullptr) return;
+    const uint64_t h = fnv_words(v.micro.data(), static_cast<uint32_t>(v.micro.size()));
+    static std::set<uint64_t> written;
+    static std::set<std::pair<uint64_t, uint32_t>> starts;
+    char path[512];
+    if (written.insert(h).second) {
+        std::snprintf(path, sizeof path, "%s/img_%016llx.bin", dump_dir(), static_cast<unsigned long long>(h));
+        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(v.micro.data(), 8, v.micro.size(), f); std::fclose(f); }
+    }
+    if (starts.insert({h, addr}).second) {
+        std::snprintf(path, sizeof path, "%s/starts.txt", dump_dir());
+        if (FILE* f = std::fopen(path, "a")) { std::fprintf(f, "%016llx %03x\n", static_cast<unsigned long long>(h), addr); std::fclose(f); }
+    }
+    g_cover = &covers()[h];
+    g_cover_hash = h;
+    g_cover->ran.insert(addr);
+}
+void dump_flush() {
+    if (g_cover == nullptr || !g_cover->grew) return;
+    g_cover->grew = false;
+    char path[512];
+    std::snprintf(path, sizeof path, "%s/cover_%016llx.txt", dump_dir(), static_cast<unsigned long long>(g_cover_hash));
+    if (FILE* f = std::fopen(path, "w")) {
+        for (uint32_t pc : g_cover->ran) std::fprintf(f, "x %03x\n", pc);
+        for (uint32_t pc : g_cover->jumps) std::fprintf(f, "j %03x\n", pc);
+        std::fclose(f);
+    }
+}
+// one step of the running program; testing: the coverage (above), and (RAC2_VU0_VERIFY=1) a port's step checked against the
+// interpreter from the same state
+bool step_once(Vu0& v) {
+    static const bool verify = std::getenv("RAC2_VU0_VERIFY") != nullptr;
+    if (verify && v.run.ported()) {
+        static VUState* shadow_st = new VUState();
+        *shadow_st = v.st;
+        VuMicroRun sh = v.run.shadow(*shadow_st);
+        std::vector<uint32_t> kicks;
+        const uint32_t pc0 = v.run.pc();
+        const bool r = v.run.step();
+        bool rs = true;
+        while (sh.pipe().issued < v.run.pipe().issued && (rs = sh.step())) {
+        }
+        static uint64_t steps = 0, bad = 0;
+        ++steps;
+        const bool same = sh.pc() == v.run.pc() && std::memcmp(shadow_st->vf.data(), v.st.vf.data(), sizeof v.st.vf) == 0 && shadow_st->vi == v.st.vi &&
+                          std::memcmp(&shadow_st->acc, &v.st.acc, 16) == 0 && std::memcmp(&shadow_st->q, &v.st.q, 4) == 0 &&
+                          shadow_st->macflag == v.st.macflag && shadow_st->statusflag == v.st.statusflag && shadow_st->clipflag == v.st.clipflag &&
+                          std::memcmp(shadow_st->mem.data(), v.st.mem.data(), 4096) == 0;
+        if (!same && bad++ < 10) {
+            std::fprintf(stderr, "[vu0-verify] the step from pc %03x differs: pc %03x / %03x\n", pc0, sh.pc(), v.run.pc());
+            for (int k = 0; k < 32; ++k)
+                if (std::memcmp(&shadow_st->vf[k], &v.st.vf[k], 16) != 0)
+                    std::fprintf(stderr, "[vu0-verify]   vf%d %08x %08x %08x %08x / %08x %08x %08x %08x\n", k, shadow_st->vf[k].u[0], shadow_st->vf[k].u[1],
+                                 shadow_st->vf[k].u[2], shadow_st->vf[k].u[3], v.st.vf[k].u[0], v.st.vf[k].u[1], v.st.vf[k].u[2], v.st.vf[k].u[3]);
+            for (int k = 0; k < 16; ++k)
+                if (shadow_st->vi[k] != v.st.vi[k]) std::fprintf(stderr, "[vu0-verify]   vi%d %04x / %04x\n", k, static_cast<uint16_t>(shadow_st->vi[k]), static_cast<uint16_t>(v.st.vi[k]));
+        }
+        if ((steps & 0xfffff) == 0) std::fprintf(stderr, "[vu0-verify] %llu port steps compared, %llu differ\n", static_cast<unsigned long long>(steps), static_cast<unsigned long long>(bad));
+        (void)rs;
+        return r;
+    }
+    if (g_cover == nullptr) return v.run.step();
+    const uint32_t pc = v.run.pc();
+    const bool r = v.run.step();
+    const uint32_t to = v.run.pc();
+    if (to < 512) {
+        if (g_cover->ran.insert(to).second) g_cover->grew = true;
+        if (to != pc + 1 && g_cover->jumps.insert(to).second) g_cover->grew = true;
+    }
+    return r;
 }
 }  // namespace
 
@@ -260,9 +361,10 @@ void drain() {
     vuprof::Scope prof(0);
     FbScope fb(v.run);
     const uint64_t i0 = v.run.pipe().issued;
-    for (uint64_t n = 0; n < 50'000'000 && v.run.step(); ++n) {
+    for (uint64_t n = 0; n < 50'000'000 && step_once(v); ++n) {
     }
     v.run.finish();
+    dump_flush();
     prof.insns = v.run.pipe().issued - i0;
     fb.done(v.run);
 }
@@ -281,6 +383,7 @@ void run_until_blocked() {
             p.insns = v.run.pipe().issued - i0;
             fb.done(v.run);
             if (chain_on()) chain_add(v.st);
+            dump_flush();
         }
     } done{v, prof, i0, fb};
     // a backward jump that finds the registers (vi, vf, ACC) as they were the last time it was
@@ -296,7 +399,7 @@ void run_until_blocked() {
     for (uint64_t n = 0; n < 50'000'000 && v.run.running(); ++n) {
         const uint32_t before = v.run.pc();
         const bool stepped = [&] {
-            if (!vuprof::enabled()) return v.run.step();
+            if (!vuprof::enabled()) return step_once(v);
             const uint64_t t0 = rac2_cycle_counter(), i0 = v.run.pipe().issued;
             const bool r = v.run.step();
             vuprof::counter(3).ns += rac2_cycle_counter() - t0;  // (TSC ticks here)
@@ -344,7 +447,10 @@ void call(uint32_t addr) {
         ++e.starts;
         g_fb_cur = &e;
     }
+    if (port == nullptr) dump_start(v, addr);
+    else g_cover = nullptr;
     v.run.start(v.st, v.micro.data(), v.micro.size(), addr, port);
+    v.run.set_resolver(port_for);
     run_until_blocked();
 }
 

@@ -12,6 +12,13 @@ struct Color {
     float r = 0, g = 0, b = 0, a = 1;
 };
 
+// A picture the GPU already holds (the GS renderer's, src/render/gs_renderer.h): `handle` is the backend's own, `w` x `h`
+// its pixels.
+struct GpuPicture {
+    const void* handle = nullptr;
+    int w = 0, h = 0;
+};
+
 // One frame is begin_frame(), then any number of clear() / draw calls, then end_frame(), which submits and
 // presents. A backend (Vulkan today; a native Metal one could follow) hides every API type behind this
 // interface, so nothing above src/render/ includes a graphics API header.
@@ -28,6 +35,8 @@ public:
     // (width / height of the shown picture, 4:3 for the PS2's TV frame), centred, the rest of the frame left
     // as cleared. Call it first in a frame (its upload goes before the frame's rendering).
     virtual void draw_picture(const std::uint32_t* rgba, int w, int h, float aspect) = 0;
+    // The same for a picture the GPU holds (draw_picture's rules).
+    virtual void draw_gpu_picture(const GpuPicture& pic, float aspect) = 0;
     // The host shell's test draw: one flat-coloured triangle through the test pipeline.
     virtual void draw_test_triangle(Color c) = 0;
     // Draws the debug UI recorded this frame (if any), submits the frame and presents it.

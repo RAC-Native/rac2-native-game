@@ -9,6 +9,7 @@
 #include "render/vk/vk_renderer.h"
 #ifdef RAC2_HAVE_GAME
 #include "host/game.h"
+#include "render/gs_renderer.h"
 #endif
 
 #include <SDL3/SDL.h>
@@ -150,6 +151,7 @@ int run(const Options& opt) {
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
 
 #ifdef RAC2_HAVE_GAME
+            std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             std::unique_ptr<GameThread> game;
             Input input;
             std::vector<std::uint32_t> picture;
@@ -158,6 +160,11 @@ int run(const Options& opt) {
             if (!opt.iso.empty()) {
                 game = std::make_unique<GameThread>();
                 std::string game_error;
+                if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
+                    gpu_gs = render::create_vulkan_gs(*renderer, game_error);
+                    if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
+                    game->set_backend(gpu_gs.get());
+                }
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
                     status = 1;
@@ -207,7 +214,9 @@ int run(const Options& opt) {
                 overlay.build_frame();
 #ifdef RAC2_HAVE_GAME
                 if (game) {
-                    game->picture(picture, pw, ph, serial);
+                    render::GpuPicture gpu_picture;
+                    const bool on_gpu = gpu_gs && gpu_gs->picture(gpu_picture);
+                    if (!gpu_gs) game->picture(picture, pw, ph, serial);
                     if (std::getenv("RAC2_DEBUG_PICTURE") != nullptr && frames % 120 == 0) {
                         std::size_t lit = 0;
                         for (std::uint32_t px : picture) lit += (px & 0xffffff) != 0;
@@ -215,7 +224,8 @@ int run(const Options& opt) {
                                      static_cast<unsigned long long>(game->vsyncs()), pw, ph, lit);
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
-                    if (!picture.empty()) renderer->draw_picture(picture.data(), pw, ph, 4.0f / 3.0f);
+                    if (on_gpu) renderer->draw_gpu_picture(gpu_picture, 4.0f / 3.0f);
+                    else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, 4.0f / 3.0f);
                     renderer->end_frame();
                     ++frames;
                     continue;

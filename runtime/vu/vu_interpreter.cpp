@@ -1453,7 +1453,23 @@ void VuMicroRun::start(VUState& state, const uint64_t* micromem, size_t micromem
 
 bool VuMicroRun::step() {
     if (p_.halted || p_.pc >= p_.size) return false;
-    if (native_ != nullptr) return native_(*st_, p_);
+    if (native_ != nullptr) {
+        if (native_(*st_, p_)) return true;
+        if (p_.halted || p_.pc >= p_.size) return false;
+        // a port at a pc outside its code: the port of the code there goes on (on the same pipeline state), else the interpreter runs this instruction
+        if (resolve_ != nullptr) {
+            if (const VuNativeStep next = resolve_(p_.pc); next != nullptr && next != native_) {
+                native_ = next;
+                return true;
+            }
+        }
+        if (mem_ == nullptr) return false;
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            std::fprintf(stderr, "[vu] a ported program left its code at pc %03x: the interpreter runs it there\n", p_.pc);
+        }
+    }
     VUState& state = *st_;
     const uint64_t* const micromem = mem_;
     uint32_t& pc = p_.pc;

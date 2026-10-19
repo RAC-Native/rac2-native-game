@@ -4,6 +4,7 @@
 #ifndef RAC2_RUNTIME_RECOMP_RC_RUNTIME_H
 #define RAC2_RUNTIME_RECOMP_RC_RUNTIME_H
 
+#include <runtime/vu/vu0.h>
 #include <runtime/ee/ee_interpreter.h>  // EeCpu
 #include <runtime/kernel/ee_memory.h>
 
@@ -103,6 +104,12 @@ void brk(Ctx& c, uint32_t pc, uint32_t code);
 uint32_t mfc0(int reg);
 void mtc0(int reg, uint32_t v);
 void cop2(Ctx& c, uint32_t insn);            // a COP2 macro operation or transfer (VU0)
+// VU0's registers for a macro operation the recompiler wrote inline: a running micro program goes to its end first (as rc::cop2)
+inline VUState& vu0_sync() {
+    vu0::Vu0& v = vu0::global();
+    if (v.run.running()) vu0::drain();
+    return v.st;
+}
 void vcallms(Ctx& c, uint32_t start);        // VCALLMS imm (start in instructions)
 void vcallmsr(Ctx& c);                       // VCALLMSR: CMSAR0
 void lqc2(int vf, const u128& v);

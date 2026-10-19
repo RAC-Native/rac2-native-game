@@ -3,6 +3,7 @@
 #include <runtime/recomp/rc_hw.h>
 #include <runtime/recomp/rc_kernel.h>
 
+#include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/gs/gs_raster.h>
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 
 namespace rac2::rc {
@@ -20,6 +22,7 @@ namespace rac2::rc {
 namespace {
 
 uint64_t g_prims = 0;
+gs::Backend* g_backend = nullptr;
 // (testing, RAC2_GPU_STATS) per frame: the primitives by frame buffer and source
 struct Stat {
     uint64_t n = 0, vu = 0, tex = 0;
@@ -81,8 +84,72 @@ void gif_sink(const uint8_t* data, uint32_t qwc, bool tag) {
 
 }  // namespace
 
+// RAC2_PRIM_DUMP=<vsync>[:<last>:<step>]: the vsyncs whose primitives are printed (testing)
+static bool prim_dump_at(uint64_t vs) {
+    static long a = -1, b = -1, step = 1;
+    static bool parsed = false;
+    if (!parsed) {
+        parsed = true;
+        if (const char* e = std::getenv("RAC2_PRIM_DUMP")) {
+            if (std::sscanf(e, "%ld:%ld:%ld", &a, &b, &step) < 3) b = a, step = 1;
+            step = std::max(1L, step);
+        }
+    }
+    return a >= 0 && vs >= static_cast<uint64_t>(a) && vs <= static_cast<uint64_t>(b) && (vs - a) % step == 0;
+}
+static bool prim_dump_now() { return prim_dump_at(kernel_vsyncs()); }
+
+// RAC2_DUAL=<vsync> (testing, with a GPU backend): from 4 vsyncs before, a copy of the GS replica is fed the same GIF
+// data and drawn by the software raster; at <vsync> both pictures are written (dual_gpu_N.ppm, dual_soft_N.ppm)
+std::unique_ptr<gs::Gs> g_dual;
+// (RAC2_DUAL=<first>:<last>:<step>: every step-th vsync, step >= 8)
+long g_dual_vs = -1, g_dual_last = -1, g_dual_step = 0;
+const bool g_dual_parsed = [] {
+    if (const char* e = std::getenv("RAC2_DUAL")) {
+        if (std::sscanf(e, "%ld:%ld:%ld", &g_dual_vs, &g_dual_last, &g_dual_step) < 3) g_dual_last = g_dual_vs, g_dual_step = 8;
+        g_dual_step = std::max(8L, g_dual_step);
+    }
+    return true;
+}();
+
+void write_ppm(const std::string& path, const std::vector<uint32_t>& rgba, int w, int h) {
+    if (FILE* f = std::fopen(path.c_str(), "wb")) {
+        std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+        for (uint32_t px : rgba) {
+            const unsigned char rgb[3] = {static_cast<unsigned char>(px), static_cast<unsigned char>(px >> 8), static_cast<unsigned char>(px >> 16)};
+            std::fwrite(rgb, 1, 3, f);
+        }
+        std::fclose(f);
+    }
+}
+
+void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
+    if (g_backend == nullptr || g_dual_vs < 0) return;
+    const uint64_t vs = kernel_vsyncs();
+    if (vs + 4 == static_cast<uint64_t>(g_dual_vs)) {
+        g_backend->sync_all(gs);
+        g_dual = std::make_unique<gs::Gs>(gs);
+        g_dual->set_mirror(nullptr);
+        g_dual->drop_snapshots();
+        gs::Gs* d = g_dual.get();
+        g_dual->set_primitive_sink([d](const gs::Primitive& p) { gs::raster(*d, p); });
+        gs.set_mirror(d);
+        std::fprintf(stderr, "[dual] vsync %llu: the software copy starts\n", static_cast<unsigned long long>(vs));
+    } else if (g_dual != nullptr && vs == static_cast<uint64_t>(g_dual_vs)) {
+        gs.set_mirror(nullptr);
+        g_backend->sync_all(gs);
+        std::vector<uint32_t> rgba;
+        int w = 0, h = 0;
+        if (gs::read_display(gs, c, rgba, w, h)) write_ppm("dual_gpu_" + std::to_string(vs) + ".ppm", rgba, w, h);
+        if (gs::read_display(*g_dual, c, rgba, w, h)) write_ppm("dual_soft_" + std::to_string(vs) + ".ppm", rgba, w, h);
+        std::fprintf(stderr, "[dual] vsync %llu: pictures written (%dx%d)\n", static_cast<unsigned long long>(vs), w, h);
+        g_dual.reset();
+        if (g_dual_vs + g_dual_step <= g_dual_last) g_dual_vs += g_dual_step;
+    }
+}
+
 void gpu_install() {
-    vu1::g_force_interpreter = true;  // (no ported VU1 programs: the uploaded code runs on the VU interpreter)
+    vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
     gs.set_primitive_sink([&gs](const gs::Primitive& p) {
         ++g_prims;
@@ -92,17 +159,25 @@ void gpu_install() {
             st.vu += p.vu;
             st.tex += p.tex != nullptr;
         }
-        static const long dump_vs = std::getenv("RAC2_PRIM_DUMP") != nullptr ? std::atol(std::getenv("RAC2_PRIM_DUMP")) : -1;
-        if (dump_vs >= 0 && kernel_vsyncs() == static_cast<uint64_t>(dump_vs)) {  // (testing) one vsync's primitives
-            std::fprintf(stderr, "[prim] type %d frame %llx tex0 %llx alpha %llx test %llx vu %d", p.type,
+        if (prim_dump_now()) {  // (testing) one vsync's primitives
+            std::fprintf(stderr, "[prim] vs %llu type", (unsigned long long)kernel_vsyncs());
+            std::fprintf(stderr, " %d prim %llx tex1 %llx fogcol %llx frame %llx tex0 %llx alpha %llx test %llx vu %d", p.type,
+                         (unsigned long long)p.st.prim, (unsigned long long)p.st.tex1, (unsigned long long)p.st.fogcol,
                          (unsigned long long)p.st.frame, p.tex ? (unsigned long long)p.st.tex0 : 0ull,
                          (unsigned long long)p.st.alpha, (unsigned long long)p.st.test, p.vu ? 1 : 0);
             for (const gs::Vertex& v : p.v)
-                std::fprintf(stderr, " (%.0f,%.0f rgba %02x%02x%02x%02x uv %.0f,%.0f st %.2f,%.2f)", v.x, v.y, v.r, v.g, v.b, v.a, v.u, v.v, v.s, v.t);
+                std::fprintf(stderr, " (%.0f,%.0f z %x rgba %02x%02x%02x%02x f %d uv %.0f,%.0f st %.2f,%.2f q %.3g)", v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.fog, v.u, v.v, v.s, v.t, v.q);
             std::fprintf(stderr, "\n");
         }
-        gs::raster(gs, p);
+        if (g_backend != nullptr) g_backend->draw(gs, p);
+        else gs::raster(gs, p);
     });
+    if (g_backend != nullptr) {
+        gs::set_store_image_hook([](uint32_t bp, uint32_t bw, uint32_t psm) { g_backend->store(gs::gs_global(), bp, bw, psm); });
+        gs::set_upload_hook([](uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+            g_backend->upload(gs::gs_global(), bp, bw, psm, x, y, w, h);
+        });
+    }
     HwGsLink link;
     link.finish_count = [] { return gs::gs_global().finish_count(); };
     link.read_pending = [] { return gs::gs_global().image_read_pending(); };
@@ -115,6 +190,8 @@ void gpu_install() {
 
 uint64_t gpu_primitives() { return g_prims; }
 
+void gpu_set_backend(gs::Backend* backend) { g_backend = backend; }
+
 bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     gs::Pcrtc c;
     c.pmode = hw_gs_priv(0x00);
@@ -124,9 +201,11 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     c.dispfb2 = hw_gs_priv(0x90);
     c.display2 = hw_gs_priv(0xa0);
     c.bgcolor = hw_gs_priv(0xe0);
-    const bool on = gs::read_display(gs::gs_global(), c, rgba, w, h);
-    static const long xfer_vs = std::getenv("RAC2_PRIM_DUMP") != nullptr ? std::atol(std::getenv("RAC2_PRIM_DUMP")) : -1;
-    gs::g_xfer_trace = xfer_vs >= 0 && kernel_vsyncs() + 1 == static_cast<uint64_t>(xfer_vs);
+    bool on = false;
+    if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
+    else on = gs::read_display(gs::gs_global(), c, rgba, w, h);
+    dual_vsync(gs::gs_global(), c);
+    gs::g_xfer_trace = prim_dump_at(kernel_vsyncs() + 1);
     static const char* dir = std::getenv("RAC2_DUMP_FRAMES");
     static const int every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
     const uint64_t vs = kernel_vsyncs();
@@ -138,6 +217,10 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     }
     g_stats.clear();
     if (dir != nullptr && vs % static_cast<uint64_t>(every) == 0) {
+        if (g_backend != nullptr) {  // (the GPU's frames read back into the local memory first)
+            g_backend->sync_all(gs::gs_global());
+            on = gs::read_display(gs::gs_global(), c, rgba, w, h);
+        }
         std::fprintf(stderr, "[gpu] vsync %llu: %llu primitives; pmode %llx smode2 %llx dispfb1 %llx display1 %llx dispfb2 %llx display2 %llx\n",
                      static_cast<unsigned long long>(vs), static_cast<unsigned long long>(g_prims), (unsigned long long)c.pmode,
                      (unsigned long long)c.smode2, (unsigned long long)c.dispfb1, (unsigned long long)c.display1, (unsigned long long)c.dispfb2,

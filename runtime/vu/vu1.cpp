@@ -22,6 +22,7 @@ struct Registered {
     uint64_t hash;
     ProgramFn fn;
     const char* name;
+    VuNativeStep fast = nullptr, exact = nullptr;
 };
 std::vector<Registered>& registry() {
     static std::vector<Registered> r;
@@ -212,6 +213,7 @@ void capture(const Vu1& vu, uint32_t start, const char* dir) {
 }  // namespace
 
 bool g_force_interpreter = false;
+bool g_interpreter_fallback = false;
 thread_local uint32_t g_last_start = 0;
 KickSink g_kick_tap;
 StartHook g_start_hook;
@@ -267,6 +269,52 @@ void register_program(uint32_t addr, uint32_t n, uint64_t hash, ProgramFn fn, co
     ++g_micro_gen;
 }
 
+namespace {
+// the port for the code at each pc of the micro memory, found on demand, valid while the micro memory and the registered ports
+// stay as they are (g_micro_gen); per thread, as the memo it replaces
+const Registered* port_at(const Vu1& vu, uint32_t pc) {
+    struct Table {
+        uint64_t gen = 0;
+        std::array<const Registered*, 2048> port{};
+        std::array<bool, 2048> known{};
+    };
+    thread_local Table t;
+    const uint64_t gen = g_micro_gen.load(std::memory_order_relaxed);
+    if (t.gen != gen) {
+        t.gen = gen;
+        t.known.fill(false);
+    }
+    pc &= 0x7ff;
+    if (!t.known[pc]) {
+        const Registered* found = nullptr;
+        for (const Registered& r : registry())
+            if (pc >= r.addr && pc < r.addr + r.n && r.addr + r.n <= vu.micro.size() && code_hash(vu.micro.data() + r.addr, r.n) == r.hash) {
+                found = &r;
+                break;
+            }
+        // (every pc of the port's range shares the answer)
+        if (found != nullptr)
+            for (uint32_t k = found->addr; k < found->addr + found->n; ++k) {
+                t.port[k] = found;
+                t.known[k] = true;
+            }
+        t.port[pc] = found;
+        t.known[pc] = true;
+    }
+    return t.port[pc];
+}
+}  // namespace
+
+VuNativeStep port_step_at(uint32_t pc) {
+    const Registered* r = port_at(vu1_global(), pc);
+    return r != nullptr ? r->fast : nullptr;
+}
+
+void register_program_steps(uint64_t hash, VuNativeStep fast, VuNativeStep exact) {
+    for (Registered& r : registry())
+        if (r.hash == hash) { r.fast = fast; r.exact = exact; }
+}
+
 uint32_t vif_data_bytes(const Vu1& vu, uint32_t code) {
     const uint32_t cmd = (code >> 24) & 0x7f, num = (code >> 16) & 0xff;
     if (cmd == 0x20) return 4;                       // STMASK
@@ -309,6 +357,142 @@ void run_interpreter(Vu1& vu, uint32_t start, const std::function<void(uint32_t)
     vu.st.xgkick_hook = nullptr;
 }
 
+namespace {
+// testing (RAC2_VU1_VERIFY=1): the port and the interpreter from the same state, compared: the kicked packets
+// (address, contents), the registers, the flags and the data memory afterwards; the port's results go on
+void verify_port(Vu1& vu, uint32_t start, const Registered& port, const std::function<void(uint32_t)>& kick_at) {
+    struct Kick {
+        uint32_t addr;
+        std::vector<uint8_t> data;
+    };
+    auto grab = [](VUState& st, std::vector<Kick>& out) {
+        return [&st, &out](uint32_t addr) {
+            const uint32_t qwc = gif_packet_qwc(st, addr);
+            Kick k{addr, std::vector<uint8_t>(static_cast<size_t>(qwc) * 16)};
+            for (uint32_t q = 0; q < qwc; ++q) std::memcpy(&k.data[q * 16], &st.mem[((addr + q) & 0x3ff) << 4], 16);
+            out.push_back(std::move(k));
+        };
+    };
+    Vu1 ref = vu;
+    std::vector<Kick> want, got;
+    run_interpreter(ref, start, grab(ref.st, want));
+    const VUState before = vu.st;
+    port.fn(vu.st, start, [&](uint32_t addr) {
+        grab(vu.st, got)(addr);
+        kick_at(addr);
+    });
+    static int reports = 0;
+    const int reports_before = reports;
+    auto bad = [&](const char* what, int i) {
+        if (reports++ - reports_before < 3 && reports < 200)
+            std::fprintf(stderr, "[vu1-verify] %s start %03x: %s %d differs\n", port.name, start, what, i);
+    };
+    if (want.size() != got.size()) bad("kick count", static_cast<int>(got.size() - want.size()));
+    for (size_t i = 0; i < std::min(want.size(), got.size()); ++i)
+        if (want[i].addr != got[i].addr || want[i].data != got[i].data) { bad("kick", static_cast<int>(i)); break; }
+    for (int r = 0; r < 32; ++r)
+        if (std::memcmp(&ref.st.vf[r], &vu.st.vf[r], 16) != 0) bad("vf", r);
+    for (int r = 0; r < 16; ++r)
+        if (ref.st.vi[r] != vu.st.vi[r]) bad("vi", r);
+    if (std::memcmp(&ref.st.acc, &vu.st.acc, 16) != 0) bad("acc", 0);
+    if (std::memcmp(&ref.st.q, &vu.st.q, 4) != 0) bad("q", 0);
+    if (ref.st.macflag != vu.st.macflag || ref.st.statusflag != vu.st.statusflag || ref.st.clipflag != vu.st.clipflag) bad("flags", 0);
+    if (ref.st.mem != vu.st.mem) {
+        int q = 0;
+        while (std::memcmp(&ref.st.mem[q * 16], &vu.st.mem[q * 16], 16) == 0) ++q;
+        bad("mem qword", q);
+    }
+    static int traced = 0;
+    if (reports != reports_before && traced < 3 && port.exact != nullptr) {
+        // the first runs that differ: the exact port and the interpreter in lock step, to the first instruction they disagree on
+        ++traced;
+        Vu1 a = ref, b = ref;
+        a.st = before;
+        b.st = before;
+        a.st.xgkick_hook = [](uint32_t) {};
+        b.st.xgkick_hook = [](uint32_t) {};
+        VuMicroRun ra, rb;
+        ra.start(a.st, vu.micro.data(), vu.micro.size(), start);
+        ra.set_pc_mask(0x7ff);
+        rb.start(b.st, nullptr, 2048, start, port.exact);
+        rb.set_pc_mask(0x7ff);
+        for (uint64_t k = 0; k < 2000000; ++k) {
+            const uint32_t pc = ra.pc();
+            const bool ga = ra.step(), gb = rb.step();
+            bool same = ga == gb && ra.pc() == rb.pc() && std::memcmp(a.st.vf.data(), b.st.vf.data(), sizeof a.st.vf) == 0 && a.st.vi == b.st.vi &&
+                        std::memcmp(&a.st.acc, &b.st.acc, 16) == 0 && std::memcmp(&a.st.q, &b.st.q, 4) == 0 && a.st.macflag == b.st.macflag &&
+                        a.st.statusflag == b.st.statusflag && a.st.clipflag == b.st.clipflag;
+            if (!same) {
+                std::fprintf(stderr, "[vu1-verify]   exact port: first difference at step %llu, pc %03x (%016llx): next pc %03x / %03x, running %d / %d\n",
+                             static_cast<unsigned long long>(k), pc, static_cast<unsigned long long>(vu.micro[pc]), ra.pc(), rb.pc(), ga, gb);
+                for (int r = 0; r < 32; ++r)
+                    if (std::memcmp(&a.st.vf[r], &b.st.vf[r], 16) != 0)
+                        std::fprintf(stderr, "[vu1-verify]   vf%d %08x %08x %08x %08x / %08x %08x %08x %08x\n", r, a.st.vf[r].u[0], a.st.vf[r].u[1], a.st.vf[r].u[2],
+                                     a.st.vf[r].u[3], b.st.vf[r].u[0], b.st.vf[r].u[1], b.st.vf[r].u[2], b.st.vf[r].u[3]);
+                for (int r = 0; r < 16; ++r)
+                    if (a.st.vi[r] != b.st.vi[r]) std::fprintf(stderr, "[vu1-verify]   vi%d %04x / %04x\n", r, static_cast<uint16_t>(a.st.vi[r]), static_cast<uint16_t>(b.st.vi[r]));
+                std::fprintf(stderr, "[vu1-verify]   flags %x %x %x / %x %x %x q %08x / %08x\n", a.st.macflag, a.st.statusflag, a.st.clipflag, b.st.macflag, b.st.statusflag,
+                             b.st.clipflag, *reinterpret_cast<uint32_t*>(&a.st.q), *reinterpret_cast<uint32_t*>(&b.st.q));
+                break;
+            }
+            if (!ga) {
+                std::fprintf(stderr, "[vu1-verify]   exact port: the same as the interpreter (%llu steps): the fast form differs\n", static_cast<unsigned long long>(k));
+                break;
+            }
+        }
+        // the fast form against the interpreter, at the end of each call (a block or more)
+        a.st = before;
+        b.st = before;
+        ra.start(a.st, vu.micro.data(), vu.micro.size(), start);
+        ra.set_pc_mask(0x7ff);
+        rb.start(b.st, vu.micro.data(), 2048, start, port.fast);
+        rb.set_pc_mask(0x7ff);
+        for (uint64_t k = 0; k < 2000000; ++k) {
+            const uint32_t pc = rb.pc();
+            const uint64_t iss0 = rb.pipe().issued;
+            const bool gb = rb.step();
+            bool ga = true;
+            while (ra.pipe().issued < rb.pipe().issued && (ga = ra.step())) {
+            }
+            const bool same = ra.pc() == rb.pc() && std::memcmp(a.st.vf.data(), b.st.vf.data(), sizeof a.st.vf) == 0 && a.st.vi == b.st.vi &&
+                              std::memcmp(&a.st.acc, &b.st.acc, 16) == 0 && a.st.macflag == b.st.macflag && a.st.statusflag == b.st.statusflag &&
+                              a.st.clipflag == b.st.clipflag && a.st.mem == b.st.mem;
+            if (!same) {
+                std::fprintf(stderr, "[vu1-verify]   fast form: first difference in the call from pc %03x (issued %llu -> %llu): pc %03x / %03x\n", pc,
+                             static_cast<unsigned long long>(iss0), static_cast<unsigned long long>(rb.pipe().issued), ra.pc(), rb.pc());
+                for (int r = 0; r < 32; ++r)
+                    if (std::memcmp(&a.st.vf[r], &b.st.vf[r], 16) != 0)
+                        std::fprintf(stderr, "[vu1-verify]   vf%d %08x %08x %08x %08x / %08x %08x %08x %08x\n", r, a.st.vf[r].u[0], a.st.vf[r].u[1], a.st.vf[r].u[2],
+                                     a.st.vf[r].u[3], b.st.vf[r].u[0], b.st.vf[r].u[1], b.st.vf[r].u[2], b.st.vf[r].u[3]);
+                for (int r = 0; r < 16; ++r)
+                    if (a.st.vi[r] != b.st.vi[r]) std::fprintf(stderr, "[vu1-verify]   vi%d %04x / %04x\n", r, static_cast<uint16_t>(a.st.vi[r]), static_cast<uint16_t>(b.st.vi[r]));
+                std::fprintf(stderr, "[vu1-verify]   flags %x %x %x / %x %x %x\n", a.st.macflag, a.st.statusflag, a.st.clipflag, b.st.macflag, b.st.statusflag, b.st.clipflag);
+                if (a.st.mem != b.st.mem) {
+                    int q = 0;
+                    while (std::memcmp(&a.st.mem[q * 16], &b.st.mem[q * 16], 16) == 0) ++q;
+                    std::fprintf(stderr, "[vu1-verify]   mem qword %03x\n", q);
+                }
+                break;
+            }
+            if (!gb || !ga) break;
+        }
+    }
+    static uint64_t runs = 0;
+    static std::map<std::pair<const char*, uint32_t>, std::pair<uint64_t, uint64_t>> tally;  // (port, start) -> (runs, runs that differ)
+    auto& t = tally[{port.name, start}];
+    ++t.first;
+    if (reports != reports_before) ++t.second;
+    if ((++runs & 0x3fff) == 0) {
+        std::fprintf(stderr, "[vu1-verify] %llu runs compared\n", static_cast<unsigned long long>(runs));
+        for (const auto& kv : tally)
+            if (kv.second.second != 0)
+                std::fprintf(stderr, "[vu1-verify]   %s start %03x: %llu of %llu runs differ\n", kv.first.first, kv.first.second,
+                             static_cast<unsigned long long>(kv.second.second), static_cast<unsigned long long>(kv.second.first));
+    }
+    (void)before;
+}
+}  // namespace
+
 void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     g_last_start = start;
     vu.top = vu.tops;
@@ -345,32 +529,14 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     const bool interp = interp_env || g_force_interpreter;
     if (trace_on()) std::fprintf(stderr, "[VU1] start %03x tops %03x\n", start, vu.tops);
     if (!interp) {
-        // (the hash of a port's 0x508 instructions is not recomputed at every start: the answer holds until the micro memory is written)
-        struct Memo {
-            uint32_t start = 0;
-            uint64_t gen = 0;
-            const Registered* port = nullptr;
-        };
-        thread_local Memo memo[32];
-        thread_local unsigned next = 0;
-        const Registered* found = nullptr;
-        bool hit = false;
-        for (const Memo& e : memo)
-            if (e.gen == g_micro_gen.load(std::memory_order_relaxed) && e.start == start) {
-                found = e.port;
-                hit = true;
-                break;
-            }
-        if (!hit) {
-            for (const Registered& r : registry())
-                if (start >= r.addr && start < r.addr + r.n && r.addr + r.n <= vu.micro.size() && code_hash(vu.micro.data() + r.addr, r.n) == r.hash) {
-                    found = &r;
-                    break;
-                }
-            memo[next++ & 31] = Memo{start, g_micro_gen.load(std::memory_order_relaxed), found};
-        }
+        const Registered* found = port_at(vu, start);
         if (found != nullptr) {
             if (g_start_hook && g_start_hook(vu, start, found->hash, found->fn, kick_at)) return;
+            static const bool verify = std::getenv("RAC2_VU1_VERIFY") != nullptr;
+            if (verify) {
+                verify_port(vu, start, *found, kick_at);
+                return;
+            }
             found->fn(vu.st, start, kick_at);
             if (trace_on()) std::fprintf(stderr, "[VU1] ran %s start %03x: vi11 %d vi13 %d\n", found->name, start, vu.st.vi[11], vu.st.vi[13]);
             return;
@@ -381,6 +547,51 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     if (fb_on) {
         const auto t0 = std::chrono::steady_clock::now();
         const std::pair<uint32_t, uint64_t> key{start, code_hash(vu.micro.data(), static_cast<uint32_t>(vu.micro.size()))};
+        // (RAC2_VU1_DUMP_IMAGES=<dir>: each micro image a program started on, once, as <dir>/img_<hash>.bin: the VU1 generator's input)
+        static const char* const img_dir = std::getenv("RAC2_VU1_DUMP_IMAGES");
+        if (img_dir != nullptr) {
+            static std::set<uint64_t> written;
+            std::lock_guard<std::mutex> lock(g_fb_mutex);
+            if (written.insert(key.second).second) {
+                char path[512];
+                std::snprintf(path, sizeof path, "%s/img_%016llx.bin", img_dir, static_cast<unsigned long long>(key.second));
+                if (FILE* f = std::fopen(path, "wb")) { std::fwrite(vu.micro.data(), 8, vu.micro.size(), f); std::fclose(f); }
+            }
+            static std::set<std::pair<uint32_t, uint64_t>> starts;
+            if (starts.insert(key).second) {
+                char path[512];
+                std::snprintf(path, sizeof path, "%s/starts.txt", img_dir);
+                if (FILE* f = std::fopen(path, "a")) { std::fprintf(f, "%016llx %03x\n", static_cast<unsigned long long>(key.second), start); std::fclose(f); }
+            }
+        }
+        if (img_dir != nullptr && (interp || g_interpreter_fallback)) {
+            // the code the run went through: each pc it ran (x) and each pc a taken jump landed on (j), per image: <dir>/cover_<hash>.txt
+            static std::map<uint64_t, std::pair<std::set<uint32_t>, std::set<uint32_t>>> cover;
+            vu.st.xgkick_hook = kick_at;
+            VuMicroRun run;
+            run.start(vu.st, vu.micro.data(), vu.micro.size(), start);
+            run.set_pc_mask(0x7ff);
+            auto& c = cover[key.second];
+            bool grew = c.first.insert(start).second;
+            for (uint64_t k = 0; ++k <= 2000000;) {
+                const uint32_t pc = run.pc();
+                if (!run.step()) break;
+                if (run.pc() < 2048 && c.first.insert(run.pc()).second) grew = true;
+                if (run.pc() != pc + 1 && run.pc() < 2048 && c.second.insert(run.pc()).second) grew = true;
+            }
+            run.finish();
+            vu.st.xgkick_hook = nullptr;
+            if (grew) {
+                char path[512];
+                std::snprintf(path, sizeof path, "%s/cover_%016llx.txt", img_dir, static_cast<unsigned long long>(key.second));
+                if (FILE* f = std::fopen(path, "w")) {
+                    for (uint32_t pc : c.first) std::fprintf(f, "x %03x\n", pc);
+                    for (uint32_t pc : c.second) std::fprintf(f, "j %03x\n", pc);
+                    std::fclose(f);
+                }
+            }
+            return;
+        }
         if (interp) run_interpreter(vu, start, kick_at);
         const auto ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         {
@@ -391,7 +602,7 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
         }
         if (interp) return;
     }
-    if (interp) {
+    if (interp || g_interpreter_fallback) {
         run_interpreter(vu, start, kick_at);
         return;
     }

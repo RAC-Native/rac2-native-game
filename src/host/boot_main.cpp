@@ -5,8 +5,13 @@
 #include "host/game.h"
 
 #include <formats/iso9660.h>
+#include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_iop.h>
+#if RAC2_HAVE_GPU_GS
+#include "render/gs_renderer.h"
+#endif
 #include <runtime/recomp/rc_kernel.h>
+#include <runtime/vu/vu0.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +36,19 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::string error;
+#if RAC2_HAVE_GPU_GS
+    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one
+    std::unique_ptr<rac2::render::GsRenderer> gpu_gs;
+    if (const char* e = std::getenv("RAC2_GPU_GS"); e != nullptr && std::atoi(e) != 0) {
+        gpu_gs = rac2::render::create_headless_vulkan_gs(error);
+        if (gpu_gs == nullptr) {
+            std::fprintf(stderr, "rac2-boot: the GPU GS: %s\n", error.c_str());
+            return 1;
+        }
+        rac2::rc::gpu_set_backend(gpu_gs.get());
+        std::fprintf(stderr, "rac2-boot: the GS on the GPU (headless)\n");
+    }
+#endif
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
         return 1;
@@ -40,6 +58,8 @@ int main(int argc, char** argv) {
     for (int f = 0; f < frames; ++f) {
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        static const bool chain = std::getenv("RAC2_VU0_CHAIN") != nullptr;  // testing: the VU0 state's hash chain, every 100 vsyncs
+        if (chain && f % 100 == 99) std::printf("rac2-boot: vsync %d vu0 chain %016llx\n", f + 1, static_cast<unsigned long long>(rac2::vu0::chain_hash()));
         if (!running) {
             std::printf("rac2-boot: the game exited at vsync %llu\n", static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()));
             return 0;

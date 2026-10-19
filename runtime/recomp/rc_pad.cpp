@@ -74,6 +74,7 @@ void set_act(Ctx& c) { ret(c, 1); }
 struct Step {
     uint64_t vsync;
     uint16_t buttons;
+    uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;  // (lu / ld / ll / lr, ru / rd / rl / rr: a stick pushed fully)
 };
 std::vector<Step> g_script;
 size_t g_next = 0;
@@ -107,7 +108,15 @@ void parse_script(const char* s) {
                 size_t e = names.find('+', k);
                 if (e == std::string::npos) e = names.size();
                 const std::string n = names.substr(k, e - k);
-                if (n != "-" && !n.empty()) st.buttons |= button_of(n);
+                if (n == "lu") st.ly = 0x00;
+                else if (n == "ld") st.ly = 0xff;
+                else if (n == "ll") st.lx = 0x00;
+                else if (n == "lr") st.lx = 0xff;
+                else if (n == "ru") st.ry = 0x00;
+                else if (n == "rd") st.ry = 0xff;
+                else if (n == "rl") st.rx = 0x00;
+                else if (n == "rr") st.rx = 0xff;
+                else if (n != "-" && !n.empty()) st.buttons |= button_of(n);
                 k = e + 1;
             }
             g_script.push_back(st);
@@ -130,13 +139,21 @@ void pad_register() {
 }
 
 void pad_set(int port, const PadState& s) {
-    if (port >= 0 && port < 2) g_pad[port] = s;
+    if (port < 0 || port >= 2) return;
+    const PadState scripted = g_pad[port];
+    g_pad[port] = s;
+    if (port == 0 && !g_script.empty()) g_pad[0] = scripted;  // (testing: RAC2_PAD_SCRIPT's presses, not the host's)
 }
 
 void pad_vsync() {
     const uint64_t vs = kernel_vsyncs();
     while (g_next < g_script.size() && g_script[g_next].vsync <= vs) {
-        g_pad[0].buttons = g_script[g_next].buttons;
+        const Step& st = g_script[g_next];
+        g_pad[0].buttons = st.buttons;
+        g_pad[0].lx = st.lx;
+        g_pad[0].ly = st.ly;
+        g_pad[0].rx = st.rx;
+        g_pad[0].ry = st.ry;
         std::fprintf(stderr, "[pad] vsync %llu: buttons %04x\n", static_cast<unsigned long long>(vs), g_pad[0].buttons);
         ++g_next;
     }

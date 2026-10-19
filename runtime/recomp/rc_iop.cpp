@@ -61,6 +61,19 @@ void unknown(const char* server, uint32_t fno) {
     if (said.insert({server, fno}).second) std::fprintf(stderr, "[iop] %s: call 0x%x not modelled (zeros)\n", server, fno);
 }
 
+// (testing) RAC2_WARP=<n>: a new game starts on level n -- the table of contents (RC2.HDR at sector 1001; at +0x4ff8
+// each level's {sector, sectors} of its LEVEL / AUDIO / SCENE WAD headers, 0x18 bytes) gets level n's entry for level 0's
+void warp_toc(uint32_t lba, uint32_t sectors, uint32_t ee) {
+    static const int to = [] {
+        const char* e = std::getenv("RAC2_WARP");
+        return e != nullptr ? std::atoi(e) : 0;
+    }();
+    constexpr uint32_t kTable = 0x4ff8, kEntry = 0x18;
+    if (to <= 0 || to > 26 || lba != 1001 || static_cast<uint64_t>(sectors) * formats::kSector < kTable + kEntry * 27) return;
+    std::memcpy(ee_detail::g_ram + phys(ee) + kTable, ee_detail::g_ram + phys(ee) + kTable + kEntry * static_cast<uint32_t>(to), kEntry);
+    std::fprintf(stderr, "[iop] warp: level %d in level 0's place\n", to);
+}
+
 // Sectors from the disc into EE memory. False past the end of the image.
 bool disc_to_ee(uint32_t lba, uint32_t sectors, uint32_t ee) {
     std::vector<uint8_t> buf;
@@ -68,6 +81,7 @@ bool disc_to_ee(uint32_t lba, uint32_t sectors, uint32_t ee) {
     const uint32_t a = phys(ee);
     if (a + buf.size() > 0x02000000u) return false;
     std::memcpy(ee_detail::g_ram + a, buf.data(), buf.size());
+    warp_toc(lba, sectors, ee);
     return buf.size() == static_cast<size_t>(sectors) * formats::kSector;
 }
 

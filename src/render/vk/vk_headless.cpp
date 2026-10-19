@@ -1,0 +1,148 @@
+// The Vulkan GS without a window (rac2-boot RAC2_GPU_GS=1): its own instance and device, nothing presented. Tests
+// draw the game's frames on the GPU this way while the screen is locked or the window hidden (a window that cannot
+// present stalls its drawing).
+#include "render/gs_renderer.h"
+#include "render/vk/vk_context.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
+namespace rac2::render {
+
+std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs.cpp)
+
+namespace {
+
+bool has_ext(const std::vector<VkExtensionProperties>& v, const char* name) {
+    for (const auto& e : v)
+        if (std::strcmp(e.extensionName, name) == 0) return true;
+    return false;
+}
+
+class HeadlessGs final : public GsRenderer {
+public:
+    ~HeadlessGs() override {
+        gs_.reset();
+        if (c_.device != VK_NULL_HANDLE) vkDestroyDevice(c_.device, nullptr);
+        if (c_.instance != VK_NULL_HANDLE) vkDestroyInstance(c_.instance, nullptr);
+    }
+
+    bool init(std::string& error) {
+        std::uint32_t n = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+        std::vector<VkExtensionProperties> avail(n);
+        vkEnumerateInstanceExtensionProperties(nullptr, &n, avail.data());
+        std::vector<const char*> exts;
+        VkInstanceCreateFlags flags = 0;
+        if (has_ext(avail, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {  // (MoltenVK: a portability driver)
+            exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+            flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+        }
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.pApplicationName = "rac2-boot";
+        app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ici.flags = flags;
+        ici.pApplicationInfo = &app;
+        ici.enabledExtensionCount = static_cast<std::uint32_t>(exts.size());
+        ici.ppEnabledExtensionNames = exts.data();
+        if (vkCreateInstance(&ici, nullptr, &c_.instance) != VK_SUCCESS) {
+            error = "vkCreateInstance failed";
+            return false;
+        }
+        std::uint32_t pn = 0;
+        vkEnumeratePhysicalDevices(c_.instance, &pn, nullptr);
+        std::vector<VkPhysicalDevice> pds(pn);
+        vkEnumeratePhysicalDevices(c_.instance, &pn, pds.data());
+        for (VkPhysicalDevice pd : pds) {
+            VkPhysicalDeviceProperties props;
+            vkGetPhysicalDeviceProperties(pd, &props);
+            if (props.apiVersion < VK_API_VERSION_1_3) continue;
+            std::uint32_t qn = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, nullptr);
+            std::vector<VkQueueFamilyProperties> qf(qn);
+            vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, qf.data());
+            for (std::uint32_t i = 0; i < qn; ++i)
+                if (qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+                    c_.physical = pd;
+                    c_.queue_family = i;
+                    break;
+                }
+            if (c_.physical != VK_NULL_HANDLE) break;
+        }
+        if (c_.physical == VK_NULL_HANDLE) {
+            error = "no Vulkan 1.3 GPU";
+            return false;
+        }
+        std::uint32_t en = 0;
+        vkEnumerateDeviceExtensionProperties(c_.physical, nullptr, &en, nullptr);
+        std::vector<VkExtensionProperties> davail(en);
+        vkEnumerateDeviceExtensionProperties(c_.physical, nullptr, &en, davail.data());
+        std::vector<const char*> dexts;
+        if (has_ext(davail, "VK_KHR_portability_subset")) dexts.push_back("VK_KHR_portability_subset");
+        // (the same features as the window's renderer: vk_renderer.cpp)
+        VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        f13.dynamicRendering = VK_TRUE;
+        VkPhysicalDeviceFeatures supported{};
+        vkGetPhysicalDeviceFeatures(c_.physical, &supported);
+        VkPhysicalDeviceFeatures features{};
+        features.dualSrcBlend = supported.dualSrcBlend;
+        VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR lr{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR};
+        if (has_ext(davail, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME) && std::getenv("RAC2_NO_LOCAL_READ") == nullptr) {
+            VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            f2.pNext = &lr;
+            vkGetPhysicalDeviceFeatures2(c_.physical, &f2);
+            if (lr.dynamicRenderingLocalRead) {
+                dexts.push_back(VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
+                f13.pNext = &lr;
+                c_.local_read = true;
+            }
+        }
+        float priority = 1.0f;
+        VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        qci.queueFamilyIndex = c_.queue_family;
+        qci.queueCount = 1;
+        qci.pQueuePriorities = &priority;
+        VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        dci.pNext = &f13;
+        dci.pEnabledFeatures = &features;
+        dci.queueCreateInfoCount = 1;
+        dci.pQueueCreateInfos = &qci;
+        dci.enabledExtensionCount = static_cast<std::uint32_t>(dexts.size());
+        dci.ppEnabledExtensionNames = dexts.data();
+        if (vkCreateDevice(c_.physical, &dci, nullptr, &c_.device) != VK_SUCCESS) {
+            error = "vkCreateDevice failed";
+            return false;
+        }
+        vkGetDeviceQueue(c_.device, c_.queue_family, 0, &c_.queue);
+        c_.queue_mutex = &queue_mutex_;
+        gs_ = create_vulkan_gs(c_, error);
+        return gs_ != nullptr;
+    }
+
+    void draw(gs::Gs& gs, const gs::Primitive& p) override { gs_->draw(gs, p); }
+    void upload(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+        gs_->upload(gs, bp, bw, psm, x, y, w, h);
+    }
+    void store(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm) override { gs_->store(gs, bp, bw, psm); }
+    void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override { gs_->vsync(gs, crtc); }
+    void sync_all(gs::Gs& gs) override { gs_->sync_all(gs); }
+    bool picture(GpuPicture& out) override { return gs_->picture(out); }
+
+private:
+    VkContext c_;
+    std::mutex queue_mutex_;
+    std::unique_ptr<GsRenderer> gs_;
+};
+
+}  // namespace
+
+std::unique_ptr<GsRenderer> create_headless_vulkan_gs(std::string& error) {
+    auto gs = std::make_unique<HeadlessGs>();
+    if (!gs->init(error)) return nullptr;
+    return gs;
+}
+
+}  // namespace rac2::render

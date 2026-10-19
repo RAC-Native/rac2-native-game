@@ -1,0 +1,27 @@
+// The GS's vertices (src/render/vk/vk_gs.cpp): pixel positions with XYOFFSET removed, the 32-bit Z, the colour, ST / Q
+// (or UV in texels) and the fog, all interpolated linearly in screen space as the GS does.
+#version 450
+
+layout(location = 0) in vec2 in_pos;     // GS pixels
+layout(location = 1) in uint in_z;
+layout(location = 2) in vec4 in_color;   // RGBA8 unorm (0x80 = 1.0 in the GS's terms: x 255 / 128)
+layout(location = 3) in vec3 in_stq;     // S, T, Q (or U, V in texels, Q = 1)
+layout(location = 4) in float in_fog;    // 0..255
+
+layout(push_constant) uniform Push {
+    vec4 target;  // xy: 2 / the target's size in GS pixels; z: Z's largest value (the depth format's)
+} pc;
+
+layout(location = 0) noperspective out vec4 v_color;
+layout(location = 1) noperspective out vec3 v_stq;
+layout(location = 2) noperspective out float v_fog;
+
+void main() {
+    // +0.5: the GS samples a pixel at its integer position, Vulkan at its centre
+    vec2 p = (in_pos + 0.5) * pc.target.xy - 1.0;
+    float z = min(float(in_z), pc.target.z) * (1.0 / 4294967296.0);
+    gl_Position = vec4(p, z, 1.0);
+    v_color = in_color * 255.0;
+    v_stq = in_stq;
+    v_fog = in_fog;
+}

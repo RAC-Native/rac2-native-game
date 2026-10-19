@@ -1,5 +1,6 @@
 // The Vulkan backend of the renderer: instance, device, swapchain, frames in flight, the test pipeline.
 #include "render/vk/vk_renderer.h"
+#include "render/vk/vk_context.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -14,6 +15,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <vector>
 
 namespace rac2::render {
@@ -84,6 +87,7 @@ public:
     bool begin_frame() override;
     void clear(Color c) override;
     void draw_picture(const std::uint32_t* rgba, int w, int h, float aspect) override;
+    void draw_gpu_picture(const GpuPicture& pic, float aspect) override;
     void draw_test_triangle(Color c) override;
     void end_frame() override;
     void resize(int, int) override { swapchain_dirty_ = true; }
@@ -94,7 +98,25 @@ public:
 
     std::string_view device_name() const override { return device_name_; }
 
+    VkContext context() {
+        VkContext c;
+        c.instance = instance_;
+        c.physical = physical_;
+        c.device = device_;
+        c.queue_family = queue_family_;
+        c.queue = queue_;
+        c.queue_mutex = &queue_mutex_;
+        c.local_read = local_read_;
+        return c;
+    }
+
 private:
+    void wait_idle() {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        vkDeviceWaitIdle(device_);
+    }
+    // the picture pipeline's quad over `set`'s image, `aspect` boxed in the frame
+    void draw_picture_quad(VkDescriptorSet set, float aspect);
     // One frame slot: what frame N needs until the GPU has finished with it.
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
@@ -135,6 +157,7 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
     VkQueue queue_ = VK_NULL_HANDLE;
+    bool local_read_ = false;  // VK_KHR_dynamic_rendering_local_read and its feature enabled
     bool khr_dynamic_rendering_ = false;  // the device has the extension (ImGui asks for it even on 1.3)
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
@@ -174,10 +197,13 @@ private:
 
     VkDescriptorPool imgui_pool_ = VK_NULL_HANDLE;
     bool imgui_ready_ = false;
+
+    std::mutex queue_mutex_;
+    std::map<VkImageView, VkDescriptorSet> gpu_sets_;  // draw_gpu_picture's images (never many: kept)
 };
 
 VulkanRenderer::~VulkanRenderer() {
-    if (device_) vkDeviceWaitIdle(device_);
+    if (device_) wait_idle();
     imgui_shutdown();
     if (device_) {
         if (imgui_pool_) vkDestroyDescriptorPool(device_, imgui_pool_, nullptr);
@@ -376,8 +402,28 @@ bool VulkanRenderer::create_device(std::string& error) {
     auto f13 = vk_struct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     f13.dynamicRendering = VK_TRUE;
 
+    // dual-source blending: the GS's blend factors (src/render/vk/vk_gs.cpp)
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(physical_, &supported);
+    VkPhysicalDeviceFeatures features{};
+    features.dualSrcBlend = supported.dualSrcBlend;
+
+    // local read (framebuffer fetch): the GS's primitives that sample their own target pixel by pixel (src/render/vk/vk_gs.cpp)
+    auto lr = vk_struct<VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR);
+    if (has_extension(available, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME) && std::getenv("RAC2_NO_LOCAL_READ") == nullptr) {
+        auto f2 = vk_struct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+        f2.pNext = &lr;
+        vkGetPhysicalDeviceFeatures2(physical_, &f2);
+        if (lr.dynamicRenderingLocalRead) {
+            exts.push_back(VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
+            f13.pNext = &lr;
+            local_read_ = true;
+        }
+    }
+
     auto ci = vk_struct<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
     ci.pNext = &f13;
+    ci.pEnabledFeatures = &features;
     ci.queueCreateInfoCount = 1;
     ci.pQueueCreateInfos = &qci;
     ci.enabledExtensionCount = static_cast<std::uint32_t>(exts.size());
@@ -432,7 +478,7 @@ bool VulkanRenderer::create_swapchain() {
     }
     if (extent.width == 0 || extent.height == 0) return false;
 
-    vkDeviceWaitIdle(device_);
+    wait_idle();
 
     // An 8-bit UNORM format: the colours go out as written (see Color).
     std::uint32_t fn = 0;
@@ -696,9 +742,9 @@ bool VulkanRenderer::create_picture_pipeline(std::string& error) {
     lci.pPushConstantRanges = &push;
     vkCreatePipelineLayout(device_, &lci, nullptr, &picture_layout_);
 
-    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65};  // (1 + draw_gpu_picture's)
     auto pci = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
-    pci.maxSets = 1;
+    pci.maxSets = 65;
     pci.poolSizeCount = 1;
     pci.pPoolSizes = &size;
     vkCreateDescriptorPool(device_, &pci, nullptr, &picture_pool_);
@@ -782,7 +828,7 @@ void VulkanRenderer::destroy_picture_image() {
 bool VulkanRenderer::ensure_picture(int w, int h) {
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4;
     if (w != picture_w_ || h != picture_h_) {
-        vkDeviceWaitIdle(device_);  // (rare: the game changed its display size)
+        wait_idle();  // (rare: the game changed its display size)
         destroy_picture_image();
         auto ici = vk_struct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         ici.imageType = VK_IMAGE_TYPE_2D;
@@ -868,7 +914,36 @@ void VulkanRenderer::draw_picture(const std::uint32_t* rgba, int w, int h, float
                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     picture_used_ = true;
+    draw_picture_quad(picture_set_, aspect);
+}
 
+void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
+    if (!in_frame_ || pic.handle == nullptr || pic.w <= 0 || pic.h <= 0) return;
+    const VkPicture& vp = *static_cast<const VkPicture*>(pic.handle);
+    VkDescriptorSet& set = gpu_sets_[vp.view];
+    if (set == VK_NULL_HANDLE) {
+        auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+        ai.descriptorPool = picture_pool_;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &picture_set_layout_;
+        if (vkAllocateDescriptorSets(device_, &ai, &set) != VK_SUCCESS) {
+            gpu_sets_.erase(vp.view);
+            std::fprintf(stderr, "[vk] draw_gpu_picture: no descriptor set left\n");
+            return;
+        }
+        VkDescriptorImageInfo di{picture_sampler_, vp.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        auto wr = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+        wr.dstSet = set;
+        wr.descriptorCount = 1;
+        wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        wr.pImageInfo = &di;
+        vkUpdateDescriptorSets(device_, 1, &wr, 0, nullptr);
+    }
+    draw_picture_quad(set, aspect);
+}
+
+void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect) {
+    Frame& f = frames_[frame_index_];
     begin_rendering();
     // the largest `aspect` box in the frame, centred
     const float fw = static_cast<float>(extent_.width), fh = static_cast<float>(extent_.height);
@@ -878,7 +953,7 @@ void VulkanRenderer::draw_picture(const std::uint32_t* rgba, int w, int h, float
     const float xform[4] = {sx, sy, 0.0f, 0.0f};
     VkCommandBuffer cmd = f.cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_pipeline_);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_layout_, 0, 1, &picture_set_, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_layout_, 0, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, picture_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof xform, xform);
     vkCmdDraw(cmd, 4, 1, 0, 0);
 }
@@ -917,6 +992,7 @@ void VulkanRenderer::end_frame() {
     si.pCommandBuffers = &f.cmd;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &render_finished_[image_index_];
+    std::unique_lock<std::mutex> lock(queue_mutex_);
     if (VkResult r = vkQueueSubmit(queue_, 1, &si, f.done); r != VK_SUCCESS)
         std::fprintf(stderr, "[vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
 
@@ -927,6 +1003,7 @@ void VulkanRenderer::end_frame() {
     pi.pSwapchains = &swapchain_;
     pi.pImageIndices = &image_index_;
     VkResult r = vkQueuePresentKHR(queue_, &pi);
+    lock.unlock();
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;
     else if (r != VK_SUCCESS) std::fprintf(stderr, "[vk] vkQueuePresentKHR failed (%d)\n", static_cast<int>(r));
 
@@ -974,10 +1051,20 @@ void VulkanRenderer::imgui_shutdown() {
 }
 
 void VulkanRenderer::imgui_new_frame() {
-    if (imgui_ready_) ImGui_ImplVulkan_NewFrame();
+    if (imgui_ready_) {
+        std::lock_guard<std::mutex> lock(queue_mutex_);  // (its first call uploads the font: a submit)
+        ImGui_ImplVulkan_NewFrame();
+    }
 }
 
 }  // namespace
+
+bool vulkan_context(Renderer& renderer, VkContext& out) {
+    auto* vk = dynamic_cast<VulkanRenderer*>(&renderer);
+    if (vk == nullptr) return false;
+    out = vk->context();
+    return true;
+}
 
 std::unique_ptr<Renderer> create_vulkan_renderer(SDL_Window* window, std::string& error) {
     auto r = std::make_unique<VulkanRenderer>(window);

@@ -5,6 +5,7 @@
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/iop/snd989_stream.h>
 #include <runtime/kernel/ee_memory.h>
+#include <cstdlib>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_hw.h>
@@ -84,6 +85,18 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running)
     const bool shown = rc::gpu_vsync(rgba, w, h);
     snd989_stream_vsync();
     running = rc::kernel_frame();
+    static const bool speed = std::getenv("RAC2_SPEED") != nullptr;  // (testing) the game's vsyncs a second
+    if (speed) {
+        static auto t0 = std::chrono::steady_clock::now();
+        static int n = 0;
+        if (++n == 60) {
+            const auto t1 = std::chrono::steady_clock::now();
+            std::fprintf(stderr, "[speed] vsync %llu: %.1f vsync/s\n", static_cast<unsigned long long>(rc::kernel_vsyncs()),
+                         60.0 / std::chrono::duration<double>(t1 - t0).count());
+            t0 = t1;
+            n = 0;
+        }
+    }
     return shown;
 }
 
@@ -131,6 +144,7 @@ void GameThread::set_pad(const rc::PadState& s) {
 void GameThread::run() {
     {
         std::string err;
+        rc::gpu_set_backend(backend_);
         const bool ok = game_boot(*iso_, iso_path_, err);
         std::lock_guard<std::mutex> lock(boot_m_);
         boot_ok_ = ok;

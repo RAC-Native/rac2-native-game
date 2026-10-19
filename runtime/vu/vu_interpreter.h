@@ -93,6 +93,8 @@ struct VuPipe {
 // A ported micro program: runs the instruction at pipe.pc as the interpreter
 // would; false once halted or past the memory.
 using VuNativeStep = bool (*)(VUState& state, VuPipe& pipe);
+// The port for the code at a pc (null: none): where a running port goes when the program leaves its code.
+using VuResolve = VuNativeStep (*)(uint32_t pc);
 
 // A micro program run one instruction at a time (the VU0 beside the EE: the EE interpreter
 // steps it as it goes); execute_microprogram runs one to its end. With a native step set, the
@@ -108,11 +110,22 @@ public:
     void limit_issue(uint64_t n) { p_.issue_limit = n; }  // (a fast port does not run past n instructions in all)
     // branch / jump targets wrap with this mask (VU1's 2048-instruction micro memory: 0x7ff; default none: a target past the program stops it)
     void set_pc_mask(uint32_t m) { p_.pc_mask = m; }
+    // (testing) the same run, at the same point, on the interpreter over the registers `s`: a port checked step by step
+    VuMicroRun shadow(VUState& s) const {
+        VuMicroRun r = *this;
+        r.st_ = &s;
+        r.native_ = nullptr;
+        return r;
+    }
+    bool ported() const { return native_ != nullptr; }
+    // a port that leaves its code goes on as the port `r` finds for the pc there, else on the interpreter
+    void set_resolver(VuResolve r) { resolve_ = r; }
 
 private:
     VUState* st_ = nullptr;
     const uint64_t* mem_ = nullptr;
     VuNativeStep native_ = nullptr;
+    VuResolve resolve_ = nullptr;
     VuPipe p_;
 };
 

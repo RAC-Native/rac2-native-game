@@ -332,6 +332,99 @@ void Gs::note_drawn(uint32_t lo, uint32_t hi) {
     draw_uses_ = tex_uses_;
 }
 
+// texel() for every texel of the image, by format: the CLUT read once into a palette (all of its entries: the range noted
+// can only be wider than the texels' own, so a snapshot goes stale no later than it should).
+bool Gs::decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const {
+    const uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), psm = bits(tex0, 20, 6);
+    const uint32_t cbp = bits(tex0, 37, 14), cpsm = bits(tex0, 51, 4);
+    const uint32_t ta0 = bits(texa, 0, 8), aem = bits(texa, 15, 1), ta1 = bits(texa, 32, 8);
+    const int w = img.w, h = img.h;
+    uint32_t* out = img.px.data();
+    const uint8_t* m = vram_.data();
+    uint32_t lo = 0xffffffffu, hi = 0;
+    auto c16 = [&](uint32_t v) {
+        const uint32_t r = (v & 0x1f) << 3, g = ((v >> 5) & 0x1f) << 3, b = ((v >> 10) & 0x1f) << 3;
+        uint32_t a = (v & 0x8000) ? ta1 : ta0;
+        if (aem && (v & 0x7fff) == 0 && !(v & 0x8000)) a = 0;
+        return r | (g << 8) | (b << 16) | (a << 24);
+    };
+    uint32_t pal[256];
+    const bool eight = psm == T8 || psm == T8H, four = psm == T4 || psm == T4HL || psm == T4HH;
+    if (eight || four) {
+        uint32_t clo = 0xffffffffu, chi = 0;
+        const uint32_t n = eight ? 256 : 16;
+        for (uint32_t raw = 0; raw < n; ++raw) {
+            uint32_t cx, cy;
+            if (eight) {
+                const uint32_t j = (raw & 0xe7) | ((raw & 0x08) << 1) | ((raw & 0x10) >> 1);
+                cx = j & 0xf;
+                cy = j >> 4;
+            } else {
+                cx = raw & 7;
+                cy = raw >> 3;
+            }
+            if (cpsm == CT32) {
+                const uint32_t a = addr32(cbp, 1, cx, cy);
+                clo = std::min(clo, a);
+                chi = std::max(chi, a + 4);
+                pal[raw] = r32(&m[a]);
+            } else {
+                const uint32_t a = addr16(cbp, 1, cx, cy, cpsm == CT16S);
+                clo = std::min(clo, a);
+                chi = std::max(chi, a + 2);
+                pal[raw] = c16(m[a] | (m[a + 1] << 8));
+            }
+        }
+        if (rd_track_) {
+            rd_lo_[1] = std::min(rd_lo_[1], clo);
+            rd_hi_[1] = std::max(rd_hi_[1], chi);
+        }
+    }
+    auto loop = [&](auto addr, uint32_t n, auto value) {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const uint32_t a = addr(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+                lo = std::min(lo, a);
+                hi = std::max(hi, a + n);
+                *out++ = value(a);
+            }
+    };
+    switch (psm) {
+    case CT32: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y); }, 4, [&](uint32_t a) { return r32(&m[a]); }); break;
+    case CT24:
+        loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y); }, 4, [&](uint32_t a) {
+            const uint32_t raw = r32(&m[a]) & 0xffffff;
+            return raw | (((aem && raw == 0) ? 0 : ta0) << 24);
+        });
+        break;
+    case CT16:
+    case CT16S: {
+        const bool s = psm == CT16S;
+        loop([&](uint32_t x, uint32_t y) { return addr16(tbp, tbw, x, y, s); }, 2, [&](uint32_t a) { return c16(m[a] | (m[a + 1] << 8)); });
+        break;
+    }
+    case T8: loop([&](uint32_t x, uint32_t y) { return addr8(tbp, tbw, x, y); }, 1, [&](uint32_t a) { return pal[m[a]]; }); break;
+    case T8H: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y) + 3; }, 1, [&](uint32_t a) { return pal[m[a]]; }); break;
+    case T4HL: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y) + 3; }, 1, [&](uint32_t a) { return pal[m[a] & 0xf]; }); break;
+    case T4HH: loop([&](uint32_t x, uint32_t y) { return addr32(tbp, tbw, x, y) + 3; }, 1, [&](uint32_t a) { return pal[m[a] >> 4]; }); break;
+    case T4:
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const uint32_t a = addr4(tbp, tbw, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+                lo = std::min(lo, a >> 1);
+                hi = std::max(hi, (a >> 1) + 1);
+                *out++ = pal[(m[a >> 1] >> ((a & 1) * 4)) & 0xf];
+            }
+        break;
+    default: return false;
+    }
+    if (rd_track_) {
+        rd_lo_[0] = std::min(rd_lo_[0], lo);
+        rd_hi_[0] = std::max(rd_hi_[0], hi);
+    }
+    return true;
+}
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     ++tex_uses_;
     TexSnap& s = tex_snaps_[{tex0 & 0x1fffffffffffffffull, texa}];  // CLD not part of the image
@@ -346,6 +439,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     }
     auto img = std::make_shared<TexImage>();
     img->id = ++tex_ids_;
+    img->prev = s.img != nullptr ? s.img->id : 0;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
     img->h = 1 << std::min(10u, bits(tex0, 30, 4));
     img->px.resize(static_cast<size_t>(img->w) * img->h);
@@ -354,8 +448,27 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         rd_lo_[k] = 0xffffffffu;
         rd_hi_[k] = 0;
     }
-    for (int y = 0; y < img->h; ++y)
-        for (int x = 0; x < img->w; ++x) img->px[static_cast<size_t>(y) * img->w + x] = texel(tex0, texa, x, y);
+    static const bool check = std::getenv("RAC2_GS_CHECK") != nullptr && std::atoi(std::getenv("RAC2_GS_CHECK")) == 1;  // (testing: the fast loops against texel())
+    if (check) {
+        TexImage f = *img;
+        const bool ok = decode_fast(tex0, texa, f);
+        uint32_t flo[2] = {rd_lo_[0], rd_lo_[1]}, fhi[2] = {rd_hi_[0], rd_hi_[1]};
+        for (int k = 0; k < 2; ++k) { rd_lo_[k] = 0xffffffffu; rd_hi_[k] = 0; }
+        for (int y = 0; y < img->h; ++y)
+            for (int x = 0; x < img->w; ++x) img->px[static_cast<size_t>(y) * img->w + x] = texel(tex0, texa, x, y);
+        static long checks = 0, bad = 0;
+        if (ok) {
+            ++checks;
+            const bool same = f.px == img->px && flo[0] == rd_lo_[0] && fhi[0] == rd_hi_[0] && (rd_hi_[1] == 0 || (flo[1] <= rd_lo_[1] && fhi[1] >= rd_hi_[1]));
+            if (!same && ++bad < 20)
+                std::fprintf(stderr, "[gs-check] texture psm %x %dx%d: fast decode differs (px %d, range %x-%x vs %x-%x, clut %x-%x vs %x-%x)\n", bits(tex0, 20, 6), img->w, img->h,
+                             f.px == img->px, flo[0], fhi[0], rd_lo_[0], rd_hi_[0], flo[1], fhi[1], rd_lo_[1], rd_hi_[1]);
+            if ((checks & (checks - 1)) == 0) std::fprintf(stderr, "[gs-check] textures: %ld checked, %ld different\n", checks, bad);
+            for (int k = 0; k < 2; ++k) { rd_lo_[k] = flo[k]; rd_hi_[k] = fhi[k]; }
+        }
+    } else if (!decode_fast(tex0, texa, *img))
+        for (int y = 0; y < img->h; ++y)
+            for (int x = 0; x < img->w; ++x) img->px[static_cast<size_t>(y) * img->w + x] = texel(tex0, texa, x, y);
     rd_track_ = false;
     for (int k = 0; k < 2; ++k) {
         s.rd_lo[k] = rd_lo_[k];
@@ -475,6 +588,9 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
 }
 
 bool g_xfer_trace = false;
+namespace {
+UploadHook g_upload_hook = nullptr;
+}  // namespace
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
@@ -507,6 +623,11 @@ void Gs::write_reg(uint32_t reg, uint64_t v) {
                          (unsigned long long)regs_[0x52], prims_.size());
         if (bits(v, 0, 2) == 0) {
             xfer_ = true; xx_ = 0; xy_ = 0; xpend_.clear(); ++gen_;
+            if (g_upload_hook != nullptr) {
+                const uint64_t bb = regs_[0x50], pos = regs_[0x51], rg = regs_[0x52];
+                g_upload_hook(bits(bb, 32, 14), bits(bb, 48, 6), bits(bb, 56, 6), bits(pos, 32, 11), bits(pos, 48, 11), bits(rg, 0, 12),
+                              bits(rg, 32, 12));
+            }
             if (scr_bw_ != 0) screen_transfer(bits(regs_[0x50], 32, 14));
         }
         else {
@@ -556,6 +677,97 @@ uint32_t Gs::read_image(uint8_t* dst, uint32_t qwc) {
     return n;
 }
 
+// image_data's writes by format: each pixel compared and written in place, the bytes changed noted once (as write_pixel's
+// one-by-one notes would leave them: one range, from the lowest to the highest byte changed).
+bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
+    const uint64_t bb = regs_[0x50], pos = regs_[0x51], rg = regs_[0x52];
+    const uint32_t dbp = bits(bb, 32, 14), dbw = bits(bb, 48, 6), dpsm = bits(bb, 56, 6);
+    const uint32_t sx = bits(pos, 32, 11), sy = bits(pos, 48, 11);
+    const uint32_t w = bits(rg, 0, 12), h = bits(rg, 32, 12);
+    uint8_t* m = vram_.data();
+    uint32_t lo = 0xffffffffu, hi = 0;
+    // the next pixel's address (false: the rectangle is done)
+    auto next = [&](auto addr, uint32_t& a) {
+        if (xy_ >= h) return false;
+        a = addr((sx + xx_) % 2048, (sy + xy_) % 2048);
+        if (++xx_ == w) { xx_ = 0; ++xy_; }
+        return true;
+    };
+    auto byte = [&](uint32_t a, uint8_t v) {
+        if (m[a] != v) {
+            m[a] = v;
+            lo = std::min(lo, a);
+            hi = std::max(hi, a + 1);
+        }
+    };
+    uint32_t a = 0;
+    switch (dpsm) {
+    case CT32: {
+        auto ad = [&](uint32_t x, uint32_t y) { return addr32(dbp, dbw, x, y); };
+        for (uint32_t i = 0; i + 4 <= n && next(ad, a); i += 4)
+            if (std::memcmp(&m[a], p + i, 4) != 0) {
+                std::memcpy(&m[a], p + i, 4);
+                lo = std::min(lo, a);
+                hi = std::max(hi, a + 4);
+            }
+        break;
+    }
+    case CT16:
+    case CT16S: {
+        const bool s = dpsm == CT16S;
+        auto ad = [&](uint32_t x, uint32_t y) { return addr16(dbp, dbw, x, y, s); };
+        for (uint32_t i = 0; i + 2 <= n && next(ad, a); i += 2)
+            if (m[a] != p[i] || m[a + 1] != p[i + 1]) {
+                m[a] = p[i];
+                m[a + 1] = p[i + 1];
+                lo = std::min(lo, a);
+                hi = std::max(hi, a + 2);
+            }
+        break;
+    }
+    case T8: {
+        auto ad = [&](uint32_t x, uint32_t y) { return addr8(dbp, dbw, x, y); };
+        for (uint32_t i = 0; i < n && next(ad, a); ++i) byte(a, p[i]);
+        break;
+    }
+    case T8H: {
+        auto ad = [&](uint32_t x, uint32_t y) { return addr32(dbp, dbw, x, y) + 3; };
+        for (uint32_t i = 0; i < n && next(ad, a); ++i) byte(a, p[i]);
+        break;
+    }
+    case T4: {
+        auto ad = [&](uint32_t x, uint32_t y) { return addr4(dbp, dbw, x, y); };
+        auto nib = [&](uint32_t v) {
+            if (!next(ad, a)) return false;
+            const uint8_t b = m[a >> 1];
+            byte(a >> 1, (a & 1) ? static_cast<uint8_t>((b & 0x0f) | (v << 4)) : static_cast<uint8_t>((b & 0xf0) | v));
+            return true;
+        };
+        for (uint32_t i = 0; i < n && nib(p[i] & 0xf) && nib(p[i] >> 4); ++i) {}
+        break;
+    }
+    case T4HL:
+    case T4HH: {
+        const bool high = dpsm == T4HH;
+        auto ad = [&](uint32_t x, uint32_t y) { return addr32(dbp, dbw, x, y) + 3; };
+        auto nib = [&](uint32_t v) {
+            if (!next(ad, a)) return false;
+            const uint8_t b = m[a];
+            byte(a, high ? static_cast<uint8_t>((b & 0x0f) | (v << 4)) : static_cast<uint8_t>((b & 0xf0) | v));
+            return true;
+        };
+        for (uint32_t i = 0; i < n && nib(p[i] & 0xf) && nib(p[i] >> 4); ++i) {}
+        break;
+    }
+    default: return false;  // (CT24: its pixels straddle the transfers)
+    }
+    if (hi > lo) {
+        if (draw_open_) wr_open_ = draw_open_ = false;
+        note_change(lo, hi - lo);
+    }
+    return true;
+}
+
 void Gs::image_data(const uint8_t* p, uint32_t n) {
     if (!xfer_) return;
     if (g_xfer_trace && xx_ == 0 && xy_ == 0) {
@@ -568,6 +780,40 @@ void Gs::image_data(const uint8_t* p, uint32_t n) {
     const uint32_t sx = bits(pos, 32, 11), sy = bits(pos, 48, 11);
     const uint32_t w = bits(rg, 0, 12), h = bits(rg, 32, 12);
     if (w == 0 || h == 0) return;
+    static const bool check = std::getenv("RAC2_GS_CHECK") != nullptr && std::atoi(std::getenv("RAC2_GS_CHECK")) == 2;  // (testing: the fast loops against write_pixel)
+    if (check && !vundo_on_) {
+        const std::vector<uint8_t> v0 = vram_;
+        const auto log0 = wr_log_;
+        const uint64_t seq0 = wr_seq_;
+        const bool wo0 = wr_open_, do0 = draw_open_;
+        const uint32_t xx0 = xx_, xy0 = xy_;
+        if (image_data_fast(p, n)) {
+            const std::vector<uint8_t> v1 = vram_;
+            const auto log1 = wr_log_;
+            const uint32_t xx1 = xx_, xy1 = xy_;
+            vram_ = v0; wr_log_ = log0; wr_seq_ = seq0; wr_open_ = wo0; draw_open_ = do0; xx_ = xx0; xy_ = xy0;
+            auto put2 = [&](uint32_t v) {
+                if (xy_ >= h) return;
+                write_pixel(dpsm, dbp, dbw, (sx + xx_) % 2048, (sy + xy_) % 2048, v);
+                if (++xx_ == w) { xx_ = 0; ++xy_; }
+            };
+            if (dpsm == CT32) { for (uint32_t i = 0; i + 4 <= n; i += 4) put2(r32(p + i)); }
+            else if (dpsm == CT16 || dpsm == CT16S) { for (uint32_t i = 0; i + 2 <= n; i += 2) put2(p[i] | (p[i + 1] << 8)); }
+            else if (dpsm == T8 || dpsm == T8H) { for (uint32_t i = 0; i < n; ++i) put2(p[i]); }
+            else { for (uint32_t i = 0; i < n; ++i) { put2(p[i] & 0xf); put2(p[i] >> 4); } }
+            bool same = vram_ == v1 && xx_ == xx1 && xy_ == xy1 && wr_log_.size() == log1.size();
+            for (size_t i = 0; same && i < log1.size(); ++i) same = wr_log_[i].lo == log1[i].lo && wr_log_[i].hi == log1[i].hi && wr_log_[i].seq == log1[i].seq;
+            static long checks = 0, bad = 0;
+            ++checks;
+            if (!same && ++bad < 20) std::fprintf(stderr, "[gs-check] image_data psm %x: fast loop differs\n", dpsm);
+            if ((checks & (checks - 1)) == 0) std::fprintf(stderr, "[gs-check] image_data: %ld checked, %ld different\n", checks, bad);
+            if (xy_ >= h) xfer_ = false;
+            return;
+        }
+    } else if (!vundo_on_ && image_data_fast(p, n)) {
+        if (xy_ >= h) xfer_ = false;
+        return;
+    }
     auto put = [&](uint32_t v) {
         if (xy_ >= h) return;
         write_pixel(dpsm, dbp, dbw, (sx + xx_) % 2048, (sy + xy_) % 2048, v);
@@ -618,6 +864,7 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
 // GIF data, a quadword at a time: a tag and its data may arrive in separate transfers (an
 // IMAGE tag in a CNT, its pixels in the next REF), so the tag in progress is kept.
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
+    if (mirror_ != nullptr) mirror_->gif(p, qwc);
     for (uint32_t i = 0; i < qwc; ++i) {
         const uint8_t* q = p + i * 16;
         if (tag_left_ == 0) {
@@ -1049,6 +1296,7 @@ void Gs::vif1_chain(const ChainCapture& c) {
 namespace {
 StoreImageHook g_store_image_hook = nullptr;
 }  // namespace
+void set_upload_hook(UploadHook hook) { g_upload_hook = hook; }
 
 void set_store_image_hook(StoreImageHook hook) { g_store_image_hook = hook; }
 StoreImageHook store_image_hook() { return g_store_image_hook; }

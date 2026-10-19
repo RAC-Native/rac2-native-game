@@ -2,6 +2,7 @@
 #include <runtime/gs/gs_raster.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <unordered_map>
@@ -89,6 +90,8 @@ struct Ctx {
     uint32_t wms = 0, wmt = 0, minu = 0, maxu = 0, minv = 0, maxv = 0;
     Rgba fog;
     uint32_t zmax = 0xffffffffu;
+    uint32_t filt = 0;   // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K (as vk_gs's)
+    float q = 1.0f;      // the pixel's Q (the LOD)
     int dx0 = 1 << 30, dy0 = 1 << 30, dx1 = -1, dy1 = -1;  // the pixels drawn (for note_drawn)
 };
 
@@ -137,15 +140,42 @@ void decode(Ctx& c, Gs& gs, const Primitive& p) {
     c.maxu = bits(s.clamp, 14, 10);
     c.minv = bits(s.clamp, 24, 10);
     c.maxv = bits(s.clamp, 34, 10);
+    {
+        static const bool nearest = std::getenv("RAC2_NEAREST") != nullptr;
+        const uint32_t mmag = bits(s.tex1, 5, 1), mmin = bits(s.tex1, 6, 3);
+        const uint32_t min_lin = mmin == 1 || mmin == 4 || mmin == 5 ? 1u : 0u;
+        if (!nearest && (mmag | min_lin) != 0)
+            c.filt = 1u | (mmag << 1) | (min_lin << 2) | (bits(s.tex1, 0, 1) << 3) | (bits(s.tex1, 19, 2) << 4) | (bits(s.tex1, 32, 12) << 8);
+    }
     c.fog = {static_cast<int>(bits(s.fogcol, 0, 8)), static_cast<int>(bits(s.fogcol, 8, 8)), static_cast<int>(bits(s.fogcol, 16, 8)), 0};
 }
 
-Rgba sample(const Ctx& c, float u, float v) {
+Rgba texel_at(const Ctx& c, int cx, int cy) {
     const TexImage& t = *c.p->tex;
-    const int x = wrap(static_cast<int>(std::floor(u)), t.w, c.wms, c.minu, c.maxu);
-    const int y = wrap(static_cast<int>(std::floor(v)), t.h, c.wmt, c.minv, c.maxv);
+    const int x = wrap(cx, t.w, c.wms, c.minu, c.maxu);
+    const int y = wrap(cy, t.h, c.wmt, c.minv, c.maxv);
     const uint32_t px = t.px[static_cast<size_t>(std::clamp(y, 0, t.h - 1)) * t.w + std::clamp(x, 0, t.w - 1)];
     return {static_cast<int>(px & 0xff), static_cast<int>((px >> 8) & 0xff), static_cast<int>((px >> 16) & 0xff), static_cast<int>(px >> 24)};
+}
+
+// nearest, or bilinear by TEX1's MMAG / MMIN and the LOD (no mipmaps: the base level's filter)
+Rgba sample(const Ctx& c, float u, float v) {
+    bool lin = false;
+    if ((c.filt & 1u) != 0) {
+        const float k = static_cast<float>(static_cast<int32_t>(c.filt << 12) >> 20) / 16.0f;
+        const float lod = (c.filt & 8u) != 0 ? k : std::log2(1.0f / std::max(std::fabs(c.q), 1e-20f)) * static_cast<float>(1u << ((c.filt >> 4) & 3u)) + k;
+        lin = lod <= 0.0f ? (c.filt & 2u) != 0 : (c.filt & 4u) != 0;
+    }
+    if (!lin) return texel_at(c, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)));
+    const float pu = u - 0.5f, pv = v - 0.5f;
+    const int ix = static_cast<int>(std::floor(pu)), iy = static_cast<int>(std::floor(pv));
+    const float fx = std::floor((pu - std::floor(pu)) * 16.0f) / 16.0f, fy = std::floor((pv - std::floor(pv)) * 16.0f) / 16.0f;
+    const Rgba a = texel_at(c, ix, iy), b = texel_at(c, ix + 1, iy), d0 = texel_at(c, ix, iy + 1), d1 = texel_at(c, ix + 1, iy + 1);
+    auto mix = [&](int p00, int p10, int p01, int p11) {
+        const float top = p00 + (p10 - p00) * fx, bot = p01 + (p11 - p01) * fx;
+        return static_cast<int>(std::floor(top + (bot - top) * fy));
+    };
+    return {mix(a.r, b.r, d0.r, d1.r), mix(a.g, b.g, d0.g, d1.g), mix(a.b, b.b, d0.b, d1.b), mix(a.a, b.a, d0.a, d1.a)};
 }
 
 // One pixel: its interpolated colour (0..255, alpha 0x80 = 1), depth, texture coordinates (texels) and fog
@@ -249,8 +279,10 @@ Attr attr_of(const Vertex& v) {
 
 void shade(Ctx& c, int x, int y, const Attr& a) {
     float u = a.u, v = a.v;
+    c.q = 1.0f;
     if (c.tme && !c.fst) {
         const float q = a.q != 0.0f ? a.q : 1e-20f;
+        c.q = q;
         u = a.s / q * static_cast<float>(c.p->tex->w);
         v = a.t / q * static_cast<float>(c.p->tex->h);
     }

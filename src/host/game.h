@@ -16,6 +16,9 @@
 namespace rac2::formats {
 class Iso;
 }
+namespace rac2::gs {
+class Backend;
+}
 
 namespace rac2::host {
 
@@ -35,6 +38,8 @@ public:
     GameThread(const GameThread&) = delete;
     GameThread& operator=(const GameThread&) = delete;
 
+    // The GPU renderer of the GS (null: the software GS and picture()); set before start, it must outlive the thread.
+    void set_backend(gs::Backend* backend) { backend_ = backend; }
     bool start(const std::string& iso_path, std::string& error);
     // The latest picture if it is newer than `serial` (which it updates).
     bool picture(std::vector<std::uint32_t>& rgba, int& w, int& h, std::uint64_t& serial);
@@ -46,6 +51,7 @@ private:
     void run();
 
     std::unique_ptr<formats::Iso> iso_;
+    gs::Backend* backend_ = nullptr;
     std::string iso_path_;
     std::thread thread_;
     std::atomic<bool> stop_{false}, exited_{false};

@@ -40,6 +40,7 @@ struct DrawState {
 // blocks reused by later uploads), so a texture is read at its draw, as the GS does.
 struct TexImage {
     uint64_t id = 0;  // unique per decode
+    uint64_t prev = 0;  // the decode of the same TEX0/TEXA this one replaces (its memory changed), 0 none
     int w = 0, h = 0;
     std::vector<uint32_t> px;
 };
@@ -154,6 +155,10 @@ public:
     // there and then, so a later primitive's texture read sees it (render to texture), as on the GS
     using PrimitiveSink = std::function<void(const Primitive&)>;
     void set_primitive_sink(PrimitiveSink sink) { prim_sink_ = std::move(sink); }
+    // (testing) another GS replica fed the same GIF data (RAC2_DUAL: the software raster beside the GPU's); a copy of
+    // this one drops its texture snapshots (the memory it was copied from may have changed under them)
+    void set_mirror(Gs* m) { mirror_ = m; }
+    void drop_snapshots() { tex_snaps_.clear(); }
     // (host) VIF1 data as the DMAC hands it over: VIF codes and their data (`bytes`, the codes' DIRECT data
     // quadword-aligned from `p`)
     void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes, true); }
@@ -179,6 +184,7 @@ public:
     // hook's frame: write_pixel's per-pixel bookkeeping cost ~150 ms for a 512 x 416 frame)
     void write_ct32_rect(uint32_t bp, uint32_t bw, uint32_t w, uint32_t h, const uint32_t* px);
     std::shared_ptr<const TexImage> texture_at_kick(uint64_t tex0, uint64_t texa);
+    bool decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const;  // (texel()'s loops by format, with the read ranges)
 
     // The local -> host transfer (TRXDIR 1): the pixels of BITBLTBUF's source rectangle, packed as its format packs them
     // (32 / 24 / 16 / 8 / 4 bits), read by the EE through the VIF1 FIFO (a DMA towards memory, or the FIFO register).
@@ -195,6 +201,7 @@ private:
     void vertex_kick(const Vertex& v, bool draw);
     void packed(const uint8_t* q, uint32_t reg);
     void image_data(const uint8_t* p, uint32_t bytes);
+    bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
     void vif_stream(const uint8_t* p, uint32_t bytes, bool tag_codes);
 
     std::vector<uint8_t> vram_;
@@ -212,6 +219,7 @@ private:
     void start_image_read();
     std::vector<Primitive> prims_;
     PrimitiveSink prim_sink_;
+    Gs* mirror_ = nullptr;
     uint64_t tex_uses_ = 0, draw_uses_ = 0;  // (note_drawn: a texture read since the last drawing starts a new log entry)
     bool draw_open_ = false;
     // the GIF tag in progress (its data left: quadwords, or REGLIST double words)
@@ -301,6 +309,11 @@ void chain_join();
 using StoreImageHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm);
 void set_store_image_hook(StoreImageHook hook);
 StoreImageHook store_image_hook();
+// Host: called when a host -> local transfer starts (TRXDIR 0), with its destination rectangle (BITBLTBUF's DBP / DBW /
+// DPSM, TRXPOS's DSAX / DSAY, TRXREG's RRW / RRH): a GPU renderer holding that memory as a frame takes the data from the
+// local memory before it draws there again. nullptr: none.
+using UploadHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void set_upload_hook(UploadHook hook);
 
 }  // namespace rac2::gs
 

@@ -113,6 +113,9 @@ rac2_add_spirv(rac2_render_shaders SOURCES
     src/render/vk/shaders/triangle.frag
     src/render/vk/shaders/picture.vert
     src/render/vk/shaders/picture.frag
+    src/render/vk/shaders/gs.vert
+    src/render/vk/shaders/gs.frag
+    src/render/vk/shaders/gs_fetch.frag
 )
 add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
 target_include_directories(rac2_render PUBLIC src)
@@ -145,13 +148,23 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2_gen PUBLIC rac2_recomp)
     # (generated code: no warnings; -O1 keeps the compile time of the huge functions in check)
     target_compile_options(rac2_gen PRIVATE -w -O1)
+    # (the VU micro programs, tools/codegen/gen_vu.py: the game's hottest code, optimised)
+    file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
+    set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     add_library(rac2_game STATIC src/host/game.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
     add_executable(rac2-boot src/host/boot_main.cpp)
     target_link_libraries(rac2-boot PRIVATE rac2_game)
     # the windowed game
-    target_link_libraries(rac2-native PRIVATE rac2_game)
+    # the GS on the GPU (src/render/gs_renderer.h)
+    add_library(rac2_render_gs STATIC src/render/vk/vk_gs.cpp src/render/vk/vk_headless.cpp)
+    target_include_directories(rac2_render_gs PUBLIC src)
+    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime PRIVATE Vulkan::Vulkan rac2_render_shaders)
+    target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
+    # (rac2-boot RAC2_GPU_GS=1: the GPU's GS headless)
+    target_link_libraries(rac2-boot PRIVATE rac2_render_gs rac2_render)
+    target_compile_definitions(rac2-boot PRIVATE RAC2_HAVE_GPU_GS=1)
     target_compile_definitions(rac2-native PRIVATE RAC2_HAVE_GAME=1)
 else()
     message(STATUS "rac2: no generated code in ${RAC2_GEN_DIR} (tools/recomp/recomp.py): rac2-boot not built")
