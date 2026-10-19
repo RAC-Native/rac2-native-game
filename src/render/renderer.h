@@ -1,0 +1,45 @@
+// The renderer's interface: what the host and, later, the game's draw lists ask of the GPU.
+#pragma once
+
+#include <string_view>
+
+namespace rac2::render {
+
+// A colour with linear components in [0, 1] (written to the swapchain as they are, no sRGB curve: the
+// PS2's output is already gamma-encoded).
+struct Color {
+    float r = 0, g = 0, b = 0, a = 1;
+};
+
+// One frame is begin_frame(), then any number of clear() / draw calls, then end_frame(), which submits and
+// presents. A backend (Vulkan today; a native Metal one could follow) hides every API type behind this
+// interface, so nothing above src/render/ includes a graphics API header.
+class Renderer {
+public:
+    virtual ~Renderer() = default;
+
+    // Waits for a free frame slot and acquires the next swapchain image. False when there is nothing to draw
+    // into this time (window minimised, or the swapchain was just rebuilt): skip the frame, end_frame() included.
+    virtual bool begin_frame() = 0;
+    // Fills the whole frame with one colour (before any draw it costs nothing: it becomes the load clear).
+    virtual void clear(Color c) = 0;
+    // The host shell's test draw: one flat-coloured triangle through the test pipeline.
+    virtual void draw_test_triangle(Color c) = 0;
+    // Draws the debug UI recorded this frame (if any), submits the frame and presents it.
+    virtual void end_frame() = 0;
+
+    // The window's drawable size changed (pixels); the swapchain is rebuilt at the next begin_frame().
+    virtual void resize(int width_px, int height_px) = 0;
+
+    // Dear ImGui's render backend, for the debug overlay. The host owns the ImGui context and the platform
+    // backend; the renderer owns the GPU side. init after ImGui::CreateContext(), shutdown before
+    // ImGui::DestroyContext(); new_frame before ImGui::NewFrame(). end_frame() draws ImGui::GetDrawData().
+    virtual bool imgui_init() = 0;
+    virtual void imgui_shutdown() = 0;
+    virtual void imgui_new_frame() = 0;
+
+    // The GPU's name, for the debug overlay and logs.
+    virtual std::string_view device_name() const = 0;
+};
+
+}  // namespace rac2::render

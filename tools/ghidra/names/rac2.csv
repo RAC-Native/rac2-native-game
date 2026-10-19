@@ -1,0 +1,2 @@
+# address,name,kind,scope,source
+# scope: core (resident: .vutext, core.*), front (the boot ELF overlay), lNN (level NN overlay), ovl (every level overlay)

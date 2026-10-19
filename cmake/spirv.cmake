@@ -1,0 +1,30 @@
+# GLSL shaders compiled to SPIR-V at build time with glslc, embedded into the binary.
+#
+# rac2_add_spirv(<target> SOURCES <file.vert|file.frag ...>) makes an INTERFACE target <target> whose
+# include directory holds, for each shader, <file>.spv.inc: the SPIR-V words as a C initialiser list
+# (glslc -mfmt=num), so the code includes it inside an array and the executable needs no shader files.
+find_program(RAC2_GLSLC glslc HINTS ${Vulkan_GLSLC_EXECUTABLE} REQUIRED)
+
+function(rac2_add_spirv target)
+    cmake_parse_arguments(ARG "" "" "SOURCES" ${ARGN})
+    set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/${target})
+    file(MAKE_DIRECTORY ${out_dir})
+    set(outputs)
+    foreach(src IN LISTS ARG_SOURCES)
+        get_filename_component(abs ${src} ABSOLUTE)
+        get_filename_component(name ${src} NAME)
+        set(out ${out_dir}/${name}.spv.inc)
+        add_custom_command(
+            OUTPUT  ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num -MD -MF ${out}.d ${abs} -o ${out}
+            DEPENDS ${abs}
+            DEPFILE ${out}.d
+            COMMENT "glslc ${name}"
+            VERBATIM)
+        list(APPEND outputs ${out})
+    endforeach()
+    add_custom_target(${target}_spirv DEPENDS ${outputs})
+    add_library(${target} INTERFACE)
+    target_include_directories(${target} INTERFACE ${out_dir})
+    add_dependencies(${target} ${target}_spirv)
+endfunction()
