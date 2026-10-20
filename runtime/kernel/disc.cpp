@@ -197,8 +197,11 @@ bool disc_read_ee(uint32_t ee_dst, uint32_t lba, uint32_t sectors) {
     std::vector<uint8_t> buf(static_cast<size_t>(sectors) * 2048);
     if (!disc_read(lba, sectors, buf.data())) return false;
     for (size_t i = 0; i < buf.size(); ++i) ee_write<uint8_t>(ee_dst + static_cast<uint32_t>(i), buf[i]);
+    if (g_disc_read_ee_hook != nullptr) g_disc_read_ee_hook(lba, sectors, ee_dst);
     return true;
 }
+
+void (*g_disc_read_ee_hook)(uint32_t, uint32_t, uint32_t) = nullptr;
 
 bool disc_has_level(int level) { return get_disc_level(level) != nullptr; }
 

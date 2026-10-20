@@ -14,6 +14,21 @@ layout(set = 0, binding = 0) uniform sampler2D tex;
 // (gs_fetch.frag: the texture is the target itself, each pixel reading its own texel -- the target's pixel, by local read)
 layout(input_attachment_index = 0, set = 0, binding = 1) uniform subpassInput fb;
 #endif
+#ifdef DSTREAD
+// (gs_dst.frag: any texture, and the target's pixel under each fragment -- by local read -- for DATE and C = Ad)
+layout(input_attachment_index = 0, set = 1, binding = 0) uniform subpassInput dstfb;
+#endif
+#if defined(FETCH) || defined(DSTREAD)
+#define HAS_DST
+// the target's pixel under this fragment (0..255)
+vec4 dst_pixel() {
+#ifdef FETCH
+    return floor(subpassLoad(fb) * 255.0 + 0.5);
+#else
+    return floor(subpassLoad(dstfb) * 255.0 + 0.5);
+#endif
+}
+#endif
 
 layout(push_constant) uniform Push {
     vec4 target;     // (the vertex shader's)
@@ -26,20 +41,32 @@ layout(push_constant) uniform Push {
     uint texa;       // TA0 | AEM << 8 (a CT24 frame sampled)
     uint t8;         // a T8 texture inside a 32-bit frame: its pages a row | the frame's << 8 | its first page in the frame << 16
     uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K
-    uint t8_pad1, t8_pad2;
+    uint mip;        // mipmapped (an atlas: see vk_gs.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
+                     // 4 two levels blended (MMIN 3 / 5), 5-6 MXL, 7 on
+    uint mip_pad;
     uint pal[256];   // its CLUT (texel() returns pal[index])
 } pc;
-// (the T8 texture inside a 32-bit frame: runtime/gs/gs_emu.cpp's addr8 / addr32 tables, and addr32's inverse)
-const uint BLOCK32[32] = uint[](0u, 1u, 4u, 5u, 16u, 17u, 20u, 21u, 2u, 3u, 6u, 7u, 18u, 19u, 22u, 23u, 8u, 9u, 12u, 13u, 24u, 25u, 28u, 29u, 10u, 11u, 14u, 15u, 26u, 27u, 30u, 31u);
-const uint PIX8[256] = uint[](0u, 4u, 16u, 20u, 32u, 36u, 48u, 52u, 2u, 6u, 18u, 22u, 34u, 38u, 50u, 54u, 8u, 12u, 24u, 28u, 40u, 44u, 56u, 60u, 10u, 14u, 26u, 30u, 42u, 46u, 58u, 62u, 33u, 37u, 49u, 53u, 1u, 5u, 17u, 21u, 35u, 39u, 51u, 55u, 3u, 7u, 19u, 23u, 41u, 45u, 57u, 61u, 9u, 13u, 25u, 29u, 43u, 47u, 59u, 63u, 11u, 15u, 27u, 31u, 96u, 100u, 112u, 116u, 64u, 68u, 80u, 84u, 98u, 102u, 114u, 118u, 66u, 70u, 82u, 86u, 104u, 108u, 120u, 124u, 72u, 76u, 88u, 92u, 106u, 110u, 122u, 126u, 74u, 78u, 90u, 94u, 65u, 69u, 81u, 85u, 97u, 101u, 113u, 117u, 67u, 71u, 83u, 87u, 99u, 103u, 115u, 119u, 73u, 77u, 89u, 93u, 105u, 109u, 121u, 125u, 75u, 79u, 91u, 95u, 107u, 111u, 123u, 127u, 128u, 132u, 144u, 148u, 160u, 164u, 176u, 180u, 130u, 134u, 146u, 150u, 162u, 166u, 178u, 182u, 136u, 140u, 152u, 156u, 168u, 172u, 184u, 188u, 138u, 142u, 154u, 158u, 170u, 174u, 186u, 190u, 161u, 165u, 177u, 181u, 129u, 133u, 145u, 149u, 163u, 167u, 179u, 183u, 131u, 135u, 147u, 151u, 169u, 173u, 185u, 189u, 137u, 141u, 153u, 157u, 171u, 175u, 187u, 191u, 139u, 143u, 155u, 159u, 224u, 228u, 240u, 244u, 192u, 196u, 208u, 212u, 226u, 230u, 242u, 246u, 194u, 198u, 210u, 214u, 232u, 236u, 248u, 252u, 200u, 204u, 216u, 220u, 234u, 238u, 250u, 254u, 202u, 206u, 218u, 222u, 193u, 197u, 209u, 213u, 225u, 229u, 241u, 245u, 195u, 199u, 211u, 215u, 227u, 231u, 243u, 247u, 201u, 205u, 217u, 221u, 233u, 237u, 249u, 253u, 203u, 207u, 219u, 223u, 235u, 239u, 251u, 255u);
-const uint IBLOCK32[32] = uint[](0u, 1u, 16u, 17u, 2u, 3u, 18u, 19u, 32u, 33u, 48u, 49u, 34u, 35u, 50u, 51u, 4u, 5u, 20u, 21u, 6u, 7u, 22u, 23u, 36u, 37u, 52u, 53u, 38u, 39u, 54u, 55u);
-const uint IPIX32[64] = uint[](0u, 1u, 16u, 17u, 2u, 3u, 18u, 19u, 4u, 5u, 20u, 21u, 6u, 7u, 22u, 23u, 32u, 33u, 48u, 49u, 34u, 35u, 50u, 51u, 36u, 37u, 52u, 53u, 38u, 39u, 54u, 55u, 64u, 65u, 80u, 81u, 66u, 67u, 82u, 83u, 68u, 69u, 84u, 85u, 70u, 71u, 86u, 87u, 96u, 97u, 112u, 113u, 98u, 99u, 114u, 115u, 100u, 101u, 116u, 117u, 102u, 103u, 118u, 119u);
+// (the T8 texture inside a 32-bit frame: runtime/gs/gs_emu.cpp's addr8 / addr32 tables, and addr32's inverse, as bit
+// formulas: constant arrays indexed per pixel become a per-pixel local copy each (glslang / MoltenVK), which saturated the GPU)
+uint bit(uint v, uint i) { return (v >> i) & 1u; }
+// a 32-bit page's block at (bx, by) (8 x 4 blocks)
+uint block32(uint bx, uint by) { return bit(bx, 0u) | bit(by, 0u) << 1 | bit(bx, 1u) << 2 | bit(by, 1u) << 3 | bit(bx, 2u) << 4; }
+// an 8-bit block's byte at (x, y) (16 x 16 pixels, 4 columns)
+uint pix8(uint x, uint y) {
+    uint c = y >> 2, yy = y & 3u;
+    uint xs = x ^ (((yy >> 1) ^ (c & 1u)) << 2);
+    return 64u * c + bit(xs, 0u) * 4u + bit(xs, 1u) * 16u + bit(xs, 2u) * 32u + bit(xs, 3u) * 2u + (yy >> 1) + (yy & 1u) * 8u;
+}
+// block32's inverse: bx | by << 4
+uint iblock32(uint bl) { return (bit(bl, 0u) | bit(bl, 2u) << 1 | bit(bl, 4u) << 2) | (bit(bl, 1u) | bit(bl, 3u) << 1) << 4; }
+// a 32-bit block's word (8 x 8 pixels) -> x | y << 4
+uint ipix32(uint w) { return (bit(w, 0u) | bit(w, 2u) << 1 | bit(w, 3u) << 2) | (bit(w, 1u) | bit(w, 4u) << 1 | bit(w, 5u) << 2) << 4; }
 
 
 // flags: bit 0 TME, 1 FST, 2-3 TFX, 4 TCC, 5 FGE, 6 ATE, 7-9 ATST, 10-17 AREF, 18 the failing pixels' pass, 19 FBA,
 // 20 the texture is a frame (RGB24: alpha from TEXA), 21 the texture is a T8 one inside a 32-bit frame (t8, pal),
 // 22 DATE (gs_fetch.frag: the target's pixel read), 23 DATM
-// blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad: 1.0); 3 A is Cs, 4 B is Cs, 5 D is Cs;
+// blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad of a 24-bit frame: 1.0, 3 Ad read: gs_fetch / gs_dst.frag); 3 A is Cs, 4 B is Cs, 5 D is Cs;
 // 6 negate (the hardware subtracts the source term), 7 PABE; 8-15 FIX
 
 int wrap(int c, int size, int mode, int mn, int mx) {
@@ -60,9 +87,9 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
         uint ppr = pc.t8 & 0xffu, fbw = max((pc.t8 >> 8) & 0xffu, 1u);
         uint page = (pc.t8 >> 16) + ux / 128u + (uy / 64u) * ppr;
         uint px = ux % 128u, py = uy % 64u;
-        uint b = BLOCK32[(py / 16u) * 8u + px / 16u] * 256u + PIX8[(py % 16u) * 16u + px % 16u];
+        uint b = block32(px / 16u, py / 16u) * 256u + pix8(px % 16u, py % 16u);
         uint word = b / 4u, ch = b % 4u;
-        uint bl = IBLOCK32[word / 64u], pp = IPIX32[word % 64u];
+        uint bl = iblock32(word / 64u), pp = ipix32(word % 64u);
         ivec2 fp = ivec2((page % fbw) * 64u + (bl & 15u) * 8u + (pp & 15u), (page / fbw) * 32u + (bl >> 4) * 8u + (pp >> 4));
         ivec2 fat = clamp(fp * s, ivec2(0), textureSize(tex, 0) - 1);
         vec4 c = texelFetch(tex, fat, 0);
@@ -81,32 +108,70 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
 }
 #endif
 
-// the texture's colour at (u, v) texels: nearest, or bilinear (TEX1's MMAG / MMIN by the LOD; filter, below)
+#ifndef FETCH
+// the atlas's level `rel` (after the first: to the right of it, stacked) at (cx, cy) (before the wrap modes)
+vec4 texel_mip(ivec2 cxy, int rel) {
+    if (rel == 0) return texel_at(cxy, vec2(0.0));
+    ivec2 sz = max(pc.tsize.xy >> rel, ivec2(1));
+    int sh = int((pc.mip >> 2) & 3u) + rel;  // (REGION_CLAMP's bounds are level 0's)
+    bool rx = pc.tsize.z == 2, ry = pc.tsize.w == 2;
+    int x = wrap(cxy.x, sz.x, pc.tsize.z, rx ? pc.region.x >> sh : pc.region.x, rx ? pc.region.y >> sh : pc.region.y);
+    int y = wrap(cxy.y, sz.y, pc.tsize.w, ry ? pc.region.z >> sh : pc.region.z, ry ? pc.region.w >> sh : pc.region.w);
+    int y0 = 0;
+    for (int j = 1; j < rel; ++j) y0 += max(pc.tsize.y >> j, 1);
+    ivec2 at = clamp(ivec2(pc.tsize.x + x, y0 + y), ivec2(0), textureSize(tex, 0) - 1);
+    return floor(texelFetch(tex, at, 0) * 255.0 + 0.5);
+}
+
+// one level at (u, v) (its texels): nearest or bilinear
+vec4 sample_level(vec2 uv, bool lin, int rel) {
+    if (!lin) return rel == 0 ? texel_at(ivec2(floor(uv)), fract(uv)) : texel_mip(ivec2(floor(uv)), rel);
+    vec2 p = uv - 0.5;
+    ivec2 i = ivec2(floor(p));
+    vec2 fr = floor(fract(p) * 16.0) / 16.0;  // (the GS's 4 fraction bits)
+    vec4 a = texel_mip(i, rel), b = texel_mip(i + ivec2(1, 0), rel);
+    vec4 c = texel_mip(i + ivec2(0, 1), rel), d = texel_mip(i + ivec2(1, 1), rel);
+    return floor(mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y));
+}
+
+// level `level` (MXL's numbering) at (u, v) (the first level's texels)
+vec4 sample_mip(vec2 uv, bool lin, int level) {
+    int rel = clamp(level - int((pc.mip >> 2) & 3u), 0, int(pc.mip & 3u));
+    return sample_level(uv / float(1 << rel), lin, rel);
+}
+#endif
+
+// the texture's colour at (u, v) texels: nearest, or bilinear (TEX1's MMAG / MMIN by the LOD; filter, below);
+// mipmapped: the level by the LOD (rounded, or the two around it blended)
 vec4 texel(vec2 uv, float q) {
 #ifdef FETCH
     return floor(subpassLoad(fb) * 255.0 + 0.5);
 #else
     uint f = pc.tfilter;
+    bool mip = (pc.mip & 128u) != 0u;
     bool lin = false;
-    if ((f & 1u) != 0u) {
+    float lod = 0.0;
+    if ((f & 1u) != 0u || mip) {
         float k = float(int(f << 12) >> 20) / 16.0;  // K: signed, 4 fraction bits
-        float lod = (f & 8u) != 0u ? k : log2(1.0 / max(abs(q), 1e-20)) * float(1u << ((f >> 4) & 3u)) + k;
-        lin = lod <= 0.0 ? (f & 2u) != 0u : (f & 4u) != 0u;
+        lod = (f & 8u) != 0u ? k : log2(1.0 / max(abs(q), 1e-20)) * float(1u << ((f >> 4) & 3u)) + k;
+        if (isnan(lod)) lod = 0.0;
+        lin = (f & 1u) != 0u && (lod <= 0.0 ? (f & 2u) != 0u : (f & 4u) != 0u);
     }
-    if (!lin) return texel_at(ivec2(floor(uv)), fract(uv));
-    vec2 p = uv - 0.5;
-    ivec2 i = ivec2(floor(p));
-    vec2 fr = floor(fract(p) * 16.0) / 16.0;  // (the GS's 4 fraction bits)
-    vec4 a = texel_at(i, vec2(0.0)), b = texel_at(i + ivec2(1, 0), vec2(0.0));
-    vec4 c = texel_at(i + ivec2(0, 1), vec2(0.0)), d = texel_at(i + ivec2(1, 1), vec2(0.0));
-    return floor(mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y));
+    if (!mip || lod <= 0.0) return sample_level(uv, lin, 0);
+    lod = min(lod, float((pc.mip >> 5) & 3u));
+    if ((pc.mip & 16u) == 0u) return sample_mip(uv, lin, int(floor(lod + 0.5)));
+    int l0 = int(floor(lod));
+    float fr = floor(fract(lod) * 16.0) / 16.0;
+    vec4 a = sample_mip(uv, lin, l0);
+    if (fr == 0.0 || l0 >= int((pc.mip >> 5) & 3u)) return a;
+    return floor(mix(a, sample_mip(uv, lin, l0 + 1), fr));
 #endif
 }
 
 void main() {
-#ifdef FETCH
+#ifdef HAS_DST
     if ((pc.flags & (1u << 22)) != 0u) {  // DATE: the destination's alpha bit 7 must be DATM
-        bool hi = floor(subpassLoad(fb).a * 255.0 + 0.5) >= 128.0;
+        bool hi = dst_pixel().a >= 128.0;
         if (hi != ((pc.flags & (1u << 23)) != 0u)) discard;
     }
 #endif
@@ -162,9 +227,12 @@ void main() {
         uint csel = (pc.blend >> 1) & 3u;
         float fix = float((pc.blend >> 8) & 0xffu);
         float f = csel == 0u ? as / 128.0 : csel == 1u ? fix / 128.0 : 1.0;
+#ifdef HAS_DST
+        if (csel == 3u) f = dst_pixel().a / 128.0;  // C = Ad, read (the destination half's factor too, in SRC1)
+#endif
         float k = (((pc.blend & 8u) != 0u) ? f : 0.0) - (((pc.blend & 16u) != 0u) ? f : 0.0) + (((pc.blend & 32u) != 0u) ? 1.0 : 0.0);
         if ((pc.blend & 64u) != 0u) k = -k;
-        src1 = min(as / 128.0, 1.0);
+        src1 = min((csel == 3u ? f * 128.0 : as) / 128.0, 1.0);
         if ((pc.blend & 128u) != 0u && as < 128.0) {  // PABE: no blending for this pixel (the destination's factor As = 0)
             k = 1.0;
             src1 = 0.0;

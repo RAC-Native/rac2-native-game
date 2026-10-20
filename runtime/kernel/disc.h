@@ -31,6 +31,8 @@ bool disc_is_open();
 bool disc_read(uint32_t lba, uint32_t sectors, void* dst);
 // Reads to EE memory at `ee_dst`.
 bool disc_read_ee(uint32_t ee_dst, uint32_t lba, uint32_t sectors);
+// (testing) called after each disc_read_ee with its sectors and destination, when set (rc_iop: RAC2_WARP)
+extern void (*g_disc_read_ee_hook)(uint32_t lba, uint32_t sectors, uint32_t ee_dst);
 // The host asks its OS to read these sectors ahead (into its page cache, in the background): a load about
 // to read them (a level's files at the level exit's start). Nothing is read into the game's memory.
 void disc_will_need(uint32_t lba, uint32_t sectors);

@@ -116,6 +116,7 @@ rac2_add_spirv(rac2_render_shaders SOURCES
     src/render/vk/shaders/gs.vert
     src/render/vk/shaders/gs.frag
     src/render/vk/shaders/gs_fetch.frag
+    src/render/vk/shaders/gs_dst.frag
 )
 add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
 target_include_directories(rac2_render PUBLIC src)

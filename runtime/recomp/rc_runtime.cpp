@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <execinfo.h>
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
@@ -34,7 +35,12 @@ bool is_hw(uint32_t phys) { return phys >= 0x10000000u && phys < 0x12010000u; }
 
 void unmapped(const char* what, uint32_t a) {
     static const bool stop = std::getenv("RAC2_STOP_UNMAPPED") != nullptr;  // (debugging: a backtrace at the first)
-    if (stop) std::abort();
+    if (stop) {
+        std::fprintf(stderr, "[rc] %s of unmapped %08x\n", what, a);
+        void* frames[24];
+        backtrace_symbols_fd(frames, backtrace(frames, 24), 2);
+        std::abort();
+    }
     static int n = 0;
     if (n++ < 32) std::fprintf(stderr, "[rc] %s of unmapped %08x\n", what, a);
 }
@@ -236,6 +242,8 @@ Fn lookup(uint32_t addr) {
     }
     std::fprintf(stderr, "[rc] no function at %08x (overlay %s): add it to tools/recomp/seeds\n", addr,
                  r.overlay ? r.overlay->name : "none");
+    void* frames[24];
+    backtrace_symbols_fd(frames, backtrace(frames, 24), 2);  // (the generated functions on the way: their names hold their addresses)
     std::abort();
 }
 

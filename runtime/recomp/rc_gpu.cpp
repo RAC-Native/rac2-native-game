@@ -142,6 +142,21 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
         int w = 0, h = 0;
         if (gs::read_display(gs, c, rgba, w, h)) write_ppm("dual_gpu_" + std::to_string(vs) + ".ppm", rgba, w, h);
         if (gs::read_display(*g_dual, c, rgba, w, h)) write_ppm("dual_soft_" + std::to_string(vs) + ".ppm", rgba, w, h);
+        if (const char* e = std::getenv("RAC2_DUAL_ALPHA")) {  // (testing) <fbp block>,<fbw>,<w>,<h>: the frame's alpha, both
+            unsigned fbp = 0, fbw = 0, aw = 0, ah = 0;
+            if (std::sscanf(e, "%x,%u,%u,%u", &fbp, &fbw, &aw, &ah) == 4) {
+                gs::Gs* both[2] = {&gs, g_dual.get()};
+                for (int k = 0; k < 2; ++k) {
+                    std::vector<uint32_t> a(static_cast<size_t>(aw) * ah);
+                    for (unsigned y = 0; y < ah; ++y)
+                        for (unsigned x = 0; x < aw; ++x) {
+                            const uint32_t v = std::min(255u, (both[k]->read_pixel(0, fbp, fbw, x, y) >> 24) * 2);
+                            a[static_cast<size_t>(y) * aw + x] = v | v << 8 | v << 16;
+                        }
+                    write_ppm(std::string(k == 0 ? "dual_gpu_alpha_" : "dual_soft_alpha_") + std::to_string(vs) + ".ppm", a, static_cast<int>(aw), static_cast<int>(ah));
+                }
+            }
+        }
         std::fprintf(stderr, "[dual] vsync %llu: pictures written (%dx%d)\n", static_cast<unsigned long long>(vs), w, h);
         g_dual.reset();
         if (g_dual_vs + g_dual_step <= g_dual_last) g_dual_vs += g_dual_step;
@@ -161,10 +176,10 @@ void gpu_install() {
         }
         if (prim_dump_now()) {  // (testing) one vsync's primitives
             std::fprintf(stderr, "[prim] vs %llu type", (unsigned long long)kernel_vsyncs());
-            std::fprintf(stderr, " %d prim %llx tex1 %llx fogcol %llx frame %llx tex0 %llx alpha %llx test %llx vu %d", p.type,
+            std::fprintf(stderr, " %d prim %llx tex1 %llx fogcol %llx frame %llx tex0 %llx alpha %llx test %llx vu %d zbuf %llx", p.type,
                          (unsigned long long)p.st.prim, (unsigned long long)p.st.tex1, (unsigned long long)p.st.fogcol,
                          (unsigned long long)p.st.frame, p.tex ? (unsigned long long)p.st.tex0 : 0ull,
-                         (unsigned long long)p.st.alpha, (unsigned long long)p.st.test, p.vu ? 1 : 0);
+                         (unsigned long long)p.st.alpha, (unsigned long long)p.st.test, p.vu ? 1 : 0, (unsigned long long)p.st.zbuf);
             for (const gs::Vertex& v : p.v)
                 std::fprintf(stderr, " (%.0f,%.0f z %x rgba %02x%02x%02x%02x f %d uv %.0f,%.0f st %.2f,%.2f q %.3g)", v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.fog, v.u, v.v, v.s, v.t, v.q);
             std::fprintf(stderr, "\n");

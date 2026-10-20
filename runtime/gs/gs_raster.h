@@ -8,7 +8,8 @@
 //   - alpha blending (ALPHA's A / B / C / D and FIX, PABE), COLCLAMP, FBA, FBMSK
 //   - frame formats CT32 / CT24 / CT16 / CT16S
 // The depth buffer is kept beside the local memory (per ZBUF base, 32-bit), not in it.
-// Left out for now: bilinear filtering and mipmaps (level mip_lo only), dithering, antialiasing.
+// Bilinear filtering (TEX1 MMAG / MMIN) and mipmaps (the level per pixel by the LOD). Left out for now: dithering,
+// antialiasing.
 #ifndef RAC2_RUNTIME_GS_GS_RASTER_H
 #define RAC2_RUNTIME_GS_GS_RASTER_H
 

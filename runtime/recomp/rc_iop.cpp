@@ -62,15 +62,32 @@ void unknown(const char* server, uint32_t fno) {
 }
 
 // (testing) RAC2_WARP=<n>: a new game starts on level n -- the table of contents (RC2.HDR at sector 1001; at +0x4ff8
-// each level's {sector, sectors} of its LEVEL / AUDIO / SCENE WAD headers, 0x18 bytes) gets level n's entry for level 0's
+// each level's {sector, sectors} of its LEVEL / AUDIO / SCENE WAD headers, 0x18 bytes) gets level n's entry for level 0's,
+// and when that LEVEL header is read the current level (core 0x1a79f0, the argument of the header reader 0x133aa0)
+// becomes n, so the tables indexed by the level (memory budgets among them) are level n's.
 void warp_toc(uint32_t lba, uint32_t sectors, uint32_t ee) {
     static const int to = [] {
         const char* e = std::getenv("RAC2_WARP");
         return e != nullptr ? std::atoi(e) : 0;
     }();
-    constexpr uint32_t kTable = 0x4ff8, kEntry = 0x18;
-    if (to <= 0 || to > 26 || lba != 1001 || static_cast<uint64_t>(sectors) * formats::kSector < kTable + kEntry * 27) return;
-    std::memcpy(ee_detail::g_ram + phys(ee) + kTable, ee_detail::g_ram + phys(ee) + kTable + kEntry * static_cast<uint32_t>(to), kEntry);
+    static uint32_t level_lba = 0;
+    constexpr uint32_t kTable = 0x4ff8, kEntry = 0x18, kCurrentLevel = 0x1a79f0;
+    if (to <= 0 || to > 26) return;
+    if (level_lba != 0 && lba == level_lba) {
+        uint32_t cur;
+        std::memcpy(&cur, ee_detail::g_ram + kCurrentLevel, 4);
+        if (cur == 0) {
+            const uint32_t v = static_cast<uint32_t>(to);
+            std::memcpy(ee_detail::g_ram + kCurrentLevel, &v, 4);
+            std::fprintf(stderr, "[iop] warp: current level %d\n", to);
+        }
+        return;
+    }
+    if (lba != 1001 || static_cast<uint64_t>(sectors) * formats::kSector < kTable + kEntry * 27) return;
+    uint8_t* toc = ee_detail::g_ram + phys(ee) + kTable;
+    std::memcpy(toc, toc + kEntry * static_cast<uint32_t>(to), kEntry);
+    std::memcpy(&level_lba, toc, 4);
+    g_disc_read_ee_hook = warp_toc;
     std::fprintf(stderr, "[iop] warp: level %d in level 0's place\n", to);
 }
 

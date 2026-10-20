@@ -76,6 +76,31 @@ def lui_pairs(code, want):
     return out
 
 
+def stored_lui_pairs(code, want):
+    """Code addresses built by lui / addiu (ori) and then stored (sw) within the next 8 instructions: a continuation
+    the game jumps to later (lw rX, ...; jr rX), which may lie inside a function -- an entry point all the same."""
+    out = set()
+    for pc, i in code.ins.items():
+        if i.name != "LUI" or i.rt == 0:
+            continue
+        j = code.ins.get(pc + 4)
+        if j is None or j.name not in ("ADDIU", "ORI") or j.rs != i.rt:
+            continue
+        a = ((i.imm << 16) + (j.simm if j.name == "ADDIU" else j.imm)) & 0xFFFFFFFF
+        if a % 4 != 0 or not want(a):
+            continue
+        for k in range(2, 10):
+            m = code.ins.get(pc + 4 * k)
+            if m is None:
+                break
+            if m.name == "SW" and m.rt == j.rt:
+                out.add(a)
+                break
+            if _writes(m) == j.rt:
+                break
+    return out
+
+
 def _writes(j):
     """The GPR an instruction writes (0: none)."""
     if j.name in ("LUI", "ADDIU", "ORI", "ADDI", "DADDIU", "ANDI", "XORI", "SLTI", "SLTIU") or j.name in mips.LOADS:
@@ -260,6 +285,7 @@ def discover(code, extra_seeds=()):
     seeds = {code.im.entry} if code.own(code.im.entry) else set()
     seeds |= {a for a in jal_targets(code) if code.own(a)}
     seeds |= {a for a in lui_pairs(code, code.own) if a not in table_targets and plausible(a)}
+    seeds |= {a for a in stored_lui_pairs(code, code.own) if a not in table_targets}
     seeds |= {a for a in data_pointers(code.im, code.own, table_words) - table_targets if plausible(a)}
     seeds |= {a for a in extra_seeds if code.own(a)}
     seeds |= computed_jumps(code)

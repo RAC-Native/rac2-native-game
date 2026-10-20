@@ -92,6 +92,8 @@ struct Ctx {
     uint32_t zmax = 0xffffffffu;
     uint32_t filt = 0;   // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K (as vk_gs's)
     float q = 1.0f;      // the pixel's Q (the LOD)
+    bool mip = false, mip_lin = false;  // mipmapped (TEX1 MXL > 0, MMIN 2..5); MMIN 3 / 5: the two levels blended
+    int mxl = 0;
     int dx0 = 1 << 30, dy0 = 1 << 30, dx1 = -1, dy1 = -1;  // the pixels drawn (for note_drawn)
 };
 
@@ -141,41 +143,72 @@ void decode(Ctx& c, Gs& gs, const Primitive& p) {
     c.minv = bits(s.clamp, 24, 10);
     c.maxv = bits(s.clamp, 34, 10);
     {
-        static const bool nearest = std::getenv("RAC2_NEAREST") != nullptr;
+        static const bool nearest = std::getenv("RAC2_NEAREST") != nullptr, no_mip = std::getenv("RAC2_NO_MIP") != nullptr;
         const uint32_t mmag = bits(s.tex1, 5, 1), mmin = bits(s.tex1, 6, 3);
         const uint32_t min_lin = mmin == 1 || mmin == 4 || mmin == 5 ? 1u : 0u;
         if (!nearest && (mmag | min_lin) != 0)
             c.filt = 1u | (mmag << 1) | (min_lin << 2) | (bits(s.tex1, 0, 1) << 3) | (bits(s.tex1, 19, 2) << 4) | (bits(s.tex1, 32, 12) << 8);
+        c.mxl = static_cast<int>(std::min(bits(s.tex1, 2, 3), 3u));
+        c.mip = c.mxl != 0 && mmin >= 2 && mmin <= 5 && !c.fst && !no_mip;
+        c.mip_lin = mmin == 3 || mmin == 5;
+        if (c.mip && c.filt == 0)  // (the LOD's terms, without the bilinear filter)
+            c.filt = (bits(s.tex1, 0, 1) << 3) | (bits(s.tex1, 19, 2) << 4) | (bits(s.tex1, 32, 12) << 8);
     }
     c.fog = {static_cast<int>(bits(s.fogcol, 0, 8)), static_cast<int>(bits(s.fogcol, 8, 8)), static_cast<int>(bits(s.fogcol, 16, 8)), 0};
 }
 
-Rgba texel_at(const Ctx& c, int cx, int cy) {
-    const TexImage& t = *c.p->tex;
-    const int x = wrap(cx, t.w, c.wms, c.minu, c.maxu);
-    const int y = wrap(cy, t.h, c.wmt, c.minv, c.maxv);
+// the texel at (cx, cy) of the primitive's level `rel` (0: mip_lo; 1..mip_n: mip_tex), before the wrap modes
+Rgba texel_at(const Ctx& c, int cx, int cy, int rel = 0) {
+    const TexImage& t = rel == 0 || !c.p->mip_tex[rel - 1] ? *c.p->tex : *c.p->mip_tex[rel - 1];
+    // (REGION_CLAMP's bounds are level 0's: shifted down for the level)
+    const int sh = rel == 0 ? 0 : c.p->mip_lo + rel;
+    const int x = wrap(cx, t.w, c.wms, c.wms == 2 ? c.minu >> sh : c.minu, c.wms == 2 ? c.maxu >> sh : c.maxu);
+    const int y = wrap(cy, t.h, c.wmt, c.wmt == 2 ? c.minv >> sh : c.minv, c.wmt == 2 ? c.maxv >> sh : c.maxv);
     const uint32_t px = t.px[static_cast<size_t>(std::clamp(y, 0, t.h - 1)) * t.w + std::clamp(x, 0, t.w - 1)];
     return {static_cast<int>(px & 0xff), static_cast<int>((px >> 8) & 0xff), static_cast<int>((px >> 16) & 0xff), static_cast<int>(px >> 24)};
 }
 
-// nearest, or bilinear by TEX1's MMAG / MMIN and the LOD (no mipmaps: the base level's filter)
-Rgba sample(const Ctx& c, float u, float v) {
-    bool lin = false;
-    if ((c.filt & 1u) != 0) {
-        const float k = static_cast<float>(static_cast<int32_t>(c.filt << 12) >> 20) / 16.0f;
-        const float lod = (c.filt & 8u) != 0 ? k : std::log2(1.0f / std::max(std::fabs(c.q), 1e-20f)) * static_cast<float>(1u << ((c.filt >> 4) & 3u)) + k;
-        lin = lod <= 0.0f ? (c.filt & 2u) != 0 : (c.filt & 4u) != 0;
-    }
-    if (!lin) return texel_at(c, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)));
+// one level's texel at (u, v) (the level's texels): nearest or bilinear
+Rgba sample_level(const Ctx& c, float u, float v, bool lin, int rel) {
+    if (!lin) return texel_at(c, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)), rel);
     const float pu = u - 0.5f, pv = v - 0.5f;
     const int ix = static_cast<int>(std::floor(pu)), iy = static_cast<int>(std::floor(pv));
     const float fx = std::floor((pu - std::floor(pu)) * 16.0f) / 16.0f, fy = std::floor((pv - std::floor(pv)) * 16.0f) / 16.0f;
-    const Rgba a = texel_at(c, ix, iy), b = texel_at(c, ix + 1, iy), d0 = texel_at(c, ix, iy + 1), d1 = texel_at(c, ix + 1, iy + 1);
+    const Rgba a = texel_at(c, ix, iy, rel), b = texel_at(c, ix + 1, iy, rel), d0 = texel_at(c, ix, iy + 1, rel), d1 = texel_at(c, ix + 1, iy + 1, rel);
     auto mix = [&](int p00, int p10, int p01, int p11) {
         const float top = p00 + (p10 - p00) * fx, bot = p01 + (p11 - p01) * fx;
         return static_cast<int>(std::floor(top + (bot - top) * fy));
     };
     return {mix(a.r, b.r, d0.r, d1.r), mix(a.g, b.g, d0.g, d1.g), mix(a.b, b.b, d0.b, d1.b), mix(a.a, b.a, d0.a, d1.a)};
+}
+
+// nearest, or bilinear by TEX1's MMAG / MMIN and the LOD; mipmapped (mip): the level by the LOD (rounded, or the two
+// around it blended: MMIN 3 / 5), (u, v) in level mip_lo's texels
+Rgba sample(const Ctx& c, float u, float v) {
+    bool lin = false;
+    float lod = 0.0f;
+    if ((c.filt & 1u) != 0 || c.mip) {
+        const float k = static_cast<float>(static_cast<int32_t>(c.filt << 12) >> 20) / 16.0f;
+        lod = (c.filt & 8u) != 0 ? k : std::log2(1.0f / std::max(std::fabs(c.q), 1e-20f)) * static_cast<float>(1u << ((c.filt >> 4) & 3u)) + k;
+        if (std::isnan(lod)) lod = 0.0f;
+        lin = (c.filt & 1u) != 0 && (lod <= 0.0f ? (c.filt & 2u) != 0 : (c.filt & 4u) != 0);
+    }
+    if (!c.mip || lod <= 0.0f) return sample_level(c, u, v, lin, 0);
+    const int lo = c.p->mip_lo, n = c.p->mip_n;
+    lod = std::min(lod, static_cast<float>(c.mxl));
+    auto at = [&](int level) {
+        const int rel = std::clamp(level - lo, 0, n);
+        const float sc = 1.0f / static_cast<float>(1 << rel);
+        return sample_level(c, u * sc, v * sc, lin, rel);
+    };
+    if (!c.mip_lin) return at(static_cast<int>(std::floor(lod + 0.5f)));
+    const int l0 = static_cast<int>(std::floor(lod));
+    const float f = std::floor((lod - static_cast<float>(l0)) * 16.0f) / 16.0f;
+    const Rgba a = at(l0);
+    if (f == 0.0f || l0 >= c.mxl) return a;
+    const Rgba b = at(l0 + 1);
+    auto mx = [&](int x, int y) { return static_cast<int>(std::floor(static_cast<float>(x) + static_cast<float>(y - x) * f)); };
+    return {mx(a.r, b.r), mx(a.g, b.g), mx(a.b, b.b), mx(a.a, b.a)};
 }
 
 // One pixel: its interpolated colour (0..255, alpha 0x80 = 1), depth, texture coordinates (texels) and fog
@@ -287,8 +320,10 @@ void shade(Ctx& c, int x, int y, const Attr& a) {
         v = a.t / q * static_cast<float>(c.p->tex->h);
     }
     const double z = std::clamp(a.z, 0.0, 4294967295.0);
-    pixel(c, x, y, {clamp255(static_cast<int>(a.r)), clamp255(static_cast<int>(a.g)), clamp255(static_cast<int>(a.b)), clamp255(static_cast<int>(a.a))},
-          static_cast<uint32_t>(z), u, v, clamp255(static_cast<int>(a.f)));
+    // (rounded, as the GPU's shader: three vertices of alpha 0x80 interpolate to 127.99..., which truncated would fail an
+    // alpha test against 0x80 here and there -- the depth then left unwritten, a speckle of the surface behind)
+    auto rnd = [](float f) { return clamp255(static_cast<int>(std::floor(f + 0.5f))); };
+    pixel(c, x, y, {rnd(a.r), rnd(a.g), rnd(a.b), rnd(a.a)}, static_cast<uint32_t>(z), u, v, rnd(a.f));
 }
 
 void triangle(Ctx& c, const Vertex& v0, const Vertex& v1, const Vertex& v2) {

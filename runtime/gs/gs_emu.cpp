@@ -160,6 +160,7 @@ uint32_t Gs::read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint
 
 // A write that changed bytes [a, a + n) of the local memory: logged (a run of changes in a transfer is one entry).
 void Gs::note_change(uint32_t a, uint32_t n) {
+    ++gen_;  // (every change, write_pixel's too: a snapshot of this generation would otherwise be taken as current)
     if (!wr_open_ || wr_log_.empty()) {
         if (wr_log_.size() >= 8192) {  // (the oldest half forgotten: the snapshots before it are decoded again)
             wr_floor_ = wr_log_[wr_log_.size() / 2 - 1].seq;
@@ -530,16 +531,21 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
             const uint32_t mxl = std::min(bits(s.tex1, 2, 3), 3u);
             if (mxl != 0 && !bits(prim, 8, 1) && bits(s.tex1, 6, 3) >= 2) {
                 const float k = static_cast<float>(static_cast<int32_t>(bits(s.tex1, 32, 12) << 20) >> 20) / 16.0f;
-                auto level_of = [&](float q) {
-                    if (std::isnan(q)) return 0;
+                // (MMIN 3 / 5 blend the levels on both sides of the LOD: floor and floor + 1)
+                const uint32_t mmin = bits(s.tex1, 6, 3);
+                const bool two = mmin == 3 || mmin == 5;
+                auto lod_of = [&](float q) {
+                    if (std::isnan(q)) return 0.0f;
                     const float lod = bits(s.tex1, 0, 1) != 0 ? k : std::log2(1.0f / std::max(std::fabs(q), 1e-20f)) * static_cast<float>(1u << bits(s.tex1, 19, 2)) + k;
-                    if (std::isnan(lod) || lod <= 0.0f) return 0;
-                    return std::min(static_cast<int>(std::floor(lod + 0.5f)), static_cast<int>(mxl));
+                    if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
+                    return std::min(lod, static_cast<float>(mxl));
                 };
                 int lo = 3, hi = 0;
                 for (auto it = queue_.end() - need; it != queue_.end(); ++it) {
-                    lo = std::min(lo, level_of(it->q));
-                    hi = std::max(hi, level_of(it->q));
+                    const float lod = lod_of(it->q);
+                    const int a = two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f));
+                    lo = std::min(lo, a);
+                    hi = std::max(hi, two ? a + 1 : a);
                 }
                 lo = std::clamp(lo, 0, static_cast<int>(mxl));
                 hi = std::clamp(hi, lo, static_cast<int>(mxl));
