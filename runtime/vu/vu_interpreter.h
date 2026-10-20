@@ -89,6 +89,11 @@ struct VuPipe {
     int vi_hz_reg = -1;
     int16_t vi_hz_old = 0;
     uint32_t pc_mask = 0xffffffffu;  // (VuMicroRun::set_pc_mask: the interpreter's wrap of branch targets)
+    // (the FMAC stalls, vu_stall.h) the cycle count (an instruction: 1 + its stall), the cycle each of the last four instructions issued
+    // at (the flags' ring), the cycle each VF lane's pending write lands at
+    uint64_t cycle = 0;
+    uint64_t ring_cycle[4] = {};
+    uint64_t vf_ready[32][4] = {};
 };
 // A ported micro program: runs the instruction at pipe.pc as the interpreter
 // would; false once halted or past the memory.

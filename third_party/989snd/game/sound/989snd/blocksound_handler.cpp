@@ -1,6 +1,9 @@
 #include "blocksound_handler.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <random>
+#include <set>
 #include <stdexcept>
 
 #include "util.h"
@@ -288,6 +291,17 @@ void BlockSoundHandler::SetPBend(s32 bend) {
 
 void BlockSoundHandler::DoGrain() {
   auto& grain = m_sfx->Grains[m_next_grain];
+  {  // rac2: RAC2_SND_GRAINS=1 prints each sound's grains once (testing)
+    static const bool tr = std::getenv("RAC2_SND_GRAINS") != nullptr;
+    static std::set<std::pair<const void*, int>> seen;
+    if (tr && seen.insert({&grain, 0}).second) {
+      std::fprintf(stderr, "[grain] bank %p sound %u #%d type %u delay %d", static_cast<void*>(&m_bank), m_sound_id, m_next_grain,
+                   static_cast<u32>(grain.Type), grain.Delay);
+      if (auto* t = std::get_if<Tone>(&grain.data)) std::fprintf(stderr, " tone flags %x vol %d sample %p", t->Flags, t->Vol, static_cast<void*>(t->Sample));
+      if (auto* ps = std::get_if<PlaySoundParams>(&grain.data)) std::fprintf(stderr, " play id %d vol %d", ps->sound_id, ps->vol);
+      std::fprintf(stderr, "\n");
+    }
+  }
 
   s32 ret = grain(*this);
 

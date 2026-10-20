@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <vector>
@@ -169,6 +170,8 @@ void unpack(Vu1& vu, uint32_t code, const uint8_t* d) {
 
 // Testing (RAC2_VU1_CAPTURE=<dir>): the state a program starts on (registers, data and micro
 // memory), the first few starts of each address, for the oracle's proof of the ported programs.
+void write_state(const Vu1& vu, uint32_t start, const char* path);
+
 void capture(const Vu1& vu, uint32_t start, const char* dir) {
     static std::map<uint32_t, int> count;
     static int total = 0;
@@ -193,6 +196,12 @@ void capture(const Vu1& vu, uint32_t start, const char* dir) {
         ++count[start];
         std::snprintf(path, sizeof path, "%s/vu1_%03x_%03d.bin", dir, start, total++);
     }
+    write_state(vu, start, path);
+}
+
+// A program's starting state as a file (the captures' format): header 'vVU1', start, xtop, 0; vf; vi; ACC; Q I R P; MAC status clip 0;
+// the data memory; the micro memory.
+void write_state(const Vu1& vu, uint32_t start, const char* path) {
     FILE* f = std::fopen(path, "wb");
     if (f == nullptr) return;
     const VUState& st = vu.st;
@@ -211,6 +220,58 @@ void capture(const Vu1& vu, uint32_t start, const char* dir) {
 }
 
 }  // namespace
+
+std::unique_ptr<Vu1> g_badcap;  // (testing, RAC2_VU1_BADCAP)
+uint32_t g_badcap_start = 0;
+
+bool badcap_save(const char* path) {
+    if (!g_badcap) return false;
+    write_state(*g_badcap, g_badcap_start, path);
+    return true;
+}
+
+int replay(const char* path) {
+    FILE* f = std::fopen(path, "rb");
+    if (f == nullptr) return 1;
+    auto vu = std::make_unique<Vu1>();
+    VUState& st = vu->st;
+    uint32_t hdr[4] = {}, fl[4] = {};
+    float fr[4] = {};
+    bool ok = std::fread(hdr, 4, 4, f) == 4 && std::fread(st.vf.data(), sizeof(VUVector), 32, f) == 32 && std::fread(st.vi.data(), 2, 16, f) == 16 &&
+              std::fread(&st.acc, sizeof(VUVector), 1, f) == 1 && std::fread(fr, 4, 4, f) == 4 && std::fread(fl, 4, 4, f) == 4 &&
+              std::fread(st.mem.data(), 1, st.mem.size(), f) == st.mem.size() && std::fread(vu->micro.data(), 8, vu->micro.size(), f) == vu->micro.size();
+    std::fclose(f);
+    if (!ok || hdr[0] != 0x31555676u) return 1;
+    st.xtop = hdr[2];
+    st.q = fr[0]; st.i = fr[1]; st.r = fr[2]; st.p = fr[3];
+    st.macflag = fl[0]; st.statusflag = fl[1]; st.clipflag = fl[2];
+    // the kicked packets: each vertex (XYZ2 / XYZF2 packed: pixels from the GS's 2048, ADC) and PRIM
+    run_interpreter(*vu, hdr[1], [&st](uint32_t addr) {
+        const uint32_t qwc = gif_packet_qwc(st, addr);
+        std::printf("kick %03x qwc %u\n", addr, qwc);
+        uint32_t q = 0;
+        while (q < qwc) {
+            const uint8_t* t = &st.mem[((addr + q) & 0x3ff) << 4];
+            uint64_t lo, hi;
+            std::memcpy(&lo, t, 8);
+            std::memcpy(&hi, t + 8, 8);
+            const uint32_t nloop = lo & 0x7fff, flg = (lo >> 58) & 3, nreg = ((lo >> 60) & 15) ? ((lo >> 60) & 15) : 16;
+            if ((lo >> 46) & 1) std::printf(" prim %llx\n", static_cast<unsigned long long>((lo >> 47) & 0x7ff));
+            ++q;
+            if (flg != 0) { q += flg == 1 ? (nloop * nreg + 1) / 2 : nloop; continue; }
+            for (uint32_t n = 0; n < nloop; ++n)
+                for (uint32_t r = 0; r < nreg; ++r, ++q) {
+                    const uint32_t* w = reinterpret_cast<const uint32_t*>(&st.mem[((addr + q) & 0x3ff) << 4]);
+                    const uint32_t d = (hi >> (4 * r)) & 15;
+                    if (d == 4 || d == 5)
+                        std::printf(" v %.2f %.2f z %x adc %u\n", (w[0] & 0xffff) / 16.0 - 2048, (w[1] & 0xffff) / 16.0 - 2048, d == 5 ? w[2] : (w[2] >> 4),
+                                    (w[3] >> 15) & 1);
+                    else if (d == 0) std::printf(" prim %x\n", w[0] & 0x7ff);
+                }
+        }
+    });
+    return 0;
+}
 
 bool g_force_interpreter = false;
 bool g_interpreter_fallback = false;
@@ -500,6 +561,12 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     vu.dbf = !vu.dbf;
     vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
     vu.st.xtop = vu.top;
+    static const long badcap = std::getenv("RAC2_VU1_BADCAP") != nullptr ? std::strtol(std::getenv("RAC2_VU1_BADCAP"), nullptr, 16) : -1;
+    if (badcap >= 0 && static_cast<long>(start) == badcap) {  // (testing: the state kept for badcap_save)
+        if (!g_badcap) g_badcap = std::make_unique<Vu1>();
+        *g_badcap = vu;
+        g_badcap_start = start;
+    }
     auto kick_at = [&vu, &kick, start](uint32_t addr) {
         const uint32_t qwc = gif_packet_qwc(vu.st, addr);
         if (trace_on()) std::fprintf(stderr, "[VU1] kick %03x qwc %u\n", addr, qwc);

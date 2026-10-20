@@ -95,7 +95,9 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
     case 0x11: {
         snd::BankHandle b = bank_of(io, a[0]);
         if (b == nullptr) return 0;
-        return static_cast<int32_t>(p.PlaySound(b, a[1], s(2), s(3), s(4), s(5)));
+        const int32_t h = static_cast<int32_t>(p.PlaySound(b, a[1], s(2), s(3), s(4), s(5)));
+        if (trace() && !io.mirror) std::fprintf(stderr, "[989snd]   play bank %08x sound %u -> %08x\n", a[0], a[1], static_cast<uint32_t>(h));
+        return h;
     }
     case 0x21: {
         const uint32_t h = a[0], f = a[1];

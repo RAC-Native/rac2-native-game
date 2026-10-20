@@ -10,6 +10,11 @@
 #ifdef RAC2_HAVE_GAME
 #include "host/game.h"
 #include "render/gs_renderer.h"
+
+#include <runtime/iop/snd989_iop.h>
+
+#include <atomic>
+#include <thread>
 #endif
 
 #include <SDL3/SDL.h>
@@ -30,6 +35,73 @@ struct Options {
     long frames = -1;  // --frames N: render N frames, then exit 0 (non-interactive checks); -1 runs until quit
     std::string iso;   // the player's disc: the game runs
 };
+
+#ifdef RAC2_HAVE_GAME
+// The game's sound (ADR 0013): the IOP's mirror played on the default device, 48 kHz stereo, from a thread of its own.
+// It takes the game's vsyncs as they come (800 frames each) and, when the game's thread stalls (a load) and the device
+// is about to run dry, lets the mirror play alone. RAC2_NO_AUDIO=1: no device (the mirror stays off); RAC2_VOLUME=<0..1>:
+// the output's gain.
+class Audio {
+public:
+    // Before the game starts (the mirror records from the first command).
+    bool open() {
+        if (std::getenv("RAC2_NO_AUDIO") != nullptr) return false;
+        const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 48000};
+        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+        if (stream_ == nullptr) {
+            std::fprintf(stderr, "rac2-native: no audio device (%s): no sound\n", SDL_GetError());
+            return false;
+        }
+        if (const char* v = std::getenv("RAC2_VOLUME")) SDL_SetAudioStreamGain(stream_, std::strtof(v, nullptr));  // (the device's gain)
+        if (const char* d = std::getenv("RAC2_MIRROR_DUMP")) dump_ = std::fopen(d, "wb");  // (testing) what the device gets, raw s16 stereo
+        snd989_mirror_enable();
+        SDL_ResumeAudioStreamDevice(stream_);
+        thread_ = std::thread([this] { run(); });
+        return true;
+    }
+    ~Audio() {
+        stop_ = true;
+        if (thread_.joinable()) thread_.join();
+        if (stream_ != nullptr) {
+            snd989_mirror_report();
+            snd989_mirror_disable();
+            SDL_DestroyAudioStream(stream_);
+        }
+    }
+
+private:
+    static constexpr int kVsyncBytes = 800 * 4;
+    void run() {
+        std::int16_t buf[800 * 2];
+        bool started = false;  // (nothing played alone before the game's first vsync)
+        while (!stop_) {
+            const int queued = SDL_GetAudioStreamQueued(stream_);
+            if (queued >= 3 * kVsyncBytes) {  // ~50 ms ahead: enough
+                SDL_Delay(2);
+                continue;
+            }
+            if (snd989_mirror_next(buf)) {
+                started = true;
+            } else if (snd989_mirror_wait(queued >= kVsyncBytes ? 8.0 : 2.0)) {
+                continue;
+            } else if (started && SDL_GetAudioStreamQueued(stream_) < kVsyncBytes) {
+                snd989_mirror_alone(buf);  // the game's thread stalled: the IOP goes on
+            } else {
+                continue;
+            }
+            // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
+            // frames dropped, so the delay stays short
+            while (snd989_mirror_queued() > 6) snd989_mirror_next(buf);
+            SDL_PutAudioStreamData(stream_, buf, kVsyncBytes);
+            if (dump_ != nullptr) std::fwrite(buf, kVsyncBytes, 1, dump_);
+        }
+    }
+    SDL_AudioStream* stream_ = nullptr;
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::FILE* dump_ = nullptr;
+};
+#endif
 
 bool parse_args(int argc, char** argv, Options& opt) {
     for (int i = 1; i < argc; ++i) {
@@ -152,12 +224,14 @@ int run(const Options& opt) {
 
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
+            Audio audio;  // (outlives the game's thread: declared before it)
             std::unique_ptr<GameThread> game;
             Input input;
             std::vector<std::uint32_t> picture;
             int pw = 0, ph = 0;
             std::uint64_t serial = 0;
             if (!opt.iso.empty()) {
+                audio.open();
                 game = std::make_unique<GameThread>();
                 std::string game_error;
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
@@ -248,6 +322,10 @@ int run(const Options& opt) {
 }  // namespace rac2::host
 
 int main(int argc, char** argv) {
+    // MoltenVK: submits encoded on its own thread. Synchronous (its default), a submit or present under the shared
+    // queue lock waits for a drawable, and the game thread's GS submits wait for the display (40 vsync/s, not 48).
+    // MoltenVK reads it once, when it loads (SDL may load it early): first thing. A value already set wins.
+    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [<iso>]\n");

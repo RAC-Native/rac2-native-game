@@ -10,6 +10,8 @@
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -180,6 +182,18 @@ void gpu_install() {
                          (unsigned long long)p.st.prim, (unsigned long long)p.st.tex1, (unsigned long long)p.st.fogcol,
                          (unsigned long long)p.st.frame, p.tex ? (unsigned long long)p.st.tex0 : 0ull,
                          (unsigned long long)p.st.alpha, (unsigned long long)p.st.test, p.vu ? 1 : 0, (unsigned long long)p.st.zbuf);
+            if (p.vu) std::fprintf(stderr, " mp %x", vu1::g_last_start);
+            if (p.vu && p.type == 3 && p.v.size() == 3) {  // (testing, RAC2_VU1_BADCAP: a triangle with an edge across more than 2500 pixels)
+                static int saved = 0;
+                float e = 0;
+                for (int i = 0; i < 3; ++i) e = std::max(e, std::abs(p.v[i].x - p.v[(i + 1) % 3].x) + std::abs(p.v[i].y - p.v[(i + 1) % 3].y));
+                char path[64];
+                std::snprintf(path, sizeof path, "badcap_%d.bin", saved);
+                if (e > 2500 && saved < 8 && vu1::badcap_save(path)) {
+                    ++saved;
+                    std::fprintf(stderr, " [badcap %s]", path);
+                }
+            }
             for (const gs::Vertex& v : p.v)
                 std::fprintf(stderr, " (%.0f,%.0f z %x rgba %02x%02x%02x%02x f %d uv %.0f,%.0f st %.2f,%.2f q %.3g)", v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.fog, v.u, v.v, v.s, v.t, v.q);
             std::fprintf(stderr, "\n");

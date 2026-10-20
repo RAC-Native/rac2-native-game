@@ -298,6 +298,60 @@ def lower(pc, l, pre):
     return [f'#error lower2 op {op:#x} {l:08x}'], None, False
 
 
+def stall_use(up, lo):
+    """(reads, writes): the VF lanes a bundle reads / writes for the FMAC stalls (runtime/vu/vu_stall.h, the same rules):
+    lists of (reg, [lanes]), vf0 left out."""
+    rd, wr = [], []
+    LB = lambda i: [i]
+    def R(r, ln):
+        if r and ln: rd.append((r, list(ln)))
+    def W(r, ln):
+        if r and ln: wr.append((r, list(ln)))
+    u = up & 0x1ffffff
+    dest, ft, fs, fd, fn = (u >> 21) & 15, (u >> 16) & 31, (u >> 11) & 31, (u >> 6) & 31, u & 63
+    D = mask_of(dest)
+    XYZ = [0, 1, 2]
+    if fn < 0x3c:
+        if fn < 0x1c: R(fs, D); R(ft, LB(fn & 3)); W(fd, D)
+        elif fn <= 0x27: R(fs, D); W(fd, D)
+        elif fn == 0x2e: R(fs, XYZ); R(ft, XYZ); W(fd, XYZ)
+        elif fn <= 0x2f: R(fs, D); R(ft, D); W(fd, D)
+    else:
+        op2 = (fd << 2) | (fn & 3)
+        if op2 < 0x10 or 0x18 <= op2 < 0x1c: R(fs, D); R(ft, LB(op2 & 3))
+        elif op2 < 0x18 or op2 == 0x1d: R(fs, D); W(ft, D)
+        elif 0x1c <= op2 <= 0x27 and op2 != 0x1f: R(fs, D)
+        elif op2 == 0x1f: R(fs, XYZ); R(ft, [3])
+        elif op2 == 0x2e: R(fs, XYZ); R(ft, XYZ)
+        elif 0x28 <= op2 <= 0x2d: R(fs, D); R(ft, D)
+    if not (up & 0x80000000):
+        ldest, lft, lfs = mask_of((lo >> 21) & 15), (lo >> 16) & 31, (lo >> 11) & 31
+        if lo & 0x80000000:
+            if (lo & 0x3c) == 0x3c:
+                op2 = (lo & 3) | ((lo >> 4) & 0x7c)
+                fsf, ftf = (lo >> 21) & 3, (lo >> 23) & 3
+                if op2 == 0x30: R(lfs, ldest); W(lft, ldest)
+                elif op2 == 0x31: R(lfs, sorted({(x + 1) & 3 for x in ldest})); W(lft, ldest)
+                elif op2 in (0x34, 0x36): W(lft, ldest)
+                elif op2 in (0x35, 0x37): R(lfs, ldest)
+                elif op2 in (0x38, 0x3a): R(lfs, [fsf]); R(lft, [ftf])
+                elif op2 == 0x39: R(lft, [ftf])
+                elif op2 == 0x3c: R(lfs, [fsf])
+                elif op2 == 0x3d: W(lft, ldest)
+        else:
+            op = (lo >> 25) & 0x7f
+            if op == 0x00: W(lft, ldest)
+            elif op == 0x01: R(lfs, ldest)
+    return rd, wr
+
+
+def stall_code(up, lo):
+    """the exact port's stall: the reads' wait, the writes' landing (vu_native.h's rdy / wrote)"""
+    rd, wr = stall_use(up, lo)
+    m = lambda ln: sum(8 >> x for x in ln)
+    return [f'rdy(p, {r}, {m(ln)});' for r, ln in rd], [f'wrote(p, {r}, {m(ln)});' for r, ln in wr]
+
+
 def upper_sources(u):
     dest, ft, fs, fd, fn = (u >> 21) & 15, (u >> 16) & 31, (u >> 11) & 31, (u >> 6) & 31, u & 63
     return {fs, ft}
@@ -323,6 +377,8 @@ def gen(mem, first, last, name):
         pre = set()
         if ldest is not None:
             pre.add(ldest)  # (its old value also decides which lanes the lower changed)
+        st_rd, st_wr = stall_code(up, 0 if loi else lo)
+        body += ['        ' + x for x in st_rd]
         body.append(f'        begin(s, p, {"true" if is_efu else "false"});')
         if up & 0x40000000: body.append('        ebit(p);')
         if is_efu: body.append('        const float q_before = s.q;')
@@ -340,6 +396,7 @@ def gen(mem, first, last, name):
             body.append('        p.vi_hz_reg = -1;')
         body += ['        ' + x for x in uc]
         if loi: body.append(f'        s.i = f_of(0x{lo:08x}u);')
+        body += ['        ' + x for x in st_wr]
         body.append('        return end(s, p, taken, target);')
         out += body
         out.append('    }')

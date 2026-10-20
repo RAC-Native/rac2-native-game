@@ -12,6 +12,7 @@
 #endif
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>
+#include <runtime/vu/vu1.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (argc < 2) {
         std::fprintf(stderr, "usage: rac2-boot <iso> [--frames N] [--trace-syscalls] [--trace-iop]\n");
         return 2;

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -303,6 +304,7 @@ private:
 
     // stats (RAC2_GPU_STATS)
     bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr;
+    std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
     std::uint64_t st_break_[9] = {};
     std::uint64_t st_prims_ = 0, st_draws_ = 0, st_tex_up_ = 0, st_copies_ = 0, st_fetches_ = 0, st_t8_ = 0, st_downloads_ = 0, st_rows_up_ = 0;
     std::uint64_t vsyncs_ = 0;
@@ -610,7 +612,9 @@ bool VkGs::init(std::string& error) {
 void VkGs::begin_slot() {
     Slot& s = slots_[slot_i_];
     if (s.submitted) {
+        const auto t0 = std::chrono::steady_clock::now();
         vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+        st_fence_us_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
         vkResetFences(dev_, 1, &s.fence);
         s.submitted = false;
         completed_ = std::max(completed_, s.serial);
@@ -649,7 +653,10 @@ void VkGs::submit_slot() {
     si.commandBufferCount = s.up_used ? 2 : 1;
     si.pCommandBuffers = s.up_used ? cbs : &s.cmd;
     {
+        const auto t0 = std::chrono::steady_clock::now();
         std::lock_guard<std::mutex> lock(*c_.queue_mutex);
+        const auto t1 = std::chrono::steady_clock::now();
+        st_lock_us_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
         if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
             std::fprintf(stderr, "[gs-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
     }
@@ -1229,13 +1236,34 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
     cy1 = std::min(cy1, static_cast<int>(kRtRows) - 1);
     // zmode: 0 any pixel covered twice counts; 1 (ZTST GEQUAL) / 2 (GREATER): only where the new primitive is behind -- in front,
     // the depth test rejects the failing half's pixels drawn after it, as the GS's order would have it drawn over them
-    auto px = [&](int x, int y, double z) {
-        const std::size_t i = static_cast<std::size_t>(y) * kCovWords * 64 + static_cast<std::uint32_t>(x);
-        std::uint64_t& w = cov_[i >> 6];
-        const std::uint64_t b = 1ull << (x & 63);
-        if (!mark) return (w & b) != 0 && (zmode == 0 || (zmode == 1 ? z < cov_z_[i] : z <= cov_z_[i]));
-        cov_z_[i] = (w & b) != 0 ? std::max(cov_z_[i], z) : z;
-        w |= b;
+    // a row's span [xs, xe] of a primitive whose Z is zr + zx x: checked (true: a pixel covered already, behind for zmode 1 / 2) or marked
+    auto span = [&](int y, int xs, int xe, double zr, double zx) {
+        std::uint64_t* row = &cov_[static_cast<std::size_t>(y) * kCovWords];
+        const std::size_t zrow = static_cast<std::size_t>(y) * kCovWords * 64;
+        for (int wi = xs >> 6; wi <= (xe >> 6); ++wi) {
+            const int a = std::max(xs, wi * 64), b = std::min(xe, wi * 64 + 63);
+            const std::uint64_t m = (b - a) == 63 ? ~0ull : (((1ull << (b - a + 1)) - 1) << (a & 63));
+            std::uint64_t& w = row[wi];
+            if (!mark) {
+                std::uint64_t hit = w & m;
+                if (hit == 0) continue;
+                if (zmode == 0) return true;
+                while (hit != 0) {
+                    const int x = wi * 64 + __builtin_ctzll(hit);
+                    hit &= hit - 1;
+                    const double z = zr + zx * static_cast<double>(x);
+                    const double cz = cov_z_[zrow + static_cast<std::size_t>(x)];
+                    if (zmode == 1 ? z < cz : z <= cz) return true;
+                }
+            } else {
+                for (int x = a; x <= b; ++x) {
+                    const double z = zr + zx * static_cast<double>(x);
+                    double& cz = cov_z_[zrow + static_cast<std::size_t>(x)];
+                    cz = (w >> (x & 63) & 1) != 0 ? std::max(cz, z) : z;
+                }
+                w |= m;
+            }
+        }
         return false;
     };
     auto fix = [](float f) { return static_cast<std::int64_t>(std::lround(f * 16.0f)); };
@@ -1263,23 +1291,30 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
         const double ar = static_cast<double>(area);
         const double zx = (dz1 * static_cast<double>(Y[2] - Y[0]) - dz2 * static_cast<double>(Y[1] - Y[0])) / ar * 16.0;
         const double zy = (dz2 * static_cast<double>(X[1] - X[0]) - dz1 * static_cast<double>(X[2] - X[0])) / ar * 16.0;
-        bool hit = false;
-        for (int y = y0; y <= y1 && !hit; ++y) {
+        // a row's pixels inside: each edge bounds x (w is linear in x), the span the three bounds leave
+        auto fdiv = [](std::int64_t a, std::int64_t b) {  // floor(a / b), b > 0
+            const std::int64_t q = a / b;
+            return (a % b != 0 && a < 0) ? q - 1 : q;
+        };
+        for (int y = y0; y <= y1; ++y) {
             const std::int64_t py = static_cast<std::int64_t>(y) * 16;
-            for (int x = x0; x <= x1; ++x) {
-                const std::int64_t pxx = static_cast<std::int64_t>(x) * 16;
-                bool in = true;
-                for (int e = 0; e < 3 && in; ++e) {
-                    const std::int64_t w = edx[e] * (py - Y[ei[e]]) - edy[e] * (pxx - X[ei[e]]);
-                    in = w > 0 || (w == 0 && tl[e]);
-                }
-                if (in && px(x, y, z0 + zx * (static_cast<double>(x) - static_cast<double>(X[0]) / 16.0) + zy * (static_cast<double>(y) - static_cast<double>(Y[0]) / 16.0))) {
-                    hit = true;
-                    break;
+            std::int64_t xs = x0, xe = x1;
+            for (int e = 0; e < 3 && xs <= xe; ++e) {
+                // w(x) = A - B x, A = edx (py - ay) + edy ax, B = 16 edy
+                const std::int64_t A = edx[e] * (py - Y[ei[e]]) + edy[e] * X[ei[e]], B = 16 * edy[e];
+                if (B == 0) {
+                    if (!(A > 0 || (A == 0 && tl[e]))) xe = xs - 1;
+                } else if (B > 0) {  // x < A / B (x <= on a top-left edge)
+                    xe = std::min(xe, tl[e] ? fdiv(A, B) : fdiv(A - 1, B));
+                } else {  // x > -A / -B (x >= on a top-left edge)
+                    const std::int64_t nb = -B, na = -A;
+                    xs = std::max(xs, tl[e] ? -fdiv(-na, nb) : fdiv(na, nb) + 1);
                 }
             }
+            if (xs > xe) continue;
+            if (span(y, static_cast<int>(xs), static_cast<int>(xe), z0 + zy * (static_cast<double>(y) - static_cast<double>(Y[0]) / 16.0) - zx * static_cast<double>(X[0]) / 16.0, zx))
+                return true;
         }
-        if (hit) return true;
     } else {
         const float xa = std::min(p.v[0].x, p.v.back().x), xb = std::max(p.v[0].x, p.v.back().x);
         const float ya = std::min(p.v[0].y, p.v.back().y), yb = std::max(p.v[0].y, p.v.back().y);
@@ -1290,9 +1325,9 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
         y1 = std::min(cy1, static_cast<int>(std::ceil(yb)) - (spr ? 1 : 0));
         const double z = spr ? static_cast<double>(p.v.back().z) : 0.0;
         if (!spr) zmode = 0;
-        for (int y = y0; y <= y1; ++y)
-            for (int x = x0; x <= x1; ++x)
-                if (px(x, y, z)) return true;
+        if (x0 <= x1)
+            for (int y = y0; y <= y1; ++y)
+                if (span(y, x0, x1, z, 0.0)) return true;
     }
     if (mark && y0 <= y1) {
         cov_y0_ = std::min(cov_y0_, y0);
@@ -2025,6 +2060,8 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
     if (stats_ && vsyncs_ % 60 == 0) {
+        std::fprintf(stderr, "[gs-vk] waits over 60 vsyncs: fence %.1f ms, queue lock %.1f ms\n", st_fence_us_ / 1000.0, st_lock_us_ / 1000.0);
+        st_fence_us_ = st_lock_us_ = 0;
         std::fprintf(stderr, "[gs-vk] vsync %llu: %llu prims, %llu draws, %llu texture uploads, %llu copies, %llu in-place reads, %llu T8-in-frame, %llu downloads, %llu rows up; %zu textures, %zu targets\n",
                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_prims_), static_cast<unsigned long long>(st_draws_),
                      static_cast<unsigned long long>(st_tex_up_), static_cast<unsigned long long>(st_copies_),

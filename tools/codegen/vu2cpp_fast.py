@@ -96,8 +96,20 @@ def conv(line, B):
     for k in 'msc':
         nm = KIND[k][3]
         if 's.' + nm in line:
-            line = line.replace('s.' + nm, '(' + B.win[k][B.j + (1 if MUTATE == 'latency' else 0)] + ')')
+            line = line.replace('s.' + nm, '(' + visible(B, k) + ')')
     return line
+
+
+def visible(B, k):
+    """the flag of kind k instruction B.j sees: the value after the latest instruction issued 4 cycles or more before it (the FMAC stalls
+    make that the one 1, 2, 3 or 4 instructions back)"""
+    j = B.j + (1 if MUTATE == 'latency' else 0)
+    W, CY, c = B.win[k], B.cyc, f'c{B.j}'
+    e = W[j]
+    for m in (3, 2, 1):  # (the one m instructions back is at W[j + 4 - m])
+        if W[j + 4 - m] != e:
+            e = f'{CY[j + 4 - m]} + 4 <= {c} ? {W[j + 4 - m]} : {e}'
+    return e
 
 
 LQ_RE = re.compile(r'^\{ const uint32_t\* m = qw\(s, (.*)\); ((?:s\.vf\[\d+\]\.u\[\d\] = m\[\d\]; ?)+)\}$')
@@ -157,8 +169,12 @@ class Gen:
         o = []
         o.append(f'{B.ind}s.macflag = f.macflag; s.statusflag = f.statusflag; s.clipflag = f.clipflag;')
         if self.has_q:
-            o.append(f'{B.ind}if (qp && iss + {n} > qr) {{ f.q = qn; qp = false; }}')  # (the landing at the begin of the last instruction, iss + n - 1 >= qr)
+            o.append(f'{B.ind}if (qp && cyc > qr) {{ f.q = qn; qp = false; }}')  # (the landing at the begin of the last instruction, its cycle >= qr)
             o.append(f'{B.ind}p.q_pending = qp; p.q_next = qn; p.q_ready = qr;')
+        o.append(f'{B.ind}p.cycle = cyc;')
+        for a in range(4):
+            o.append(f'{B.ind}p.ring_cycle[(iss + {n - 4 + a + 8}) & 3] = {B.cyc[n + a]};')
+        o += self.ready_stores(B, n)
         o.append(f'{B.ind}s.q = f.q;')
         o.append(f'{B.ind}p.issued = iss + {n}; p.pc = {pc_expr};')
         if X.HAZARD: o.append(f'{B.ind}p.vi_hz_reg = hzr; p.vi_hz_old = hzo;')
@@ -176,6 +192,15 @@ class Gen:
             o.append(f'{B.ind}p.halt_pending = true; p.halt_delay = 0; p.halted = true;')
         if back:
             o.append(f'{B.ind}p.back_jump = true;')
+        return o
+
+    def ready_stores(self, B, n):
+        """the VF lanes written by the last three instructions: still landing when the next block starts"""
+        o = []
+        for j in range(max(0, n - 3), n):
+            for r, ln in B.writes.get(j, []):
+                for l in ln:
+                    o.append(f'{B.ind}p.vf_ready[{r}][{l}] = c{j} + 4;')
         return o
 
     def exit_code(self, B, n, pc_expr, halted=False, back=False):
@@ -207,6 +232,10 @@ class Gen:
                     o.append(f'{ind}    const uint32_t t{k}{a} = {win[a]};')
                     wm.append(f'{w}{a} = t{k}{a};')
         o += [f'{ind}    ' + ' '.join(wm)] if wm else []
+        o += ['    ' + x for x in self.ready_stores(B, n)]
+        for a in range(4):
+            o.append(f'{ind}    const uint64_t ty{a} = {B.cyc[n + a]};')
+        o.append(f'{ind}    rc0 = ty0; rc1 = ty1; rc2 = ty2; rc3 = ty3;')
         o.append(f'{ind}    iss += {n}; goto B{target:03x};')
         o.append(f'{ind}}}')
         return o
@@ -253,10 +282,31 @@ class Gen:
                 lc, efu_op, _ = X.lower(pc, lo, pre)
                 lc = [vec_mem(x) for x in lc]
         text_all = ' '.join(uc + lc)
+        # the FMAC stall: the lanes this bundle reads, written by one of the last three instructions of the block (their cycle) or,
+        # in the block's first three, before it (the VuPipe's landing cycles)
+        st_rd, st_wr = X.stall_use(up, 0 if loi else lo)
+        waits = []
+        for r, ln in st_rd:
+            for l in ln:
+                i = B.lastw.get((r, l))
+                if i is not None:
+                    if j - i < 4 and f'c{i} + 4' not in waits: waits.append(f'c{i} + 4')
+                elif j < 3 and f'p.vf_ready[{r}][{l}]' not in waits:
+                    waits.append(f'p.vf_ready[{r}][{l}]')
+        for w in waits:
+            L.append(f'{ind}if ({w} > cyc) cyc = {w};')
+        if is_efu and self.has_q:
+            L.append(f'{ind}if (qp && qr > cyc) cyc = qr;')
+        L.append(f'{ind}const uint64_t c{j} = cyc++;')
+        B.cyc.append(f'c{j}')
+        for r, ln in st_wr:
+            for l in ln:
+                B.lastw[(r, l)] = j
+        B.writes[j] = st_wr
         # Q: landing before the first reader / the forced landing of an EFU op
         if self.has_q:
             if is_efu: body.append('if (qp) { f.q = qn; qp = false; }')
-            elif 'f.q' in text_all or 'copf(s.q)' in text_all: body.append(f'if (qp && iss + {j} >= qr) {{ f.q = qn; qp = false; }}')
+            elif 'f.q' in text_all or 'copf(s.q)' in text_all: body.append(f'if (qp && c{j} >= qr) {{ f.q = qn; qp = false; }}')
         if is_efu: body.append('const float q_before = f.q;')
         body += lines_pre
         # the lower op
@@ -273,7 +323,7 @@ class Gen:
                 body.append(x)
         if X.HAZARD: body.append(f'hzr = {wreg if wreg else -1};')
         if efu_op is not None:
-            body.append(f'qn = f.q; f.q = q_before; qp = {"false" if efu_op == 0x3b else "true"}; qr = iss + {j} + {13 if efu_op == 0x3a else (6 if MUTATE == "qready" else 7)};')
+            body.append(f'qn = f.q; f.q = q_before; qp = {"false" if efu_op == 0x3b else "true"}; qr = c{j} + {13 if efu_op == 0x3a else (6 if MUTATE == "qready" else 7)};')
         body += uc
         if loi: body.append(f's.i = f_of(0x{lo:08x}u);')
         L.append(ind + '{ // bundle')
@@ -427,6 +477,8 @@ class Gen:
         B.lines = []
         B.ind = '        '
         B.win = {k: [f'{KIND[k][2]}{a}' for a in range(4)] for k in 'msc'}
+        B.cyc = [f'rc{a}' for a in range(4)]
+        B.lastw, B.writes = {}, {}
         B.clean = {0: 15}
         B.acc_clean = 0
         B.kick = None
@@ -498,6 +550,8 @@ class Gen:
         B0 = Block()
         B0.ind, B0.kick, B0.halt_in = '            ', None, None
         B0.win = {k: [f'{KIND[k][2]}{a}' for a in range(4)] for k in 'msc'}
+        B0.cyc = [f'rc{a}' for a in range(4)]
+        B0.writes = {}
         ex = self.state_stores(B0, 0, f'0x{L0:03x}', False, False)  # (the state as the block found it, then one exact step)
         chk += ex + ['            if (iss >= p.issue_limit) return p.pc < p.size;', f'            return {self.exact}(s, p);', '        }']
         i = out.index('        @LIMIT@')
@@ -535,6 +589,8 @@ class Gen:
         o.append('    FlagRegs f;')
         o.append('    f.macflag = s.macflag; f.statusflag = s.statusflag; f.clipflag = s.clipflag; f.q = s.q;')
         o.append('    uint64_t iss = p.issued;')
+        o.append('    uint64_t cyc = p.cycle;')
+        o.append('    [[maybe_unused]] uint64_t rc0 = p.ring_cycle[iss & 3], rc1 = p.ring_cycle[(iss + 1) & 3], rc2 = p.ring_cycle[(iss + 2) & 3], rc3 = p.ring_cycle[(iss + 3) & 3];')
         if X.HAZARD: o.append('    int hzr = p.vi_hz_reg; int16_t hzo = p.vi_hz_old; (void)hzr; (void)hzo;')
         if self.has_q:
             o.append('    bool qp = p.q_pending; float qn = p.q_next; uint64_t qr = p.q_ready;')

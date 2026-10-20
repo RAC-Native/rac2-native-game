@@ -3,6 +3,7 @@
 
 #include <formats/iso9660.h>
 #include <runtime/ee/ps2_fpu.h>
+#include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
 #include <runtime/kernel/ee_memory.h>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_runtime.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -85,6 +87,24 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running)
     const bool shown = rc::gpu_vsync(rgba, w, h);
     snd989_stream_vsync();
     running = rc::kernel_frame();
+    {  // the IOP's 1/60 s (ADR 0013): the sounds' state the game reads advances (a sound ends, its handle frees), and
+       // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
+        static std::int16_t pcm[800 * 2];
+        snd989_iop_render(pcm, 800);
+        snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
+        static std::FILE* const dump = std::getenv("RAC2_PCM_DUMP") != nullptr ? std::fopen(std::getenv("RAC2_PCM_DUMP"), "wb") : nullptr;
+        if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
+        static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
+        if (stats) {
+            static int n = 0, peak = 0;
+            for (const std::int16_t v : pcm) peak = std::max(peak, std::abs(static_cast<int>(v)));
+            if (++n == 600) {
+                std::fprintf(stderr, "[pcm] vsync %llu: peak %d, sounds %d\n", static_cast<unsigned long long>(rc::kernel_vsyncs()), peak,
+                             snd989_iop_active_sounds());
+                n = peak = 0;
+            }
+        }
+    }
     static const bool speed = std::getenv("RAC2_SPEED") != nullptr;  // (testing) the game's vsyncs a second
     if (speed) {
         static auto t0 = std::chrono::steady_clock::now();

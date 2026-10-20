@@ -1,7 +1,7 @@
 // The building blocks of the ported micro programs: one VU instruction as
 // the VU interpreter runs it (vu_interpreter.cpp, the reference they are proved against) --
-// the pipeline around it (the MAC flags seen 4 instructions late, the EFU's Q landing 7 / 13
-// instructions after issue, the branch delay slot, the E bit, the XGKICK one instruction late)
+// the pipeline around it (the FMAC stalls; the MAC flags seen 4 cycles late, the EFU's Q landing 7 / 13
+// cycles after issue, the branch delay slot, the E bit, the XGKICK one instruction late)
 // and the operations (VU float rules: operands clamped, results through the MAC flag update).
 #ifndef RAC2_RUNTIME_VU_VU_NATIVE_H
 #define RAC2_RUNTIME_VU_VU_NATIVE_H
@@ -153,16 +153,29 @@ VUN_INLINE uint32_t* qw(VUState& s, int32_t a) { return reinterpret_cast<uint32_
 // this register (the integer branch hazard, vu_interpreter.cpp)
 VUN_INLINE int16_t hzv(const VuPipe& p, const VUState& s, int r) { return p.vi_hz_reg == r ? p.vi_hz_old : s.vi[static_cast<size_t>(r)]; }
 
+// the FMAC stall (vu_stall.h): the instruction waits for the VF lanes it reads (lanes: x 8, y 4, z 2, w 1); its writes land 4 cycles on
+VUN_INLINE void rdy(VuPipe& p, int r, int lanes) {
+    for (int l = 0; l < 4; ++l)
+        if ((lanes & (8 >> l)) != 0 && p.vf_ready[r][l] > p.cycle) p.cycle = p.vf_ready[r][l];
+}
+VUN_INLINE void wrote(VuPipe& p, int r, int lanes) {
+    for (int l = 0; l < 4; ++l)
+        if ((lanes & (8 >> l)) != 0) p.vf_ready[r][l] = p.cycle + 4;
+}
+// the flags an instruction issued at cycle c sees: those after the latest instruction issued at c - 4 or before
+VUN_INLINE int flag_slot(const VuPipe& p) {
+    int back = 1;
+    while (back < 4 && p.ring_cycle[(p.issued - static_cast<uint64_t>(back)) & 3] + 4 > p.cycle) ++back;
+    return static_cast<int>((p.issued - static_cast<uint64_t>(back)) & 3);
+}
 // the pipeline around one instruction
 VUN_INLINE void begin(VUState& s, VuPipe& p, bool efu) {
-    s.mac_visible = p.mac_ring[p.issued & 3];
-    s.status_visible = p.status_ring[p.issued & 3];
-    s.clip_visible = p.clip_ring[p.issued & 3];
-    if (p.q_pending && p.issued >= p.q_ready) {
-        s.q = p.q_next;
-        p.q_pending = false;
-    }
-    if (efu && p.q_pending) {
+    if (efu && p.q_pending && p.q_ready > p.cycle) p.cycle = p.q_ready;  // (an EFU op waits for the one in flight)
+    const int fs = flag_slot(p);
+    s.mac_visible = p.mac_ring[fs];
+    s.status_visible = p.status_ring[fs];
+    s.clip_visible = p.clip_ring[fs];
+    if (p.q_pending && p.cycle >= p.q_ready) {
         s.q = p.q_next;
         p.q_pending = false;
     }
@@ -181,12 +194,14 @@ VUN_INLINE void efu_issued(VUState& s, VuPipe& p, float q_before, int op) {
     p.q_next = s.q;
     s.q = q_before;
     p.q_pending = op != 0x3b;
-    p.q_ready = p.issued + (op == 0x3a ? 13 : 7);
+    p.q_ready = p.cycle + (op == 0x3a ? 13 : 7);
 }
 VUN_INLINE bool end(VUState& s, VuPipe& p, bool taken, uint32_t target) {
     p.mac_ring[p.issued & 3] = s.macflag;
     p.status_ring[p.issued & 3] = s.statusflag;
     p.clip_ring[p.issued & 3] = s.clipflag;
+    p.ring_cycle[p.issued & 3] = p.cycle;
+    ++p.cycle;
     ++p.issued;
     if (p.kick_delay != 0 && --p.kick_delay == 0) kick_now(s, p.kick_addr);
     if (p.branch_pending) {

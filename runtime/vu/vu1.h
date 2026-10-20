@@ -68,6 +68,10 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick);
 void run_interpreter(Vu1& vu, uint32_t start, const std::function<void(uint32_t)>& kick);
 // The length in quadwords of the GIF packet (up to its EOP) at quadword `addr` of VU memory.
 uint32_t gif_packet_qwc(const VUState& st, uint32_t addr);
+// Testing: RAC2_VU1_BADCAP=<start, hex> keeps the state each start of that program begins on; badcap_save writes the last one kept (false:
+// none). replay runs a state so written on the interpreter and prints its kicked vertices (RAC2_VU1_REPLAY=<file>, rac2-boot).
+bool badcap_save(const char* path);
+int replay(const char* path);
 
 }  // namespace rac2::vu1
 
