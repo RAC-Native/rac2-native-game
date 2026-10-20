@@ -62,6 +62,7 @@ class Player {
   void SetSoundPBend(s32 sound_handle, s32 bend);  // rac1: the handler's pitch bend
   s32 GetTick() { return mTick; };
   void StopAllSounds();
+  int LiveVoices() { std::scoped_lock lock(mTickLock); return static_cast<int>(mSynth.Live()); }  // rac2: a debug count
   int ActiveSounds() { std::scoped_lock lock(mTickLock); return static_cast<int>(mHandlers.size()); }  // rac1: a debug count
   s32 GetSoundUserData(BankHandle block_handle,
                        char* block_name,

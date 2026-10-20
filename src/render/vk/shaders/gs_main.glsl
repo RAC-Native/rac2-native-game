@@ -38,8 +38,8 @@ layout(push_constant) uniform Push {
     uint flags;      // see below
     uint fogcol;     // FOGCOL (RGB)
     uint blend;      // see below
-    uint texa;       // TA0 | AEM << 8 (a CT24 frame sampled)
-    uint t8;         // a T8 texture inside a 32-bit frame: its pages a row | the frame's << 8 | its first page in the frame << 16
+    uint texa;       // TA0 | AEM << 8 | TA1 << 16 (a CT24 or 16-bit frame sampled)
+    uint t8;         // a T8 texture inside a frame: its pages a row | the frame's << 8 | its first block from the frame's << 16
     uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K
     uint mip;        // mipmapped (an atlas: see vk_gs.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
                      // 4 two levels blended (MMIN 3 / 5), 5-6 MXL, 7 on
@@ -65,7 +65,7 @@ uint ipix32(uint w) { return (bit(w, 0u) | bit(w, 2u) << 1 | bit(w, 3u) << 2) | 
 
 // flags: bit 0 TME, 1 FST, 2-3 TFX, 4 TCC, 5 FGE, 6 ATE, 7-9 ATST, 10-17 AREF, 18 the failing pixels' pass, 19 FBA,
 // 20 the texture is a frame (RGB24: alpha from TEXA), 21 the texture is a T8 one inside a 32-bit frame (t8, pal),
-// 22 DATE (gs_fetch.frag: the target's pixel read), 23 DATM
+// 22 DATE (gs_fetch.frag: the target's pixel read), 23 DATM, 25 (with 21) the frame is CT16, 24 the texture is a 16-bit frame (texa: TA0 | AEM << 8 | TA1 << 16)
 // blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad of a 24-bit frame: 1.0, 3 Ad read: gs_fetch / gs_dst.frag); 3 A is Cs, 4 B is Cs, 5 D is Cs;
 // 6 negate (the hardware subtracts the source term), 7 PABE; 8-15 FIX
 
@@ -85,16 +85,29 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
     if ((pc.flags & (1u << 21)) != 0u) {  // the T8 texel's byte, found in the frame's pixels; its colour from the CLUT
         uint ux = uint(x), uy = uint(y);
         uint ppr = pc.t8 & 0xffu, fbw = max((pc.t8 >> 8) & 0xffu, 1u);
-        uint page = (pc.t8 >> 16) + ux / 128u + (uy / 64u) * ppr;
         uint px = ux % 128u, py = uy % 64u;
-        uint b = block32(px / 16u, py / 16u) * 256u + pix8(px % 16u, py % 16u);
-        uint word = b / 4u, ch = b % 4u;
-        uint bl = iblock32(word / 64u), pp = ipix32(word % 64u);
-        ivec2 fp = ivec2((page % fbw) * 64u + (bl & 15u) * 8u + (pp & 15u), (page / fbw) * 32u + (bl >> 4) * 8u + (pp >> 4));
-        ivec2 fat = clamp(fp * s, ivec2(0), textureSize(tex, 0) - 1);
-        vec4 c = texelFetch(tex, fat, 0);
-        float v = ch == 0u ? c.r : ch == 1u ? c.g : ch == 2u ? c.b : c.a;
-        uint e = pc.pal[uint(floor(v * 255.0 + 0.5))];
+        // the texel's byte from the frame's first block (the texture may start inside a page: block numbers carry on)
+        uint r = (pc.t8 >> 16) * 256u + (ux / 128u + (uy / 64u) * ppr) * 8192u + block32(px / 16u, py / 16u) * 256u + pix8(px % 16u, py % 16u);
+        uint page = r / 8192u, b = r % 8192u;
+        uint idx;
+        if ((pc.flags & (1u << 25)) == 0u) {  // a 32-bit frame: a channel of a pixel
+            uint word = b / 4u, ch = b % 4u;
+            uint bl = iblock32(word / 64u), pp = ipix32(word % 64u);
+            ivec2 fp = ivec2((page % fbw) * 64u + (bl & 15u) * 8u + (pp & 15u), (page / fbw) * 32u + (bl >> 4) * 8u + (pp >> 4));
+            vec4 c = texelFetch(tex, clamp(fp * s, ivec2(0), textureSize(tex, 0) - 1), 0);
+            float v = ch == 0u ? c.r : ch == 1u ? c.g : ch == 2u ? c.b : c.a;
+            idx = uint(floor(v * 255.0 + 0.5));
+        } else {  // a CT16 frame: a half of a pixel (5:5:5:1 as the memory holds it)
+            uint hw = b / 2u, half_ = b % 2u;
+            uint bl = hw / 128u, w = hw % 128u;
+            uint bx = bit(bl, 1u) | bit(bl, 3u) << 1, by = bit(bl, 0u) | bit(bl, 2u) << 1 | bit(bl, 4u) << 2;
+            uint qx = bit(w, 1u) | bit(w, 3u) << 1 | bit(w, 4u) << 2 | bit(w, 0u) << 3, qy = bit(w, 2u) | bit(w, 5u) << 1 | bit(w, 6u) << 2;
+            ivec2 fp = ivec2((page % fbw) * 64u + bx * 16u + qx, (page / fbw) * 64u + by * 8u + qy);
+            uvec4 c = uvec4(floor(texelFetch(tex, clamp(fp * s, ivec2(0), textureSize(tex, 0) - 1), 0) * 255.0 + 0.5));
+            uint v16 = (c.r >> 3) | (c.g >> 3) << 5 | (c.b >> 3) << 10 | (c.a >> 7) << 15;
+            idx = (v16 >> (8u * half_)) & 0xffu;
+        }
+        uint e = pc.pal[idx];
         return vec4(float(e & 0xffu), float((e >> 8) & 0xffu), float((e >> 16) & 0xffu), float(e >> 24));
     }
     ivec2 at = ivec2((x + pc.toff.x) * s + int(sub.x * float(s)), (y + pc.toff.y) * s + int(sub.y * float(s)));
@@ -103,6 +116,12 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
     if ((pc.flags & (1u << 20)) != 0u) {  // a CT24 frame read as a texture: TEXA's alpha
         bool aem = (pc.texa & 0x100u) != 0u;
         t.a = (aem && t.r == 0.0 && t.g == 0.0 && t.b == 0.0) ? 0.0 : float(pc.texa & 0xffu);
+    }
+    if ((pc.flags & (1u << 24)) != 0u) {  // a 16-bit frame read as a texture: 5 bits a channel; alpha TA1 / TA0 by bit 15 (AEM)
+        t.rgb = floor(t.rgb / 8.0) * 8.0;
+        bool aem = (pc.texa & 0x100u) != 0u;
+        if (t.a >= 128.0) t.a = float((pc.texa >> 16) & 0xffu);
+        else t.a = (aem && t.r == 0.0 && t.g == 0.0 && t.b == 0.0) ? 0.0 : float(pc.texa & 0xffu);
     }
     return t;
 }

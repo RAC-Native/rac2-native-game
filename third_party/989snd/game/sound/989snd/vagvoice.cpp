@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: ISC
 #include "vagvoice.h"
 
+#include <cstdlib>
 #include <stdexcept>
 
 #include "util.h"
@@ -15,7 +16,24 @@ VoiceManager::VoiceManager(Synth& synth) : mSynth(synth) {
   mGroupDuck.fill(0x10000);
 }
 
-void VoiceManager::StartTone(std::shared_ptr<VagVoice> voice) {
+bool VoiceManager::StartTone(std::shared_ptr<VagVoice> voice) {
+  // (rac2) the SPU2's 48 voices: with none free, the tone takes the voice of the lowest priority (one releasing
+  // first, then the oldest) when that priority is not above its own; else it does not play. A sound whose tones
+  // all fail ends, so the sounds alive stay bounded as on the console (the game's 52 sound slots count on it).
+  CleanVoices();
+  static const bool unlimited = std::getenv("RAC2_NO_VOICE_LIMIT") != nullptr;  // (testing)
+  if (!unlimited && mSynth.Live() >= kVoices) {
+    std::shared_ptr<VagVoice> victim;
+    for (auto& w : mVoices) {  // newest first: a later match of equal rank is older
+      auto v = w.lock();
+      if (!v || v->Dead() || v->tone.Priority > voice->tone.Priority) continue;
+      if (!victim || (v->Releasing() && !victim->Releasing()) ||
+          (v->Releasing() == victim->Releasing() && v->tone.Priority <= victim->tone.Priority))
+        victim = v;
+    }
+    if (!victim) return false;
+    victim->Steal();
+  }
   s16 left = AdjustVolToGroup(voice->basevol.left, voice->group);
   s16 right = AdjustVolToGroup(voice->basevol.right, voice->group);
 
@@ -39,9 +57,9 @@ void VoiceManager::StartTone(std::shared_ptr<VagVoice> voice) {
 
   voice->KeyOn();
 
-  CleanVoices();
   mVoices.emplace_front(voice);
   mSynth.AddVoice(voice);
+  return true;
 }
 VolPair VoiceManager::MakeVolume(int vol1, int pan1, int vol2, int pan2, int vol3, int pan3) {
   // Scale up as close as we can to max positive 16bit volume

@@ -72,6 +72,7 @@ Iop& mirror() {
 }
 
 bool trace() { return g_snd989_trace; }
+uint64_t g_renders = 0;  // (trace) the game IOP's 1/60 s rendered
 
 snd::BankHandle bank_of(Iop& io, uint32_t h) {
     const auto it = io.banks.find(h);
@@ -96,18 +97,33 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
         snd::BankHandle b = bank_of(io, a[0]);
         if (b == nullptr) return 0;
         const int32_t h = static_cast<int32_t>(p.PlaySound(b, a[1], s(2), s(3), s(4), s(5)));
-        if (trace() && !io.mirror) std::fprintf(stderr, "[989snd]   play bank %08x sound %u -> %08x\n", a[0], a[1], static_cast<uint32_t>(h));
+        if (trace() && !io.mirror) std::fprintf(stderr, "[989snd]   play bank %08x sound %u -> %08x (vsync %llu)\n", a[0], a[1], static_cast<uint32_t>(h), static_cast<unsigned long long>(g_renders));
         return h;
     }
     case 0x21: {
         const uint32_t h = a[0], f = a[1];
-        if (!p.SoundStillActive(h)) return 0;
+        if (!p.SoundStillActive(h)) {
+            if (trace() && !io.mirror) {
+                static uint32_t last = 0;
+                if (h != last) std::fprintf(stderr, "[989snd]   ended %08x (vsync %llu, 0x21)\n", h, static_cast<unsigned long long>(g_renders));
+                last = h;
+            }
+            return 0;
+        }
         if ((f & 7) != 0) p.SetSoundVolPan(static_cast<s32>(h), (f & 1) ? s(2) : snd::VOLUME_DONT_CHANGE, (f & 6) ? s(3) : snd::PAN_DONT_CHANGE);
         if ((f & 8) != 0) p.SetSoundPmod(static_cast<s32>(h), s(4));
         if ((f & 0x10) != 0) p.SetSoundPBend(static_cast<s32>(h), s(5));
         return static_cast<int32_t>(h);
     }
-    case 0x19: return p.SoundStillActive(a[0]) ? s(0) : 0;
+    case 0x19: {
+        const bool on = p.SoundStillActive(a[0]);
+        if (trace() && !io.mirror && !on) {
+            static uint32_t last = 0;
+            if (a[0] != last) std::fprintf(stderr, "[989snd]   ended %08x (vsync %llu)\n", a[0], static_cast<unsigned long long>(g_renders));
+            last = a[0];
+        }
+        return on ? s(0) : 0;
+    }
     case 0x13: p.PauseSound(s(0)); return 0;
     case 0x14: p.ContinueSound(s(0)); return 0;
     case 0x15: p.StopSound(a[0]); return 0;
@@ -360,7 +376,16 @@ void snd989_iop_stop() {
     }
 }
 
-void snd989_iop_render(int16_t* out, int frames) { render(game(), out, frames); }
+void snd989_iop_render(int16_t* out, int frames) {
+    ++g_renders;
+    render(game(), out, frames);
+}
+
+int snd989_iop_live_voices() {
+    Iop& io = game();
+    std::scoped_lock lock(io.render_lock);
+    return io.player ? io.player->LiveVoices() : 0;
+}
 
 int snd989_iop_active_sounds() {
     Iop& io = game();

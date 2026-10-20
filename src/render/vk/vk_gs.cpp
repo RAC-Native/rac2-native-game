@@ -212,6 +212,7 @@ private:
     std::uint8_t* stage(VkDeviceSize bytes, VkBuffer& buf, VkDeviceSize& off);
 
     Rt* rt_at(std::uint32_t addr);
+    bool t8_inside(const Rt& rt, std::uint32_t tbp, std::uint32_t tbw, int tw, int th) const;
     Rt* target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows);
     void drop_rt(gs::Gs& gs, std::size_t i);
     Image* depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h);
@@ -304,6 +305,7 @@ private:
 
     // stats (RAC2_GPU_STATS)
     bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr;
+    bool no_rt16_ = std::getenv("RAC2_NO_RT16_TEX") != nullptr;  // (testing) 16-bit textures inside 16-bit frames downloaded
     std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
     std::uint64_t st_break_[9] = {};
     std::uint64_t st_prims_ = 0, st_draws_ = 0, st_tex_up_ = 0, st_copies_ = 0, st_fetches_ = 0, st_t8_ = 0, st_downloads_ = 0, st_rows_up_ = 0;
@@ -470,7 +472,7 @@ void VkGs::reclaim_textures(bool all_old) {
     std::size_t keep = 0;
     for (std::uint64_t id : dead_) {
         auto it = texs_.find(id);
-        if (it == texs_.end()) continue;
+        if (it == texs_.end() || !it->second.dead) continue;
         if (it->second.last <= completed_) {
             free_texture(it->second.img);
             texs_.erase(it);
@@ -690,6 +692,14 @@ std::uint8_t* VkGs::stage(VkDeviceSize bytes, VkBuffer& buf, VkDeviceSize& off) 
 
 // ---- render targets ----
 
+// A T8 texture's pages all inside the target's rows (rows past it are other memory)
+bool VkGs::t8_inside(const Rt& rt, std::uint32_t tbp, std::uint32_t tbw, int tw, int th) const {
+    const std::uint32_t rel = tbp - rt.fbp, ppr8 = std::max(1u, tbw / 2), fbw = std::max(1u, rt.fbw), page_h = rt.page_rows();
+    const std::uint32_t pages = ((static_cast<std::uint32_t>(th) + 63) / 64 - 1) * ppr8 + (static_cast<std::uint32_t>(tw) + 127) / 128;
+    const std::uint32_t last = (rel * 256 + pages * 8192 - 1) / 8192;
+    return (last / fbw + 1) * page_h <= rt.rows;
+}
+
 Rt* VkGs::rt_at(std::uint32_t addr) {
     for (auto& rt : rts_)
         if (rt->rows != 0 && addr >= rt->lo() && addr < rt->hi()) return rt.get();
@@ -800,6 +810,12 @@ void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
     const std::uint32_t y0 = rt.pend_lo, y1 = std::min(rt.pend_hi, rt.rows);
     rt.pend_lo = rt.pend_hi = 0;
     if (y1 <= y0) return;
+    // (those rows the memory's from here on, on the GPU too: no longer drawn rows the memory lacks)
+    if (rt.gpu_dirty && y0 < rt.gd_hi && y1 > rt.gd_lo) {
+        if (y0 <= rt.gd_lo && y1 >= rt.gd_hi) rt.gpu_dirty = false;
+        else if (y0 <= rt.gd_lo) rt.gd_lo = y1;
+        else if (y1 >= rt.gd_hi) rt.gd_hi = y0;
+    }
     const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
     VkBuffer buf;
     VkDeviceSize off;
@@ -941,6 +957,7 @@ Image* VkGs::texture(const gs::TexImage& t) {
     auto it = texs_.find(t.id);
     if (it != texs_.end()) {
         it->second.last = serial_;
+        it->second.dead = false;  // (a decode replaced, then taken again by its content: kept; dead_ skips it)
         return &it->second.img;
     }
     if (t.w <= 0 || t.h <= 0 || t.px.size() < static_cast<std::size_t>(t.w) * t.h) return nullptr;
@@ -1451,9 +1468,32 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             const bool one_page = tw <= 64 && th <= 32;  // (a texture inside one page: TBW does not matter)
             const std::uint32_t cbp = bits(tex0, 37, 14), cpsm = bits(tex0, 51, 4);
             Rt* clut_rt = tpsm == 0x13 ? rt_at(cbp * 256) : nullptr;
-            if (is32(tpsm) && is32(src->psm) && (tbw == src->fbw || one_page) && (tbp - src->fbp) % 32 == 0) {
+            // (a CLUT inside a target, in rows the GPU did not draw: the local memory's is current)
+            // (a CLUT inside a target, in rows the GPU did not draw or the memory's since -- an upload's, applied: the local memory's
+            // is current)
+            if (clut_rt != nullptr && clut_rt->gpu_dirty) {
+                const std::uint32_t lo = cbp * 256 - clut_rt->lo(), hi = lo + (cpsm == CT32 ? 1024u : 512u);
+                const std::uint32_t row_bytes = std::max(1u, clut_rt->fbw) * 8192, pr = clut_rt->page_rows();
+                const std::uint32_t y0 = lo / row_bytes * pr, y1 = ((hi - 1) / row_bytes + 1) * pr;
+                if (y1 > clut_rt->gd_lo && y0 < clut_rt->gd_hi && clut_rt->pend_hi > clut_rt->pend_lo && y0 >= clut_rt->pend_lo &&
+                    y1 <= clut_rt->pend_hi) {
+                    flush_batch();
+                    end_rendering();
+                    apply_pending(gs, *clut_rt);
+                }
+                if (!clut_rt->gpu_dirty || y1 <= clut_rt->gd_lo || y0 >= clut_rt->gd_hi) clut_rt = nullptr;
+            }
+            // a 16-bit texture inside a 16-bit frame of the same layout: the frame's copy read with the format's conversion (5 bits a
+            // channel, alpha from TEXA by bit 15) -- no download
+            const bool sixteen = is16(tpsm) && tpsm == src->psm && (tpsm == CT16 || tpsm == CT16S) && !no_rt16_ &&
+                                 (tbw == src->fbw || (tw <= 64 && th <= 64)) && (tbp - src->fbp) % 32 == 0 &&
+                                 // (all of it inside the target: rows past it are other memory)
+                                 (tbp - src->fbp) / 32 % std::max(1u, src->fbw) * 64 + static_cast<std::uint32_t>(tw) <= std::max(1u, src->fbw) * 64 &&
+                                 (tbp - src->fbp) / 32 / std::max(1u, src->fbw) * 64 + static_cast<std::uint32_t>(th) <= src->rows;
+            if (sixteen || (is32(tpsm) && is32(src->psm) && (tbw == src->fbw || one_page) && (tbp - src->fbp) % 32 == 0)) {
                 from_rt = true;
                 const std::uint32_t page = (tbp - src->fbp) / 32;
+                const std::uint32_t page_h = sixteen ? 64 : 32;
                 {
                     // the texels the primitive may sample (all of the texture when they leave it: a wrap mode then decides)
                     const bool fst_t = bits(s.prim, 8, 1) != 0;
@@ -1480,10 +1520,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                         x1 = std::min(tw, static_cast<int>(std::ceil(u1)) + 1);
                         y1 = std::min(th, static_cast<int>(std::ceil(v1)) + 1);
                     }
-                    const int ox = static_cast<int>(page % std::max(1u, src->fbw) * 64), oy = static_cast<int>(page / std::max(1u, src->fbw) * 32);
+                    const int ox = static_cast<int>(page % std::max(1u, src->fbw) * 64), oy = static_cast<int>(page / std::max(1u, src->fbw) * page_h);
                     // each pixel sampling its own texel (texel = pixel, as an effect that reworks the frame in place): the shader reads
                     // the target's pixel itself -- no copy, and each primitive sees what the previous ones drew there, as on the GS
-                    if (src == rt && fetch_frag_ != VK_NULL_HANDLE && !whole && p.v.size() >= 3) {
+                    if (src == rt && !sixteen && fetch_frag_ != VK_NULL_HANDLE && !whole && p.v.size() >= 3) {
                         bool same = true;
                         for (std::size_t i = 0; i < 3 && same; ++i) {
                             const float u = fst_t ? p.v[i].u : p.v[i].s / p.v[i].q * static_cast<float>(tw);
@@ -1498,20 +1538,24 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 k.set = fetch ? src->color.set : src->copy.set;
                 k.pad = fetch ? 1u : 0u;
                 pu.toff[0] = static_cast<std::int32_t>(page % std::max(1u, src->fbw) * 64);
-                pu.toff[1] = static_cast<std::int32_t>(page / std::max(1u, src->fbw) * 32);
+                pu.toff[1] = static_cast<std::int32_t>(page / std::max(1u, src->fbw) * page_h);
                 pu.toff[2] = scale_;
                 if (tpsm == CT24) pu.flags |= 1u << 20;
-                pu.texa = bits(s.texa, 0, 8) | (bits(s.texa, 15, 1) << 8);
+                if (sixteen) pu.flags |= 1u << 24;
+                pu.texa = bits(s.texa, 0, 8) | (bits(s.texa, 15, 1) << 8) | (bits(s.texa, 32, 8) << 16);
                 pu.tsize[0] = tw;
                 pu.tsize[1] = th;
-            } else if (pal_ok_ && tpsm == 0x13 && is32(src->psm) && (tbp - src->fbp) % 32 == 0 && (clut_rt == nullptr || !clut_rt->gpu_dirty) &&
-                       (cpsm == CT32 || cpsm == CT16 || cpsm == CT16S)) {
-                // a T8 texture inside a 32-bit frame (its bytes the frame's pixels' channels): the shader finds each texel's byte in the
-                // frame's copy and its colour in the CLUT (read from the local memory: the GPU did not draw it), no download
+            } else if (pal_ok_ && tpsm == 0x13 && (is32(src->psm) || (src->psm == CT16 && !no_rt16_)) && (clut_rt == nullptr || !clut_rt->gpu_dirty) &&
+                       (cpsm == CT32 || cpsm == CT16 || cpsm == CT16S) && t8_inside(*src, tbp, tbw, tw, th)) {
+                // a T8 texture inside a 32-bit or CT16 frame (its bytes the frame's pixels' channels / halves), from any block: the shader
+                // finds each texel's byte in the frame's copy and its colour in the CLUT (read from the local memory: the GPU did not draw it),
+                // no download
                 from_rt = true;
-                const std::uint32_t page0 = (tbp - src->fbp) / 32, ppr8 = std::max(1u, tbw / 2), fbw = std::max(1u, src->fbw);
-                const std::uint32_t last = page0 + ((static_cast<std::uint32_t>(th) + 63) / 64 - 1) * ppr8 + (static_cast<std::uint32_t>(tw) + 127) / 128 - 1;
-                refresh_copy(gs, *src, 0, static_cast<int>(page0 / fbw * 32), static_cast<int>(fbw * 64), static_cast<int>((last / fbw + 1) * 32));
+                const bool f16 = src->psm == CT16;
+                const std::uint32_t rel = tbp - src->fbp, ppr8 = std::max(1u, tbw / 2), fbw = std::max(1u, src->fbw), page_h = f16 ? 64 : 32;
+                const std::uint32_t pages = ((static_cast<std::uint32_t>(th) + 63) / 64 - 1) * ppr8 + (static_cast<std::uint32_t>(tw) + 127) / 128;
+                const std::uint32_t first = rel / 32, last = (rel * 256 + pages * 8192 - 1) / 8192;
+                refresh_copy(gs, *src, 0, static_cast<int>(first / fbw * page_h), static_cast<int>(fbw * 64), static_cast<int>((last / fbw + 1) * page_h));
                 std::array<std::uint32_t, 256> pal;
                 const std::uint32_t ta0 = bits(s.texa, 0, 8), aem = bits(s.texa, 15, 1), ta1 = bits(s.texa, 32, 8);
                 for (std::uint32_t raw = 0; raw < 256; ++raw) {
@@ -1529,7 +1573,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 k.set = src->copy.set;
                 k.pad = static_cast<std::uint32_t>(pals_.size()) << 2;
                 pu.flags |= 1u << 21;
-                pu.t8 = ppr8 | (fbw << 8) | (page0 << 16);
+                if (f16) pu.flags |= 1u << 25;
+                pu.t8 = ppr8 | (fbw << 8) | (rel << 16);
                 pu.toff[2] = scale_;
                 pu.tsize[0] = tw;
                 pu.tsize[1] = th;
@@ -1541,8 +1586,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                     static std::set<std::uint64_t> seen;
                     const std::uint64_t key = (static_cast<std::uint64_t>(tbp) << 32) | (tpsm << 24) | (tbw << 16) | (src->psm << 8) | src->fbw;
                     if (seen.insert(key).second)
-                        std::fprintf(stderr, "[gs-vk] texture at block %x (psm %x, %u wide, %dx%d) inside the target at block %x (psm %x, %u wide): downloaded\n", tbp, tpsm,
-                                     tbw * 64, tw, th, src->fbp, src->psm, src->fbw * 64);
+                        std::fprintf(stderr, "[gs-vk] texture at block %x (psm %x, %u wide, %dx%d) inside the target at block %x (psm %x, %u wide): downloaded (clut %x psm %x%s)\n", tbp, tpsm,
+                                     tbw * 64, tw, th, src->fbp, src->psm, src->fbw * 64, cbp, cpsm, clut_rt != nullptr && clut_rt->gpu_dirty ? ", in a drawn target" : "");
                 }
                 {
                     // only the target's pages the texture lies in (its pages in its own format, from its first block)
@@ -1575,9 +1620,53 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 if (!rt2.gpu_dirty || rt2.rows == 0 || rt2.lo() >= hi || rt2.hi() <= lo) continue;
                 if (rt2.psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c)) continue;  // (the upper byte: never the GPU's)
                 const std::uint32_t row_bytes = std::max(1u, rt2.fbw) * 8192, pr = rt2.page_rows();
-                const std::uint32_t y0 = (std::max(lo, rt2.lo()) - rt2.lo()) / row_bytes * pr;
-                const std::uint32_t y1 = (std::min(hi, rt2.hi()) - rt2.lo() + row_bytes - 1) / row_bytes * pr;
+                std::uint32_t y0 = (std::max(lo, rt2.lo()) - rt2.lo()) / row_bytes * pr;
+                std::uint32_t y1 = (std::min(hi, rt2.hi()) - rt2.lo() + row_bytes - 1) / row_bytes * pr;
                 if (y1 <= rt2.gd_lo || y0 >= rt2.gd_hi) continue;  // (rows the GPU did not draw)
+                // the target's rows the texture's blocks (and its CLUT's) are in, exactly: the page span above also holds
+                // blocks a narrow texture does not use
+                {
+                    const std::uint32_t bwp = t32 ? 8 : t16 || tpsm == 0x13 ? 16 : 32, bhp = t32 || t16 ? 8 : 16;
+                    std::uint32_t r0 = 0xffffffffu, r1 = 0;
+                    auto note = [&](std::uint32_t a) {
+                        if (a < rt2.lo() || a >= rt2.hi()) return;
+                        const std::uint32_t r = (a - rt2.lo()) / row_bytes * pr;
+                        r0 = std::min(r0, r);
+                        r1 = std::max(r1, r + pr);
+                    };
+                    const std::uint32_t nbx = (static_cast<std::uint32_t>(tw) + bwp - 1) / bwp, nby = (static_cast<std::uint32_t>(th) + bhp - 1) / bhp;
+                    for (std::uint32_t by = 0; by < nby; ++by)
+                        for (std::uint32_t bx = 0; bx < nbx; ++bx) {
+                            const std::uint32_t x = bx * bwp, y = by * bhp;
+                            std::uint32_t a;
+                            if (t32) a = gs::Gs::addr32(tbp, tbw, x, y);
+                            else if (t16) a = gs::Gs::addr16(tbp, tbw, x, y, tpsm == 0xa || tpsm == 0x3a);
+                            else if (tpsm == 0x13) a = gs::Gs::addr8(tbp, tbw, x, y);
+                            else a = gs::Gs::addr4(tbp, tbw, x, y) >> 1;
+                            note(a & ~255u);
+                        }
+                    if (tpsm == 0x13 || tpsm == 0x14 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c) {
+                        const std::uint32_t cb = bits(tex0, 37, 14) * 256;
+                        for (std::uint32_t k = 0; k < 4; ++k) note(cb + k * 256);
+                    }
+                    if (r1 <= r0) continue;
+                    y0 = std::max(y0, r0);
+                    y1 = std::min(y1, r1);
+                    if (y1 <= y0) continue;
+                    // rows an upload rewrote since (applied now): the memory's
+                    if (rt2.pend_hi > rt2.pend_lo && y0 >= rt2.pend_lo && y1 <= rt2.pend_hi) {
+                        flush_batch();
+                        end_rendering();
+                        apply_pending(gs, rt2);
+                    }
+                    if (!rt2.gpu_dirty || y1 <= rt2.gd_lo || y0 >= rt2.gd_hi) continue;
+                }
+                if (stats_) {
+                    static int n = 0;
+                    if (n++ % 50 == 0)
+                        std::fprintf(stderr, "[gs-vk] texture at block %x (psm %x, %u wide, %dx%d, clut %x) runs into the target at block %x (psm %x): rows %u..%u downloaded\n", tbp, tpsm, tbw * 64, tw, th,
+                                     bits(tex0, 37, 14), rt2.fbp, rt2.psm, y0, y1);
+                }
                 download(gs, rt2, y0, y1);
                 any = true;
             }

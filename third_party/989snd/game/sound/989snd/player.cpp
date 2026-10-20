@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: ISC
 #include "player.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
+#include <set>
+
+#include "blocksound_handler.h"
 
 #include "sfxblock.h"
 
@@ -67,6 +72,12 @@ u32 Player::PlaySound(BankHandle bank_id, u32 sound_id, s32 vol, s32 pan, s32 pm
     return 0;
   }
 
+  if (static const bool tr = std::getenv("RAC2_SND_TRACE") != nullptr; tr) {  // rac2 (testing): each sound's limit, once
+    static std::set<std::pair<void*, u32>> seen;
+    if (auto* b = dynamic_cast<BlockSoundHandler*>(handler.value().get()); b && seen.insert({bank_id, sound_id}).second)
+      std::fprintf(stderr, "[989snd]   sound %u: instance limit %d flags %x grains %zu\n", sound_id, b->m_sfx->InstanceLimit,
+                   b->m_sfx->Flags.flags, b->m_sfx->Grains.size());
+  }
   auto handler_to_stop = handler.value()->CheckInstanceLimit(mHandlers, vol, true);
   if (handler_to_stop) {
     handler_to_stop->Stop();

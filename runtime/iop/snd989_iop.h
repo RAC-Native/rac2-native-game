@@ -28,6 +28,7 @@ void snd989_iop_render(int16_t* out, int frames);
 extern float g_snd989_gain;
 extern bool g_snd989_trace;
 int snd989_iop_active_sounds();
+int snd989_iop_live_voices();  // (testing) the SPU2 voices sounding
 
 // The host's mirror (see above). Enabled before the first command (snd989_iop_start), when an audio device plays it.
 void snd989_mirror_enable();

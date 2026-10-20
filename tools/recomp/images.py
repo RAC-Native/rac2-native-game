@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "disc"))
 import rac2disc  # noqa: E402
+import fixes  # noqa: E402
 
 CORE_DATA = ("core.text", "core.data", "core.rdata", "core.lit")
 FRONT = (".lit", ".data", "lvl.vtbl", "lvl.camvtbl", "lvl.sndvtbl", ".text", "legal.data", "mc1.data")
@@ -79,6 +80,7 @@ def load(iso_path, names):
             segs = [Segment(n, a, x, n == ".text") for (n, a), (t, x) in secs.items() if n in FRONT and t != 8]
             segs.sort(key=lambda s: s.addr)
             out.append(Image("front", 0x26EDE8, segs, core))
+            fixes.apply(out[-1])
         elif name.startswith("level"):
             i = int(name[5:])
             _, ovl = rac2disc.level_overlay(iso, i)
@@ -86,6 +88,7 @@ def load(iso_path, names):
             segs = [Segment(rac2disc.SECTION_NAMES.get(k, str(k)), dest, data, k == OVERLAY_TEXT_SECTION)
                     for k, (dest, typ, data) in enumerate(osecs) if typ != 8]
             out.append(Image("level%02d" % i, ent, segs, core))
+            fixes.apply(out[-1])
         else:
             raise SystemExit("unknown image " + name)
     return out

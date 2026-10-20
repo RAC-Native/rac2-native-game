@@ -96,11 +96,19 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running)
         if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
         static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
         if (stats) {
+            // the game's 52 sound slots (0x70 bytes from 0x1886d0, every level; state byte +4) and the SPU2 voices sounding:
+            // their peaks (tools/recomp/fixes.py: the slots fill in a busy fight)
+            static int slot_peak = 0, voice_peak = 0;
+            int in_use = 0;
+            for (std::uint32_t i = 0; i < 52; ++i) in_use += *static_cast<const std::uint8_t*>(ee_ram_ptr_const(0x1886d4u + i * 0x70u)) != 0;
+            slot_peak = std::max(slot_peak, in_use);
+            voice_peak = std::max(voice_peak, snd989_iop_live_voices());
             static int n = 0, peak = 0;
             for (const std::int16_t v : pcm) peak = std::max(peak, std::abs(static_cast<int>(v)));
             if (++n == 600) {
-                std::fprintf(stderr, "[pcm] vsync %llu: peak %d, sounds %d\n", static_cast<unsigned long long>(rc::kernel_vsyncs()), peak,
-                             snd989_iop_active_sounds());
+                std::fprintf(stderr, "[pcm] vsync %llu: peak %d, sounds %d, slots peak %d, voices peak %d\n",
+                             static_cast<unsigned long long>(rc::kernel_vsyncs()), peak, snd989_iop_active_sounds(), slot_peak, voice_peak);
+                slot_peak = voice_peak = 0;
                 n = peak = 0;
             }
         }

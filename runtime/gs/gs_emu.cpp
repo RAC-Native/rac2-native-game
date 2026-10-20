@@ -89,6 +89,31 @@ enum Psm : uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, T8 = 0x13, T4 =
 
 Gs::Gs() : vram_(VRAM) {}
 
+namespace {
+const bool g_no_tex_content = std::getenv("RAC2_NO_TEX_CONTENT") != nullptr;  // (testing) every stale texture decoded
+const bool g_tex_stats = std::getenv("RAC2_TEX_STATS") != nullptr;            // (testing) decodes and content hits
+uint64_t g_ts_dec = 0, g_ts_hit = 0;
+
+// 64-bit hash of n bytes (4 lanes of multiply-rotate over 8-byte words)
+uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t seed) {
+    constexpr uint64_t K1 = 0x9e3779b97f4a7c15ull, K2 = 0xc2b2ae3d27d4eb4full;
+    auto rotl = [](uint64_t v, int r) { return (v << r) | (v >> (64 - r)); };
+    uint64_t h[4] = {seed ^ K1, seed ^ K2, seed + n, ~seed};
+    size_t i = 0;
+    for (; i + 32 <= n; i += 32)
+        for (int k = 0; k < 4; ++k) {
+            uint64_t w;
+            std::memcpy(&w, p + i + 8 * k, 8);
+            h[k] = rotl(h[k] ^ (w * K2), 31) * K1;
+        }
+    uint64_t t = 0;
+    for (; i < n; ++i) t = (t << 8 | p[i]) * K1 + i;
+    uint64_t r = rotl(h[0], 1) + rotl(h[1], 7) + rotl(h[2], 12) + rotl(h[3], 18) + t;
+    r ^= r >> 33; r *= K2; r ^= r >> 29; r *= K1; r ^= r >> 32;
+    return r;
+}
+}
+
 Gs& gs_global() {
     static Gs gs;
     return gs;
@@ -426,6 +451,42 @@ bool Gs::decode_fast(uint64_t tex0, uint64_t texa, TexImage& img) const {
     return true;
 }
 
+uint64_t Gs::content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const {
+    const uint64_t texels = (1ull << std::min(10u, bits(tex0, 26, 4))) << std::min(10u, bits(tex0, 30, 4));
+    uint64_t span = 0;
+    for (int k = 0; k < 2; ++k)
+        if (hi[k] > lo[k]) span += hi[k] - lo[k];
+    if (span > std::max<uint64_t>(65536, texels * 8)) return 0;  // (hashing would cost more than the decode saves)
+    uint64_t h = hash_bytes(reinterpret_cast<const uint8_t*>(&tex0), 8, texa * 0x9e3779b97f4a7c15ull + (tex0 & 0x1fffffffffffffffull));
+    for (int k = 0; k < 2; ++k)
+        h = hash_bytes(hi[k] > lo[k] ? &vram_[lo[k]] : nullptr, hi[k] > lo[k] ? hi[k] - lo[k] : 0, h ^ (static_cast<uint64_t>(lo[k]) << 32 | k));
+    return h != 0 ? h : 1;
+}
+
+void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
+    auto [it, fresh] = tex_content_.try_emplace(key);
+    if (!fresh) tex_content_px_ -= it->second.img->px.size();
+    it->second.img = img;
+    it->second.last = tex_uses_;
+    tex_content_px_ += img->px.size();
+    constexpr uint64_t kMaxPx = 32ull << 20;  // 128 MB of decodes
+    if (tex_content_px_ <= kMaxPx) return;
+    // the least recently taken half dropped
+    std::vector<uint64_t> lasts;
+    lasts.reserve(tex_content_.size());
+    for (const auto& [k, e] : tex_content_) lasts.push_back(e.last);
+    std::nth_element(lasts.begin(), lasts.begin() + static_cast<long>(lasts.size() / 2), lasts.end());
+    const uint64_t cut = lasts[lasts.size() / 2];
+    for (auto i = tex_content_.begin(); i != tex_content_.end();) {
+        if (i->second.last < cut && i->first != key) {
+            tex_content_px_ -= i->second.img->px.size();
+            i = tex_content_.erase(i);
+        } else {
+            ++i;
+        }
+    }
+}
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     ++tex_uses_;
     TexSnap& s = tex_snaps_[{tex0 & 0x1fffffffffffffffull, texa}];  // CLD not part of the image
@@ -437,7 +498,25 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
             s.seq = wr_seq_;
             return s.img;
         }
+        // the same TEX0 reads the same bytes: a decode of what they hold now, made before, is the image
+        if (!g_no_tex_content) {
+            if (const uint64_t key = content_key(tex0, texa, s.rd_lo, s.rd_hi); key != 0) {
+                auto it = tex_content_.find(key);
+                if (it != tex_content_.end()) {
+                    if (g_tex_stats) ++g_ts_hit;
+                    it->second.last = tex_uses_;
+                    s.img = it->second.img;
+                    s.gen = gen_;
+                    wr_open_ = false;
+                    s.seq = wr_seq_;
+                    return s.img;
+                }
+            }
+        }
     }
+    if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
+        std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels)\n", (unsigned long long)g_ts_dec,
+                     (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20));
     auto img = std::make_shared<TexImage>();
     img->id = ++tex_ids_;
     img->prev = s.img != nullptr ? s.img->id : 0;
@@ -479,6 +558,8 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     wr_open_ = false;
     s.seq = wr_seq_;
     s.img = img;
+    if (!g_no_tex_content)
+        if (const uint64_t key = content_key(tex0, texa, s.rd_lo, s.rd_hi); key != 0) content_put(key, img);
     return img;
 }
 

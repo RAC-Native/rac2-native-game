@@ -48,7 +48,8 @@ class VagVoice : public Voice {
 class VoiceManager {
  public:
   VoiceManager(Synth& synth);
-  void StartTone(std::shared_ptr<VagVoice> voice);
+  static constexpr std::size_t kVoices = 48;  // (rac2) the SPU2: 24 voices a core
+  bool StartTone(std::shared_ptr<VagVoice> voice);
   void Pause(std::shared_ptr<VagVoice> voice);
   void Unpause(std::shared_ptr<VagVoice> voice);
   void SetPanTable(VolPair* table) { mPanTable = table; };

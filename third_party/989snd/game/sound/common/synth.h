@@ -28,6 +28,12 @@ class Synth {
   s16Output Tick();
   void AddVoice(std::shared_ptr<Voice> voice);
   void SetMasterVol(u32 volume);
+  // (rac2) the voices sounding (the tones' and the streams')
+  std::size_t Live() {
+    std::size_t n = 0;
+    for (auto& v : mVoices) n += v->Dead() ? 0 : 1;
+    return n;
+  }
 
  private:
   std::forward_list<std::shared_ptr<Voice>> mVoices;

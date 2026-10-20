@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -158,7 +159,11 @@ public:
     // (testing) another GS replica fed the same GIF data (RAC2_DUAL: the software raster beside the GPU's); a copy of
     // this one drops its texture snapshots (the memory it was copied from may have changed under them)
     void set_mirror(Gs* m) { mirror_ = m; }
-    void drop_snapshots() { tex_snaps_.clear(); }
+    void drop_snapshots() {
+        tex_snaps_.clear();
+        tex_content_.clear();
+        tex_content_px_ = 0;
+    }
     // (host) VIF1 data as the DMAC hands it over: VIF codes and their data (`bytes`, the codes' DIRECT data
     // quadword-aligned from `p`)
     void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes, true); }
@@ -281,6 +286,17 @@ private:
     };
     std::map<std::pair<uint64_t, uint64_t>, TexSnap> tex_snaps_;
     uint64_t tex_ids_ = 0;
+    // decodes by content: (TEX0 without CLD, TEXA, a hash of the bytes they read) -> image. The game loads the same
+    // textures into the same memory again and again (other ones in between): a stale snapshot whose bytes hash
+    // to a decode already made takes that image (the renderer keeps its upload by id).
+    struct TexByContent {
+        std::shared_ptr<const TexImage> img;
+        uint64_t last = 0;  // tex_uses_ when last taken
+    };
+    std::unordered_map<uint64_t, TexByContent> tex_content_;
+    uint64_t tex_content_px_ = 0;  // texels held by tex_content_
+    uint64_t content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const;  // 0: too wide to hash
+    void content_put(uint64_t key, const std::shared_ptr<const TexImage>& img);
     // the writes that changed the local memory's bytes: [lo, hi) per run of changes, numbered
     struct WrRange {
         uint64_t seq;
