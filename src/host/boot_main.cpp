@@ -2,6 +2,8 @@
 // PS2's loader does (its PT_LOAD segments), registers the generated code, and runs the EE kernel for N vsyncs.
 //
 // usage: rac2-boot <iso> [--frames N] [--trace-syscalls] [--trace-iop]
+//
+// The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
 
 #include <formats/iso9660.h>
@@ -10,6 +12,7 @@
 #if RAC2_HAVE_GPU_GS
 #include "render/gs_renderer.h"
 #endif
+#include <runtime/ipu/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>
@@ -27,6 +30,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: rac2-boot <iso> [--frames N] [--trace-syscalls] [--trace-iop]\n");
         return 2;
     }
+    rac2::movie_hw_enable(std::getenv("RAC2_MOVIES") != nullptr);
     int frames = 60;
     for (int i = 2; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) frames = std::atoi(argv[++i]);

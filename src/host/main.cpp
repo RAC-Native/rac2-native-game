@@ -14,6 +14,7 @@
 #include "render/gs_renderer.h"
 
 #include <runtime/iop/snd989_iop.h>
+#include <runtime/ipu/movie_hw.h>
 
 #include <atomic>
 #include <thread>
@@ -95,6 +96,7 @@ private:
             // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
             // frames dropped, so the delay stays short
             while (snd989_mirror_queued() > 6) snd989_mirror_next(buf);
+            movie_hw_audio_mix(buf, 800);  // a movie's sound (none: nothing)
             SDL_PutAudioStreamData(stream_, buf, kVsyncBytes);
             if (dump_ != nullptr) std::fwrite(buf, kVsyncBytes, 1, dump_);
         }
@@ -238,6 +240,9 @@ int run(const Options& opt) {
             std::vector<std::uint32_t> picture;
             int pw = 0, ph = 0;
             std::uint64_t serial = 0;
+            std::vector<std::uint32_t> movie;  // a movie's picture (runtime/ipu/movie_hw), when one plays
+            int mw = 0, mh = 0;
+            std::uint64_t movie_serial = 0;
             if (!opt.iso.empty()) {
                 audio.open();
                 game = std::make_unique<GameThread>();
@@ -326,7 +331,8 @@ int run(const Options& opt) {
                                      static_cast<unsigned long long>(game->vsyncs()), pw, ph, lit);
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
-                    if (on_gpu) renderer->draw_gpu_picture(gpu_picture, 4.0f / 3.0f);
+                    if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
+                    else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, 4.0f / 3.0f);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, 4.0f / 3.0f);
                     renderer->end_frame();
                     ++frames;

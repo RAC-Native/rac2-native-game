@@ -7,7 +7,7 @@ core 0x0011d450  # sceSifBindRpc: to a host IOP server (runtime/sif, rc_iop)
 core 0x0011d620  # sceSifCallRpc: the host server runs at once, then the end function
 core 0x0011b500  # InvalidDCache: no cache on the host (and 989snd's read status polls, rc_libkernel)
 core 0x0011d810  # sceSifCheckStatRpc: never a call in flight
-front 0x0034ef58  # the movie player (libmpeg on the IPU): skipped, no IPU model (rc_game)
+front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 core 0x00128900  # scePad2CreateSocket: the socket is the port (rc_pad)
 core 0x00128c18  # scePad2GetState: the host's controller
 core 0x00128b28  # scePad2GetButtonProfile

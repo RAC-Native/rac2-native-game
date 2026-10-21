@@ -79,6 +79,21 @@ add_library(rac2_runtime STATIC
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(rac2_runtime PUBLIC rac2_platform rac2_formats glm_headers sse2neon_headers opengoal_989snd)
 
+# FFmpeg's libavcodec: the movies' MPEG-2 video (runtime/ipu/movie_hw). Without it (RAC2_MOVIES=OFF) the movies are skipped.
+option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
+if(RAC2_MOVIES)
+    find_path(AVCODEC_INCLUDE_DIR libavcodec/avcodec.h)
+    find_library(AVCODEC_LIBRARY avcodec)
+    find_library(AVUTIL_LIBRARY avutil)
+    if(NOT AVCODEC_INCLUDE_DIR OR NOT AVCODEC_LIBRARY OR NOT AVUTIL_LIBRARY)
+        message(FATAL_ERROR "rac2: FFmpeg's libavcodec not found (the movies): install it (brew install ffmpeg; "
+                            "apt install libavcodec-dev), or configure with -DRAC2_MOVIES=OFF to skip the movies")
+    endif()
+    target_include_directories(rac2_runtime SYSTEM PRIVATE ${AVCODEC_INCLUDE_DIR})
+    target_link_libraries(rac2_runtime PUBLIC ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
+    target_compile_definitions(rac2_runtime PRIVATE RAC2_HAVE_AVCODEC)
+endif()
+
 # ---- the tools of the setup: identify and extract the disc ----
 add_executable(rac2-extract src/setup/extract_main.cpp)
 target_link_libraries(rac2-extract PRIVATE rac2_formats)

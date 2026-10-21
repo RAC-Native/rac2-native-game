@@ -35,6 +35,13 @@ The game is playable from the boot to every level on macOS arm64.
   0.6% of the pixels differ. That includes mipmaps, bilinear filtering, DATE, the AFAIL rules, the
   feedback/refraction effects (level 18) and the FMAC stalls the VU1 clipper relies on.
 * Audio: 989snd and the SPU2, played through SDL.
+* FMV movies: the game's player (`front 0x34ef58`) is replaced at a high level (`runtime/recomp/rc_game.cpp`): the
+  PSS read from the disc, its MPEG-2 decoded by libavcodec and its ADPCM sound by `runtime/ipu/movie_hw`, the pictures
+  shown by the host and timed by the sound's clock; START skips. There is no IPU model. `rac2-boot` skips the movies
+  (its tests' pad scripts keep their timing) unless `RAC2_MOVIES=1`.
+* The setup needs only the disc: the VU micro programs are rebuilt from the boot ELF's `.vutext` by the recipes in
+  `tools/codegen/vu` (entries, coverage and offsets from capture runs, none of the game's bytes), so a fresh setup
+  gets the same recompiled VU programs (`tools/codegen/vu_capture.py` extends the recipes).
 * Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. Most levels hold 60 fps.
   The heaviest, level 22 at 1x, averages 59 fps.
 * Resolution 1x–4x and anti-aliasing (FXAA, supersampling) are set from a "Graphics" page added to the game's own
@@ -45,11 +52,6 @@ The game is playable from the boot to every level on macOS arm64.
 
 Not done yet:
 
-* FMV movies are skipped (`front 0x34ef58`) because there is no IPU model. `runtime/ipu/movie_hw` (FFmpeg) exists
-  but is not wired in.
-* The VU micro programs are recompiled from images that a capture run dumped into `work/vu0` and `work/vu1`. The
-  capture script is not in the repository, so a fresh setup runs the VU programs on the interpreter, at about a
-  third of the speed. The setup should find the programs itself, from the disc or from one scripted run.
 * Linux: the window (`rac2-native`) has not been tried on a real GPU driver yet. The GS needs
   `VK_KHR_dynamic_rendering_local_read` (Mesa has it), or its `RAC2_NO_LOCAL_READ` fallback. x86-64 and Windows
   are not built yet.
@@ -63,12 +65,12 @@ Not done yet:
 |---|---|---|
 | M0 | Repository, build on macOS arm64, rac1-native's hardware layer adapted (AArch64 coroutine, FPCR rounding, NEON) | done |
 | M1 | Disc: identify, read the level WADs and the overlays | done |
-| M2 | Static recompiler: the boot ELF, the front end, all 27 overlays, the VU0/VU1 micro programs | done (VU capture not in the repository) |
+| M2 | Static recompiler: the boot ELF, the front end, all 27 overlays, the VU0/VU1 micro programs | done |
 | M3 | Boot: kernel, IOP servers, disc reads, memory cards; the boot sequence and the front end's menus | done |
 | M4 | Host: SDL3 window, Vulkan GS (MoltenVK), audio, input, settings | done |
 | M5 | Every level playable, matching the reference raster | done |
 | M6 | Speed: 60 fps everywhere at 1x | nearly (level 22's heaviest scenes) |
-| M7 | FMV movies (IPU) | |
-| M8 | Self-contained setup: the VU programs found without a capture run | |
+| M7 | FMV movies | done (high level, no IPU model) |
+| M8 | Self-contained setup: the VU programs rebuilt from the disc | done |
 | M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 runs headless |
 | M10 | Hand ports, proved by the oracle | |

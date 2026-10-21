@@ -164,6 +164,8 @@ void pad_vsync() {
     g_seen[1] = g_pad[1];
 }
 
+PadState pad_seen(int port) { return port == 0 || port == 1 ? g_seen[port] : PadState{}; }
+
 void pad_set_filter(PadFilter f, void* user) {
     g_filter_user = user;
     g_filter = f;

@@ -36,6 +36,8 @@ void pad_vsync();                       // (the script's presses; the filter)
 // included): what it returns is what the game sees (the host's own menus over the game's take their buttons).
 using PadFilter = PadState (*)(const PadState& in, void* user);
 void pad_set_filter(PadFilter f, void* user);
+// What the game reads from a port this vsync (the filter's and the script's result).
+PadState pad_seen(int port);
 
 }  // namespace rac2::rc
 

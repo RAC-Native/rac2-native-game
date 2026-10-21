@@ -57,11 +57,16 @@ int movie_hw_audio_queued();
 void movie_hw_close();
 
 // The picture on screen (the player's display: the PS2 uploads it to the GS frame buffer at a
-// vblank): set by the player, drawn by the host over the frame while a movie runs. Null when
-// no movie picture is shown.
+// vblank): set by the player (the game's thread), drawn by the host over the frame while a movie runs (any thread).
 void movie_hw_show(const std::vector<uint8_t>& rgba, int w, int h);
-const std::vector<uint8_t>* movie_hw_shown(int& w, int& h);
+// The picture shown, copied into `rgba` (0xAABBGGRR pixels) when it is not the one `serial` names (then updated). False when
+// no movie picture is shown.
+bool movie_hw_shown(std::vector<uint32_t>& rgba, int& w, int& h, uint64_t& serial);
 void movie_hw_show_clear();
+
+// The sound's clock: the seconds of the movie's sound the host has taken (movie_hw_audio_take), -1 before it took any
+// (no audio device): the player then times the pictures by the vsyncs.
+double movie_hw_audio_seconds();
 
 // The SPU2's ADPCM: one 16-byte block (shift / filter, flags, 14 bytes of 4-bit samples) to 28
 // samples, with the channel's two previous samples.

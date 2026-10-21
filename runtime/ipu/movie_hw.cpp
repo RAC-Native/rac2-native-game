@@ -37,6 +37,7 @@ struct Movie {
     double fps = 30.0;
     std::vector<int16_t> audio;  // the chosen track, 48 kHz stereo (g_audio_lock), decoded so far
     size_t audio_pos = 0;        // sample frames played
+    bool audio_taken = false;    // (the host took some: its clock is the sound's)
     // the file's loader: the rest of the file read, demultiplexed and its sound decoded on a worker thread after
     // the open; `video_done` / `audio_done`: all of it there (what a read of the whole file at the open gave)
     std::thread loader;
@@ -51,14 +52,22 @@ struct Movie {
     AVFrame* frame = nullptr;
     bool flushed = false;
 #endif
+    ~Movie() {  // (the program's end during a movie: its loader stopped)
+        if (loader.joinable()) {
+            stop.store(true);
+            loader.join();
+        }
+    }
 };
 
 Movie g_movie;
 bool g_enabled = true;
 std::mutex g_audio_lock;
 std::condition_variable g_audio_cv;  // (the sound decoded further, or all of it)
+std::mutex g_shown_lock;
 std::vector<uint8_t> g_shown;
 int g_shown_w = 0, g_shown_h = 0;
+uint64_t g_shown_serial = 0;
 
 uint32_t be32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
 uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
@@ -382,7 +391,10 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track) {
 #endif
     m.video_pos = 0;
     m.video_ended = false;
-    m.open = true;
+    {
+        std::scoped_lock lock(g_audio_lock);
+        m.open = true;
+    }
     if (!m.video_done.load()) m.loader = std::thread([&m] { load_rest(m); });
     std::printf("[movie] sector %u, %u bytes: %d x %d, %.2f fps (the rest read as it plays)\n", lba, bytes, m.width, m.height, m.fps);
     return true;
@@ -471,9 +483,11 @@ int movie_hw_audio_take(int16_t* dst, int frames) {
     Movie& m = g_movie;
     if (!m.open) return 0;
     // the samples decoded that far, or all of them (the loader decodes as it reads)
-    g_audio_cv.wait(lock, [&m, frames] { return m.audio_done.load() || m.audio.size() / 2 >= m.audio_pos + static_cast<size_t>(frames); });
+    g_audio_cv.wait(lock, [&m, frames] { return !m.open || m.audio_done.load() || m.audio.size() / 2 >= m.audio_pos + static_cast<size_t>(frames); });
+    if (!m.open) return 0;
     const size_t total = m.audio.size() / 2;
     int i = 0;
+    m.audio_taken = true;
     for (; i < frames && m.audio_pos < total; ++i, ++m.audio_pos) {
         dst[i * 2] = m.audio[m.audio_pos * 2];
         dst[i * 2 + 1] = m.audio[m.audio_pos * 2 + 1];
@@ -499,6 +513,11 @@ int movie_hw_audio_queued() {
 
 void movie_hw_close() {
     Movie& m = g_movie;
+    {  // (a host thread waiting for sound returns: the movie is going)
+        std::scoped_lock lock(g_audio_lock);
+        m.open = false;
+    }
+    g_audio_cv.notify_all();
     if (m.loader.joinable()) {  // (the file's loader stopped first)
         m.stop.store(true);
         m.loader.join();
@@ -520,25 +539,42 @@ void movie_hw_close() {
     m.audio.shrink_to_fit();
     m.video_pos = 0;
     m.audio_pos = 0;
+    m.audio_taken = false;
     m.video_ended = false;
 }
 
+double movie_hw_audio_seconds() {
+    std::scoped_lock lock(g_audio_lock);
+    const Movie& m = g_movie;
+    return m.open && m.audio_taken ? static_cast<double>(m.audio_pos) / 48000.0 : -1.0;
+}
+
 void movie_hw_show(const std::vector<uint8_t>& rgba, int w, int h) {
+    std::scoped_lock lock(g_shown_lock);
     g_shown = rgba;
     g_shown_w = w;
     g_shown_h = h;
+    ++g_shown_serial;
 }
 
-const std::vector<uint8_t>* movie_hw_shown(int& w, int& h) {
-    if (g_shown.empty()) return nullptr;
+bool movie_hw_shown(std::vector<uint32_t>& rgba, int& w, int& h, uint64_t& serial) {
+    std::scoped_lock lock(g_shown_lock);
+    if (g_shown.empty()) return false;
+    if (serial != g_shown_serial) {
+        rgba.resize(g_shown.size() / 4);
+        std::memcpy(rgba.data(), g_shown.data(), rgba.size() * 4);
+        serial = g_shown_serial;
+    }
     w = g_shown_w;
     h = g_shown_h;
-    return &g_shown;
+    return true;
 }
 
 void movie_hw_show_clear() {
+    std::scoped_lock lock(g_shown_lock);
     g_shown.clear();
     g_shown_w = g_shown_h = 0;
+    ++g_shown_serial;
 }
 
 }  // namespace rac2

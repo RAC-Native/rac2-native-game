@@ -1,13 +1,17 @@
 // The replaced game functions: see rc_game.h.
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_runtime.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_pad.h>
+#include <runtime/ipu/movie_hw.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
-
-#include <runtime/recomp/rc_kernel.h>
+#include <vector>
 
 namespace rac2::rc {
 
@@ -15,16 +19,83 @@ namespace {
 
 // front 0x34ef58 play_movie(a0, a1, a2, a3, t0, t1): opens the movie (0x34f408: the IPU, the decoding thread,
 // the stream's reads), plays it (0x34f048), closes it (0x34f690). It returns 1 when the player skipped the movie
-// (START, pad bit 0x800), else 0 (played to its end, or not opened: the callers then try it again). Without an IPU the
-// decoding would never end: every movie is skipped, as by START.
+// (START, pad bit 0x800), else 0 (played to its end, or not opened: the callers then try it again). a0 is the PSS's
+// sector, a1 its bytes, t0 the sound track; a2 / a3 the player's EE buffers.
+// The host plays it instead (runtime/ipu/movie_hw: no IPU model): the pictures decoded with libavcodec and shown by the
+// host over the frame, the sound mixed into the host's output; the game's thread gives each vsync to the others (its
+// sound, its loads) as the player's waits do. A movie that cannot be opened (no libavcodec, RAC2_NO_MOVIES) is skipped,
+// as by START (rac2-boot's default).
+void wait_vsync() {
+    const uint64_t v = kernel_vsyncs();
+    while (kernel_vsyncs() == v) kernel_spin_wait();
+}
+
 void play_movie_fn(Ctx& c) {
-    static int n = 0;
-    if (n++ < 8)
-        std::fprintf(stderr, "[game] movie skipped (no IPU yet): a0 %08x a1 %08x a2 %08x a3 %08x t0 %08x t1 %08x ra %08x\n",
-                     static_cast<uint32_t>(c.gpr[4].lo), static_cast<uint32_t>(c.gpr[5].lo), static_cast<uint32_t>(c.gpr[6].lo),
-                     static_cast<uint32_t>(c.gpr[7].lo), static_cast<uint32_t>(c.gpr[8].lo), static_cast<uint32_t>(c.gpr[9].lo),
-                     static_cast<uint32_t>(c.gpr[31].lo));
-    c.set32(2, 1);
+    const uint32_t lba = static_cast<uint32_t>(c.gpr[4].lo), bytes = static_cast<uint32_t>(c.gpr[5].lo);
+    const int track = static_cast<int>(c.gpr[8].lo);
+    static const bool off = std::getenv("RAC2_NO_MOVIES") != nullptr;
+    if (off || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track)) {
+        std::fprintf(stderr, "[game] movie at sector %#x (%u bytes) skipped\n", lba, bytes);
+        c.set32(2, 1);
+        return;
+    }
+    static const char* const dump = std::getenv("RAC2_MOVIE_DUMP");  // (testing) <dir>: every 60th picture as movie_<n>.ppm
+    const double fps = movie_hw_fps();
+    const uint64_t v0 = kernel_vsyncs();
+    std::vector<uint8_t> rgba, framed;
+    long taken = 0;  // pictures decoded
+    bool skipped = false;
+    bool start_held = (pad_seen(0).buttons & kPadStart) != 0;  // (held as it starts: a press is a new one)
+    for (;;) {
+        // the pictures due: by the sound the host has played (its device's clock), else by the vsyncs
+        double t = movie_hw_audio_seconds();
+        if (t < 0) t = static_cast<double>(kernel_vsyncs() - v0) / 59.94;
+        const long due = static_cast<long>(t * fps) + 1;
+        bool ended = false, fresh = false;
+        while (taken < due) {
+            if (!movie_hw_next_picture(rgba)) {
+                ended = true;
+                break;
+            }
+            ++taken;
+            fresh = true;
+            if (dump != nullptr && taken % 60 == 1) {
+                char path[512];
+                std::snprintf(path, sizeof path, "%s/movie_%ld.ppm", dump, taken);
+                if (std::FILE* f = std::fopen(path, "wb")) {
+                    std::fprintf(f, "P6\n%d %d\n255\n", movie_hw_width(), movie_hw_height());
+                    for (size_t i = 0; i + 3 < rgba.size(); i += 4) std::fwrite(&rgba[i], 1, 3, f);
+                    std::fclose(f);
+                }
+            }
+        }
+        if (fresh) {  // shown as the player places it: centred in the 448 lines of the game's frame
+            const int w = movie_hw_width(), h = movie_hw_height(), fh = std::max(h, 448);
+            if (fh == h) {
+                movie_hw_show(rgba, w, h);
+            } else {
+                framed.assign(static_cast<size_t>(w) * fh * 4, 0);
+                for (size_t i = 3; i < framed.size(); i += 4) framed[i] = 0x80;
+                std::memcpy(&framed[static_cast<size_t>(w) * ((fh - h) / 2) * 4], rgba.data(), std::min(rgba.size(), framed.size()));
+                movie_hw_show(framed, w, fh);
+            }
+        }
+        if (ended) break;
+        const bool start = (pad_seen(0).buttons & kPadStart) != 0;
+        if (start && !start_held) {
+            skipped = true;
+            break;
+        }
+        start_held = start;
+        wait_vsync();
+    }
+    // the sound's last part (it runs a little past the last picture), then the picture goes
+    for (int i = 0; !skipped && i < 120 && movie_hw_audio_seconds() >= 0 && movie_hw_audio_queued() > 0; ++i) wait_vsync();
+    movie_hw_show_clear();
+    movie_hw_close();
+    std::fprintf(stderr, "[game] movie at sector %#x: %ld pictures, %s, %llu vsyncs\n", lba, taken, skipped ? "skipped (START)" : "played",
+                 static_cast<unsigned long long>(kernel_vsyncs() - v0));
+    c.set32(2, skipped ? 1 : 0);
 }
 
 // (testing, RAC2_TRACE_MPEG) the movie code's calls: their arguments and results
