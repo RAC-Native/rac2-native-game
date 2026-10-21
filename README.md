@@ -3,13 +3,15 @@
 A native port of **Ratchet & Clank: Going Commando** (PlayStation 2, 2003) in C++, for macOS first (Apple Silicon,
 Vulkan through MoltenVK), then Linux and Windows.
 
-The game's own code is ported to C++ function by function from the North American release (`SCUS-97268`, v1.01),
-and each port is proved against the original code in an R5900 interpreter (the oracle), the method of
-[rac1-native](https://github.com/daino-selvatico/rac1-native-game), whose hardware layer this project starts from.
-It is not an emulator: no MIPS code runs while you play.
+At setup, a static recompiler translates the game's code from your own disc into C++: the resident code, the
+front end, all 27 level overlays, and the VU micro programs. The North American release is the one supported
+(`SCUS-97268`, v1.01). The PS2's hardware is replaced at a high level, and the GS draws through Vulkan. It is not an
+emulator: the game's code runs as native code. The hardware layer comes from
+[rac1-native](https://github.com/daino-selvatico/rac1-native-game). Hand ports of single functions, proved against
+the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
-**Status:** the very beginning. The hardware layer builds and passes its host checks on macOS arm64; the disc is
-read, its levels' code overlays found and loaded into Ghidra. Nothing of the game runs yet. See [Plan](docs/plan.md).
+**Status:** the game is playable on macOS arm64, from the boot to every level, with audio, at 1x to 4x resolution.
+Linux arm64 builds and runs. FMV movies are skipped for now. See [Plan](docs/plan.md).
 
 ## Legal
 
@@ -21,9 +23,21 @@ authorised or endorsed by Sony Interactive Entertainment or Insomniac Games.
 
 ```sh
 brew install cmake ninja molten-vk vulkan-loader vulkan-headers glslang shaderc sdl3 ffmpeg
-cmake -S . -B build -G Ninja && cmake --build build
-build/rac2-runtime-tests
-build/rac2-extract iso/<your image>.iso identify
+cmake -S . -B build -G Ninja && cmake --build build      # the tools and the runtime
+build/rac2-extract iso/<your image>.iso identify          # checks the disc
+python3 tools/recomp/recomp.py iso/<your image>.iso build/gen   # the game's code, from your disc
+cmake -S . -B build && cmake --build build                # links the game into rac2-native
+build/rac2-native iso/<your image>.iso
+```
+
+The recompiled code stays in `build/gen`; do not share it.
+
+## Build (Linux)
+
+The same steps, with these packages (Debian/Ubuntu); tested on arm64 so far:
+
+```sh
+sudo apt install clang lld cmake ninja-build python3 libvulkan-dev glslc libsdl3-dev mesa-vulkan-drivers
 ```
 
 ## Licence

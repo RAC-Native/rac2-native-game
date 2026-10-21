@@ -1,40 +1,74 @@
 # Plan
 
 The goal: Ratchet & Clank: Going Commando (`SCUS-97268` v1.01) running natively on macOS (Apple Silicon,
-Vulkan through MoltenVK) from the player's own ISO, the game's code ported to C++ function by function and each
-port proved against the original by the oracle, as rac1-native did for the first game. Linux and Windows follow
-from the same code (Vulkan is native there).
+Vulkan through MoltenVK) from the player's own ISO, then on Linux and Windows from the same code (Vulkan is native
+there).
 
-## The rules (from rac1-native, unchanged)
+## The approach (docs/decisions.md, ADR 1)
 
-1. Every function in `src/game/` ports one original function and carries `// orig: 0xADDR` (`L<n>:0xADDR` for
-   code only in level n's overlay, `front:0xADDR` for the boot ELF's own overlay).
-2. Same control flow, same state at the same EE addresses, every constant quotable. An unported callee is a
-   `TODO_PORT(0xADDR)` stub; nothing is guessed.
-3. A port is done when the oracle shows the same memory writes and return value as the original on recorded states.
-4. No game data and no code generated from the game's code in the repository: the setup makes it from the disc.
-5. Openly invented tools live in `src/_devtools/`.
+The setup recompiles the whole game from the player's disc into C++ (`tools/recomp`): the resident code, the
+front end and the 27 level overlays, plus the VU0/VU1 micro programs (`tools/codegen/gen_vu.py`). The hardware sits
+behind the generated code at a high level: kernel, IOP servers (989snd, cdvd, mc, pad), DMA/VIF, VU, and a GS replica
+that draws through Vulkan. No MIPS code is interpreted while the game runs, except VU programs that were not
+recompiled.
 
-## What the disc holds (docs/formats/disc.md)
+Hand ports (`src/game/`, one original function each, `// orig: 0xADDR`, proved by the oracle) replace generated
+functions one at a time, for readability, speed and modding. The game no longer needs them to run.
 
-* The boot ELF `SCUS_972.68` (sections still named): resident code and data (`.vutext` 0x100080, `core.*`
-  0x115200..0x1a7c80) and its own overlay, the front end (`.lit` 0x1a7c80 ... `.text` 0x26ea00..0x351fc0).
-* 27 level WADs, `G/LEVEL0.WAD`..`LEVEL26.WAD`. Each level's data WAD starts with the code overlay: a ratchet
-  executable of seven sections loaded from 0x1a7c80 (`.lit`, `.bss`, `.data`, `lvl.vtbl`, `lvl.camvtbl`,
-  `lvl.sndvtbl`, `.text`), the engine relinked per level plus the level's own classes.
+## The rules
+
+1. No game data and no code generated from the game's code in the repository: the setup makes it from the disc.
+2. A hand port carries `// orig: 0xADDR` (`L<n>:0xADDR` for level n's overlay, `front:0xADDR` for the front end),
+   keeps the same control flow and state at the same EE addresses, and is done when the oracle shows the same
+   memory writes and return value as the original on recorded states.
+3. Corrections to the game's own bugs live in `tools/recomp/fixes.py`, applied by pattern before translation.
+4. Openly invented tools live in `src/_devtools/`.
+
+## Where it stands (2026-10-21)
+
+The game is playable from the boot to every level on macOS arm64.
+
+* All 27 levels load and play, through a new game or `RAC2_WARP=<n>` (a new game starting on level n).
+* The menus, the pause menu, the map, the gadgets, the galactic map, the in-engine cutscenes and the memory card
+  saves all work.
+* The GS on Vulkan matches the software reference raster (`RAC2_DUAL`) on every level, up to vsync 9000: at most
+  0.6% of the pixels differ. That includes mipmaps, bilinear filtering, DATE, the AFAIL rules, the
+  feedback/refraction effects (level 18) and the FMAC stalls the VU1 clipper relies on.
+* Audio: 989snd and the SPU2, played through SDL.
+* Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. Most levels hold 60 fps.
+  The heaviest, level 22 at 1x, averages 59 fps.
+* Resolution 1x–4x and anti-aliasing (FXAA, supersampling) are set from a "Graphics" page added to the game's own
+  Options screen. The game's code is not patched for this.
+* Linux arm64 (Debian trixie, clang) builds unchanged and runs headless (`rac2-boot`, in Docker). Its frames match
+  the Mac's, with both the software raster and the Vulkan GS on Mesa's lavapipe: 0.2% of the pixels differ from the
+  reference in gameplay.
+
+Not done yet:
+
+* FMV movies are skipped (`front 0x34ef58`) because there is no IPU model. `runtime/ipu/movie_hw` (FFmpeg) exists
+  but is not wired in.
+* The VU micro programs are recompiled from images that a capture run dumped into `work/vu0` and `work/vu1`. The
+  capture script is not in the repository, so a fresh setup runs the VU programs on the interpreter, at about a
+  third of the speed. The setup should find the programs itself, from the disc or from one scripted run.
+* Linux: the window (`rac2-native`) has not been tried on a real GPU driver yet. The GS needs
+  `VK_KHR_dynamic_rendering_local_read` (Mesa has it), or its `RAC2_NO_LOCAL_READ` fallback. x86-64 and Windows
+  are not built yet.
+* There are no hand ports yet. The oracle exists (`RAC2_ORACLE`) but has not been used on the game's code.
+* Headless runs are not deterministic past ~1400 vsync, because of the host clock. Long regressions therefore
+  compare the GPU and software rendering of the same frame, not a run against a recording.
 
 ## Milestones
 
 | # | Milestone | State |
 |---|---|---|
 | M0 | Repository, build on macOS arm64, rac1-native's hardware layer adapted (AArch64 coroutine, FPCR rounding, NEON) | done |
-| M1 | Disc: identify, read the level WADs, the overlays; Ghidra programs of the front end and every level | in progress |
-| M2 | Function maps: resident code named; each level's overlay matched to a reference level (the `OV` macros' maps) | |
-| M3 | Oracle: RAM snapshots from PCSX2 (macOS), the interpreter on Going Commando's code, the batch framework | |
-| M4 | Host: SDL3 window, Vulkan renderer (MoltenVK), the GS replica for 2D, audio out, input | shell done (window, Vulkan, ImGui) |
-| M5 | Boot: `main`, the kernel calls, the IOP servers, the disc reads; the boot sequence and the front end's menus | |
-| M6 | The first level (Oozla, level 1) drawn: tfrag, tie, shrub, sky, mobies through the ported render code | |
-| M7 | Oozla playable: the hero, camera, mobies' updates, collision, weapons, HUD | |
-| M8 | The rest of the game, planet by planet; Linux and Windows builds | |
-
-The reference level for the overlay maps is chosen in M2 (Oozla, level 1, is the likely one: the first planet).
+| M1 | Disc: identify, read the level WADs and the overlays | done |
+| M2 | Static recompiler: the boot ELF, the front end, all 27 overlays, the VU0/VU1 micro programs | done (VU capture not in the repository) |
+| M3 | Boot: kernel, IOP servers, disc reads, memory cards; the boot sequence and the front end's menus | done |
+| M4 | Host: SDL3 window, Vulkan GS (MoltenVK), audio, input, settings | done |
+| M5 | Every level playable, matching the reference raster | done |
+| M6 | Speed: 60 fps everywhere at 1x | nearly (level 22's heaviest scenes) |
+| M7 | FMV movies (IPU) | |
+| M8 | Self-contained setup: the VU programs found without a capture run | |
+| M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 runs headless |
+| M10 | Hand ports, proved by the oracle | |
