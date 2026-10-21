@@ -34,7 +34,8 @@ The setup needs nothing but the disc: the VU micro programs are rebuilt from it 
 recompiled code stays in `build/gen`; do not share it.
 
 How long it takes, on an M3 Max: the recompiler runs on every core in about 30 s (`RAC2_RECOMP_JOBS=<n>` limits it),
-then the build compiles about 700 MB of generated C++ in about 5 minutes with 10 jobs. A rebuild after a change
+then the build compiles about 700 MB of generated C++ in about 4 minutes. From a fresh clone, the whole setup takes
+about 5 minutes. A rebuild after a change
 compiles only the files that changed. To build only the game, use `cmake --build build --target rac2-native`.
 `rac2-boot` is the headless test runner.
 
@@ -43,11 +44,12 @@ then skipped. In the game, START skips a movie.
 
 ## Build (Linux)
 
-The same steps, with these packages (Debian/Ubuntu). It has been tested on arm64 so far, in a container (about 20
-minutes on 6 cores). `tools/linux/Dockerfile` provides that container.
+The same steps, with these packages (Debian/Ubuntu). It has been tested on arm64 so far, from a bare Debian trixie
+container: the whole setup takes about 11 minutes on 6 cores (`cmake --build build -j 6`; give each compile job
+about 1 GB of memory), and the frames match the Mac's. `tools/linux/Dockerfile` provides that container.
 
 ```sh
-sudo apt install clang lld cmake ninja-build python3 libvulkan-dev glslc libsdl3-dev libavcodec-dev mesa-vulkan-drivers
+sudo apt install git clang lld cmake ninja-build python3 libvulkan-dev glslc libsdl3-dev libavcodec-dev mesa-vulkan-drivers
 ```
 
 ## Licence
