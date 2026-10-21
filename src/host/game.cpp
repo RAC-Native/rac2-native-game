@@ -213,6 +213,7 @@ void GameThread::run() {
         if (next > now) std::this_thread::sleep_until(next);
         else if (now - next > std::chrono::milliseconds(100)) next = now;  // (behind: no catching up)
     }
+    rc::gpu_stop();  // (the GS thread done before the backend goes)
     exited_ = true;
 }
 

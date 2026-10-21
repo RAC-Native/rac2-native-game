@@ -64,9 +64,11 @@ int main(int argc, char** argv) {
         if (chain && f % 100 == 99) std::printf("rac2-boot: vsync %d vu0 chain %016llx\n", f + 1, static_cast<unsigned long long>(rac2::vu0::chain_hash()));
         if (!running) {
             std::printf("rac2-boot: the game exited at vsync %llu\n", static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()));
+            rac2::rc::gpu_stop();
             return 0;
         }
     }
     std::printf("rac2-boot: %d vsyncs\n", frames);
+    rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     return 0;
 }

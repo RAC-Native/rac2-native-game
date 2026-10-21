@@ -161,12 +161,24 @@ public:
     void set_mirror(Gs* m) { mirror_ = m; }
     void drop_snapshots() {
         tex_snaps_.clear();
+        last_snap_ = nullptr;
         tex_content_.clear();
         tex_content_px_ = 0;
     }
     // (host) VIF1 data as the DMAC hands it over: VIF codes and their data (`bytes`, the codes' DIRECT data
     // quadword-aligned from `p`)
     void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes, true); }
+    // (host) the GIF data of the VIF1 stream (DIRECT, the VU1 programs' XGKICK) handed to `out` instead of read here:
+    // the GS's side on its own thread (rc_gpu.cpp), the VIF1 / VU1 on the caller's. vu: kicked by a VU1 program
+    // started at micro address `start`. gif_kicked reads such data.
+    using GifOut = void (*)(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start);
+    void set_gif_out(GifOut out) { gif_out_ = out; }
+    void gif_kicked(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
+        vu_kick_ = vu;
+        vu_start_ = start;
+        gif(p, qwc);
+        vu_kick_ = false;
+    }
     // (host) a drawing changed the local memory's bytes [lo, hi): the textures read from them are decoded again
     void note_drawn(uint32_t lo, uint32_t hi);
     // A texel of the texture TEX0 `tex0` (CLUT applied, TEXA for 16/24 bit): RGBA, alpha raw (0x80 = 1).
@@ -233,6 +245,17 @@ private:
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
+    uint32_t vu_start_ = 0;   // (its program's micro address)
+    Primitive kick_;          // (vertex_kick's primitive, handed to the sink)
+    // (vertex_kick's last LODs, by TEX1 and Q's bits: a strip's vertices come back in the next kicks)
+    struct LodMemo {
+        uint64_t tex1 = ~0ull;
+        uint32_t q = 0;
+        float lod = 0.0f;
+    };
+    LodMemo lod_memo_[4];
+    unsigned lod_next_ = 0;
+    GifOut gif_out_ = nullptr;
     bool moby_kick_ = false;  // the GIF data comes from the moby VU1 program
     uint64_t gen_ = 0;
     std::vector<SkipRange> skip_ranges_;  // sorted by first
@@ -284,7 +307,13 @@ private:
         uint64_t seq = 0;
         uint32_t rd_lo[2] = {0, 0}, rd_hi[2] = {0, 0};  // the texture's bytes, and its CLUT's
     };
-    std::map<std::pair<uint64_t, uint64_t>, TexSnap> tex_snaps_;
+    struct TexKeyHash {
+        size_t operator()(const std::pair<uint64_t, uint64_t>& k) const { return static_cast<size_t>((k.first * 0x9e3779b97f4a7c15ull) ^ (k.second + (k.first >> 29))); }
+    };
+    std::unordered_map<std::pair<uint64_t, uint64_t>, TexSnap, TexKeyHash> tex_snaps_;
+    // (the last lookup's: a run of primitives with one texture finds it without hashing; the map's nodes do not move)
+    TexSnap* last_snap_ = nullptr;
+    uint64_t last_snap_tex0_ = 0, last_snap_texa_ = 0;
     uint64_t tex_ids_ = 0;
     // decodes by content: (TEX0 without CLD, TEXA, a hash of the bytes they read) -> image. The game loads the same
     // textures into the same memory again and again (other ones in between): a stale snapshot whose bytes hash

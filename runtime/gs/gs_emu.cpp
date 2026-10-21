@@ -489,7 +489,13 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
 
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     ++tex_uses_;
-    TexSnap& s = tex_snaps_[{tex0 & 0x1fffffffffffffffull, texa}];  // CLD not part of the image
+    const uint64_t tkey = tex0 & 0x1fffffffffffffffull;  // CLD not part of the image
+    if (last_snap_ == nullptr || last_snap_tex0_ != tkey || last_snap_texa_ != texa) {
+        last_snap_ = &tex_snaps_[{tkey, texa}];
+        last_snap_tex0_ = tkey;
+        last_snap_texa_ = texa;
+    }
+    TexSnap& s = *last_snap_;
     if (s.img != nullptr) {
         if (s.gen == gen_) return s.img;
         if (!snap_stale(s)) {  // the memory it read is as it was: the same image
@@ -583,7 +589,18 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     if (static_cast<int>(queue_.size()) < need) return;
     if (draw && type != 0) {
         if (scr_prim_ >= 0) screen_picture();  // (the frame's picture put back before this primitive)
-        Primitive p;
+        // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
+        Primitive local;
+        Primitive& p = prim_sink_ ? kick_ : local;
+        if (prim_sink_) {
+            p.st = DrawState{};
+            p.tex.reset();
+            p.mip_lo = p.mip_n = 0;
+            for (int l = 0; l < 3; ++l) {
+                p.mip_tex0[l] = 0;
+                p.mip_tex[l].reset();
+            }
+        }
         p.type = assembled;
         DrawState& s = p.st;
         s.prim = prim;
@@ -615,11 +632,20 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 // (MMIN 3 / 5 blend the levels on both sides of the LOD: floor and floor + 1)
                 const uint32_t mmin = bits(s.tex1, 6, 3);
                 const bool two = mmin == 3 || mmin == 5;
-                auto lod_of = [&](float q) {
+                auto lod_calc = [&](float q) {
                     if (std::isnan(q)) return 0.0f;
                     const float lod = bits(s.tex1, 0, 1) != 0 ? k : std::log2(1.0f / std::max(std::fabs(q), 1e-20f)) * static_cast<float>(1u << bits(s.tex1, 19, 2)) + k;
                     if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
                     return std::min(lod, static_cast<float>(mxl));
+                };
+                auto lod_of = [&](float q) {
+                    uint32_t qb;
+                    std::memcpy(&qb, &q, 4);
+                    for (const LodMemo& m : lod_memo_)
+                        if (m.q == qb && m.tex1 == s.tex1) return m.lod;
+                    LodMemo& m = lod_memo_[lod_next_++ & 3];
+                    m = {s.tex1, qb, lod_calc(q)};
+                    return m.lod;
                 };
                 int lo = 3, hi = 0;
                 for (auto it = queue_.end() - need; it != queue_.end(); ++it) {
@@ -654,7 +680,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         if (!bits(prim, 3, 1))  // flat: the last vertex's colour
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
         p.vu = vu_kick_;
-        p.vu_start = vu_kick_ ? vu1::g_last_start : 0;
+        p.vu_start = vu_kick_ ? vu_start_ : 0;
         p.moby = moby_kick_;
         // a substituted range: both kept, marked (the drawing takes the projected 3D from the substitute, the 2D from the
         // real range: gs_draw.cpp)
@@ -790,13 +816,24 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
     uint32_t a = 0;
     switch (dpsm) {
     case CT32: {
-        auto ad = [&](uint32_t x, uint32_t y) { return addr32(dbp, dbw, x, y); };
-        for (uint32_t i = 0; i + 4 <= n && next(ad, a); i += 4)
-            if (std::memcmp(&m[a], p + i, 4) != 0) {
-                std::memcpy(&m[a], p + i, 4);
-                lo = std::min(lo, a);
-                hi = std::max(hi, a + 4);
+        // (in runs along a row within one block's 8-pixel column row: addr32's base once a run)
+        const uint32_t ppr = std::max(1u, dbw);
+        for (uint32_t i = 0; i + 4 <= n && xy_ < h;) {
+            const uint32_t x = (sx + xx_) % 2048, y = (sy + xy_) % 2048;
+            const uint32_t run = std::min({w - xx_, 8 - x % 8, (n - i) / 4});
+            const uint32_t px = x % 64, py = y % 32, by = py % 8;
+            const uint32_t base = dbp * 64 + (x / 64 + (y / 32) * ppr) * 2048 + BLOCK32[py / 8][px / 8] * 64 + (by / 2) * 16;
+            const uint8_t* col = COL32[by % 2] + px % 8;
+            for (uint32_t k = 0; k < run; ++k, i += 4) {
+                const uint32_t a = ((base + col[k]) * 4) & (VRAM - 1);
+                if (std::memcmp(&m[a], p + i, 4) != 0) {
+                    std::memcpy(&m[a], p + i, 4);
+                    lo = std::min(lo, a);
+                    hi = std::max(hi, a + 4);
+                }
             }
+            if ((xx_ += run) == w) { xx_ = 0; ++xy_; }
+        }
         break;
     }
     case CT16:
@@ -813,8 +850,17 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
         break;
     }
     case T8: {
-        auto ad = [&](uint32_t x, uint32_t y) { return addr8(dbp, dbw, x, y); };
-        for (uint32_t i = 0; i < n && next(ad, a); ++i) byte(a, p[i]);
+        // (in runs along a row within one block's 16 pixels: addr8's base once a run)
+        const uint32_t ppr = std::max(1u, dbw / 2);
+        for (uint32_t i = 0; i < n && xy_ < h;) {
+            const uint32_t x = (sx + xx_) % 2048, y = (sy + xy_) % 2048;
+            const uint32_t run = std::min({w - xx_, 16 - x % 16, n - i});
+            const uint32_t px = x % 128, py = y % 64;
+            const uint32_t base = dbp * 256 + (x / 128 + (y / 64) * ppr) * 8192 + BLOCK32[py / 16][px / 16] * 256;
+            const uint8_t* pix = PIX8[py % 16] + px % 16;
+            for (uint32_t k = 0; k < run; ++k, ++i) byte((base + pix[k]) & (VRAM - 1), p[i]);
+            if ((xx_ += run) == w) { xx_ = 0; ++xy_; }
+        }
         break;
     }
     case T8H: {
@@ -978,9 +1024,11 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
                 tag_reg_ = (tag_reg_ + 1) % tag_nreg_;
                 --tag_left_;
             }
-        } else {
-            image_data(q, 16);
-            --tag_left_;
+        } else {  // IMAGE: the tag's quadwords in this transfer at once
+            const uint32_t run = std::min(tag_left_, qwc - i);
+            image_data(q, run * 16);
+            tag_left_ -= run;
+            i += run - 1;
         }
     }
 }
@@ -1000,15 +1048,15 @@ void Gs::vif_stream(const uint8_t* p, uint32_t n, bool) {
             const uint32_t q = imm == 0 ? 65536 : imm;
             i = (i + 15) & ~15u;
             const uint32_t take = std::min(q * 16, n - std::min(n, i));
-            gif(p + i, take / 16);
+            if (gif_out_ != nullptr) gif_out_(p + i, take / 16, false, 0);
+            else gif(p + i, take / 16);
             i += q * 16;
         } else {  // the VU1 side (cycle, masks, UNPACK, MPG, double buffer, program starts)
             vu1::Vu1& vu = vu1::vu1_global();
             const uint32_t nb = vu1::vif_data_bytes(vu, code);
             if (nb == 0 || i + nb <= n) vu1::vif1_command(vu, code, p + i, [this](const uint8_t* d, uint32_t q) {
-                vu_kick_ = true;
-                gif(d, q);
-                vu_kick_ = false;
+                if (gif_out_ != nullptr) gif_out_(d, q, true, vu1::g_last_start);
+                else gif_kicked(d, q, true, vu1::g_last_start);
             });
             i += nb;
         }

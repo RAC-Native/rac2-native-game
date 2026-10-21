@@ -12,6 +12,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +35,171 @@ struct Stat {
 };
 std::map<uint32_t, Stat> g_stats;
 const bool g_stats_on = std::getenv("RAC2_GPU_STATS") != nullptr;
+// --- the GS threads -------------------------------------------------------------------------------------------------
+// The GS's work in two stages after the game thread, each on its own thread, fed copies in batches:
+//   the VU1 stage: the VIF1 data (VIF codes, the VU1 programs), the path 3 GIF data passed on in their order;
+//   the GS stage: the GIF data (the VU1's XGKICK, DIRECT, path 3) -- Gs::gif: the GS replica, the backend's drawing --
+//   and the vsync's present.
+// What reads the GS or the VIF1 from the game thread (CSR FINISH, VIF1_STAT, the GS -> EE image, the testing pictures)
+// drains both first. A vsync waits for the one before it: at most a frame in flight. RAC2_GS_THREAD=0: all on the game
+// thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
+class Stage {
+public:
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1 };
+    using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
+    void start(Handler h) {
+        handler_ = h;
+        t_ = std::thread([this] { run(); });
+    }
+    // (the producer's thread only) a record: its header, then `n1` + `n2` quadwords
+    void put(Kind k, const void* p1, uint32_t n1, uint32_t start, const void* p2 = nullptr, uint32_t n2 = 0) {
+        const uint32_t h[4] = {k, n1 + n2, start, 0};
+        const size_t at = cur_.size();
+        cur_.resize(at + 16 + static_cast<size_t>(n1 + n2) * 16);
+        std::memcpy(cur_.data() + at, h, 16);
+        if (n1 != 0) std::memcpy(cur_.data() + at + 16, p1, static_cast<size_t>(n1) * 16);
+        if (n2 != 0) std::memcpy(cur_.data() + at + 16 + static_cast<size_t>(n1) * 16, p2, static_cast<size_t>(n2) * 16);
+        if (cur_.size() >= (256u << 10)) flush();
+    }
+    // (the producer's thread only) the batch being filled handed on
+    void flush() {
+        if (cur_.empty()) return;
+        std::vector<uint8_t> next;
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            queue_.push_back(std::move(cur_));
+            if (!free_.empty()) {
+                next = std::move(free_.back());
+                free_.pop_back();
+            }
+        }
+        work_cv_.notify_one();
+        next.clear();
+        cur_ = std::move(next);
+    }
+    void wait_vsync(uint64_t n) {  // until n vsyncs are done
+        std::unique_lock<std::mutex> lock(m_);
+        done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
+    }
+    void wait_idle() {  // until what was handed on is done (the producer flushed it)
+        std::unique_lock<std::mutex> lock(m_);
+        done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
+    }
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            stop_ = true;
+        }
+        work_cv_.notify_all();
+        t_.join();
+    }
+    Stage* next = nullptr;  // (the stage this one feeds: flushed after each batch)
+
+private:
+    void run() {
+        for (;;) {
+            std::vector<uint8_t> b;
+            {
+                std::unique_lock<std::mutex> lock(m_);
+                work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+                if (queue_.empty()) return;
+                b = std::move(queue_.front());
+                queue_.pop_front();
+                busy_ = true;
+            }
+            uint64_t vsyncs = 0;
+            for (size_t i = 0; i + 16 <= b.size();) {
+                uint32_t h[4];
+                std::memcpy(h, b.data() + i, 16);
+                handler_(static_cast<Kind>(h[0]), b.data() + i + 16, h[1], h[2]);
+                vsyncs += h[0] == kVsync;
+                i += 16 + static_cast<size_t>(h[1]) * 16;
+            }
+            if (next != nullptr) next->flush();  // (before this batch counts as done: a drain finds it in the next stage)
+            {
+                std::lock_guard<std::mutex> lock(m_);
+                busy_ = false;
+                done_vsyncs_ += vsyncs;
+                if (free_.size() < 8) free_.push_back(std::move(b));
+            }
+            done_cv_.notify_all();
+        }
+    }
+    Handler handler_ = nullptr;
+    std::vector<uint8_t> cur_;
+    std::mutex m_;
+    std::condition_variable work_cv_, done_cv_;
+    std::deque<std::vector<uint8_t>> queue_;
+    std::vector<std::vector<uint8_t>> free_;
+    uint64_t done_vsyncs_ = 0;
+    bool busy_ = false, stop_ = false;
+    std::thread t_;
+};
+
+class GsThreads {
+public:
+    bool on() const { return on_; }
+    bool vu() const { return vu_on_; }  // (the VIF1 / VU1 on their stage)
+    void start(bool vu_stage);
+    // (the game thread) the data for the first stage
+    void put(Stage::Kind k, const void* p1, uint32_t n1, uint32_t start, const void* p2 = nullptr, uint32_t n2 = 0) {
+        first().put(k, p1, n1, start, p2, n2);
+    }
+    void vsync(const gs::Pcrtc& c) {
+        static_assert(sizeof(gs::Pcrtc) <= 64);
+        uint8_t q[64] = {};
+        std::memcpy(q, &c, sizeof c);
+        first().put(Stage::kVsync, q, 4, 0);
+        first().flush();
+        ++vsyncs_;
+        gs_.wait_vsync(vsyncs_ - 1);
+    }
+    void drain() {
+        if (!on_) return;
+        first().flush();
+        if (vu_on_) vu_.wait_idle();
+        gs_.wait_idle();
+    }
+    void stop() {
+        if (!on_) return;
+        drain();
+        if (vu_on_) vu_.stop();
+        gs_.stop();
+        on_ = vu_on_ = false;
+    }
+    Stage vu_, gs_;
+
+private:
+    Stage& first() { return vu_on_ ? vu_ : gs_; }
+    bool on_ = false, vu_on_ = false;
+    uint64_t vsyncs_ = 0;
+};
+GsThreads g_gs_thread;
+
+void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+    gs::Gs& gs = gs::gs_global();
+    if (k == Stage::kVsync) {
+        gs::Pcrtc c;
+        std::memcpy(&c, d, sizeof c);
+        g_backend->vsync(gs, c);
+    } else {
+        gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+    }
+}
+void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+    if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
+    else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
+}
+void GsThreads::start(bool vu_stage_on) {
+    on_ = true;
+    vu_on_ = vu_stage_on;
+    gs_.start(gs_stage);
+    if (vu_on_) {
+        vu_.next = &gs_;
+        vu_.start(vu_stage);
+    }
+}
+
 // VIF1: a chain's tag with CHCR.TTE hands its upper 8 bytes (two VIF codes) before its data; gs_emu reads them as one stream
 uint8_t g_tag[16];
 bool g_tag_pending = false;
@@ -47,6 +216,12 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         std::memset(g_tag, 0, 8);
         std::memcpy(g_tag + 8, data, 8);
         g_tag_pending = true;
+        return;
+    }
+    if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
+        if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
+        else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
+        g_tag_pending = false;
         return;
     }
     if (g_tag_pending) {
@@ -81,7 +256,9 @@ void vif0_sink(const uint8_t* data, uint32_t qwc, bool tag) {
 }
 
 void gif_sink(const uint8_t* data, uint32_t qwc, bool tag) {
-    if (!tag && qwc != 0) gs::gs_global().gif(data, qwc);
+    if (tag || qwc == 0) return;
+    if (g_gs_thread.on()) g_gs_thread.put(Stage::kGif, data, qwc, 0);
+    else gs::gs_global().gif(data, qwc);
 }
 
 }  // namespace
@@ -128,6 +305,7 @@ void write_ppm(const std::string& path, const std::vector<uint32_t>& rgba, int w
 void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
     if (g_backend == nullptr || g_dual_vs < 0) return;
     const uint64_t vs = kernel_vsyncs();
+    if (vs + 4 == static_cast<uint64_t>(g_dual_vs) || (g_dual != nullptr && vs == static_cast<uint64_t>(g_dual_vs))) g_gs_thread.drain();
     if (vs + 4 == static_cast<uint64_t>(g_dual_vs)) {
         g_backend->sync_all(gs);
         g_dual = std::make_unique<gs::Gs>(gs);
@@ -208,13 +386,37 @@ void gpu_install() {
         });
     }
     HwGsLink link;
-    link.finish_count = [] { return gs::gs_global().finish_count(); };
-    link.read_pending = [] { return gs::gs_global().image_read_pending(); };
-    link.read = [](uint8_t* dst, uint32_t qwc) { return gs::gs_global().read_image(dst, qwc); };
+    link.finish_count = [] {
+        g_gs_thread.drain();
+        return gs::gs_global().finish_count();
+    };
+    link.read_pending = [] {
+        g_gs_thread.drain();
+        return gs::gs_global().image_read_pending();
+    };
+    link.read = [](uint8_t* dst, uint32_t qwc) {
+        g_gs_thread.drain();
+        return gs::gs_global().read_image(dst, qwc);
+    };
     hw_set_gs_link(link);
     hw_set_dma_sink(0, vif0_sink);
     hw_set_dma_sink(1, vif1_sink);
     hw_set_dma_sink(2, gif_sink);
+    // the GS threads: with a GPU backend, unless a testing switch reads the primitives on the game thread
+    const char* t = std::getenv("RAC2_GS_THREAD");
+    if (g_backend != nullptr && (t == nullptr || std::atoi(t) != 0) && !g_stats_on && std::getenv("RAC2_PRIM_DUMP") == nullptr) {
+        gs.set_gif_out([](const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
+            // (from the VU1 stage's thread, or the game thread's without it: the GS stage's one producer either way)
+            g_gs_thread.gs_.put(vu ? Stage::kVuKick : Stage::kGif, p, qwc, start);
+        });
+        g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2);
+        std::atexit(gpu_stop);
+    }
+}
+
+void gpu_stop() {
+    g_gs_thread.stop();
+    gs::gs_global().set_gif_out(nullptr);
 }
 
 uint64_t gpu_primitives() { return g_prims; }
@@ -231,7 +433,8 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     c.display2 = hw_gs_priv(0xa0);
     c.bgcolor = hw_gs_priv(0xe0);
     bool on = false;
-    if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
+    if (g_gs_thread.on()) g_gs_thread.vsync(c);
+    else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
     else on = gs::read_display(gs::gs_global(), c, rgba, w, h);
     dual_vsync(gs::gs_global(), c);
     gs::g_xfer_trace = prim_dump_at(kernel_vsyncs() + 1);
@@ -247,6 +450,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     g_stats.clear();
     if (dir != nullptr && vs % static_cast<uint64_t>(every) == 0) {
         if (g_backend != nullptr) {  // (the GPU's frames read back into the local memory first)
+            g_gs_thread.drain();
             g_backend->sync_all(gs::gs_global());
             on = gs::read_display(gs::gs_global(), c, rgba, w, h);
         }

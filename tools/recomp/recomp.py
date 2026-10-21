@@ -681,12 +681,32 @@ def cop2_inline(w):
     on VU0's registers (tools/codegen/vu2cpp.py's upper instruction, the code the VU ports are proved with); None: rc::cop2 runs it"""
     if os.environ.get("RAC2_RECOMP_COP2_CALLS"):  # testing: every COP2 op through rc::cop2 (the reference)
         return None
+    rs, rt, rd = (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
+    if (w >> 25) & 0x7f == 0x24 and rs in (1, 5):  # QMFC2 / QMTC2 (as rc::cop2: a running program ends first with the I bit)
+        sync = "rc::vu0_xfer(%s)" % ("true" if w & 1 else "false")
+        if rs == 1 and rt != 0:
+            return ("{ const VUState& s = %s; c.gpr[%d].lo = (static_cast<uint64_t>(s.vf[%d].u[1]) << 32) | s.vf[%d].u[0]; "
+                    "c.gpr[%d].hi = (static_cast<uint64_t>(s.vf[%d].u[3]) << 32) | s.vf[%d].u[2]; }" % (sync, rt, rd, rd, rt, rd, rd))
+        if rs == 5 and rd != 0:
+            return ("{ VUState& s = %s; const u128 g = c.gpr[%d]; s.vf[%d].u[0] = static_cast<uint32_t>(g.lo); "
+                    "s.vf[%d].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[%d].u[2] = static_cast<uint32_t>(g.hi); "
+                    "s.vf[%d].u[3] = static_cast<uint32_t>(g.hi >> 32); }" % (sync, rt, rd, rd, rd, rd))
+        return "(void)%s;" % sync
     if (w >> 25) & 0x7f != 0x25:  # COP2 with the CO bit
         return None
     u = w & 0x1ffffff
     fn = u & 63
     if (fn & 0x3c) == 0x3c:
         op2 = (u & 3) | ((u >> 4) & 0x7c)
+        if op2 == 0x2f:  # VNOP
+            return "rc::vu0_sync();"
+        if op2 in (0x30, 0x31) and rt != 0:  # VMOVE / VMR32 (the interpreter's: the fields of the dest mask)
+            parts = []
+            for k in range(4):
+                if (u >> (24 - k)) & 1:
+                    parts.append("s.vf[%d].u[%d] = f[%d];" % (rt, k, k if op2 == 0x30 else (k + 1) % 4))
+            return "{ VUState& s = rc::vu0_sync(); const uint32_t f[4] = {s.vf[%d].u[0], s.vf[%d].u[1], s.vf[%d].u[2], s.vf[%d].u[3]}; %s }" % (
+                rd, rd, rd, rd, " ".join(parts))
         if op2 >= 0x20:  # (lower-type special2 ops: VDIV, VSQRT, VMTIR, VLQI, VWAITQ, ...)
             return None
     elif fn >= 0x30:  # (VIADD ... : lower-type)

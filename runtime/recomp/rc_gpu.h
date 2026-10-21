@@ -19,6 +19,8 @@ namespace rac2::rc {
 void gpu_set_backend(gs::Backend* backend);
 
 void gpu_install();  // after hw_install
+// The GS thread (rc_gpu.cpp) drained and stopped, the GS back on the caller's thread: before the backend goes.
+void gpu_stop();
 // A vsync: the picture shown now, into `rgba` (w x h, 0xAABBGGRR); false when the display is off.
 bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h);
 // Primitives drawn since the start (testing).

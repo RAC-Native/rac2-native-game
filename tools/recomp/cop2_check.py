@@ -17,11 +17,13 @@ o=['#include <runtime/vu/vu_interpreter.h>','#include <runtime/vu/vu_native.h>',
 fns=[]
 for w in ws:
     c=recomp.cop2_inline(w)
-    if c is None or 'vu0_sync' not in c: continue
+    if c is None or ('vu0_sync' not in c and 'vu0_xfer' not in c): continue
     c=c.replace('VUState& s = rc::vu0_sync();','VUState& s = *rc::g_t;')
+    c=re.sub(r'rc::vu0_xfer\((true|false)\)','*rc::g_t',c)
+    if c.startswith('(void)'): continue
     if c=='rc::vu0_sync();': continue
-    o.append('static void t_%08x() { %s }'%(w,c)); fns.append(w)
-o.append('struct T{uint32_t w; void(*f)();}; static const T tests[]={'+','.join('{0x%08xu,t_%08x}'%(w,w) for w in fns)+'};')
+    o.append('static void t_%08x(EeCpu& c) { (void)c; %s }'%(w,c)); fns.append(w)
+o.append('struct T{uint32_t w; void(*f)(EeCpu&);}; static const T tests[]={'+','.join('{0x%08xu,t_%08x}'%(w,w) for w in fns)+'};')
 o.append(r'''
 int main(){
   std::mt19937 rng(1);
@@ -37,10 +39,12 @@ int main(){
       uint32_t qi=rng(), ii=rng(); std::memcpy(&a.q,&qi,4); std::memcpy(&a.i,&ii,4);
       a.macflag=rng()&0xffff; a.statusflag=rng()&0xfff; a.clipflag=rng()&0xffffff;
       b.vf=a.vf; b.acc=a.acc; b.q=a.q; b.i=a.i; b.macflag=a.macflag; b.statusflag=a.statusflag; b.clipflag=a.clipflag;
-      u128 g[32]={};
+      static EeCpu c; u128 g[32];
+      for(int r=0;r<32;++r){ g[r].lo=(uint64_t)rng()<<32|rng(); g[r].hi=(uint64_t)rng()<<32|rng(); } g[0]=u128{0,0};
+      for(int r=0;r<32;++r) c.gpr[r]=g[r];
       execute_cop2_instruction(a, t.w, g, true);
-      rc::g_t=&b; t.f();
-      bool same = std::memcmp(a.vf.data(), b.vf.data(), sizeof a.vf)==0 && std::memcmp(&a.acc,&b.acc,16)==0 && a.macflag==b.macflag && a.statusflag==b.statusflag && a.clipflag==b.clipflag;
+      rc::g_t=&b; t.f(c);
+      bool same = std::memcmp(g, c.gpr, sizeof g)==0 && std::memcmp(a.vf.data(), b.vf.data(), sizeof a.vf)==0 && std::memcmp(&a.acc,&b.acc,16)==0 && a.macflag==b.macflag && a.statusflag==b.statusflag && a.clipflag==b.clipflag;
       if(!same){ if(nb++==0){ std::printf("%08x differs:", t.w);
           for(int r=0;r<32;++r) for(int l=0;l<4;++l) if(a.vf[r].u[l]!=b.vf[r].u[l]) std::printf(" vf%d.%d %08x/%08x", r,l,a.vf[r].u[l],b.vf[r].u[l]);
           for(int l=0;l<4;++l) if(a.acc.u[l]!=b.acc.u[l]) std::printf(" acc.%d %08x/%08x",l,a.acc.u[l],b.acc.u[l]);

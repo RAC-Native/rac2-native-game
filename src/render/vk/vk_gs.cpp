@@ -229,6 +229,14 @@ private:
     void end_rendering();
     void flush_batch();
     bool cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark);
+    // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
+    struct CovSpan {
+        int y, xs, xe;
+        double zr, zx;
+    };
+    std::vector<CovSpan> cov_spans_;
+    bool cov_spans_ok_ = false;
+    int cov_spans_y0_ = 0, cov_spans_y1_ = -1;
     std::uint32_t alpha_range(const gs::TexImage& t);
     void record(const DrawKey& k, VkBuffer buf, std::uint32_t first, std::uint32_t count);
     GsVertex* add(const DrawKey& k1, const DrawKey* k2, std::uint32_t n);
@@ -290,6 +298,8 @@ private:
     Push bound_push_{};
     bool push_valid_ = false;
     std::vector<std::array<std::uint32_t, 256>> pals_;  // the CLUTs this command buffer pushes
+    std::array<std::uint32_t, 256> t8_pal_{};                 // the last T8 CLUT read (draw), for its key:
+    std::array<std::uint64_t, 3> t8_pal_key_ = {~0ull, 0, 0};  // the local memory's generation, CBP / CPSM, TEXA
     std::uint32_t bound_pal_ = 0;
     bool pal_ok_ = false;  // the push constants hold a CLUT
     VkRect2D bound_sc_{};
@@ -1273,15 +1283,32 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
                     if (zmode == 1 ? z < cz : z <= cz) return true;
                 }
             } else {
-                for (int x = a; x <= b; ++x) {
-                    const double z = zr + zx * static_cast<double>(x);
-                    double& cz = cov_z_[zrow + static_cast<std::size_t>(x)];
-                    cz = (w >> (x & 63) & 1) != 0 ? std::max(cz, z) : z;
-                }
+                // (Z kept only for zmode 1 / 2: a batch's primitives share its key, so its zmode -- a new key empties the coverage)
+                if (zmode != 0)
+                    for (int x = a; x <= b; ++x) {
+                        const double z = zr + zx * static_cast<double>(x);
+                        double& cz = cov_z_[zrow + static_cast<std::size_t>(x)];
+                        cz = (w >> (x & 63) & 1) != 0 ? std::max(cz, z) : z;
+                    }
                 w |= m;
             }
         }
         return false;
+    };
+    if (mark && cov_spans_ok_) {
+        cov_spans_ok_ = false;
+        for (const CovSpan& c : cov_spans_) span(c.y, c.xs, c.xe, c.zr, c.zx);
+        if (cov_spans_y0_ <= cov_spans_y1_) {
+            cov_y0_ = std::min(cov_y0_, cov_spans_y0_);
+            cov_y1_ = std::max(cov_y1_, cov_spans_y1_);
+        }
+        return false;
+    }
+    cov_spans_ok_ = false;
+    cov_spans_.clear();
+    auto row = [&](int y, int xs, int xe, double zr, double zx) {
+        if (!mark) cov_spans_.push_back({y, xs, xe, zr, zx});
+        return span(y, xs, xe, zr, zx);
     };
     auto fix = [](float f) { return static_cast<std::int64_t>(std::lround(f * 16.0f)); };
     int x0, y0, x1, y1;
@@ -1329,7 +1356,7 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
                 }
             }
             if (xs > xe) continue;
-            if (span(y, static_cast<int>(xs), static_cast<int>(xe), z0 + zy * (static_cast<double>(y) - static_cast<double>(Y[0]) / 16.0) - zx * static_cast<double>(X[0]) / 16.0, zx))
+            if (row(y, static_cast<int>(xs), static_cast<int>(xe), z0 + zy * (static_cast<double>(y) - static_cast<double>(Y[0]) / 16.0) - zx * static_cast<double>(X[0]) / 16.0, zx))
                 return true;
         }
     } else {
@@ -1344,7 +1371,12 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
         if (!spr) zmode = 0;
         if (x0 <= x1)
             for (int y = y0; y <= y1; ++y)
-                if (span(y, x0, x1, z, 0.0)) return true;
+                if (row(y, x0, x1, z, 0.0)) return true;
+    }
+    if (!mark) {
+        cov_spans_ok_ = true;
+        cov_spans_y0_ = y0;
+        cov_spans_y1_ = y1;
     }
     if (mark && y0 <= y1) {
         cov_y0_ = std::min(cov_y0_, y0);
@@ -1556,9 +1588,14 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 const std::uint32_t pages = ((static_cast<std::uint32_t>(th) + 63) / 64 - 1) * ppr8 + (static_cast<std::uint32_t>(tw) + 127) / 128;
                 const std::uint32_t first = rel / 32, last = (rel * 256 + pages * 8192 - 1) / 8192;
                 refresh_copy(gs, *src, 0, static_cast<int>(first / fbw * page_h), static_cast<int>(fbw * 64), static_cast<int>((last / fbw + 1) * page_h));
-                std::array<std::uint32_t, 256> pal;
+                std::array<std::uint32_t, 256>& pal = t8_pal_;
                 const std::uint32_t ta0 = bits(s.texa, 0, 8), aem = bits(s.texa, 15, 1), ta1 = bits(s.texa, 32, 8);
-                for (std::uint32_t raw = 0; raw < 256; ++raw) {
+                // (the last CLUT kept while the local memory and its key are the same: a frame reads one CLUT for many primitives)
+                const std::array<std::uint64_t, 3> pal_key = {gs.generation(), (static_cast<std::uint64_t>(cbp) << 32) | cpsm,
+                                                              cpsm == CT32 ? 0 : ta0 | aem << 8 | ta1 << 16 | 1ull << 32};
+                const bool pal_same = pal_key == t8_pal_key_;
+                t8_pal_key_ = pal_key;
+                for (std::uint32_t raw = 0; raw < 256 && !pal_same; ++raw) {
                     const std::uint32_t j = (raw & 0xe7) | ((raw & 0x08) << 1) | ((raw & 0x10) >> 1), cx = j & 0xf, cy = j >> 4;
                     if (cpsm == CT32) {
                         pal[raw] = gs.read_pixel(CT32, cbp, 1, cx, cy);
@@ -1706,12 +1743,13 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         if (bits(s.prim, 8, 1) != 0) pu.flags |= 2u;
         pu.flags |= bits(tex0, 35, 2) << 2;
         if (bits(tex0, 34, 1) != 0) pu.flags |= 16u;
-        // TEX1's filters (bilinear; no mipmaps: the base level's filter); not the textures read pixel by pixel
+        // TEX1's filters (bilinear; no mipmaps: the base level's filter); not the textures read pixel by pixel (a T8 one
+        // inside a frame too: the shader's bilinear reads its four texels through the CLUT, as the GS)
         static const bool nearest = std::getenv("RAC2_NEAREST") != nullptr;
         const std::uint64_t t1 = s.tex1;
         const std::uint32_t mmag = bits(t1, 5, 1), mmin = bits(t1, 6, 3);
         const std::uint32_t min_lin = mmin == 1 || mmin == 4 || mmin == 5 ? 1u : 0u;
-        if (!nearest && (mmag | min_lin) != 0 && !fetch && (pu.flags & (1u << 21)) == 0)
+        if (!nearest && (mmag | min_lin) != 0 && !fetch)
             pu.filter = 1u | (mmag << 1) | (min_lin << 2) | (bits(t1, 0, 1) << 3) | (bits(t1, 19, 2) << 4) | (bits(t1, 32, 12) << 8);
         if (mipped) {
             pu.mip = 128u | (atlas ? static_cast<std::uint32_t>(p.mip_n & 3) : 0u) | (static_cast<std::uint32_t>(p.mip_lo & 3) << 2) |

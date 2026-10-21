@@ -23,7 +23,7 @@ namespace rac2::rc {
 using Ctx = EeCpu;
 using Fn = void (*)(Ctx&);
 
-// --- memory: RAM (the low 32 MB) inline, everything else (mirrors, scratchpad, registers) in rc_memory.cpp ---------
+// --- memory: RAM (the low 32 MB) and the scratchpad inline, everything else (mirrors, registers) in rc_runtime.cpp ---------
 template <typename T> T rd_slow(uint32_t a);
 template <typename T> void wr_slow(uint32_t a, T v);
 u128 rd128_slow(uint32_t a);
@@ -35,11 +35,20 @@ template <typename T> RC_INLINE T rd(uint32_t a) {
         std::memcpy(&v, ee_detail::g_ram + a, sizeof(T));
         return v;
     }
+    if (a - SPR_BASE < SPR_SIZE) {  // the scratchpad
+        T v;
+        std::memcpy(&v, ee_detail::g_spr + (a - SPR_BASE), sizeof(T));
+        return v;
+    }
     return rd_slow<T>(a);
 }
 template <typename T> RC_INLINE void wr(uint32_t a, T v) {
     if (a < 0x02000000u) {
         std::memcpy(ee_detail::g_ram + a, &v, sizeof(T));
+        return;
+    }
+    if (a - SPR_BASE < SPR_SIZE) {
+        std::memcpy(ee_detail::g_spr + (a - SPR_BASE), &v, sizeof(T));
         return;
     }
     wr_slow<T>(a, v);
@@ -50,11 +59,20 @@ RC_INLINE u128 rd128(uint32_t a) {
         std::memcpy(&v, ee_detail::g_ram + a, 16);
         return v;
     }
+    if (a - SPR_BASE < SPR_SIZE) {
+        u128 v;
+        std::memcpy(&v, ee_detail::g_spr + (a - SPR_BASE), 16);
+        return v;
+    }
     return rd128_slow(a);
 }
 RC_INLINE void wr128(uint32_t a, const u128& v) {
     if (a < 0x02000000u) {
         std::memcpy(ee_detail::g_ram + a, &v, 16);
+        return;
+    }
+    if (a - SPR_BASE < SPR_SIZE) {
+        std::memcpy(ee_detail::g_spr + (a - SPR_BASE), &v, 16);
         return;
     }
     wr128_slow(a, v);
@@ -108,6 +126,12 @@ void cop2(Ctx& c, uint32_t insn);            // a COP2 macro operation or transf
 inline VUState& vu0_sync() {
     vu0::Vu0& v = vu0::global();
     if (v.run.running()) vu0::drain();
+    return v.st;
+}
+// VU0's registers for a QMFC2 / QMTC2 the recompiler wrote inline: with the interlock bit a running program ends first
+inline VUState& vu0_xfer(bool interlock) {
+    vu0::Vu0& v = vu0::global();
+    if (interlock && v.run.running()) vu0::drain();
     return v.st;
 }
 void vcallms(Ctx& c, uint32_t start);        // VCALLMS imm (start in instructions)
