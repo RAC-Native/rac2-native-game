@@ -155,8 +155,10 @@ public:
 
     const std::vector<Primitive>& primitives() const { return prims_; }
     // (host, the recompiled game's software GS) each primitive handed to `sink` at its kick instead of kept: drawn
-    // there and then, so a later primitive's texture read sees it (render to texture), as on the GS
-    using PrimitiveSink = std::function<void(const Primitive&)>;
+    // there and then, so a later primitive's texture read sees it (render to texture), as on the GS. The sink may take
+    // the primitive's contents (moved out): the GS fills it again at the next kick, keeping whatever vertex storage the
+    // sink leaves in it
+    using PrimitiveSink = std::function<void(Primitive&)>;
     void set_primitive_sink(PrimitiveSink sink) { prim_sink_ = std::move(sink); }
     // (testing) another GS replica fed the same GIF data (RAC2_DUAL: the software raster beside the GPU's); a copy of
     // this one drops its texture snapshots (the memory it was copied from may have changed under them)

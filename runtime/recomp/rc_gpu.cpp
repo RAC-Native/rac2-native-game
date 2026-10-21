@@ -741,7 +741,7 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
 void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
-    gs.set_primitive_sink([&gs](const gs::Primitive& p) {
+    gs.set_primitive_sink([&gs](gs::Primitive& p) {
         ++g_prims;
         if (g_stats_on) {
             Stat& st = g_stats[static_cast<uint32_t>(p.st.frame & 0x3fffffffu)];
@@ -777,7 +777,10 @@ void gpu_install() {
             it.writes = g_backend->memory_writes();
             if (p.type <= 6) note_target(p);
             it.reread = note_reread(p);
-            it.p = p;
+            // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
+            std::vector<gs::Vertex> spare = std::move(it.p.v);
+            it.p = std::move(p);
+            p.v = std::move(spare);
             g_gs_thread.draw_.commit();
         } else if (g_backend != nullptr) {
             g_backend->draw(gs, p);
