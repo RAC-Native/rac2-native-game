@@ -259,6 +259,17 @@ RC_INLINE uint8_t qb(const u128& v, int i) { return static_cast<uint8_t>((i < 8 
 RC_INLINE u128 mkw(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { return u128{(static_cast<uint64_t>(b) << 32) | a, (static_cast<uint64_t>(d) << 32) | c}; }
 RC_INLINE void sh_(u128& r, int i, uint16_t v) { (i < 4 ? r.lo : r.hi) |= static_cast<uint64_t>(v) << ((i & 3) * 16); }
 RC_INLINE void sb_(u128& r, int i, uint8_t v) { (i < 8 ? r.lo : r.hi) |= static_cast<uint64_t>(v) << ((i & 7) * 8); }
+// (the vector forms: a few host SIMD instructions each, with the generated code's -O1 too; tests/runtime/mmi_tests.cpp checks
+// them against the scalar ones)
+using MmiB = uint8_t __attribute__((vector_size(16)));
+using MmiH = uint16_t __attribute__((vector_size(16)));
+using MmiSH = int16_t __attribute__((vector_size(16)));
+using MmiW = uint32_t __attribute__((vector_size(16)));
+using MmiSW = int32_t __attribute__((vector_size(16)));
+template <class V> RC_INLINE V vq(const u128& x) { V v; std::memcpy(&v, &x, 16); return v; }
+template <class V> RC_INLINE u128 qv(const V& v) { u128 r; std::memcpy(&r, &v, 16); return r; }
+template <class V> RC_INLINE V vmax(const V& a, const V& b) { const V m = static_cast<V>(a > b); return (a & m) | (b & ~m); }
+template <class V> RC_INLINE V vmin(const V& a, const V& b) { const V m = static_cast<V>(a < b); return (a & m) | (b & ~m); }
 #define RC_W4(expr) do { uint32_t r_[4]; for (int i = 0; i < 4; ++i) r_[i] = (expr); setq(c, d, mkw(r_[0], r_[1], r_[2], r_[3])); } while (0)
 #define RC_H8(expr) do { u128 r_{0, 0}; for (int i = 0; i < 8; ++i) sh_(r_, i, static_cast<uint16_t>(expr)); setq(c, d, r_); } while (0)
 #define RC_B16(expr) do { u128 r_{0, 0}; for (int i = 0; i < 16; ++i) sb_(r_, i, static_cast<uint8_t>(expr)); setq(c, d, r_); } while (0)
@@ -286,41 +297,47 @@ RC_INLINE void I_PLZCW(Ctx& c, int d, int s, int) {
     setd(c, d, (static_cast<uint64_t>(cnt(static_cast<uint32_t>(D(c, s) >> 32))) << 32) | cnt(W(c, s)));
 }
 // shifts by immediate (d, t, sa)
-RC_INLINE void I_PSLLH(Ctx& c, int d, int rt, int sa) { const u128 t = c.gpr[rt]; RC_H8(qh(t, i) << (sa & 15)); }
-RC_INLINE void I_PSRLH(Ctx& c, int d, int rt, int sa) { const u128 t = c.gpr[rt]; RC_H8(qh(t, i) >> (sa & 15)); }
-RC_INLINE void I_PSRAH(Ctx& c, int d, int rt, int sa) { const u128 t = c.gpr[rt]; RC_H8(static_cast<int16_t>(qh(t, i)) >> (sa & 15)); }
-RC_INLINE void I_PSLLW(Ctx& c, int d, int rt, int sa) { const u128 t = c.gpr[rt]; RC_W4(qw(t, i) << sa); }
-RC_INLINE void I_PSRLW(Ctx& c, int d, int rt, int sa) { const u128 t = c.gpr[rt]; RC_W4(qw(t, i) >> sa); }
-RC_INLINE void I_PSRAW(Ctx& c, int d, int rt, int sa) { const u128 t = c.gpr[rt]; RC_W4(static_cast<uint32_t>(static_cast<int32_t>(qw(t, i)) >> sa)); }
+RC_INLINE void I_PSLLH(Ctx& c, int d, int rt, int sa) { setq(c, d, qv(vq<MmiH>(c.gpr[rt]) << static_cast<uint16_t>(sa & 15))); }
+RC_INLINE void I_PSRLH(Ctx& c, int d, int rt, int sa) { setq(c, d, qv(vq<MmiH>(c.gpr[rt]) >> static_cast<uint16_t>(sa & 15))); }
+RC_INLINE void I_PSRAH(Ctx& c, int d, int rt, int sa) { setq(c, d, qv(vq<MmiSH>(c.gpr[rt]) >> static_cast<int16_t>(sa & 15))); }
+RC_INLINE void I_PSLLW(Ctx& c, int d, int rt, int sa) { setq(c, d, qv(vq<MmiW>(c.gpr[rt]) << static_cast<uint32_t>(sa & 31))); }
+RC_INLINE void I_PSRLW(Ctx& c, int d, int rt, int sa) { setq(c, d, qv(vq<MmiW>(c.gpr[rt]) >> static_cast<uint32_t>(sa & 31))); }
+RC_INLINE void I_PSRAW(Ctx& c, int d, int rt, int sa) { setq(c, d, qv(vq<MmiSW>(c.gpr[rt]) >> static_cast<int32_t>(sa & 31))); }
 // three registers (d, s, t)
-RC_INLINE void I_PADDW(Ctx& c, int d, int rs, int rt) { RC_ST; RC_W4(qw(s, i) + qw(t, i)); }
-RC_INLINE void I_PSUBW(Ctx& c, int d, int rs, int rt) { RC_ST; RC_W4(qw(s, i) - qw(t, i)); }
-RC_INLINE void I_PCGTW(Ctx& c, int d, int rs, int rt) { RC_ST; RC_W4(static_cast<int32_t>(qw(s, i)) > static_cast<int32_t>(qw(t, i)) ? 0xffffffffu : 0u); }
-RC_INLINE void I_PMAXW(Ctx& c, int d, int rs, int rt) { RC_ST; RC_W4(static_cast<uint32_t>(std::max(static_cast<int32_t>(qw(s, i)), static_cast<int32_t>(qw(t, i))))); }
-RC_INLINE void I_PMINW(Ctx& c, int d, int rs, int rt) { RC_ST; RC_W4(static_cast<uint32_t>(std::min(static_cast<int32_t>(qw(s, i)), static_cast<int32_t>(qw(t, i))))); }
-RC_INLINE void I_PADDH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8(qh(s, i) + qh(t, i)); }
-RC_INLINE void I_PSUBH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8(qh(s, i) - qh(t, i)); }
-RC_INLINE void I_PCGTH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8(static_cast<int16_t>(qh(s, i)) > static_cast<int16_t>(qh(t, i)) ? 0xffff : 0); }
-RC_INLINE void I_PMAXH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8(std::max(static_cast<int16_t>(qh(s, i)), static_cast<int16_t>(qh(t, i)))); }
-RC_INLINE void I_PMINH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8(std::min(static_cast<int16_t>(qh(s, i)), static_cast<int16_t>(qh(t, i)))); }
-RC_INLINE void I_PADDB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16(qb(s, i) + qb(t, i)); }
-RC_INLINE void I_PSUBB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16(qb(s, i) - qb(t, i)); }
+RC_INLINE void I_PADDW(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiW>(c.gpr[rs]) + vq<MmiW>(c.gpr[rt]))); }
+RC_INLINE void I_PSUBW(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiW>(c.gpr[rs]) - vq<MmiW>(c.gpr[rt]))); }
+RC_INLINE void I_PCGTW(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiSW>(c.gpr[rs]) > vq<MmiSW>(c.gpr[rt]))); }
+RC_INLINE void I_PMAXW(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vmax(vq<MmiSW>(c.gpr[rs]), vq<MmiSW>(c.gpr[rt])))); }
+RC_INLINE void I_PMINW(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vmin(vq<MmiSW>(c.gpr[rs]), vq<MmiSW>(c.gpr[rt])))); }
+RC_INLINE void I_PADDH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiH>(c.gpr[rs]) + vq<MmiH>(c.gpr[rt]))); }
+RC_INLINE void I_PSUBH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiH>(c.gpr[rs]) - vq<MmiH>(c.gpr[rt]))); }
+RC_INLINE void I_PCGTH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiSH>(c.gpr[rs]) > vq<MmiSH>(c.gpr[rt]))); }
+RC_INLINE void I_PMAXH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vmax(vq<MmiSH>(c.gpr[rs]), vq<MmiSH>(c.gpr[rt])))); }
+RC_INLINE void I_PMINH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vmin(vq<MmiSH>(c.gpr[rs]), vq<MmiSH>(c.gpr[rt])))); }
+RC_INLINE void I_PADDB(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiB>(c.gpr[rs]) + vq<MmiB>(c.gpr[rt]))); }
+RC_INLINE void I_PSUBB(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiB>(c.gpr[rs]) - vq<MmiB>(c.gpr[rt]))); }
 RC_INLINE void I_PSUBSB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16(std::clamp(static_cast<int8_t>(qb(s, i)) - static_cast<int8_t>(qb(t, i)), -128, 127)); }
 RC_INLINE void I_PADDUB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16(std::min(qb(s, i) + qb(t, i), 0xff)); }
 RC_INLINE void I_PADDUW(Ctx& c, int d, int rs, int rt) {
     RC_ST;
     RC_W4(static_cast<uint32_t>(std::min<uint64_t>(static_cast<uint64_t>(qw(s, i)) + qw(t, i), 0xffffffffull)));
 }
-RC_INLINE void I_PCEQW(Ctx& c, int d, int rs, int rt) { RC_ST; RC_W4(qw(s, i) == qw(t, i) ? 0xffffffffu : 0u); }
+RC_INLINE void I_PCEQW(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(vq<MmiW>(c.gpr[rs]) == vq<MmiW>(c.gpr[rt]))); }
 RC_INLINE void I_PEXTLW(Ctx& c, int d, int rs, int rt) { RC_ST; setq(c, d, mkw(qw(t, 0), qw(s, 0), qw(t, 1), qw(s, 1))); }
 RC_INLINE void I_PEXTUW(Ctx& c, int d, int rs, int rt) { RC_ST; setq(c, d, mkw(qw(t, 2), qw(s, 2), qw(t, 3), qw(s, 3))); }
 RC_INLINE void I_PPACW(Ctx& c, int d, int rs, int rt) { RC_ST; setq(c, d, mkw(qw(t, 0), qw(t, 2), qw(s, 0), qw(s, 2))); }
-RC_INLINE void I_PEXTLH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8((i & 1) ? qh(s, i >> 1) : qh(t, i >> 1)); }
-RC_INLINE void I_PEXTUH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8((i & 1) ? qh(s, 4 + (i >> 1)) : qh(t, 4 + (i >> 1))); }
-RC_INLINE void I_PPACH(Ctx& c, int d, int rs, int rt) { RC_ST; RC_H8(i < 4 ? qh(t, i * 2) : qh(s, (i - 4) * 2)); }
-RC_INLINE void I_PEXTLB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16((i & 1) ? qb(s, i >> 1) : qb(t, i >> 1)); }
-RC_INLINE void I_PEXTUB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16((i & 1) ? qb(s, 8 + (i >> 1)) : qb(t, 8 + (i >> 1))); }
-RC_INLINE void I_PPACB(Ctx& c, int d, int rs, int rt) { RC_ST; RC_B16(i < 8 ? qb(t, i * 2) : qb(s, (i - 8) * 2)); }
+RC_INLINE void I_PEXTLH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(__builtin_shufflevector(vq<MmiH>(c.gpr[rt]), vq<MmiH>(c.gpr[rs]), 0, 8, 1, 9, 2, 10, 3, 11))); }
+RC_INLINE void I_PEXTUH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(__builtin_shufflevector(vq<MmiH>(c.gpr[rt]), vq<MmiH>(c.gpr[rs]), 4, 12, 5, 13, 6, 14, 7, 15))); }
+RC_INLINE void I_PPACH(Ctx& c, int d, int rs, int rt) { setq(c, d, qv(__builtin_shufflevector(vq<MmiH>(c.gpr[rt]), vq<MmiH>(c.gpr[rs]), 0, 2, 4, 6, 8, 10, 12, 14))); }
+RC_INLINE void I_PEXTLB(Ctx& c, int d, int rs, int rt) {
+    setq(c, d, qv(__builtin_shufflevector(vq<MmiB>(c.gpr[rt]), vq<MmiB>(c.gpr[rs]), 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23)));
+}
+RC_INLINE void I_PEXTUB(Ctx& c, int d, int rs, int rt) {
+    setq(c, d, qv(__builtin_shufflevector(vq<MmiB>(c.gpr[rt]), vq<MmiB>(c.gpr[rs]), 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31)));
+}
+RC_INLINE void I_PPACB(Ctx& c, int d, int rs, int rt) {
+    setq(c, d, qv(__builtin_shufflevector(vq<MmiB>(c.gpr[rt]), vq<MmiB>(c.gpr[rs]), 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30)));
+}
 RC_INLINE void I_PEXT5(Ctx& c, int d, int, int rt) {
     const u128 t = c.gpr[rt];
     RC_W4(((qw(t, i) & 0x1fu) << 3) | ((qw(t, i) & 0x3e0u) << 6) | ((qw(t, i) & 0x7c00u) << 9) | ((qw(t, i) & 0x8000u) << 16));
@@ -335,8 +352,7 @@ RC_INLINE void I_PROT3W(Ctx& c, int d, int, int rt) { const u128 t = c.gpr[rt]; 
 RC_INLINE void I_PEXEW(Ctx& c, int d, int, int rt) { const u128 t = c.gpr[rt]; setq(c, d, mkw(qw(t, 2), qw(t, 1), qw(t, 0), qw(t, 3))); }
 RC_INLINE void I_PEXCH(Ctx& c, int d, int, int rt) {
     const u128 t = c.gpr[rt];
-    static constexpr int o[8] = {0, 2, 1, 3, 4, 6, 5, 7};
-    RC_H8(qh(t, o[i]));
+    setq(c, d, qv(__builtin_shufflevector(vq<MmiH>(t), vq<MmiH>(t), 0, 2, 1, 3, 4, 6, 5, 7)));
 }
 RC_INLINE void I_PCPYH(Ctx& c, int d, int, int rt) {
     const u128 t = c.gpr[rt];

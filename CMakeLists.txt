@@ -154,6 +154,9 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_pad.cpp
 )
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats)
+add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
+target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
+target_compile_options(rac2-mmi-tests PRIVATE -O1)  # (the generated code's)
 
 # The C++ that tools/recomp/recomp.py writes from the player's disc (never in the repository):
 #   python3 tools/recomp/recomp.py <iso> ${CMAKE_BINARY_DIR}/gen [images...]   then re-run cmake

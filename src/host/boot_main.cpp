@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "rac2-boot: the GPU GS: %s\n", error.c_str());
             return 1;
         }
+        if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::atoi(sc));  // (the window's resolution setting)
         rac2::rc::gpu_set_backend(gpu_gs.get());
         std::fprintf(stderr, "rac2-boot: the GS on the GPU (headless)\n");
     }
