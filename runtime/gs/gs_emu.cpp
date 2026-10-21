@@ -1571,6 +1571,32 @@ StoreImageHook g_store_image_hook = nullptr;
 }  // namespace
 void set_upload_hook(UploadHook hook) { g_upload_hook = hook; }
 
+std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    w = std::max(w, 1u), h = std::max(h, 1u);
+    const bool b32 = psm == 0x00 || psm == 0x01 || psm == 0x1b || psm == 0x24 || psm == 0x2c;
+    const bool b16 = psm == 0x02 || psm == 0x0a;
+    if (!(b32 || b16 || psm == 0x13 || psm == 0x14)) {  // (depth: by pages, 64 x 32 or 64 x 64 pixels)
+        const uint32_t ph = psm == 0x32 || psm == 0x3a ? 64 : 32, ppr = std::max(1u, bw);
+        return {bp * 256 + y / ph * ppr * 8192, std::min(VRAM, bp * 256 + (y + h + ph - 1) / ph * ppr * 8192)};
+    }
+    // (a block: 8 x 8 pixels for 32 bits, 16 x 8 for 16, 16 x 16 for T8, 32 x 16 for T4)
+    const uint32_t bwp = b32 ? 8 : b16 || psm == 0x13 ? 16 : 32, bhp = b32 || b16 ? 8 : 16;
+    uint32_t lo = 0xffffffffu, hi = 0;
+    for (uint32_t by = y / bhp; by <= (y + h - 1) / bhp; ++by)
+        for (uint32_t bx = x / bwp; bx <= (x + w - 1) / bwp; ++bx) {
+            const uint32_t px = bx * bwp, py = by * bhp;
+            uint32_t a;
+            if (b32) a = Gs::addr32(bp, bw, px, py);
+            else if (b16) a = Gs::addr16(bp, bw, px, py, psm == 0x0a);
+            else if (psm == 0x13) a = Gs::addr8(bp, bw, px, py);
+            else a = Gs::addr4(bp, bw, px, py) >> 1;
+            a &= ~255u;
+            lo = std::min(lo, a);
+            hi = std::max(hi, a + 256);
+        }
+    return {lo, hi};
+}
+
 void set_store_image_hook(StoreImageHook hook) { g_store_image_hook = hook; }
 StoreImageHook store_image_hook() { return g_store_image_hook; }
 

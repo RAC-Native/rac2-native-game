@@ -182,6 +182,15 @@ public:
     void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
+    void pending_uploads(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const override {
+        out.clear();
+        for (const auto& r : rts_) {
+            const std::uint32_t y1 = std::min(r->pend_hi, r->rows);
+            if (y1 <= r->pend_lo) continue;
+            const std::uint32_t row_bytes = std::max(1u, r->fbw) * 8192, pr = r->page_rows();
+            out.emplace_back(r->lo() + r->pend_lo / pr * row_bytes, r->lo() + (y1 + pr - 1) / pr * row_bytes);
+        }
+    }
 
 private:
     struct Slot {
@@ -217,6 +226,7 @@ private:
 
     Rt* rt_at(std::uint32_t addr);
     bool t8_inside(const Rt& rt, std::uint32_t tbp, std::uint32_t tbw, int tw, int th) const;
+    bool tex_drawn(gs::Gs& gs, Rt& rt, std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm, int tw, int th);
     Rt* target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t psm, std::uint32_t rows);
     void drop_rt(gs::Gs& gs, std::size_t i);
     Image* depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h);
@@ -735,6 +745,26 @@ bool VkGs::t8_inside(const Rt& rt, std::uint32_t tbp, std::uint32_t tbw, int tw,
     return (last / fbw + 1) * page_h <= rt.rows;
 }
 
+// A texture inside a target holds the GPU's drawing in some of its rows (the uploads marked there read first): else the
+// local memory has it all, and the replica's decode is the texture (no copy of the target, no memory read here)
+bool VkGs::tex_drawn(gs::Gs& gs, Rt& rt, std::uint32_t tbp, std::uint32_t tbw, std::uint32_t tpsm, int tw, int th) {
+    const bool t32 = tpsm == CT32 || tpsm == CT24 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c || tpsm == 0x30 || tpsm == 0x31;
+    const bool t16 = tpsm == CT16 || tpsm == CT16S || tpsm == Z16 || tpsm == Z16S;
+    const std::uint32_t pw = t32 || t16 ? 64 : 128, ph = t32 ? 32 : t16 ? 64 : tpsm == 0x14 ? 128 : 64;
+    const std::uint32_t ppr = std::max(1u, tbw * 64 / pw);
+    const std::uint32_t lo = tbp * 256 - rt.lo();
+    const std::uint32_t hi = lo + ((static_cast<std::uint32_t>(th) + ph - 1) / ph - 1) * ppr * 8192 +
+                             std::max(ppr, (static_cast<std::uint32_t>(tw) + pw - 1) / pw) * 8192;
+    const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
+    const std::uint32_t y0 = lo / row_bytes * pr, y1 = (hi + row_bytes - 1) / row_bytes * pr;
+    if (rt.pend_hi > rt.pend_lo && y0 < rt.pend_hi && y1 > rt.pend_lo) {
+        flush_batch();
+        end_rendering();
+        apply_pending(gs, rt);
+    }
+    return rt.gpu_dirty && y0 < rt.gd_hi && y1 > rt.gd_lo;
+}
+
 Rt* VkGs::rt_at(std::uint32_t addr) {
     for (auto& rt : rts_)
         if (rt->rows != 0 && addr >= rt->lo() && addr < rt->hi()) return rt.get();
@@ -856,7 +886,8 @@ void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
     VkDeviceSize off;
     auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<VkDeviceSize>(w) * h * 4, buf, off));
     if (px == nullptr) return;
-    // (no lock: the local memory changes only with the drawing idle, or by the drawing itself)
+    // (no lock: the local memory changes with the drawing idle, by the drawing itself, or by a transfer into a target's
+    // rows, which marks them pending again behind this: rc_gpu.cpp, the upload hook)
     std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
     for (std::uint32_t y = 0; y < h; ++y) {
         // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
@@ -1543,6 +1574,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), tpsm = bits(tex0, 20, 6);
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
         Rt* src = rt_at(tbp * 256);
+        if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th)) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
         if (src != nullptr) {
@@ -2099,17 +2131,12 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (cov) cover(p, sx0, sy0, sx1, sy1, zmode, true);
 }
 
-void VkGs::upload(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t, std::uint32_t y, std::uint32_t,
+void VkGs::upload(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w,
                   std::uint32_t h) {
     (void)gs;
     if (rts_.empty() || h == 0) return;
-    // the transfer's pages: [lo, hi) of the local memory
-    std::uint32_t pw = 64, ph = 32;
-    if (is16(psm)) ph = 64;
-    else if (psm == 0x13) { pw = 128; ph = 64; }   // T8
-    else if (psm == 0x14) { pw = 128; ph = 128; }  // T4
-    const std::uint32_t ppr = std::max(1u, bw * 64 / pw);
-    const std::uint32_t lo = bp * 256 + y / ph * ppr * 8192, hi = bp * 256 + (y + h + ph - 1) / ph * ppr * 8192;
+    // the transfer's blocks: [lo, hi) of the local memory
+    const auto [lo, hi] = gs::transfer_bytes(bp, bw, psm, x, y, w, h);
     for (auto& r : rts_) {
         Rt& rt = *r;
         if (rt.rows == 0 || rt.lo() >= hi || rt.hi() <= lo) continue;

@@ -13,6 +13,8 @@
 
 #include <cstdint>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 namespace rac2::gs {
 
@@ -36,6 +38,9 @@ public:
     // writes into the local memory (a decode made before one may be stale: the drawing decodes it again)
     virtual void set_memory_lock(std::mutex* m) { (void)m; }
     virtual uint32_t memory_writes() const { return 0; }
+    // (threads, with the drawing idle) the local memory's bytes [lo, hi) that uploads marked and the backend has not
+    // read yet: it reads them from the memory when it next draws into, samples or shows their frame
+    virtual void pending_uploads(std::vector<std::pair<uint32_t, uint32_t>>& out) const { out.clear(); }
 };
 
 }  // namespace rac2::gs

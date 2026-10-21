@@ -380,6 +380,9 @@ StoreImageHook store_image_hook();
 // Host: called when a host -> local transfer starts (TRXDIR 0), with its destination rectangle (BITBLTBUF's DBP / DBW /
 // DPSM, TRXPOS's DSAX / DSAY, TRXREG's RRW / RRH): a GPU renderer holding that memory as a frame takes the data from the
 // local memory before it draws there again. nullptr: none.
+// The local memory's bytes [first, second) a transfer's rectangle writes: from its blocks (the whole pages' rows, for
+// the depth formats), not wrapping past the memory's end
+std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 using UploadHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void set_upload_hook(UploadHook hook);
 

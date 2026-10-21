@@ -42,8 +42,10 @@ The game is playable from the boot to every level on macOS arm64.
 * The setup needs only the disc: the VU micro programs are rebuilt from the boot ELF's `.vutext` by the recipes in
   `tools/codegen/vu` (entries, coverage and offsets from capture runs, none of the game's bytes), so a fresh setup
   gets the same recompiled VU programs (`tools/codegen/vu_capture.py` extends the recipes).
-* Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. Most levels hold 60 fps.
-  The heaviest, level 22 at 1x, averages 59 fps.
+* Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. An image transfer waits for
+  the drawing only when the drawing may still read or write the memory it rewrites (`runtime/recomp/rc_gpu.cpp`). Most
+  levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 91 fps; 8 seconds out of 101 dip below 60
+  (at worst 53).
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling), the screen's shape (4:3, 16:9, 21:9) and the vibration are
   set from a "Graphics" page added to the game's own Options screen. Wide screens are Hor+: the camera's horizontal
   view is widened where the game derives its projection (a hook placed by `tools/recomp/fixes.py`), so 4:3 runs the
@@ -73,7 +75,7 @@ Not done yet:
 | M3 | Boot: kernel, IOP servers, disc reads, memory cards; the boot sequence and the front end's menus | done |
 | M4 | Host: SDL3 window, Vulkan GS (MoltenVK), audio, input, settings | done |
 | M5 | Every level playable, matching the reference raster | done |
-| M6 | Speed: 60 fps everywhere at 1x | nearly (level 22's heaviest scenes) |
+| M6 | Speed: 60 fps everywhere at 1x | nearly (level 22's heaviest scenes dip to ~53) |
 | M7 | FMV movies | done (high level, no IPU model) |
 | M8 | Self-contained setup: the VU programs rebuilt from the disc | done |
 | M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 runs headless |
