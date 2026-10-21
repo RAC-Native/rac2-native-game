@@ -78,10 +78,14 @@ int main(int argc, char** argv) {
         if (!running) {
             std::printf("rac2-boot: the game exited at vsync %llu\n", static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()));
             rac2::rc::gpu_stop();
+            rac2::vu0::fallback_report();
+            rac2::vu1::fallback_report();
             return 0;
         }
     }
     std::printf("rac2-boot: %d vsyncs\n", frames);
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
+    rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
+    rac2::vu1::fallback_report();
     return 0;
 }
