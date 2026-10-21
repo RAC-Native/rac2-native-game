@@ -4,6 +4,8 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 
+#include <algorithm>
+
 namespace rac2::host {
 
 DebugOverlay::DebugOverlay(SDL_Window* window, render::Renderer& renderer) : renderer_(renderer) {
@@ -40,6 +42,7 @@ void DebugOverlay::build_frame() {
     renderer_.imgui_new_frame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    if (hook_) hook_();
     if (visible_) {
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(0.7f);
@@ -49,7 +52,26 @@ void DebugOverlay::build_frame() {
                     io.Framerate > 0 ? 1000.0 / static_cast<double>(io.Framerate) : 0.0);
         const std::string_view gpu = renderer_.device_name();
         ImGui::Text("GPU: %.*s", static_cast<int>(gpu.size()), gpu.data());
+        if (settings_ != nullptr) {
+            ImGui::Separator();
+            // the GS's 640x448 frame times n
+            static const char* const kScales[] = {"1x (640x448, the PS2's)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)"};
+            int i = std::clamp(settings_->scale, 1, 4) - 1;
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Resolution", &i, kScales, 4)) {
+                settings_->scale = i + 1;
+                if (on_change_) on_change_();
+            }
+            static const char* const kAa[] = {"Off", "FXAA"};
+            int a = std::clamp(settings_->aa, 0, 1);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Anti-aliasing", &a, kAa, 2)) {
+                settings_->aa = a;
+                if (on_change_) on_change_();
+            }
+        }
         ImGui::TextDisabled("F1 overlay, F11 / Cmd+Enter fullscreen, Esc quit");
+        ImGui::TextDisabled("In the game: pause, Options, square: Graphics");
         ImGui::End();
     }
     ImGui::Render();

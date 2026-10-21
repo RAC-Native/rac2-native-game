@@ -130,6 +130,7 @@ public:
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override { gs_->vsync(gs, crtc); }
     void sync_all(gs::Gs& gs) override { gs_->sync_all(gs); }
     bool picture(GpuPicture& out) override { return gs_->picture(out); }
+    void set_scale(int n) override { gs_->set_scale(n); }
 
 private:
     VkContext c_;

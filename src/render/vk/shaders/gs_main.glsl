@@ -145,6 +145,22 @@ vec4 texel_mip(ivec2 cxy, int rel) {
 // one level at (u, v) (its texels): nearest or bilinear
 vec4 sample_level(vec2 uv, bool lin, int rel) {
     if (!lin) return rel == 0 ? texel_at(ivec2(floor(uv)), fract(uv)) : texel_mip(ivec2(floor(uv)), rel);
+    int s = pc.toff.z;
+    if (rel == 0 && s > 1 && (pc.flags & (1u << 21)) == 0u) {
+        // an upscaled frame read as a texture: bilinear between its own pixels (s to a texel), not the texels' first ones
+        // (a frame copied with the filter on keeps its resolution)
+        float fs = float(s);
+        vec2 hp = uv * fs - 0.5;
+        ivec2 hi = ivec2(floor(hp));
+        vec2 hfr = floor(fract(hp) * 16.0) / 16.0;
+        vec4 q[4];
+        for (int k = 0; k < 4; ++k) {
+            ivec2 h = hi + ivec2(k & 1, k >> 1);
+            ivec2 t = ivec2(floor(vec2(h) / fs));
+            q[k] = texel_at(t, (vec2(h - t * s) + 0.5) / fs);
+        }
+        return floor(mix(mix(q[0], q[1], hfr.x), mix(q[2], q[3], hfr.x), hfr.y));
+    }
     vec2 p = uv - 0.5;
     ivec2 i = ivec2(floor(p));
     vec2 fr = floor(fract(p) * 16.0) / 16.0;  // (the GS's 4 fraction bits)

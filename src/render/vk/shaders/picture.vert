@@ -3,6 +3,7 @@
 
 layout(push_constant) uniform Push {
     vec4 xform;  // xy: half size, zw: centre, in clip space
+    vec4 aa;     // (the fragment shader's)
 } pc;
 
 layout(location = 0) out vec2 uv;

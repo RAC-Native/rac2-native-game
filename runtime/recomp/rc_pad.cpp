@@ -14,6 +14,9 @@ namespace rac2::rc {
 namespace {
 
 PadState g_pad[2];
+PadState g_seen[2];  // what the game reads: g_pad, port 0 through the filter (set at each vsync)
+PadFilter g_filter = nullptr;
+void* g_filter_user = nullptr;
 
 uint32_t arg(const Ctx& c, int i) { return static_cast<uint32_t>(c.gpr[4 + i].lo); }
 void ret(Ctx& c, int32_t v) { c.set32(2, v); }
@@ -50,7 +53,7 @@ void read_pad(Ctx& c) {
         ret(c, 0);
         return;
     }
-    const PadState& s = g_pad[p];
+    const PadState& s = g_seen[p];
     const uint32_t out = arg(c, 1);
     const uint16_t raw = static_cast<uint16_t>(~s.buttons);
     uint8_t d[18];
@@ -157,6 +160,13 @@ void pad_vsync() {
         std::fprintf(stderr, "[pad] vsync %llu: buttons %04x\n", static_cast<unsigned long long>(vs), g_pad[0].buttons);
         ++g_next;
     }
+    g_seen[0] = g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0];
+    g_seen[1] = g_pad[1];
+}
+
+void pad_set_filter(PadFilter f, void* user) {
+    g_filter_user = user;
+    g_filter = f;
 }
 
 }  // namespace rac2::rc

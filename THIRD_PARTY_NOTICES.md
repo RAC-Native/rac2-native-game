@@ -24,6 +24,7 @@ Format knowledge was cross-checked against [Wrench](https://github.com/chaoticgd
 | [sse2neon](https://github.com/DLTcollab/sse2neon) | 1.8.0 | MIT |
 | [Dear ImGui](https://github.com/ocornut/imgui) | 1.91.4 (docking) | MIT |
 | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.25 | public domain / MIT-0 |
+| Roboto Medium (the font in Dear ImGui's `misc/fonts`, embedded in rac2-native for the graphics menu) | from Dear ImGui 1.91.4 | Apache-2.0 |
 
 ## System libraries
 

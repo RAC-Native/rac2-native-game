@@ -31,7 +31,11 @@ struct PadState {
 
 void pad_register();                    // the overrides (before the game runs)
 void pad_set(int port, const PadState& s);
-void pad_vsync();                       // (the script's presses)
+void pad_vsync();                       // (the script's presses; the filter)
+// The host's look at the first port's state before the game reads it, once a vsync on the game's thread (the script's presses
+// included): what it returns is what the game sees (the host's own menus over the game's take their buttons).
+using PadFilter = PadState (*)(const PadState& in, void* user);
+void pad_set_filter(PadFilter f, void* user);
 
 }  // namespace rac2::rc
 

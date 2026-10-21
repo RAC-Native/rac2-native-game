@@ -91,6 +91,7 @@ public:
     void draw_test_triangle(Color c) override;
     void end_frame() override;
     void resize(int, int) override { swapchain_dirty_ = true; }
+    void set_antialias(int mode) override { aa_mode_ = mode; }
 
     bool imgui_init() override;
     void imgui_shutdown() override;
@@ -115,8 +116,9 @@ private:
         std::lock_guard<std::mutex> lock(queue_mutex_);
         vkDeviceWaitIdle(device_);
     }
-    // the picture pipeline's quad over `set`'s image, `aspect` boxed in the frame
-    void draw_picture_quad(VkDescriptorSet set, float aspect);
+    // the picture pipeline's quad over `set`'s w x h image, `aspect` boxed in the frame
+    void draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h);
+    int aa_mode_ = 0;  // set_antialias's
     // One frame slot: what frame N needs until the GPU has finished with it.
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
@@ -734,7 +736,7 @@ bool VulkanRenderer::create_picture_pipeline(std::string& error) {
         error = "picture: descriptor set layout";
         return false;
     }
-    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
+    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
     auto lci = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
     lci.setLayoutCount = 1;
     lci.pSetLayouts = &picture_set_layout_;
@@ -914,7 +916,7 @@ void VulkanRenderer::draw_picture(const std::uint32_t* rgba, int w, int h, float
                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     picture_used_ = true;
-    draw_picture_quad(picture_set_, aspect);
+    draw_picture_quad(picture_set_, aspect, w, h);
 }
 
 void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
@@ -939,10 +941,10 @@ void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
         wr.pImageInfo = &di;
         vkUpdateDescriptorSets(device_, 1, &wr, 0, nullptr);
     }
-    draw_picture_quad(set, aspect);
+    draw_picture_quad(set, aspect, pic.w, pic.h);
 }
 
-void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect) {
+void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h) {
     Frame& f = frames_[frame_index_];
     begin_rendering();
     // the largest `aspect` box in the frame, centred
@@ -950,11 +952,14 @@ void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect) {
     float sx = 1.0f, sy = 1.0f;
     if (fw / fh > aspect) sx = (fh * aspect) / fw;
     else sy = (fw / aspect) / fh;
-    const float xform[4] = {sx, sy, 0.0f, 0.0f};
+    // the vertex shader's placement, then the fragment shader's anti-aliasing: FXAA on, the picture's pixels a screen
+    // pixel spans (the larger axis), 1 / the picture's size
+    const float span = std::max(static_cast<float>(w) / (sx * fw), static_cast<float>(h) / (sy * fh));
+    const float push[8] = {sx, sy, 0.0f, 0.0f, aa_mode_ != 0 ? 1.0f : 0.0f, span, 1.0f / static_cast<float>(w), 1.0f / static_cast<float>(h)};
     VkCommandBuffer cmd = f.cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_layout_, 0, 1, &set, 0, nullptr);
-    vkCmdPushConstants(cmd, picture_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof xform, xform);
+    vkCmdPushConstants(cmd, picture_layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
     vkCmdDraw(cmd, 4, 1, 0, 0);
 }
 

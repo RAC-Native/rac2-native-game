@@ -10,6 +10,7 @@
 #if RAC2_HAVE_GPU_GS
 #include "render/gs_renderer.h"
 #endif
+#include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
@@ -60,6 +61,14 @@ int main(int argc, char** argv) {
     for (int f = 0; f < frames; ++f) {
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin
+        static const std::string ram_dump = std::getenv("RAC2_RAM_DUMP") != nullptr ? "," + std::string(std::getenv("RAC2_RAM_DUMP")) + "," : "";
+        if (!ram_dump.empty() && ram_dump.find("," + std::to_string(f + 1) + ",") != std::string::npos) {
+            if (FILE* out = std::fopen(("ram_" + std::to_string(f + 1) + ".bin").c_str(), "wb")) {
+                std::fwrite(rac2::ee_detail::g_ram, 1, 0x2000000, out);
+                std::fclose(out);
+            }
+        }
         static const bool chain = std::getenv("RAC2_VU0_CHAIN") != nullptr;  // testing: the VU0 state's hash chain, every 100 vsyncs
         if (chain && f % 100 == 99) std::printf("rac2-boot: vsync %d vu0 chain %016llx\n", f + 1, static_cast<unsigned long long>(rac2::vu0::chain_hash()));
         if (!running) {

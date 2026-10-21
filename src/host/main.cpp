@@ -6,9 +6,11 @@
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
 //             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return start, Tab select, 1 2 3 4 d-pad up right down left
 #include "host/debug_overlay.h"
+#include "host/settings.h"
 #include "render/vk/vk_renderer.h"
 #ifdef RAC2_HAVE_GAME
 #include "host/game.h"
+#include "host/graphics_menu.h"
 #include "render/gs_renderer.h"
 
 #include <runtime/iop/snd989_iop.h>
@@ -21,6 +23,7 @@
 #include <SDL3/SDL_main.h>
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -221,10 +224,15 @@ int run(const Options& opt) {
                          renderer->device_name().data());
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
+            Settings settings;
+            settings.load();
+            if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
+            renderer->set_antialias(settings.aa);
 
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
+            GraphicsMenu graphics_menu(settings);  // (the same: the game's thread filters its pad through it)
             std::unique_ptr<GameThread> game;
             Input input;
             std::vector<std::uint32_t> picture;
@@ -237,6 +245,11 @@ int run(const Options& opt) {
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
                     gpu_gs = render::create_vulkan_gs(*renderer, game_error);
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
+                    if (gpu_gs) {
+                        // the saved resolution (RAC2_SCALE, when set, wins for this run)
+                        if (const char* sc = std::getenv("RAC2_SCALE")) settings.scale = std::clamp(std::atoi(sc), 1, 4);
+                        gpu_gs->set_scale(settings.scale);
+                    }
                     game->set_backend(gpu_gs.get());
                 }
                 if (!game->start(opt.iso, game_error)) {
@@ -245,6 +258,21 @@ int run(const Options& opt) {
                     game.reset();
                 }
                 input.open_first();
+            }
+            // the settings changed (the overlay's, the game menu's): applied and saved
+            render::GsRenderer* const gs_for_settings = gpu_gs.get();
+            auto apply_settings = [&settings, &renderer, gs_for_settings] {
+                if (gs_for_settings != nullptr) gs_for_settings->set_scale(settings.scale);
+                renderer->set_antialias(settings.aa);
+                settings.save();
+            };
+            overlay.set_settings(&settings, apply_settings);
+            if (game) {  // the graphics settings in the game's pause menu (Options, square)
+                GraphicsMenu::load_font();
+                rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
+                overlay.set_draw_hook([&graphics_menu, apply_settings] {
+                    if (graphics_menu.draw(4.0f / 3.0f)) apply_settings();
+                });
             }
 #else
             if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: built without the generated code (tools/recomp/recomp.py): no game\n");

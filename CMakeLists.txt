@@ -123,7 +123,7 @@ target_include_directories(rac2_render PUBLIC src)
 target_link_libraries(rac2_render PUBLIC SDL3::SDL3 PRIVATE Vulkan::Vulkan imgui rac2_render_shaders)
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
-add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp)
+add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
 target_link_libraries(rac2-native PRIVATE rac2_render imgui SDL3::SDL3)
 
 # ==== The static recompiler's run time (ADR 1) and the generated code ====
@@ -163,6 +163,10 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_include_directories(rac2_render_gs PUBLIC src)
     target_link_libraries(rac2_render_gs PUBLIC rac2_runtime PRIVATE Vulkan::Vulkan rac2_render_shaders)
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
+    # the graphics settings in the game's menu (src/host/graphics_menu.h), with their font
+    include(cmake/embed.cmake)
+    rac2_embed_file(${CMAKE_BINARY_DIR}/font_roboto.cpp rac2_font_roboto ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf)
+    target_sources(rac2-native PRIVATE src/host/graphics_menu.cpp ${CMAKE_BINARY_DIR}/font_roboto.cpp)
     # (rac2-boot RAC2_GPU_GS=1: the GPU's GS headless)
     target_link_libraries(rac2-boot PRIVATE rac2_render_gs rac2_render)
     target_compile_definitions(rac2-boot PRIVATE RAC2_HAVE_GPU_GS=1)

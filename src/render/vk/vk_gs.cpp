@@ -18,6 +18,7 @@
 #include <runtime/gs/gs_raster.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -178,6 +179,7 @@ public:
     }
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
+    void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
 
 private:
     struct Slot {
@@ -247,6 +249,8 @@ private:
     VkContext c_;
     VkDevice dev_;
     int scale_ = 1;
+    std::atomic<int> want_scale_{0};  // (set_scale's, for the next vsync: 0 none)
+    void rescale(gs::Gs& gs, int n);
     VkPhysicalDeviceMemoryProperties memprops_{};
 
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE, fb_layout_ = VK_NULL_HANDLE;
@@ -2111,10 +2115,27 @@ void VkGs::publish(Present* p, std::uint32_t w, std::uint32_t h) {
     latest_.h = static_cast<int>(h);
 }
 
+// A new resolution: every target's pixels to the local memory, the targets and depth buffers dropped; the next draws make
+// them again at the new size, from the local memory (the depth buffers cleared: a frame drawn from here on clears its own)
+void VkGs::rescale(gs::Gs& gs, int n) {
+    flush_batch();
+    end_rendering();
+    while (!rts_.empty()) drop_rt(gs, rts_.size() - 1);
+    cur_depth_ = nullptr;
+    for (auto& [k, d] : depths_) trash(d);
+    depths_.clear();
+    scale_ = n;
+    std::fprintf(stderr, "[gs-vk] scale %d\n", scale_);
+}
+
 void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
     ++vsyncs_;
     flush_batch();
     end_rendering();
+    static const char* const scale_at = std::getenv("RAC2_SCALE_AT");  // (testing) <vsync>:<n>: set_scale(n) at that vsync
+    if (scale_at != nullptr && std::strtoull(scale_at, nullptr, 10) == vsyncs_)
+        if (const char* c = std::strchr(scale_at, ':')) set_scale(std::atoi(c + 1));
+    if (const int n = want_scale_.exchange(0); n != 0 && n != scale_) rescale(gs, n);
     Present* shown = nullptr;
     std::uint32_t pw = 0, ph = 0;
     const bool en1 = bits(crtc.pmode, 0, 1) != 0, en2 = bits(crtc.pmode, 1, 1) != 0;

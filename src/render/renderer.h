@@ -42,6 +42,10 @@ public:
     // Draws the debug UI recorded this frame (if any), submits the frame and presents it.
     virtual void end_frame() = 0;
 
+    // The picture's anti-aliasing: 0 none, 1 FXAA. (A picture larger than its place on screen is always averaged
+    // over each screen pixel: a resolution above the window's supersamples.)
+    virtual void set_antialias(int mode) { (void)mode; }
+
     // The window's drawable size changed (pixels); the swapchain is rebuilt at the next begin_frame().
     virtual void resize(int width_px, int height_px) = 0;
 
