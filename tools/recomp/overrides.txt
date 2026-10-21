@@ -13,4 +13,4 @@ core 0x00128c18  # scePad2GetState: the host's controller
 core 0x00128b28  # scePad2GetButtonProfile
 core 0x00128f50  # scePad2GetActProfile
 core 0x00128a50  # scePad2Read: the host's buttons and sticks
-core 0x00128fd0  # scePad2SetAct: no vibration yet
+core 0x00128fd0  # scePad2SetAct: the motors, rumbled on the host's gamepad

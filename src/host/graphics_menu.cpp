@@ -117,7 +117,7 @@ rc::PadState GraphicsMenu::filter(const rc::PadState& in) {
         } else if (pressed & rc::kPadUp) {
             row_ = std::max(row_ - 1, 0);
         } else if (pressed & rc::kPadDown) {
-            row_ = std::min(row_ + 1, 1);
+            row_ = std::min(row_ + 1, kRows - 1);
         } else if (pressed & rc::kPadLeft) {
             step_[row_] = -1;
         } else if (pressed & rc::kPadRight) {
@@ -154,6 +154,8 @@ bool GraphicsMenu::draw(float aspect) {
     };
     apply(0, settings_.scale, 1, 4);
     apply(1, settings_.aa, 0, 1);
+    apply(2, settings_.aspect, 0, 2);
+    apply(3, settings_.vibration, 0, 1);
 
     Shown shown;
     int row;
@@ -164,11 +166,12 @@ bool GraphicsMenu::draw(float aspect) {
     }
     if (shown == Shown::kNone) return changed;
 
-    // the game's 640 x 448 in the window (the picture's box: the renderer's)
+    // the game's 640 x 448 in the window (the picture's box: the renderer's; the page's, 4:3 at its centre)
     const ImVec2 disp = ImGui::GetIO().DisplaySize;
     float bw = disp.x, bh = disp.y;
     if (bw / bh > aspect) bw = bh * aspect;
     else bh = bw / aspect;
+    if (shown == Shown::kPage) bw = std::min(bw, bh * (4.0f / 3.0f));
     const float bx = (disp.x - bw) * 0.5f, by = (disp.y - bh) * 0.5f, sx = bw / 640.0f, sy = bh / 448.0f;
     auto g = [&](float x, float y) { return ImVec2(bx + x * sx, by + y * sy); };
     ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -225,17 +228,19 @@ bool GraphicsMenu::draw(float aspect) {
         return changed;
     }
 
-    // the page: the game's picture dimmed, a title, the two settings, their description, the buttons
-    dl->AddRectFilled(g(0, 0), g(640, 448), IM_COL32(0, 8, 20, 205));
+    // the page: the game's picture dimmed, a title, the settings, their description, the buttons
+    dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 8, 20, 205));
     panel(200, 24, 440, 54, 8, kFill, kRim, 1.5f);
     arrow(196, 39, -1, 9, kRim);
     arrow(444, 39, 1, 9, kRim);
     text(320, 39, "Graphics", kText, 19.0f * sy, 0);
-    panel(110, 64, 530, 300, 14, kFill, kRim, 2.0f);
+    panel(110, 64, 530, 330, 14, kFill, kRim, 2.0f);
 
     static const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)",
                                           "4x  (2560\xc3\x97" "1792)"};
     static const char* const kAa[] = {"Off", "FXAA"};
+    static const char* const kAspects[] = {"4:3", "16:9", "21:9"};
+    static const char* const kOnOff[] = {"Off", "On"};
     struct Row {
         const char* label;
         const char* value;
@@ -243,13 +248,17 @@ bool GraphicsMenu::draw(float aspect) {
         const char* about;
     };
     const int scale = std::clamp(settings_.scale, 1, 4), aa = std::clamp(settings_.aa, 0, 1);
-    const Row rows[2] = {
+    const int aspect_i = std::clamp(settings_.aspect, 0, 2), vib = std::clamp(settings_.vibration, 0, 1);
+    const Row rows[kRows] = {
         {"Resolution", kScales[scale - 1], scale == 1, scale == 4,
          "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
         {"Anti-aliasing", kAa[aa], aa == 0, aa == 1, "Smooths the jagged edges of the picture (FXAA)."},
+        {"Screen", kAspects[aspect_i], aspect_i == 0, aspect_i == 2,
+         "The picture's shape. Wide screens see more of the world at the sides; the menus and HUD keep their shape."},
+        {"Vibration", kOnOff[vib], vib == 0, vib == 1, "The gamepad's rumble, as the game asks for it."},
     };
-    for (int i = 0; i < 2; ++i) {
-        const float y0 = 88.0f + static_cast<float>(i) * 46.0f, yc = y0 + 18.0f;
+    for (int i = 0; i < kRows; ++i) {
+        const float y0 = 80.0f + static_cast<float>(i) * 42.0f, yc = y0 + 18.0f;
         const bool sel = i == row;
         panel(132, y0, 508, y0 + 36, 8, sel ? kSelFill : kRowFill, sel ? kSelRim : kRowRim, sel ? 2.0f : 1.2f);
         text(150, yc, rows[i].label, kText, text_size, -1);
@@ -262,14 +271,14 @@ bool GraphicsMenu::draw(float aspect) {
     }
     // the selected row's description, wrapped in the panel
     {
-        const ImVec2 p = g(140, 190);
+        const ImVec2 p = g(140, 254);
         dl->AddText(font, 15.0f * sy, p, kText, rows[row].about, nullptr, 360.0f * sx);
     }
-    panel(220, 310, 420, 372, 10, kFill, kRim, 1.5f);
-    icon(268, 327, Icon::kCross);
-    text(282, 327, "Change", kText, text_size, -1);
-    icon(268, 354, Icon::kTriangle);
-    text(282, 354, "Back", kText, text_size, -1);
+    panel(220, 342, 420, 404, 10, kFill, kRim, 1.5f);
+    icon(268, 359, Icon::kCross);
+    text(282, 359, "Change", kText, text_size, -1);
+    icon(268, 386, Icon::kTriangle);
+    text(282, 386, "Back", kText, text_size, -1);
     return changed;
 }
 

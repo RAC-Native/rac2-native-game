@@ -70,8 +70,28 @@ void read_pad(Ctx& c) {
     ret(c, 18);
 }
 
-// 0x128fd0 SetAct(...): accepted
-void set_act(Ctx& c) { ret(c, 1); }
+// 0x128fd0 SetAct(socket, 1, motors, bits, data): the motors' levels (the game's call, level code 0x324f4c): `motors` the
+// profile's byte (bit 0 the small motor, bit 1 the big), `data` their values packed from bit 0 in that order (the small
+// one bit, on / off; the big 8 bits)
+PadMotors g_motors[2];
+void set_act(Ctx& c) {
+    const int p = port_of(arg(c, 0));
+    if (p >= 0) {
+        const uint8_t which = rd<uint8_t>(arg(c, 2));
+        uint32_t d = rd<uint16_t>(static_cast<uint32_t>(c.gpr[8].lo));  // (t0)
+        PadMotors m;
+        if (which & 1) {
+            m.small = (d & 1) != 0;
+            d >>= 1;
+        }
+        if (which & 2) m.big = static_cast<uint8_t>(d);
+        static const bool trace = std::getenv("RAC2_ACT_TRACE") != nullptr;  // (testing) the changes
+        if (trace && (m.small != g_motors[p].small || m.big != g_motors[p].big))
+            std::fprintf(stderr, "[act] vsync %llu port %d: small %d big %u\n", static_cast<unsigned long long>(kernel_vsyncs()), p, m.small ? 1 : 0, m.big);
+        g_motors[p] = m;
+    }
+    ret(c, 1);
+}
 
 // --- the script ---------------------------------------------------------------------------------------------------
 struct Step {
@@ -163,6 +183,8 @@ void pad_vsync() {
     g_seen[0] = g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0];
     g_seen[1] = g_pad[1];
 }
+
+PadMotors pad_motors(int port) { return port >= 0 && port < 2 ? g_motors[port] : PadMotors{}; }
 
 PadState pad_seen(int port) { return port == 0 || port == 1 ? g_seen[port] : PadState{}; }
 

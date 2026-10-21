@@ -15,6 +15,7 @@
 
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/ipu/movie_hw.h>
+#include <runtime/recomp/rc_game.h>
 
 #include <atomic>
 #include <thread>
@@ -150,6 +151,32 @@ struct Input {
         }
     }
 
+    // The game's vibration on the gamepad: the DualShock's big motor (0..255) the low-frequency rumble, its small one (on / off) the
+    // high-frequency; renewed while it lasts (SDL stops a rumble after its duration). The game pulses the motors (on one vsync,
+    // off the next): a motor stays on 100 ms after the game last asked for it.
+    rc::PadMotors motors;
+    std::uint64_t rumble_at = 0, small_at = 0, big_at = 0;
+    std::uint8_t big_held = 0;
+    void rumble(const rc::PadMotors& m, bool on) {
+        if (pad == nullptr) return;
+        const std::uint64_t now = SDL_GetTicks();
+        if (m.small) small_at = now;
+        if (m.big != 0) {
+            big_held = m.big;
+            big_at = now;
+        }
+        rc::PadMotors want;
+        if (on) {
+            want.small = m.small || (small_at != 0 && now < small_at + 100);
+            want.big = m.big != 0 ? m.big : big_at != 0 && now < big_at + 100 ? big_held : 0;
+        }
+        const bool same = want.small == motors.small && want.big == motors.big;
+        if (same && (!(want.small || want.big != 0) || now < rumble_at + 100)) return;
+        motors = want;
+        rumble_at = now;
+        SDL_RumbleGamepad(pad, static_cast<Uint16>(want.big * 257), want.small ? 0xc000 : 0, want.small || want.big != 0 ? 250 : 0);
+    }
+
     static std::uint8_t axis(Sint16 v) { return static_cast<std::uint8_t>((static_cast<int>(v) + 32768) >> 8); }
 
     rc::PadState state(bool keys_free) const {
@@ -230,6 +257,9 @@ int run(const Options& opt) {
             settings.load();
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
+#ifdef RAC2_HAVE_GAME
+            rc::set_view_aspect(settings.aspect_ratio());
+#endif
 
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
@@ -269,14 +299,15 @@ int run(const Options& opt) {
             auto apply_settings = [&settings, &renderer, gs_for_settings] {
                 if (gs_for_settings != nullptr) gs_for_settings->set_scale(settings.scale);
                 renderer->set_antialias(settings.aa);
+                rc::set_view_aspect(settings.aspect_ratio());
                 settings.save();
             };
             overlay.set_settings(&settings, apply_settings);
             if (game) {  // the graphics settings in the game's pause menu (Options, square)
                 GraphicsMenu::load_font();
                 rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
-                overlay.set_draw_hook([&graphics_menu, apply_settings] {
-                    if (graphics_menu.draw(4.0f / 3.0f)) apply_settings();
+                overlay.set_draw_hook([&graphics_menu, &settings, apply_settings] {
+                    if (graphics_menu.draw(settings.aspect_ratio())) apply_settings();
                 });
             }
 #else
@@ -314,6 +345,7 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
                 if (game) {
                     game->set_pad(input.state(!ImGui::GetIO().WantCaptureKeyboard));
+                    input.rumble(rc::pad_motors(0), settings.vibration != 0 && !game->exited());
                     if (game->exited()) running = false;
                 }
 #endif
@@ -332,8 +364,8 @@ int run(const Options& opt) {
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
-                    else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, 4.0f / 3.0f);
-                    else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, 4.0f / 3.0f);
+                    else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, settings.aspect_ratio());
+                    else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, settings.aspect_ratio());
                     renderer->end_frame();
                     ++frames;
                     continue;

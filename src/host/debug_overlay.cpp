@@ -69,6 +69,18 @@ void DebugOverlay::build_frame() {
                 settings_->aa = a;
                 if (on_change_) on_change_();
             }
+            static const char* const kAspects[] = {"4:3 (the PS2's)", "16:9", "21:9"};
+            int w = std::clamp(settings_->aspect, 0, 2);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Screen", &w, kAspects, 3)) {
+                settings_->aspect = w;
+                if (on_change_) on_change_();
+            }
+            bool v = settings_->vibration != 0;
+            if (ImGui::Checkbox("Vibration", &v)) {
+                settings_->vibration = v ? 1 : 0;
+                if (on_change_) on_change_();
+            }
         }
         ImGui::TextDisabled("F1 overlay, F11 / Cmd+Enter fullscreen, Esc quit");
         ImGui::TextDisabled("In the game: pause, Options, square: Graphics");

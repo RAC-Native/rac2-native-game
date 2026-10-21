@@ -1,6 +1,6 @@
 // The graphics settings inside the game's own menu. The pause menu's Options screen gets a "Graphics" entry (a
 // button drawn under it, in the game's style: square opens it); its page (drawn the same way, over the game's paused
-// picture) sets the resolution and the anti-aliasing.
+// picture) sets the resolution, the anti-aliasing, the screen's shape and the vibration.
 //
 // The game's menu is not changed: the Options screen is recognised in the EE's RAM, which every level lays out at
 // its own addresses, so everything is found by its contents:
@@ -33,7 +33,8 @@ public:
     static rc::PadState filter_fn(const rc::PadState& in, void* self) { return static_cast<GraphicsMenu*>(self)->filter(in); }
 
     // (host thread, between ImGui::NewFrame and ImGui::Render) Draws the button or the page over the game's picture
-    // (the `aspect` box centred in the window) and applies what the player changed: true when a setting changed.
+    // (the `aspect` box centred in the window: the button under the game's own, stretched panels; the page in a 4:3
+    // box at its centre) and applies what the player changed: true when a setting changed.
     bool draw(float aspect);
 
     // The font the page draws with (Roboto Medium, large: drawn smaller), added to ImGui's atlas before its first
@@ -61,7 +62,8 @@ private:
     Shown shown_ = Shown::kNone;
     int shown_row_ = 0;
     // the player's changes (game thread -> host thread): +1 / -1 a row's value
-    std::atomic<int> step_[2]{};
+    static constexpr int kRows = 4;
+    std::atomic<int> step_[kRows]{};
 };
 
 }  // namespace rac2::host

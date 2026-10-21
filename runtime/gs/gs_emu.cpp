@@ -7,6 +7,7 @@
 #include <runtime/kernel/ee_memory.h>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <exception>
 #include <mutex>
@@ -609,6 +610,82 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     return img;
 }
 
+namespace {
+std::atomic<float> g_hud_squeeze{1.0f};
+}  // namespace
+
+void set_hud_squeeze(float k) { g_hud_squeeze.store(std::max(k, 1.0f), std::memory_order_relaxed); }
+float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
+
+// (set_hud_squeeze) a 2D primitive narrowed about the screen's centre. Left alone, besides what is not drawn into a
+// screen: what is textured from one or from its depth buffer (the frame's copies, the post effects, the
+// depth fog), what spans the screen's width or height (fades, fills in columns), a line down a side, what is depth
+// tested at the world's depths (its particles: the HUD's boxes are tested at the front), and the draw states whose primitives together reached past both of the screen's sides
+// last frame (the fog: the world's effects the EE draws in pieces).
+void Gs::squeeze_2d(Primitive& p) {
+    const float k = g_hud_squeeze.load(std::memory_order_relaxed);
+    if (k <= 1.0001f || p.v.empty()) return;
+    const DrawState& s = p.st;
+    const uint32_t fbw = static_cast<uint32_t>((s.frame >> 16) & 0x3f);
+    if (fbw != 8 && fbw != 10) return;  // not the screen (512 wide in the levels, 640 in the front end)
+    // A screen: drawn into with a full-height scissor (not a picture made off screen, the save's preview). Its blocks:
+    // fbw pages across (64 x 32 pixels, 64 x 64 for a 16-bit format) by the scissor's height; its depth buffer's too
+    // (read as a texture by the depth fog).
+    const uint32_t rows = static_cast<uint32_t>(bits(s.scissor, 48, 11)) + 1;
+    const uint32_t fbp = static_cast<uint32_t>(s.frame & 0x1ff) * 32u;
+    if (rows >= 384)
+        for (const auto [buf, psm] : {std::pair{s.frame, bits(s.frame, 24, 6)}, std::pair{s.zbuf, bits(s.zbuf, 24, 4) | 0x30}}) {
+            const uint32_t page_h = (psm & 0xf) == 2 || (psm & 0xf) == 0xa ? 64 : 32;
+            const uint32_t first = static_cast<uint32_t>(buf & 0x1ff) * 32u;
+            const std::pair<uint32_t, uint32_t> screen{first, first + fbw * ((rows + page_h - 1) / page_h) * 32u};
+            if (std::find(sq_screens_.begin(), sq_screens_.end(), screen) == sq_screens_.end()) sq_screens_.push_back(screen);
+        }
+    if (vu_kick_) return;
+    const auto is_frame = [fbp](const std::pair<uint32_t, uint32_t>& b) { return b.first == fbp; };
+    if (std::none_of(sq_screens_.begin(), sq_screens_.end(), is_frame) &&
+        std::none_of(sq_screens_last_.begin(), sq_screens_last_.end(), is_frame))
+        return;  // drawn off screen
+    const float w = static_cast<float>(fbw * 64u);
+    float lo = p.v[0].x, hi = p.v[0].x, top = p.v[0].y, bottom = p.v[0].y;
+    for (const Vertex& v : p.v) {
+        lo = std::min(lo, v.x);
+        hi = std::max(hi, v.x);
+        top = std::min(top, v.y);
+        bottom = std::max(bottom, v.y);
+    }
+    const uint64_t key = (s.prim & 0x7ff) | (s.test & 0x7ffff) << 11 | (s.alpha & 0xff) << 30 | ((s.alpha >> 32) & 0xff) << 38;
+    auto it = std::find_if(sq_now_.begin(), sq_now_.end(), [&](const SqState& q) { return q.key == key; });
+    if (it == sq_now_.end()) sq_now_.push_back({key, lo, hi - w});
+    else it->lo = std::min(it->lo, lo), it->hi = std::max(it->hi, hi - w);
+    if (std::find(sq_across_.begin(), sq_across_.end(), key) != sq_across_.end()) return;
+    if (lo <= 1.0f && hi >= w - 1.0f) return;                                  // across the whole width
+    if (top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;      // or height (a fill in columns)
+    if (hi - lo < 1.0f && (hi <= 1.0f || lo >= w - 1.0f)) return;              // a line down a side
+    if (bits(s.test, 16, 1) && bits(s.test, 17, 2) >= 2) {  // depth tested: the world's, unless put in front of it
+        const uint32_t zpsm = bits(s.zbuf, 24, 4);
+        const uint32_t zmax = zpsm == 0 ? 0xffffffffu : zpsm == 1 ? 0xffffffu : 0xffffu;
+        for (const Vertex& v : p.v)
+            if (v.z < zmax - (zmax >> 8)) return;
+    }
+    if (bits(s.prim, 4, 1) != 0) {
+        const uint32_t tbp = static_cast<uint32_t>(s.tex0 & 0x3fff);
+        for (const auto* list : {&sq_screens_, &sq_screens_last_})
+            for (const auto& [first, end] : *list)
+                if (tbp >= first && tbp < end) return;
+    }
+    const float c = w * 0.5f, inv = 1.0f / k;
+    for (Vertex& v : p.v) v.x = c + (v.x - c) * inv;
+}
+
+void Gs::squeeze_frame() {
+    sq_across_.clear();
+    for (const SqState& q : sq_now_)
+        if (q.lo < -1.0f && q.hi > 1.0f) sq_across_.push_back(q.key);
+    sq_now_.clear();
+    sq_screens_last_.swap(sq_screens_);
+    sq_screens_.clear();
+}
+
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
@@ -740,6 +817,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
         p.vu = vu_kick_;
         p.vu_start = vu_kick_ ? vu_start_ : 0;
+        squeeze_2d(p);
         p.moby = moby_kick_;
         // a substituted range: both kept, marked (the drawing takes the projected 3D from the substitute, the 2D from the
         // real range: gs_draw.cpp)

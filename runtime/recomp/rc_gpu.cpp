@@ -373,6 +373,7 @@ GsThreads g_gs_thread;
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
     if (k == Stage::kVsync) {
+        gs.squeeze_frame();
         gs::Pcrtc c;
         std::memcpy(&c, d, sizeof c);
         if (g_gs_thread.split()) {
@@ -675,6 +676,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     c.display2 = hw_gs_priv(0xa0);
     c.bgcolor = hw_gs_priv(0xe0);
     bool on = false;
+    if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
     else on = gs::read_display(gs::gs_global(), c, rgba, w, h);

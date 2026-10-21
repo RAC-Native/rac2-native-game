@@ -31,6 +31,8 @@ void Settings::load() {
         const char* value = eq + 1;
         if (std::strcmp(line, "scale") == 0) scale = std::clamp(std::atoi(value), 1, 4);
         else if (std::strcmp(line, "aa") == 0) aa = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(std::atoi(value), 0, 2);
+        else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(std::atoi(value), 0, 1);
     }
     std::fclose(f);
 }
@@ -42,7 +44,7 @@ bool Settings::save() const {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", p.empty() ? SDL_GetError() : p.c_str());
         return false;
     }
-    std::fprintf(f, "scale=%d\naa=%d\n", scale, aa);
+    std::fprintf(f, "scale=%d\naa=%d\naspect=%d\nvibration=%d\n", scale, aa, aspect, vibration);
     std::fclose(f);
     return true;
 }

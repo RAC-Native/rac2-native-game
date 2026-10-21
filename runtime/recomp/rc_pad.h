@@ -4,7 +4,7 @@
 //   0x128c18 GetState(socket)         -> 1 (stable) for a connected port, else 0
 //   0x128b28 GetButtonProfile(socket, out) / 0x128f50 GetActProfile(socket, out) -> a DualShock 2's
 //   0x128a50 Read(socket, out)        -> 18 bytes: buttons (2, active low), sticks (4: rx ry lx ly), pressures (12)
-//   0x128fd0 SetAct(...)              -> 1 (no vibration yet)
+//   0x128fd0 SetAct(...)              -> 1, the motors' levels kept (pad_motors)
 // The host sets the state (pad_set); testing: RAC2_PAD_SCRIPT="<vsync>:<buttons>,..." presses buttons from a vsync on
 // (names: start select cross circle square triangle up down left right l1 l2 r1 r2 l3 r3, '+' joined; '-' none), e.g.
 // "600:start,610:-,900:cross,910:-".
@@ -38,6 +38,12 @@ using PadFilter = PadState (*)(const PadState& in, void* user);
 void pad_set_filter(PadFilter f, void* user);
 // What the game reads from a port this vsync (the filter's and the script's result).
 PadState pad_seen(int port);
+// The vibration the game last set on a port: the small motor on / off, the big one's level.
+struct PadMotors {
+    bool small = false;
+    uint8_t big = 0;
+};
+PadMotors pad_motors(int port);
 
 }  // namespace rac2::rc
 

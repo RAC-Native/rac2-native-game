@@ -44,8 +44,12 @@ The game is playable from the boot to every level on macOS arm64.
   gets the same recompiled VU programs (`tools/codegen/vu_capture.py` extends the recipes).
 * Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. Most levels hold 60 fps.
   The heaviest, level 22 at 1x, averages 59 fps.
-* Resolution 1x–4x and anti-aliasing (FXAA, supersampling) are set from a "Graphics" page added to the game's own
-  Options screen. The game's code is not patched for this.
+* Resolution 1x–4x, anti-aliasing (FXAA, supersampling), the screen's shape (4:3, 16:9, 21:9) and the vibration are
+  set from a "Graphics" page added to the game's own Options screen. Wide screens are Hor+: the camera's horizontal
+  view is widened where the game derives its projection (a hook placed by `tools/recomp/fixes.py`), so 4:3 runs the
+  game's code unchanged. The 2D (HUD, menus, text, the HUD's models) keeps its shape: the GS replica narrows what the
+  EE draws in 2D toward the screen's centre, leaving out the screen's effects (fog, frame copies, fades).
+* The gamepad (SDL3) rumbles with the DualShock's two motors, as the game sets them (`scePad2SetAct`).
 * Linux arm64 (Debian trixie, clang) builds unchanged and runs headless (`rac2-boot`, in Docker). Its frames match
   the Mac's, with both the software raster and the Vulkan GS on Mesa's lavapipe: 0.2% of the pixels differ from the
   reference in gameplay.

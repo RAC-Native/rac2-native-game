@@ -7,6 +7,7 @@
 #include "host/game.h"
 
 #include <formats/iso9660.h>
+#include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_iop.h>
 #if RAC2_HAVE_GPU_GS
@@ -31,6 +32,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     rac2::movie_hw_enable(std::getenv("RAC2_MOVIES") != nullptr);
+    if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
     int frames = 60;
     for (int i = 2; i < argc; ++i) {
         if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) frames = std::atoi(argv[++i]);

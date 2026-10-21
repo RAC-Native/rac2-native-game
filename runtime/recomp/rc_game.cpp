@@ -3,9 +3,11 @@
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
+#include <runtime/gs/gs_emu.h>
 #include <runtime/ipu/movie_hw.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -136,6 +138,58 @@ void register_traced(std::integer_sequence<int, I...>) {
 }
 
 }  // namespace
+
+// --- the wide view (tools/recomp/fixes.py _wide_view) ---------------------------------------------------------------
+// The projection code, a camera at v1: wide_view_out after it derives the vertical view scale (+0xb4) from the
+// horizontal one (+0xb0): the horizontal one widened by aspect / (4:3), left there for the frame (the projection, the
+// culling). wide_view_in: the camera's own put back (before the projection reads it, and before the camera's logic
+// reads it to derive the next one).
+namespace {
+std::atomic<float> g_view_aspect{4.0f / 3.0f};
+uint32_t g_wide_at = 0, g_wide_own = 0, g_wide = 0;  // the camera's +0xb0, its own scale, the one written (bits)
+
+void wide_restore() {
+    if (g_wide_at != 0 && rd<uint32_t>(g_wide_at) == g_wide) wr<uint32_t>(g_wide_at, g_wide_own);
+    g_wide_at = 0;
+}
+}  // namespace
+
+void wide_view_in(Ctx&) { wide_restore(); }
+
+void wide_view_out(Ctx& c) {
+    const uint32_t cam = static_cast<uint32_t>(c.gpr[3].lo) + 0xb0u;
+    const float k = g_view_aspect.load(std::memory_order_relaxed) * 0.75f;
+    if (k <= 1.0001f) return;
+    g_wide_at = cam;
+    g_wide_own = rd<uint32_t>(cam);
+    float f;
+    std::memcpy(&f, &g_wide_own, 4);
+    f *= k;
+    std::memcpy(&g_wide, &f, 4);
+    wr<uint32_t>(cam, g_wide);
+}
+
+
+// (fixes.py _wide_hud) the HUD models' horizontal scale, in f2 before it is stored: cam+0x200 / cam+0xb0, the
+// divisor still in f0. Read while the camera's +0xb0 is widened (the pause menu's buttons) it is put back to the 4:3
+// one; the GS narrows the HUD with the rest of the 2D (gs::set_hud_squeeze).
+void wide_hud_scale(Ctx& c) {
+    const float k = g_view_aspect.load(std::memory_order_relaxed) * 0.75f;
+    uint32_t div;
+    std::memcpy(&div, &c.fpr[0], 4);
+    if (k <= 1.0001f || g_wide_at == 0 || div != g_wide) return;
+    float f;
+    std::memcpy(&f, &c.fpr[2], 4);
+    f *= k;
+    std::memcpy(&c.fpr[2], &f, 4);
+}
+
+void set_view_aspect(float aspect) {
+    aspect = std::clamp(aspect, 4.0f / 3.0f, 4.0f);
+    g_view_aspect.store(aspect, std::memory_order_relaxed);
+    gs::set_hud_squeeze(aspect * 0.75f);  // (the 2D keeps its shape)
+}
+float view_aspect() { return g_view_aspect.load(std::memory_order_relaxed); }
 
 void game_register() {
     register_override("front", 0x0034ef58u, play_movie_fn);

@@ -80,6 +80,8 @@ class Gs {
 public:
     Gs();
     void reset_frame() { prims_.clear(); tag_left_ = 0; fx_mark_ = SIZE_MAX; moby_mark_ = SIZE_MAX; fx_external_ = false; scr_prim_ = -1; }
+    // (host) a vsync, in the GIF data's order: the wide picture's 2D (set_hud_squeeze) learns the frame's effects
+    void squeeze_frame();
     // Host: the frame the game draws into (block `bp`, `bw` x 64 pixels wide, `h` rows, CT32; bw 0: none). The GS
     // replica draws no pixels into its memory (the host draws its primitives), so an IMAGE transfer into the frame - the game
     // putting a stored picture back as the frame, the Vendor's screens (0x2a0fc8) - is kept as a primitive of type 7 in the
@@ -223,6 +225,7 @@ private:
     template <class Mem>
     void chain_walk(uint32_t tag, uint32_t end, Mem&& mem);
     void vertex_kick(const Vertex& v, bool draw);
+    void squeeze_2d(Primitive& p);
     void packed(const uint8_t* q, uint32_t reg);
     void image_data(const uint8_t* p, uint32_t bytes);
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
@@ -252,6 +255,12 @@ private:
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
+    // (squeeze_2d) the screen-sized buffers drawn into this frame and the last (their blocks [first, end)); the 2D's draw
+    // states this frame with their extent across, and those whose primitives reached past both sides last frame
+    std::vector<std::pair<uint32_t, uint32_t>> sq_screens_, sq_screens_last_;
+    struct SqState { uint64_t key; float lo, hi; };  // (hi: past the right side)
+    std::vector<SqState> sq_now_;
+    std::vector<uint64_t> sq_across_;
     uint32_t vu_start_ = 0;   // (its program's micro address)
     Primitive kick_;          // (vertex_kick's primitive, handed to the sink)
     // (vertex_kick's last LODs, by TEX1 and Q's bits: a strip's vertices come back in the next kicks)
@@ -348,6 +357,13 @@ private:
     mutable uint32_t rd_lo_[2] = {0xffffffffu, 0xffffffffu}, rd_hi_[2] = {0, 0};
     mutable int rd_slot_ = 0;  // 0: the texture's pixels, 1: its CLUT
 };
+
+// Host: the wide picture's 2D. With the picture wider than 4:3 by `k` (aspect x 3/4), the 3D gets a wider view
+// (rc::set_view_aspect) and the game's 2D (the primitives not kicked by VU1: the HUD, the menus, the text) is narrowed
+// by 1 / k about the screen's centre (its frame: 512 wide in the levels, 640 in the front end), so that it keeps its
+// shape once the picture is stretched. Left alone: the screen's effects (Gs::squeeze_2d). 1: none.
+void set_hud_squeeze(float k);
+float hud_squeeze();
 
 // The one GS the game's packets and uploads (libgraph's image loads, the frame's chain) go to.
 Gs& gs_global();

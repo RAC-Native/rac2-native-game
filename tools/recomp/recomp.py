@@ -487,6 +487,7 @@ class Emitter:
             j = code.ins.get(pc - 4)
             if j is not None and j.has_delay and (pc - 4) >= f.start:
                 labels.add(pc + 4)
+        hooks = getattr(code.im, "hooks", {})
         out.append("void f_%08x(Ctx& c) {" % f.start)
         if indirect:
             out.append("    const uint32_t ra0 = W(c, 31);")
@@ -496,6 +497,8 @@ class Emitter:
             i = code.ins[pc]
             if pc in labels:
                 out.append("L_%08x:;" % pc)
+            if pc in hooks:  # (fixes.py: a host call first)
+                out.append("    " + hooks[pc])
             if not i.has_delay:
                 out.append("    " + simple(i) + comment(i))
                 pc += 4

@@ -10,6 +10,11 @@ namespace rac2::rc {
 // Registers the replacements (before the game runs).
 void game_register();
 
+// The picture's aspect the game's 3D view is made for (width / height): 4:3 the game's own; wider, its horizontal view
+// widened by aspect / (4:3), the vertical kept (the picture is then shown stretched to that aspect, the 2D overlays too).
+void set_view_aspect(float aspect);
+float view_aspect();
+
 }  // namespace rac2::rc
 
 #endif
