@@ -779,13 +779,19 @@ def main(argv):
             f.write("    rac2::vu0::register_generated_programs();\n")
             f.write("    rac2::vu1::register_generated_programs();\n")
             f.write("}\n}\n")
-        # the VU micro programs, from the micro images a run captured into work/vu0, work/vu1 (tools/codegen/gen_vu.py; none: the
-        # interpreter runs them)
+        # the VU micro programs (tools/codegen/gen_vu.py), from the micro images tools/codegen/vu/vu<n>.txt rebuilds from the
+        # disc's .vutext (tools/codegen/vu_manifest.py); RAC2_VU_IMAGES=<dir> takes a capture run's images instead
+        # (<dir>/vu0, <dir>/vu1)
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         sys.path.insert(0, os.path.join(root, "tools", "codegen"))
         import gen_vu
+        import vu_manifest
         for unit in (0, 1):
-            gen_vu.main(unit, os.path.join(root, "work", "vu%d" % unit), os.path.join(out_dir, "vu%d" % unit))
+            img_dir = os.path.join(os.environ["RAC2_VU_IMAGES"], "vu%d" % unit) if os.environ.get("RAC2_VU_IMAGES") else None
+            if img_dir is None:
+                img_dir = os.path.join(out_dir, "vu_images", "vu%d" % unit)
+                vu_manifest.build(iso, unit, os.path.join(root, "tools", "codegen", "vu", "vu%d.txt" % unit), img_dir)
+            gen_vu.main(unit, img_dir, os.path.join(out_dir, "vu%d" % unit))
     return 0
 
 
