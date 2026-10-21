@@ -180,6 +180,8 @@ public:
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
     void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
+    void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
+    std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
 
 private:
     struct Slot {
@@ -249,6 +251,16 @@ private:
     VkContext c_;
     VkDevice dev_;
     int scale_ = 1;
+    // (the drawing on its own thread) the local memory's lock (rc_gpu.cpp), held around what reads or writes it here
+    std::mutex* mem_mu_ = nullptr;
+    std::atomic<std::uint32_t> mem_writes_{0};
+    struct MemLock {
+        std::mutex* m;
+        explicit MemLock(std::mutex* mu) : m(mu) { if (m != nullptr) m->lock(); }
+        ~MemLock() { if (m != nullptr) m->unlock(); }
+        MemLock(const MemLock&) = delete;
+        MemLock& operator=(const MemLock&) = delete;
+    };
     std::atomic<int> want_scale_{0};  // (set_scale's, for the next vsync: 0 none)
     void rescale(gs::Gs& gs, int n);
     VkPhysicalDeviceMemoryProperties memprops_{};
@@ -261,6 +273,13 @@ private:
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
     std::unordered_map<std::uint32_t, VkPipeline> pipes_;
+    // (the last pipelines and texture looked up: the next primitive's mostly; pipelines live as long as this, a texture
+    // until reclaim_textures frees it)
+    std::uint32_t pipe_key_[2] = {~0u, ~0u};
+    VkPipeline pipe_val_[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    unsigned pipe_next_ = 0;
+    std::uint64_t tex_last_id_ = 0;
+    TexEntry* tex_last_ = nullptr;
     Image dummy_;
 
     std::array<Slot, kSlots> slots_{};
@@ -489,6 +508,7 @@ void VkGs::reclaim_textures(bool all_old) {
         if (it == texs_.end() || !it->second.dead) continue;
         if (it->second.last <= completed_) {
             free_texture(it->second.img);
+            tex_last_ = nullptr;
             texs_.erase(it);
         } else {
             dead_[keep++] = id;
@@ -499,6 +519,7 @@ void VkGs::reclaim_textures(bool all_old) {
     for (auto it = texs_.begin(); it != texs_.end();) {
         if (!it->second.dead && it->second.last + 240 < serial_ && it->second.last <= completed_) {
             free_texture(it->second.img);
+            tex_last_ = nullptr;
             it = texs_.erase(it);
         } else {
             ++it;
@@ -835,15 +856,21 @@ void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
     VkDeviceSize off;
     auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<VkDeviceSize>(w) * h * 4, buf, off));
     if (px == nullptr) return;
-    for (std::uint32_t y = 0; y < h; ++y)
-        for (std::uint32_t x = 0; x < w; ++x) {
-            // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
-            const std::uint32_t v = gs.read_pixel(rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, x, y0 + y);
-            std::uint32_t c = v;
-            if (is16(rt.psm))
-                c = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | ((v & 0x8000) ? 0x80000000u : 0u);
-            px[static_cast<std::size_t>(y) * w + x] = c;
+    // (no lock: the local memory changes only with the drawing idle, or by the drawing itself)
+    std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
+    for (std::uint32_t y = 0; y < h; ++y) {
+        // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
+        std::uint32_t* row = px + static_cast<std::size_t>(y) * w;
+        if (!is16(rt.psm)) {
+            gs.read_row(rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
+            continue;
         }
+        gs.read_row(rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, half.data());
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t v = half[x];
+            row[x] = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | ((v & 0x8000) ? 0x80000000u : 0u);
+        }
+    }
     st_rows_up_ += h;
     to_layout(cmd_, rt.color, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy region{};
@@ -943,14 +970,18 @@ void VkGs::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     vkCmdCopyImageToBuffer(cmd_, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_.buf, 1, &region);
     flush_wait();
     const auto* px = reinterpret_cast<const std::uint32_t*>(readback_.ptr);
+    MemLock lock(mem_mu_);
+    mem_writes_.fetch_add(1, std::memory_order_acq_rel);
     if (is32(rt.psm)) {
         std::vector<std::uint32_t> out(px, px + static_cast<std::size_t>(w) * h);
-        if (rt.psm == CT24 || rt.psm == Z24)  // (the upper byte the frame does not write: the memory's)
-            for (std::uint32_t y = 0; y < h; ++y)
-                for (std::uint32_t x = 0; x < w; ++x) {
-                    std::uint32_t& v = out[static_cast<std::size_t>(y) * w + x];
-                    v = (v & 0xffffffu) | (gs.read_pixel(CT32, rt.fbp, rt.fbw, x, y0 + y) & 0xff000000u);
-                }
+        if (rt.psm == CT24 || rt.psm == Z24) {  // (the upper byte the frame does not write: the memory's)
+            std::vector<std::uint32_t> mem(w);
+            for (std::uint32_t y = 0; y < h; ++y) {
+                gs.read_row(CT32, rt.fbp, rt.fbw, y0 + y, 0, w, mem.data());
+                std::uint32_t* row = out.data() + static_cast<std::size_t>(y) * w;
+                for (std::uint32_t x = 0; x < w; ++x) row[x] = (row[x] & 0xffffffu) | (mem[x] & 0xff000000u);
+            }
+        }
         gs.write_ct32_rect(rt.fbp + y0 / 32 * std::max(1u, rt.fbw) * 32, rt.fbw, w, h, out.data());
     } else {
         for (std::uint32_t y = 0; y < h; ++y)
@@ -968,10 +999,17 @@ void VkGs::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
 }
 
 Image* VkGs::texture(const gs::TexImage& t) {
+    if (tex_last_ != nullptr && tex_last_id_ == t.id) {
+        tex_last_->last = serial_;
+        tex_last_->dead = false;
+        return &tex_last_->img;
+    }
     auto it = texs_.find(t.id);
     if (it != texs_.end()) {
         it->second.last = serial_;
         it->second.dead = false;  // (a decode replaced, then taken again by its content: kept; dead_ skips it)
+        tex_last_id_ = t.id;
+        tex_last_ = &it->second;
         return &it->second.img;
     }
     if (t.w <= 0 || t.h <= 0 || t.px.size() < static_cast<std::size_t>(t.w) * t.h) return nullptr;
@@ -1068,8 +1106,15 @@ Image* VkGs::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& 
 
 // key: bit 0 blend on, 1-2 op, 3-7 source factor, 8-12 destination factor, 13-16 the colour write mask
 VkPipeline VkGs::pipeline(std::uint32_t key) {
+    if (key == pipe_key_[0]) return pipe_val_[0];
+    if (key == pipe_key_[1]) return pipe_val_[1];
     auto it = pipes_.find(key);
-    if (it != pipes_.end()) return it->second;
+    if (it != pipes_.end()) {
+        const unsigned i = pipe_next_++ & 1;
+        pipe_key_[i] = key;
+        pipe_val_[i] = it->second;
+        return it->second;
+    }
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vert_, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, (key & kPipeFetch) != 0 ? fetch_frag_ : (key & kPipeDst) != 0 ? dst_frag_ : frag_,
@@ -1602,9 +1647,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 for (std::uint32_t raw = 0; raw < 256 && !pal_same; ++raw) {
                     const std::uint32_t j = (raw & 0xe7) | ((raw & 0x08) << 1) | ((raw & 0x10) >> 1), cx = j & 0xf, cy = j >> 4;
                     if (cpsm == CT32) {
-                        pal[raw] = gs.read_pixel(CT32, cbp, 1, cx, cy);
+                        pal[raw] = gs.read_pixel_untracked(CT32, cbp, 1, cx, cy);
                     } else {
-                        const std::uint32_t v = gs.read_pixel(cpsm, cbp, 1, cx, cy);
+                        const std::uint32_t v = gs.read_pixel_untracked(cpsm, cbp, 1, cx, cy);
                         std::uint32_t a = (v & 0x8000) ? ta1 : ta0;
                         if (aem && (v & 0x7fff) == 0 && !(v & 0x8000)) a = 0;
                         pal[raw] = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | (a << 24);
@@ -1641,7 +1686,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                     const std::uint32_t sppr = std::max(1u, src->fbw);
                     download(gs, *src, lo / 8192 / sppr * src->page_rows(), (hi / 8192 / sppr + 1) * src->page_rows());
                 }
-                redecoded = gs.texture_at_kick(tex0, s.texa);
+                {
+                    MemLock lock(mem_mu_);
+                    redecoded = gs.texture_at_kick(tex0, s.texa);
+                }
                 img = redecoded.get();
             }
         }
@@ -1712,7 +1760,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 any = true;
             }
             if (any) {
-                redecoded = gs.texture_at_kick(tex0, s.texa);
+                {
+                    MemLock lock(mem_mu_);
+                    redecoded = gs.texture_at_kick(tex0, s.texa);
+                }
                 img = redecoded.get();
             }
         }

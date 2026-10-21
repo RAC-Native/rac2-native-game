@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -94,6 +96,8 @@ public:
         t_.join();
     }
     Stage* next = nullptr;  // (the stage this one feeds: flushed after each batch)
+    void (*after_batch)() = nullptr;  // (the same for the draw stage)
+    std::atomic<uint64_t> busy_ns{0};  // (RAC2_THREAD_STATS) the time spent on batches
 
 private:
     void run() {
@@ -108,6 +112,7 @@ private:
                 busy_ = true;
             }
             uint64_t vsyncs = 0;
+            const auto t0 = std::chrono::steady_clock::now();
             for (size_t i = 0; i + 16 <= b.size();) {
                 uint32_t h[4];
                 std::memcpy(h, b.data() + i, 16);
@@ -116,6 +121,9 @@ private:
                 i += 16 + static_cast<size_t>(h[1]) * 16;
             }
             if (next != nullptr) next->flush();  // (before this batch counts as done: a drain finds it in the next stage)
+            if (after_batch != nullptr) after_batch();
+            busy_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                              std::memory_order_relaxed);
             {
                 std::lock_guard<std::mutex> lock(m_);
                 busy_ = false;
@@ -136,11 +144,176 @@ private:
     std::thread t_;
 };
 
+// --- the draw stage -------------------------------------------------------------------------------------------------
+// The GS stage split in two: the GS replica (GIF data -> primitives, their textures decoded at the kick) on the GS stage's
+// thread, the backend's drawing (VkGs::draw, the uploads' and the stores' bookkeeping, the vsync's present) on this one,
+// fed copies of the primitives in batches. They share the local memory:
+//  - the replica writes it (an IMAGE transfer, host -> local) only with this stage idle: the upload hook hands the
+//    upload on and waits; a local -> host transfer (the store hook) the same, then reads it;
+//  - the backend reads and writes it (its targets' rows put back / taken in, a CLUT inside a frame, a texture decoded
+//    again) under g_mem_mu, which the replica holds while it reads GIF data (released while it waits for this stage);
+//  - a primitive whose textures were decoded before the backend's last write into the memory is decoded again here.
+// RAC2_DRAW_THREAD=0: the drawing on the GS stage's thread.
+std::mutex g_mem_mu;
+std::unique_lock<std::mutex>* g_gs_lock = nullptr;  // (the GS stage's thread) its hold on g_mem_mu while it reads GIF data
+
+// (the GS stage's thread) f() with g_mem_mu let go, if held
+template <typename F>
+void gs_unlocked(F&& f) {
+    std::unique_lock<std::mutex>* l = g_gs_lock;
+    if (l != nullptr && l->owns_lock()) {
+        l->unlock();
+        f();
+        l->lock();
+    } else {
+        f();
+    }
+}
+
+class DrawStage {
+public:
+    enum Kind : uint32_t { kPrim, kUpload, kStore, kVsync };
+    struct Item {
+        Kind kind = kPrim;
+        uint32_t writes = 0;  // (kPrim) the backend's memory writes when its textures were decoded
+        uint32_t a[7] = {};   // (kUpload, kStore) the hook's arguments
+        gs::Pcrtc crtc;       // (kVsync)
+        gs::Primitive p;      // (kPrim)
+    };
+    void start() { t_ = std::thread([this] { run(); }); }
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            stop_ = true;
+        }
+        work_cv_.notify_all();
+        t_.join();
+    }
+    // (the GS stage's thread) the next item to fill, then commit()
+    Item& next_item() {
+        if (cur_ == nullptr) cur_ = take_batch();
+        if (cur_->n == cur_->items.size()) cur_->items.emplace_back();
+        return cur_->items[cur_->n++];
+    }
+    void commit() {
+        if (cur_->n >= 256) flush();
+    }
+    // (the GS stage's thread) the batch handed on (waits while too many are queued)
+    void flush() {
+        if (cur_ == nullptr || cur_->n == 0) return;
+        Batch* b = cur_;
+        cur_ = nullptr;
+        {
+            std::unique_lock<std::mutex> lock(m_);
+            if (queue_.size() >= 64) {
+                lock.unlock();
+                gs_unlocked([&] {
+                    std::unique_lock<std::mutex> l2(m_);
+                    done_cv_.wait(l2, [&] { return queue_.size() < 64; });
+                });
+                lock.lock();
+            }
+            queue_.push_back(b);
+        }
+        work_cv_.notify_one();
+    }
+    void wait_idle() {
+        std::unique_lock<std::mutex> lock(m_);
+        done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
+    }
+    void wait_vsync(uint64_t n) {
+        std::unique_lock<std::mutex> lock(m_);
+        done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
+    }
+    std::atomic<uint64_t> busy_ns{0};
+
+private:
+    struct Batch {
+        std::vector<Item> items;
+        size_t n = 0;
+    };
+    Batch* take_batch() {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            if (!free_.empty()) {
+                Batch* b = free_.back();
+                free_.pop_back();
+                return b;
+            }
+        }
+        all_.push_back(std::make_unique<Batch>());
+        return all_.back().get();
+    }
+    void run();
+    std::mutex m_;
+    std::condition_variable work_cv_, done_cv_;
+    std::deque<Batch*> queue_;
+    std::vector<Batch*> free_;
+    std::vector<std::unique_ptr<Batch>> all_;  // (the GS stage's thread's)
+    Batch* cur_ = nullptr;
+    uint64_t done_vsyncs_ = 0;
+    bool busy_ = false, stop_ = false;
+    std::thread t_;
+};
+
+void DrawStage::run() {
+    gs::Gs& gs = gs::gs_global();
+    for (;;) {
+        Batch* b;
+        {
+            std::unique_lock<std::mutex> lock(m_);
+            work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+            if (queue_.empty()) return;
+            b = queue_.front();
+            queue_.pop_front();
+            busy_ = true;
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        uint64_t vsyncs = 0;
+        for (size_t i = 0; i < b->n; ++i) {
+            Item& it = b->items[i];
+            switch (it.kind) {
+            case kPrim: {
+                gs::Primitive& p = it.p;
+                if (p.type <= 6 && it.writes != g_backend->memory_writes() && (p.tex != nullptr || p.mip_n > 0)) {
+                    // (decoded before the backend wrote into the memory: decoded again, as the replica would now)
+                    std::lock_guard<std::mutex> lock(g_mem_mu);
+                    if (p.tex != nullptr) p.tex = gs.texture_at_kick(p.st.tex0, p.st.texa);
+                    for (int l = 0; l < 3; ++l)
+                        if (p.mip_tex[l] != nullptr) p.mip_tex[l] = gs.texture_at_kick(p.mip_tex0[l], p.st.texa);
+                }
+                g_backend->draw(gs, p);
+                p.tex.reset();
+                for (auto& m : p.mip_tex) m.reset();
+                break;
+            }
+            case kUpload: g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]); break;
+            case kStore: g_backend->store(gs, it.a[0], it.a[1], it.a[2]); break;
+            case kVsync:
+                g_backend->vsync(gs, it.crtc);
+                ++vsyncs;
+                break;
+            }
+        }
+        b->n = 0;
+        busy_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                          std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            busy_ = false;
+            done_vsyncs_ += vsyncs;
+            free_.push_back(b);
+        }
+        done_cv_.notify_all();
+    }
+}
+
 class GsThreads {
 public:
     bool on() const { return on_; }
     bool vu() const { return vu_on_; }  // (the VIF1 / VU1 on their stage)
-    void start(bool vu_stage);
+    bool split() const { return draw_on_; }  // (the drawing on its own stage)
+    void start(bool vu_stage, bool draw_stage);
     // (the game thread) the data for the first stage
     void put(Stage::Kind k, const void* p1, uint32_t n1, uint32_t start, const void* p2 = nullptr, uint32_t n2 = 0) {
         first().put(k, p1, n1, start, p2, n2);
@@ -152,27 +325,48 @@ public:
         first().put(Stage::kVsync, q, 4, 0);
         first().flush();
         ++vsyncs_;
-        gs_.wait_vsync(vsyncs_ - 1);
+        const auto t0 = std::chrono::steady_clock::now();
+        if (draw_on_) draw_.wait_vsync(vsyncs_ - 1);
+        else gs_.wait_vsync(vsyncs_ - 1);
+        wait_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        static const bool stats = std::getenv("RAC2_THREAD_STATS") != nullptr;  // (testing) the stages' load a second
+        if (stats && vsyncs_ % 60 == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            const double secs = std::chrono::duration<double>(now - stats_t0_).count();
+            const uint64_t vu = vu_.busy_ns.exchange(0), gs = gs_.busy_ns.exchange(0), dr = draw_.busy_ns.exchange(0);
+            std::fprintf(stderr, "[threads] vsync %llu: %.1f vsync/s, VU stage %.0f%%, GS stage %.0f%%, draw stage %.0f%%, game waits for the GS %.0f%%, drains %.0f%%\n",
+                         static_cast<unsigned long long>(vsyncs_), 60.0 / secs, vu * 1e-7 / secs, gs * 1e-7 / secs, dr * 1e-7 / secs,
+                         wait_ns_ * 1e-7 / secs, drain_ns_ * 1e-7 / secs);
+            stats_t0_ = now;
+            wait_ns_ = drain_ns_ = 0;
+        }
     }
     void drain() {
         if (!on_) return;
+        const auto t0 = std::chrono::steady_clock::now();
         first().flush();
         if (vu_on_) vu_.wait_idle();
         gs_.wait_idle();
+        if (draw_on_) draw_.wait_idle();
+        drain_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     }
     void stop() {
         if (!on_) return;
         drain();
         if (vu_on_) vu_.stop();
         gs_.stop();
-        on_ = vu_on_ = false;
+        if (draw_on_) draw_.stop();
+        on_ = vu_on_ = draw_on_ = false;
     }
     Stage vu_, gs_;
+    DrawStage draw_;
 
 private:
     Stage& first() { return vu_on_ ? vu_ : gs_; }
-    bool on_ = false, vu_on_ = false;
+    bool on_ = false, vu_on_ = false, draw_on_ = false;
     uint64_t vsyncs_ = 0;
+    uint64_t wait_ns_ = 0, drain_ns_ = 0;  // (RAC2_THREAD_STATS)
+    std::chrono::steady_clock::time_point stats_t0_ = std::chrono::steady_clock::now();
 };
 GsThreads g_gs_thread;
 
@@ -181,7 +375,19 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kVsync) {
         gs::Pcrtc c;
         std::memcpy(&c, d, sizeof c);
-        g_backend->vsync(gs, c);
+        if (g_gs_thread.split()) {
+            DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            it.kind = DrawStage::kVsync;
+            it.crtc = c;
+            g_gs_thread.draw_.flush();
+        } else {
+            g_backend->vsync(gs, c);
+        }
+    } else if (g_gs_thread.split()) {
+        std::unique_lock<std::mutex> lock(g_mem_mu);
+        g_gs_lock = &lock;
+        gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+        g_gs_lock = nullptr;
     } else {
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
     }
@@ -190,9 +396,15 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
 }
-void GsThreads::start(bool vu_stage_on) {
+void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
     on_ = true;
     vu_on_ = vu_stage_on;
+    draw_on_ = draw_stage_on;
+    if (draw_on_) {
+        g_backend->set_memory_lock(&g_mem_mu);
+        draw_.start();
+        gs_.after_batch = [] { g_gs_thread.draw_.flush(); };
+    }
     gs_.start(gs_stage);
     if (vu_on_) {
         vu_.next = &gs_;
@@ -376,13 +588,42 @@ void gpu_install() {
                 std::fprintf(stderr, " (%.0f,%.0f z %x rgba %02x%02x%02x%02x f %d uv %.0f,%.0f st %.2f,%.2f q %.3g)", v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.fog, v.u, v.v, v.s, v.t, v.q);
             std::fprintf(stderr, "\n");
         }
-        if (g_backend != nullptr) g_backend->draw(gs, p);
-        else gs::raster(gs, p);
+        if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
+            DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            it.kind = DrawStage::kPrim;
+            it.writes = g_backend->memory_writes();
+            it.p = p;
+            g_gs_thread.draw_.commit();
+        } else if (g_backend != nullptr) {
+            g_backend->draw(gs, p);
+        } else {
+            gs::raster(gs, p);
+        }
     });
     if (g_backend != nullptr) {
-        gs::set_store_image_hook([](uint32_t bp, uint32_t bw, uint32_t psm) { g_backend->store(gs::gs_global(), bp, bw, psm); });
+        // (the drawing on its own thread: handed on, then waited for -- the local memory is read / written next)
+        gs::set_store_image_hook([](uint32_t bp, uint32_t bw, uint32_t psm) {
+            if (!g_gs_thread.split()) {
+                g_backend->store(gs::gs_global(), bp, bw, psm);
+                return;
+            }
+            DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            it.kind = DrawStage::kStore;
+            it.a[0] = bp, it.a[1] = bw, it.a[2] = psm;
+            g_gs_thread.draw_.flush();
+            gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
+        });
         gs::set_upload_hook([](uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-            g_backend->upload(gs::gs_global(), bp, bw, psm, x, y, w, h);
+            if (!g_gs_thread.split()) {
+                g_backend->upload(gs::gs_global(), bp, bw, psm, x, y, w, h);
+                return;
+            }
+            DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            it.kind = DrawStage::kUpload;
+            const uint32_t a[7] = {bp, bw, psm, x, y, w, h};
+            std::memcpy(it.a, a, sizeof a);
+            g_gs_thread.draw_.flush();
+            gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
         });
     }
     HwGsLink link;
@@ -409,7 +650,8 @@ void gpu_install() {
             // (from the VU1 stage's thread, or the game thread's without it: the GS stage's one producer either way)
             g_gs_thread.gs_.put(vu ? Stage::kVuKick : Stage::kGif, p, qwc, start);
         });
-        g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2);
+        const char* dt = std::getenv("RAC2_DRAW_THREAD");
+        g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
         std::atexit(gpu_stop);
     }
 }

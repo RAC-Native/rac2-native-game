@@ -153,10 +153,15 @@ uint32_t Gs::addr4(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) {
     return (bp * 512 + page * 16384 + block * 512 + pix) & (VRAM * 2 - 1);
 }
 
-uint32_t Gs::read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const {
+uint32_t Gs::read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const { return read_pixel_t<true>(psm, bp, bw, x, y); }
+uint32_t Gs::read_pixel_untracked(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const {
+    return read_pixel_t<false>(psm, bp, bw, x, y);
+}
+template <bool kTrack>
+uint32_t Gs::read_pixel_t(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const {
     // (the bytes read, for the texture decodes' validity: whole words at most)
     auto note = [this](uint32_t a, uint32_t n) {
-        if (rd_track_) {
+        if (kTrack && rd_track_) {
             rd_lo_[rd_slot_] = std::min(rd_lo_[rd_slot_], a);
             rd_hi_[rd_slot_] = std::max(rd_hi_[rd_slot_], a + n);
         }
@@ -180,6 +185,41 @@ uint32_t Gs::read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint
     case T4HL: { const uint32_t a = addr32(bp, bw, x, y) + 3; note(a, 1); return vram_[a] & 0xf; }
     case T4HH: { const uint32_t a = addr32(bp, bw, x, y) + 3; note(a, 1); return vram_[a] >> 4; }
     default: { const uint32_t a = addr32(bp, bw, x, y); note(a, 4); return r32(&vram_[a]); }
+    }
+}
+
+void Gs::read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out) const {
+    const uint32_t ppr = std::max(1u, bw), end = x0 + n;
+    if (psm != CT32 && psm != CT24 && psm != CT16 && psm != CT16S) {
+        for (uint32_t x = x0; x < end; ++x) *out++ = read_pixel_untracked(psm, bp, bw, x, y);
+        return;
+    }
+    if (psm == CT32 || psm == CT24) {
+        const uint32_t mask = psm == CT24 ? 0xffffffu : 0xffffffffu;
+        const uint32_t py = y % 32, by = py % 8;
+        const uint8_t* col = COL32[by % 2];
+        const uint8_t* blk = BLOCK32[py / 8];
+        const uint32_t rowbase = bp * 64 + (y / 32) * ppr * 2048 + (by / 2) * 16;
+        for (uint32_t x = x0; x < end;) {
+            const uint32_t base = rowbase + (x / 64) * 2048 + blk[(x % 64) / 8] * 64;
+            const uint32_t bx = x % 8, m = std::min(8 - bx, end - x);
+            for (uint32_t i = 0; i < m; ++i) *out++ = r32(&vram_[((base + col[bx + i]) * 4) & (VRAM - 1)]) & mask;
+            x += m;
+        }
+        return;
+    }
+    const uint32_t py = y % 64;
+    const uint8_t* pix = PIX16[py % 8];
+    const uint8_t* blk = psm == CT16S ? BLOCK16S[py / 8] : BLOCK16[py / 8];
+    const uint32_t rowbase = bp * 128 + (y / 64) * ppr * 4096;
+    for (uint32_t x = x0; x < end;) {
+        const uint32_t base = rowbase + (x / 64) * 4096 + blk[(x % 64) / 16] * 128;
+        const uint32_t bx = x % 16, m = std::min(16 - bx, end - x);
+        for (uint32_t i = 0; i < m; ++i) {
+            const uint32_t a = ((base + pix[bx + i]) * 2) & (VRAM - 1);
+            *out++ = vram_[a] | (vram_[a + 1] << 8);
+        }
+        x += m;
     }
 }
 
@@ -638,19 +678,38 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                     if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
                     return std::min(lod, static_cast<float>(mxl));
                 };
-                auto lod_of = [&](float q) {
+                auto level_of_lod = [&](float lod) {
+                    return two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f));
+                };
+                // the level only (not the LOD): log2 estimated (within 0.005), worked out exactly only when the
+                // estimate falls near a level's boundary (or |q| below the 1e-20 floor; checked exact over 42M cases)
+                const float scale = static_cast<float>(1u << bits(s.tex1, 19, 2));
+                auto level_calc = [&](float q) {
+                    uint32_t qb;
+                    std::memcpy(&qb, &q, 4);
+                    const uint32_t ex = (qb >> 23) & 0xff;
+                    if (bits(s.tex1, 0, 1) != 0 || ex < 62 || ex == 0xff) return level_of_lod(lod_calc(q));
+                    const uint32_t mb = (qb & 0x7fffffu) | 0x3f800000u;
+                    float m;
+                    std::memcpy(&m, &mb, 4);
+                    const float l2 = static_cast<float>(static_cast<int>(ex) - 127) + ((-0.34484843f * m + 2.02466578f) * m - 1.67487759f);
+                    const float est = -l2 * scale + k;
+                    const float edge = two ? est : est + 0.5f;  // (the boundaries at whole numbers)
+                    if (std::fabs(edge - std::nearbyint(edge)) < 0.01f * scale + 0.002f) return level_of_lod(lod_calc(q));
+                    return level_of_lod(est <= 0.0f ? 0.0f : std::min(est, static_cast<float>(mxl)));
+                };
+                auto level_of = [&](float q) {
                     uint32_t qb;
                     std::memcpy(&qb, &q, 4);
                     for (const LodMemo& m : lod_memo_)
-                        if (m.q == qb && m.tex1 == s.tex1) return m.lod;
+                        if (m.q == qb && m.tex1 == s.tex1) return m.level;
                     LodMemo& m = lod_memo_[lod_next_++ & 3];
-                    m = {s.tex1, qb, lod_calc(q)};
-                    return m.lod;
+                    m = {s.tex1, qb, level_calc(q)};
+                    return m.level;
                 };
                 int lo = 3, hi = 0;
                 for (auto it = queue_.end() - need; it != queue_.end(); ++it) {
-                    const float lod = lod_of(it->q);
-                    const int a = two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f));
+                    const int a = level_of(it->q);
                     lo = std::min(lo, a);
                     hi = std::max(hi, two ? a + 1 : a);
                 }
@@ -735,12 +794,13 @@ void Gs::write_reg(uint32_t reg, uint64_t v) {
                          static_cast<unsigned>(bits(v, 0, 2)), (unsigned long long)regs_[0x50], (unsigned long long)regs_[0x51],
                          (unsigned long long)regs_[0x52], prims_.size());
         if (bits(v, 0, 2) == 0) {
-            xfer_ = true; xx_ = 0; xy_ = 0; xpend_.clear(); ++gen_;
-            if (g_upload_hook != nullptr) {
+            xfer_ = true; xx_ = 0; xy_ = 0; xpend_.clear();
+            if (g_upload_hook != nullptr) {  // (first: a drawing on another thread finishes what comes before)
                 const uint64_t bb = regs_[0x50], pos = regs_[0x51], rg = regs_[0x52];
                 g_upload_hook(bits(bb, 32, 14), bits(bb, 48, 6), bits(bb, 56, 6), bits(pos, 32, 11), bits(pos, 48, 11), bits(rg, 0, 12),
                               bits(rg, 32, 12));
             }
+            ++gen_;
             if (scr_bw_ != 0) screen_transfer(bits(regs_[0x50], 32, 14));
         }
         else {

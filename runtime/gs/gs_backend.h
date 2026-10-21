@@ -12,6 +12,7 @@
 #include <runtime/gs/gs_raster.h>
 
 #include <cstdint>
+#include <mutex>
 
 namespace rac2::gs {
 
@@ -30,6 +31,11 @@ public:
     virtual void vsync(Gs& gs, const Pcrtc& crtc) = 0;
     // (testing) every frame the GPU drew written into the local memory
     virtual void sync_all(Gs& gs) { (void)gs; }
+    // (threads: the drawing on its own thread, the GS replica on another) the local memory's lock, held around the
+    // backend's reads and writes of the local memory and of the replica's texture decodes; and the count of the backend's
+    // writes into the local memory (a decode made before one may be stale: the drawing decodes it again)
+    virtual void set_memory_lock(std::mutex* m) { (void)m; }
+    virtual uint32_t memory_writes() const { return 0; }
 };
 
 }  // namespace rac2::gs

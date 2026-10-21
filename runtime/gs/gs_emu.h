@@ -195,6 +195,11 @@ public:
     static uint32_t addr8(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y);
     static uint32_t addr4(uint32_t bp, uint32_t bw, uint32_t x, uint32_t y);  // half bytes
     uint32_t read_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
+    // (another thread's: the drawing's) the same, the read not noted for the texture decode in progress
+    uint32_t read_pixel_untracked(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
+    // n pixels of row y from x0 on, as read_pixel_untracked would read them (CT32 / CT24 words, CT16 / CT16S halves), the
+    // swizzle worked out once a block's row (8 or 16 pixels), not once a pixel.
+    void read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out) const;
     void write_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);
     void write_pixel_raw(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);
     // (host) a w x h CT32 picture written at block bp (bw x 64 wide) at once: the memory's change noted once (a store
@@ -212,6 +217,8 @@ public:
     uint64_t finish_count() const { return finish_count_; }
 
 private:
+    template <bool kTrack>
+    uint32_t read_pixel_t(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y) const;
     bool tag_skipped(uint32_t addr, size_t* range) const;
     template <class Mem>
     void chain_walk(uint32_t tag, uint32_t end, Mem&& mem);
@@ -251,7 +258,7 @@ private:
     struct LodMemo {
         uint64_t tex1 = ~0ull;
         uint32_t q = 0;
-        float lod = 0.0f;
+        int level = 0;  // the level the LOD picks (MMIN 3 / 5: its floor)
     };
     LodMemo lod_memo_[4];
     unsigned lod_next_ = 0;
