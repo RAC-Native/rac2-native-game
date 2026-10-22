@@ -1,0 +1,143 @@
+# Builds rac2-native on macOS (arm64), Linux (x86-64 and arm64) and Windows, without the player's disc, and runs the
+# tests that need no game data.
+#
+# The game's code is translated from the player's disc at setup (tools/recomp/recomp.py into build/gen/, ./setup.sh),
+# and no disc is here: without build/gen/, CMake builds everything else (the PS2 hardware layer, the formats, the
+# platform layer, the recompiler's run time, the renderer and the host shell, the setup's tools and the tests) and
+# leaves out rac2-boot and the game's link. These builds catch compile errors on each system and compiler; the game
+# itself is built and checked on a machine with the disc (docs/plan.md).
+#
+# Linux builds in Debian trixie (its SDL3: Ubuntu 24.04 has none), the system of tools/linux/Dockerfile.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS arm64 (Apple clang)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the build's dependencies
+        run: brew install cmake ninja molten-vk vulkan-loader vulkan-headers glslang shaderc sdl3 ffmpeg
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Tests
+        run: |
+          build/rac2-runtime-tests
+          build/rac2-mmi-tests
+
+  linux:
+    name: Linux x86-64 (clang, Debian trixie)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install the build's dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
+            clang lld cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
+      - uses: actions/checkout@v4
+      - name: The setup's scripts
+        run: |
+          bash -n setup.sh
+          bash -n tools/git-hooks/pre-commit
+          python3 -m py_compile tools/setup.py
+          python3 tools/setup.py --help > /dev/null
+          python3 tools/setup.py --check || [ $? -eq 10 ]
+      - name: Configure
+        run: CC=clang CXX=clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Tests
+        run: |
+          build/rac2-runtime-tests
+          build/rac2-mmi-tests
+
+  linux-gcc:
+    name: Linux x86-64 (GCC, Debian trixie)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install the build's dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
+            g++ cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: CC=gcc CXX=g++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Tests
+        run: |
+          build/rac2-runtime-tests
+          build/rac2-mmi-tests
+
+  linux-arm64:
+    name: Linux arm64 (clang, Debian trixie)
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install the build's dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
+            clang lld cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: CC=clang CXX=clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Tests
+        run: |
+          build/rac2-runtime-tests
+          build/rac2-mmi-tests
+
+  windows:
+    # (not blocking yet: the Windows port has not been run on a Windows machine (docs/plan.md, M9); it shows where a
+    # change breaks the Windows build. Make it blocking once it builds)
+    name: Windows (MSYS2 CLANG64, clang, not blocking yet)
+    runs-on: windows-2022
+    continue-on-error: true
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          # (the packages of tools/windows/toolchain.ps1, what setup.cmd installs)
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-python
+            mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-sdl3
+            mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-vulkan-loader
+            mingw-w64-clang-x86_64-shaderc
+            mingw-w64-clang-x86_64-ffmpeg
+      - name: The setup's script
+        run: |
+          python -m py_compile tools/setup.py
+          python tools/setup.py --check || [ $? -eq 10 ]
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+      - name: Build
+        run: cmake --build build -j 4 -- -k 0
+      - name: Tests
+        run: |
+          build/rac2-runtime-tests.exe
+          build/rac2-mmi-tests.exe

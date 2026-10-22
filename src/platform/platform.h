@@ -94,6 +94,8 @@ std::uint64_t thread_id();
 double thread_cpu_ms();
 // `t` as the local time (localtime_r). False on an error.
 bool local_time(std::time_t t, std::tm* out);
+// `t` as UTC (gmtime_r). False on an error.
+bool utc_time(std::time_t t, std::tm* out);
 
 // ---- The process's host settings ----
 

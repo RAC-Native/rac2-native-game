@@ -10,6 +10,7 @@
 #include <runtime/sif/sif_rpc.h>
 
 #include <formats/iso9660.h>
+#include <platform/platform.h>
 
 #include <cctype>
 #include <cstdio>
@@ -123,7 +124,7 @@ void cd_s(uint32_t fno, uint32_t, uint32_t, uint32_t recv, uint32_t rsize) {
     case 0x01: {
         const std::time_t now = std::time(nullptr);
         std::tm t{};
-        localtime_r(&now, &t);
+        platform::local_time(now, &t);
         reply(recv, rsize, {1});
         // sceCdCLOCK: stat, second, minute, hour, pad, day, month, year (BCD)
         const uint8_t clk[8] = {0, bcd(t.tm_sec), bcd(t.tm_min), bcd(t.tm_hour), 0, bcd(t.tm_mday), bcd(t.tm_mon + 1), bcd(t.tm_year % 100)};

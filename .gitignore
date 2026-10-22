@@ -6,3 +6,6 @@
 /build*/
 .DS_Store
 /saves/
+# setup.cmd's private MSYS2 (tools/windows/toolchain.ps1)
+/.toolchain/
+__pycache__/

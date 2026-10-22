@@ -2,10 +2,10 @@
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>
+#include <platform/platform.h>
 
 #include <chrono>
 #include <cstdio>
-#include <execinfo.h>
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
@@ -37,8 +37,7 @@ void unmapped(const char* what, uint32_t a) {
     static const bool stop = std::getenv("RAC2_STOP_UNMAPPED") != nullptr;  // (debugging: a backtrace at the first)
     if (stop) {
         std::fprintf(stderr, "[rc] %s of unmapped %08x\n", what, a);
-        void* frames[24];
-        backtrace_symbols_fd(frames, backtrace(frames, 24), 2);
+        platform::print_backtrace(24);
         std::abort();
     }
     static int n = 0;
@@ -264,8 +263,7 @@ Fn lookup(uint32_t addr) {
     }
     std::fprintf(stderr, "[rc] no function at %08x (overlay %s): add it to tools/recomp/seeds\n", addr,
                  r.overlay ? r.overlay->name : "none");
-    void* frames[24];
-    backtrace_symbols_fd(frames, backtrace(frames, 24), 2);  // (the generated functions on the way: their names hold their addresses)
+    platform::print_backtrace(24);  // (the generated functions on the way: their names hold their addresses)
     std::abort();
 }
 

@@ -82,6 +82,61 @@ void coroutine_resume() { SwitchToFiber(g_co.game); }
 
 void coroutine_yield() { SwitchToFiber(g_co.host); }
 
+// ---- Fibers: Win32 fibers ----
+// The host fiber is the thread's own, made a fiber at its first switch (or the fiber it already runs: the coroutine's,
+// when the kernel's fibers live on it). Each fiber starts with the FPU state of the thread that created it, as
+// fiber_posix.cpp's does, and keeps its own across switches (FIBER_FLAG_FLOAT_SWITCH).
+
+struct Fiber {
+    void* handle = nullptr;
+    void (*entry)(void*) = nullptr;
+    void* arg = nullptr;
+    std::fenv_t env{};
+    unsigned int mxcsr = 0;
+};
+
+namespace {
+Fiber g_host;
+
+void WINAPI fiber_start(void* p) {
+    auto* f = static_cast<Fiber*>(p);
+    std::fesetenv(&f->env);
+    _mm_setcsr(f->mxcsr);
+    f->entry(f->arg);
+    std::abort();  // (an entry must not return)
+}
+}  // namespace
+
+Fiber* fiber_host() { return &g_host; }
+
+Fiber* fiber_create(std::size_t bytes, void (*entry)(void*), void* arg) {
+    auto* f = new Fiber;
+    f->entry = entry;
+    f->arg = arg;
+    std::fegetenv(&f->env);
+    f->mxcsr = _mm_getcsr();
+    // (the reserve is address space only; Windows commits the stack as it grows, a guard page below it)
+    f->handle = CreateFiberEx(0, bytes, FIBER_FLAG_FLOAT_SWITCH, fiber_start, f);
+    if (f->handle == nullptr) {
+        delete f;
+        return nullptr;
+    }
+    return f;
+}
+
+void fiber_destroy(Fiber* f) {
+    if (f == nullptr || f == &g_host) return;
+    DeleteFiber(f->handle);
+    delete f;
+}
+
+void fiber_switch(Fiber* from, Fiber* to) {
+    if (from == to) return;
+    if (from == &g_host && g_host.handle == nullptr)
+        g_host.handle = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
+    SwitchToFiber(to->handle);
+}
+
 // ---- Files ----
 
 std::FILE* open_file(const std::filesystem::path& path, const char* mode) {
@@ -265,6 +320,8 @@ double thread_cpu_ms() {
 }
 
 bool local_time(std::time_t t, std::tm* out) { return localtime_s(out, &t) == 0; }
+
+bool utc_time(std::time_t t, std::tm* out) { return gmtime_s(out, &t) == 0; }
 
 // ---- The process's host settings ----
 
