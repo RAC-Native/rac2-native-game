@@ -54,8 +54,12 @@ uint64_t pass_now() {
 uint64_t pass_area(const gs::Primitive& p) {
     if (p.v.size() < 2) return 1;
     if (p.type == 6 || p.v.size() == 2) return static_cast<uint64_t>(std::fabs((p.v[1].x - p.v[0].x) * (p.v[1].y - p.v[0].y)));
-    const float a = (p.v[1].x - p.v[0].x) * (p.v[2].y - p.v[0].y) - (p.v[2].x - p.v[0].x) * (p.v[1].y - p.v[0].y);
-    return static_cast<uint64_t>(std::fabs(a) * 0.5f);
+    float sum = 0.0f;
+    for (size_t i = 0; i + 2 < p.v.size(); i += 3) {  // (a run: each triangle)
+        const gs::Vertex* v = &p.v[i];
+        sum += std::fabs((v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y)) * 0.5f;
+    }
+    return static_cast<uint64_t>(sum);
 }
 // --- the GS threads -------------------------------------------------------------------------------------------------
 // The GS's work in two stages after the game thread, each on its own thread, fed copies in batches:
@@ -308,7 +312,7 @@ void DrawStage::run() {
                     g_backend->draw(gs, p);
                     PassStat& ps = g_pass[std::min(p.vu_start >> 12, vu1::kStatProgs - 1)];
                     ps.draw_ns += pass_now() - t;
-                    ++ps.prims;
+                    ps.prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
                     ps.pixels += pass_area(p);
                 } else {
                     g_backend->draw(gs, p);
@@ -481,7 +485,7 @@ void note_target(const gs::Primitive& p) {
     const size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
     if (p.v.size() < need) return;
     float miny = p.v[0].y, maxy = p.v[0].y;
-    for (size_t i = 1; i < need; ++i) miny = std::min(miny, p.v[i].y), maxy = std::max(maxy, p.v[i].y);
+    for (size_t i = 1; i < p.v.size(); ++i)  // (a run of triangles: all of them) miny = std::min(miny, p.v[i].y), maxy = std::max(maxy, p.v[i].y);
     if (!(maxy >= 0.0f)) maxy = 0.0f;  // (NaN, or above the buffer: row 0)
     if (!(miny >= 0.0f)) miny = 0.0f;
     const uint32_t sy0 = static_cast<uint32_t>((s.scissor >> 32) & 0x7ff), sy1 = static_cast<uint32_t>((s.scissor >> 48) & 0x7ff);
@@ -740,6 +744,7 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
         g_dual->set_mirror(nullptr);
         g_dual->drop_snapshots();
         gs::Gs* d = g_dual.get();
+        g_dual->set_batch_runs(false);  // (the raster takes one triangle at a time)
         g_dual->set_primitive_sink([d](const gs::Primitive& p) { gs::raster(*d, p); });
         gs.set_mirror(d);
         std::fprintf(stderr, "[dual] vsync %llu: the software copy starts\n", static_cast<unsigned long long>(vs));
@@ -774,8 +779,11 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
 void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
+    // (consecutive triangles of one state as one primitive: VkGs::draw takes them; RAC2_GS_RUNS=0 one at a time)
+    static const char* runs_env = std::getenv("RAC2_GS_RUNS");
+    gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
     gs.set_primitive_sink([&gs](gs::Primitive& p) {
-        ++g_prims;
+        g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
         if (g_stats_on) {
             Stat& st = g_stats[static_cast<uint32_t>(p.st.frame & 0x3fffffffu)];
             ++st.n;

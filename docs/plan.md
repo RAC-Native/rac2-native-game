@@ -43,7 +43,8 @@ The game is playable from the boot to every level on macOS arm64.
   `tools/codegen/vu` (entries, coverage and offsets from capture runs, none of the game's bytes), so a fresh setup
   gets the same recompiled VU programs (`tools/codegen/vu_capture.py` extends the recipes).
 * Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. An image transfer waits for
-  the drawing only when the drawing may still read or write the memory it rewrites (`runtime/recomp/rc_gpu.cpp`). Most
+  the drawing only when the drawing may still read or write the memory it rewrites (`runtime/recomp/rc_gpu.cpp`). Consecutive triangles of one state go from the GS replica to the
+  drawing as one primitive (`RAC2_GS_RUNS=0`: one at a time); on level 22 that halves the drawing's time. Most
   levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 94–101 fps; at most 1 second out of 101 dips
   below 60 (at worst 55).
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling), the screen's shape (4:3, 16:9, 21:9) and the vibration are

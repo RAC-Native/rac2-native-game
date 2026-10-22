@@ -242,7 +242,9 @@ private:
     void ensure_rendering();
     void end_rendering();
     void flush_batch();
-    bool cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark);
+    bool cover(int type, const gs::Vertex* pv, std::size_t nv, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark);
+    void draw_split(gs::Gs& gs, const gs::Primitive& p);
+    gs::Primitive one_;  // (draw_split: one triangle of a run)
     // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
     struct CovSpan {
         int y, xs, xe;
@@ -1336,7 +1338,7 @@ void VkGs::flush_batch() {
 // GS a pixel failing the test writes no Z, and a later primitive behind it still draws over it). The primitive's pixels (the
 // software raster's: centres on whole pixels, the top-left rule, the GS's 1/16 pixel steps) are checked against the batch's
 // (mark false: true when one was covered already) or marked (mark true).
-bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark) {
+bool VkGs::cover(int type, const gs::Vertex* pv, std::size_t nv, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark) {
     cx0 = std::max(cx0, 0);
     cy0 = std::max(cy0, 0);
     cx1 = std::min(cx1, static_cast<int>(kCovWords * 64) - 1);
@@ -1392,8 +1394,8 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
     };
     auto fix = [](float f) { return static_cast<std::int64_t>(std::lround(f * 16.0f)); };
     int x0, y0, x1, y1;
-    if (p.type >= 3 && p.type <= 5) {
-        const std::int64_t X[3] = {fix(p.v[0].x), fix(p.v[1].x), fix(p.v[2].x)}, Y[3] = {fix(p.v[0].y), fix(p.v[1].y), fix(p.v[2].y)};
+    if (type >= 3 && type <= 5) {
+        const std::int64_t X[3] = {fix(pv[0].x), fix(pv[1].x), fix(pv[2].x)}, Y[3] = {fix(pv[0].y), fix(pv[1].y), fix(pv[2].y)};
         const std::int64_t area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
         if (area == 0) return false;
         x0 = std::max(cx0, static_cast<int>((std::min({X[0], X[1], X[2]}) + 15) >> 4));
@@ -1411,7 +1413,7 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
             tl[e] = edy[e] < 0 || (edy[e] == 0 && edx[e] > 0);
         }
         // Z: a plane in the pixels
-        const double z0 = static_cast<double>(p.v[0].z), dz1 = static_cast<double>(p.v[1].z) - z0, dz2 = static_cast<double>(p.v[2].z) - z0;
+        const double z0 = static_cast<double>(pv[0].z), dz1 = static_cast<double>(pv[1].z) - z0, dz2 = static_cast<double>(pv[2].z) - z0;
         const double ar = static_cast<double>(area);
         const double zx = (dz1 * static_cast<double>(Y[2] - Y[0]) - dz2 * static_cast<double>(Y[1] - Y[0])) / ar * 16.0;
         const double zy = (dz2 * static_cast<double>(X[1] - X[0]) - dz1 * static_cast<double>(X[2] - X[0])) / ar * 16.0;
@@ -1440,14 +1442,14 @@ bool VkGs::cover(const gs::Primitive& p, int cx0, int cy0, int cx1, int cy1, int
                 return true;
         }
     } else {
-        const float xa = std::min(p.v[0].x, p.v.back().x), xb = std::max(p.v[0].x, p.v.back().x);
-        const float ya = std::min(p.v[0].y, p.v.back().y), yb = std::max(p.v[0].y, p.v.back().y);
-        const bool spr = p.type == 6;  // (lines and points: their box, a pixel wider)
+        const float xa = std::min(pv[0].x, pv[nv - 1].x), xb = std::max(pv[0].x, pv[nv - 1].x);
+        const float ya = std::min(pv[0].y, pv[nv - 1].y), yb = std::max(pv[0].y, pv[nv - 1].y);
+        const bool spr = type == 6;  // (lines and points: their box, a pixel wider)
         x0 = std::max(cx0, static_cast<int>(spr ? std::ceil(xa) : std::floor(xa)));
         x1 = std::min(cx1, static_cast<int>(std::ceil(xb)) - (spr ? 1 : 0));
         y0 = std::max(cy0, static_cast<int>(spr ? std::ceil(ya) : std::floor(ya)));
         y1 = std::min(cy1, static_cast<int>(std::ceil(yb)) - (spr ? 1 : 0));
-        const double z = spr ? static_cast<double>(p.v.back().z) : 0.0;
+        const double z = spr ? static_cast<double>(pv[nv - 1].z) : 0.0;
         if (!spr) zmode = 0;
         if (x0 <= x1)
             for (int y = y0; y <= y1; ++y)
@@ -1534,19 +1536,35 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (tme_reg && p.tex == nullptr) return;
     const std::size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
     if (p.v.size() < need) return;
+    // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
+    // vertices sample decide the copy) -- one by one
+    const bool run = p.type == 3 && p.v.size() > 3;
+    if (run && tme_reg && rt_at(bits(s.tex0, 0, 14) * 256) != nullptr) {
+        draw_split(gs, p);
+        return;
+    }
     ++st_prims_;
 
-    // the pixels it may touch: its box inside the scissor
+    // the pixels it may touch: its box inside the scissor (a run: its triangles' with finite coordinates)
     const int sx0 = static_cast<int>(bits(s.scissor, 0, 11)), sx1 = static_cast<int>(bits(s.scissor, 16, 11));
     const int sy0 = static_cast<int>(bits(s.scissor, 32, 11)), sy1 = static_cast<int>(bits(s.scissor, 48, 11));
-    float minx = p.v[0].x, maxx = p.v[0].x, miny = p.v[0].y, maxy = p.v[0].y;
-    for (std::size_t i = 1; i < need; ++i) {
-        minx = std::min(minx, p.v[i].x);
-        maxx = std::max(maxx, p.v[i].x);
-        miny = std::min(miny, p.v[i].y);
-        maxy = std::max(maxy, p.v[i].y);
+    auto finite = [](const gs::Vertex* v, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i)
+            if (!std::isfinite(v[i].x) || !std::isfinite(v[i].y)) return false;
+        return true;
+    };
+    float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
+    for (std::size_t t = 0; t + need <= p.v.size(); t += need) {
+        if (!finite(&p.v[t], need)) continue;
+        for (std::size_t i = t; i < t + need; ++i) {
+            minx = std::min(minx, p.v[i].x);
+            maxx = std::max(maxx, p.v[i].x);
+            miny = std::min(miny, p.v[i].y);
+            maxy = std::max(maxy, p.v[i].y);
+        }
+        if (!run) break;
     }
-    if (!(std::isfinite(minx) && std::isfinite(maxx) && std::isfinite(miny) && std::isfinite(maxy))) return;
+    if (!(minx <= maxx && miny <= maxy)) return;
     const int bx0 = std::max({sx0, 0, static_cast<int>(std::floor(minx))}), bx1 = std::min({sx1, static_cast<int>(fbw * 64) - 1, static_cast<int>(std::ceil(maxx))});
     const int by0 = std::max({sy0, 0, static_cast<int>(std::floor(miny))}), by1 = std::min({sy1, static_cast<int>(kRtRows) - 1, static_cast<int>(std::ceil(maxy))});
     if (bx0 > bx1 || by0 > by1) return;
@@ -1963,7 +1981,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     static const bool no_one_half = std::getenv("RAC2_NO_ONE_HALF") != nullptr;  // (testing)
     if (two && !no_one_half && (!tme_reg || arange_img != nullptr)) {
         std::uint32_t vlo = 255, vhi = 0;
-        for (std::size_t i = 0; i < need; ++i) {
+        for (std::size_t i = 0; i < p.v.size(); ++i) {
             vlo = std::min<std::uint32_t>(vlo, p.v[i].a);
             vhi = std::max<std::uint32_t>(vhi, p.v[i].a);
         }
@@ -2061,17 +2079,39 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool reads = (k.pad & 1u) != 0;
     const bool cov = (two || reads) && !two_exact_ && !no_cover;
     const int zmode = !zte || ztst == 1 || reads ? 0 : ztst == 2 ? 1 : 2;
-    if (cov && cover(p, sx0, sy0, sx1, sy1, zmode, false)) {  // (a pixel the batch covers already: the batch drawn first)
+    if (p.type == 3) {  // (a run: its triangles in order, those with finite coordinates)
+        const std::size_t n = p.v.size() / 3;
+        if (!cov) {
+            std::size_t m = 0;
+            for (std::size_t t = 0; t < n; ++t) m += finite(&p.v[3 * t], 3) ? 1 : 0;
+            GsVertex* o = add(k, two ? &k2 : nullptr, static_cast<std::uint32_t>(3 * m));
+            if (o == nullptr) return;
+            for (std::size_t t = 0; t < n; ++t) {
+                const gs::Vertex* v = &p.v[3 * t];
+                if (!finite(v, 3)) continue;
+                for (int i = 0; i < 3; ++i) put(*o++, v[i], flat ? v[2] : v[i]);
+            }
+            return;
+        }
+        for (std::size_t t = 0; t < n; ++t) {
+            const gs::Vertex* v = &p.v[3 * t];
+            if (!finite(v, 3)) continue;
+            if (cover(3, v, 3, sx0, sy0, sx1, sy1, zmode, false)) {  // (a pixel the batch covers already: the batch drawn first)
+                flush_batch();
+                ++st_two_breaks_;
+            }
+            GsVertex* o = add(k, two ? &k2 : nullptr, 3);
+            if (o == nullptr) return;
+            for (int i = 0; i < 3; ++i) put(o[i], v[i], flat ? v[2] : v[i]);
+            cover(3, v, 3, sx0, sy0, sx1, sy1, zmode, true);
+        }
+        return;
+    }
+    if (cov && cover(p.type, p.v.data(), p.v.size(), sx0, sy0, sx1, sy1, zmode, false)) {  // (a pixel the batch covers already: the batch drawn first)
         flush_batch();
         ++st_two_breaks_;
     }
     switch (p.type) {
-    case 3: case 4: case 5: {
-        GsVertex* o = add(k, two ? &k2 : nullptr, 3);
-        if (o == nullptr) return;
-        for (int i = 0; i < 3; ++i) put(o[i], p.v[i], flat ? p.v[2] : p.v[i]);
-        break;
-    }
     case 6: {
         const gs::Vertex& v0 = p.v[0];
         const gs::Vertex& v1 = p.v[1];
@@ -2128,7 +2168,34 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         break;
     }
     }
-    if (cov) cover(p, sx0, sy0, sx1, sy1, zmode, true);
+    if (cov) cover(p.type, p.v.data(), p.v.size(), sx0, sy0, sx1, sy1, zmode, true);
+}
+
+// a run's triangles drawn one by one
+void VkGs::draw_split(gs::Gs& gs, const gs::Primitive& p) {
+    gs::Primitive& o = one_;
+    o.type = 3;
+    o.st = p.st;
+    o.tex = p.tex;
+    o.mip_lo = p.mip_lo;
+    o.mip_n = p.mip_n;
+    for (int l = 0; l < 3; ++l) {
+        o.mip_tex0[l] = p.mip_tex0[l];
+        o.mip_tex[l] = p.mip_tex[l];
+    }
+    o.vu = p.vu;
+    o.moby = p.moby;
+    o.wide = p.wide;
+    o.sub = p.sub;
+    o.vu_start = p.vu_start;
+    o.fx = p.fx;
+    o.fx_id = p.fx_id;
+    for (std::size_t t = 0; t + 3 <= p.v.size(); t += 3) {
+        o.v.assign(p.v.begin() + static_cast<std::ptrdiff_t>(t), p.v.begin() + static_cast<std::ptrdiff_t>(t + 3));
+        draw(gs, o);
+    }
+    o.tex.reset();
+    for (auto& m : o.mip_tex) m.reset();
 }
 
 void VkGs::upload(gs::Gs& gs, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t x, std::uint32_t y, std::uint32_t w,

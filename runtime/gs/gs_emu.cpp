@@ -826,8 +826,30 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         if (sub_drop_) ++sub_dropped_;
         p.fx = fx_now_;
         p.fx_id = fx_id_;
-        if (prim_sink_) prim_sink_(p);
-        else prims_.push_back(std::move(p));
+        if (batch_runs_ && prim_sink_) {
+            constexpr size_t kRunMax = 3 * 256;
+            const bool same = run_open_ && p.type == 3 && run_.v.size() < kRunMax && std::memcmp(&run_.st, &p.st, sizeof(DrawState)) == 0 &&
+                              run_.tex == p.tex && run_.mip_lo == p.mip_lo && run_.mip_n == p.mip_n &&
+                              std::memcmp(run_.mip_tex0, p.mip_tex0, sizeof p.mip_tex0) == 0 && run_.mip_tex[0] == p.mip_tex[0] &&
+                              run_.mip_tex[1] == p.mip_tex[1] && run_.mip_tex[2] == p.mip_tex[2] && run_.vu == p.vu &&
+                              run_.vu_start == p.vu_start && run_.moby == p.moby && run_.sub == p.sub && run_.wide == p.wide &&
+                              run_.fx == p.fx && run_.fx_id == p.fx_id;
+            if (same) {
+                run_.v.insert(run_.v.end(), p.v.begin(), p.v.end());
+            } else {
+                flush_run();
+                if (p.type == 3) {
+                    std::swap(run_, kick_);
+                    run_open_ = true;
+                } else {
+                    prim_sink_(p);
+                }
+            }
+        } else if (prim_sink_) {
+            prim_sink_(p);
+        } else {
+            prims_.push_back(std::move(p));
+        }
     }
     switch (type) {
     case 2: queue_.erase(queue_.begin(), queue_.end() - 1); break;
@@ -867,6 +889,7 @@ void Gs::write_reg(uint32_t reg, uint64_t v) {
         break;
     }
     case 0x53:  // TRXDIR: host -> local
+        flush_run();
         if (g_xfer_trace)
             std::fprintf(stderr, "[xfer] dir %u bitbltbuf %016llx trxpos %016llx trxreg %016llx (after %zu prims)\n",
                          static_cast<unsigned>(bits(v, 0, 2)), (unsigned long long)regs_[0x50], (unsigned long long)regs_[0x51],
@@ -1169,6 +1192,7 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             i += run - 1;
         }
     }
+    flush_run();
 }
 
 void Gs::vif_stream(const uint8_t* p, uint32_t n, bool) {

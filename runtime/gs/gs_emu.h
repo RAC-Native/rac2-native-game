@@ -160,6 +160,9 @@ public:
     // sink leaves in it
     using PrimitiveSink = std::function<void(Primitive&)>;
     void set_primitive_sink(PrimitiveSink sink) { prim_sink_ = std::move(sink); }
+    // (host, with a sink) consecutive triangles of the same state handed on as one primitive (type 3, 3n vertices), within
+    // one gif() call: the sink and the drawing work once per run, not once per triangle
+    void set_batch_runs(bool on) { batch_runs_ = on; }
     // (testing) another GS replica fed the same GIF data (RAC2_DUAL: the software raster beside the GPU's); a copy of
     // this one drops its texture snapshots (the memory it was copied from may have changed under them)
     void set_mirror(Gs* m) { mirror_ = m; }
@@ -265,6 +268,13 @@ private:
     std::vector<uint64_t> sq_across_;
     uint32_t vu_start_ = 0;   // (its program's micro address)
     Primitive kick_;          // (vertex_kick's primitive, handed to the sink)
+    Primitive run_;           // (batch_runs_: the triangles of one state so far, not handed on yet)
+    bool run_open_ = false, batch_runs_ = false;
+    void flush_run() {
+        if (!run_open_) return;
+        run_open_ = false;
+        prim_sink_(run_);
+    }
     // (vertex_kick's last LODs, by TEX1 and Q's bits: a strip's vertices come back in the next kicks)
     struct LodMemo {
         uint64_t tex1 = ~0ull;
