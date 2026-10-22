@@ -107,6 +107,7 @@ template <typename T> void EeInterpreter::store(uint32_t addr, T v) {
         if ((addr & 0x1FFF0000u) == 0x10000000u) hw_write(addr & 0x1FFFFFFCu, static_cast<uint32_t>(v));
         return;
     }
+    if (undo_log_) note_write(addr, sizeof(T), p);
     std::memcpy(p, &v, sizeof(T));
     if (write_log_) write_log_->push_back({addr, sizeof(T)});
     if (watch_ != 0 && watch_ - (addr & ~3u) < sizeof(T) + (addr & 3u)) {  // debugging: who writes the watched word
@@ -197,8 +198,12 @@ void EeInterpreter::dma_spr(int ch) {
             uint8_t* r = static_cast<uint8_t*>(ee_interp_ptr((ram + q * 16) & ~15u));
             if (!r) break;
             uint8_t* s = spr + ((sadr + q * 16) & 0x3ff0u);
-            if (ch == 9) std::memcpy(s, r, 16);
-            else { std::memcpy(r, s, 16); if (write_log_) write_log_->push_back({(ram + q * 16) & ~15u, 16}); }
+            if (ch == 9) { if (undo_log_) note_write(SPR_BASE + ((sadr + q * 16) & 0x3ff0u), 16, s); std::memcpy(s, r, 16); }
+            else {
+                if (undo_log_) note_write((ram + q * 16) & ~15u, 16, r);
+                std::memcpy(r, s, 16);
+                if (write_log_) write_log_->push_back({(ram + q * 16) & ~15u, 16});
+            }
         }
         sadr = (sadr + n * 16) & 0x3ff0u;
     };
@@ -238,14 +243,30 @@ void EeInterpreter::store128(uint32_t addr, const u128& v) {
     store<uint64_t>(addr + 8, v.hi);
 }
 
+void EeInterpreter::note_write(uint32_t addr, uint32_t size, const void* p) {
+    Undo u{addr, size, {}};
+    std::memcpy(u.old, p, size);
+    undo_log_->push_back(u);
+}
+
+void EeInterpreter::undo(const std::vector<Undo>& log) {
+    for (auto it = log.rbegin(); it != log.rend(); ++it)
+        if (void* p = ee_interp_ptr(it->addr)) std::memcpy(p, it->old, it->size);
+}
+
 bool EeInterpreter::call(uint32_t addr, std::initializer_list<uint32_t> args, uint32_t gp, uint64_t max_instructions) {
-    error_.clear();
-    executed_ = 0;
-    call_stack_.assign(1, addr);
     int r = 4;
     for (uint32_t a : args) { if (r <= 11) cpu_.set32(r++, static_cast<int32_t>(a)); }
     cpu_.set32(28, static_cast<int32_t>(gp));
     if (cpu_.r32(29) == 0) cpu_.set32(29, static_cast<int32_t>(STACK_TOP - 64));
+    return run(addr, max_instructions);
+}
+
+bool EeInterpreter::run(uint32_t addr, uint64_t max_instructions) {
+    error_.clear();
+    executed_ = 0;
+    call_stack_.assign(1, addr);
+    cpu_.vu0 = &vu0_;
     cpu_.set32(31, static_cast<int32_t>(RETURN_MAGIC));
     cpu_.pc = addr;
     while (cpu_.pc != RETURN_MAGIC) {

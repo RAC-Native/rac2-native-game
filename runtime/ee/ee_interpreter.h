@@ -67,6 +67,9 @@ public:
     // unsupported instruction or when `max_instructions` is exceeded.
     bool call(uint32_t addr, std::initializer_list<uint32_t> args = {}, uint32_t gp = 0x00166c00,
               uint64_t max_instructions = 50'000'000);
+    // Run the function at `addr` from the registers as cpu() holds them (all of them: the caller's, e.g. the generated
+    // code's context), $ra set to return here. False as for call().
+    bool run(uint32_t addr, uint64_t max_instructions = 50'000'000);
 
     EeCpu& cpu() { return cpu_; }
     VUState& vu0() { return vu0_; }
@@ -82,6 +85,13 @@ public:
 
     // Optional: record every memory write (address, size) for oracle diffs.
     void set_write_log(std::vector<std::pair<uint32_t, uint32_t>>* log) { write_log_ = log; }
+    // Optional: every memory write with the bytes it replaced, in order (undone in reverse: the memory as before).
+    struct Undo {
+        uint32_t addr, size;
+        uint8_t old[16];
+    };
+    void set_undo_log(std::vector<Undo>* log) { undo_log_ = log; }
+    static void undo(const std::vector<Undo>& log);
     // Debugging: print the pc and call stack of every store to this word (0: off).
     void set_watch(uint32_t addr) { watch_ = addr & ~3u; }
     // Debugging: print the FPU registers whenever the pc reaches one of these addresses.
@@ -128,6 +138,8 @@ private:
     std::unordered_set<uint32_t>* cover_ = nullptr;
     std::vector<uint8_t> stack_;
     std::vector<std::pair<uint32_t, uint32_t>>* write_log_ = nullptr;
+    std::vector<Undo>* undo_log_ = nullptr;
+    void note_write(uint32_t addr, uint32_t size, const void* p);
     std::vector<std::pair<uint32_t, uint32_t>>* read_log_ = nullptr;
     uint32_t read_lo_ = 0, read_hi_ = 0;
     std::string error_;

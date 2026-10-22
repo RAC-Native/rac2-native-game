@@ -61,7 +61,7 @@ Not done yet:
 * Linux: the window (`rac2-native`) has not been tried on a real GPU driver yet. The GS needs
   `VK_KHR_dynamic_rendering_local_read` (Mesa has it), or its `RAC2_NO_LOCAL_READ` fallback. x86-64 and Windows
   are not built yet.
-* There are no hand ports yet. The oracle exists (`RAC2_ORACLE`) but has not been used on the game's code.
+* Hand ports have just started: `rand` (`src/game/libc.cpp`), proved by the oracle (`RAC2_ORACLE`, docs/oracle.md).
 * Headless runs are not deterministic past ~1400 vsync, because of the host clock. Long regressions therefore
   compare the GPU and software rendering of the same frame, not a run against a recording.
 
@@ -79,4 +79,4 @@ Not done yet:
 | M7 | FMV movies | done (high level, no IPU model) |
 | M8 | Self-contained setup: the VU programs rebuilt from the disc | done |
 | M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 runs headless |
-| M10 | Hand ports, proved by the oracle | |
+| M10 | Hand ports, proved by the oracle | started: the oracle runs in the game; first port `rand` |

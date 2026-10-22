@@ -15,7 +15,6 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     message(FATAL_ERROR "rac2-native builds with clang or GCC; this is ${CMAKE_CXX_COMPILER_ID}.")
 endif()
 
-option(RAC2_ORACLE "Build the oracle (each port checked against the original code)" OFF)
 option(RAC2_DEVTOOLS "Build the debug tools (src/_devtools)" ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
@@ -152,6 +151,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_gpu.cpp
     runtime/recomp/rc_pad.cpp
+    runtime/recomp/rc_oracle.cpp
 )
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats)
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
@@ -171,7 +171,8 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     # (the VU micro programs, tools/codegen/gen_vu.py: the game's hottest code, optimised)
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
-    add_library(rac2_game STATIC src/host/game.cpp)
+    # (the hand ports, src/game: in place of generated functions, proved by the oracle)
+    add_library(rac2_game STATIC src/host/game.cpp src/game/ports.cpp src/game/libc.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
     add_executable(rac2-boot src/host/boot_main.cpp)

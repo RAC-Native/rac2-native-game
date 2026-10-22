@@ -2,6 +2,7 @@
 #include "host/game.h"
 
 #include <formats/iso9660.h>
+#include <game/ports.h>
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
@@ -74,6 +75,7 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     rc::libkernel_register();
     rc::game_register();
     rc::pad_register();
+    game::ports_register();
     rc::iop_start(&iso, iso_path.c_str());
     rc::hw_install();
     rc::gpu_install();
