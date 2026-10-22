@@ -103,11 +103,9 @@ jobs:
           build/rac2-mmi-tests
 
   windows:
-    # (not blocking yet: the Windows port has not been run on a Windows machine (docs/plan.md, M9); it shows where a
-    # change breaks the Windows build. Make it blocking once it builds)
-    name: Windows (MSYS2 CLANG64, clang, not blocking yet)
+    # (the build and the tests; the game itself has not been run on a Windows machine yet: docs/plan.md, M9)
+    name: Windows (MSYS2 CLANG64, clang)
     runs-on: windows-2022
-    continue-on-error: true
     defaults:
       run:
         shell: msys2 {0}
@@ -136,7 +134,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
       - name: Build
-        run: cmake --build build -j 4 -- -k 0
+        run: cmake --build build -j 4
       - name: Tests
         run: |
           build/rac2-runtime-tests.exe
