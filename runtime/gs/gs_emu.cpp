@@ -1193,8 +1193,10 @@ void Gs::vif_stream(const uint8_t* p, uint32_t n, bool) {
             vu1::Vu1& vu = vu1::vu1_global();
             const uint32_t nb = vu1::vif_data_bytes(vu, code);
             if (nb == 0 || i + nb <= n) vu1::vif1_command(vu, code, p + i, [this](const uint8_t* d, uint32_t q) {
-                if (gif_out_ != nullptr) gif_out_(d, q, true, vu1::g_last_start);
-                else gif_kicked(d, q, true, vu1::g_last_start);
+                // (the start, and above it the program's index: RAC2_PASS_STATS)
+                const uint32_t tag = vu1::g_last_start | vu1::g_last_prog << 12;
+                if (gif_out_ != nullptr) gif_out_(d, q, true, tag);
+                else gif_kicked(d, q, true, tag);
             });
             i += nb;
         }

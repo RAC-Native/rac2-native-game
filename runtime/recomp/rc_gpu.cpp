@@ -37,6 +37,26 @@ struct Stat {
 };
 std::map<uint32_t, Stat> g_stats;
 const bool g_stats_on = std::getenv("RAC2_GPU_STATS") != nullptr;
+
+// (testing, RAC2_PASS_STATS=<from vsync>) the GS replica's and the drawing's time, primitives and pixels per VU1 program
+// (vu1::g_last_prog; 0: the EE's own GIF data), from that vsync to the end (pass_report)
+struct PassStat {
+    uint64_t gs_ns = 0, draw_ns = 0, prims = 0, pixels = 0;
+};
+const long g_pass_from = std::getenv("RAC2_PASS_STATS") != nullptr ? std::atol(std::getenv("RAC2_PASS_STATS")) : -1;
+std::atomic<bool> g_pass_on{false};
+PassStat g_pass[vu1::kStatProgs];
+uint64_t g_pass_vsyncs = 0;
+uint64_t pass_now() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+// a primitive's area in pixels (its bounding box for a sprite, its triangle's area; lines and points 1)
+uint64_t pass_area(const gs::Primitive& p) {
+    if (p.v.size() < 2) return 1;
+    if (p.type == 6 || p.v.size() == 2) return static_cast<uint64_t>(std::fabs((p.v[1].x - p.v[0].x) * (p.v[1].y - p.v[0].y)));
+    const float a = (p.v[1].x - p.v[0].x) * (p.v[2].y - p.v[0].y) - (p.v[2].x - p.v[0].x) * (p.v[1].y - p.v[0].y);
+    return static_cast<uint64_t>(std::fabs(a) * 0.5f);
+}
 // --- the GS threads -------------------------------------------------------------------------------------------------
 // The GS's work in two stages after the game thread, each on its own thread, fed copies in batches:
 //   the VU1 stage: the VIF1 data (VIF codes, the VU1 programs), the path 3 GIF data passed on in their order;
@@ -283,7 +303,16 @@ void DrawStage::run() {
                     for (int l = 0; l < 3; ++l)
                         if (p.mip_tex[l] != nullptr) p.mip_tex[l] = gs.texture_at_kick(p.mip_tex0[l], p.st.texa);
                 }
-                g_backend->draw(gs, p);
+                if (g_pass_on.load(std::memory_order_relaxed)) {
+                    const uint64_t t = pass_now();
+                    g_backend->draw(gs, p);
+                    PassStat& ps = g_pass[std::min(p.vu_start >> 12, vu1::kStatProgs - 1)];
+                    ps.draw_ns += pass_now() - t;
+                    ++ps.prims;
+                    ps.pixels += pass_area(p);
+                } else {
+                    g_backend->draw(gs, p);
+                }
                 p.tex.reset();
                 for (auto& m : p.mip_tex) m.reset();
                 break;
@@ -398,6 +427,7 @@ std::vector<Pending> g_pending;
 bool g_download = false;  // (since the drawing was last idle) it may download a target to the memory
 uint64_t g_gen = 0;        // bumped when the targets' or the marked rows' bounds change (note_reread's last answer stands)
 std::vector<std::pair<uint32_t, uint32_t>> g_pending_scratch;
+
 
 bool overlaps(const std::vector<MemRange>& v, uint32_t lo, uint32_t hi) {
     for (const MemRange& r : v)
@@ -569,7 +599,10 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     } else if (g_gs_thread.split()) {
         std::unique_lock<std::mutex> lock(g_mem_mu);
         g_gs_lock = &lock;
+        const bool pass = g_pass_on.load(std::memory_order_relaxed);
+        const uint64_t t = pass ? pass_now() : 0;
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+        if (pass) g_pass[k == Stage::kVuKick ? std::min(start >> 12, vu1::kStatProgs - 1) : 0].gs_ns += pass_now() - t;
         g_gs_lock = nullptr;
     } else {
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
@@ -876,9 +909,38 @@ void gpu_install() {
     }
 }
 
+// (RAC2_PASS_STATS) the time per VU1 program, per vsync, its heaviest first
+void pass_report() {
+    if (g_pass_vsyncs == 0) return;
+    struct Row {
+        uint32_t prog;
+        double vu, gs, draw;
+    };
+    std::vector<Row> rows;
+    const double per = 1e-6 / static_cast<double>(g_pass_vsyncs);  // (ms per vsync)
+    double tvu = 0, tgs = 0, tdr = 0;
+    for (uint32_t i = 0; i < vu1::kStatProgs; ++i) {
+        const PassStat& ps = g_pass[i];
+        const double vu = static_cast<double>(vu1::g_prog_ns[i]) * per, gs = static_cast<double>(ps.gs_ns) * per, dr = static_cast<double>(ps.draw_ns) * per;
+        if (vu + gs + dr == 0 && ps.prims == 0) continue;
+        rows.push_back({i, vu, gs, dr});
+        tvu += vu, tgs += gs, tdr += dr;
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.gs + a.draw > b.gs + b.draw; });
+    std::fprintf(stderr, "[pass] %llu vsyncs; ms per vsync: VU1 %.2f, GS replica %.2f, drawing %.2f\n", (unsigned long long)g_pass_vsyncs, tvu, tgs, tdr);
+    std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
+    for (const Row& r : rows) {
+        const PassStat& ps = g_pass[r.prog];
+        std::fprintf(stderr, "[pass] %-28s %7.2f %7.2f %7.2f %9.0f %11.0f %8.1f\n", vu1::program_name(r.prog), r.vu, r.gs, r.draw,
+                     static_cast<double>(ps.prims) / g_pass_vsyncs, static_cast<double>(ps.pixels) / g_pass_vsyncs,
+                     static_cast<double>(vu1::g_prog_runs[r.prog]) / g_pass_vsyncs);
+    }
+}
+
 void gpu_stop() {
     g_gs_thread.stop();
     gs::gs_global().set_gif_out(nullptr);
+    if (g_pass_on.exchange(false)) pass_report();
 }
 
 uint64_t gpu_primitives() { return g_prims; }
@@ -904,6 +966,13 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     static const char* dir = std::getenv("RAC2_DUMP_FRAMES");
     static const int every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
     const uint64_t vs = kernel_vsyncs();
+    if (g_pass_from >= 0 && vs >= static_cast<uint64_t>(g_pass_from)) {
+        if (!g_pass_on.exchange(true)) {
+            std::fill(std::begin(vu1::g_prog_ns), std::end(vu1::g_prog_ns), 0);
+            std::fill(std::begin(vu1::g_prog_runs), std::end(vu1::g_prog_runs), 0);
+        }
+        ++g_pass_vsyncs;
+    }
     if (g_stats_on && vs % 60 == 0) {
         std::fprintf(stderr, "[gpu] vsync %llu:", static_cast<unsigned long long>(vs));
         for (const auto& [frame, st] : g_stats)

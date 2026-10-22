@@ -276,6 +276,8 @@ int replay(const char* path) {
 bool g_force_interpreter = false;
 bool g_interpreter_fallback = false;
 thread_local uint32_t g_last_start = 0;
+thread_local uint32_t g_last_prog = 0;
+uint64_t g_prog_ns[kStatProgs], g_prog_runs[kStatProgs];
 KickSink g_kick_tap;
 StartHook g_start_hook;
 
@@ -554,8 +556,14 @@ void verify_port(Vu1& vu, uint32_t start, const Registered& port, const std::fun
 }
 }  // namespace
 
+const char* program_name(uint32_t prog) {
+    if (prog == 0) return "(EE: GIF path 2/3)";
+    return prog <= registry().size() ? registry()[prog - 1].name : "(interpreter)";
+}
+
 void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     g_last_start = start;
+    g_last_prog = kStatProgs - 1;  // (no port: the interpreter, or skipped)
     vu.top = vu.tops;
     vu.itop = vu.itops;
     vu.dbf = !vu.dbf;
@@ -567,7 +575,10 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
         *g_badcap = vu;
         g_badcap_start = start;
     }
+    // (testing, RAC2_VU1_DROP=<text>) the kicks of the programs whose name holds the text are dropped: what they draw
+    static const char* const drop = std::getenv("RAC2_VU1_DROP");
     auto kick_at = [&vu, &kick, start](uint32_t addr) {
+        if (drop != nullptr && std::strstr(program_name(g_last_prog), drop) != nullptr) return;
         const uint32_t qwc = gif_packet_qwc(vu.st, addr);
         if (trace_on()) std::fprintf(stderr, "[VU1] kick %03x qwc %u\n", addr, qwc);
         std::vector<uint8_t> buf(static_cast<size_t>(qwc) * 16);
@@ -598,13 +609,22 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     if (!interp) {
         const Registered* found = port_at(vu, start);
         if (found != nullptr) {
+            g_last_prog = std::min<uint32_t>(static_cast<uint32_t>(found - registry().data()) + 1, kStatProgs - 2);
             if (g_start_hook && g_start_hook(vu, start, found->hash, found->fn, kick_at)) return;
             static const bool verify = std::getenv("RAC2_VU1_VERIFY") != nullptr;
             if (verify) {
                 verify_port(vu, start, *found, kick_at);
                 return;
             }
-            found->fn(vu.st, start, kick_at);
+            static const bool pass_stats = std::getenv("RAC2_PASS_STATS") != nullptr;
+            if (pass_stats) {
+                const auto t0 = std::chrono::steady_clock::now();
+                found->fn(vu.st, start, kick_at);
+                g_prog_ns[g_last_prog] += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                ++g_prog_runs[g_last_prog];
+            } else {
+                found->fn(vu.st, start, kick_at);
+            }
             if (trace_on()) std::fprintf(stderr, "[VU1] ran %s start %03x: vi11 %d vi13 %d\n", found->name, start, vu.st.vi[11], vu.st.vi[13]);
             return;
         }

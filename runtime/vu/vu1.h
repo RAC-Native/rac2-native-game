@@ -40,6 +40,12 @@ extern bool g_force_interpreter;
 // A start on code with no port runs on the interpreter (instead of being skipped).
 extern bool g_interpreter_fallback;
 extern thread_local uint32_t g_last_start;  // the micro address of the program started last on this thread (testing)
+// (testing, RAC2_PASS_STATS) the program started last on this thread: its port's index + 1 (program_name), 0 for none
+extern thread_local uint32_t g_last_prog;
+const char* program_name(uint32_t prog);
+// (testing, RAC2_PASS_STATS) the VU1 time per program (ns), indexed as g_last_prog; at most kStatProgs
+constexpr uint32_t kStatProgs = 512;
+extern uint64_t g_prog_ns[kStatProgs], g_prog_runs[kStatProgs];
 extern KickSink g_kick_tap;
 using StartHook = std::function<bool(Vu1& vu, uint32_t start, uint64_t hash, ProgramFn fn, const std::function<void(uint32_t)>& kick)>;
 extern StartHook g_start_hook;
