@@ -28,6 +28,16 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(-Wno-unknown-warning-option -Wno-gnu-zero-variadic-macro-arguments -Wno-nested-anon-types -Wno-gnu-anonymous-struct)
 endif()
 
+# Windows (MinGW-w64, with clang or GCC: MSYS2's CLANG64 environment, setup.cmd)
+if(WIN32)
+    enable_language(RC)  # (the program's manifest: src/platform/win32/)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+    # (GCC's assembler needs the large object format for the biggest generated sources; clang picks it itself)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        add_compile_options(-Wa,-mbig-obj)
+    endif()
+endif()
+
 include(cmake/dependencies.cmake)
 
 # ---- third_party/ (THIRD_PARTY_NOTICES.md) ----
@@ -139,6 +149,16 @@ target_link_libraries(rac2_render PUBLIC SDL3::SDL3 PRIVATE Vulkan::Vulkan imgui
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
 target_link_libraries(rac2-native PRIVATE rac2_render imgui SDL3::SDL3)
+if(WIN32)
+    target_sources(rac2-native PRIVATE src/platform/win32/rac2-native.rc)
+    # the DLLs it uses that are not Windows' own (SDL3, FFmpeg, the C++ runtime: MSYS2's) copied beside the program,
+    # so that it starts on its own (a double click, without MSYS2's PATH)
+    get_filename_component(RAC2_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    add_custom_command(TARGET rac2-native POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rac2-native>" "-DSEARCH_DIR=${RAC2_COMPILER_BIN}"
+                "-DOBJDUMP=${CMAKE_OBJDUMP}" -P "${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake"
+        VERBATIM)
+endif()
 
 # ==== The static recompiler's run time (ADR 1) and the generated code ====
 add_library(rac2_recomp STATIC
@@ -191,6 +211,11 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2-boot PRIVATE rac2_render_gs rac2_render)
     target_compile_definitions(rac2-boot PRIVATE RAC2_HAVE_GPU_GS=1)
     target_compile_definitions(rac2-native PRIVATE RAC2_HAVE_GAME=1)
+    if(WIN32)
+        # a main thread's stack of 64 MB reserved (Linux gives 8 MB or more, Windows 1 MB), as rac1-native's
+        target_link_options(rac2-native PRIVATE -Wl,--stack,67108864)
+        target_link_options(rac2-boot PRIVATE -Wl,--stack,67108864)
+    endif()
 else()
     message(STATUS "rac2: no generated code in ${RAC2_GEN_DIR} (tools/recomp/recomp.py): rac2-boot not built")
 endif()

@@ -1,0 +1,98 @@
+# Setup
+
+From a fresh clone and your own disc image to the game, with one command: **`./setup.sh`** on macOS and Linux,
+**`setup.cmd`** on Windows. Both run `tools/setup.py`, which:
+
+1. checks the system and says what to install (with the command to run);
+2. checks your disc image (and remembers its path in `assets/iso-path.txt`);
+3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`);
+4. builds the game (`build/rac2-native`);
+5. offers to start the game.
+
+It can be run again at any time (after a `git pull`, say): the build only recompiles what changed, and the code is
+translated again only when the disc or the recompiler's sources (`tools/recomp/`, `tools/codegen/`, `tools/disc/`)
+changed since it last ran. The record is `assets/setup-state.json`. Nothing it makes goes into the repository (the
+`tools/git-hooks/pre-commit` hook refuses it: `git config core.hooksPath tools/git-hooks` once per clone).
+
+## What you need
+
+### Your game disc, as an ISO image
+
+*Ratchet & Clank: Going Commando*, the North American disc (`SCUS-97268`, v1.01), as a plain `.iso` dump (not
+`.chd`, `.cso` or `.bin`/`.cue`). The European and Japanese discs are recognised but not supported yet.
+
+### The tools and libraries
+
+| | macOS | Debian / Ubuntu | Fedora | Arch |
+|---|---|---|---|---|
+| build | `cmake ninja` (Homebrew), Apple's clang | `cmake ninja-build clang lld pkg-config` | `cmake ninja-build clang lld pkgconf-pkg-config` | `cmake ninja clang lld pkgconf` |
+| Vulkan | `molten-vk vulkan-loader vulkan-headers` | `libvulkan-dev` | `vulkan-loader-devel vulkan-headers` | `vulkan-icd-loader vulkan-headers` |
+| shaders | `glslang shaderc` | `glslc` | `glslc` | `shaderc` |
+| window, sound, gamepads | `sdl3` | `libsdl3-dev` | `SDL3-devel` | `sdl3` |
+| movies (optional) | `ffmpeg` | `libavcodec-dev` | `libavcodec-free-devel` | `ffmpeg` |
+| Vulkan driver | (MoltenVK) | `mesa-vulkan-drivers` (or the GPU vendor's) | `mesa-vulkan-drivers` | your GPU's (`vulkan-radeon`, `vulkan-intel`, NVIDIA's) |
+
+The setup lists what is missing and prints the command that installs it (on Linux it offers to run it; on macOS it
+runs `brew install` when you agree). Python 3.8 or newer runs the setup. SDL3 is in Debian trixie and Ubuntu 25.04 or
+newer, not in Ubuntu 24.04. Without FFmpeg the game is built without the movies (`-DRAC2_MOVIES=OFF`).
+
+## Step by step
+
+```sh
+git clone git@github.com:RAC-Native/rac2-native-game.git && cd rac2-native-game
+./setup.sh --iso ~/Games/going-commando.iso
+```
+
+Then, to play: `./build/rac2-native <your image>.iso` (the setup prints the line, and offers to start it).
+
+How long it takes: about 5 minutes on an M3 Max, about 11 on 6 arm64 cores (README.md). The build uses one compile
+job per core, but no more than one per GB of free memory (the generated code's largest files need about that).
+
+### All the options
+
+| | |
+|---|---|
+| `--iso <path>` | your disc image (the first time; later runs use the one remembered, or `RAC2_ISO`) |
+| `--force` | translate the game's code again, even if it is up to date |
+| `-j N` | parallel jobs (the recompiler and the build) |
+| `--no-build` | skip the build |
+| `--play` / `--no-play` | start the game at the end without asking / do not offer to |
+| `--check` | change nothing: print what a setup would redo now; exit status 10 when that is something |
+
+The logs of the last run are in `build/setup-recomp.log` and `build/setup-build.log`.
+
+## On Windows
+
+The Windows build is made with **clang** from **MSYS2** (its CLANG64 environment), not with Visual Studio's compiler.
+The Windows port has not been run on a Windows machine yet (docs/plan.md, M9).
+
+1. Get the repository and **double-click `setup.cmd`** in its folder (or drop your disc image on it, or run
+   `setup.cmd --iso "C:\Users\you\Games\going-commando.iso"`).
+
+   Nothing needs to be installed first. The first time, the setup downloads the tools that build the game (about
+   1 GB, a few minutes): a private copy of [MSYS2](https://www.msys2.org) in the repository's `.toolchain\` folder,
+   with Python, clang, CMake, Ninja, SDL3, the Vulkan headers and loader, glslc and FFmpeg
+   (`tools\windows\toolchain.ps1`, the same as rac1-native's). Nothing is installed elsewhere: deleting
+   `.toolchain\` removes it. Then `tools/setup.py` runs, with the same steps as on Linux, and the result is
+   `build\rac2-native.exe`, with the DLLs it needs copied beside it.
+
+   With your own MSYS2, the setup can also run from its **CLANG64** shell (`./setup.sh`, or `setup.cmd`): it then
+   uses that shell's tools and tells you which packages to install.
+
+2. **Play**: double-click **`play.cmd`**: it starts the game with the disc image the setup was given. It first checks
+   that the setup is up to date (`tools/setup.py --check`): after a new version, or when a setup did not finish, a
+   window offers to run the setup again (**Run the setup**) or to start the game as it is (**Play anyway**).
+
+The settings and the memory card are in `%APPDATA%\rac2-native\` (instead of `~/.config/rac2-native/` and
+`~/.local/share/rac2-native/`). The Vulkan driver is the GPU's own (its Windows driver).
+
+## By hand
+
+The steps the setup runs, for macOS and Linux (README.md):
+
+```sh
+cmake -S . -B build -G Ninja && cmake --build build      # the tools and the runtime
+build/rac2-extract <your image>.iso identify             # checks the disc
+python3 tools/recomp/recomp.py <your image>.iso build/gen   # the game's code, from your disc
+cmake -S . -B build && cmake --build build                # links the game into rac2-native
+```

@@ -18,6 +18,7 @@
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/sif/sif_rpc.h>
+#include <platform/platform.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -104,7 +105,7 @@ void put_clock(uint32_t at, fs::file_time_type ft) {
                                                                                        std::chrono::system_clock::now());
     const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
     std::tm t{};
-    gmtime_r(&tt, &t);
+    platform::utc_time(tt, &t);
     // sceMcStDateTime: resv, sec, min, hour, day, month, year (u16)
     w8(at + 0, 0);
     w8(at + 1, static_cast<uint8_t>(t.tm_sec));

@@ -391,7 +391,9 @@ int main(int argc, char** argv) {
     // MoltenVK: submits encoded on its own thread. Synchronous (its default), a submit or present under the shared
     // queue lock waits for a drawable, and the game thread's GS submits wait for the display (40 vsync/s, not 48).
     // MoltenVK reads it once, when it loads (SDL may load it early): first thing. A value already set wins.
+#if defined(__APPLE__)
     setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
+#endif
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [<iso>]\n");
