@@ -16,6 +16,12 @@ EE interpreter from the same state, and the port must leave the same memory and 
 3. Declare it in `src/game/ports.h`, register it in `src/game/ports.cpp` (`rc::register_port`, with a name for the
    oracle and what it returns), and add it to `tools/recomp/overrides.txt`, so that the generated code's direct calls
    reach it through the dispatch.
+
+   The engine's code is linked again into every level's overlay and the front end, each at its own addresses. A
+   function there is listed as `same <image> <address>` (one level's address): the recompiler finds every copy of its
+   code, word for word, in the other images (`same as level22 0x002f3d60: 28 images`), and the port replaces them
+   all. A copy whose code differs (a call or a global at another address) is not found, so for now this covers
+   functions that only reach their arguments: math, list and string helpers.
 4. Run the recompiler again (`python3 tools/recomp/recomp.py <iso> build/gen`) and build.
 5. Prove it, on levels that call it:
 
@@ -27,6 +33,11 @@ EE interpreter from the same state, and the port must leave the same memory and 
    registers that differ, and the first memory words that differ (the original's value and the port's).
 
 The port is done when the oracle shows no differences on the levels that call it.
+
+VU0 macro code (`lqc2`, `vmul`, `vrsqrt`, ...) is ported with `src/game/vu0_math.h`: VU0's operands and results
+clamped as the generated code does, so the port matches bit for bit. The VU0 registers the original leaves behind
+are not compared: the port says, in its comment, that no caller reads them (a check of the callers in the generated
+code).
 
 ## How the oracle checks a call
 

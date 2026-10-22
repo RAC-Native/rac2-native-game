@@ -23,18 +23,25 @@ namespace {
 constexpr uint32_t kRam = 0x02000000u;
 constexpr uint32_t kStackSkip = 0x10000u;  // (below the caller's $sp: the original's own frame, which a port doesn't keep)
 
-struct Port {
-    const char* image;
-    uint32_t addr;
-    Fn fn;
+// a port's counts, over its copies (overrides.txt `same`)
+struct Stats {
     const char* name;
-    Ret ret;
-    bool check;
+    const char* image;  // (the one it was written from)
+    uint32_t addr;
+    int sites;
     uint64_t calls, cases, bad, failed;  // (failed: the interpreter could not run the original)
 };
-constexpr int kMaxPorts = 64;
+// a port at one address (a copy of its function in another image is another)
+struct Port {
+    uint32_t addr;
+    Fn fn;
+    Ret ret;
+    Stats* st;
+};
+constexpr int kMaxPorts = 256;  // (copies included)
 Port g_ports[kMaxPorts];
 int g_nports = 0;
+std::vector<Stats*> g_checked;
 bool g_in_check = false;  // (a port the checked one calls runs unchecked)
 
 uint64_t env_u64(const char* name, uint64_t dflt) {
@@ -51,19 +58,20 @@ bool wanted(const char* name) {
     return list == ",all," || list.find(std::string(",") + name + ",") != std::string::npos;
 }
 
-void summary(const Port& p) {
-    std::fprintf(stderr, "[oracle] %s (%s 0x%08x): %" PRIu64 "/%" PRIu64 " cases match%s\n", p.name, p.image, p.addr,
-                 p.cases - p.bad - p.failed, p.cases, p.failed != 0 ? " (some the interpreter could not run)" : "");
+void summary(const Stats& p) {
+    std::fprintf(stderr, "[oracle] %s (%s 0x%08x, %d image%s): %" PRIu64 "/%" PRIu64 " cases match%s\n", p.name, p.image, p.addr, p.sites,
+                 p.sites == 1 ? "" : "s", p.cases - p.bad - p.failed, p.cases, p.failed != 0 ? " (some the interpreter could not run)" : "");
 }
 
 void report_all() {
-    for (int i = 0; i < g_nports; ++i)
-        if (g_ports[i].check && g_ports[i].cases < g_max_cases) summary(g_ports[i]);  // (the others said it at their last case)
+    for (const Stats* p : g_checked)
+        if (p->cases < g_max_cases) summary(*p);  // (the others said it at their last case)
 }
 
 bool same(const u128& a, const u128& b) { return a.lo == b.lo && a.hi == b.hi; }
 
-void check(Port& p, Ctx& c) {
+void check(const Port& port, Ctx& c) {
+    Stats& p = *port.st;
     g_in_check = true;
     const Ctx in = c;
     static EeInterpreter* ee = new EeInterpreter();
@@ -75,7 +83,7 @@ void check(Port& p, Ctx& c) {
     ee->vu0() = vu0_sync();
     undo.clear();
     ee->set_undo_log(&undo);
-    const bool ran = ee->run(p.addr, 200'000'000);
+    const bool ran = ee->run(port.addr, 200'000'000);
     ee->set_undo_log(nullptr);
     const EeCpu out = ee->cpu();
     std::memcpy(want.data(), ee_detail::g_ram, kRam);
@@ -83,7 +91,7 @@ void check(Port& p, Ctx& c) {
     EeInterpreter::undo(undo);
 
     // the port, on the game's state
-    p.fn(c);
+    port.fn(c);
     ++p.cases;
     g_in_check = false;
     if (!ran) {
@@ -101,8 +109,8 @@ void check(Port& p, Ctx& c) {
                       q.hi, q.lo);
         diffs += b;
     };
-    if (p.ret == Ret::Int && out.gpr[2].lo != c.gpr[2].lo) reg("v0", {out.gpr[2].lo, 0}, {c.gpr[2].lo, 0});
-    if (p.ret == Ret::Float) {
+    if (port.ret == Ret::Int && out.gpr[2].lo != c.gpr[2].lo) reg("v0", {out.gpr[2].lo, 0}, {c.gpr[2].lo, 0});
+    if (port.ret == Ret::Float) {
         uint32_t o, q;
         std::memcpy(&o, &out.fpr[0], 4);
         std::memcpy(&q, &c.fpr[0], 4);
@@ -137,16 +145,18 @@ void check(Port& p, Ctx& c) {
     mem(ee_detail::g_spr, want.data() + kRam, SPR_BASE, SPR_SIZE);
     if (shown > 8) diffs += "  ... " + std::to_string(shown - 8) + " more words\n";
     if (!diffs.empty() && ++p.bad <= 3) {
-        std::fprintf(stderr, "[oracle] %s: case %" PRIu64 " differs (a0 %08x a1 %08x a2 %08x a3 %08x, ra %08x):\n%s", p.name, p.cases,
-                     in.r32(4), in.r32(5), in.r32(6), in.r32(7), in.r32(31), diffs.c_str());
+        std::fprintf(stderr, "[oracle] %s: case %" PRIu64 " (at 0x%08x) differs (a0 %08x a1 %08x a2 %08x a3 %08x, f12 %g, ra %08x):\n%s",
+                     p.name, p.cases, port.addr, in.r32(4), in.r32(5), in.r32(6), in.r32(7), static_cast<double>(in.fpr[12]), in.r32(31),
+                     diffs.c_str());
     }
     if (p.cases == g_max_cases) summary(p);
 }
 
 template <int N>
 void trampoline(Ctx& c) {
-    Port& p = g_ports[N];
-    if (!g_in_check && p.cases < g_max_cases && p.calls++ % g_every == 0) check(p, c);
+    const Port& p = g_ports[N];
+    Stats& st = *p.st;
+    if (!g_in_check && st.cases < g_max_cases && st.calls++ % g_every == 0) check(p, c);
     else p.fn(c);
 }
 
@@ -159,25 +169,34 @@ constexpr auto kTrampolines = trampolines(std::make_integer_sequence<int, kMaxPo
 }  // namespace
 
 void register_port(const char* image, uint32_t addr, Fn port, const char* name, Ret ret) {
-    if (g_nports == kMaxPorts) {
-        std::fprintf(stderr, "[oracle] too many ports (rc_oracle.cpp kMaxPorts): %s not registered\n", name);
-        return;
-    }
     if (generated(image, addr) == nullptr) {
         std::fprintf(stderr, "[oracle] %s: no generated function at %s 0x%08x (the port's address?)\n", name, image, addr);
         return;
     }
-    const int n = g_nports++;
-    g_ports[n] = {image, addr, port, name, ret, wanted(name), 0, 0, 0, 0};
-    if (!g_ports[n].check) {
-        register_override(image, addr, port);
+    // (its copies in the other images, overrides.txt `same`: the recompiler found them; or this one alone)
+    std::vector<Site> sites = same_sites(image, addr);
+    if (sites.empty()) sites.push_back({image, addr});
+    const bool check_it = wanted(name);
+    if (!check_it) {
+        for (const Site& s : sites) register_override(s.image, s.addr, port);
         return;
     }
+    if (g_nports + static_cast<int>(sites.size()) > kMaxPorts) {
+        std::fprintf(stderr, "[oracle] too many ports (rc_oracle.cpp kMaxPorts): %s not checked\n", name);
+        for (const Site& s : sites) register_override(s.image, s.addr, port);
+        return;
+    }
+    Stats* st = new Stats{name, image, addr, static_cast<int>(sites.size()), 0, 0, 0, 0};
+    g_checked.push_back(st);
     static bool once = (std::atexit(report_all), true);
     (void)once;
-    std::fprintf(stderr, "[oracle] checking %s (%s 0x%08x): one call in %" PRIu64 ", %" PRIu64 " cases\n", name, image, addr, g_every,
-                 g_max_cases);
-    register_override(image, addr, kTrampolines[n]);
+    for (const Site& s : sites) {
+        const int n = g_nports++;
+        g_ports[n] = {s.addr, port, ret, st};
+        register_override(s.image, s.addr, kTrampolines[n]);
+    }
+    std::fprintf(stderr, "[oracle] checking %s (%s 0x%08x, %zu image%s): one call in %" PRIu64 ", %" PRIu64 " cases\n", name, image, addr,
+                 sites.size(), sites.size() == 1 ? "" : "s", g_every, g_max_cases);
 }
 
 }  // namespace rac2::rc

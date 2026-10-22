@@ -228,6 +228,28 @@ Fn generated(const char* image, uint32_t addr) {
     return nullptr;
 }
 
+namespace {
+struct Same {
+    const char *ref_image, *image;
+    uint32_t ref_addr, addr;
+};
+std::vector<Same>& sames() {
+    static std::vector<Same> v;
+    return v;
+}
+}  // namespace
+
+void register_same(const char* ref_image, uint32_t ref_addr, const char* image, uint32_t addr) {
+    sames().push_back({ref_image, image, ref_addr, addr});
+}
+
+std::vector<Site> same_sites(const char* image, uint32_t addr) {
+    std::vector<Site> out;
+    for (const Same& s : sames())
+        if (s.ref_addr == addr && std::strcmp(s.ref_image, image) == 0) out.push_back({s.image, s.addr});
+    return out;
+}
+
 void overlay_changed() { reg().overlay_dirty = true; }
 
 Fn lookup(uint32_t addr) {

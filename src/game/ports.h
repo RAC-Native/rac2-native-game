@@ -12,6 +12,9 @@ using rc::Ctx;
 // libc.cpp: the C library (newlib) the game links
 void rand_(Ctx& c);
 
+// vec_math.cpp: the engine's vector math
+void vec3_set_length(Ctx& c);
+
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();
 

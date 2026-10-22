@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 #define RC_INLINE [[gnu::always_inline]] inline
 #if defined(__clang__)
@@ -114,6 +115,15 @@ void register_image(const ImageDesc* d);
 void register_override(const char* image, uint32_t addr, Fn fn);
 // The generated function at addr in the named image (an override's way to the original), or null.
 Fn generated(const char* image, uint32_t addr);
+// (the generated images' registration, tools/recomp/overrides.txt `same`) the function at addr in image has the same
+// code as the one at ref_addr in ref_image: a port of that one replaces it too
+void register_same(const char* ref_image, uint32_t ref_addr, const char* image, uint32_t addr);
+struct Site {
+    const char* image;
+    uint32_t addr;
+};
+// The copies of the function at addr in image registered with register_same (none: it has no `same` line).
+std::vector<Site> same_sites(const char* image, uint32_t addr);
 
 // --- services -----------------------------------------------------------------------------------------------------
 void syscall(Ctx& c, uint32_t pc);           // the number is in v1 (the libkernel stubs)

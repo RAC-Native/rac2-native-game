@@ -1,5 +1,7 @@
 # Functions the run time replaces (runtime/recomp/rc_libkernel.cpp, src/game/ ports): the generated code reaches
 # them through the dispatch, never by a direct call. One per line: <image> <address>  # what it is
+# `same <image> <address>`: that function and every copy of its code, word for word, in the other images (the engine's
+# code each level's overlay links again at its own addresses); a port registered for it replaces them all.
 # (addresses of SCUS-97268 v1.01)
 core 0x0011f718  # libkernel: finds the kernel's data by searching the kernel's code (the HLE kernel has none)
 core 0x0011cf78  # sceSifInitRpc: no IOP to hand the buffers to (rc_libkernel: the host's RPC layer)
@@ -8,6 +10,7 @@ core 0x0011d620  # sceSifCallRpc: the host server runs at once, then the end fun
 core 0x0011b500  # InvalidDCache: no cache on the host (and 989snd's read status polls, rc_libkernel)
 core 0x0011d810  # sceSifCheckStatRpc: never a call in flight
 core 0x001163b0  # rand: src/game/libc.cpp
+same level22 0x002f3d60  # vec3_set_length, in every level and the front end: src/game/vec_math.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 core 0x00128900  # scePad2CreateSocket: the socket is the port (rc_pad)
 core 0x00128c18  # scePad2GetState: the host's controller
