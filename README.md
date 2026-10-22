@@ -11,7 +11,8 @@ emulator: the game's code runs as native code. The hardware layer comes from
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
 **Status:** the game is playable on macOS arm64, from the boot to every level, with audio and the FMV movies, at 1x
-to 4x resolution. Linux arm64 builds and runs. See [Plan](docs/plan.md).
+to 4x resolution. Linux (arm64 and x86-64) builds and runs headless; the window on Linux is not tested yet. See
+[Plan](docs/plan.md).
 
 ## Legal
 
@@ -44,13 +45,29 @@ then skipped. In the game, START skips a movie.
 
 ## Build (Linux)
 
-The same steps, with these packages (Debian/Ubuntu). It has been tested on arm64 so far, from a bare Debian trixie
-container: the whole setup takes about 11 minutes on 6 cores (`cmake --build build -j 6`; give each compile job
-about 1 GB of memory), and the frames match the Mac's. `tools/linux/Dockerfile` provides that container.
+The same steps, with these packages (Debian/Ubuntu). It has been tested on arm64 and x86-64 from a bare Debian trixie
+container (headless: `rac2-boot`): the whole setup takes about 11 minutes on 6 arm64 cores (`cmake --build build -j
+6`; give each compile job about 1 GB of memory), and the frames match the Mac's. `tools/linux/Dockerfile` provides
+that container (`docker build --platform linux/amd64 ...` for x86-64).
 
 ```sh
 sudo apt install git clang lld cmake ninja-build python3 libvulkan-dev glslc libsdl3-dev libavcodec-dev mesa-vulkan-drivers
 ```
+
+### Steam Deck (not tested yet)
+
+SteamOS's system is read-only; build in a Debian container with distrobox (part of SteamOS), from the Desktop mode's
+terminal. The container shares the screen, the GPU (Mesa's RADV) and the gamepad.
+
+```sh
+distrobox create -i debian:trixie -n rac2 && distrobox enter rac2
+sudo apt install git clang lld cmake ninja-build python3 libvulkan-dev glslc libsdl3-dev libavcodec-dev mesa-vulkan-drivers
+export CC=clang CXX=clang++
+# then the build steps above (cmake --build build -j 4: the Deck has 4 cores and 16 GB)
+```
+
+From the Game mode: add a non-Steam game whose command is `distrobox enter rac2 -- <path>/build/rac2-native <path>/<your
+image>.iso`.
 
 ## Licence
 

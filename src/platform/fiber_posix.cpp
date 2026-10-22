@@ -1,4 +1,4 @@
-// Fibers (platform.h): the AArch64 switch of coroutine_aarch64.S, ucontext elsewhere.
+// Fibers (platform.h): the hand-written switch on AArch64 and x86-64 (ctx_switch.h), ucontext elsewhere.
 #include <platform/platform.h>
 
 #include <sys/mman.h>
@@ -7,11 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#if defined(__aarch64__)
-#define RAC2_FIBER_ASM 1
-extern "C" void rac2_ctx_switch(void** save_sp, void* load_sp);
-extern "C" void rac2_ctx_trampoline();
-#else
+#include "ctx_switch.h"
+#if !defined(RAC2_CTX_ASM)
 #include <ucontext.h>
 #endif
 
@@ -29,7 +26,7 @@ struct Fiber {
     std::size_t bytes = 0;
     void (*entry)(void*) = nullptr;
     void* arg = nullptr;
-#if defined(RAC2_FIBER_ASM)
+#if defined(RAC2_CTX_ASM)
     void* sp = nullptr;
 #else
     ucontext_t uc{};
@@ -58,16 +55,9 @@ Fiber* fiber_create(std::size_t bytes, void (*entry)(void*), void* arg) {
     f->bytes = bytes;
     f->entry = entry;
     f->arg = arg;
-#if defined(RAC2_FIBER_ASM)
-    auto top = (reinterpret_cast<std::uintptr_t>(p) + kGuard + bytes) & ~static_cast<std::uintptr_t>(15);
-    auto* fr = reinterpret_cast<std::uint64_t*>(top - 176);
-    std::memset(fr, 0, 176);
-    fr[0] = reinterpret_cast<std::uint64_t>(&fiber_main);            // x19: the trampoline's call
-    fr[11] = reinterpret_cast<std::uint64_t>(&rac2_ctx_trampoline);  // x30
-    std::uint64_t fpcr = 0;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
-    fr[20] = fpcr;
-    f->sp = fr;
+#if defined(RAC2_CTX_ASM)
+    const auto top = (reinterpret_cast<std::uintptr_t>(p) + kGuard + bytes) & ~static_cast<std::uintptr_t>(15);
+    f->sp = ctx_new_frame(top, &fiber_main);
 #else
     getcontext(&f->uc);
     f->uc.uc_stack.ss_sp = static_cast<char*>(p) + kGuard;
@@ -87,7 +77,7 @@ void fiber_destroy(Fiber* f) {
 void fiber_switch(Fiber* from, Fiber* to) {
     if (from == to) return;
     g_starting = to;  // (read only by a fiber's first run)
-#if defined(RAC2_FIBER_ASM)
+#if defined(RAC2_CTX_ASM)
     rac2_ctx_switch(&from->sp, to->sp);
 #else
     swapcontext(&from->uc, &to->uc);

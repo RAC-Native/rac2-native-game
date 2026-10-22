@@ -11,9 +11,8 @@
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
-#if defined(__aarch64__) || defined(__arm64__)
-#define RAC2_CO_ASM 1
-#else
+#include "ctx_switch.h"
+#if !defined(RAC2_CTX_ASM)
 #include <ucontext.h>
 #endif
 #if defined(__GLIBC__) || defined(__APPLE__)
@@ -30,7 +29,7 @@ extern char** environ;
 
 namespace rac2::platform {
 
-// ---- The coroutine: a hand-written switch on AArch64 (coroutine_aarch64.S), ucontext elsewhere ----
+// ---- The coroutine: a hand-written switch on AArch64 and x86-64 (ctx_switch.h), ucontext elsewhere ----
 namespace {
 constexpr std::size_t kGuard = 1u << 16;  // the guard page(s) below the stack
 #if !defined(MAP_NORESERVE)
@@ -48,11 +47,7 @@ void* map_stack(std::size_t bytes) {
 }
 }  // namespace
 
-#if defined(RAC2_CO_ASM)
-}  // namespace rac2::platform
-extern "C" void rac2_ctx_switch(void** save_sp, void* load_sp);
-extern "C" void rac2_ctx_trampoline();
-namespace rac2::platform {
+#if defined(RAC2_CTX_ASM)
 namespace {
 struct Coroutine {
     void* host_sp = nullptr;
@@ -81,18 +76,8 @@ bool coroutine_create(std::size_t bytes) {
 
 void coroutine_start(void (*entry)()) {
     g_co.entry = entry;
-    // A frame as rac2_ctx_switch leaves it: x19 = co_main, x30 = the trampoline, FPCR = this thread's
-    // (the host thread's FPU modes, the rounding of decisions 11, carried into the coroutine).
-    auto top = reinterpret_cast<std::uintptr_t>(g_co.stack) + kGuard + g_co.bytes;
-    top &= ~static_cast<std::uintptr_t>(15);
-    auto* f = reinterpret_cast<std::uint64_t*>(top - 176);
-    std::memset(f, 0, 176);
-    f[0] = reinterpret_cast<std::uint64_t>(&co_main);             // x19
-    f[11] = reinterpret_cast<std::uint64_t>(&rac2_ctx_trampoline);  // x30
-    std::uint64_t fpcr = 0;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
-    f[20] = fpcr;
-    g_co.game_sp = f;
+    const auto top = (reinterpret_cast<std::uintptr_t>(g_co.stack) + kGuard + g_co.bytes) & ~static_cast<std::uintptr_t>(15);
+    g_co.game_sp = ctx_new_frame(top, &co_main);
 }
 
 void coroutine_resume() { rac2_ctx_switch(&g_co.host_sp, g_co.game_sp); }

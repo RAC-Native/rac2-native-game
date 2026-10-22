@@ -38,7 +38,7 @@ if(WIN32)
     add_library(rac2_platform STATIC src/platform/platform_win32.cpp)
     target_link_libraries(rac2_platform PUBLIC winmm)
 else()
-    add_library(rac2_platform STATIC src/platform/platform_posix.cpp src/platform/fiber_posix.cpp src/platform/coroutine_aarch64.S)
+    add_library(rac2_platform STATIC src/platform/platform_posix.cpp src/platform/fiber_posix.cpp src/platform/coroutine_aarch64.S src/platform/coroutine_x86_64.S)
 endif()
 target_include_directories(rac2_platform PUBLIC src)
 
