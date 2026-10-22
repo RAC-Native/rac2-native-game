@@ -928,7 +928,7 @@ void pass_report() {
     }
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.gs + a.draw > b.gs + b.draw; });
     std::fprintf(stderr, "[pass] %llu vsyncs; ms per vsync: VU1 %.2f, GS replica %.2f, drawing %.2f\n", (unsigned long long)g_pass_vsyncs, tvu, tgs, tdr);
-    std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
+    std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
     for (const Row& r : rows) {
         const PassStat& ps = g_pass[r.prog];
         std::fprintf(stderr, "[pass] %-28s %7.2f %7.2f %7.2f %9.0f %11.0f %8.1f\n", vu1::program_name(r.prog), r.vu, r.gs, r.draw,

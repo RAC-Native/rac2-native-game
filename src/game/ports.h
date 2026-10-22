@@ -4,6 +4,9 @@
 #define RAC2_GAME_PORTS_H
 
 #include <runtime/recomp/rc_runtime.h>
+#include <runtime/vu/vu_interpreter.h>
+
+#include <functional>
 
 namespace rac2::game {
 
@@ -14,6 +17,9 @@ void rand_(Ctx& c);
 
 // vec_math.cpp: the engine's vector math
 void vec3_set_length(Ctx& c);
+
+// vu1_tie.cpp: the tie program's instance draw (VU1)
+bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick);
 
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();

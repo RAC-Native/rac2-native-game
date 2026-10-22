@@ -83,6 +83,7 @@ int main(int argc, char** argv) {
             rac2::rc::gpu_stop();
             rac2::vu0::fallback_report();
             rac2::vu1::fallback_report();
+    rac2::vu1::hand_verify_report();
             return 0;
         }
     }
@@ -90,5 +91,6 @@ int main(int argc, char** argv) {
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
     rac2::vu1::fallback_report();
+    rac2::vu1::hand_verify_report();
     return 0;
 }
