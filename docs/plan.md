@@ -24,7 +24,7 @@ functions one at a time, for readability, speed and modding. The game no longer 
 3. Corrections to the game's own bugs live in `tools/recomp/fixes.py`, applied by pattern before translation.
 4. Openly invented tools live in `src/_devtools/`.
 
-## Where it stands (2026-10-21)
+## Where it stands (2026-10-22)
 
 The game is playable from the boot to every level on macOS arm64.
 
@@ -56,12 +56,17 @@ The game is playable from the boot to every level on macOS arm64.
   software raster's frames are the Mac's, bit for bit, on both; the Vulkan GS on Mesa's lavapipe differs from it by
   at most 0.4% of the pixels in gameplay. On x86-64 the coroutine and the fibers switch by hand
   (`src/platform/coroutine_x86_64.S`), as on AArch64.
+* The setup is one command (docs/setup.md): `./setup.sh` on macOS and Linux, `setup.cmd` on Windows (its own MSYS2
+  in `.toolchain\`). It checks the system and the disc, translates the code and builds; run again, it redoes only
+  what changed. CI (`.github/workflows/build.yml`) builds everything that needs no disc, and runs its tests, on macOS
+  arm64, Linux x86-64 (clang, GCC), Linux arm64 and Windows (MSYS2 CLANG64).
 
 Not done yet:
 
 * Linux: the window (`rac2-native`) has not been tried on a real GPU driver yet (the Steam Deck is next). The GS
-  needs `VK_KHR_dynamic_rendering_local_read` (Mesa has it), or its `RAC2_NO_LOCAL_READ` fallback. Windows is not
-  built yet.
+  needs `VK_KHR_dynamic_rendering_local_read` (Mesa has it), or its `RAC2_NO_LOCAL_READ` fallback.
+* Windows: the runtime, the host and the tests build in CI (clang, MSYS2), with Win32 fibers; the game with its
+  generated code has not been built or run on a Windows machine yet.
 * Hand ports have just started: `rand` (`src/game/libc.cpp`) and the engine's `vec3_set_length`
   (`src/game/vec_math.cpp`, its copies in every level and the front end), proved by the oracle (`RAC2_ORACLE`,
   docs/oracle.md).
@@ -81,5 +86,5 @@ Not done yet:
 | M6 | Speed: 60 fps everywhere at 1x | done |
 | M7 | FMV movies | done (high level, no IPU model) |
 | M8 | Self-contained setup: the VU programs rebuilt from the disc | done |
-| M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 and x86-64 run headless |
+| M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 and x86-64 run headless; Windows builds in CI (the game not run yet) |
 | M10 | Hand ports, proved by the oracle | started: the oracle runs in the game; `rand`, `vec3_set_length` |
