@@ -485,7 +485,10 @@ void note_target(const gs::Primitive& p) {
     const size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
     if (p.v.size() < need) return;
     float miny = p.v[0].y, maxy = p.v[0].y;
-    for (size_t i = 1; i < p.v.size(); ++i)  // (a run of triangles: all of them) miny = std::min(miny, p.v[i].y), maxy = std::max(maxy, p.v[i].y);
+    for (size_t i = 1; i < p.v.size(); ++i) {  // (a run of triangles: all of them)
+        miny = std::min(miny, p.v[i].y);
+        maxy = std::max(maxy, p.v[i].y);
+    }
     if (!(maxy >= 0.0f)) maxy = 0.0f;  // (NaN, or above the buffer: row 0)
     if (!(miny >= 0.0f)) miny = 0.0f;
     const uint32_t sy0 = static_cast<uint32_t>((s.scissor >> 32) & 0x7ff), sy1 = static_cast<uint32_t>((s.scissor >> 48) & 0x7ff);
