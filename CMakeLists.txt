@@ -151,7 +151,7 @@ target_link_libraries(rac2_render PUBLIC SDL3::SDL3 PRIVATE Vulkan::Vulkan imgui
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
-target_link_libraries(rac2-native PRIVATE rac2_render imgui SDL3::SDL3)
+target_link_libraries(rac2-native PRIVATE rac2_render rac2_platform imgui SDL3::SDL3)
 if(WIN32)
     target_sources(rac2-native PRIVATE src/platform/win32/rac2-native.rc)
     # the DLLs it uses that are not Windows' own (SDL3, FFmpeg, the C++ runtime: MSYS2's) copied beside the program,

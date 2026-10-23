@@ -73,13 +73,14 @@ def _wide_view(image, seg_words, log):
         for k in range(len(words) - len(_VIEW) + 1):
             if tuple(words[k:k + len(_VIEW)]) != _VIEW:
                 continue
-            image.hooks[seg.addr + k * 4] = "rc::wide_view_in(c);"
-            image.hooks[seg.addr + (k + 3) * 4] = "rc::wide_view_out(c);"
-            n += 1
             # the projection function's start (its `addiu sp,sp,-N`), and its callers that set the scale first
             start = next((i for i in range(k, max(k - 64, -1), -1) if words[i] >> 16 == 0x27BD and words[i] & 0x8000), None)
             if start is None:
                 raise SystemExit("fixes: wide view at %08x: the projection's start not found" % (seg.addr + k * 4))
+            image.hooks[seg.addr + k * 4] = "rc::wide_view_in(c);"
+            # (its start: the host derives the projection again when the setting changes, rc::wide_hud_scale)
+            image.hooks[seg.addr + (k + 3) * 4] = "rc::wide_view_out(c, 0x%08xu);" % (seg.addr + start * 4)
+            n += 1
             jal = (0x03 << 26) | (((seg.addr + start * 4) >> 2) & 0x03FFFFFF)
             for s2, w2 in seg_words:
                 for c in range(len(w2) - 1):

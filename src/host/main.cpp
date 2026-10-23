@@ -8,12 +8,14 @@
 #include "host/debug_overlay.h"
 #include "host/settings.h"
 #include "render/vk/vk_renderer.h"
+#include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
 #include "host/game.h"
 #include "host/graphics_menu.h"
 #include "render/gs_renderer.h"
 
 #include <runtime/iop/snd989_iop.h>
+#include <runtime/iop/snd989_stream.h>
 #include <runtime/ipu/movie_hw.h>
 #include <runtime/recomp/rc_game.h>
 
@@ -91,13 +93,23 @@ private:
                 continue;
             } else if (started && SDL_GetAudioStreamQueued(stream_) < kVsyncBytes) {
                 snd989_mirror_alone(buf);  // the game's thread stalled: the IOP goes on
+                ++st_alone_;
             } else {
                 continue;
             }
+            if (started && queued == 0) ++st_empty_;
             // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
             // frames dropped, so the delay stays short
-            while (snd989_mirror_queued() > 6) snd989_mirror_next(buf);
-            movie_hw_audio_mix(buf, 800);  // a movie's sound (none: nothing)
+            while (snd989_mirror_queued() > 6) snd989_mirror_next(buf), ++st_dropped_;
+            if (stats_ && ++st_n_ == 600) {  // (RAC2_AUDIO_STATS=1) every 10 s
+                std::fprintf(stderr, "[audio] 600 vsyncs played: %d alone, %d dropped, %d with the device empty\n", st_alone_, st_dropped_, st_empty_);
+                st_n_ = st_alone_ = st_dropped_ = st_empty_ = 0;
+            }
+            {  // a movie's sound (none: nothing), at the volume the IRX gives its voices (group 5's master volume)
+                float gl = 1.0f, gr = 1.0f;
+                snd989_movie_gain(gl, gr);
+                movie_hw_audio_mix(buf, 800, gl, gr);
+            }
             SDL_PutAudioStreamData(stream_, buf, kVsyncBytes);
             if (dump_ != nullptr) std::fwrite(buf, kVsyncBytes, 1, dump_);
         }
@@ -106,6 +118,8 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::FILE* dump_ = nullptr;
+    const bool stats_ = std::getenv("RAC2_AUDIO_STATS") != nullptr;
+    int st_n_ = 0, st_alone_ = 0, st_dropped_ = 0, st_empty_ = 0;
 };
 #endif
 
@@ -227,13 +241,35 @@ struct Input {
 };
 #endif
 
+// The picture's shape: the window's (the display's, full screen), between 4:3 (the PS2's) and 21:9. Wider than 4:3, the
+// game's view widens (Hor+) and its 2D keeps its shape (rc::set_view_aspect).
+float window_aspect(SDL_Window* window) {
+    int w = 0, h = 0;
+    if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return 4.0f / 3.0f;
+    return std::clamp(static_cast<float>(w) / static_cast<float>(h), 4.0f / 3.0f, 64.0f / 27.0f);
+}
+
 int run(const Options& opt) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "rac2-native: SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    // 640x448 (the game's NTSC frame) doubled.
-    SDL_Window* window = SDL_CreateWindow("Ratchet & Clank: Going Commando — rac2-native", 1280, 896,
+    // the display's shape (the picture takes the window's), 85% of its usable height; 1280 x 896 when unknown
+    int win_w = 1280, win_h = 896;
+    if (const SDL_DisplayID d = SDL_GetPrimaryDisplay(); d != 0) {
+        const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(d);
+        SDL_Rect usable{};
+        if (mode != nullptr && mode->w > 0 && mode->h > 0 && SDL_GetDisplayUsableBounds(d, &usable) && usable.h > 0) {
+            const float shape = static_cast<float>(mode->w) / static_cast<float>(mode->h);
+            win_h = static_cast<int>(static_cast<float>(usable.h) * 0.85f);
+            win_w = static_cast<int>(static_cast<float>(win_h) * shape);
+            if (win_w > usable.w * 95 / 100) {
+                win_w = usable.w * 95 / 100;
+                win_h = static_cast<int>(static_cast<float>(win_w) / shape);
+            }
+        }
+    }
+    SDL_Window* window = SDL_CreateWindow("Ratchet & Clank: Going Commando — rac2-native", win_w, win_h,
                                           SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
         std::fprintf(stderr, "rac2-native: SDL_CreateWindow: %s\n", SDL_GetError());
@@ -257,8 +293,14 @@ int run(const Options& opt) {
             settings.load();
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
+            float aspect = window_aspect(window);
+            {
+                int pw = 0, ph = 0;
+                SDL_GetWindowSizeInPixels(window, &pw, &ph);
+                std::fprintf(stderr, "rac2-native: window %dx%d, the picture %.3f:1 (follows the window)\n", pw, ph, aspect);
+            }
 #ifdef RAC2_HAVE_GAME
-            rc::set_view_aspect(settings.aspect_ratio());
+            rc::set_view_aspect(aspect);
 #endif
 
 #ifdef RAC2_HAVE_GAME
@@ -299,15 +341,14 @@ int run(const Options& opt) {
             auto apply_settings = [&settings, &renderer, gs_for_settings] {
                 if (gs_for_settings != nullptr) gs_for_settings->set_scale(settings.scale);
                 renderer->set_antialias(settings.aa);
-                rc::set_view_aspect(settings.aspect_ratio());
                 settings.save();
             };
             overlay.set_settings(&settings, apply_settings);
             if (game) {  // the graphics settings in the game's pause menu (Options, square)
                 GraphicsMenu::load_font();
                 rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
-                overlay.set_draw_hook([&graphics_menu, &settings, apply_settings] {
-                    if (graphics_menu.draw(settings.aspect_ratio())) apply_settings();
+                overlay.set_draw_hook([&graphics_menu, &aspect, apply_settings] {
+                    if (graphics_menu.draw(aspect)) apply_settings();
                 });
             }
 #else
@@ -349,6 +390,10 @@ int run(const Options& opt) {
                     if (game->exited()) running = false;
                 }
 #endif
+                aspect = window_aspect(window);  // (resized, full screen: the picture follows)
+#ifdef RAC2_HAVE_GAME
+                rc::set_view_aspect(aspect);
+#endif
                 if (!renderer->begin_frame()) continue;  // swapchain rebuilt or not drawable: try again
                 overlay.build_frame();
 #ifdef RAC2_HAVE_GAME
@@ -364,8 +409,8 @@ int run(const Options& opt) {
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
-                    else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, settings.aspect_ratio());
-                    else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, settings.aspect_ratio());
+                    else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
+                    else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
                     renderer->end_frame();
                     ++frames;
                     continue;
@@ -401,5 +446,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [<iso>]\n");
         return 2;
     }
-    return rac2::host::run(opt);
+    rac2::platform::process_begin();  // (Windows: the 1 ms timer the frame pacing's sleeps need)
+    const int status = rac2::host::run(opt);
+    rac2::platform::process_end();
+    return status;
 }

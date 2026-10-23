@@ -26,6 +26,7 @@
 #include "game/sound/common/voice.h"
 
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -347,14 +348,24 @@ bool snd989_is_stream_handle(uint32_t h) { return h != 0xffffffffu && ((h >> 24)
 // pan volume and the second voice's VOLR to the right one, each through the group's master volume (0x16dcc) and >> 1,
 // i.e. a stream's voice (stream_volume) with volume 127, pan 0, group 5.
 // orig: (host) the IRX's 0xa2c0 volumes of the movie's voices
-void snd989_movie_gain(float& left, float& right) {
+// (kept by the game's IOP as group 5's master volume changes, read by the audio thread)
+std::atomic<float> g_movie_gain_left{-1.0f}, g_movie_gain_right{-1.0f};
+void movie_gain_update() {
     Stream s;
     s.vol = 127;
     s.pan = 0;
     s.group = 5;
     const snd::VolPair v = stream_volume(s);
-    left = static_cast<float>(v.left) / 16384.0f;   // (the SPU2's non-sweep voice volume: register << 1, / 0x8000)
-    right = static_cast<float>(v.right) / 16384.0f;
+    g_movie_gain_left = static_cast<float>(v.left) / 16384.0f;   // (the SPU2's non-sweep voice volume: register << 1, / 0x8000)
+    g_movie_gain_right = static_cast<float>(v.right) / 16384.0f;
+}
+void snd989_movie_gain(float& left, float& right) {
+    if (g_movie_gain_left.load() < 0.0f) {  // (before the game set any: the default master volume)
+        Use use(&game_streams());
+        movie_gain_update();
+    }
+    left = g_movie_gain_left;
+    right = g_movie_gain_right;
 }
 
 // orig: (host) 989snd's master volume of a group (command 0x09) applied to the stream voices
@@ -362,6 +373,7 @@ void snd989_stream_master_volume(Snd989Streams* io, uint32_t group, int32_t vol)
     Use use(io);
     if (group >= st().master.size()) return;
     st().master[group] = vol < 0 ? 0 : (vol > 0x400 ? 0x400 : vol);
+    if (group == 5 && !st().mirror) movie_gain_update();
     for (Stream& s : st().streams)
         if (s.handle != 0 && s.group == static_cast<int32_t>(group)) voice_apply(s);
 }

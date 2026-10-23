@@ -154,8 +154,7 @@ bool GraphicsMenu::draw(float aspect) {
     };
     apply(0, settings_.scale, 1, 4);
     apply(1, settings_.aa, 0, 1);
-    apply(2, settings_.aspect, 0, 2);
-    apply(3, settings_.vibration, 0, 1);
+    apply(2, settings_.vibration, 0, 1);
 
     Shown shown;
     int row;
@@ -239,7 +238,6 @@ bool GraphicsMenu::draw(float aspect) {
     static const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)",
                                           "4x  (2560\xc3\x97" "1792)"};
     static const char* const kAa[] = {"Off", "FXAA"};
-    static const char* const kAspects[] = {"4:3", "16:9", "21:9"};
     static const char* const kOnOff[] = {"Off", "On"};
     struct Row {
         const char* label;
@@ -248,13 +246,11 @@ bool GraphicsMenu::draw(float aspect) {
         const char* about;
     };
     const int scale = std::clamp(settings_.scale, 1, 4), aa = std::clamp(settings_.aa, 0, 1);
-    const int aspect_i = std::clamp(settings_.aspect, 0, 2), vib = std::clamp(settings_.vibration, 0, 1);
+    const int vib = std::clamp(settings_.vibration, 0, 1);
     const Row rows[kRows] = {
         {"Resolution", kScales[scale - 1], scale == 1, scale == 4,
          "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
         {"Anti-aliasing", kAa[aa], aa == 0, aa == 1, "Smooths the jagged edges of the picture (FXAA)."},
-        {"Screen", kAspects[aspect_i], aspect_i == 0, aspect_i == 2,
-         "The picture's shape. Wide screens see more of the world at the sides; the menus and HUD keep their shape."},
         {"Vibration", kOnOff[vib], vib == 0, vib == 1, "The gamepad's rumble, as the game asks for it."},
     };
     for (int i = 0; i < kRows; ++i) {

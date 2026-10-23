@@ -7,7 +7,7 @@
 //   0x09 master volume (group, vol);  0x06 unload bank (handle);  0x08 resolve cross references
 // The VAG streams' commands (0x00, 0x2a..0x38, 0x4f; 0x15 / 0x19 / 0x21 on a stream handle) go to
 // snd989_stream.cpp. Commands not matched yet answer 0 and are reported once. Loader 0x57: load the bank at an EE
-// address -> its handle.
+// address -> its handle; 0x59 the same from an IOP address (iop_ram: the weapons' banks, put there by SIF DMA).
 //
 // The host's mirror (ADR 0013): the game's IOP records what it is given (each command's argument words and its reply,
 // each bank loaded, the end of each batch, each vsync) into a queue the audio thread replays on a second 989snd. Played
@@ -18,6 +18,7 @@
 // its slot earlier): the commands' handles are translated (game -> mirror; equal until then).
 #include <runtime/iop/snd989_iop.h>
 
+#include <runtime/iop/iop_ram.h>
 #include <runtime/iop/snd989_stream.h>
 
 #include <runtime/ipu/movie_hw.h>
@@ -348,6 +349,19 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, u
         std::vector<u8> d(end);
         for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
         handle = bank_load(d, "EE", addr);
+    } else if (fno == 0x59) {  // snd_BankLoadFromIOP: the bank the EE put in IOP memory by SIF DMA (a weapon's, as it is equipped)
+        const uint32_t addr = word(send);
+        const uint8_t* ram = iop_ram();
+        auto iword = [&](uint32_t a) {
+            uint32_t v = 0;
+            if (a + 4 <= kIopRamSize) std::memcpy(&v, ram + a, 4);
+            return v;
+        };
+        const uint32_t chunks = iword(addr + 4);
+        uint32_t end = 8 + chunks * 8;
+        for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, iword(addr + 8 + i * 8) + iword(addr + 12 + i * 8));
+        if (addr < kIopRamSize && end <= kIopRamSize - addr) handle = bank_load(std::vector<u8>(ram + addr, ram + addr + end), "IOP", addr);
+        else std::fprintf(stderr, "[989snd] no bank at IOP 0x%08x\n", addr);
     } else if (game().reported.insert(0x10000 | fno).second) {
         std::fprintf(stderr, "[989snd] loader function 0x%x not handled\n", fno);
     }

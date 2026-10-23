@@ -49,8 +49,9 @@ The game is playable from the boot to every level on macOS arm64.
   exactly by a vertex shader, and the mobys from per-structure templates on the VU1 stage. Most
   levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 114 fps; 1 second out of 51 dips below 60
   (at worst 56).
-* Resolution 1x–4x, anti-aliasing (FXAA, supersampling), the screen's shape (4:3, 16:9, 21:9) and the vibration are
-  set from a "Graphics" page added to the game's own Options screen. Wide screens are Hor+: the camera's horizontal
+* Resolution 1x–4x, anti-aliasing (FXAA, supersampling) and the vibration are set from a "Graphics" page added to the
+  game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 21:9; the
+  window opens with the display's shape. Wide screens are Hor+: the camera's horizontal
   view is widened where the game derives its projection (a hook placed by `tools/recomp/fixes.py`), so 4:3 runs the
   game's code unchanged. The 2D (HUD, menus, text, the HUD's models) keeps its shape: the GS replica narrows what the
   EE draws in 2D toward the screen's centre, leaving out the screen's effects (fog, frame copies, fades).

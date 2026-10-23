@@ -81,6 +81,10 @@ int main(int argc, char** argv) {
                 std::fclose(out);
             }
         }
+        // (testing) RAC2_ASPECT_AT=<vsync>:<aspect>: the setting changed there, as the window's menu changes it
+        static const char* aspect_at = std::getenv("RAC2_ASPECT_AT");
+        if (aspect_at != nullptr && std::atoi(aspect_at) == f + 1 && std::strchr(aspect_at, ':') != nullptr)
+            rac2::rc::set_view_aspect(static_cast<float>(std::atof(std::strchr(aspect_at, ':') + 1)));
         static const bool chain = std::getenv("RAC2_VU0_CHAIN") != nullptr;  // testing: the VU0 state's hash chain, every 100 vsyncs
         if (chain && f % 100 == 99) std::printf("rac2-boot: vsync %d vu0 chain %016llx\n", f + 1, static_cast<unsigned long long>(rac2::vu0::chain_hash()));
         if (!running) {

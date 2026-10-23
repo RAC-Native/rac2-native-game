@@ -615,6 +615,14 @@ namespace {
 std::atomic<float> g_hud_squeeze{1.0f};
 }  // namespace
 
+namespace {
+std::atomic<bool> g_movie_fill{false};
+}  // namespace
+void set_movie_fill(bool on) {
+    static const bool off = std::getenv("RAC2_MOVIE_FILL") != nullptr && std::atoi(std::getenv("RAC2_MOVIE_FILL")) == 0;
+    g_movie_fill.store(on && !off, std::memory_order_relaxed);
+}
+
 void set_hud_squeeze(float k) { g_hud_squeeze.store(std::max(k, 1.0f), std::memory_order_relaxed); }
 float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 
@@ -654,13 +662,19 @@ void Gs::squeeze_2d(Primitive& p) {
         top = std::min(top, v.y);
         bottom = std::max(bottom, v.y);
     }
-    const uint64_t key = (s.prim & 0x7ff) | (s.test & 0x7ffff) << 11 | (s.alpha & 0xff) << 30 | ((s.alpha >> 32) & 0xff) << 38;
-    auto it = std::find_if(sq_now_.begin(), sq_now_.end(), [&](const SqState& q) { return q.key == key; });
-    if (it == sq_now_.end()) sq_now_.push_back({key, lo, hi - w});
-    else it->lo = std::min(it->lo, lo), it->hi = std::max(it->hi, hi - w);
-    if (std::find(sq_across_.begin(), sq_across_.end(), key) != sq_across_.end()) return;
-    if (lo <= 1.0f && hi >= w - 1.0f) return;                                  // across the whole width
-    if (top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;      // or height (a fill in columns)
+    // clipped to a scissor narrower than the screen: a panel's (the map's sprite, wider than the screen, cut to its
+    // panel), not a screen's effect whatever its extent
+    const float x0 = static_cast<float>(bits(p.st.scissor, 0, 11)), x1 = static_cast<float>(bits(p.st.scissor, 16, 11)) + 1.0f;
+    const bool panel = x0 > 0.0f || x1 < w;
+    if (!panel) {
+        const uint64_t key = (s.prim & 0x7ff) | (s.test & 0x7ffff) << 11 | (s.alpha & 0xff) << 30 | ((s.alpha >> 32) & 0xff) << 38;
+        auto it = std::find_if(sq_now_.begin(), sq_now_.end(), [&](const SqState& q) { return q.key == key; });
+        if (it == sq_now_.end()) sq_now_.push_back({key, lo, hi - w});
+        else it->lo = std::min(it->lo, lo), it->hi = std::max(it->hi, hi - w);
+        if (std::find(sq_across_.begin(), sq_across_.end(), key) != sq_across_.end()) return;
+        if (lo <= 1.0f && hi >= w - 1.0f) return;                              // across the whole width
+        if (top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;  // or height (a fill in columns)
+    }
     if (hi - lo < 1.0f && (hi <= 1.0f || lo >= w - 1.0f)) return;              // a line down a side
     if (bits(s.test, 16, 1) && bits(s.test, 17, 2) >= 2) {  // depth tested: the world's, unless put in front of it
         const uint32_t zpsm = bits(s.zbuf, 24, 4);
@@ -675,7 +689,19 @@ void Gs::squeeze_2d(Primitive& p) {
                 if (tbp >= first && tbp < end) return;
     }
     const float c = w * 0.5f, inv = 1.0f / k;
+    if (g_movie_fill.load(std::memory_order_relaxed) && bits(s.prim, 0, 3) == 6 && bits(s.prim, 4, 1) != 0 &&
+        bottom - top >= static_cast<float>(rows) * 0.5f) {  // a strip of the movie's picture: zoomed, the width kept
+        const float cy = static_cast<float>(rows) * 0.5f;
+        for (Vertex& v : p.v) v.y = cy + (v.y - cy) * k;
+        return;
+    }
     for (Vertex& v : p.v) v.x = c + (v.x - c) * inv;
+    // its scissor with it, when narrower than the screen (a panel's text clipped to the panel)
+    if (panel) {
+        const auto nx0 = static_cast<uint64_t>(std::max(0.0f, std::floor(c + (x0 - c) * inv)));
+        const auto nx1 = static_cast<uint64_t>(std::max(0.0f, std::ceil(c + (x1 - c) * inv) - 1.0f));
+        p.st.scissor = (p.st.scissor & ~0x07ff07ffull) | (nx0 & 0x7ff) | (nx1 & 0x7ff) << 16;
+    }
 }
 
 void Gs::squeeze_frame() {

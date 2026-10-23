@@ -238,6 +238,11 @@ void csc(const uint8_t* y, int ys, const uint8_t* cb, int cbs, const uint8_t* cr
 
 void spu2_adpcm_block(const uint8_t* block, int16_t* out, int32_t& h1, int32_t& h2) {
     static const int32_t f[5][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
+    if (block[1] == 0x07) {  // (flags 7, "end": the stream's closing padding, 0x77 nibbles, never sounded: silence)
+        std::fill(out, out + 28, int16_t{0});
+        h1 = h2 = 0;
+        return;
+    }
     const int shift = block[0] & 0xf;
     const int filter = std::min(block[0] >> 4, 4);
     for (int i = 0; i < 28; ++i) {

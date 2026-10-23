@@ -401,6 +401,10 @@ private:
 // shape once the picture is stretched. Left alone: the screen's effects (Gs::squeeze_2d). 1: none.
 void set_hud_squeeze(float k);
 float hud_squeeze();
+// Host: a movie's pictures on screen (rc play_movie). In the wide picture they fill it: zoomed by k about the centre
+// (the movies are letterboxed, about 1.87:1: the bars go, the sides lose a little), not narrowed to 4:3. Their text
+// (the subtitles, "Press START") stays the HUD's. RAC2_MOVIE_FILL=0: narrowed as the rest.
+void set_movie_fill(bool on);
 
 // The one GS the game's packets and uploads (libgraph's image loads, the frame's chain) go to.
 Gs& gs_global();

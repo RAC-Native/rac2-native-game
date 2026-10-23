@@ -62,7 +62,7 @@ private:
     Shown shown_ = Shown::kNone;
     int shown_row_ = 0;
     // the player's changes (game thread -> host thread): +1 / -1 a row's value
-    static constexpr int kRows = 4;
+    static constexpr int kRows = 3;
     std::atomic<int> step_[kRows]{};
 };
 

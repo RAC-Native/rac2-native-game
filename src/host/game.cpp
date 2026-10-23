@@ -213,7 +213,8 @@ void GameThread::run() {
         next += period;
         const auto now = clock::now();
         if (next > now) std::this_thread::sleep_until(next);
-        else if (now - next > std::chrono::milliseconds(100)) next = now;  // (behind: no catching up)
+        else if (now - next > 2 * period) next = now;  // (behind more than two vsyncs: no catching up, the game slows
+                                                       // as the console's does, not a burst of fast vsyncs after it)
     }
     rc::gpu_stop();  // (the GS thread done before the backend goes)
     exited_ = true;

@@ -7,10 +7,12 @@
 #include <runtime/ipu/movie_hw.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <optional>
 #include <cstdlib>
 #include <utility>
 #include <vector>
@@ -27,12 +29,140 @@ namespace {
 // host over the frame, the sound mixed into the host's output; the game's thread gives each vsync to the others (its
 // sound, its loads) as the player's waits do. A movie that cannot be opened (no libavcodec, RAC2_NO_MOVIES) is skipped,
 // as by START (rac2-boot's default).
+// Each image's copy of the movie player (front, level00..26: each level's code has its own): play_movie, the two words it
+// keeps its buffers in (a2, a3), the function that makes the picture's display packet (called with t1). The picture's
+// packet is made by play_movie + 0xec0 in all of them.
+struct MoviePlayer {
+    const char* image;
+    uint32_t play, buffers, display;
+};
+constexpr MoviePlayer kMoviePlayers[28] = {
+    {"front", 0x0034ef58u, 0x001b23c8u, 0x00284088u},
+    {"level00", 0x00444898u, 0x001b2728u, 0x002ef6a0u},
+    {"level01", 0x004478a0u, 0x001b2de8u, 0x002e4a08u},
+    {"level02", 0x0046fcd0u, 0x001b3e28u, 0x002f35a8u},
+    {"level03", 0x00455808u, 0x001b32a8u, 0x002f05a8u},
+    {"level04", 0x00487f68u, 0x001b2d68u, 0x003103e8u},
+    {"level05", 0x0045ff90u, 0x001b2da8u, 0x00307bc8u},
+    {"level06", 0x004964f8u, 0x001b30a8u, 0x0032eb78u},
+    {"level07", 0x00440430u, 0x001b2b68u, 0x002e58c0u},
+    {"level08", 0x00460788u, 0x001b3268u, 0x002fb388u},
+    {"level09", 0x00453580u, 0x001b30e8u, 0x002eba20u},
+    {"level10", 0x00461b50u, 0x001b2da8u, 0x0030a0e0u},
+    {"level11", 0x004a61f0u, 0x001b3e28u, 0x00301b50u},
+    {"level12", 0x0045b038u, 0x001b3728u, 0x002f2ef8u},
+    {"level13", 0x00458990u, 0x001b31a8u, 0x002f9cf0u},
+    {"level14", 0x00462b88u, 0x001b2e28u, 0x002f7228u},
+    {"level15", 0x0046cc10u, 0x001b2ea8u, 0x003081c8u},
+    {"level16", 0x004502e0u, 0x001b33a8u, 0x002e8a98u},
+    {"level17", 0x00451368u, 0x001b34a8u, 0x002f0510u},
+    {"level18", 0x00472060u, 0x001b30a8u, 0x00309ea8u},
+    {"level19", 0x00455c40u, 0x001b32a8u, 0x002eced8u},
+    {"level20", 0x0047ba08u, 0x001b3828u, 0x00303818u},
+    {"level21", 0x00448470u, 0x001b35a8u, 0x002f6400u},
+    {"level22", 0x00445298u, 0x001b29a8u, 0x002f5030u},
+    {"level23", 0x0045a8d0u, 0x001b3028u, 0x002f9750u},
+    {"level24", 0x00423780u, 0x001b2028u, 0x002edde0u},
+    {"level25", 0x00450f18u, 0x001b2928u, 0x00302198u},
+    {"level26", 0x00436e30u, 0x001b24a8u, 0x002ef900u},
+};
+
+// The pictures through the game's own packets (as the player's decoding thread and vsync handler make them): each
+// picture written to the player's EE buffer in the IPU's order (16 x 16 RGBA32 blocks, a column of them after the
+// other), the packet that loads it into the GS, draws it and adds the game's text over it (play_movie + 0xec0, which calls
+// 0x2b6480: the subtitles of the movie, or the title loop's "Press Start") made by the game's code, then sent to the
+// GIF. RAC2_MOVIE_HOST_SHOW=1: the host shows the pictures over the frame instead (no text).
+struct GamePictures {
+    const MoviePlayer& player;
+    uint32_t buf = 0, ctl = 0;  // the player's buffers (a2, a3)
+    GamePictures(Ctx& c, const MoviePlayer& p) : player(p), buf(c.r32(6)), ctl(c.r32(7)) {
+        wr<uint32_t>(player.buffers, buf);  // as play_movie sets them: its buffers, the display packet (t1)
+        wr<uint32_t>(player.buffers + 4, ctl);
+        Ctx sub = c;
+        sub.gpr[4] = c.gpr[9];
+        sub.gpr[5] = c.gpr[9];
+        call(sub, player.display);
+        gs::set_movie_fill(true);
+    }
+    ~GamePictures() {
+        gs::set_movie_fill(false);
+        wr<uint32_t>(player.buffers, 0);
+        wr<uint32_t>(player.buffers + 4, 0);
+    }
+    // The packet ends in a DMA "next" to the list 0x2b6480 made (a reference to the drawing environment, then the
+    // picture's strips and the text). Put in between, after the environment: a black sprite across the whole frame.
+    // The picture's strips are 2D the wide picture narrows (Gs::squeeze_2d), the sprite is not: the sides go black, not
+    // the frame drawn before the movie.
+    void blank_sides(uint32_t end_tag) {
+        if (rd<uint32_t>(end_tag) != 0x20000000u) return;
+        const uint32_t list = rd<uint32_t>(end_tag + 4);
+        if ((rd<uint32_t>(list) & 0xffff0000u) != 0x30000000u) return;  // (the environment's reference)
+        const uint32_t at = buf + 0x1a0000u + 0x138c0u + 0x40u;          // (the second picture slot's packet: unused)
+        auto q = [](uint32_t a, uint64_t lo, uint64_t hi) {
+            wr<uint64_t>(a, lo);
+            wr<uint64_t>(a + 8, hi);
+        };
+        q(at, rd<uint64_t>(list), rd<uint64_t>(list + 8));               // the environment
+        q(at + 0x10, 0x10000005u, 0);                                      // cnt: 5 quadwords
+        q(at + 0x20, 1ull | 1ull << 15 | 1ull << 46 | 6ull << 47 | 4ull << 60, 0x551e);  // GIF: a sprite; A+D, RGBAQ, XYZ2 x2
+        q(at + 0x30, 0x30000, 0x47);                                       // TEST_1: depth always passes
+        q(at + 0x40, 0, 0x80ull << 32);                                    // black
+        q(at + 0x50, 0, 0);
+        q(at + 0x60, 0xffffull | 0xffffull << 32, 0);                     // (the scissor clips it to the frame)
+        q(at + 0x70, 0x20000000u | static_cast<uint64_t>(list + 0x10) << 32, 0);  // next: the strips and the text
+        wr<uint32_t>(end_tag + 4, at);
+    }
+    void show(Ctx& c, const std::vector<uint8_t>& rgba, int w, int h) {
+        const int mw = w / 16, mh = h / 16;
+        uint8_t* pic = ee_detail::g_ram + (buf & 0x01ffffffu);
+        for (int x = 0; x < mw; ++x)
+            for (int y = 0; y < mh; ++y) {
+                uint8_t* mb = pic + (static_cast<size_t>(x) * mh + y) * 0x400;
+                for (int r = 0; r < 16; ++r) {
+                    const uint8_t* src = &rgba[(static_cast<size_t>(y * 16 + r) * w + x * 16) * 4];
+                    for (int k = 0; k < 16; ++k) {
+                        mb[(r * 16 + k) * 4 + 0] = src[k * 4 + 0];
+                        mb[(r * 16 + k) * 4 + 1] = src[k * 4 + 1];
+                        mb[(r * 16 + k) * 4 + 2] = src[k * 4 + 2];
+                        mb[(r * 16 + k) * 4 + 3] = 0x80;
+                    }
+                }
+            }
+        const uint32_t packet = buf + 0x1a0000u + 0x40u;  // the first picture slot's packet
+        Ctx sub = c;
+        auto arg = [&](int r, uint32_t v) { sub.gpr[r].lo = v; sub.gpr[r].hi = 0; };
+        arg(4, packet);
+        arg(5, buf);
+        arg(6, static_cast<uint32_t>(w));
+        arg(7, static_cast<uint32_t>(h));
+        arg(8, 0);
+        call(sub, player.play + 0xec0u);
+        for (uint32_t t = packet; t < packet + 0x138c0u; t += 16)  // (its last tag: next, to the slot's list)
+            if (rd<uint32_t>(t) == 0x20000000u && rd<uint32_t>(t + 4) == buf + 0x1c81c0u) {
+                blank_sides(t);
+                break;
+            }
+        sub = c;
+        arg(4, 0);
+        arg(5, 0);
+        call(sub, 0x001244b8u);  // (the GIF's path idle, as the vsync handler waits)
+        sub = c;
+        arg(4, 2);
+        call(sub, 0x00126f38u);  // the GIF's DMA channel
+        const uint32_t chan = static_cast<uint32_t>(sub.gpr[2].lo);
+        sub = c;
+        arg(4, chan);
+        arg(5, packet);
+        call(sub, 0x00127220u);
+    }
+};
+
 void wait_vsync() {
     const uint64_t v = kernel_vsyncs();
     while (kernel_vsyncs() == v) kernel_spin_wait();
 }
 
-void play_movie_fn(Ctx& c) {
+void play_movie(Ctx& c, const MoviePlayer& player) {
     const uint32_t lba = static_cast<uint32_t>(c.gpr[4].lo), bytes = static_cast<uint32_t>(c.gpr[5].lo);
     const int track = static_cast<int>(c.gpr[8].lo);
     static const bool off = std::getenv("RAC2_NO_MOVIES") != nullptr;
@@ -48,6 +178,10 @@ void play_movie_fn(Ctx& c) {
     long taken = 0;  // pictures decoded
     bool skipped = false;
     bool start_held = (pad_seen(0).buttons & kPadStart) != 0;  // (held as it starts: a press is a new one)
+    static const bool host_show = std::getenv("RAC2_MOVIE_HOST_SHOW") != nullptr;
+    const int mw = movie_hw_width(), mh = movie_hw_height();
+    std::optional<GamePictures> game_pictures;
+    if (!host_show && mw % 16 == 0 && mh % 16 == 0 && mw * mh * 4 <= 0xd0000) game_pictures.emplace(c, player);
     for (;;) {
         // the pictures due: by the sound the host has played (its device's clock), else by the vsyncs
         double t = movie_hw_audio_seconds();
@@ -71,7 +205,9 @@ void play_movie_fn(Ctx& c) {
                 }
             }
         }
-        if (fresh) {  // shown as the player places it: centred in the 448 lines of the game's frame
+        if (fresh && game_pictures) {
+            game_pictures->show(c, rgba, mw, mh);
+        } else if (fresh) {  // shown as the player places it: centred in the 448 lines of the game's frame
             const int w = movie_hw_width(), h = movie_hw_height(), fh = std::max(h, 448);
             if (fh == h) {
                 movie_hw_show(rgba, w, h);
@@ -98,6 +234,15 @@ void play_movie_fn(Ctx& c) {
     std::fprintf(stderr, "[game] movie at sector %#x: %ld pictures, %s, %llu vsyncs\n", lba, taken, skipped ? "skipped (START)" : "played",
                  static_cast<unsigned long long>(kernel_vsyncs() - v0));
     c.set32(2, skipped ? 1 : 0);
+}
+
+template <int I>
+void play_movie_at(Ctx& c) {
+    play_movie(c, kMoviePlayers[I]);
+}
+template <int... I>
+void register_movie_players(std::integer_sequence<int, I...>) {
+    (register_override(kMoviePlayers[I].image, kMoviePlayers[I].play, play_movie_at<I>), ...);
 }
 
 // (testing, RAC2_TRACE_MPEG) the movie code's calls: their arguments and results
@@ -146,7 +291,11 @@ void register_traced(std::integer_sequence<int, I...>) {
 // reads it to derive the next one).
 namespace {
 std::atomic<float> g_view_aspect{4.0f / 3.0f};
+std::atomic<bool> g_view_dirty{false};  // the setting changed: the projection derived again (wide_hud_scale)
 uint32_t g_wide_at = 0, g_wide_own = 0, g_wide = 0;  // the camera's +0xb0, its own scale, the one written (bits)
+std::array<std::pair<uint32_t, uint32_t>, 16> g_wide_seen{};  // the last scales written, with the own each was widened from
+uint32_t g_wide_next = 0;
+uint32_t g_projection = 0;  // the projection function (its address: the level's code), from its last call
 
 void wide_restore() {
     if (g_wide_at != 0 && rd<uint32_t>(g_wide_at) == g_wide) wr<uint32_t>(g_wide_at, g_wide_own);
@@ -156,17 +305,33 @@ void wide_restore() {
 
 void wide_view_in(Ctx&) { wide_restore(); }
 
-void wide_view_out(Ctx& c) {
+void wide_view_out(Ctx& c, uint32_t projection) {
+    g_projection = projection;
     const uint32_t cam = static_cast<uint32_t>(c.gpr[3].lo) + 0xb0u;
     const float k = g_view_aspect.load(std::memory_order_relaxed) * 0.75f;
     if (k <= 1.0001f) return;
     g_wide_at = cam;
     g_wide_own = rd<uint32_t>(cam);
+    // A scale this code widened, back in the camera as its own: the game kept a copy of the camera while widened (the
+    // pause menu's) and put it back. Its own is the one it was widened from, or it would widen again at each such copy.
+    for (const auto& [wide, own] : g_wide_seen)
+        if (wide == g_wide_own && own != 0) {
+            static const bool log = std::getenv("RAC2_WIDE_LOG") != nullptr;
+            if (log)
+                std::fprintf(stderr, "[wide] vsync %llu: cam %08x widened scale %08x back, own %08x (ra %08x)\n",
+                             static_cast<unsigned long long>(kernel_vsyncs()), cam, wide, own, static_cast<uint32_t>(c.gpr[31].lo));
+            g_wide_own = own;
+            break;
+        }
     float f;
     std::memcpy(&f, &g_wide_own, 4);
     f *= k;
     std::memcpy(&g_wide, &f, 4);
     wr<uint32_t>(cam, g_wide);
+    if (g_wide_seen[g_wide_next].first != g_wide && g_wide_seen[(g_wide_next + 15) % 16].first != g_wide) {
+        g_wide_seen[g_wide_next] = {g_wide, g_wide_own};
+        g_wide_next = (g_wide_next + 1) % 16;
+    }
 }
 
 
@@ -174,6 +339,16 @@ void wide_view_out(Ctx& c) {
 // divisor still in f0. Read while the camera's +0xb0 is widened (the pause menu's buttons) it is put back to the 4:3
 // one; the GS narrows the HUD with the rest of the 2D (gs::set_hud_squeeze).
 void wide_hud_scale(Ctx& c) {
+    // The setting changed: the projection (the function the wide view hooks: no arguments, the camera's globals)
+    // derived again now. The game derives it only while it runs; paused (the menu, where the setting is changed) the world
+    // would keep the old view until the menu closed. Here (the HUD's models, drawn in the menu too) on a copy of the
+    // context, the VU0 state put back after.
+    if (g_view_dirty.exchange(false, std::memory_order_relaxed) && g_projection != 0) {
+        Ctx sub = c;
+        const VUState vu0 = vu0_sync();
+        call(sub, g_projection);
+        vu0_sync() = vu0;
+    }
     const float k = g_view_aspect.load(std::memory_order_relaxed) * 0.75f;
     uint32_t div;
     std::memcpy(&div, &c.fpr[0], 4);
@@ -186,13 +361,15 @@ void wide_hud_scale(Ctx& c) {
 
 void set_view_aspect(float aspect) {
     aspect = std::clamp(aspect, 4.0f / 3.0f, 4.0f);
-    g_view_aspect.store(aspect, std::memory_order_relaxed);
+    if (g_view_aspect.exchange(aspect, std::memory_order_relaxed) != aspect) g_view_dirty.store(true, std::memory_order_relaxed);
     gs::set_hud_squeeze(aspect * 0.75f);  // (the 2D keeps its shape)
 }
 float view_aspect() { return g_view_aspect.load(std::memory_order_relaxed); }
 
+// The movie player's copy in each level's code (the movies a level plays: Aranos' third, ...): the same function as the
+// front end's (0x34ef58), at these addresses (level00 .. level26)
 void game_register() {
-    register_override("front", 0x0034ef58u, play_movie_fn);
+    register_movie_players(std::make_integer_sequence<int, 28>{});
     if (std::getenv("RAC2_TRACE_MPEG") != nullptr)
         register_traced(std::make_integer_sequence<int, static_cast<int>(sizeof kTraced / sizeof kTraced[0])>{});
 }

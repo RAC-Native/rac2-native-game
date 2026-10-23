@@ -149,7 +149,7 @@ void vcallmsr(Ctx& c);                       // VCALLMSR: CMSAR0
 void lqc2(int vf, const u128& v);
 // (tools/recomp/fixes.py hooks, rc_game.cpp) the camera's projection: its horizontal view widened for the host's picture
 void wide_view_in(Ctx& c);
-void wide_view_out(Ctx& c);
+void wide_view_out(Ctx& c, uint32_t projection);  // (the function it is in)
 void wide_hud_scale(Ctx& c);
 u128 sqc2(int vf);
 
