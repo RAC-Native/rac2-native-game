@@ -686,6 +686,319 @@ void Gs::squeeze_frame() {
     sq_screens_.clear();
 }
 
+
+// the drawing state of a primitive kicked now (PRIM `prim`, context `ctx`, XYOFFSET `off`)
+void Gs::fill_state(DrawState& s, uint64_t prim, int ctx, uint64_t off) const {
+    s.prim = prim;
+    s.tex0 = regs_[0x06 + ctx];
+    s.clamp = regs_[0x08 + ctx];
+    s.tex1 = regs_[0x14 + ctx];
+    s.miptbp1 = regs_[0x34 + ctx];
+    s.alpha = regs_[0x42 + ctx];
+    s.test = regs_[0x47 + ctx];
+    s.scissor = regs_[0x40 + ctx];
+    s.fba = regs_[0x4a + ctx];
+    s.frame = regs_[0x4c + ctx];
+    s.zbuf = regs_[0x4e + ctx];
+    s.texa = regs_[0x3b];
+    s.colclamp = regs_[0x46];
+    s.pabe = regs_[0x49];
+    s.fogcol = regs_[0x3d];
+    s.dthe = regs_[0x45];
+    s.xyoffset = off;
+}
+
+// mipmapping (TEX1 MXL > 0, MMIN *_MIPMAP_*): the GS picks the level per pixel from its LOD (LCM 0: log2(1 / |Q|) << L + K,
+// Q interpolated; LCM 1: K), rounded, clamped to MXL; level n's base / width from MIPTBP1 (levels 1..3), its size halved
+// n times
+bool Gs::mipmapped(const DrawState& s) {
+    return std::min(bits(s.tex1, 2, 3), 3u) != 0 && !bits(s.prim, 8, 1) && bits(s.tex1, 6, 3) >= 2;
+}
+bool Gs::mip_two(uint64_t tex1) {  // (MMIN 3 / 5 blend the levels on both sides of the LOD: floor and floor + 1)
+    const uint32_t mmin = bits(tex1, 6, 3);
+    return mmin == 3 || mmin == 5;
+}
+
+// the level a vertex's Q picks (MMIN 3 / 5: its floor), memoized by TEX1 and Q's bits (a strip's vertices come back)
+int Gs::mip_level(uint64_t tex1, float q) {
+    uint32_t qb;
+    std::memcpy(&qb, &q, 4);
+    for (const LodMemo& m : lod_memo_)
+        if (m.q == qb && m.tex1 == tex1) return m.level;
+    const uint32_t mxl = std::min(bits(tex1, 2, 3), 3u);
+    const float k = static_cast<float>(static_cast<int32_t>(bits(tex1, 32, 12) << 20) >> 20) / 16.0f;
+    const bool two = mip_two(tex1);
+    auto lod_calc = [&](float qq) {
+        if (std::isnan(qq)) return 0.0f;
+        const float lod = bits(tex1, 0, 1) != 0 ? k : std::log2(1.0f / std::max(std::fabs(qq), 1e-20f)) * static_cast<float>(1u << bits(tex1, 19, 2)) + k;
+        if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
+        return std::min(lod, static_cast<float>(mxl));
+    };
+    auto level_of_lod = [&](float lod) { return two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f)); };
+    // the level only (not the LOD): log2 estimated (within 0.005), worked out exactly only when the estimate falls near a
+    // level's boundary (or |q| below the 1e-20 floor; checked exact over 42M cases)
+    const float scale = static_cast<float>(1u << bits(tex1, 19, 2));
+    int level;
+    const uint32_t ex = (qb >> 23) & 0xff;
+    if (bits(tex1, 0, 1) != 0 || ex < 62 || ex == 0xff) {
+        level = level_of_lod(lod_calc(q));
+    } else {
+        const uint32_t mb = (qb & 0x7fffffu) | 0x3f800000u;
+        float m;
+        std::memcpy(&m, &mb, 4);
+        const float l2 = static_cast<float>(static_cast<int>(ex) - 127) + ((-0.34484843f * m + 2.02466578f) * m - 1.67487759f);
+        const float est = -l2 * scale + k;
+        const float edge = two ? est : est + 0.5f;  // (the boundaries at whole numbers)
+        if (std::fabs(edge - std::nearbyint(edge)) < 0.01f * scale + 0.002f) level = level_of_lod(lod_calc(q));
+        else level = level_of_lod(est <= 0.0f ? 0.0f : std::min(est, static_cast<float>(mxl)));
+    }
+    LodMemo& mm = lod_memo_[lod_next_++ & 3];
+    mm = {tex1, qb, level};
+    return level;
+}
+
+// TEX0 of mip level `level` (MIPTBP1's base / width, the size halved)
+uint64_t Gs::mip_level_tex0(const DrawState& s, int level) {
+    if (level == 0) return s.tex0;
+    const uint32_t lv = static_cast<uint32_t>(level - 1);
+    const uint64_t tbp = bits(s.miptbp1, static_cast<int>(20 * lv), 14), tbw = bits(s.miptbp1, static_cast<int>(20 * lv + 14), 6);
+    const uint64_t tw = bits(s.tex0, 26, 4), th = bits(s.tex0, 30, 4);
+    const uint64_t ntw = tw > lv + 1 ? tw - lv - 1 : 0, nth = th > lv + 1 ? th - lv - 1 : 0;
+    return (s.tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
+}
+
+// a mipmapped primitive spanning levels lo..hi (before clamping): its levels' textures, TEX0 moved to level lo (p.tex left
+// to the caller)
+void Gs::mip_textures(Primitive& p, int lo, int hi) {
+    DrawState& s = p.st;
+    const int mxl = static_cast<int>(std::min(bits(s.tex1, 2, 3), 3u));
+    lo = std::clamp(lo, 0, mxl);
+    hi = std::clamp(hi, lo, mxl);
+    p.mip_lo = lo;
+    p.mip_n = hi - lo;
+    for (int l = lo + 1; l <= hi; ++l) {
+        const int idx = l - lo - 1;
+        if (idx >= 0 && idx < 3) {
+            p.mip_tex0[idx] = mip_level_tex0(s, l);
+            p.mip_tex[idx] = texture_at_kick(p.mip_tex0[idx], s.texa);
+        }
+    }
+    s.tex0 = mip_level_tex0(s, lo);
+}
+
+// a kicked primitive to the sink (a triangle: into the run, if it draws as the run does), or kept
+void Gs::sink_prim(Primitive& p) {
+    if (batch_runs_ && prim_sink_) {
+                const bool same = run_open_ && p.type == 3 && run_.v.size() < kRunMax && std::memcmp(&run_.st, &p.st, sizeof(DrawState)) == 0 &&
+                          run_.tex == p.tex && run_.mip_lo == p.mip_lo && run_.mip_n == p.mip_n &&
+                          std::memcmp(run_.mip_tex0, p.mip_tex0, sizeof p.mip_tex0) == 0 && run_.mip_tex[0] == p.mip_tex[0] &&
+                          run_.mip_tex[1] == p.mip_tex[1] && run_.mip_tex[2] == p.mip_tex[2] && run_.vu == p.vu &&
+                          run_.vu_start == p.vu_start && run_.moby == p.moby && run_.sub == p.sub && run_.wide == p.wide &&
+                          run_.fx == p.fx && run_.fx_id == p.fx_id;
+        if (same) {
+            run_.v.insert(run_.v.end(), p.v.begin(), p.v.end());
+        } else {
+            flush_run();
+            if (p.type == 3) {
+                std::swap(run_, kick_);
+                run_open_ = true;
+            } else {
+                prim_sink_(p);
+            }
+        }
+    } else if (prim_sink_) {
+        prim_sink_(p);
+    } else {
+        prims_.push_back(std::move(p));
+    }
+}
+
+// (gif) a PACKED tag of ST, RGBAQ, XYZF2 vertices (the VU programs' triangle strips and lists), whole in this transfer: its
+// triangles made at once, as vertex_kick makes them (the state, its textures and mip levels worked out once for the
+// triangles that share them). `q` its first quadword.
+void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
+    const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+    const int ctx = bits(prim, 9, 1);
+    const uint64_t off = regs_[0x18 + ctx];
+    const float ox = static_cast<float>(bits(off, 0, 16)), oy = static_cast<float>(bits(off, 32, 16));
+    const bool strip = (regs_[0x00] & 7) == 4;
+    fv_.resize(nloop);
+    fadc_.resize(nloop);
+    Vertex c = cur_;
+    for (uint32_t i = 0; i < nloop; ++i, q += 48) {
+        c.s = f32(r32(q));
+        c.t = f32(r32(q + 4));
+        c.q = f32(r32(q + 8));
+        c.r = q[16];
+        c.g = q[20];
+        c.b = q[24];
+        c.a = q[28];
+        const uint32_t w2 = r32(q + 40), w3 = r32(q + 44);
+        Vertex& v = fv_[i];
+        v = c;
+        v.x = (static_cast<float>(r32(q + 32) & 0xffff) - ox) / 16.0f;
+        v.y = (static_cast<float>(r32(q + 36) & 0xffff) - oy) / 16.0f;
+        v.z = (w2 >> 4) & 0xffffff;
+        v.fog = (w3 >> 4) & 0xff;
+        fadc_[i] = (w3 >> 15) & 1;
+    }
+    {
+        const uint8_t* l = q - 48 + 16;
+        cur_.s = c.s; cur_.t = c.t; cur_.q = c.q;
+        cur_.r = c.r; cur_.g = c.g; cur_.b = c.b; cur_.a = c.a;
+        regs_[0x01] = l[0] | (l[4] << 8) | (l[8] << 16) | (static_cast<uint64_t>(l[12]) << 24);
+    }
+    const bool tme = bits(prim, 4, 1) != 0;
+    const bool flat = !bits(prim, 3, 1);
+    // (the state as a kick would fill it, for the mip check)
+    DrawState st{};
+    fill_state(st, prim, ctx, off);
+    const bool mip = tme && mipmapped(st);
+    const bool two = mip && mip_two(st.tex1);
+    if (mip) {
+        flv_.resize(nloop);
+        for (uint32_t i = 0; i < nloop; ++i) flv_[i] = static_cast<int8_t>(mip_level(st.tex1, fv_[i].q));
+    }
+    const uint32_t ntri = strip ? (nloop >= 3 ? nloop - 2 : 0) : nloop / 3;
+    int key_lo = -1, key_hi = -1;
+    bool in_run = false;  // (the last triangle went into run_, made with key_lo / key_hi)
+    int tex_n = 0;        // (texture_at_kick calls a triangle makes)
+    for (uint32_t t = 0; t < ntri; ++t) {
+        const uint32_t i = strip ? t : 3 * t;
+        if (fadc_[i + 2]) continue;
+        int lo = 0, hi = 0;
+        if (mip) {
+            lo = 3;
+            for (uint32_t k = i; k < i + 3; ++k) {
+                lo = std::min<int>(lo, flv_[k]);
+                hi = std::max<int>(hi, two ? flv_[k] + 1 : flv_[k]);
+            }
+        }
+        if (in_run && lo == key_lo && hi == key_hi && run_open_ && run_.v.size() < kRunMax) {
+            const size_t at = run_.v.size();
+            run_.v.insert(run_.v.end(), fv_.begin() + i, fv_.begin() + i + 3);
+            if (flat)
+                for (size_t k = at; k < at + 3; ++k) { run_.v[k].r = fv_[i + 2].r; run_.v[k].g = fv_[i + 2].g; run_.v[k].b = fv_[i + 2].b; run_.v[k].a = fv_[i + 2].a; }
+            tex_uses_ += static_cast<uint64_t>(tex_n);
+            if (sub_drop_) ++sub_dropped_;
+            continue;
+        }
+        Primitive& p = kick_;
+        p.st = st;
+        p.tex.reset();
+        p.mip_lo = p.mip_n = 0;
+        for (int l = 0; l < 3; ++l) {
+            p.mip_tex0[l] = 0;
+            p.mip_tex[l].reset();
+        }
+        p.type = 3;
+        p.v.assign(fv_.begin() + i, fv_.begin() + i + 3);
+        tex_n = 0;
+        if (tme) {
+            if (mip) {
+                mip_textures(p, lo, hi);
+                tex_n += p.mip_n;
+            }
+            p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+            ++tex_n;
+        }
+        if (flat)
+            for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
+        p.vu = vu_kick_;
+        p.vu_start = vu_kick_ ? vu_start_ : 0;
+        squeeze_2d(p);
+        p.moby = moby_kick_;
+        p.sub = sub_wide_ ? 1 : sub_drop_ ? 2 : 0;
+        p.wide = sub_wide_;
+        if (sub_drop_) ++sub_dropped_;
+        p.fx = fx_now_;
+        p.fx_id = fx_id_;
+        sink_prim(p);
+        in_run = true;
+        key_lo = lo;
+        key_hi = hi;
+    }
+    // the vertices a slow kick would have left queued: a strip's last two, a list's unfinished triangle
+    queue_.clear();
+    const uint32_t keep = strip ? std::min(nloop, 2u) : nloop % 3;
+    queue_.assign(fv_.end() - keep, fv_.end());
+}
+
+// (testing: RAC2_PACKED_TRIS=2) packed_tris against the quadword loop: the primitives each hands over, the run left open,
+// the vertices left queued and the current vertex compared; the quadword loop's kept
+void Gs::packed_tris_check(const uint8_t* q, uint32_t nloop) {
+    struct Out {
+        std::vector<Primitive> prims;
+        Primitive run;
+        bool run_open = false;
+        std::vector<Vertex> queue;
+        Vertex cur;
+        uint64_t rgbaq = 0, tex_uses = 0, sub_dropped = 0;
+    };
+    const Vertex cur0 = cur_;
+    const uint64_t rgbaq0 = regs_[0x01], tex_uses0 = tex_uses_, sub_dropped0 = sub_dropped_;
+    const std::vector<Vertex> queue0 = queue_;
+    const Primitive run0 = run_;
+    const bool run_open0 = run_open_;
+    PrimitiveSink sink = std::move(prim_sink_);
+    auto take = [&](Out& o) {
+        o.run = run_;
+        o.run_open = run_open_;
+        o.queue = queue_;
+        o.cur = cur_;
+        o.rgbaq = regs_[0x01];
+        o.tex_uses = tex_uses_;
+        o.sub_dropped = sub_dropped_;
+    };
+    Out fast, slow;
+    prim_sink_ = [&](const Primitive& p) { fast.prims.push_back(p); };
+    packed_tris(q, nloop);
+    take(fast);
+    cur_ = cur0;
+    regs_[0x01] = rgbaq0;
+    tex_uses_ = tex_uses0;
+    sub_dropped_ = sub_dropped0;
+    queue_ = queue0;
+    run_ = run0;
+    run_open_ = run_open0;
+    prim_sink_ = [&](const Primitive& p) { slow.prims.push_back(p); };
+    for (uint32_t k = 0; k < 3 * nloop; ++k) packed(q + 16 * k, bits(tag_regs_, static_cast<int>(4 * (k % 3)), 4));
+    take(slow);
+    prim_sink_ = std::move(sink);
+    auto same_v = [](const Vertex& a, const Vertex& b) {
+        return std::memcmp(&a.x, &b.x, 8) == 0 && a.z == b.z && a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a &&
+               std::memcmp(&a.q, &b.q, 12) == 0 && std::memcmp(&a.u, &b.u, 8) == 0 && a.fog == b.fog;
+    };
+    auto same_vs = [&](const std::vector<Vertex>& a, const std::vector<Vertex>& b) {
+        if (a.size() != b.size()) return false;
+        for (size_t k = 0; k < a.size(); ++k)
+            if (!same_v(a[k], b[k])) return false;
+        return true;
+    };
+    auto same_p = [&](const Primitive& a, const Primitive& b) {
+        return a.type == b.type && std::memcmp(&a.st, &b.st, sizeof(DrawState)) == 0 && same_vs(a.v, b.v) && a.tex == b.tex && a.mip_lo == b.mip_lo &&
+               a.mip_n == b.mip_n && std::memcmp(a.mip_tex0, b.mip_tex0, sizeof a.mip_tex0) == 0 && a.mip_tex[0] == b.mip_tex[0] &&
+               a.mip_tex[1] == b.mip_tex[1] && a.mip_tex[2] == b.mip_tex[2] && a.vu == b.vu && a.moby == b.moby && a.wide == b.wide &&
+               a.sub == b.sub && a.vu_start == b.vu_start && a.fx == b.fx && a.fx_id == b.fx_id;
+    };
+    const char* bad = nullptr;
+    if (fast.prims.size() != slow.prims.size()) bad = "count";
+    for (size_t k = 0; !bad && k < fast.prims.size(); ++k)
+        if (!same_p(fast.prims[k], slow.prims[k])) bad = "primitive";
+    if (!bad && (fast.run_open != slow.run_open || (slow.run_open && !same_p(fast.run, slow.run)))) bad = "run";
+    if (!bad && !same_vs(fast.queue, slow.queue)) bad = "queue";
+    if (!bad && !same_v(fast.cur, slow.cur)) bad = "cur";
+    if (!bad && (fast.rgbaq != slow.rgbaq || fast.tex_uses != slow.tex_uses || fast.sub_dropped != slow.sub_dropped)) bad = "counters";
+    static long checks = 0, nbad = 0, tris = 0;
+    ++checks;
+    tris += nloop;
+    if (bad && ++nbad < 20)
+        std::fprintf(stderr, "[packed-check] differs (%s): prim %llx nloop %u, %zu / %zu primitives\n", bad, static_cast<unsigned long long>(regs_[0x00]),
+                     nloop, fast.prims.size(), slow.prims.size());
+    if ((checks & (checks - 1)) == 0) std::fprintf(stderr, "[packed-check] %ld tags (%ld vertices) checked, %ld different\n", checks, tris, nbad);
+    for (Primitive& p : slow.prims) prim_sink_(p);
+}
+
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
@@ -720,96 +1033,19 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         }
         p.type = assembled;
         DrawState& s = p.st;
-        s.prim = prim;
-        s.tex0 = regs_[0x06 + ctx];
-        s.clamp = regs_[0x08 + ctx];
-        s.tex1 = regs_[0x14 + ctx];
-        s.miptbp1 = regs_[0x34 + ctx];
-        s.alpha = regs_[0x42 + ctx];
-        s.test = regs_[0x47 + ctx];
-        s.scissor = regs_[0x40 + ctx];
-        s.fba = regs_[0x4a + ctx];
-        s.frame = regs_[0x4c + ctx];
-        s.zbuf = regs_[0x4e + ctx];
-        s.texa = regs_[0x3b];
-        s.colclamp = regs_[0x46];
-        s.pabe = regs_[0x49];
-        s.fogcol = regs_[0x3d];
-        s.dthe = regs_[0x45];
-        s.xyoffset = off;
+        fill_state(s, prim, ctx, off);
         p.v.assign(queue_.end() - need, queue_.end());
         if (bits(prim, 4, 1) != 0) {
-            // mipmapping (TEX1 MXL > 0, MMIN *_MIPMAP_*): the GS picks the level per pixel from
-            // its LOD (LCM 0: log2(1 / |Q|) << L + K, Q interpolated; LCM 1: K), rounded, clamped
-            // to MXL; level n's base / width from MIPTBP1 (levels 1..3), its size halved n times.
-            // The levels the primitive's vertices span are read at the kick; the draw picks per pixel.
-            const uint32_t mxl = std::min(bits(s.tex1, 2, 3), 3u);
-            if (mxl != 0 && !bits(prim, 8, 1) && bits(s.tex1, 6, 3) >= 2) {
-                const float k = static_cast<float>(static_cast<int32_t>(bits(s.tex1, 32, 12) << 20) >> 20) / 16.0f;
-                // (MMIN 3 / 5 blend the levels on both sides of the LOD: floor and floor + 1)
-                const uint32_t mmin = bits(s.tex1, 6, 3);
-                const bool two = mmin == 3 || mmin == 5;
-                auto lod_calc = [&](float q) {
-                    if (std::isnan(q)) return 0.0f;
-                    const float lod = bits(s.tex1, 0, 1) != 0 ? k : std::log2(1.0f / std::max(std::fabs(q), 1e-20f)) * static_cast<float>(1u << bits(s.tex1, 19, 2)) + k;
-                    if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
-                    return std::min(lod, static_cast<float>(mxl));
-                };
-                auto level_of_lod = [&](float lod) {
-                    return two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f));
-                };
-                // the level only (not the LOD): log2 estimated (within 0.005), worked out exactly only when the
-                // estimate falls near a level's boundary (or |q| below the 1e-20 floor; checked exact over 42M cases)
-                const float scale = static_cast<float>(1u << bits(s.tex1, 19, 2));
-                auto level_calc = [&](float q) {
-                    uint32_t qb;
-                    std::memcpy(&qb, &q, 4);
-                    const uint32_t ex = (qb >> 23) & 0xff;
-                    if (bits(s.tex1, 0, 1) != 0 || ex < 62 || ex == 0xff) return level_of_lod(lod_calc(q));
-                    const uint32_t mb = (qb & 0x7fffffu) | 0x3f800000u;
-                    float m;
-                    std::memcpy(&m, &mb, 4);
-                    const float l2 = static_cast<float>(static_cast<int>(ex) - 127) + ((-0.34484843f * m + 2.02466578f) * m - 1.67487759f);
-                    const float est = -l2 * scale + k;
-                    const float edge = two ? est : est + 0.5f;  // (the boundaries at whole numbers)
-                    if (std::fabs(edge - std::nearbyint(edge)) < 0.01f * scale + 0.002f) return level_of_lod(lod_calc(q));
-                    return level_of_lod(est <= 0.0f ? 0.0f : std::min(est, static_cast<float>(mxl)));
-                };
-                auto level_of = [&](float q) {
-                    uint32_t qb;
-                    std::memcpy(&qb, &q, 4);
-                    for (const LodMemo& m : lod_memo_)
-                        if (m.q == qb && m.tex1 == s.tex1) return m.level;
-                    LodMemo& m = lod_memo_[lod_next_++ & 3];
-                    m = {s.tex1, qb, level_calc(q)};
-                    return m.level;
-                };
+            if (mipmapped(s)) {
+                // mipmapping: the levels the primitive's vertices span are read at the kick; the draw picks per pixel
+                const bool two = mip_two(s.tex1);
                 int lo = 3, hi = 0;
                 for (auto it = queue_.end() - need; it != queue_.end(); ++it) {
-                    const int a = level_of(it->q);
+                    const int a = mip_level(s.tex1, it->q);
                     lo = std::min(lo, a);
                     hi = std::max(hi, two ? a + 1 : a);
                 }
-                lo = std::clamp(lo, 0, static_cast<int>(mxl));
-                hi = std::clamp(hi, lo, static_cast<int>(mxl));
-                auto level_tex0 = [&](int level) -> uint64_t {
-                    if (level == 0) return s.tex0;
-                    const uint32_t lv = static_cast<uint32_t>(level - 1);
-                    const uint64_t tbp = bits(s.miptbp1, static_cast<int>(20 * lv), 14), tbw = bits(s.miptbp1, static_cast<int>(20 * lv + 14), 6);
-                    const uint64_t tw = bits(s.tex0, 26, 4), th = bits(s.tex0, 30, 4);
-                    const uint64_t ntw = tw > lv + 1 ? tw - lv - 1 : 0, nth = th > lv + 1 ? th - lv - 1 : 0;
-                    return (s.tex0 & ~((0x3fffull) | (0x3full << 14) | (0xfull << 26) | (0xfull << 30))) | tbp | (tbw << 14) | (ntw << 26) | (nth << 30);
-                };
-                p.mip_lo = lo;
-                p.mip_n = hi - lo;
-                for (int l = lo + 1; l <= hi; ++l) {
-                    int idx = l - lo - 1;
-                    if (idx >= 0 && idx < 3) {
-                        p.mip_tex0[idx] = level_tex0(l);
-                        p.mip_tex[idx] = texture_at_kick(p.mip_tex0[idx], s.texa);
-                    }
-                }
-                s.tex0 = level_tex0(lo);
+                mip_textures(p, lo, hi);
             }
             p.tex = texture_at_kick(s.tex0, s.texa);
         }
@@ -826,30 +1062,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         if (sub_drop_) ++sub_dropped_;
         p.fx = fx_now_;
         p.fx_id = fx_id_;
-        if (batch_runs_ && prim_sink_) {
-            constexpr size_t kRunMax = 3 * 256;
-            const bool same = run_open_ && p.type == 3 && run_.v.size() < kRunMax && std::memcmp(&run_.st, &p.st, sizeof(DrawState)) == 0 &&
-                              run_.tex == p.tex && run_.mip_lo == p.mip_lo && run_.mip_n == p.mip_n &&
-                              std::memcmp(run_.mip_tex0, p.mip_tex0, sizeof p.mip_tex0) == 0 && run_.mip_tex[0] == p.mip_tex[0] &&
-                              run_.mip_tex[1] == p.mip_tex[1] && run_.mip_tex[2] == p.mip_tex[2] && run_.vu == p.vu &&
-                              run_.vu_start == p.vu_start && run_.moby == p.moby && run_.sub == p.sub && run_.wide == p.wide &&
-                              run_.fx == p.fx && run_.fx_id == p.fx_id;
-            if (same) {
-                run_.v.insert(run_.v.end(), p.v.begin(), p.v.end());
-            } else {
-                flush_run();
-                if (p.type == 3) {
-                    std::swap(run_, kick_);
-                    run_open_ = true;
-                } else {
-                    prim_sink_(p);
-                }
-            }
-        } else if (prim_sink_) {
-            prim_sink_(p);
-        } else {
-            prims_.push_back(std::move(p));
-        }
+        sink_prim(p);
     }
     switch (type) {
     case 2: queue_.erase(queue_.begin(), queue_.end() - 1); break;
@@ -860,6 +1073,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
 }
 
 bool g_xfer_trace = false;
+int g_packed_tris = std::getenv("RAC2_PACKED_TRIS") == nullptr ? 1 : std::atoi(std::getenv("RAC2_PACKED_TRIS"));  // (testing: 0 the quadword loop, 2 both, compared)
 namespace {
 UploadHook g_upload_hook = nullptr;
 }  // namespace
@@ -1172,6 +1386,15 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             if (tag_flg_ == 0 && bits(lo, 46, 1)) write_reg(0x00, bits(lo, 47, 11));
             // the data's size: PACKED nloop x nreg quadwords, REGLIST nloop x nreg double words, IMAGE nloop quadwords
             tag_left_ = tag_flg_ == 0 ? nloop * tag_nreg_ : tag_flg_ == 1 ? nloop * tag_nreg_ : nloop;
+            // ST, RGBAQ, XYZF2 vertices of a VU program's triangles, all here: made at once
+            if (tag_flg_ == 0 && tag_nreg_ == 3 && (tag_regs_ & 0xfff) == 0x412 && nloop != 0 && g_packed_tris && batch_runs_ && prim_sink_ &&
+                vu_kick_ && scr_prim_ < 0 && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
+                static_cast<uint64_t>(i) + 1 + 3ull * nloop <= qwc) {
+                if (g_packed_tris == 2) packed_tris_check(q + 16, nloop);
+                else packed_tris(q + 16, nloop);
+                i += 3 * nloop;
+                tag_left_ = 0;
+            }
             continue;
         }
         if (tag_flg_ == 0) {

@@ -283,6 +283,19 @@ private:
     };
     LodMemo lod_memo_[4];
     unsigned lod_next_ = 0;
+    void fill_state(DrawState& s, uint64_t prim, int ctx, uint64_t off) const;
+    static bool mipmapped(const DrawState& s);
+    static bool mip_two(uint64_t tex1);
+    int mip_level(uint64_t tex1, float q);
+    static uint64_t mip_level_tex0(const DrawState& s, int level);
+    void mip_textures(Primitive& p, int lo, int hi);
+    void sink_prim(Primitive& p);
+    void packed_tris(const uint8_t* q, uint32_t nloop);
+    void packed_tris_check(const uint8_t* q, uint32_t nloop);
+    static constexpr size_t kRunMax = 3 * 256;  // (a run's vertices at most)
+    std::vector<Vertex> fv_;
+    std::vector<uint8_t> fadc_;
+    std::vector<int8_t> flv_;
     GifOut gif_out_ = nullptr;
     bool moby_kick_ = false;  // the GIF data comes from the moby VU1 program
     uint64_t gen_ = 0;
