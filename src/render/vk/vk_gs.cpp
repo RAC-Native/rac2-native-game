@@ -16,6 +16,7 @@
 #include "render/vk/vk_context.h"
 
 #include <runtime/gs/gs_raster.h>
+#include <runtime/mrp/tie_mrp.h>
 
 #include <algorithm>
 #include <atomic>
@@ -46,9 +47,16 @@ const std::uint32_t kGsFetchFrag[] = {
 const std::uint32_t kGsDstFrag[] = {
 #include "gs_dst.frag.spv.inc"
 };
+const std::uint32_t kTieVert[] = {
+#include "tie.vert.spv.inc"
+};
+const std::uint32_t kTieCheckVert[] = {
+#include "tie_check.vert.spv.inc"
+};
 
 constexpr std::uint32_t kPipeFetch = 1u << 17;  // (a pipeline's key: gs_fetch.frag)
 constexpr std::uint32_t kPipeDst = 1u << 18;    // (a pipeline's key: gs_dst.frag)
+constexpr std::uint32_t kPipeTie = 1u << 19;    // (a pipeline's key: tie.vert, the vertices TieRef)
 constexpr int kSlots = 3;               // command buffers in flight
 constexpr int kPresent = 3;             // the published pictures' ring
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
@@ -76,6 +84,12 @@ struct GsVertex {
     float fog;
 };
 static_assert(sizeof(GsVertex) == 32);
+// (tie.vert) a tie's vertex, in the vertex buffer as its own stream (8 bytes; 12 checked): its instance's record (its first
+// quadword in the slot's buffer), the template's vertex | the vertex whose colour it takes << 16, (RAC2_MRP_TIE_VERIFY only) its
+// place in the check buffer (from 1; 0 none)
+struct TieRef {
+    std::uint32_t inst, ids, chk;
+};
 
 // gs.vert / gs.frag's push constants
 struct Push {
@@ -84,7 +98,7 @@ struct Push {
     std::int32_t region[4];
     std::int32_t toff[4];
     std::uint32_t flags, fogcol, blend, texa;
-    std::uint32_t t8, filter, mip, mip_pad;  // (gs_main.glsl's)
+    std::uint32_t t8, filter, mip, xyoff;  // (gs_main.glsl's; xyoff: tie.vert's, XYOFFSET x | y << 16)
 };
 static_assert(sizeof(Push) == 96);
 constexpr std::uint32_t kPalOffset = sizeof(Push), kPalBytes = 1024;  // the CLUT of a T8 texture inside a frame: pushed after Push
@@ -204,6 +218,14 @@ private:
         VkDeviceSize voff = 0, soff = 0;
         bool up_used = false;
         std::vector<Image> trash;
+        // (the MRP's ties) the instances' records drawn from this slot (tie.vert's set 2), the last written; (testing) the
+        // check buffer and the vertices expected there
+        Buffer tie_inst, tie_chk;
+        VkDescriptorSet tie_set = VK_NULL_HANDLE;
+        VkDeviceSize tie_off = 0;
+        std::uint64_t tie_serial = 0;
+        std::uint32_t tie_index = 0;
+        std::vector<gs::Vertex> tie_expect;
     };
     struct Present {
         Image img;
@@ -244,6 +266,34 @@ private:
     void flush_batch();
     bool cover(int type, const gs::Vertex* pv, std::size_t nv, int cx0, int cy0, int cx1, int cy1, int zmode, bool mark);
     void draw_split(gs::Gs& gs, const gs::Primitive& p);
+    // (testing, RAC2_RACE_CHECK) a target's rows / a texture's bytes (and CLUT) handed to gs::g_race_check
+    static void race_rows(const Rt& rt, std::uint32_t y0, std::uint32_t y1, bool write, const char* what) {
+        const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
+        gs::g_race_check(rt.lo() + y0 / pr * row_bytes, rt.lo() + (y1 + pr - 1) / pr * row_bytes, write, what);
+    }
+    static void race_tex(std::uint64_t tex0, const char* what) {
+        const std::uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), tpsm = bits(tex0, 20, 6);
+        const std::uint32_t tw = 1u << std::min(10u, bits(tex0, 26, 4)), th = 1u << std::min(10u, bits(tex0, 30, 4));
+        const std::uint32_t bpp8 = tpsm <= 0x01 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c ? 8 : tpsm == 0x13 ? 2 : tpsm == 0x14 ? 1 : 4;
+        const std::uint32_t lo = tbp * 256;
+        gs::g_race_check(lo, lo + std::max(tbw * 64, tw) * th * bpp8 / 2 + 8192, false, what);
+        if (tpsm == 0x13 || tpsm == 0x14 || tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c)
+            gs::g_race_check(bits(tex0, 37, 14) * 256, bits(tex0, 37, 14) * 256 + 1024, false, "redecode clut");
+    }
+    // (the MRP's ties) a primitive of type 9 drawn from its triangles made here; the template's vertices in tie_tpl_ (its first
+    // quadword, UINT32_MAX: no room); the instance's record in the slot's buffer (UINT32_MAX: no room)
+    void draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p);
+    std::uint32_t tie_base(const mrp::TieTemplate& t);
+    std::uint32_t tie_record(const mrp::TieDraw& d, std::uint32_t base);
+    void tie_check(Slot& s);
+    VkDescriptorSetLayout tie_layout_ = VK_NULL_HANDLE;
+    VkShaderModule tie_vert_ = VK_NULL_HANDLE;
+    bool tie_gpu_ = false;
+    const bool tie_verify_ = std::getenv("RAC2_MRP_TIE_VERIFY") != nullptr;  // (testing: the shader's vertices against the CPU's)
+    Buffer tie_tpl_;
+    VkDeviceSize tie_tpl_off_ = 0;
+    std::unordered_map<const void*, std::uint32_t> tie_bases_;
+    std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
     gs::Primitive one_;  // (draw_split: one triangle of a run)
     // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
     struct CovSpan {
@@ -255,7 +305,10 @@ private:
     int cov_spans_y0_ = 0, cov_spans_y1_ = -1;
     std::uint32_t alpha_range(const gs::TexImage& t);
     void record(const DrawKey& k, VkBuffer buf, std::uint32_t first, std::uint32_t count);
-    GsVertex* add(const DrawKey& k1, const DrawKey* k2, std::uint32_t n);
+    GsVertex* add(const DrawKey& k1, const DrawKey* k2, std::uint32_t n) { return static_cast<GsVertex*>(add_units(k1, k2, n, sizeof(GsVertex))); }
+    // n vertices of `unit` bytes each (a GsVertex, or a tie's reference: tie_unit())
+    void* add_units(const DrawKey& k1, const DrawKey* k2, std::uint32_t n, std::uint32_t unit);
+    std::uint32_t tie_unit() const { return tie_verify_ ? 12u : 8u; }
     void present_rgba(const std::uint32_t* px, int w, int h);
     Present* present_target(std::uint32_t w, std::uint32_t h);
     void publish(Present* p, std::uint32_t w, std::uint32_t h);
@@ -325,7 +378,7 @@ private:
     std::uint64_t st_two_breaks_ = 0, st_two_one_ = 0;
     std::unordered_map<std::uint64_t, std::uint32_t> arange_;  // a decode's (TexImage id) alpha: lowest | highest << 8
     VkBuffer b_buf_ = VK_NULL_HANDLE;
-    std::uint32_t b_first_ = 0, b_count_ = 0;
+    std::uint32_t b_first_ = 0, b_count_ = 0, b_unit_ = 0;
     // what the command buffer has bound
     VkPipeline bound_pipe_ = VK_NULL_HANDLE;
     VkDescriptorSet bound_set_ = VK_NULL_HANDLE, bound_fbset_ = VK_NULL_HANDLE;
@@ -365,6 +418,8 @@ VkGs::~VkGs() {
         vkQueueWaitIdle(c_.queue);
     }
     for (Slot& s : slots_) {
+        destroy_buffer(s.tie_inst);
+        destroy_buffer(s.tie_chk);
         for (Buffer& b : s.verts) destroy_buffer(b);
         for (Buffer& b : s.stage) destroy_buffer(b);
         for (Image& im : s.trash) destroy_image(im);
@@ -382,6 +437,9 @@ VkGs::~VkGs() {
     for (auto& p : present_) destroy_image(p->img);
     destroy_image(dummy_);
     destroy_buffer(readback_);
+    destroy_buffer(tie_tpl_);
+    if (tie_vert_) vkDestroyShaderModule(dev_, tie_vert_, nullptr);
+    if (tie_layout_) vkDestroyDescriptorSetLayout(dev_, tie_layout_, nullptr);
     for (auto& [k, p] : pipes_) vkDestroyPipeline(dev_, p, nullptr);
     if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
     if (vert_) vkDestroyShaderModule(dev_, vert_, nullptr);
@@ -584,16 +642,28 @@ bool VkGs::init(std::string& error) {
         error = "GS: creating the descriptor set layouts failed";
         return false;
     }
-    const VkDescriptorSetLayout set_layouts[2] = {set_layout_, fb_layout_};
-    lci.setLayoutCount = 2;
+    // set 2: tie.vert's buffers (the templates' vertices, the slot's instances, the check buffer)
+    VkDescriptorSetLayoutBinding tb[3] = {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+                                          {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+                                          {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
+    auto tdl = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    tdl.bindingCount = 3;
+    tdl.pBindings = tb;
+    if (vkCreateDescriptorSetLayout(dev_, &tdl, nullptr, &tie_layout_) != VK_SUCCESS) {
+        error = "GS: creating the descriptor set layouts failed";
+        return false;
+    }
+    const VkDescriptorSetLayout set_layouts[3] = {set_layout_, fb_layout_, tie_layout_};
+    lci.setLayoutCount = 3;
     lci.pSetLayouts = set_layouts;
     lci.pushConstantRangeCount = 1;
     lci.pPushConstantRanges = &push;
-    VkDescriptorPoolSize size[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 512}};
+    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 512},
+                                    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * kSlots}};
     auto pci = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
     pci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    pci.maxSets = 16384 + 512;
-    pci.poolSizeCount = 2;
+    pci.maxSets = 16384 + 512 + kSlots;
+    pci.poolSizeCount = 3;
     pci.pPoolSizes = size;
     auto sci = vk_struct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
     sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
@@ -638,6 +708,45 @@ bool VkGs::init(std::string& error) {
         s.cmd = two[0];
         s.up = two[1];
     }
+    // (the MRP's ties) tie.vert, its buffers and each slot's set; RAC2_MRP_TIE_GPU=0: their triangles made here
+    {
+        const char* e = std::getenv("RAC2_MRP_TIE_GPU");
+        tie_gpu_ = e == nullptr || std::atoi(e) != 0;
+        auto ts = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        ts.codeSize = tie_verify_ ? sizeof kTieCheckVert : sizeof kTieVert;
+        ts.pCode = tie_verify_ ? kTieCheckVert : kTieVert;
+        if (tie_gpu_ && (vkCreateShaderModule(dev_, &ts, nullptr, &tie_vert_) != VK_SUCCESS ||
+                         !make_buffer(tie_tpl_, 32ull << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)))
+            tie_gpu_ = false;
+        for (Slot& s : slots_) {
+            if (!tie_gpu_) break;
+            if (!make_buffer(s.tie_inst, 8ull << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+                !make_buffer(s.tie_chk, tie_verify_ ? (64ull << 20) : 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
+                tie_gpu_ = false;
+                break;
+            }
+            auto dai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+            dai.descriptorPool = pool_;
+            dai.descriptorSetCount = 1;
+            dai.pSetLayouts = &tie_layout_;
+            if (vkAllocateDescriptorSets(dev_, &dai, &s.tie_set) != VK_SUCCESS) {
+                tie_gpu_ = false;
+                break;
+            }
+            VkDescriptorBufferInfo bi[3] = {{tie_tpl_.buf, 0, VK_WHOLE_SIZE}, {s.tie_inst.buf, 0, VK_WHOLE_SIZE}, {s.tie_chk.buf, 0, VK_WHOLE_SIZE}};
+            VkWriteDescriptorSet w[3];
+            for (std::uint32_t i = 0; i < 3; ++i) {
+                w[i] = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+                w[i].dstSet = s.tie_set;
+                w[i].dstBinding = i;
+                w[i].descriptorCount = 1;
+                w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                w[i].pBufferInfo = &bi[i];
+            }
+            vkUpdateDescriptorSets(dev_, 3, w, 0, nullptr);
+        }
+        std::fprintf(stderr, "[gs-vk] the ties' vertices: %s%s\n", tie_gpu_ ? "the GPU's (tie.vert)" : "made on the CPU", tie_gpu_ && tie_verify_ ? ", checked" : "");
+    }
     if (!make_buffer(readback_, 2048ull * kRtRows * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
         error = "GS: the readback buffer";
         return false;
@@ -670,6 +779,9 @@ void VkGs::begin_slot() {
     }
     for (Image& im : s.trash) destroy_image(im);
     s.trash.clear();
+    if (tie_verify_) tie_check(s);
+    s.tie_off = 0;
+    s.tie_serial = 0;
     vkResetCommandPool(dev_, s.pool, 0);
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -689,6 +801,7 @@ void VkGs::begin_slot() {
     bound_sc_ = VkRect2D{};
     bound_cmp_ = bound_dwrite_ = -1;
     bound_bconst_ = -1.0f;
+    if (tie_gpu_) vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &s.tie_set, 0, nullptr);
 }
 
 void VkGs::submit_slot() {
@@ -884,6 +997,7 @@ void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
         else if (y1 >= rt.gd_hi) rt.gd_hi = y0;
     }
     const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
+    if (gs::g_race_check != nullptr) race_rows(rt, y0, y1, false, "apply_pending");
     VkBuffer buf;
     VkDeviceSize off;
     auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<VkDeviceSize>(w) * h * 4, buf, off));
@@ -1005,6 +1119,7 @@ void VkGs::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
     const auto* px = reinterpret_cast<const std::uint32_t*>(readback_.ptr);
     MemLock lock(mem_mu_);
     mem_writes_.fetch_add(1, std::memory_order_acq_rel);
+    if (gs::g_race_check != nullptr) race_rows(rt, y0, y1, true, "download");
     if (is32(rt.psm)) {
         std::vector<std::uint32_t> out(px, px + static_cast<std::size_t>(w) * h);
         if (rt.psm == CT24 || rt.psm == Z24) {  // (the upper byte the frame does not write: the memory's)
@@ -1149,10 +1264,10 @@ VkPipeline VkGs::pipeline(std::uint32_t key) {
         return it->second;
     }
     VkPipelineShaderStageCreateInfo stages[2]{};
-    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vert_, "main", nullptr};
+    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, (key & kPipeTie) != 0 ? tie_vert_ : vert_, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, (key & kPipeFetch) != 0 ? fetch_frag_ : (key & kPipeDst) != 0 ? dst_frag_ : frag_,
                  "main", nullptr};
-    VkVertexInputBindingDescription binding{0, sizeof(GsVertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputBindingDescription binding{0, (key & kPipeTie) != 0 ? tie_unit() : static_cast<std::uint32_t>(sizeof(GsVertex)), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attrs[5] = {
         {0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
         {1, 0, VK_FORMAT_R32_UINT, 8},
@@ -1165,6 +1280,11 @@ VkPipeline VkGs::pipeline(std::uint32_t key) {
     vi.pVertexBindingDescriptions = &binding;
     vi.vertexAttributeDescriptionCount = 5;
     vi.pVertexAttributeDescriptions = attrs;
+    const VkVertexInputAttributeDescription tie_attr{0, 0, tie_verify_ ? VK_FORMAT_R32G32B32_UINT : VK_FORMAT_R32G32_UINT, 0};
+    if ((key & kPipeTie) != 0) {
+        vi.vertexAttributeDescriptionCount = 1;
+        vi.pVertexAttributeDescriptions = &tie_attr;
+    }
     auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     auto vp = vk_struct<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
@@ -1482,12 +1602,14 @@ std::uint32_t VkGs::alpha_range(const gs::TexImage& t) {
 }
 
 // Room for `n` vertices of a primitive drawn with `k1` (and `k2`: AFAIL's other half), in the batch.
-GsVertex* VkGs::add(const DrawKey& k1, const DrawKey* k2, std::uint32_t n) {
+void* VkGs::add_units(const DrawKey& k1, const DrawKey* k2, std::uint32_t n, std::uint32_t unit) {
     Slot& s = slots_[slot_i_];
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(n) * sizeof(GsVertex);
-    const bool same = batch_open_ && std::memcmp(&bk1_, &k1, sizeof(DrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(n) * unit;
+    const bool same = batch_open_ && b_unit_ == unit && std::memcmp(&bk1_, &k1, sizeof(DrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
                       (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(DrawKey)) == 0 && !two_exact_));
-    const bool room = s.vi < s.verts.size() && s.voff + bytes <= s.verts[s.vi].size;
+    // (a new batch starts at a multiple of its unit: its first vertex)
+    const VkDeviceSize start = same ? s.voff : (s.voff + unit - 1) / unit * unit;
+    const bool room = s.vi < s.verts.size() && start + bytes <= s.verts[s.vi].size;
     if (!same || !room) {
         if (stats_ && batch_open_) {  // (testing: what broke the batch)
             const Push& a = bk1_.push;
@@ -1517,17 +1639,132 @@ GsVertex* VkGs::add(const DrawKey& k1, const DrawKey* k2, std::uint32_t n) {
         b_two_ = k2 != nullptr;
         if (k2 != nullptr) bk2_ = *k2;
         b_buf_ = s.verts[s.vi].buf;
-        b_first_ = static_cast<std::uint32_t>(s.voff / sizeof(GsVertex));
+        b_unit_ = unit;
+        s.voff = (s.voff + unit - 1) / unit * unit;
+        b_first_ = static_cast<std::uint32_t>(s.voff / unit);
         b_count_ = 0;
     }
-    auto* v = reinterpret_cast<GsVertex*>(s.verts[s.vi].ptr + s.voff);
+    auto* v = s.verts[s.vi].ptr + s.voff;
     s.voff += bytes;
     b_count_ += n;
     return v;
 }
 
+void VkGs::draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p) {
+    thread_local gs::Primitive t;
+    t.type = 3;
+    t.st = p.st;
+    t.tex = p.tex;
+    t.mip_lo = p.mip_lo;
+    t.mip_n = p.mip_n;
+    for (int l = 0; l < 3; ++l) {
+        t.mip_tex0[l] = p.mip_tex0[l];
+        t.mip_tex[l] = p.mip_tex[l];
+    }
+    t.vu = p.vu;
+    t.moby = p.moby;
+    t.wide = p.wide;
+    t.sub = p.sub;
+    t.vu_start = p.vu_start;
+    t.fx = p.fx;
+    t.fx_id = p.fx_id;
+    mrp::tie_triangles(*p.tie, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
+    ++st_tie_cpu_;
+    if (!t.v.empty()) draw(gs, t);
+    t.tex.reset();
+    for (auto& m : t.mip_tex) m.reset();
+}
+
+std::uint32_t VkGs::tie_base(const mrp::TieTemplate& t) {
+    auto it = tie_bases_.find(&t);
+    if (it != tie_bases_.end()) return it->second;
+    const VkDeviceSize bytes = t.verts.size() * 48;
+    if (tie_tpl_off_ + bytes > tie_tpl_.size) return UINT32_MAX;
+    // (the operands: no denormals, no infinities; the position's w: 1 when it morphs)
+    auto* q = reinterpret_cast<std::uint32_t*>(tie_tpl_.ptr + tie_tpl_off_);
+    auto op = [](std::uint32_t u) {
+        const std::uint32_t e = u & 0x7f800000u;
+        return e == 0 ? (u & 0x80000000u) : e == 0x7f800000u ? ((u & 0x80000000u) | 0x7f7fffffu) : u;
+    };
+    for (const mrp::TieVertex& v : t.verts) {
+        for (int c = 0; c < 3; ++c) q[c] = op(v.pos[c]);
+        q[3] = v.morph;
+        for (int c = 0; c < 3; ++c) q[4 + c] = op(v.delta[c]);
+        q[7] = 0;
+        for (int c = 0; c < 3; ++c) q[8 + c] = op(v.stq[c]);
+        q[11] = 0;
+        q += 12;
+    }
+    const std::uint32_t base = static_cast<std::uint32_t>(tie_tpl_off_ / 16);
+    tie_tpl_off_ += bytes;
+    tie_bases_.emplace(&t, base);
+    return base;
+}
+
+std::uint32_t VkGs::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
+    Slot& s = slots_[slot_i_];
+    if (s.tie_serial == d.serial) return s.tie_index;
+    const VkDeviceSize bytes = (5 + (d.col.size() + 3) / 4) * 16;
+    if (s.tie_off + bytes > s.tie_inst.size) return UINT32_MAX;
+    std::uint8_t* q = s.tie_inst.ptr + s.tie_off;
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(q), d.m.r0);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 16), d.m.r1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 32), d.m.r2);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 48), d.m.r3c);
+    const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
+    const std::uint32_t h[4] = {d.factor, d.fog, base, (index + 5) * 4};
+    std::memcpy(q + 64, h, 16);
+    std::memcpy(q + 80, d.col.data(), d.col.size() * 4);
+    s.tie_off += bytes;
+    s.tie_serial = d.serial;
+    s.tie_index = index;
+    return index;
+}
+
+// (testing, RAC2_MRP_TIE_VERIFY=1) the slot's tie vertices as tie.vert worked them out against those expected (the GPU done)
+void VkGs::tie_check(Slot& s) {
+    const auto* c = reinterpret_cast<const std::uint32_t*>(s.tie_chk.ptr);
+    for (std::size_t i = 0; i < s.tie_expect.size(); ++i) {
+        const gs::Vertex& v = s.tie_expect[i];
+        const std::uint32_t* g = c + i * 8;
+        std::uint32_t xb, yb, sb, tb, qb;
+        std::memcpy(&xb, &v.x, 4);
+        std::memcpy(&yb, &v.y, 4);
+        std::memcpy(&sb, &v.s, 4);
+        std::memcpy(&tb, &v.t, 4);
+        std::memcpy(&qb, &v.q, 4);
+        const std::uint32_t col = v.r | v.g << 8 | v.b << 16 | static_cast<std::uint32_t>(v.a) << 24;
+        const bool same = g[0] == xb && g[1] == yb && g[2] == v.z && g[3] == v.fog && g[4] == sb && g[5] == tb && g[6] == qb && g[7] == col;
+        ++st_tie_checked_;
+        if (!same) {
+            if (st_tie_bad_ < 20)
+                std::fprintf(stderr, "[mrp-tie] vertex differs: gpu %08x %08x %06x %02x st %08x %08x %08x col %08x; cpu %08x %08x %06x %02x st %08x %08x %08x col %08x\n",
+                             g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], xb, yb, v.z, v.fog, sb, tb, qb, col);
+            ++st_tie_bad_;
+        }
+    }
+    if (!s.tie_expect.empty()) {
+        static std::uint64_t next = 1;
+        if (st_tie_checked_ >= next) {
+            std::fprintf(stderr, "[mrp-tie] %llu vertices checked, %llu different\n", static_cast<unsigned long long>(st_tie_checked_),
+                         static_cast<unsigned long long>(st_tie_bad_));
+            next = st_tie_checked_ * 2;
+        }
+    }
+    s.tie_expect.clear();
+}
+
 void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
-    if (p.type > 6 || p.v.empty()) return;
+    const bool tie = p.type == 9;
+    if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
+        if (p.tie == nullptr) return;
+        if (!tie_gpu_ || (bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr) || tie_base(*p.tie->t) == UINT32_MAX) {
+            draw_tie_cpu(gs, p);
+            return;
+        }
+    } else if (p.type > 6 || p.v.empty()) {
+        return;
+    }
     const gs::DrawState& s = p.st;
     const std::uint32_t fbp = bits(s.frame, 0, 9) * 32, fbw = bits(s.frame, 16, 6), fpsm = bits(s.frame, 24, 6);
     const std::uint32_t fbmsk = bits(s.frame, 32, 32);
@@ -1535,7 +1772,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool tme_reg = bits(s.prim, 4, 1) != 0;
     if (tme_reg && p.tex == nullptr) return;
     const std::size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
-    if (p.v.size() < need) return;
+    if (p.v.size() < need && !tie) return;
     // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
     // vertices sample decide the copy) -- one by one
     const bool run = p.type == 3 && p.v.size() > 3;
@@ -1554,6 +1791,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         return true;
     };
     float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
+    if (tie) {  // (anywhere inside the scissor)
+        minx = static_cast<float>(sx0), maxx = static_cast<float>(sx1), miny = static_cast<float>(sy0), maxy = static_cast<float>(sy1);
+    }
     for (std::size_t t = 0; t + need <= p.v.size(); t += need) {
         if (!finite(&p.v[t], need)) continue;
         for (std::size_t i = t; i < t + need; ++i) {
@@ -1694,6 +1934,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                                                               cpsm == CT32 ? 0 : ta0 | aem << 8 | ta1 << 16 | 1ull << 32};
                 const bool pal_same = pal_key == t8_pal_key_;
                 t8_pal_key_ = pal_key;
+                if (gs::g_race_check != nullptr && !pal_same) gs::g_race_check(cbp * 256, cbp * 256 + 1024, false, "t8 clut");
                 for (std::uint32_t raw = 0; raw < 256 && !pal_same; ++raw) {
                     const std::uint32_t j = (raw & 0xe7) | ((raw & 0x08) << 1) | ((raw & 0x10) >> 1), cx = j & 0xf, cy = j >> 4;
                     if (cpsm == CT32) {
@@ -1738,6 +1979,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 }
                 {
                     MemLock lock(mem_mu_);
+                    if (gs::g_race_check != nullptr) race_tex(tex0, "redecode");
                     redecoded = gs.texture_at_kick(tex0, s.texa);
                 }
                 img = redecoded.get();
@@ -1812,6 +2054,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             if (any) {
                 {
                     MemLock lock(mem_mu_);
+                    if (gs::g_race_check != nullptr) race_tex(tex0, "redecode");
                     redecoded = gs.texture_at_kick(tex0, s.texa);
                 }
                 img = redecoded.get();
@@ -1961,6 +2204,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         if (bits(s.pabe, 0, 1) != 0 && op == VK_BLEND_OP_ADD && dst == VK_BLEND_FACTOR_SRC1_ALPHA) pu.blend |= 128u;
         pkey = 1u | (static_cast<std::uint32_t>(op) << 1) | (static_cast<std::uint32_t>(srcf) << 3) | (static_cast<std::uint32_t>(dst) << 8);
     }
+    if (tie) {
+        pkey |= kPipeTie;
+        pu.xyoff = bits(s.xyoffset, 0, 16) | bits(s.xyoffset, 32, 16) << 16;
+    }
     if (fetch) pkey |= kPipeFetch;
     else if (dstread) {
         pkey |= kPipeDst;
@@ -1985,6 +2232,11 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             vlo = std::min<std::uint32_t>(vlo, p.v[i].a);
             vhi = std::max<std::uint32_t>(vhi, p.v[i].a);
         }
+        if (tie)  // (the instance's colours)
+            for (const std::uint32_t c : p.tie->col) {
+                vlo = std::min(vlo, c >> 24);
+                vhi = std::max(vhi, c >> 24);
+            }
         std::uint32_t lo = vlo, hi = vhi;
         const std::uint32_t tfx = bits(s.tex0, 35, 2);
         if (tme_reg && bits(s.tex0, 34, 1) != 0) {
@@ -2039,6 +2291,12 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         }
     }
 
+    static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
+    // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here)
+    if (tie && ((two || (k.pad & 1u) != 0) && !two_exact_ && !no_cover)) {
+        draw_tie_cpu(gs, p);
+        return;
+    }
     Image* depth = depth_for(zbp, rt->color.w, rt->color.h);
     if (depth == nullptr) return;
     if (rt->pend_hi > rt->pend_lo && cur_rt_ == rt) {  // (an upload since: drawn before this primitive)
@@ -2073,9 +2331,49 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         }
         o.fog = static_cast<float>(v.fog);
     };
+    if (tie) {  // (tie.vert: per vertex its instance's record and its template's vertex)
+        const mrp::TieDraw& d = *p.tie;
+        const mrp::TiePlan& pl = d.t->plan;
+        const mrp::TieGroup& g = pl.groups[p.tie_group];
+        const std::uint32_t ib = tie_record(d, tie_base(*d.t));
+        if (ib == UINT32_MAX) {
+            draw_tie_cpu(gs, p);
+            return;
+        }
+        const bool strip = (g.prim & 7) == 4;
+        std::uint32_t n = 0;
+        for (std::uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) n += strip ? pl.strips[si].n - 2 : pl.strips[si].n / 3 * 3 / 3;
+        const std::uint32_t unit = tie_unit();
+        auto* ob = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, 3 * n, unit));
+        if (ob == nullptr) return;
+        Slot& sl = slots_[slot_i_];
+        const std::size_t chk0 = sl.tie_expect.size();
+        const bool chk = tie_verify_ && chk0 + 3 * n <= sl.tie_chk.size / 32;
+        for (std::uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) {
+            const mrp::TieStrip& sp = pl.strips[si];
+            const std::uint16_t* ix = &pl.vidx[sp.first];
+            const std::uint32_t ntri = strip ? sp.n - 2 : sp.n / 3;
+            for (std::uint32_t t = 0; t < ntri; ++t) {
+                const std::uint32_t i = strip ? t : 3 * t;
+                const std::uint32_t c = flat ? ix[i + 2] : 0xffffu;
+                for (std::uint32_t j = 0; j < 3; ++j, ob += unit) {
+                    const std::uint32_t r[3] = {ib, ix[i + j] | (c == 0xffffu ? ix[i + j] : c) << 16, 0};
+                    std::memcpy(ob, r, unit);
+                }
+            }
+        }
+        if (chk) {
+            thread_local std::vector<gs::Vertex> ev;
+            mrp::tie_triangles(d, p.tie_group, s.xyoffset, flat, ev);
+            auto* o = reinterpret_cast<TieRef*>(ob) - 3 * n;  // (checked: 12 bytes each)
+            for (std::uint32_t i = 0; i < 3 * n && i < ev.size(); ++i) o[i].chk = static_cast<std::uint32_t>(chk0 + i + 1);
+            sl.tie_expect.insert(sl.tie_expect.end(), ev.begin(), ev.end());
+        }
+        ++st_tie_gpu_;
+        return;
+    }
     // (a primitive reading its target -- gs_fetch / gs_dst.frag -- sees what the batch's earlier ones drew there only from another
     // draw: any pixel covered twice breaks the batch)
-    static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
     const bool reads = (k.pad & 1u) != 0;
     const bool cov = (two || reads) && !two_exact_ && !no_cover;
     const int zmode = !zte || ztst == 1 || reads ? 0 : ztst == 2 ? 1 : 2;

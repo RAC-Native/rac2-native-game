@@ -6,6 +6,7 @@
 #include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/tie_mrp.h>
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
@@ -71,7 +72,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1 };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     void start(Handler h) {
         handler_ = h;
@@ -179,6 +180,50 @@ private:
 //  - a primitive whose textures were decoded before the backend's last write into the memory is decoded again here.
 // RAC2_DRAW_THREAD=0: the drawing on the GS stage's thread.
 std::mutex g_mem_mu;
+// (testing, RAC2_RACE_CHECK=1) each 8 KiB page of the local memory: the last transfer (numbered on the GS stage's thread) into it;
+// an item handed on carries the number current when it was made, the drawing's thread the number of the item it draws. The
+// backend's reads and writes of the memory (gs::g_race_check) of a page a later transfer rewrote are reported (three per
+// kind, totals at exit). Debug recipe: if RAC2_DRAW_THREAD=0 fixes a difference, this (and RAC2_WAIT_ALL) finds the hazard.
+std::atomic<uint64_t> g_page_seq[512];
+std::atomic<uint64_t> g_xfer_seq{0};
+uint64_t g_draw_seq = 0;                      // (the drawing's thread)
+const char* g_draw_what = "";                 // (the drawing's thread)
+const gs::Primitive* g_draw_prim = nullptr;   // (the drawing's thread)
+uint32_t g_page_xfer[512][7];                 // the last transfer into each page: the upload hook's arguments (read racily)
+void race_check(uint32_t lo, uint32_t hi, bool write, const char* what) {
+    static std::map<std::string, int> reports;  // (the drawing's thread only)
+    // (1: not apply_pending's reads -- a target's marked rows read with a later transfer's bytes in them, which that
+    // transfer's own item marks again; 2: those too)
+    static const bool all = std::atoi(std::getenv("RAC2_RACE_CHECK")) >= 2;
+    if (!all && std::strcmp(what, "apply_pending") == 0) return;
+    for (uint32_t pg = lo / 8192; pg < std::min(512u, (hi + 8191) / 8192); ++pg) {
+        const uint64_t q = g_page_seq[pg].load(std::memory_order_relaxed);
+        if (q <= g_draw_seq) continue;
+        if (reports.empty())
+            std::atexit([] {
+                for (const auto& [w, n] : reports) std::fprintf(stderr, "[race] total %s: %d\n", w.c_str(), n);
+            });
+        const gs::Primitive* p = g_draw_prim;
+        char key[160];
+        std::snprintf(key, sizeof key, "%s %s frame %llx tex0 %llx", what, write ? "w" : "r",
+                      p != nullptr ? static_cast<unsigned long long>(p->st.frame) : 0ull,
+                      p != nullptr ? static_cast<unsigned long long>(p->st.tex0 & 0xffffffffffull) : 0ull);
+        if (reports[key]++ < 3) {
+            const uint32_t* x = g_page_xfer[pg];
+            std::fprintf(stderr,
+                         "[race] vs %llu %s %s bytes %06x..%06x: page %u rewritten by transfer %llu (bp %x bw %u psm %x %u,%u %ux%u), the "
+                         "drawing at %llu (%s",
+                         static_cast<unsigned long long>(kernel_vsyncs()), what, write ? "writes" : "reads", lo, hi, pg,
+                         static_cast<unsigned long long>(q), x[0], x[1], x[2], x[3], x[4], x[5], x[6], static_cast<unsigned long long>(g_draw_seq),
+                         g_draw_what);
+            if (p != nullptr)
+                std::fprintf(stderr, " frame %llx tex0 %llx vu %x type %d n %zu", static_cast<unsigned long long>(p->st.frame),
+                             static_cast<unsigned long long>(p->st.tex0), p->vu_start, p->type, p->v.size());
+            std::fprintf(stderr, ")\n");
+        }
+        return;
+    }
+}
 std::unique_lock<std::mutex>* g_gs_lock = nullptr;  // (the GS stage's thread) its hold on g_mem_mu while it reads GIF data
 
 // (the GS stage's thread) f() with g_mem_mu let go, if held
@@ -194,12 +239,15 @@ void gs_unlocked(F&& f) {
     }
 }
 
+void race_tex_check(uint64_t tex0);  // (RAC2_RACE_CHECK) a texture decoded again: its bytes
+
 class DrawStage {
 public:
     enum Kind : uint32_t { kPrim, kUpload, kStore, kVsync };
     struct Item {
         Kind kind = kPrim;
         uint32_t writes = 0;  // (kPrim) the backend's memory writes when its textures were decoded
+        uint64_t seq = 0;     // (RAC2_RACE_CHECK) g_xfer_seq when it was made
         bool reread = false;  // (kPrim) its textures touch a target: decoded again after the backend wrote the memory
         uint32_t a[7] = {};   // (kUpload, kStore) the hook's arguments
         gs::Pcrtc crtc;       // (kVsync)
@@ -218,7 +266,9 @@ public:
     Item& next_item() {
         if (cur_ == nullptr) cur_ = take_batch();
         if (cur_->n == cur_->items.size()) cur_->items.emplace_back();
-        return cur_->items[cur_->n++];
+        Item& it = cur_->items[cur_->n++];
+        it.seq = g_xfer_seq.load(std::memory_order_relaxed);
+        return it;
     }
     void commit() {
         if (cur_->n >= 256) flush();
@@ -297,12 +347,18 @@ void DrawStage::run() {
         uint64_t vsyncs = 0;
         for (size_t i = 0; i < b->n; ++i) {
             Item& it = b->items[i];
+            if (gs::g_race_check != nullptr) {
+                g_draw_seq = it.seq;
+                g_draw_what = it.kind == kPrim ? "prim" : it.kind == kUpload ? "upload" : it.kind == kStore ? "store" : "vsync";
+                g_draw_prim = it.kind == kPrim ? &it.p : nullptr;
+            }
             switch (it.kind) {
             case kPrim: {
                 gs::Primitive& p = it.p;
                 if (it.reread && it.writes != g_backend->memory_writes()) {
                     // (decoded before the backend wrote into the memory: decoded again, as the replica would now)
                     std::lock_guard<std::mutex> lock(g_mem_mu);
+                    if (gs::g_race_check != nullptr && p.tex != nullptr) race_tex_check(p.st.tex0);
                     if (p.tex != nullptr) p.tex = gs.texture_at_kick(p.st.tex0, p.st.texa);
                     for (int l = 0; l < 3; ++l)
                         if (p.mip_tex[l] != nullptr) p.mip_tex[l] = gs.texture_at_kick(p.mip_tex0[l], p.st.texa);
@@ -319,6 +375,7 @@ void DrawStage::run() {
                 }
                 p.tex.reset();
                 for (auto& m : p.mip_tex) m.reset();
+                p.tie.reset();
                 break;
             }
             case kUpload: g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]); break;
@@ -483,11 +540,17 @@ void note_target(const gs::Primitive& p) {
     const bool b16 = psm == 0x02 || psm == 0x0a || psm == 0x32 || psm == 0x3a;
     if (fbw == 0 || !(b16 || psm == 0x00 || psm == 0x01)) return;
     const size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
-    if (p.v.size() < need) return;
-    float miny = p.v[0].y, maxy = p.v[0].y;
-    for (size_t i = 1; i < p.v.size(); ++i) {  // (a run of triangles: all of them)
-        miny = std::min(miny, p.v[i].y);
-        maxy = std::max(maxy, p.v[i].y);
+    float miny, maxy;
+    if (p.type == 9) {  // (a tie's strips: anywhere inside the scissor)
+        miny = static_cast<float>((s.scissor >> 32) & 0x7ff);
+        maxy = static_cast<float>((s.scissor >> 48) & 0x7ff);
+    } else {
+        if (p.v.size() < need) return;
+        miny = p.v[0].y, maxy = p.v[0].y;
+        for (size_t i = 1; i < p.v.size(); ++i) {  // (a run of triangles: all of them)
+            miny = std::min(miny, p.v[i].y);
+            maxy = std::max(maxy, p.v[i].y);
+        }
     }
     if (!(maxy >= 0.0f)) maxy = 0.0f;  // (NaN, or above the buffer: row 0)
     if (!(miny >= 0.0f)) miny = 0.0f;
@@ -530,12 +593,16 @@ MemRange tex_range(uint64_t tex0) {
     r.hi += 8192;
     return r;
 }
+void race_tex_check(uint64_t tex0) {
+    const MemRange r = tex_range(tex0);
+    race_check(r.lo, r.hi, false, "reread");
+}
 
 // (the sink) a primitive's textures: inside a target, the drawing may sample them from it (reading its marked rows), and
 // a T8's CLUT from the memory (kept); inside rows the GPU drew (not a 24-bit frame's upper byte, which it never draws),
 // it may download the target and decode them again (kept, with their CLUTs): true.
 bool note_reread(const gs::Primitive& p) {
-    if (p.type > 6 || (p.tex == nullptr && p.mip_n == 0)) return false;
+    if ((p.type > 6 && p.type != 9) || (p.tex == nullptr && p.mip_n == 0)) return false;
     // (the same textures as the last primitive's, nothing changed since: the same answer, its marks already made)
     static uint64_t last_gen = ~0ull, last_tex[4];
     static bool last_touch = false;
@@ -583,8 +650,73 @@ bool note_reread(const gs::Primitive& p) {
     return touch;
 }
 
+// (the MRP, mrp::g_tie_sink: the VU1 stage's thread) a tie instance handed on as a record: its template, rows, morph factor and fog
+// (five quadwords), its colours (RGBA, a byte each: what the GS reads of RGBAQ's words)
+// (RAC2_MRP_TIE_PRIMS=0, testing: the packets made on the GS stage's thread and read as kicks)
+const bool g_tie_prims = std::getenv("RAC2_MRP_TIE_PRIMS") == nullptr || std::atoi(std::getenv("RAC2_MRP_TIE_PRIMS")) != 0;
+void tie_put(const mrp::TieInstance& in) {
+    alignas(16) uint32_t head[20];
+    const uint64_t t = reinterpret_cast<uintptr_t>(in.t);
+    head[0] = static_cast<uint32_t>(t);
+    head[1] = static_cast<uint32_t>(t >> 32);
+    head[2] = in.factor;
+    head[3] = in.fog;
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[4]), in.m.r0);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[8]), in.m.r1);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[12]), in.m.r2);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), in.m.r3c);
+    const size_t nv = in.col.size() / 4;
+    thread_local std::vector<uint32_t> col;
+    col.assign((nv + 3) / 4 * 4, 0);
+    for (size_t i = 0; i < nv; ++i)
+        col[i] = (in.col[i * 4] & 0xff) | (in.col[i * 4 + 1] & 0xff) << 8 | (in.col[i * 4 + 2] & 0xff) << 16 | (in.col[i * 4 + 3] & 0xff) << 24;
+    g_gs_thread.gs_.put(Stage::kTie, head, 5, vu1::g_last_start | vu1::g_last_prog << 12, col.data(), static_cast<uint32_t>(col.size() / 4));
+}
+// (the GS stage's thread) a record of tie_put back as an instance
+std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
+    static uint64_t serial = 0;
+    auto in = std::make_shared<mrp::TieDraw>();
+    uint32_t head[20];
+    std::memcpy(head, d, sizeof head);
+    in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
+    in->factor = head[2];
+    in->fog = head[3];
+    in->m.r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[4]));
+    in->m.r1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[8]));
+    in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[12]));
+    in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
+    in->serial = ++serial;
+    const size_t nv = std::min(in->t->verts.size(), static_cast<size_t>(qwc - 5) * 4);
+    in->col.assign(in->t->verts.size(), 0);
+    std::memcpy(in->col.data(), d + 5 * 16, nv * 4);
+    return in;
+}
+
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
+    if (k == Stage::kTie) {
+        std::shared_ptr<mrp::TieDraw> in = tie_get(d, qwc);
+        if (in->t->plan.ok && gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9)
+            std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+            if (g_gs_thread.split()) {
+                lock.lock();
+                g_gs_lock = &lock;
+            }
+            const bool pass = g_pass_on.load(std::memory_order_relaxed);
+            const uint64_t t = pass ? pass_now() : 0;
+            gs.tie_draw(in, start);
+            if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+            g_gs_lock = nullptr;
+            return;
+        }
+        // (its packet made here, then as the VU1's kick)
+        thread_local std::vector<uint8_t> pkt;
+        pkt.resize(in->t->skel.size());
+        mrp::tie_expand(*in, pkt.data());
+        d = pkt.data();
+        qwc = static_cast<uint32_t>(pkt.size() / 16);
+        k = Stage::kVuKick;
+    }
     if (k == Stage::kVsync) {
         gs.squeeze_frame();
         gs::Pcrtc c;
@@ -773,6 +905,17 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
                 }
             }
         }
+        if (std::getenv("RAC2_DUAL_MEM") != nullptr) {  // (testing) the pages whose bytes differ between the two copies
+            std::fprintf(stderr, "[dual] vsync %llu: pages differing:", static_cast<unsigned long long>(vs));
+            const uint8_t* a = gs.vram();
+            const uint8_t* b = g_dual->vram();
+            for (uint32_t pg = 0; pg < 512; ++pg) {
+                uint32_t n = 0;
+                for (uint32_t i = pg * 8192; i < pg * 8192 + 8192; ++i) n += a[i] != b[i];
+                if (n != 0) std::fprintf(stderr, " %x(%u)", pg * 32, n);
+            }
+            std::fprintf(stderr, "\n");
+        }
         std::fprintf(stderr, "[dual] vsync %llu: pictures written (%dx%d)\n", static_cast<unsigned long long>(vs), w, h);
         g_dual.reset();
         if (g_dual_vs + g_dual_step <= g_dual_last) g_dual_vs += g_dual_step;
@@ -783,6 +926,7 @@ void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
     // (consecutive triangles of one state as one primitive: VkGs::draw takes them; RAC2_GS_RUNS=0 one at a time)
+    if (std::getenv("RAC2_RACE_CHECK") != nullptr) gs::g_race_check = race_check;
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
     gs.set_primitive_sink([&gs](gs::Primitive& p) {
@@ -819,7 +963,7 @@ void gpu_install() {
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kPrim;
             it.writes = g_backend->memory_writes();
-            if (p.type <= 6) note_target(p);
+            if (p.type <= 6 || p.type == 9) note_target(p);
             it.reread = note_reread(p);
             // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
             std::vector<gs::Vertex> spare = std::move(it.p.v);
@@ -854,6 +998,19 @@ void gpu_install() {
             const auto [mlo, mhi] = gs::transfer_bytes(bp, bw, psm, x, y, w, h);
             const MemRange m = {mlo, mhi};
             const bool target = in_target(m.lo, m.hi);
+            // (RAC2_RACE_CHECK) the transfer numbered, its pages marked on the way out: after a wait, nothing handed on reads them
+            struct RaceMark {
+                uint64_t q = 0;
+                uint32_t a[7], lo, hi;
+                ~RaceMark() {
+                    if (q == 0) return;
+                    for (uint32_t pg = lo / 8192; pg < std::min(512u, (hi + 8191) / 8192); ++pg) {
+                        g_page_seq[pg].store(q, std::memory_order_relaxed);
+                        std::memcpy(g_page_xfer[pg], a, sizeof a);
+                    }
+                }
+            } race_mark{0, {bp, bw, psm, x, y, w, h}, mlo, mhi};
+            if (gs::g_race_check != nullptr) race_mark.q = g_xfer_seq.fetch_add(1, std::memory_order_relaxed) + 1;
             for (Target& t : g_targets) {  // (its rows are the memory's again: no longer drawn, as the backend counts them)
                 if (t.dhi <= t.dlo || m.hi <= t.dlo || m.lo >= t.dhi) continue;
                 if (m.lo <= t.dlo && m.hi >= t.dhi) t.dlo = t.dhi = 0;
@@ -861,7 +1018,9 @@ void gpu_install() {
                 else if (m.hi >= t.dhi) t.dhi = m.lo;
                 ++g_gen;
             }
-            bool wait = overlaps(g_reread, m.lo, m.hi);
+            // (testing, RAC2_WAIT_ALL) 1: every transfer waits for the drawing; 2: those into a target; 3: the others
+            static const int wait_all = std::getenv("RAC2_WAIT_ALL") != nullptr ? std::atoi(std::getenv("RAC2_WAIT_ALL")) : 0;
+            bool wait = wait_all == 1 || (wait_all == 2 && target) || (wait_all == 3 && !target) || overlaps(g_reread, m.lo, m.hi);
             if (target) {
                 wait = wait || g_download;
                 for (const Pending& q : g_pending) wait = wait || (q.hot && q.lo < m.hi && q.hi > m.lo);
@@ -869,6 +1028,7 @@ void gpu_install() {
             if (!target && !wait) return;  // (nothing the drawing reads or writes)
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kUpload;
+            if (race_mark.q != 0) it.seq = race_mark.q;  // (applying it reads this transfer's bytes)
             const uint32_t a[7] = {bp, bw, psm, x, y, w, h};
             std::memcpy(it.a, a, sizeof a);
             g_gs_thread.draw_.flush();
@@ -914,6 +1074,8 @@ void gpu_install() {
             // (from the VU1 stage's thread, or the game thread's without it: the GS stage's one producer either way)
             g_gs_thread.gs_.put(vu ? Stage::kVuKick : Stage::kGif, p, qwc, start);
         });
+        // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
+        if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
         std::atexit(gpu_stop);
@@ -949,6 +1111,7 @@ void pass_report() {
 }
 
 void gpu_stop() {
+    mrp::g_tie_sink = nullptr;
     g_gs_thread.stop();
     gs::gs_global().set_gif_out(nullptr);
     if (g_pass_on.exchange(false)) pass_report();

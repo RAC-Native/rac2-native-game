@@ -45,6 +45,7 @@ struct VUState {
     std::vector<GsPrimitive> xgkick_primitives; // Extracted primitives from XGKICK
     std::function<void(uint32_t)> xgkick_hook;    // when set, XGKICK hands it the packet's quadword address instead
     uint32_t xtop = 0;                            // VIF1's TOP as XTOP reads it (set at the program's start)
+    uint32_t data_gen = 0;  // (host, the MRP) bumped by each program start and each UNPACK outside the double buffer
 };
 
 // Represents a 128-bit general purpose Emotion Engine CPU register

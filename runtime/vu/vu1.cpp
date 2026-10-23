@@ -103,6 +103,7 @@ void unpack(Vu1& vu, uint32_t code, const uint8_t* d) {
     const bool masked = (cmd & 0x10) != 0, usn = (imm & 0x4000) != 0;
     uint32_t addr = imm & 0x3ff;
     if ((imm & 0x8000) != 0) addr += vu.tops;
+    else ++vu.st.data_gen;
     const bool v45 = vn == 3 && vl == 3;
     const uint32_t ebits = 32u >> vl;
     uint64_t bitpos = 0;
@@ -570,11 +571,15 @@ struct HandPort {
     uint16_t vi_scratch;
     HandFn fn;
     const char* name;
+    uint32_t vf_keep;
 };
 std::vector<HandPort>& hand_ports() {
     static std::vector<HandPort> v;
     return v;
 }
+// the generated port a hand port runs in place of, and its start (run_original)
+thread_local const Registered* t_original = nullptr;
+thread_local uint32_t t_original_start = 0;
 // the hand port for a start of a registered port (null: none), its second code range checked once per micro memory change
 const HandPort* hand_port_for(const Vu1& vu, const Registered& port, uint32_t start) {
     static const bool off = std::getenv("RAC2_VU1_HAND") != nullptr && std::atoi(std::getenv("RAC2_VU1_HAND")) == 0;
@@ -620,6 +625,8 @@ void hand_verify(Vu1& vu, uint32_t start, const Registered& port, const HandPort
         for (uint32_t q = 0; q < qwc; ++q) std::memcpy(&b[q * 16], &st.mem[((addr + q) & 0x3ff) << 4], 16);
         out.push_back(std::move(b));
     };
+    t_original = &port;
+    t_original_start = start;
     const bool ran = h.fn(*copy, [&](uint32_t addr) { grab(*copy, addr, hk); });
     port.fn(vu.st, start, [&](uint32_t addr) {
         grab(vu.st, addr, gk);
@@ -635,7 +642,8 @@ void hand_verify(Vu1& vu, uint32_t start, const Registered& port, const HandPort
     const bool kd = hk != gk, md = std::memcmp(copy->mem.data(), vu.st.mem.data(), copy->mem.size()) != 0;
     bool id = false;
     for (int r = 0; r < 16; ++r) id |= ((h.vi_scratch >> r) & 1) == 0 && copy->vi[r] != vu.st.vi[r];
-    const bool fd = std::memcmp(&copy->vf[21], &vu.st.vf[21], sizeof(VUVector) * 3) != 0;
+    bool fd = false;
+    for (int r = 0; r < 32; ++r) fd |= ((h.vf_keep >> r) & 1) != 0 && std::memcmp(&copy->vf[r], &vu.st.vf[r], sizeof(VUVector)) != 0;
     t.kick_diff += kd;
     t.mem_diff += md;
     t.vi_diff += id;
@@ -643,7 +651,11 @@ void hand_verify(Vu1& vu, uint32_t start, const Registered& port, const HandPort
     static int shown = 0;
     if ((kd || md || id || fd) && shown < 8) {
         ++shown;
-        std::fprintf(stderr, "[vu1-hand] %s start %03x differs: kicks %d (%zu / %zu) memory %d vi %d vf21-23 %d\n", h.name, start, kd, hk.size(), gk.size(), md, id, fd);
+        std::fprintf(stderr, "[vu1-hand] %s start %03x differs: kicks %d (%zu / %zu) memory %d vi %d vf %d\n", h.name, start, kd, hk.size(), gk.size(), md, id, fd);
+        for (int r = 0; r < 32 && fd; ++r)
+            if (((h.vf_keep >> r) & 1) != 0 && std::memcmp(&copy->vf[r], &vu.st.vf[r], sizeof(VUVector)) != 0)
+                std::fprintf(stderr, "  vf%02d hand %08x %08x %08x %08x gen %08x %08x %08x %08x\n", r, copy->vf[r].u[0], copy->vf[r].u[1], copy->vf[r].u[2],
+                             copy->vf[r].u[3], vu.st.vf[r].u[0], vu.st.vf[r].u[1], vu.st.vf[r].u[2], vu.st.vf[r].u[3]);
         for (uint32_t a = 0; a < 1024 && md; ++a)
             if (std::memcmp(&copy->mem[a * 16], &vu.st.mem[a * 16], 16) != 0) {
                 const uint32_t* x = reinterpret_cast<const uint32_t*>(&copy->mem[a * 16]);
@@ -667,8 +679,13 @@ void hand_verify(Vu1& vu, uint32_t start, const Registered& port, const HandPort
 }
 }  // namespace
 
-void register_hand_port(uint64_t hash, uint32_t start, uint32_t addr2, uint32_t n2, uint64_t hash2, uint16_t vi_scratch, HandFn fn, const char* name) {
-    hand_ports().push_back({hash, start, addr2, n2, hash2, vi_scratch, fn, name});
+void register_hand_port(uint64_t hash, uint32_t start, uint32_t addr2, uint32_t n2, uint64_t hash2, uint16_t vi_scratch, HandFn fn, const char* name,
+                        uint32_t vf_keep) {
+    hand_ports().push_back({hash, start, addr2, n2, hash2, vi_scratch, fn, name, vf_keep});
+}
+
+void run_original(VUState& st, const std::function<void(uint32_t)>& kick) {
+    if (t_original != nullptr) t_original->fn(st, t_original_start, kick);
 }
 
 void hand_verify_report() {
@@ -682,6 +699,7 @@ void hand_verify_report() {
 
 void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     g_last_start = start;
+    ++vu.st.data_gen;
     g_last_prog = kStatProgs - 1;  // (no port: the interpreter, or skipped)
     vu.top = vu.tops;
     vu.itop = vu.itops;
@@ -753,6 +771,8 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
                 }
                 static const bool hstats = std::getenv("RAC2_PASS_STATS") != nullptr;
                 const auto t0 = hstats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                t_original = found;
+                t_original_start = start;
                 if (h->fn(vu.st, kick_at)) {
                     if (hstats) {
                         g_prog_ns[g_last_prog] += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());

@@ -393,6 +393,8 @@ int main(int argc, char** argv) {
     // MoltenVK reads it once, when it loads (SDL may load it early): first thing. A value already set wins.
 #if defined(__APPLE__)
     setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
+    // fast math only for the shaders that allow it: the ties' vertex shader works the VU's arithmetic out exactly
+    setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
 #endif
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {

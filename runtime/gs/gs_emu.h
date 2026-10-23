@@ -17,6 +17,10 @@
 #include <utility>
 #include <vector>
 
+namespace rac2::mrp {
+struct TieDraw;
+}
+
 namespace rac2::gs {
 
 struct Vertex {
@@ -50,7 +54,9 @@ struct Primitive {
     // 0 point, 1 line, 2 line strip, 3 triangle, 4 strip, 5 fan, 6 sprite (assembled: 1 line, 3 triangle, 6 sprite);
     // (host) 7: IMAGE transfers into the frame (Gs::set_screen_area): `tex` the frame's picture after them
     // (fbw x 64 by the frame's height, CT32 as the memory holds it), two vertices at its corners;
-    // (host) 8: the host's 3D drawn here (a skip range's host_3d in fx_id), no vertices
+    // (host) 8: the host's 3D drawn here (a skip range's host_3d in fx_id), no vertices;
+    // (host) 9: a tie instance's group of strips (the MRP, Gs::tie_draw): `tie`, group `tie_group`, no vertices (its
+    // textures' mip levels those its vertices may pick)
     int type = 0;
     DrawState st;
     std::vector<Vertex> v;  // 2 (line, sprite) or 3 (triangle)
@@ -71,6 +77,8 @@ struct Primitive {
     // (the producer, whose projection takes the vertices back to the world), fx_id the range's id
     uint8_t fx = 0;
     uint32_t fx_id = 0;
+    std::shared_ptr<const mrp::TieDraw> tie;  // (type 9)
+    uint32_t tie_group = 0;
 };
 
 // (testing) log the GS transfers (TRXDIR writes)
@@ -180,6 +188,10 @@ public:
     // started at micro address `start`. gif_kicked reads such data.
     using GifOut = void (*)(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start);
     void set_gif_out(GifOut out) { gif_out_ = out; }
+    // (host, the MRP) a tie instance's packet read as its template's plan says (mrp::TiePlan): the A+D writes, a primitive of
+    // type 9 per group of strips. Only with the runs to a sink (set_batch_runs, set_primitive_sink): tie_ok().
+    void tie_draw(const std::shared_ptr<const mrp::TieDraw>& d, uint32_t start);
+    bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && tag_left_ == 0; }
     void gif_kicked(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
         vu_kick_ = vu;
         vu_start_ = start;
@@ -409,6 +421,10 @@ StoreImageHook store_image_hook();
 // the depth formats), not wrapping past the memory's end
 std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 using UploadHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+// (testing, RAC2_RACE_CHECK=1) the drawing's thread reads (write: writes) the local memory's bytes [lo, hi): rc_gpu.cpp reports
+// those a transfer rewrote after the item being drawn was handed on (a hazard the GS stage did not wait for)
+using RaceCheck = void (*)(uint32_t lo, uint32_t hi, bool write, const char* what);
+extern RaceCheck g_race_check;
 void set_upload_hook(UploadHook hook);
 
 }  // namespace rac2::gs

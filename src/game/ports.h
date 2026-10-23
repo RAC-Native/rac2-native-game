@@ -21,6 +21,9 @@ void vec3_set_length(Ctx& c);
 // vu1_tie.cpp: the tie program's instance draw (VU1)
 bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick);
 
+// vu1_shrub.cpp: the shrub program's instance draw (VU1)
+bool vu1_shrub_instances(VUState& s, const std::function<void(uint32_t)>& kick);
+
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();
 

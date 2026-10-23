@@ -1,0 +1,129 @@
+# The MRP
+
+The MRP (after rac1-native's "Modern Rendering Pipeline", without its new lighting) draws the game's 3D models from
+what their VU1 programs are given, not from the GS packets those programs kick. The pictures are the same, bit for
+bit: every vertex is worked out with the VU's arithmetic, in the order the program works it out. The point is speed.
+A VU1 program run per instance, a packet built in VU memory, then parsed again by the GS replica, becomes one record
+per instance and one template per model, expanded where it is cheapest.
+
+It covers the three kinds of models the VU1 programs draw most:
+
+| VU1 program | micro image | draws | starts | MRP |
+|---|---|---|---|---|
+| `e69a22593ba80e82` | `884397c4944830c3` | ties (the level's static models) | 0x10 init, 6 / 8 a class's packet, 0 an instance | hand port + templates, vertices on the GPU |
+| `617e427100e072d3` | `0a0a7b2a73fe6325` | shrubs (small static models) | 0x11 / 0x15 a class, 0x63 its instances | hand port + templates (the ties' records) |
+| `7cd6461a1108d0ef` | `06ed22432b54ec4b` / `9292219a28496d1b` | mobys (moving models) | 0 init, 0xa with clipping, 0xe without | hand port of 0xe, templates per chunk structure |
+| `f42c16b8b9f7e9f8` | `c7b7978a…` | tfrags (the terrain) | 2 .. 0x14 | none (light) |
+
+`RAC2_PASS_STATS=<from vsync>` prints at exit the time each program costs per vsync on each thread: its VU1 run
+(the VU1 stage's thread), its packets on the GS replica, its drawing (`VkGs`); `RAC2_VU1_DROP=<name text>` drops the
+kicks of the programs whose name holds the text (what a program is worth, at most).
+
+## Hand ports of VU1 programs
+
+A VU1 program's generated port can be replaced, for one start, by a hand port (`src/game/vu1_*.cpp`):
+
+```cpp
+vu1::register_hand_port(hash, start, addr2, n2, hash2, vi_scratch, fn, name, vf_keep);
+```
+
+`hash` is the registered program's (the one whose code holds the start), `(addr2, n2, hash2)` a second code range the
+start runs through (checked once per micro memory change), `fn` the port. It returns false to leave that call to the
+generated port (the state untouched). What it must leave as the program does: the data memory, the kicks, the vi
+registers not in `vi_scratch`, the vf registers in `vf_keep` (the others are the program's scratch: no start reads them
+before writing them).
+
+* `RAC2_VU1_HAND_VERIFY=1`: both run, the generated port on the state and the hand port on a copy; kicks, memory and
+  registers compared on every call, a tally per port printed at exit (`[vu1-hand] … differing: kicks 0 memory 0 vi 0
+  vf 0`). `RAC2_VU1_HAND_DUMP=<dir>` writes the first differing states (`hand_<n>.bin`, the capture format the
+  harnesses read).
+* `RAC2_VU1_HAND=0`: no hand port runs.
+* `vu1::run_original(state, kick)`: from inside a hand port, the generated port it stands in for, run on a state of
+  the port's own (the moby port learns its templates this way).
+
+## Ties
+
+`src/game/vu1_tie.cpp` (the instance draw, start 0), `runtime/mrp/tie_mrp.*` (templates, records, expansion),
+`src/game/vu1_mrp.*` (a template from VU memory), `src/render/vk/shaders/tie_main.glsl` (the vertex shader).
+
+1. **Template.** When an instance is drawn, its class has been unpacked into VU memory (start 6 / 8): the vertices in
+   four lists (single, dual, morphing), and the GIF packet with empty vertex slots. The template is those vertices and
+   the packet with its slots zeroed (`mrp::TieTemplate`), interned by content and kept; its plan (`TiePlan`) is the
+   packet read as the GS would read it: groups of A+D writes then strips of one drawing state.
+2. **Record.** An instance is its matrix rows, its morph factor, its fog and one colour per vertex
+   (`mrp::TieInstance`). The hand port hands it to `mrp::g_tie_sink` instead of filling the slots and kicking.
+3. **Primitive.** On the GS replica, `Gs::tie_draw` makes the plan's A+D writes and one primitive of type 9 per group
+   of strips (`Primitive::tie`, `tie_group`). Consecutive types 9 of one state join a run as the triangles do.
+4. **Vertices on the GPU.** `VkGs` uploads each template's vertices once (`tie.vert`'s storage buffer), each
+   instance's record per frame, and one 8-byte reference per output vertex (instance, vertex | its colour's vertex
+   << 16). The vertex shader works the vertex out as the VU does: IEEE single rounding, no fused multiply-add,
+   operands without denormals or infinities, results clamped, 1/w correctly rounded (`SignedZeroInfNanPreserve`;
+   MoltenVK's fast math set to 2 in `main`).
+
+Instances whose alpha is not 0x80 are left to the generated port (the program rewrites their colours first).
+
+| env | |
+|---|---|
+| `RAC2_MRP_TIE=0` / `1` / `2` | off / on (the default) / every instance's packet expanded from its template and compared with the program's |
+| `RAC2_MRP_TIE_PRIMS=0` | the records expanded into packets on the GS thread and read as kicks |
+| `RAC2_MRP_TIE_GPU=0` | the triangles made on the CPU (`draw_tie_cpu`) |
+| `RAC2_MRP_TIE_VERIFY=1` | the shader writes each vertex it makes to a check buffer (12-byte references), compared with the CPU's: 0 differences on 322M vertices (level 22) |
+
+On level 22 the ties went from 1.29 ms per vsync on the GS replica and 1.45 ms of drawing to 0.23 and 0.75.
+
+## Shrubs
+
+`src/game/vu1_shrub.cpp`: start 0x063, the instances of a class the same program has unpacked (start 0x11 / 0x15,
+still the generated port) into the class buffer at vi11. The class becomes a `TieTemplate` (`vu1mrp::template_from`),
+cached per class and output buffer, and each instance a `TieInstance` (rows, fog, colours) handed to the ties' sink: the
+shrubs are drawn by the ties' path from there on. `RAC2_MRP_SHRUB=0` / `1` / `2` as `RAC2_MRP_TIE`; `0` still runs the
+hand port, kicking the packets.
+
+## Mobys
+
+`src/game/vu1_moby.cpp`: start 0x00e, a moby chunk drawn without culling or clipping (88% of the moby calls on
+level 22). Start 0x00a, the same with back-face culling and the clipper, is data dependent and stays the generated
+port.
+
+A chunk holds up to 97 vertices (positions, colours and s t q as arrays, ITOF'd by the program), the constants and
+the matrix, then the indices: strips, with A+D changes between them. The vertices change at every call (the models
+move and bend), but what the program writes, and where, depends only on the indices, the A+D list and the constants:
+the chunk's structure. So the port keeps a template per structure (a key over XTOP, vf27, the tags, the constants, the
+indices and the A+D list) and works the vertices out per call:
+
+* **Making a template.** The generated port runs (`vu1::run_original`) on two copies of the state. In both, each
+  vertex's colour quadword is a marker naming the vertex, every quadword outside the chunk is a marker naming its
+  address and lane, and vf12.w is a marker. The second copy also has other positions, s t q, matrix and fog. Each
+  word written is then a vertex's ST / RGBAQ / XYZF2 (recomputed and checked against both runs), the fog (with ADC's
+  3072 or without), a word kept or copied from the entry state, or a constant (the same in both runs). A structure
+  whose words fit none of these is left to the generated port.
+* **Drawing.** The vertices the template names are worked out (the matrix products in the program's order, x y z for
+  the first two and z y x after; s t q times Q twice for the second vertex on two paths), the packets written and
+  kicked in order, the rest of the memory and the registers set as the template says.
+
+`RAC2_VU1_MOBY=0` turns it off. On the 27 levels (12M calls, `RAC2_VU1_HAND_VERIFY=1`) it differs nowhere from the
+generated port and leaves nothing to it. On level 22 the moby program's VU1 time went from 1.24 to 0.96 ms per vsync.
+
+The mobys are not drawn from records on the GPU yet. Since each call's vertices are new, a record would carry the
+whole chunk (about 2.7 KB), and the GS replica and the drawing would save some 0.6 and 0.9 ms per vsync on level 22.
+With the ties and shrubs done, no thread is saturated there any more (`RAC2_THREAD_STATS=1`: VU stage ~50%, GS stage
+~65%, drawing ~60%), so it would not change the frame rate on the Mac: it is left for slower machines.
+
+## The GS replica's side
+
+Two changes made the GS replica cheaper for every VU1 program, not only the MRP's:
+
+* `Gs::packed_tris`: a VU-kicked PACKED tag of ST / RGBAQ / XYZF2 strips or triangle lists read in one pass
+  (`RAC2_PACKED_TRIS=0` off, `=2` checked against the quadword loop in-process).
+* Runs (`Gs::set_batch_runs`): consecutive triangles of one drawing state handed on as one primitive (`RAC2_GS_RUNS=0`
+  off).
+
+## Proving
+
+The MRP's paths are exact, so the checks are in-process comparisons, not image comparisons (headless runs are not
+deterministic past ~1400 vsync):
+
+* VU1 hand ports: `RAC2_VU1_HAND_VERIFY=1` on every level (`[vu1-hand]` at exit).
+* Templates against packets: `RAC2_MRP_TIE=2`, `RAC2_MRP_SHRUB=2`.
+* The vertex shader against the CPU: `RAC2_MRP_TIE_VERIFY=1`.
+* The pictures: `RAC2_DUAL` (the GPU against the software raster on the same frames) stays within the usual ≤0.8%.

@@ -58,11 +58,16 @@ uint64_t code_hash(const uint64_t* words, uint32_t n);
 // its start, (`addr2`, `n2`, `hash2`) a second code range it needs (0 words: none), `vi_scratch` the integer registers
 // (bit n: vi n) it may leave otherwise than the program (scratch ones no start reads first). The function returns false to leave
 // that start to the generated port (it must not have changed the state then). RAC2_VU1_HAND=0: none run;
-// RAC2_VU1_HAND_VERIFY=1: both run on copies of the state, the kicks, the data memory and the registers compared.
+// RAC2_VU1_HAND_VERIFY=1: both run on copies of the state, the kicks, the data memory and the registers compared (the vi not in
+// `vi_scratch`, the vf in `vf_keep`: bit n, vf n).
 using HandFn = bool (*)(VUState& st, const std::function<void(uint32_t)>& kick);
-void register_hand_port(uint64_t hash, uint32_t start, uint32_t addr2, uint32_t n2, uint64_t hash2, uint16_t vi_scratch, HandFn fn, const char* name);
+void register_hand_port(uint64_t hash, uint32_t start, uint32_t addr2, uint32_t n2, uint64_t hash2, uint16_t vi_scratch, HandFn fn, const char* name,
+                        uint32_t vf_keep = 7u << 21);
 // (testing) the hand ports' verify counts (stderr), at exit
 void hand_verify_report();
+// (for a hand port, while it runs) the generated port it stands in for, run on `st` from the same start: how a hand port that
+// learns from the original (src/game/vu1_moby.cpp) runs it on states of its own
+void run_original(VUState& st, const std::function<void(uint32_t)>& kick);
 // (testing, RAC2_VU1_VERIFY) a port's step functions: the fast form and the exact one, compared step by step with the interpreter
 void register_program_steps(uint64_t hash, VuNativeStep fast, VuNativeStep exact);
 // The fast step of the port for the code at `pc` of VU1's micro memory (null: none): a ported run's resolver (VuMicroRun::set_resolver).

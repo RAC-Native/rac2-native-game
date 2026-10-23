@@ -18,33 +18,26 @@
 // IEEE single rounding, no fused multiply-add, results clamped. Instances with an alpha other than 0x80 (the program
 // rewrites their colours' alpha first) are left to the generated port.
 #include "game/ports.h"
+#include "game/vu1_mrp.h"
 
+#include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_native_fast.h>
+
+#include <cstdio>
+#include <cstring>
+#include <unordered_map>
 
 namespace rac2::game {
 
 namespace {
 
 using namespace vun;
+using mrp::tie_clampv;
+using mrp::tie_lane;
 
-// a result clamped as the MAC flag update does (fin, without the flags)
-inline I4 clampv(I4 v) {
-    const I4 expm = _mm_set1_epi32(0x7f800000);
-    const I4 e = _mm_and_si128(v, expm);
-    const I4 isz = _mm_cmpeq_epi32(e, _mm_setzero_si128());
-    const I4 isi = _mm_cmpeq_epi32(e, expm);
-    const I4 sgn = _mm_and_si128(v, _mm_set1_epi32(static_cast<int>(0x80000000u)));
-    I4 r = _mm_andnot_si128(_mm_and_si128(isz, _mm_set1_epi32(0x7fffffff)), v);
-    return _mm_or_si128(_mm_andnot_si128(isi, r), _mm_and_si128(isi, _mm_or_si128(sgn, _mm_set1_epi32(0x7f7fffff))));
-}
 inline I4 qload(const VUState& s, uint32_t a) { return _mm_load_si128(reinterpret_cast<const __m128i*>(&s.mem[(a & 0x3ff) * 16])); }
 inline void qstore(VUState& s, uint32_t a, I4 v) { _mm_store_si128(reinterpret_cast<__m128i*>(&s.mem[(a & 0x3ff) * 16]), v); }
-inline uint32_t lane(I4 v, int l) {
-    alignas(16) uint32_t u[4];
-    _mm_store_si128(reinterpret_cast<__m128i*>(u), v);
-    return u[l];
-}
 inline I4 with_w(I4 v, uint32_t w) {
     alignas(16) uint32_t u[4];
     _mm_store_si128(reinterpret_cast<__m128i*>(u), v);
@@ -52,33 +45,21 @@ inline I4 with_w(I4 v, uint32_t w) {
     return _mm_load_si128(reinterpret_cast<const __m128i*>(u));
 }
 // ADDx.w: a float w plus the output buffer's offset (both clamped), the result clamped
-inline uint32_t add_w(uint32_t w, float off) { return u_of(f_of(lane(clampv(_mm_set1_epi32(static_cast<int>(u_of(cop(w) + off)))), 0))); }
+inline uint32_t add_w(uint32_t w, float off) { return u_of(f_of(tie_lane(tie_clampv(_mm_set1_epi32(static_cast<int>(u_of(cop(w) + off)))), 0))); }
 
 struct Instance {
-    I4 r0, r1, r2, r3c;  // r3c: row 3 clamped (MULAw by vf00.w = 1)
-    uint32_t fog;        // FTOI4 of +5.w
-    float off;           // vf21.x, the output buffer's offset (clamped)
-    uint32_t colour;     // the next colour's address
+    mrp::TieRows m;
+    uint32_t fog;     // FTOI4 of +5.w
+    float off;        // vf21.x, the output buffer's offset (clamped)
+    uint32_t colour;  // the next colour's address
 };
 
-// One vertex: the position (xyz) through the matrix, the divide, s t q scaled by 1/w; written at `slot` (and `slot2` >= 0)
+// One vertex, written at `slot` (and `slot2` >= 0): its ST quadword's w `stq_w`
 inline void vertex(VUState& s, Instance& in, I4 pos, I4 stq, uint32_t stq_w, int32_t slot, int32_t slot2) {
-    const I4 p = cop4(pos);
-    I4 acc = in.r3c;
-    acc = clampv(vadd(acc, vmul(in.r0, VUN_BC(p, 0))));
-    acc = clampv(vadd(acc, vmul(in.r1, VUN_BC(p, 1))));
-    const I4 clip = clampv(vadd(acc, vmul(in.r2, VUN_BC(p, 2))));
-    // DIV Q, vf00w, clip.w
-    const uint32_t wu = lane(clip, 3);
-    float q;
-    if (cop(wu) == 0.0f) q = f_of((wu & 0x80000000u) != 0 ? 0xff7fffffu : 0x7f7fffffu);
-    else q = copf(1.0f / cop(wu));
-    const I4 qv = vq(q);
-    const I4 xyz = clampv(vmul(cop4(clip), qv));
-    const I4 st = with_w(clampv(vmul(cop4(stq), qv)), stq_w);
-    alignas(16) uint32_t x[4];
-    _mm_store_si128(reinterpret_cast<__m128i*>(x), xyz);
-    alignas(16) const uint32_t xyzf[4] = {ftoi(x[0], 16.0f), ftoi(x[1], 16.0f), ftoi(x[2], 16.0f), in.fog};
+    I4 st;
+    alignas(16) uint32_t xyzf[4];
+    mrp::tie_vertex(in.m, in.fog, pos, stq, st, xyzf);
+    st = with_w(st, stq_w);
     const I4 xv = _mm_load_si128(reinterpret_cast<const __m128i*>(xyzf));
     const I4 col = qload(s, in.colour++);
     qstore(s, static_cast<uint32_t>(slot), st);
@@ -93,6 +74,43 @@ inline void vertex(VUState& s, Instance& in, I4 pos, I4 stq, uint32_t stq_w, int
 
 inline int16_t mtir(uint32_t u) { return static_cast<int16_t>(u & 0xffff); }
 
+// The MRP (runtime/mrp/tie_mrp.h): the class's template per output buffer, kept while VU1 memory holds the same class --
+// until a program other than this instance draw starts or an UNPACK writes outside the double buffer (VUState::data_gen)
+struct TemplateCache {
+    uint32_t gen = 0;
+    uint32_t out[4] = {};
+    const mrp::TieTemplate* t[4] = {};
+    int n = 0;
+};
+TemplateCache g_cache;
+
+// the template of the class in VU memory, drawn into the output buffer at `out` (its vertices from `v0`, `count` of each
+// list); nullptr when the packet is not one this draw can stand for (a quadword of a vertex tag no vertex writes, a slot
+// outside the packet)
+const mrp::TieTemplate* build_template(const VUState& s, uint32_t v0, const uint32_t count[4], float off, uint32_t out) {
+    std::vector<mrp::TieVertex> verts;
+    constexpr uint32_t kSize[4] = {2, 2, 3, 3};
+    std::vector<std::pair<int32_t, int32_t>> slots;
+    uint32_t v = v0;
+    for (uint32_t l = 0; l < 4; ++l)
+        for (uint32_t n = 0; n < count[l]; ++n, v += kSize[l]) {
+            mrp::TieVertex x;
+            std::memcpy(x.pos, &s.mem[(v & 0x3ff) * 16], 16);
+            if (l >= 2) std::memcpy(x.delta, &s.mem[((v + 1) & 0x3ff) * 16], 16);
+            else std::memset(x.delta, 0, 16);
+            std::memcpy(x.stq, &s.mem[((v + kSize[l] - 1) & 0x3ff) * 16], 16);
+            x.morph = l >= 2 ? 1 : 0;
+            const int32_t a = static_cast<int32_t>(static_cast<uint16_t>(mtir(add_w(x.pos[3], off)) - static_cast<int32_t>(out)) & 0x3ff);
+            const int32_t b = (l == 1 || l == 3) ? static_cast<int32_t>(static_cast<uint16_t>(mtir(add_w(x.stq[3], off)) - static_cast<int32_t>(out)) & 0x3ff) : -1;
+            slots.emplace_back(a, b);
+            verts.push_back(x);
+        }
+    return vu1mrp::template_from(s, std::move(verts), slots, out);
+}
+
+// (the VU1 stage's thread) the classes met, by key
+std::unordered_map<vu1mrp::ClassKey, const mrp::TieTemplate*, vu1mrp::ClassKeyHash> g_classes;
+
 }  // namespace
 
 // orig: (vu1) micro image 884397c4944830c3, start 0x000 (0x123..0x39c)
@@ -104,10 +122,10 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
     const VUVector o = s.vf[21];
     VUVector& vf21 = s.vf[21];
     Instance in;
-    in.r0 = cop4(qload(s, b));
-    in.r1 = cop4(qload(s, b + 1));
-    in.r2 = cop4(qload(s, b + 2));
-    in.r3c = clampv(cop4(qload(s, b + 3)));
+    in.m.r0 = cop4(qload(s, b));
+    in.m.r1 = cop4(qload(s, b + 1));
+    in.m.r2 = cop4(qload(s, b + 2));
+    in.m.r3c = tie_clampv(cop4(qload(s, b + 3)));
     in.fog = ftoi(reinterpret_cast<const uint32_t*>(&s.mem[((b + 5) & 0x3ff) * 16])[3], 16.0f);
     const uint32_t out = o.u[1];  // vf21.x after the swap: the output buffer (2^23 + its address, as a float)
     in.off = cop(out);
@@ -136,6 +154,36 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
         count[l] += kInFlight[l];
         v += kInFlight[l] * kSize[l];
     }
+    // (the MRP) the class's template and this instance's record
+    const int mrp_mode = mrp::tie_mode();
+    thread_local mrp::TieInstance rec;
+    rec.t = nullptr;
+    if (mrp_mode != 0) {
+        if (s.data_gen != g_cache.gen + 1) g_cache = TemplateCache{};
+        g_cache.gen = s.data_gen;
+        const uint32_t oa = static_cast<uint16_t>(mtir(out)) & 0x3ff;
+        int k = 0;
+        while (k < g_cache.n && g_cache.out[k] != oa) ++k;
+        if (k == g_cache.n && k < 4) {
+            g_cache.out[k] = oa;
+            const uint32_t nq = count[0] * 2 + count[1] * 2 + count[2] * 3 + count[3] * 3;
+            const vu1mrp::ClassKey key = vu1mrp::class_key(s, v0, nq, oa);
+            auto it = g_classes.find(key);
+            if (it == g_classes.end()) {
+                if (g_classes.size() > 65536) g_classes.clear();
+                it = g_classes.emplace(key, build_template(s, v0, count, in.off, oa)).first;
+            }
+            g_cache.t[k] = it->second;
+            g_cache.n = k + 1;
+        }
+        rec.t = k < 4 ? g_cache.t[k] : nullptr;
+        rec.m = in.m;
+        rec.factor = u_of(cop(rec4[0]));
+        rec.fog = in.fog;
+        const uint32_t nv = count[0] + count[1] + count[2] + count[3];
+        rec.col.resize(static_cast<size_t>(nv) * 4);
+        for (uint32_t i = 0; i < nv; ++i) std::memcpy(&rec.col[i * 4], &s.mem[((b + 6 + i) & 0x3ff) * 16], 16);
+    }
     vf21.u[0] = o.u[1];
     vf21.u[1] = o.u[2];
     vf21.u[2] = o.u[3];
@@ -145,23 +193,27 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
     s.vi[6] = end[1];
     s.vi[7] = end[2];
     s.vi[8] = end[3];
+    // handed on as a record: the vertices are worked out where they are drawn
+    const bool sink = mrp_mode == 1 && rec.t != nullptr && mrp::g_tie_sink != nullptr;
     uint32_t v = v0;
+    if (!sink) {
     for (uint32_t n = 0; n < count[0]; ++n, v += 2) {
         const I4 pos = qload(s, v), stq = qload(s, v + 1);
-        vertex(s, in, pos, stq, lane(stq, 3), mtir(add_w(lane(pos, 3), in.off)), -1);
+        vertex(s, in, pos, stq, tie_lane(stq, 3), mtir(add_w(tie_lane(pos, 3), in.off)), -1);
     }
     for (uint32_t n = 0; n < count[1]; ++n, v += 2) {
         const I4 pos = qload(s, v), stq = qload(s, v + 1);
-        const uint32_t w2 = add_w(lane(stq, 3), in.off);
-        vertex(s, in, pos, stq, w2, mtir(add_w(lane(pos, 3), in.off)), mtir(w2));
+        const uint32_t w2 = add_w(tie_lane(stq, 3), in.off);
+        vertex(s, in, pos, stq, w2, mtir(add_w(tie_lane(pos, 3), in.off)), mtir(w2));
     }
     for (uint32_t l = 2; l < 4; ++l)
         for (uint32_t n = 0; n < count[l]; ++n, v += 3) {
             const I4 pos = qload(s, v), delta = qload(s, v + 1), stq = qload(s, v + 2);
-            const I4 m = clampv(vadd(cop4(clampv(vmul(cop4(pos), f))), cop4(delta)));
-            const uint32_t w2 = add_w(lane(stq, 3), in.off);
-            vertex(s, in, m, stq, w2, mtir(add_w(lane(pos, 3), in.off)), l == 3 ? mtir(w2) : -1);
+            const I4 m = mrp::tie_morph(pos, delta, f);
+            const uint32_t w2 = add_w(tie_lane(stq, 3), in.off);
+            vertex(s, in, m, stq, w2, mtir(add_w(tie_lane(pos, 3), in.off)), l == 3 ? mtir(w2) : -1);
         }
+    }
     // the end: the buffers rotated, the packet kicked
     s.vi[9] = 0x80;
     s.vi[1] = mtir(s.vf[21].u[0]);
@@ -174,7 +226,9 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
     s.vi[2] = 0x30;
     s.vf[23].u[1] = 0;
     s.vi[3] = mtir(s.vf[22].u[0]);
-    kick(static_cast<uint16_t>(s.vi[1]));
+    if (mrp_mode == 2) vu1mrp::check_packet(s, static_cast<uint16_t>(s.vi[1]) & 0x3ff, rec, "mrp-tie");
+    if (sink) mrp::g_tie_sink(rec);
+    else kick(static_cast<uint16_t>(s.vi[1]));
     return true;
 }
 

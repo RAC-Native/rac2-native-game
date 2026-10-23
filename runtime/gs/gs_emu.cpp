@@ -3,6 +3,7 @@
 // Copyright (c) the OpenGOAL team, ISC license, third_party/989snd/LICENSE).
 #include <runtime/vu/vu1.h>
 #include <runtime/gs/gs_emu.h>
+#include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/kernel/ee_memory.h>
 
@@ -624,7 +625,7 @@ float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 // last frame (the fog: the world's effects the EE draws in pieces).
 void Gs::squeeze_2d(Primitive& p) {
     const float k = g_hud_squeeze.load(std::memory_order_relaxed);
-    if (k <= 1.0001f || p.v.empty()) return;
+    if (k <= 1.0001f || (p.v.empty() && p.type != 9)) return;
     const DrawState& s = p.st;
     const uint32_t fbw = static_cast<uint32_t>((s.frame >> 16) & 0x3f);
     if (fbw != 8 && fbw != 10) return;  // not the screen (512 wide in the levels, 640 in the front end)
@@ -924,6 +925,71 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
     queue_.assign(fv_.end() - keep, fv_.end());
 }
 
+void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start) {
+    const mrp::TieDraw& d = *dp;
+    const mrp::TiePlan& pl = d.t->plan;
+    if (mirror_ != nullptr) {  // (testing, RAC2_DUAL: the copy reads the packet)
+        thread_local std::vector<uint8_t> pkt;
+        pkt.resize(d.t->skel.size());
+        mrp::tie_expand(d, pkt.data());
+        mirror_->gif(pkt.data(), static_cast<uint32_t>(pkt.size() / 16));
+    }
+    vu_kick_ = true;
+    vu_start_ = start;
+    const bool adc = ((d.fog >> 15) & 1) != 0;  // (every vertex's XYZF2: no triangle drawn)
+    for (uint32_t gi = 0; gi < pl.groups.size(); ++gi) {
+        const mrp::TieGroup& g = pl.groups[gi];
+        for (uint32_t k = g.ad_first; k < g.ad_first + g.ad_n; ++k) write_reg(pl.ad[k].first, pl.ad[k].second);
+        write_reg(0x00, g.prim);
+        if (adc) continue;
+        const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+        const int ctx = bits(prim, 9, 1);
+        Primitive& p = kick_;
+        fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
+        p.type = 9;
+        p.v.clear();
+        p.tex.reset();
+        p.mip_lo = p.mip_n = 0;
+        for (int l = 0; l < 3; ++l) {
+            p.mip_tex0[l] = 0;
+            p.mip_tex[l].reset();
+        }
+        if (bits(prim, 4, 1) != 0) {
+            if (mipmapped(p.st)) {
+                // the levels its vertices' Q may pick: Q = (s t q's z) / w, the level falling as |Q| grows
+                const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
+                int lo = 0, hi = mxl;
+                double wlo, whi;
+                if (mrp::tie_w_bounds(d, g, wlo, whi)) {
+                    const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;  // (|w|)
+                    const float qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
+                    lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
+                    hi = mip_level(p.st.tex1, qmin);
+                    if (mip_two(p.st.tex1)) ++hi;
+                }
+                mip_textures(p, lo, hi);
+            }
+            p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+        }
+        p.vu = true;
+        p.vu_start = start;
+        p.moby = moby_kick_;
+        p.sub = sub_wide_ ? 1 : sub_drop_ ? 2 : 0;
+        p.wide = sub_wide_;
+        if (sub_drop_) ++sub_dropped_;
+        p.fx = fx_now_;
+        p.fx_id = fx_id_;
+        p.tie = dp;
+        p.tie_group = gi;
+        squeeze_2d(p);
+        sink_prim(p);
+        p.tie.reset();
+    }
+    queue_.clear();
+    flush_run();
+    vu_kick_ = false;
+}
+
 // (testing: RAC2_PACKED_TRIS=2) packed_tris against the quadword loop: the primitives each hands over, the run left open,
 // the vertices left queued and the current vertex compared; the quadword loop's kept
 void Gs::packed_tris_check(const uint8_t* q, uint32_t nloop) {
@@ -1073,6 +1139,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
 }
 
 bool g_xfer_trace = false;
+RaceCheck g_race_check = nullptr;
 int g_packed_tris = std::getenv("RAC2_PACKED_TRIS") == nullptr ? 1 : std::atoi(std::getenv("RAC2_PACKED_TRIS"));  // (testing: 0 the quadword loop, 2 both, compared)
 namespace {
 UploadHook g_upload_hook = nullptr;

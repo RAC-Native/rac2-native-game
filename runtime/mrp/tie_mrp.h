@@ -1,0 +1,156 @@
+// The MRP's ties (docs/mrp.md): a tie class as its VU1 instance program draws it (a template), and an instance as
+// the record the program reads. The template is built from VU1 memory where the class has been unpacked (src/game/vu1_tie.cpp:
+// its vertices in their lists, the GIF packet with its vertex slots); an instance is its matrix rows, its morph factor, its fog
+// and one colour per vertex. tie_expand makes the packet the program would kick from the two, bit for bit (but the ST
+// quadwords' w, a slot address the GS does not read).
+//
+// The arithmetic is the VU's (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results
+// clamped. The same functions draw the instance in the hand port.
+#ifndef RAC2_RUNTIME_MRP_TIE_MRP_H
+#define RAC2_RUNTIME_MRP_TIE_MRP_H
+
+#include <runtime/vu/vu_native_fast.h>
+
+#include <cstdint>
+#include <vector>
+
+namespace rac2::gs {
+struct Vertex;
+}
+
+namespace rac2::mrp {
+
+// a result clamped as the MAC flag update does (fin, without the flags)
+inline vun::I4 tie_clampv(vun::I4 v) {
+    const vun::I4 expm = _mm_set1_epi32(0x7f800000);
+    const vun::I4 e = _mm_and_si128(v, expm);
+    const vun::I4 isz = _mm_cmpeq_epi32(e, _mm_setzero_si128());
+    const vun::I4 isi = _mm_cmpeq_epi32(e, expm);
+    const vun::I4 sgn = _mm_and_si128(v, _mm_set1_epi32(static_cast<int>(0x80000000u)));
+    vun::I4 r = _mm_andnot_si128(_mm_and_si128(isz, _mm_set1_epi32(0x7fffffff)), v);
+    return _mm_or_si128(_mm_andnot_si128(isi, r), _mm_and_si128(isi, _mm_or_si128(sgn, _mm_set1_epi32(0x7f7fffff))));
+}
+inline uint32_t tie_lane(vun::I4 v, int l) {
+    alignas(16) uint32_t u[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(u), v);
+    return u[l];
+}
+
+// An instance's matrix as the program reads it: rows 0..2 as operands, row 3 clamped (MULAw by vf00.w)
+struct TieRows {
+    vun::I4 r0, r1, r2, r3c;
+};
+
+// a morphing vertex's position: position * factor + delta (`f` the factor in the four lanes, an operand)
+inline vun::I4 tie_morph(vun::I4 pos, vun::I4 delta, vun::I4 f) {
+    using namespace vun;
+    return tie_clampv(vadd(cop4(tie_clampv(vmul(cop4(pos), f))), cop4(delta)));
+}
+
+// One vertex: the position (xyz) through the matrix, the divide, s t q scaled by 1/w. `st` gets the ST quadword's s t q
+// (its w left to the caller), `xyzf` the XYZF2 quadword (fog its w).
+inline void tie_vertex(const TieRows& m, uint32_t fog, vun::I4 pos, vun::I4 stq, vun::I4& st, uint32_t xyzf[4]) {
+    using namespace vun;
+    const I4 p = cop4(pos);
+    I4 acc = m.r3c;
+    acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
+    acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
+    const I4 clip = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+    // DIV Q, vf00w, clip.w
+    const uint32_t wu = tie_lane(clip, 3);
+    float q;
+    if (cop(wu) == 0.0f) q = f_of((wu & 0x80000000u) != 0 ? 0xff7fffffu : 0x7f7fffffu);
+    else q = copf(1.0f / cop(wu));
+    const I4 qv = vq(q);
+    const I4 xyz = tie_clampv(vmul(cop4(clip), qv));
+    st = tie_clampv(vmul(cop4(stq), qv));
+    alignas(16) uint32_t x[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(x), xyz);
+    xyzf[0] = ftoi(x[0], 16.0f);
+    xyzf[1] = ftoi(x[1], 16.0f);
+    xyzf[2] = ftoi(x[2], 16.0f);
+    xyzf[3] = fog;
+}
+
+struct TieVertex {
+    uint32_t pos[4];    // as in VU memory (w: its slot, unused here)
+    uint32_t delta[4];  // (morphing)
+    uint32_t stq[4];
+    uint32_t morph = 0;  // 1: position * factor + delta
+};
+
+// The packet as the GS reads it (tie_intern): groups of A+D writes then strips of one PRIM -- a drawing state each
+struct TieStrip {
+    uint32_t first = 0, n = 0;  // its vertices: plan.vidx[first .. first + n)
+};
+struct TieGroup {
+    uint32_t ad_first = 0, ad_n = 0;        // plan.ad's
+    uint32_t strip_first = 0, strip_n = 0;  // plan.strips'
+    uint64_t prim = 0;                      // PRIM (the strips' tags' PRE)
+    // its vertices' bounds (the operands' values): positions, morphing positions and their deltas; |z| of s t q
+    float plo[3] = {}, phi[3] = {}, mlo[3] = {}, mhi[3] = {}, dlo[3] = {}, dhi[3] = {};
+    bool has_p = false, has_m = false;
+    float sqlo = 0, sqhi = 0;
+};
+struct TiePlan {
+    bool ok = false;  // the packet is A+D tags and vertex tags with PRE (triangles or a strip) only
+    std::vector<std::pair<uint32_t, uint64_t>> ad;  // (register, value)
+    std::vector<TieStrip> strips;
+    std::vector<uint16_t> vidx;
+    std::vector<TieGroup> groups;
+};
+
+struct TieTemplate {
+    uint64_t hash = 0;
+    uint32_t id = 0;               // (its index in the cache, from 1)
+    std::vector<TieVertex> verts;  // in the program's order: the instance's colours follow it
+    std::vector<uint8_t> skel;     // the kicked packet, its vertex slots zero
+    std::vector<int32_t> slot;     // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2)
+    TiePlan plan;
+};
+
+struct TieInstance {
+    TieRows m;
+    uint32_t factor = 0;  // the morph factor, an operand
+    uint32_t fog = 0;     // XYZF2's w: FTOI4 of the record's +5.w
+    const TieTemplate* t = nullptr;
+    std::vector<uint32_t> col;  // the vertices' colours, four words each (RGBAQ's quadword)
+};
+
+// An instance as the GS draws it (a primitive of type 9, gs_emu.h): the template, the rows, the morph factor, the fog and the
+// colours (RGBA, a byte each: what the GS reads of RGBAQ)
+struct TieDraw {
+    TieRows m;
+    const TieTemplate* t = nullptr;
+    uint32_t factor = 0, fog = 0;
+    uint64_t serial = 0;  // (unique per instance)
+    std::vector<uint32_t> col;
+};
+// clip w's bounds over group `g`'s vertices (widened a little); false: they may hold 0
+bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi);
+// the bytes tie_expand makes, from a TieDraw
+void tie_expand(const TieDraw& d, uint8_t* out);
+
+// the template with `t`'s contents, kept (one per contents, never freed: their pointers stay valid)
+const TieTemplate* tie_intern(TieTemplate&& t);
+// the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0
+void tie_expand(const TieInstance& in, uint8_t* out);
+
+// group `group` of `d`'s triangles as the GS makes them from its packet (three vertices each; flat: the third's colour),
+// XYOFFSET `xyoffset` taken off, into `out`
+void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out);
+
+// (the GS threads, rc_gpu.cpp) where the instance draw hands its instances, as records, instead of kicking their packets; null:
+// the packets kicked
+using TieSink = void (*)(const TieInstance& in);
+extern TieSink g_tie_sink;
+
+// RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the
+// program's (testing)
+int tie_mode();
+// RAC2_MRP_SHRUB: the same for the shrubs' instances (src/game/vu1_shrub.cpp; 1, the default, as RAC2_MRP_TIE)
+int shrub_mode();
+
+}  // namespace rac2::mrp
+
+#endif
