@@ -24,7 +24,7 @@ functions one at a time, for readability, speed and modding. The game no longer 
 3. Corrections to the game's own bugs live in `tools/recomp/fixes.py`, applied by pattern before translation.
 4. Openly invented tools live in `src/_devtools/`.
 
-## Where it stands (2026-10-22)
+## Where it stands (2026-10-23)
 
 The game is playable from the boot to every level on macOS arm64.
 
@@ -32,7 +32,7 @@ The game is playable from the boot to every level on macOS arm64.
 * The menus, the pause menu, the map, the gadgets, the galactic map, the in-engine cutscenes and the memory card
   saves all work.
 * The GS on Vulkan matches the software reference raster (`RAC2_DUAL`) on every level, up to vsync 9000: at most
-  0.6% of the pixels differ. That includes mipmaps, bilinear filtering, DATE, the AFAIL rules, the
+  0.5% of the pixels differ. That includes mipmaps, bilinear filtering, DATE, the AFAIL rules, the
   feedback/refraction effects (level 18) and the FMAC stalls the VU1 clipper relies on.
 * Audio: 989snd and the SPU2, played through SDL.
 * FMV movies: the game's player (`front 0x34ef58`) is replaced at a high level (`runtime/recomp/rc_game.cpp`): the
@@ -45,8 +45,8 @@ The game is playable from the boot to every level on macOS arm64.
 * Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. An image transfer waits for
   the drawing only when the drawing may still read or write the memory it rewrites (`runtime/recomp/rc_gpu.cpp`). Consecutive triangles of one state go from the GS replica to the
   drawing as one primitive (`RAC2_GS_RUNS=0`: one at a time); on level 22 that halves the drawing's time. Most
-  levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 94–101 fps; at most 1 second out of 101 dips
-  below 60 (at worst 55).
+  levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 114 fps; 1 second out of 51 dips below 60
+  (at worst 56).
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling), the screen's shape (4:3, 16:9, 21:9) and the vibration are
   set from a "Graphics" page added to the game's own Options screen. Wide screens are Hor+: the camera's horizontal
   view is widened where the game derives its projection (a hook placed by `tools/recomp/fixes.py`), so 4:3 runs the
