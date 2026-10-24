@@ -84,6 +84,7 @@ add_library(rac2_runtime STATIC
     runtime/gs/gs_state.cpp
     runtime/gs/gs_emu.cpp
     runtime/mrp/tie_mrp.cpp
+    runtime/mrp/tfrag_mrp.cpp
     runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp
@@ -205,7 +206,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp src/game/vu1_tfrag.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
     add_executable(rac2-boot src/host/boot_main.cpp)

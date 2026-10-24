@@ -41,10 +41,14 @@ Each phase is a branch and a pull request, checked against the GS replica before
 
 0. **Tools** (done: PR #6, branch mrp/graphics): the profiler and the debug tools, to measure each step; Options >
    Graphics as pages from a table of options, where the Renderer and the MRP's options go.
-1. **tfrag on the GPU.** The terrain, the one world pass without a shortcut yet: its VU1 program's work (the levels of
-   detail morphed, the boundary vertices, the lists) as a compute shader from per-piece records, as rac1-native's
-   mrp_tfrag_gpu, its arithmetic the VU's (toward zero, exact). Drawn through the replica first, as the ties are,
-   and proved vertex for vertex against the generated port.
+1. **tfrag as records.** The terrain, the one world pass without a shortcut yet. Its VU1 program (micro image
+   c7b7978a49046dbd) is Ratchet & Clank 1's tfrag program: `runtime/mrp/tfrag_mrp.{h,cpp}` is its reference, with
+   rac2-native's VU arithmetic, from a record (the piece's input buffer and the pass's constants), and
+   `src/game/vu1_tfrag.cpp` makes the records (the generated port still runs, so VU1's state stays the original's).
+   `RAC2_MRP_TFRAG=2` checks every start's packets against the program's: on every level (the 24 that have
+   tfrags; a scripted run of 4,400 vsyncs each), 0 differing starts out of 854,738 (128 million quadwords). `RAC2_MRP_TFRAG=1` hands the records to the GS
+   stage, which makes the packets there. The compute shader (rac1-native's mrp_tfrag_gpu) comes with the MRP's own
+   frame (phase 4), where a compute pass goes before the world as in rac1-native.
 2. **Mobys on the GPU.** Records instead of packets: the joints (the VU0 skinning's input), the model's chunks once
    per class; the skinning, the lighting and the VU1 transform in the vertex shader (rac1-native's
    mrp_moby_renderer). Proved against the hand port's packets.
