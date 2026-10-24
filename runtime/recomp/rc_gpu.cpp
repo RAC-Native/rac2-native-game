@@ -8,6 +8,7 @@
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
@@ -74,7 +75,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -870,8 +871,37 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
     return in;
 }
 
+// (the MRP, mrp::g_tfrag_sink: the VU1 stage's thread) a tfrag start handed on as its record (docs/mrp-roadmap.md, phase 1): a
+// quadword {start, base}, the image, the constants
+void tfrag_put(const mrp::TfragRecord& r) {
+    alignas(16) const uint32_t head[4] = {r.start, r.base, 0, 0};
+    thread_local std::vector<uint32_t> body;
+    body.resize(sizeof r.image / 4 + sizeof r.consts / 4);
+    std::memcpy(body.data(), r.image, sizeof r.image);
+    std::memcpy(body.data() + sizeof r.image / 4, r.consts, sizeof r.consts);
+    g_gs_thread.gs_.put(Stage::kTfrag, head, 1, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+}
+
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
+    if (k == Stage::kTfrag) {  // (its packets made from the record, then as the VU1's kicks)
+        thread_local mrp::TfragRecord r;
+        thread_local std::vector<mrp::TfragPacket> packets;
+        uint32_t head[4];
+        std::memcpy(head, d, 16);
+        r.start = head[0];
+        r.base = head[1];
+        std::memcpy(r.image, d + 16, sizeof r.image);
+        std::memcpy(r.consts, d + 16 + sizeof r.image, sizeof r.consts);
+        if (!mrp::tfrag_expand(r, packets)) {
+            static std::atomic<int> warned{0};
+            if (warned++ < 4) std::fprintf(stderr, "[mrp-tfrag] start 0x%03x: its record could not be expanded (not drawn)\n", r.start);
+            return;
+        }
+        for (const mrp::TfragPacket& p : packets)
+            gs_stage(Stage::kVuKick, reinterpret_cast<const uint8_t*>(p.q.data()), static_cast<uint32_t>(p.q.size() / 4), start);
+        return;
+    }
     if (k == Stage::kHud) {
         gs.set_hud_side(static_cast<uint8_t>(start));
         return;
@@ -1308,6 +1338,7 @@ void gpu_install() {
         });
         // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
+        if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
         std::atexit(gpu_stop);
@@ -1344,6 +1375,7 @@ void pass_report() {
 
 void gpu_stop() {
     mrp::g_tie_sink = nullptr;
+    mrp::g_tfrag_sink = nullptr;
     g_gs_thread.stop();
     gs::gs_global().set_gif_out(nullptr);
     if (g_pass_on.exchange(false)) pass_report();

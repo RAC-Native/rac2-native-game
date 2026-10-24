@@ -21,6 +21,12 @@ void ports_register() {
     vu1::register_hand_port(0x7cd6461a1108d0efull, 0x00e, 0x43, 1218, 0x3da36d8b839afe72ull, 0,
                             [](VUState& s, const std::function<void(uint32_t)>& kick) { return moby::draw_e(s, kick, vu1::run_original); },
                             "moby", (0xffu << 17) | (3u << 27));
+    // (the tfrag program's starts, docs/mrp-roadmap.md: the generated port still runs them, their packets made from records
+    // where RAC2_MRP_TFRAG asks; the morphed levels through the emitter 0x45d, the far ones through 0x652)
+    for (const uint32_t start : {0x008u, 0x00au, 0x00eu, 0x010u})
+        vu1::register_hand_port(0xf42c16b8b9f7e9f8ull, start, 0x45d, 192, 0x8c2ea778b9cb01ceull, 0, vu1_tfrag, "tfrag");
+    for (const uint32_t start : {0x006u, 0x00cu, 0x014u})
+        vu1::register_hand_port(0xf42c16b8b9f7e9f8ull, start, 0x5fd, 334, 0x1618b07132bac539ull, 0, vu1_tfrag, "tfrag far");
 }
 
 }  // namespace rac2::game
