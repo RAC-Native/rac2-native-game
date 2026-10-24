@@ -35,6 +35,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -53,6 +56,52 @@ struct Options {
 };
 
 #ifdef RAC2_HAVE_GAME
+// The window's refresh, measured (the median of the last 32 frames, from one begin_frame to the next: with V-Sync the
+// display's refresh, a frame missed now and then aside) and the game's vsyncs paced to it when it is 59.94 Hz times
+// 1, 2 or 4 (GameThread::display_tick). RAC2_DISPLAY_PACE=0: the game's own clock (for comparison).
+class DisplayPace {
+public:
+    // Once a frame, after the picture to show was taken.
+    void frame(GameThread& game) {
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - last_).count();
+        last_ = now;
+        if (!on_ || ms > kVsyncMs * 3.0) {  // (a pause in the frames: a load, minimised, a drag) measured again
+            n_ = 0;
+            game.display_untick();
+            return;
+        }
+        gaps_[n_++ % kGaps] = ms;
+        if (n_ < kGaps) {  // (measuring)
+            game.display_untick();
+            return;
+        }
+        std::array<double, kGaps> g = gaps_;
+        std::nth_element(g.begin(), g.begin() + kGaps / 2, g.end());
+        const double refresh = g[kGaps / 2];
+        const int r = static_cast<int>(std::lround(kVsyncMs / refresh));
+        // (within 2% to start, 6% to stop: an uneven window - a busy host - does not switch it back and forth)
+        const double tolerance = k_ == r ? 0.06 : 0.02;
+        const int k = (r == 1 || r == 2 || r == 4) && std::fabs(refresh * r - kVsyncMs) < kVsyncMs * tolerance ? r : 0;
+        if (k != k_) {
+            std::fprintf(stderr, "[pace] %s\n", k != 0 ? (k == 1 ? "the game's vsyncs on the display's refresh" : k == 2 ? "the game's vsyncs on every 2nd refresh of the display" : "the game's vsyncs on every 4th refresh of the display") : "the game's vsyncs on its own clock");
+            k_ = k;
+            count_ = 0;
+        }
+        if (k == 0) game.display_untick();
+        else if (count_++ % k == 0) game.display_tick();
+    }
+
+private:
+    static constexpr int kGaps = 32;
+    static constexpr double kVsyncMs = 1000.0 / 59.94;
+    const bool on_ = std::getenv("RAC2_DISPLAY_PACE") == nullptr || std::atoi(std::getenv("RAC2_DISPLAY_PACE")) != 0;
+    std::chrono::steady_clock::time_point last_{};
+    std::array<double, kGaps> gaps_{};
+    long n_ = 0, count_ = 0;
+    int k_ = -1;
+};
+
 // The game's sound (ADR 0013): the IOP's mirror played on the default device, 48 kHz stereo, from a thread of its own.
 // It takes the game's vsyncs as they come (800 frames each) and, when the game's thread stalls (a load) and the device
 // is about to run dry, lets the mirror play alone. RAC2_NO_AUDIO=1: no device (the mirror stays off); RAC2_VOLUME=<0..1>:
@@ -349,6 +398,7 @@ int run(const Options& opt) {
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread filters its pad through it)
+            DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
             std::vector<std::uint32_t> picture;
@@ -466,6 +516,7 @@ int run(const Options& opt) {
                     render::GpuPicture gpu_picture;
                     const bool on_gpu = gpu_gs && gpu_gs->picture(gpu_picture);
                     if (!gpu_gs) game->picture(picture, pw, ph, serial);
+                    display_pace.frame(*game);
                     if (std::getenv("RAC2_DEBUG_PICTURE") != nullptr && frames % 120 == 0) {
                         std::size_t lit = 0;
                         for (std::uint32_t px : picture) lit += (px & 0xffffff) != 0;
