@@ -45,6 +45,9 @@ public:
     // The picture's anti-aliasing: 0 none, 1 FXAA. (A picture larger than its place on screen is always averaged
     // over each screen pixel: a resolution above the window's supersamples.)
     virtual void set_antialias(int mode) { (void)mode; }
+    // The present waits for the display's refresh (on) or not (off: the fastest mode the display has, mailbox or
+    // immediate). Applied at the next frame (the swapchain made again).
+    virtual void set_vsync(bool on) { (void)on; }
 
     // The window's drawable size changed (pixels); the swapchain is rebuilt at the next begin_frame().
     virtual void resize(int width_px, int height_px) = 0;

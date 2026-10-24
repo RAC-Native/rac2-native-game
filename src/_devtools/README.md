@@ -20,6 +20,8 @@ Profiler tab or the one named. Its tabs:
   the CSV export and the Chrome trace. Its **Overlay** keeps a small view on screen with the window closed.
 - **Game** (`dev_menu.cpp`): the game's thread held between two vsyncs (Pause), one vsync at a time (Step), or run as
   fast as it goes (No pacing). Host-side only: nothing of the game's state is written.
+- **Rendering**: the MRP's paths in this run (docs/mrp.md: the ties, the shrubs, the mobys, the GS's runs), as their
+  `RAC2_*` variables set them at the start.
 - **Environment**: the `RAC2_*` variables this run was started with.
 
 The tools that write the game's state (rac1-native's teleport, items, unlocks, mobys, camera) need Going Commando's

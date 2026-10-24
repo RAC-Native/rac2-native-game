@@ -12,6 +12,11 @@ struct Settings {
     int vibration = 1;  // the gamepad's rumble: 0 off, 1 on
     int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
     int screen = 0;     // the picture's shape: 0 the window's (main.cpp window_aspect), 1 4:3 (bars at the sides)
+    int fullscreen = 0;  // the window: 0 a window, 1 full screen (F11 changes it too)
+    int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
+    int fps_cap = 1;     // the window's frames a second at most (kFpsCaps; the game itself always runs at 59.94)
+    static constexpr int kFpsCaps[] = {30, 60, 120, 144, 240, 0};  // (0: unlimited)
+    int fps_cap_value() const { return kFpsCaps[fps_cap < 0 || fps_cap > 5 ? 1 : fps_cap]; }
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;

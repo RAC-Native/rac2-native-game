@@ -56,6 +56,52 @@ void tab_game(host::GameThread* game) {
 #endif
 }
 
+// The MRP's paths (docs/mrp.md) as this run has them: each is read once, when the game starts, from its RAC2_* variable
+// (shown, not changed here: the paths are switched at the start, as rac2-native's own code reads them).
+void tab_rendering() {
+    auto env_int = [](const char* name, int dflt) {
+        const char* v = std::getenv(name);
+        return v != nullptr && *v != 0 ? std::atoi(v) : dflt;
+    };
+    struct Path {
+        const char* what;
+        const char* var;
+        int value;
+        const char* const* names;  // by value (0, 1, 2)
+    };
+    static const char* const kTie[] = {"off (the generated port)", "on", "on, each packet checked against the program's"};
+    static const char* const kOnOff[] = {"off", "on", "on"};
+    const Path paths[] = {
+        {"Ties: drawn from templates and records", "RAC2_MRP_TIE", env_int("RAC2_MRP_TIE", 1), kTie},
+        {"Ties: the vertices worked out on the GPU", "RAC2_MRP_TIE_GPU", env_int("RAC2_MRP_TIE_GPU", 1), kOnOff},
+        {"Shrubs: drawn by the ties' path", "RAC2_MRP_SHRUB", env_int("RAC2_MRP_SHRUB", 1), kTie},
+        {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", env_int("RAC2_VU1_MOBY", 1), kOnOff},
+        {"VU1 hand ports (all)", "RAC2_VU1_HAND", env_int("RAC2_VU1_HAND", 1), kOnOff},
+        {"GS: triangles of one state as one run", "RAC2_GS_RUNS", env_int("RAC2_GS_RUNS", 1), kOnOff},
+        {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", env_int("RAC2_PACKED_TRIS", 1), kOnOff},
+    };
+    ImGui::TextDisabled("The MRP's paths in this run (docs/mrp.md). Each is set at the start by its variable:");
+    if (ImGui::BeginTable("mrp", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+        ImGui::TableSetupColumn("Variable", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableHeadersRow();
+        for (const Path& p : paths) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(p.what);
+            ImGui::TableNextColumn();
+            const int v = std::clamp(p.value, 0, 2);
+            if (v == 0) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%s", p.names[v]);
+            else ImGui::TextUnformatted(p.names[v]);
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", p.var);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::TextDisabled("The tfrags (the terrain), the sky and the effects still go through the GS replica.");
+}
+
 void tab_environment() {
     std::vector<std::string> names = platform::environment_names("RAC2_");
     std::sort(names.begin(), names.end());
@@ -113,6 +159,10 @@ void draw(host::GameThread* game) {
             }
             if (tab("Game")) {
                 tab_game(game);
+                ImGui::EndTabItem();
+            }
+            if (tab("Rendering")) {
+                tab_rendering();
                 ImGui::EndTabItem();
             }
             if (tab("Environment")) {

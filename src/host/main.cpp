@@ -35,6 +35,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -174,10 +177,30 @@ std::string default_iso() {
     return {};
 }
 
-void toggle_fullscreen(SDL_Window* window) {
-    const bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-    SDL_SetWindowFullscreen(window, !fullscreen);
-}
+// The window's frame-rate cap (Options > Graphics > Frame Rate Cap): the frame's slot slept to 0.5 ms before it, then
+// yielded to (as the game's pacing, game.cpp); late by more than a frame, the slots start again from now.
+class FrameCap {
+public:
+    void wait(int fps) {
+        using clock = std::chrono::steady_clock;
+        const auto now = clock::now();
+        if (fps <= 0) {
+            next_ = now;
+            return;
+        }
+        const auto period = std::chrono::nanoseconds(1000000000LL / fps);
+        next_ += period;
+        if (now > next_) {
+            if (now > next_ + period) next_ = now;
+            return;
+        }
+        if (next_ - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next_ - std::chrono::microseconds(500));
+        while (clock::now() < next_) std::this_thread::yield();
+    }
+
+private:
+    std::chrono::steady_clock::time_point next_ = std::chrono::steady_clock::now();
+};
 
 #ifdef RAC2_HAVE_GAME
 // The controller from the keyboard and the first gamepad (either's presses count; a stick off centre wins).
@@ -331,6 +354,8 @@ int run(const Options& opt) {
             settings.load();
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
+            renderer->set_vsync(settings.vsync != 0);
+            if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
             float aspect = window_aspect(window, settings);
             {
                 int pw = 0, ph = 0;
@@ -345,6 +370,17 @@ int run(const Options& opt) {
             rc::set_hud_aspect(settings.hud_aspect());
 #endif
 
+            // the settings changed (the overlay's, the game menu's, F11): applied and saved; `apply_gs` the game's GS's part
+            std::function<void()> apply_gs;
+            auto apply_settings = [&settings, &renderer, &apply_gs, window] {
+                if (apply_gs) apply_gs();
+                renderer->set_antialias(settings.aa);
+                renderer->set_vsync(settings.vsync != 0);
+                const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+                if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
+                settings.save();
+            };
+            overlay.set_settings(&settings, apply_settings);
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
@@ -378,14 +414,7 @@ int run(const Options& opt) {
                 }
                 input.open_first();
             }
-            // the settings changed (the overlay's, the game menu's): applied and saved
-            render::GsRenderer* const gs_for_settings = gpu_gs.get();
-            auto apply_settings = [&settings, &renderer, gs_for_settings] {
-                if (gs_for_settings != nullptr) gs_for_settings->set_scale(settings.scale);
-                renderer->set_antialias(settings.aa);
-                settings.save();
-            };
-            overlay.set_settings(&settings, apply_settings);
+            if (render::GsRenderer* const g = gpu_gs.get(); g != nullptr) apply_gs = [g, &settings] { g->set_scale(settings.scale); };
             if (game) {  // the graphics settings in the game's pause menu (Options, square)
                 GraphicsMenu::load_font();
                 rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
@@ -406,9 +435,12 @@ int run(const Options& opt) {
 #endif
             long frames = 0;
             bool running = status == 0;
+            FrameCap cap;
             while (running && (opt.frames < 0 || frames < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
+                phase.to(prof::kFrameCap);
+                cap.wait(settings.fps_cap_value());
                 phase.to(prof::kEvents);
                 SDL_Event e;
                 while (SDL_PollEvent(&e)) {
@@ -429,8 +461,10 @@ int run(const Options& opt) {
 #endif
                             running = false;
                         }
-                        else if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_GUI)))
-                            toggle_fullscreen(window);
+                        else if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_GUI))) {
+                            settings.fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0 ? 0 : 1;
+                            apply_settings();  // (kept: Options > Graphics > Display)
+                        }
                         else if (e.key.key == SDLK_F1) overlay.toggle();
 #ifdef RAC2_DEVTOOLS
                         else if (e.key.key == SDLK_F2) devtools::toggle();
