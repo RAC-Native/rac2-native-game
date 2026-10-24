@@ -73,7 +73,7 @@ const Option kOptions[] = {
     {0, "V-Sync", &Settings::vsync, 0, 1, kOnOff,
      "On: each frame waits for the display's refresh (no tearing). Off: shown at once (less delay, may tear)."},
     {0, "Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps,
-     "The window's frames a second at most. The game itself always runs at 59.94 a second (the PS2's); a higher cap only shows them sooner."},
+     "The window's frames a second at most, with V-Sync off. With V-Sync on the display sets the pace (the game runs on its refresh at 60, 120 and 240 Hz) and only 30 applies."},
     {0, "Vibration", &Settings::vibration, 0, 1, kOnOff, "The gamepad's rumble, as the game asks for it."},
     {1, "Resolution", &Settings::scale, 1, 4, kScales,
      "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},

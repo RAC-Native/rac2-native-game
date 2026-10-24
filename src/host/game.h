@@ -6,6 +6,7 @@
 #include "formats/iso9660.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -29,7 +30,8 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
 // when the display is off), the game run to its next vsync. `running` false: the game exited.
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running);
 
-// The game on a thread of its own, paced to the PS2's 59.94 vsyncs a second (slower when the host cannot keep up):
+// The game on a thread of its own, paced to the PS2's 59.94 vsyncs a second (slower when the host cannot keep up), or to
+// the display's refresh (display_tick):
 // the window's thread reads the latest picture and hands it the controller.
 class GameThread {
 public:
@@ -54,6 +56,26 @@ public:
     void set_unpaced(bool on) { unpaced_.store(on); }
     bool unpaced() const { return unpaced_.load(); }
 
+    // The display paces the vsyncs (from the window's thread): one vsync starts at each tick - the window presenting with
+    // V-Sync on a display of 59.94 Hz times 1, 2 or 4 (60, 120, 240 Hz: 60.00), a tick every that many refreshes, just
+    // after it took the picture to show. Each picture is then published before the window's next frame and shown the
+    // same number of refreshes; on the game's own clock the two drift and the pictures stay 1, 2 or 3 refreshes of a
+    // 120 Hz display. A tick that comes during a vsync starts the next at once (one held, never more); no tick for two
+    // vsyncs: the game's clock again. display_untick: the clock from now on.
+    void display_tick() {
+        {
+            std::lock_guard<std::mutex> lock(tick_m_);
+            tick_ = true;
+        }
+        ticking_ = true;
+        tick_cv_.notify_one();
+    }
+    void display_untick() {
+        if (!ticking_.exchange(false)) return;
+        std::lock_guard<std::mutex> lock(tick_m_);
+        tick_cv_.notify_one();
+    }
+
 private:
     void run();
 
@@ -64,6 +86,10 @@ private:
     std::atomic<bool> stop_{false}, exited_{false};
     std::atomic<bool> paused_{false}, unpaced_{false};
     std::atomic<int> steps_{0};
+    std::mutex tick_m_;
+    std::condition_variable tick_cv_;
+    bool tick_ = false;
+    std::atomic<bool> ticking_{false};
     std::atomic<std::uint64_t> vsyncs_{0};
     std::mutex m_;
     std::vector<std::uint32_t> pic_;

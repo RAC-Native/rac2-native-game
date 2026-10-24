@@ -19,6 +19,10 @@
 #include <runtime/recomp/rc_runtime.h>
 
 #include <algorithm>
+#ifdef __APPLE__
+#include <pthread.h>
+#include <sys/qos.h>
+#endif
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -177,6 +181,10 @@ void GameThread::set_pad(const rc::PadState& s) {
 
 void GameThread::run() {
     prof::thread_name("game");
+#ifdef __APPLE__
+    // the pacer's sleeps on time: at the default QoS macOS coalesces a thread's timers, and the vsyncs started up to 8 ms late
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     {
         std::string err;
         rc::gpu_set_backend(backend_);
@@ -191,7 +199,7 @@ void GameThread::run() {
     const auto period = std::chrono::nanoseconds(16683350);  // 1 / 59.94 s
     auto next = clock::now();
     const bool stats = std::getenv("RAC2_PACE_STATS") != nullptr;
-    int st_n = 0, st_late = 0, st_resync = 0;
+    int st_n = 0, st_late = 0, st_resync = 0, st_ticks = 0, st_untimed = 0;
     auto st_t0 = next;
     std::vector<std::uint32_t> pic;
     int w = 0, h = 0;
@@ -231,16 +239,36 @@ void GameThread::run() {
         // now - no catching up (a burst of fast vsyncs after a stall: the game's speed spikes), the game slows as the
         // console's does
         next += period;
-        const auto now = clock::now();
+        auto now = clock::now();
         if (unpaced_) {  // (the debug tools: no pacing)
             next = now;
             continue;
         }
         if (stats && ++st_n == 600) {  // (RAC2_PACE_STATS=1) every 10 s
             const double s10 = std::chrono::duration<double>(now - st_t0).count();
-            std::fprintf(stderr, "[pace] 600 vsyncs in %.3f s (%.2f a second): %d late, %d restarted\n", s10, 600.0 / s10, st_late, st_resync);
-            st_n = st_late = st_resync = 0;
+            std::fprintf(stderr, "[pace] 600 vsyncs in %.3f s (%.2f a second): %d on the display's refresh (%d of them waited for it longer than 2 vsyncs), %d late, %d restarted\n",
+                         s10, 600.0 / s10, st_ticks, st_untimed, st_late, st_resync);
+            st_n = st_late = st_resync = st_ticks = st_untimed = 0;
             st_t0 = now;
+        }
+        if (ticking_.load()) {  // the window's refresh paces the vsyncs (display_tick)
+            RAC2_PROF_ZONE(kGamePacing);
+            std::unique_lock<std::mutex> lock(tick_m_);
+            if (!tick_cv_.wait_for(lock, period * 2, [this] { return tick_ || !ticking_.load() || stop_.load(); })) {
+                ticking_ = false;  // the window stopped presenting (a drag, a resize): the clock again, until its next tick
+                ++st_untimed;
+            }
+            const bool tick = tick_;
+            tick_ = false;
+            lock.unlock();
+            now = clock::now();
+            if (tick) {
+                next = now;
+                ++st_ticks;
+                continue;
+            }
+            // no tick (display_untick, or none for 2 vsyncs): the clock's slot after the last vsync's start, as if it
+            // had paced that one too (a vsync at once here ran ahead of the game's time at each change)
         }
         if (now > next) {
             ++st_late;
