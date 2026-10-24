@@ -14,6 +14,7 @@
 #include "render/gs_renderer.h"
 #include "profiler/host_profiler.h"
 #include <runtime/mrp/tfrag_mrp.h>
+#include <runtime/mrp/moby_mrp.h>
 #endif
 #include <runtime/ipu/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
@@ -115,6 +116,7 @@ int main(int argc, char** argv) {
     std::printf("rac2-boot: %d vsyncs\n", frames);
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::mrp::tfrag_check_report();
+    rac2::mrp::moby_check_report();
     rac2::prof::shutdown();
     rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
     rac2::vu1::fallback_report();
