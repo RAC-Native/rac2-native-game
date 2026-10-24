@@ -52,7 +52,11 @@ The game is playable from the boot to every level on macOS arm64.
   `VkGs::draw_split` lays it out) against the rows actually drawn. On level 18 the time transfers spend waiting fell from
   ~46% to ~15% and level 26's waits from 3 to 1 a vsync (a T8 texture really overlapping a 16-bit target); the fps did not
   move with two runs at once (both levels are now held by the drawing stage, ~90–95% busy) but rose 12–19% under heavier
-  load. Consecutive triangles of one state go from the GS replica to the
+  load. With MoltenVK encoding the submits on its own thread (`MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS=0`, the game's and now
+  rac2-boot's setting too; synchronous, the drawing stage spent a quarter of its time encoding) the GS replica, the drawing
+  and VU1/VIF1 are 43–74% busy on levels 4, 7, 10, 18, 22 and 26, and the game thread 98–99% (81% on level 7): the GS is no
+  longer what limits the speed. The game thread's heaviest part is the VU0 program `p50fbba9235ce61b3` (14–31% of it).
+  Consecutive triangles of one state go from the GS replica to the
   drawing as one primitive (`RAC2_GS_RUNS=0`: one at a time); on level 22 that halves the drawing's time. The MRP
   (docs/mrp.md) draws the ties and shrubs from per-class templates and per-instance records, their vertices worked out
   exactly by a vertex shader, and the mobys from per-structure templates on the VU1 stage. The VU0 programs' fast
