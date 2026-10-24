@@ -46,6 +46,7 @@ bool skin_decode(const uint8_t* vd, uint32_t qwc, SkinPacket& out);
 
 struct SkinState {
     std::array<std::array<float, 4>, 256> vu0{};  // VU0's data memory (the matrices)
+    std::array<bool, 256> written{};              // (its quadwords the matrix stores wrote)
     std::array<std::array<int16_t, 3>, 512> cache_pos{};
     std::array<std::array<uint8_t, 4>, 512> cache_rgba{};
 };
@@ -61,9 +62,18 @@ struct SkinInput {
 void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
                  std::vector<std::array<uint8_t, 4>>& rgba);
 
-// RAC2_MRP_MOBY: 0 off (the default), 2 check: each record skinned by the reference and compared with what the game's
-// skinning wrote into the moby's chain (testing)
+// RAC2_MRP_MOBY: 0 off (the default); 1 the game's skinning (0x1ee858 in rac1, every level's copy) replaced by the
+// reference, which writes the same chain data (the records with a shadow mesh still the game's); 2 check: each record
+// skinned by the reference and compared with what the game's skinning wrote into the moby's chain; 3 check of 1: the
+// reference's whole result (the chain data, VU0's matrices, the next record) compared with the game's skinning's (testing)
 int moby_mode();
+// One ring record skinned by the reference in place of the game's skinning (the game's thread, its pose on the scratchpad):
+// the moby's chain data written, VU0's matrices left as the game's skinning leaves them, `next` the record after it.
+// False (nothing written) when it is not one the reference does: a shadow mesh, a part it cannot decode.
+bool moby_skin_record(uint32_t rec, uint32_t* next);
+// (mode 3) the reference's result for `rec` worked out (nothing written); after the game's skinning ran, compare()
+void moby_skin_verify_begin(uint32_t rec);
+void moby_skin_verify_end(uint32_t next);
 // (the game's thread, the hooks of tools/recomp/fixes.py _moby_skin) a record's pose done (its joints on the scratchpad),
 // then its skinning done
 void moby_pose(uint32_t rec);

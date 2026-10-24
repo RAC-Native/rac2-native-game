@@ -27,6 +27,9 @@ bool vu1_shrub_instances(VUState& s, const std::function<void(uint32_t)>& kick);
 // vu1_tfrag.cpp: the tfrag program's starts as the MRP's records (VU1)
 bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick);
 
+// moby_skin.cpp: the moby skinning by the MRP's reference (RAC2_MRP_MOBY=1; 3 checks it)
+void moby_skin_register();
+
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();
 
