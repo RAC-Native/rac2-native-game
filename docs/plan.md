@@ -47,8 +47,12 @@ The game is playable from the boot to every level on macOS arm64.
   target's rows reloaded early are reloaded again by the transfer's own item, so only the bytes something queued
   samples or shows count, and a download only the rows it rewrites. On level 22 that took the transfers that waited from
   about 3 a vsync (the GS stage idle 35–45% of its time) to none, and the GS stage from ~99% to ~58% busy
-  (`RAC2_THREAD_STATS=1` counts them; levels 18 and 26 still wait once or three times a vsync for a CLUT the drawing may
-  decode again). Consecutive triangles of one state go from the GS replica to the
+  (`RAC2_THREAD_STATS=1` counts them). A transfer that must wait waits only for the last queued item touching its bytes,
+  not for the whole drawing, and a texture that does not start inside a drawn target is checked block by block (as
+  `VkGs::draw_split` lays it out) against the rows actually drawn. On level 18 the time transfers spend waiting fell from
+  ~46% to ~15% and level 26's waits from 3 to 1 a vsync (a T8 texture really overlapping a 16-bit target); the fps did not
+  move with two runs at once (both levels are now held by the drawing stage, ~90–95% busy) but rose 12–19% under heavier
+  load. Consecutive triangles of one state go from the GS replica to the
   drawing as one primitive (`RAC2_GS_RUNS=0`: one at a time); on level 22 that halves the drawing's time. The MRP
   (docs/mrp.md) draws the ties and shrubs from per-class templates and per-instance records, their vertices worked out
   exactly by a vertex shader, and the mobys from per-structure templates on the VU1 stage. The VU0 programs' fast
