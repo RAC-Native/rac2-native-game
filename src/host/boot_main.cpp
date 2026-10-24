@@ -33,6 +33,9 @@ int main(int argc, char** argv) {
     // (MoltenVK, read when it loads) fast math only for the shaders that allow it: the ties' vertex shader works the VU's
     // arithmetic out exactly
     setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
+    // submits encoded on MoltenVK's own thread, as the game's (main.cpp): else the drawing stage encodes every command buffer
+    // into Metal itself (a quarter of its time on level 18)
+    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
 #endif
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)

@@ -25,7 +25,7 @@ authorised or endorsed by Sony Interactive Entertainment or Insomniac Games.
 One command checks your system (and says what to install), checks your disc, translates the game's code from it and
 builds the game: **`./setup.sh --iso <your image>.iso`** on macOS and Linux, **`setup.cmd`** on Windows (double-click
 it: it prepares its own tools in `.toolchain\`, a private MSYS2), then `play.cmd` to play. Re-run it after a
-`git pull`. See [Setup](docs/setup.md). The steps by hand follow.
+`git pull`, or let it update the game: `./setup.sh --update` (`setup.cmd --update`). See [Setup](docs/setup.md). The steps by hand follow.
 
 ## Build (macOS)
 
