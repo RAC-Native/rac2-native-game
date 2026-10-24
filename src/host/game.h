@@ -47,6 +47,13 @@ public:
     std::uint64_t vsyncs() const { return vsyncs_.load(std::memory_order_relaxed); }
     bool exited() const { return exited_.load(); }
 
+    // (the debug tools) the game held between two vsyncs, one vsync run while held, the pacing off (as fast as it goes)
+    void set_paused(bool on) { paused_.store(on); }
+    bool paused() const { return paused_.load(); }
+    void step() { steps_.fetch_add(1); }
+    void set_unpaced(bool on) { unpaced_.store(on); }
+    bool unpaced() const { return unpaced_.load(); }
+
 private:
     void run();
 
@@ -55,6 +62,8 @@ private:
     std::string iso_path_;
     std::thread thread_;
     std::atomic<bool> stop_{false}, exited_{false};
+    std::atomic<bool> paused_{false}, unpaced_{false};
+    std::atomic<int> steps_{0};
     std::atomic<std::uint64_t> vsyncs_{0};
     std::mutex m_;
     std::vector<std::uint32_t> pic_;

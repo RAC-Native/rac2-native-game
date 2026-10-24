@@ -1,6 +1,7 @@
 // The Vulkan backend of the renderer: instance, device, swapchain, frames in flight, the test pipeline.
 #include "render/vk/vk_renderer.h"
 #include "render/vk/vk_context.h"
+#include "render/vk/vk_gpu_timer.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -202,6 +203,11 @@ private:
 
     std::mutex queue_mutex_;
     std::map<VkImageView, VkDescriptorSet> gpu_sets_;  // draw_gpu_picture's images (never many: kept)
+
+    // the profiler (src/profiler): the frames' GPU time, the device's names and memory
+    GpuTimer timer_;
+    bool memory_budget_ = false;  // VK_EXT_memory_budget enabled
+    static void gpu_info(prof::Resources* r, void* self);
 };
 
 VulkanRenderer::~VulkanRenderer() {
@@ -226,6 +232,8 @@ VulkanRenderer::~VulkanRenderer() {
         }
         destroy_swapchain_images();
         if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
+        prof::set_gpu_info(nullptr, nullptr);
+        timer_.destroy();
         vkDestroyDevice(device_, nullptr);
     }
     if (instance_) {
@@ -392,6 +400,9 @@ bool VulkanRenderer::create_device(std::string& error) {
     // it acknowledges the parts of Vulkan Metal cannot do (the spec requires it whenever it is present).
     if (has_extension(available, "VK_KHR_portability_subset")) exts.push_back("VK_KHR_portability_subset");
     if (khr_dynamic_rendering_) exts.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+    // (the profiler's GPU memory: the driver's budget for this process and its use)
+    memory_budget_ = has_extension(available, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memory_budget_) exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
     float priority = 1.0f;
     auto qci = vk_struct<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
@@ -436,7 +447,36 @@ bool VulkanRenderer::create_device(std::string& error) {
         return false;
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+    timer_.init(physical_, device_, queue_family_, kFramesInFlight, prof::kGpuWindow);
+    prof::set_gpu_info(&VulkanRenderer::gpu_info, this);
     return true;
+}
+
+// (the window's thread, when the profiler samples its resources)
+void VulkanRenderer::gpu_info(prof::Resources* r, void* self) {
+    auto* vk = static_cast<VulkanRenderer*>(self);
+    if (r->gpu_name.empty()) {
+        auto drv = vk_struct<VkPhysicalDeviceDriverProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES);
+        auto p2 = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+        p2.pNext = &drv;
+        vkGetPhysicalDeviceProperties2(vk->physical_, &p2);
+        r->gpu_name = p2.properties.deviceName;
+        r->gpu_driver = std::string(drv.driverName) + " " + drv.driverInfo + ", Vulkan " + std::to_string(VK_API_VERSION_MAJOR(p2.properties.apiVersion)) + "." +
+                        std::to_string(VK_API_VERSION_MINOR(p2.properties.apiVersion));
+    }
+    if (!vk->memory_budget_) return;
+    auto budget = vk_struct<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
+    auto mp = vk_struct<VkPhysicalDeviceMemoryProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2);
+    mp.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(vk->physical_, &mp);
+    r->vk_budget = true;
+    r->vk_heap_size = r->vk_heap_budget = r->vk_heap_usage = 0;
+    for (std::uint32_t h = 0; h < mp.memoryProperties.memoryHeapCount; ++h) {
+        if (!(mp.memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) continue;
+        r->vk_heap_size += mp.memoryProperties.memoryHeaps[h].size;
+        r->vk_heap_budget += budget.heapBudget[h];
+        r->vk_heap_usage += budget.heapUsage[h];
+    }
 }
 
 bool VulkanRenderer::create_frames(std::string& error) {
@@ -651,6 +691,7 @@ bool VulkanRenderer::begin_frame() {
     }
     Frame& f = frames_[frame_index_];
     vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
+    timer_.collect(frame_index_);
 
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &image_index_);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -668,6 +709,7 @@ bool VulkanRenderer::begin_frame() {
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(f.cmd, &bi);
+    timer_.begin(f.cmd, frame_index_);
     image_barrier(images_[image_index_], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
                   VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
@@ -987,6 +1029,7 @@ void VulkanRenderer::end_frame() {
     image_barrier(images_[image_index_], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                   VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                   VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    timer_.end(f.cmd, frame_index_);
     vkEndCommandBuffer(f.cmd);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

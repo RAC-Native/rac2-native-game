@@ -52,6 +52,11 @@ else()
 endif()
 target_include_directories(rac2_platform PUBLIC src)
 
+# ---- src/profiler/: the host's profiler (docs/profiler.md); its view is the debug tools' (src/_devtools) ----
+add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp)
+target_include_directories(rac2_profiler PUBLIC src)
+target_link_libraries(rac2_profiler PUBLIC rac2_platform)
+
 # ---- src/formats/: the game's file formats (our own decoders) ----
 add_library(rac2_formats STATIC
     src/formats/iso9660.cpp
@@ -87,7 +92,7 @@ add_library(rac2_runtime STATIC
     runtime/iop/stash_iop.cpp
 )
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(rac2_runtime PUBLIC rac2_platform rac2_formats glm_headers sse2neon_headers opengoal_989snd)
+target_link_libraries(rac2_runtime PUBLIC rac2_platform rac2_profiler rac2_formats glm_headers sse2neon_headers opengoal_989snd)
 
 # FFmpeg's libavcodec: the movies' MPEG-2 video (runtime/ipu/movie_hw). Without it (RAC2_MOVIES=OFF) the movies are skipped.
 option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
@@ -147,11 +152,16 @@ rac2_add_spirv(rac2_render_shaders SOURCES
 )
 add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
 target_include_directories(rac2_render PUBLIC src)
-target_link_libraries(rac2_render PUBLIC SDL3::SDL3 PRIVATE Vulkan::Vulkan imgui rac2_render_shaders)
+target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE Vulkan::Vulkan imgui rac2_render_shaders)
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
-target_link_libraries(rac2-native PRIVATE rac2_render rac2_platform imgui SDL3::SDL3)
+target_link_libraries(rac2-native PRIVATE rac2_render rac2_platform rac2_profiler imgui SDL3::SDL3)
+# the debug tools (src/_devtools/README.md: openly invented, ImGui; RAC2_DEVTOOLS=OFF leaves them out)
+if(RAC2_DEVTOOLS)
+    target_sources(rac2-native PRIVATE src/_devtools/dev_menu.cpp src/_devtools/dev_profiler.cpp)
+    target_compile_definitions(rac2-native PRIVATE RAC2_DEVTOOLS=1)
+endif()
 if(WIN32)
     target_sources(rac2-native PRIVATE src/platform/win32/rac2-native.rc)
     # the DLLs it uses that are not Windows' own (SDL3, FFmpeg, the C++ runtime: MSYS2's) copied beside the program,
@@ -204,7 +214,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     # the GS on the GPU (src/render/gs_renderer.h)
     add_library(rac2_render_gs STATIC src/render/vk/vk_gs.cpp src/render/vk/vk_headless.cpp)
     target_include_directories(rac2_render_gs PUBLIC src)
-    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime PRIVATE Vulkan::Vulkan rac2_render_shaders)
+    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler PRIVATE Vulkan::Vulkan rac2_render_shaders)
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
     # the graphics settings in the game's menu (src/host/graphics_menu.h), with their font
     include(cmake/embed.cmake)

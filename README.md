@@ -50,6 +50,9 @@ compiles only the files that changed. To build only the game, use `cmake --build
 FFmpeg's libavcodec decodes the FMV movies. Configure with `-DRAC2_MOVIES=OFF` to build without it; the movies are
 then skipped. In the game, START skips a movie.
 
+F1 shows the overlay (the frame rate, the settings), F2 the debug tools: the profiler, where each thread's and the GPU's
+time goes ([Profiler](docs/profiler.md)), and the game held or stepped vsync by vsync ([src/_devtools](src/_devtools/README.md)).
+
 ## Build (Linux)
 
 The same steps, with these packages (Debian/Ubuntu). It has been tested on arm64 and x86-64 from a bare Debian trixie

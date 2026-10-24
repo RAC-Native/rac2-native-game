@@ -97,6 +97,41 @@ bool local_time(std::time_t t, std::tm* out);
 // `t` as UTC (gmtime_r). False on an error.
 bool utc_time(std::time_t t, std::tm* out);
 
+// ---- The process's resources (the profiler, src/profiler/; as rac1-native's) ----
+
+// The process's memory in bytes: resident now, its peak, the address space (0 where unknown).
+// Linux: /proc/self/status (VmRSS, VmHWM, VmSize); macOS: the task's basic info; Windows: GetProcessMemoryInfo (the
+// working set, its peak, the commit).
+struct ProcessMemory {
+    std::uint64_t resident = 0, resident_peak = 0, virtual_size = 0;
+};
+bool process_memory(ProcessMemory* out);
+// The CPU time of the whole process (every thread, user + system) in milliseconds; the logical processors.
+double process_cpu_ms();
+int cpu_count();
+// The process's threads: the system's id (as thread_id gives it), its name where the system keeps one, its CPU time
+// so far in milliseconds. False when they cannot be listed.
+struct ThreadTime {
+    std::uint64_t tid = 0;
+    std::string name;
+    double cpu_ms = 0.0;
+};
+bool process_threads(std::vector<ThreadTime>* out);
+// The calling thread's name for the system (debuggers, process_threads): at most 15 characters are kept on Linux.
+void set_thread_name(const char* name);
+// The GPU as the kernel's driver accounts it for this process (Linux DRM: /proc/self/fdinfo's drm-* keys, the
+// device's sysfs mem_info_*), in bytes / milliseconds; ok = false where there is no such accounting (macOS, Windows:
+// the profiler has Vulkan's memory budget there).
+struct GpuClientInfo {
+    bool ok = false;
+    std::string driver;                           // "amdgpu", "i915", "xe", ...
+    std::uint64_t vram = 0, gtt = 0;              // this process's buffers resident in VRAM / in system memory mapped for the GPU
+    double engine_ms = -1.0;                      // this process's GPU time so far on the gfx engine (cumulative; -1 when not given)
+    std::uint64_t vram_total = 0, vram_used = 0;  // the device's, every process (0 when unknown)
+    std::uint64_t gtt_total = 0, gtt_used = 0;
+};
+bool gpu_client_info(GpuClientInfo* out);
+
 // ---- The process's host settings ----
 
 // At the game's start: Windows: the console's QuickEdit mode turned off (with it, a click in the console's window

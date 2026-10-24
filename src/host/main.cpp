@@ -5,8 +5,13 @@
 // usage: rac2-native [--frames N] [<iso>]
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
 //             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
+//   F1 the overlay, F2 the debug tools (src/_devtools: the profiler), F11 full screen
 #include "host/debug_overlay.h"
 #include "host/settings.h"
+#include "profiler/host_profiler.h"
+#ifdef RAC2_DEVTOOLS
+#include "_devtools/dev_menu.h"
+#endif
 #include "render/vk/vk_renderer.h"
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
@@ -80,6 +85,7 @@ public:
 private:
     static constexpr int kVsyncBytes = 800 * 4;
     void run() {
+        prof::thread_name("sound");
         std::int16_t buf[800 * 2];
         bool started = false;  // (nothing played alone before the game's first vsync)
         while (!stop_) {
@@ -98,6 +104,7 @@ private:
             } else {
                 continue;
             }
+            RAC2_PROF_ZONE(kAudioMix);
             if (started && queued == 0) ++st_empty_;
             // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
             // frames dropped, so the delay stays short
@@ -354,16 +361,26 @@ int run(const Options& opt) {
             if (game) {  // the graphics settings in the game's pause menu (Options, square)
                 GraphicsMenu::load_font();
                 rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
-                overlay.set_draw_hook([&graphics_menu, &aspect, apply_settings] {
+                overlay.add_draw_hook([&graphics_menu, &aspect, apply_settings] {
                     if (graphics_menu.draw(aspect)) apply_settings();
                 });
             }
 #else
             if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: built without the generated code (tools/recomp/recomp.py): no game\n");
 #endif
+#ifdef RAC2_DEVTOOLS
+#ifdef RAC2_HAVE_GAME
+            overlay.add_draw_hook([&game] { devtools::draw(game.get()); });
+#else
+            overlay.add_draw_hook([] { devtools::draw(nullptr); });
+#endif
+#endif
             long frames = 0;
             bool running = status == 0;
             while (running && (opt.frames < 0 || frames < opt.frames)) {
+                prof::frame_mark();
+                prof::Phases phase;  // (the frame's phases, in order)
+                phase.to(prof::kEvents);
                 SDL_Event e;
                 while (SDL_PollEvent(&e)) {
                     const bool imgui_keys = overlay.process_event(e);
@@ -386,6 +403,9 @@ int run(const Options& opt) {
                         else if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_GUI)))
                             toggle_fullscreen(window);
                         else if (e.key.key == SDLK_F1) overlay.toggle();
+#ifdef RAC2_DEVTOOLS
+                        else if (e.key.key == SDLK_F2) devtools::toggle();
+#endif
                         break;
                     default: break;
                     }
@@ -407,8 +427,11 @@ int run(const Options& opt) {
                 rc::set_view_aspect(aspect);
                 rc::set_hud_aspect(settings.hud_aspect());
 #endif
+                phase.to(prof::kFrameWait);
                 if (!renderer->begin_frame()) continue;  // swapchain rebuilt or not drawable: try again
+                phase.to(prof::kUi);
                 overlay.build_frame();
+                phase.to(prof::kPicture);
 #ifdef RAC2_HAVE_GAME
                 if (game) {
                     render::GpuPicture gpu_picture;
@@ -424,6 +447,7 @@ int run(const Options& opt) {
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
                     else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
+                    phase.to(prof::kPresent);
                     renderer->end_frame();
                     ++frames;
                     continue;
@@ -431,11 +455,13 @@ int run(const Options& opt) {
 #endif
                 renderer->clear({0.08f, 0.10f, 0.16f, 1.0f});
                 renderer->draw_test_triangle({0.95f, 0.55f, 0.10f, 1.0f});
+                phase.to(prof::kPresent);
                 renderer->end_frame();
                 ++frames;
             }
         }
     }  // the overlay and the renderer go before the window
+    prof::shutdown();  // (a pending trace written, the CSV closed)
 
     SDL_DestroyWindow(window);
     SDL_Quit();
