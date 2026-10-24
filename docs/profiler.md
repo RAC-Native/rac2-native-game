@@ -39,7 +39,7 @@ written.
 | `RAC2_PROFILER_CSV=<file>` | a row a host frame: each stage's ms, the GPU's, the vsyncs |
 | `RAC2_PROFILER_TRACE=<file>[,<from>[,<frames>]]` | a Chrome trace (chrome://tracing, ui.perfetto.dev) of `frames` host frames (300) from host frame `from` (600): a track per thread, the GPU's command buffers, the host frames, the vsyncs |
 | `RAC2_PROFILER_OVERLAY=1` | the overlay on from the start |
-| `RAC2_DEBUG_TOOLS=<tab>` | the debug tools open at the start on that tab (`Profiler`, `Game`, `Environment`) |
+| `--debug-tools[=<tab>]`, `RAC2_DEBUG_TOOLS=<tab>` | the debug tools open at the start on that tab (`Profiler`, the default, `Game`, `Environment`) |
 
 In `rac2-boot` (headless), a host frame is a vsync: `RAC2_PROFILER_DUMP=600 build/rac2-boot <iso> --frames 3000`.
 

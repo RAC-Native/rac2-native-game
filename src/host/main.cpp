@@ -2,7 +2,8 @@
 // the recompiled game on its own thread (host/game.h): its picture drawn each frame, the keyboard and the first
 // gamepad as the DualShock 2 in port 1.
 //
-// usage: rac2-native [--frames N] [<iso>]
+// usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]
+//   without <iso>: RAC2_ISO, else the disc image the setup was given (assets/iso-path.txt); none: the host shell alone
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
 //             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
 //   F1 the overlay, F2 the debug tools (src/_devtools: the profiler), F11 full screen
@@ -37,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -47,6 +49,7 @@ namespace {
 struct Options {
     long frames = -1;  // --frames N: render N frames, then exit 0 (non-interactive checks); -1 runs until quit
     std::string iso;   // the player's disc: the game runs
+    std::string debug_tools;  // --debug-tools[=<tab>]: the debug tools open at the start (on that tab)
 };
 
 #ifdef RAC2_HAVE_GAME
@@ -137,6 +140,10 @@ bool parse_args(int argc, char** argv, Options& opt) {
             char* end = nullptr;
             opt.frames = std::strtol(argv[++i], &end, 10);
             if (!end || *end || opt.frames < 0) return false;
+        } else if (std::strcmp(argv[i], "--debug-tools") == 0) {
+            opt.debug_tools = "Profiler";
+        } else if (std::strncmp(argv[i], "--debug-tools=", 14) == 0) {
+            opt.debug_tools = argv[i] + 14;
         } else if (argv[i][0] != '-' && opt.iso.empty()) {
             opt.iso = argv[i];
         } else {
@@ -144,6 +151,27 @@ bool parse_args(int argc, char** argv, Options& opt) {
         }
     }
     return true;
+}
+
+// The disc image when none is given: RAC2_ISO, else the one the setup was given (assets/iso-path.txt, tools/setup.py),
+// looked up from the working directory and from the repository the program was built in (build/'s parent).
+std::string default_iso() {
+    if (const char* e = std::getenv("RAC2_ISO"); e != nullptr && *e != 0) return e;
+    std::vector<std::filesystem::path> roots{std::filesystem::current_path()};
+    if (const std::filesystem::path exe = platform::executable_path(); !exe.empty()) roots.push_back(exe.parent_path().parent_path());
+    for (const std::filesystem::path& root : roots) {
+        std::FILE* f = platform::open_file(root / "assets" / "iso-path.txt", "rb");
+        if (f == nullptr) continue;
+        char line[4096] = {};
+        const bool got = std::fgets(line, sizeof line, f) != nullptr;
+        std::fclose(f);
+        if (!got) continue;
+        std::string p(line);
+        while (!p.empty() && (p.back() == '\n' || p.back() == '\r')) p.pop_back();
+        std::error_code ec;
+        if (!p.empty() && std::filesystem::is_regular_file(std::filesystem::path(p), ec)) return p;
+    }
+    return {};
 }
 
 void toggle_fullscreen(SDL_Window* window) {
@@ -369,6 +397,7 @@ int run(const Options& opt) {
             if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: built without the generated code (tools/recomp/recomp.py): no game\n");
 #endif
 #ifdef RAC2_DEVTOOLS
+            if (!opt.debug_tools.empty()) devtools::open_at(opt.debug_tools.c_str());
 #ifdef RAC2_HAVE_GAME
             overlay.add_draw_hook([&game] { devtools::draw(game.get()); });
 #else
@@ -482,8 +511,15 @@ int main(int argc, char** argv) {
 #endif
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
-        std::fprintf(stderr, "usage: rac2-native [--frames N] [<iso>]\n");
+        std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
+                             "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
+                             "  --debug-tools[=<tab>]  the debug tools (F2) open at the start: Profiler (the default), Game, Environment\n");
         return 2;
+    }
+    if (opt.iso.empty()) {
+        opt.iso = rac2::host::default_iso();
+        if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: the disc image %s\n", opt.iso.c_str());
+        else std::fprintf(stderr, "rac2-native: no disc image (rac2-native <your image>.iso, or ./setup.sh): the host shell alone\n");
     }
     rac2::platform::process_begin();  // (Windows: the 1 ms timer the frame pacing's sleeps need)
     const int status = rac2::host::run(opt);

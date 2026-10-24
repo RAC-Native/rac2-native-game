@@ -11,7 +11,8 @@ not a port, and has no `// orig:` requirement.
 
 ## The debug tools window (F2)
 
-F2 opens and closes it (`RAC2_DEBUG_TOOLS=<tab>` opens it at the start on that tab). Its tabs:
+F2 opens and closes it; `rac2-native --debug-tools[=<tab>]` (or `RAC2_DEBUG_TOOLS=<tab>`) opens it at the start, on the
+Profiler tab or the one named. Its tabs:
 
 - **Profiler** (`dev_profiler.cpp`): what `src/profiler/host_profiler.h` measures (docs/profiler.md): the host frame's
   time and the game's vsyncs a second over the last frames, each thread's stages (a stacked bar per thread, a sortable

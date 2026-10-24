@@ -22,7 +22,7 @@ namespace rac2::devtools {
 namespace {
 
 bool g_open = false;
-const char* g_tab = nullptr;  // (RAC2_DEBUG_TOOLS=<tab>: the window open on that tab at the start)
+std::string g_tab;  // (--debug-tools=<tab>, RAC2_DEBUG_TOOLS=<tab>: the window open on that tab at the start)
 
 void tab_game(host::GameThread* game) {
     if (game == nullptr) {
@@ -81,23 +81,24 @@ void tab_environment() {
 }
 
 bool tab(const char* name) {
-    const bool sel = g_tab != nullptr && std::strcmp(g_tab, name) == 0;
+    const bool sel = g_tab == name;
     return ImGui::BeginTabItem(name, nullptr, sel ? ImGuiTabItemFlags_SetSelected : 0);
 }
 
 }  // namespace
 
 void toggle() { g_open = !g_open; }
+void open_at(const char* tab) {
+    g_open = true;
+    g_tab = tab != nullptr ? tab : "";
+}
 bool open() { return g_open; }
 
 void draw(host::GameThread* game) {
     static bool env_done = false;
     if (!env_done) {
         env_done = true;
-        if (const char* t = std::getenv("RAC2_DEBUG_TOOLS"); t != nullptr && *t != 0) {
-            g_open = true;
-            g_tab = t;
-        }
+        if (const char* t = std::getenv("RAC2_DEBUG_TOOLS"); t != nullptr && *t != 0 && !g_open) open_at(t);
     }
     profiler_overlay();
     if (!g_open) return;
@@ -120,7 +121,7 @@ void draw(host::GameThread* game) {
             }
             ImGui::EndTabBar();
         }
-        g_tab = nullptr;  // (selected once)
+        g_tab.clear();  // (selected once)
     }
     ImGui::End();
 }
