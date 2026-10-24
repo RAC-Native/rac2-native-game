@@ -49,9 +49,17 @@ Each phase is a branch and a pull request, checked against the GS replica before
    tfrags; a scripted run of 4,400 vsyncs each), 0 differing starts out of 854,738 (128 million quadwords). `RAC2_MRP_TFRAG=1` hands the records to the GS
    stage, which makes the packets there. The compute shader (rac1-native's mrp_tfrag_gpu) comes with the MRP's own
    frame (phase 4), where a compute pass goes before the world as in rac1-native.
-2. **Mobys on the GPU.** Records instead of packets: the joints (the VU0 skinning's input), the model's chunks once
-   per class; the skinning, the lighting and the VU1 transform in the vertex shader (rac1-native's
-   mrp_moby_renderer). Proved against the hand port's packets.
+2. **Mobys on the GPU.** Going Commando's moby skinning is Ratchet & Clank 1's: the EE routine has the same shape and
+   its VU0 program is the same, word for word (micro image 07da7819d543e9c4, the 274 instructions of the skinning), and
+   the draw loop, the skinning record and the moby's fields are rac1's (the class id at +0xaa, the animation block
+   0x10 lower). Two host calls in the skinning's loop (tools/recomp/fixes.py `_moby_skin`, every level and front:
+   after a record's pose, after its skinning) give the record, its joints on the scratchpad and VU0's matrices;
+   `runtime/mrp/moby_mrp` is rac1-native's skin_packet from the part's vertex data (Going Commando's header: no colour
+   table, a tail of slots in the record's flat colour). `RAC2_MRP_MOBY=2` compares it with what the game's skinning
+   writes into the moby's chain: on every level (a scripted run of 4,400 vsyncs each), 472,350 records, 3.1 million
+   parts, 256 million vertices, every position and colour the same. The vertex shader that does it
+   from the records, and the EE / VU0 skinning left out (rac1-native's g_moby_mrp_skip, proved by EE memory hashes),
+   come with the MRP's own frame (phase 4), which draws the mobys.
 3. **The level's data.** Going Commando's formats decoded (tfrag, tie, shrub, moby, sky, textures; src/formats/),
    and a setup step that writes each level's MRP assets, as rac1-native's export. Textures: every mip, by class.
 4. **The MRP's own frame.** A Vulkan scene renderer next to VkGs: the world (ties, shrubs, tfrags), the sky and the

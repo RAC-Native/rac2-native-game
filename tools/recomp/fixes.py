@@ -199,6 +199,25 @@ def _hud_sides(image, seg_words, log):
 
 # (testing) RAC2_RECOMP_TRACE=<image>:<addr>,...: a host call at those functions' starts that prints the call
 # (rc::trace_call: its arguments and return address). Only for a run made for it: regenerate without it after.
+# The MRP's mobys (docs/mrp-roadmap.md, phase 2; runtime/recomp/rc_mrp.cpp): the moby skinning's loop (rac1-native's
+# moby_skin_all 0x2558e0, every level and front) calls the pose (rac1's 0x250fe0) then the skinning (0x1ee858) per ring record.
+# A host call after the pose (a0 the record again, `mfc1 a0,f0`) and one after the skinning (before the loop's `lw at,0(v0)`).
+# Host calls only: the game's code is not changed.
+_SKIN_LOOP = (0x8C810000, 0, 0x1020000B, 0, None, 0x44050800, 0x44040000, 0, None, 0x44050800, 0x8C410000, 0x20440000, 0x1420FFF7)
+
+
+def _moby_skin(image, seg_words, log):
+    n = 0
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_SKIN_LOOP) + 1):
+            if all((words[k + i] >> 26 == 0x03) if p is None else words[k + i] == p for i, p in enumerate(_SKIN_LOOP)):
+                image.hooks[seg.addr + (k + 7) * 4] = "rc::moby_pose(c);"
+                image.hooks[seg.addr + (k + 10) * 4] = "rc::moby_skinned(c);"
+                n += 1
+    if n:
+        log("mrp: %d moby skinning loop(s) hooked" % n)
+
+
 def _traces(image, log):
     import os
     for one in filter(None, os.environ.get("RAC2_RECOMP_TRACE", "").split(",")):
@@ -218,6 +237,7 @@ def apply(image, log=print):
     _wide_view(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _wide_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     for s, words in seg_words:
         s.orig = s.data  # the disc's bytes: the image's hash (the run time checks it against memory) is of them

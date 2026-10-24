@@ -77,6 +77,7 @@ void tab_rendering() {
         {"Shrubs: drawn by the ties' path", "RAC2_MRP_SHRUB", env_int("RAC2_MRP_SHRUB", 1), kTie},
         {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", env_int("RAC2_VU1_MOBY", 1), kOnOff},
         {"Tfrags: drawn from records (MRP phase 1)", "RAC2_MRP_TFRAG", env_int("RAC2_MRP_TFRAG", 0), kTie},
+        {"Mobys: the skinning checked against its reference (MRP phase 2)", "RAC2_MRP_MOBY", env_int("RAC2_MRP_MOBY", 0), kTie},
         {"VU1 hand ports (all)", "RAC2_VU1_HAND", env_int("RAC2_VU1_HAND", 1), kOnOff},
         {"GS: triangles of one state as one run", "RAC2_GS_RUNS", env_int("RAC2_GS_RUNS", 1), kOnOff},
         {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", env_int("RAC2_PACKED_TRIS", 1), kOnOff},

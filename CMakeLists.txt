@@ -85,6 +85,7 @@ add_library(rac2_runtime STATIC
     runtime/gs/gs_emu.cpp
     runtime/mrp/tie_mrp.cpp
     runtime/mrp/tfrag_mrp.cpp
+    runtime/mrp/moby_mrp.cpp
     runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp
@@ -183,6 +184,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_hw.cpp
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
+    runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
     runtime/recomp/rc_pad.cpp
     runtime/recomp/rc_oracle.cpp
