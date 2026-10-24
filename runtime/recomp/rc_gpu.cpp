@@ -265,6 +265,7 @@ public:
     }
     // (the GS stage's thread) the next item to fill, then commit()
     Item& next_item() {
+        ++made_;
         if (cur_ == nullptr) cur_ = take_batch();
         if (cur_->n == cur_->items.size()) cur_->items.emplace_back();
         Item& it = cur_->items[cur_->n++];
@@ -301,6 +302,17 @@ public:
         std::unique_lock<std::mutex> lock(m_);
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
+    // (the GS stage's thread) the items made so far, numbered from 1 (the last one made: made()); those done
+    uint64_t made() const { return made_; }
+    uint64_t done() const { return done_.load(std::memory_order_seq_cst); }
+    // (the GS stage's thread) until item n is done (flushed first)
+    void wait_item(uint64_t n) {
+        flush();
+        std::unique_lock<std::mutex> lock(m_);
+        want_.store(n, std::memory_order_seq_cst);
+        done_cv_.wait(lock, [&] { return done_.load(std::memory_order_seq_cst) >= n; });
+        want_.store(0, std::memory_order_relaxed);
+    }
     std::atomic<uint64_t> busy_ns{0};
 
 private:
@@ -330,6 +342,8 @@ private:
     uint64_t done_vsyncs_ = 0;
     bool busy_ = false, stop_ = false;
     std::thread t_;
+    uint64_t made_ = 0;                                   // (the GS stage's thread)
+    std::atomic<uint64_t> done_{0}, want_{0};             // (written by this stage's thread / by a waiter)
 };
 
 void DrawStage::run() {
@@ -385,6 +399,13 @@ void DrawStage::run() {
                 g_backend->vsync(gs, it.crtc);
                 ++vsyncs;
                 break;
+            }
+            // (one more done: a transfer waiting for it woken)
+            const uint64_t d = done_.load(std::memory_order_relaxed) + 1;
+            done_.store(d, std::memory_order_seq_cst);
+            if (const uint64_t w = want_.load(std::memory_order_seq_cst); w != 0 && d >= w) {
+                { std::lock_guard<std::mutex> lock(m_); }
+                done_cv_.notify_all();
             }
         }
         b->n = 0;
@@ -485,29 +506,57 @@ struct Target {
     uint32_t lo, hi, fbw, psm;  // (psm: the last drawn, as the backend keeps it)
     uint32_t dlo, dhi;          // the bytes drawn since a transfer last rewrote them (the backend's drawn rows)
 };
+uint64_t g_item = 0;  // the draw stage's item being made (its number: DrawStage::made), whose marks these are
 struct Pending {
     uint32_t lo, hi;    // a target's rows an upload marked (their union, as the backend keeps them)
     uint32_t hlo, hhi;  // (hot) the bytes among them something handed on may read (a texture or CLUT sampled, a frame shown)
+    uint64_t hitem;     // (hot) the last item that may read them
     void heat(uint32_t a, uint32_t b) {
         a = std::max(a, lo), b = std::min(b, hi);
         if (a >= b) return;
         if (hhi <= hlo) hlo = a, hhi = b;
         else hlo = std::min(hlo, a), hhi = std::max(hhi, b);
+        hitem = g_item;
     }
 };
+// memory the drawing may read or write, up to item `item` handed on
+struct Hazard {
+    uint32_t lo, hi;
+    uint64_t item;
+};
+void mark(std::vector<Hazard>& v, uint32_t lo, uint32_t hi) {
+    for (Hazard& h : v)
+        if (h.lo <= lo && h.hi >= hi) {
+            h.item = g_item;
+            return;
+        }
+    v.push_back({lo, hi, g_item});
+}
+// the last item handed on touching [lo, hi) (0: none)
+uint64_t hazard_item(const std::vector<Hazard>& v, uint32_t lo, uint32_t hi) {
+    uint64_t n = 0;
+    for (const Hazard& h : v)
+        if (h.lo < hi && h.hi > lo) n = std::max(n, h.item);
+    return n;
+}
 std::vector<Target> g_targets;
-std::vector<MemRange> g_reread;  // (since the drawing was last idle) the textures and CLUTs it may read
+std::vector<Hazard> g_reread;  // (since the drawing was last idle) the textures and CLUTs it may read
 std::vector<Pending> g_pending;
 bool g_download = false;  // (since the drawing was last idle) it may download a target to the memory (one made or grown)
-std::vector<MemRange> g_dl_rows;  // (since the drawing was last idle) the targets' rows it may download for a texture
+uint64_t g_download_item = 0;  // (g_download) the last item that may
+std::vector<Hazard> g_dl_rows;  // (since the drawing was last idle) the targets' rows it may download for a texture
 uint64_t g_gen = 0;        // bumped when the targets' or the marked rows' bounds change (note_reread's last answer stands)
 std::vector<std::pair<uint32_t, uint32_t>> g_pending_scratch;
 
 
-bool overlaps(const std::vector<MemRange>& v, uint32_t lo, uint32_t hi) {
-    for (const MemRange& r : v)
-        if (r.lo < hi && r.hi > lo) return true;
-    return false;
+// the drawing done up to item `done`: the marks of the items before forgotten
+void drawing_done(uint64_t done) {
+    const auto old = [done](const Hazard& h) { return h.item <= done; };
+    g_reread.erase(std::remove_if(g_reread.begin(), g_reread.end(), old), g_reread.end());
+    g_dl_rows.erase(std::remove_if(g_dl_rows.begin(), g_dl_rows.end(), old), g_dl_rows.end());
+    if (g_download && g_download_item <= done) g_download = false;
+    for (Pending& q : g_pending)
+        if (q.hhi > q.hlo && q.hitem <= done) q.hlo = q.hhi = 0;
 }
 
 bool in_target(uint32_t lo, uint32_t hi) {
@@ -523,7 +572,7 @@ void drawing_idle() {
     g_dl_rows.clear();
     g_backend->pending_uploads(g_pending_scratch);
     g_pending.clear();
-    for (const auto& [lo, hi] : g_pending_scratch) g_pending.push_back({lo, hi, 0, 0});
+    for (const auto& [lo, hi] : g_pending_scratch) g_pending.push_back({lo, hi, 0, 0, 0});
     ++g_gen;
 }
 
@@ -578,6 +627,7 @@ void note_target(const gs::Primitive& p) {
     if (t == nullptr || t->fbw != fbw || t->hi < hi) {
         // (new, grown, or another width at the same block: the backend may download a target there or nearby)
         g_download = true;
+        g_download_item = g_item;
         if (t == nullptr) {
             g_targets.push_back({lo, hi, fbw, psm, dlo, hi});
             t = &g_targets.back();
@@ -617,17 +667,33 @@ void race_tex_check(uint64_t tex0) {
 bool note_reread(const gs::Primitive& p) {
     if ((p.type > 6 && p.type != 9) || (p.tex == nullptr && p.mip_n == 0)) return false;
     // (the same textures as the last primitive's, nothing changed since: the same answer, its marks already made)
+    // (its marks made again, with this item's number)
+    struct Mark {
+        int kind;  // 0 heat, 1 g_reread, 2 g_dl_rows
+        uint32_t lo, hi;
+    };
     static uint64_t last_gen = ~0ull, last_tex[4];
     static bool last_touch = false;
+    static std::vector<Mark> marks;
+    const auto apply = [](const Mark& k) {
+        if (k.kind == 0) ::rac2::rc::heat(k.lo, k.hi);
+        else mark(k.kind == 1 ? g_reread : g_dl_rows, k.lo, k.hi);
+    };
     const uint64_t tex[4] = {p.tex != nullptr ? p.st.tex0 : 0, p.mip_tex[0] != nullptr ? p.mip_tex0[0] : 0,
                              p.mip_tex[1] != nullptr ? p.mip_tex0[1] : 0, p.mip_tex[2] != nullptr ? p.mip_tex0[2] : 0};
-    if (last_gen == g_gen && std::memcmp(tex, last_tex, sizeof tex) == 0) return last_touch;
+    if (last_gen == g_gen && std::memcmp(tex, last_tex, sizeof tex) == 0) {
+        for (const Mark& k : marks) apply(k);
+        return last_touch;
+    }
+    marks.clear();
     bool touch = false;
-    const auto keep = [](MemRange r) {
-        for (const MemRange& q : g_reread)
-            if (q.lo == r.lo && q.hi == r.hi) return;
-        g_reread.push_back(r);
+    const auto put = [&](int kind, uint32_t lo, uint32_t hi) {
+        if (lo >= hi) return;
+        marks.push_back({kind, lo, hi});
+        apply(marks.back());
     };
+    const auto keep = [&](MemRange r) { put(1, r.lo, r.hi); };
+    const auto heat = [&](uint32_t lo, uint32_t hi) { put(0, lo, hi); };
     const auto check = [&](uint64_t tex0) {
         const MemRange r = tex_range(tex0);
         const uint32_t tpsm = static_cast<uint32_t>((tex0 >> 20) & 0x3f), cbp = static_cast<uint32_t>((tex0 >> 37) & 0x3fff);
@@ -649,6 +715,63 @@ bool note_reread(const gs::Primitive& p) {
                 heat(std::max(r.lo, t.lo), std::min(r.hi, t.hi));  // (that target's image only: a TH past it reads no memory)
                 drawn = false;
             }
+        // (starting outside every target, or in rows of one the GPU did not draw: the backend downloads, and decodes again,
+        // only when its blocks -- and its CLUT's -- lie in drawn rows; then the rows of pages they lie in)
+        // (VkGs::tex_drawn's span, a page more)
+        const uint32_t tpw = tpsm <= 0x02 || tpsm == 0x0a || upper || tpsm >= 0x30 ? 64 : 128;
+        const uint32_t tph = tpsm <= 0x01 || upper ? 32 : tpsm == 0x02 || tpsm == 0x0a || tpsm >= 0x30 ? 64 : tpsm == 0x14 ? 128 : 64;
+        const uint32_t tppr = std::max(1u, tbw * 64 / tpw), twid = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 26) & 0xf));
+        const uint32_t thei = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 30) & 0xf));
+        const uint32_t span_hi = std::max(r.hi, tbp * 256 + (((thei + tph - 1) / tph - 1) * tppr + std::max(tppr, (twid + tpw - 1) / tpw)) * 8192 + 8192);
+        bool inside = false;
+        for (const Target& t : g_targets) inside = inside || (tbp * 256 >= t.lo && tbp * 256 < t.hi && t.dlo < t.dhi && r.lo < t.dhi && span_hi > t.dlo);
+        if (drawn && !inside) {
+            const bool t32 = tpsm <= 0x01 || upper, t16 = tpsm == 0x02 || tpsm == 0x0a || tpsm == 0x30 || tpsm == 0x31 || tpsm == 0x32 || tpsm == 0x3a;
+            const uint32_t tw = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 26) & 0xf)), th = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 30) & 0xf));
+            const uint32_t bwp = t32 ? 8 : t16 || tpsm == 0x13 ? 16 : 32, bhp = t32 || t16 ? 8 : 16;
+            const uint32_t nbx = (tw + bwp - 1) / bwp, nby = (th + bhp - 1) / bhp;
+            struct Rows {
+                uint32_t r0 = 0xffffffffu, r1 = 0;
+            };
+            std::vector<Rows> rows(g_targets.size());
+            const auto note = [&](uint32_t a) {
+                for (size_t i = 0; i < g_targets.size(); ++i) {
+                    const Target& t = g_targets[i];
+                    if (a < t.lo || a >= t.hi || t.fbw == 0) continue;
+                    const uint32_t q = (a - t.lo) / (t.fbw * 8192);
+                    rows[i].r0 = std::min(rows[i].r0, q);
+                    rows[i].r1 = std::max(rows[i].r1, q + 1);
+                }
+            };
+            for (uint32_t by = 0; by < nby; ++by)
+                for (uint32_t bx = 0; bx < nbx; ++bx) {
+                    const uint32_t x = bx * bwp, y = by * bhp;
+                    uint32_t a;
+                    if (t32) a = gs::Gs::addr32(tbp, tbw, x, y);
+                    else if (t16) a = gs::Gs::addr16(tbp, tbw, x, y, tpsm == 0x0a || tpsm == 0x3a);
+                    else if (tpsm == 0x13) a = gs::Gs::addr8(tbp, tbw, x, y);
+                    else a = gs::Gs::addr4(tbp, tbw, x, y) >> 1;
+                    note(a & ~255u);
+                }
+            if (clut)
+                for (uint32_t k = 0; k < 4; ++k) note(cbp * 256 + k * 256);
+            bool any = false;
+            for (size_t i = 0; i < g_targets.size(); ++i) {
+                const Target& t = g_targets[i];
+                if (rows[i].r1 <= rows[i].r0 || t.dhi <= t.dlo || (upper && t.psm == 0x01)) continue;
+                const uint32_t lo = t.lo + rows[i].r0 * t.fbw * 8192, hi = t.lo + rows[i].r1 * t.fbw * 8192;
+                if (hi <= t.dlo || lo >= t.dhi) continue;  // (rows the GPU did not draw: the memory has them)
+                any = true;
+                put(2, lo, hi);
+                heat(lo, hi);
+            }
+            if (any) {
+                keep(r);
+                if (clut) keep(c);
+                touch = true;
+            }
+            drawn = false;
+        }
         if (drawn) {
             heat(r.lo, r.hi);
             keep(r);
@@ -668,9 +791,7 @@ bool note_reread(const gs::Primitive& p) {
                     if (t.lo >= x.hi || t.hi <= x.lo || t.fbw == 0) continue;
                     const uint32_t rb = t.fbw * 8192;
                     const MemRange d = {t.lo + (std::max(x.lo, t.lo) - t.lo) / rb * rb, t.lo + ((std::min(x.hi, t.hi) - t.lo) / rb + 1) * rb};
-                    bool have = false;
-                    for (const MemRange& e : g_dl_rows) have = have || (e.lo <= d.lo && e.hi >= d.hi);
-                    if (!have) g_dl_rows.push_back(d);
+                    put(2, d.lo, d.hi);
                 }
             }
         }
@@ -760,6 +881,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         std::memcpy(&c, d, sizeof c);
         if (g_gs_thread.split()) {
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kVsync;
             it.crtc = c;
             for (const uint64_t fb : {c.dispfb1, c.dispfb2}) {  // (the frame shown: its marked rows read)
@@ -984,6 +1106,16 @@ void xfer_wait_idle() {
                              std::memory_order_relaxed);
 }
 
+// (the GS stage's thread) a transfer waits until item n is done
+void xfer_wait_item(uint64_t n) {
+    const auto t0 = std::chrono::steady_clock::now();
+    gs_unlocked([n] { g_gs_thread.draw_.wait_item(n); });
+    drawing_done(g_gs_thread.draw_.done());
+    g_xfer_waits.fetch_add(1, std::memory_order_relaxed);
+    g_xfer_wait_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                             std::memory_order_relaxed);
+}
+
 void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
@@ -1023,6 +1155,7 @@ void gpu_install() {
         }
         if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kPrim;
             it.writes = g_backend->memory_writes();
             if (p.type <= 6 || p.type == 9) note_target(p);
@@ -1081,22 +1214,36 @@ void gpu_install() {
             }
             // (testing, RAC2_WAIT_ALL) 1: every transfer waits for the drawing; 2: those into a target; 3: the others
             static const int wait_all = std::getenv("RAC2_WAIT_ALL") != nullptr ? std::atoi(std::getenv("RAC2_WAIT_ALL")) : 0;
-            bool wait = wait_all == 1 || (wait_all == 2 && target) || (wait_all == 3 && !target) || overlaps(g_reread, m.lo, m.hi);
+            // (the drawing done up to some item: the marks before it forgotten; all of it: in step with the backend again)
+            DrawStage& ds = g_gs_thread.draw_;
+            if (const uint64_t done = ds.done(); done == ds.made()) drawing_idle();
+            else drawing_done(done);
+            const bool wait_idle = wait_all == 1 || (wait_all == 2 && target) || (wait_all == 3 && !target);
+            // the last item handed on that may still read or write the memory rewritten: the transfer waits for it alone
+            uint64_t need = hazard_item(g_reread, m.lo, m.hi);
             if (target) {
-                wait = wait || g_download || overlaps(g_dl_rows, m.lo, m.hi);
-                for (const Pending& q : g_pending) wait = wait || (q.hlo < m.hi && q.hhi > m.lo);
+                if (g_download) need = std::max(need, g_download_item);
+                need = std::max(need, hazard_item(g_dl_rows, m.lo, m.hi));
+                for (const Pending& q : g_pending)
+                    if (q.hlo < m.hi && q.hhi > m.lo) need = std::max(need, q.hitem);
             }
+            const bool wait = wait_idle || need > ds.done();
             if (!target && !wait) return;  // (nothing the drawing reads or writes)
+            if (!wait_idle && wait && !target) {
+                xfer_wait_item(need);
+                return;
+            }
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kUpload;
             if (race_mark.q != 0) it.seq = race_mark.q;  // (applying it reads this transfer's bytes)
             const uint32_t a[7] = {bp, bw, psm, x, y, w, h};
             std::memcpy(it.a, a, sizeof a);
             g_gs_thread.draw_.flush();
-            if (wait) {
+            if (wait_idle) {
                 xfer_wait_idle();
                 return;
             }
+            if (wait) xfer_wait_item(need);  // (then marked as handed on: the items after `need` may run on)
             // (handed on: its rows marked in each target, joined to those already marked there, not hot yet)
             for (const Target& t : g_targets) {
                 const uint32_t lo = std::max(m.lo, t.lo), hi = std::min(m.hi, t.hi);
@@ -1104,7 +1251,7 @@ void gpu_install() {
                 Pending* q = nullptr;
                 for (Pending& e : g_pending)
                     if (e.lo < t.hi && e.hi > t.lo) q = &e;
-                if (q == nullptr) g_pending.push_back({lo, hi, 0, 0});
+                if (q == nullptr) g_pending.push_back({lo, hi, 0, 0, 0});
                 else q->lo = std::min(q->lo, lo), q->hi = std::max(q->hi, hi);
                 ++g_gen;
             }
