@@ -623,6 +623,11 @@ void set_movie_fill(bool on) {
     g_movie_fill.store(on && !off, std::memory_order_relaxed);
 }
 
+namespace {
+std::atomic<float> g_hud_widen{1.0f};
+}  // namespace
+void set_hud_widen(float widen) { g_hud_widen.store(std::max(widen, 1.0f), std::memory_order_relaxed); }
+
 void set_hud_squeeze(float k) { g_hud_squeeze.store(std::max(k, 1.0f), std::memory_order_relaxed); }
 float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 
@@ -695,11 +700,17 @@ void Gs::squeeze_2d(Primitive& p) {
         for (Vertex& v : p.v) v.y = cy + (v.y - cy) * k;
         return;
     }
-    for (Vertex& v : p.v) v.x = c + (v.x - c) * inv;
+    // a HUD element anchored to a side: moved toward it, by whole pixels of the frame (as sharp)
+    float dx = 0.0f;
+    if (hud_side_ != 0) {
+        const float widen = std::min(g_hud_widen.load(std::memory_order_relaxed), k);
+        dx = std::round(c * (widen - 1.0f) * inv) * (hud_side_ == 1 ? -1.0f : 1.0f);
+    }
+    for (Vertex& v : p.v) v.x = c + (v.x - c) * inv + dx;
     // its scissor with it, when narrower than the screen (a panel's text clipped to the panel)
     if (panel) {
-        const auto nx0 = static_cast<uint64_t>(std::max(0.0f, std::floor(c + (x0 - c) * inv)));
-        const auto nx1 = static_cast<uint64_t>(std::max(0.0f, std::ceil(c + (x1 - c) * inv) - 1.0f));
+        const auto nx0 = static_cast<uint64_t>(std::max(0.0f, std::floor(c + (x0 - c) * inv + dx)));
+        const auto nx1 = static_cast<uint64_t>(std::max(0.0f, std::ceil(c + (x1 - c) * inv + dx) - 1.0f));
         p.st.scissor = (p.st.scissor & ~0x07ff07ffull) | (nx0 & 0x7ff) | (nx1 & 0x7ff) << 16;
     }
 }

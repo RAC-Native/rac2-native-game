@@ -50,11 +50,14 @@ The game is playable from the boot to every level on macOS arm64.
   levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 114 fps; 1 second out of 51 dips below 60
   (at worst 56).
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling) and the vibration are set from a "Graphics" page added to the
-  game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 21:9; the
-  window opens with the display's shape. Wide screens are Hor+: the camera's horizontal
+  game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 21:9, or
+  4:3 with bars at the sides (Screen: Auto / 4:3); the window opens with the display's shape. Wide screens are Hor+: the camera's horizontal
   view is widened where the game derives its projection (a hook placed by `tools/recomp/fixes.py`), so 4:3 runs the
   game's code unchanged. The 2D (HUD, menus, text, the HUD's models) keeps its shape: the GS replica narrows what the
   EE draws in 2D toward the screen's centre, leaving out the screen's effects (fog, frame copies, fades).
+  The HUD option (4:3, 16:9, 21:9, Fit Screen) spreads the top bar's corners (the weapon's, the bolts') to the edges
+  of a box of that shape: hooks in the HUD's widget draws (`fixes.py` _hud_sides) note which packets each corner
+  wrote, and the GS replica moves those primitives sideways. Health, the quick select and the menus stay centred.
 * The gamepad (SDL3) rumbles with the DualShock's two motors, as the game sets them (`scePad2SetAct`).
 * Linux arm64 and x86-64 (Debian trixie, clang) build unchanged and run headless (`rac2-boot`, in Docker). The
   software raster's frames are the Mac's, bit for bit, on both; the Vulkan GS on Mesa's lavapipe differs from it by

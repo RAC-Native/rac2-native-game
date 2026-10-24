@@ -12,8 +12,10 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <map>
 #include <optional>
 #include <cstdlib>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -291,6 +293,7 @@ void register_traced(std::integer_sequence<int, I...>) {
 // reads it to derive the next one).
 namespace {
 std::atomic<float> g_view_aspect{4.0f / 3.0f};
+std::atomic<float> g_hud_aspect{0.0f};  // (set_hud_aspect)
 std::atomic<bool> g_view_dirty{false};  // the setting changed: the projection derived again (wide_hud_scale)
 uint32_t g_wide_at = 0, g_wide_own = 0, g_wide = 0;  // the camera's +0xb0, its own scale, the one written (bits)
 std::array<std::pair<uint32_t, uint32_t>, 16> g_wide_seen{};  // the last scales written, with the own each was widened from
@@ -363,8 +366,105 @@ void set_view_aspect(float aspect) {
     aspect = std::clamp(aspect, 4.0f / 3.0f, 4.0f);
     if (g_view_aspect.exchange(aspect, std::memory_order_relaxed) != aspect) g_view_dirty.store(true, std::memory_order_relaxed);
     gs::set_hud_squeeze(aspect * 0.75f);  // (the 2D keeps its shape)
+    set_hud_aspect(g_hud_aspect.load(std::memory_order_relaxed));
 }
 float view_aspect() { return g_view_aspect.load(std::memory_order_relaxed); }
+
+// --- the HUD's side elements in a wide picture (tools/recomp/fixes.py _hud_sides) -------------------------------------
+// Two kinds of HUD element: the 13 slots (0x90 bytes each, the layout flags at +0x60: 4 anchored to the left, 8 to the
+// right, as the slot's slide-in offset reads them), and the widgets (the top bar's models, bars, sprites and texts: their place
+// on the 512 x 448 screen, y below 80: x 10 .. 64 for the left corner's, 440 .. 498 for the right's, the middle's in
+// between). Each side
+// element's packets, [cursor before, cursor after), are noted; the DMA hands them to the GS within the next vsyncs
+// (the packets are double-buffered: the same memory is written again two frames on), so a note lasts 2 vsyncs. The GS
+// replica moves those primitives toward the picture's side (gs::set_hud_side, Gs::squeeze_2d).
+namespace {
+struct HudNote {
+    uint32_t first, end;
+    uint8_t side;
+    uint64_t vsync;
+};
+std::vector<HudNote> g_hud_notes;
+// The elements being drawn, outermost first (a slot, a widget inside it): the side (an element with none inherits its
+// parent's) and the cursor before it. Only the outermost element with a side notes its packets.
+struct HudOpen {
+    uint8_t side;
+    uint32_t at;
+};
+std::vector<HudOpen> g_hud_open;
+bool hud_wide() {
+    const float a = g_hud_aspect.load(std::memory_order_relaxed);
+    return a > 4.0f / 3.0f + 0.001f && g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f;
+}
+void hud_begin(uint8_t side, uint32_t cursor) {
+    if (g_hud_open.size() >= 16) g_hud_open.clear();  // (unbalanced: never expected)
+    const uint8_t parent = g_hud_open.empty() ? 0 : g_hud_open.back().side;
+    g_hud_open.push_back({parent != 0 ? parent : side, rd<uint32_t>(cursor) & 0x01ffffffu});
+}
+void hud_end(uint32_t cursor) {
+    if (g_hud_open.empty()) return;
+    const HudOpen o = g_hud_open.back();
+    g_hud_open.pop_back();
+    if (o.side == 0 || (!g_hud_open.empty() && g_hud_open.back().side != 0)) return;
+    const uint32_t end = rd<uint32_t>(cursor) & 0x01ffffffu;
+    const uint64_t now = kernel_vsyncs();
+    if (end > o.at && end - o.at < 0x100000u) {
+        if (!g_hud_notes.empty() && g_hud_notes.back().end == o.at && g_hud_notes.back().side == o.side)
+            g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
+        else
+            g_hud_notes.push_back({o.at, end, o.side, now});
+    }
+}
+}  // namespace
+
+void set_hud_aspect(float aspect) {
+    g_hud_aspect.store(aspect, std::memory_order_relaxed);
+    const float view = g_view_aspect.load(std::memory_order_relaxed);
+    // the box the side elements are anchored to: its width over the 4:3 frame's
+    const float box = std::min(std::max(aspect, 4.0f / 3.0f), view) * 0.75f;
+    gs::set_hud_widen(box);
+}
+
+void hud_slot_in(Ctx& c, uint32_t cursor) {
+    if (!hud_wide()) return g_hud_open.clear();
+    const uint32_t f = rd<uint32_t>(static_cast<uint32_t>(c.gpr[16].lo) + 0x60);  // (s0: the slot; a0 is set in the call's delay slot)
+    hud_begin((f & 4) != 0 ? 1 : (f & 8) != 0 ? 2 : 0, cursor);
+}
+void hud_slot_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+
+void hud_widget_in(Ctx& c, uint32_t cursor) {
+    if (!hud_wide()) return g_hud_open.clear();
+    const uint32_t place = rd<uint32_t>(static_cast<uint32_t>(c.gpr[4].lo));  // (a0: the widget; its place, x then y)
+    const uint32_t xb = rd<uint32_t>(place), yb = rd<uint32_t>(place + 4);
+    float x, y;
+    std::memcpy(&x, &xb, 4);
+    std::memcpy(&y, &yb, 4);
+    // the top bar's corners (the weapon's at x 10 .. 64, the bolts' at 440 .. 498; health in the middle stays); the
+    // quick select's ring (y 113 .. 298) and the menus' widgets (the pause menu's at x 124) are left where they are
+    hud_begin(y >= 80.0f ? 0 : x < 100.0f ? 1 : x > 420.0f ? 2 : 0, cursor);
+}
+void hud_widget_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+
+uint8_t hud_side_at(uint32_t a) {
+    if (g_hud_notes.empty()) return 0;
+    const uint64_t now = kernel_vsyncs();
+    if (g_hud_notes.front().vsync + 2 < now)
+        g_hud_notes.erase(std::remove_if(g_hud_notes.begin(), g_hud_notes.end(), [now](const HudNote& n) { return n.vsync + 2 < now; }),
+                          g_hud_notes.end());
+    for (const HudNote& n : g_hud_notes)
+        if (a >= n.first && a < n.end) return n.side;
+    return 0;
+}
+
+void trace_call(Ctx& c, uint32_t addr) {
+    static std::map<uint32_t, long> seen;
+    static const long most = std::getenv("RAC2_TRACE_MOST") != nullptr ? std::atol(std::getenv("RAC2_TRACE_MOST")) : 40;
+    if (seen[addr]++ >= most) return;
+    std::fprintf(stderr, "[call] %08x(%08x, %08x, %08x, %08x, %08x, %08x) ra %08x vsync %llu\n", addr, static_cast<uint32_t>(c.gpr[4].lo),
+                 static_cast<uint32_t>(c.gpr[5].lo), static_cast<uint32_t>(c.gpr[6].lo), static_cast<uint32_t>(c.gpr[7].lo),
+                 static_cast<uint32_t>(c.gpr[8].lo), static_cast<uint32_t>(c.gpr[9].lo), static_cast<uint32_t>(c.gpr[31].lo),
+                 static_cast<unsigned long long>(kernel_vsyncs()));
+}
 
 // The movie player's copy in each level's code (the movies a level plays: Aranos' third, ...): the same function as the
 // front end's (0x34ef58), at these addresses (level00 .. level26)

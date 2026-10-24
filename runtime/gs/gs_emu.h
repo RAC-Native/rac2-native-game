@@ -90,6 +90,9 @@ public:
     void reset_frame() { prims_.clear(); tag_left_ = 0; fx_mark_ = SIZE_MAX; moby_mark_ = SIZE_MAX; fx_external_ = false; scr_prim_ = -1; }
     // (host) a vsync, in the GIF data's order: the wide picture's 2D (set_hud_squeeze) learns the frame's effects
     void squeeze_frame();
+    // Host (rc::hud_side_at, in the GIF data's order): the primitives that follow belong to a HUD element anchored to the
+    // frame's left (1) or right (2) side, or to none (0); moved toward the wide picture's side (set_hud_widen)
+    void set_hud_side(uint8_t side) { hud_side_ = side; }
     // Host: the frame the game draws into (block `bp`, `bw` x 64 pixels wide, `h` rows, CT32; bw 0: none). The GS
     // replica draws no pixels into its memory (the host draws its primitives), so an IMAGE transfer into the frame - the game
     // putting a stored picture back as the frame, the Vendor's screens (0x2a0fc8) - is kept as a primitive of type 7 in the
@@ -272,6 +275,7 @@ private:
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
+    uint8_t hud_side_ = 0;    // (set_hud_side)
     // (squeeze_2d) the screen-sized buffers drawn into this frame and the last (their blocks [first, end)); the 2D's draw
     // states this frame with their extent across, and those whose primitives reached past both sides last frame
     std::vector<std::pair<uint32_t, uint32_t>> sq_screens_, sq_screens_last_;
@@ -401,6 +405,10 @@ private:
 // shape once the picture is stretched. Left alone: the screen's effects (Gs::squeeze_2d). 1: none.
 void set_hud_squeeze(float k);
 float hud_squeeze();
+// Host: the HUD's side elements in the wide picture (rc::set_hud_aspect): the box they are anchored to, its width over
+// the 4:3 frame's (1: the frame, the original). Their primitives (Gs::set_hud_side) are moved by the frame's half width
+// times (widen - 1), narrowed as the rest of the 2D: to the box's left or right edge.
+void set_hud_widen(float widen);
 // Host: a movie's pictures on screen (rc play_movie). In the wide picture they fill it: zoomed by k about the centre
 // (the movies are letterboxed, about 1.87:1: the bars go, the sides lose a little), not narrowed to 4:3. Their text
 // (the subtitles, "Press START") stays the HUD's. RAC2_MOVIE_FILL=0: narrowed as the rest.

@@ -113,6 +113,101 @@ def _wide_hud(image, seg_words, log):
         log("wide view: %d HUD projection(s) hooked" % n)
 
 
+# The HUD's elements in a wide picture (Options > Graphics > HUD; runtime/recomp/rc_game.cpp, hud_*): the HUD's draw
+# calls its 13 slots (0x90 bytes, the draw function at +0x18, the layout flags at +0x60: 4 anchored left, 8 right), as
+# rac1's hud_draw. A host call before each slot's draw notes the 2D packet cursor (the word the HUD's sprites append to,
+# found from them: `lui 0x535; ori 0x3106` builds their GIF tag's registers, then `lw rX,cursor` and `sw t3,0(rX)`), one
+# after it the cursor again: the GS replica moves that element's primitives toward the picture's side.
+_HUD_LOOP = (0x8E020018, 0x50400004, 0x2631FFFF, 0x0040F809, 0x0200202D, 0x2631FFFF)  # lw v0,0x18(s0); beql; ...; jalr v0; move a0,s0
+
+
+def _hud_cursor(seg_words):
+    found = {}
+    for seg, words in seg_words:
+        for k in range(len(words) - 1):
+            if (words[k] & 0xFFE0FFFF) != 0x3C000535 or (words[k + 1] & 0xFC00FFFF) != 0x34003106:
+                continue
+            his = {}
+            for i in range(k + 2, min(k + 40, len(words))):
+                w = words[i]
+                if w >> 26 == 0x0F:  # lui rt,imm
+                    his[(w >> 16) & 31] = (w & 0xFFFF) << 16
+                elif w >> 26 == 0x23 and (w >> 21) & 31 in his:  # lw rt,off(rs)
+                    rx = (w >> 16) & 31
+                    a = (his[(w >> 21) & 31] + ((w & 0xFFFF) ^ 0x8000) - 0x8000) & 0xFFFFFFFF
+                    for j in range(i + 1, min(i + 12, len(words))):
+                        x = words[j]
+                        if x >> 26 == 0x2B and (x >> 21) & 31 == rx and x & 0xFFFF == 0:  # sw ..,0(rX)
+                            found[a] = found.get(a, 0) + 1
+                            break
+    return max(found, key=found.get) if found else None
+
+
+# The HUD's widgets (the top bar: health, the weapon, the bolts and their count) are drawn by four widget classes' draw
+# functions, back to back in each level's code: a model, a bar, a sprite, a text (level02 0x457080, 0x4572a8, 0x457588,
+# 0x4577d8), each taking the widget (a0), whose first word points to its place on the 512 x 448 screen (x, y floats).
+# They are called directly from the many HUD functions, so the hooks are in them: a host call at each one's start notes
+# the place and the packet cursor, one at each of its returns the cursor again. The model's is found by its model draw
+# (below), the others at the same distances from it in every level.
+_HUD_MODEL = (0x8CA60004, 0xC4CF0004, 0x8CA30000, 0x8CA70038, 0x46007BC2, 0x8CA2000C, 0xC46D0004, 0x8C450000, 0xC4CE0000,
+              0xC4F00000)  # lw a2,4(a1); lwc1 f15,4(a2); lw v1,0(a1); ...; lwc1 f16,0(a3) -- then jal <draw>; lwc1 f12,0(v1)
+_HUD_WIDGETS = ((0, 0x70), (0x228, 0x188), (0x508, 0xF8), (0x758, 0x114))  # (offset from the model's, size)
+
+
+def _hud_sides(image, seg_words, log):
+    cur = None
+    n = 0
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_HUD_MODEL) - 2):
+            if tuple(words[k:k + len(_HUD_MODEL)]) != _HUD_MODEL:
+                continue
+            j = k + len(_HUD_MODEL)
+            if words[j] >> 26 != 0x03 or words[j + 1] != 0xC46C0000:
+                continue
+            if cur is None:
+                cur = _hud_cursor(seg_words)
+            if cur is None:
+                continue
+            m = k
+            while m > 0 and k - m < 40 and words[m] >> 16 != 0x27BD:  # addiu sp,sp,-n: the model widget's start
+                m -= 1
+            for off, size in _HUD_WIDGETS:
+                f = m + off // 4
+                if words[f] >> 16 != 0x27BD or not (words[f] & 0x8000):
+                    raise SystemExit("fixes: HUD widget at %08x: not a function's start" % (seg.addr + f * 4))
+                rets = [i for i in range(f, f + size // 4) if words[i] == 0x03E00008]  # jr ra
+                if not rets:
+                    raise SystemExit("fixes: HUD widget at %08x: no return" % (seg.addr + f * 4))
+                image.hooks[seg.addr + f * 4] = "rc::hud_widget_in(c, 0x%08xu);" % cur
+                for i in rets:
+                    image.hooks[seg.addr + i * 4] = "rc::hud_widget_out(c, 0x%08xu);" % cur
+                n += 1
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_HUD_LOOP)):
+            if tuple(words[k:k + len(_HUD_LOOP)]) != _HUD_LOOP or words[k + 7] != 0x26100090:  # addiu s0,s0,0x90
+                continue
+            if cur is None:
+                cur = _hud_cursor(seg_words)
+                if cur is None:
+                    raise SystemExit("fixes: HUD at %08x: the packet cursor not found" % (seg.addr + k * 4))
+            image.hooks[seg.addr + (k + 3) * 4] = "rc::hud_slot_in(c, 0x%08xu);" % cur
+            image.hooks[seg.addr + (k + 5) * 4] = "rc::hud_slot_out(c, 0x%08xu);" % cur
+            n += 1
+    if n:
+        log("wide HUD: %d hook pair(s) (the slots, the widgets), the packet cursor %08x" % (n, cur))
+
+
+# (testing) RAC2_RECOMP_TRACE=<image>:<addr>,...: a host call at those functions' starts that prints the call
+# (rc::trace_call: its arguments and return address). Only for a run made for it: regenerate without it after.
+def _traces(image, log):
+    import os
+    for one in filter(None, os.environ.get("RAC2_RECOMP_TRACE", "").split(",")):
+        name, addr = one.split(":")[:2]
+        if name == image.name:
+            image.hooks[int(addr, 16)] = "rc::trace_call(c, 0x%08xu);" % int(addr, 16)
+            log("trace: %s" % addr)
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -122,6 +217,8 @@ def apply(image, log=print):
         image.hooks = {}
     _wide_view(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _wide_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     for s, words in seg_words:
         s.orig = s.data  # the disc's bytes: the image's hash (the run time checks it against memory) is of them
         s.data = struct.pack("<%dI" % len(words), *words) + s.data[len(words) * 4:]

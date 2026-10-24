@@ -86,6 +86,15 @@ The Windows port has not been run on a Windows machine yet (docs/plan.md, M9).
 The settings and the memory card are in `%APPDATA%\rac2-native\` (instead of `~/.config/rac2-native/` and
 `~/.local/share/rac2-native/`). The Vulkan driver is the GPU's own (its Windows driver).
 
+## Ratchet & Clank 1's saves
+
+Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds
+rac1-native's saves by itself in rac1-native's own place (`~/.local/share/rac1-native/memcard`,
+`%APPDATA%\rac1-native\memcard` on Windows, or `$RAC1_MEMCARD_DIR`). Saves kept elsewhere (an older
+rac1-native's `saves` folder, a copy of a PS2 card's `BASCUS-97199RATCHET` folder) are given with a line in
+`settings.ini`: `rc1_saves=<the folder>` (the folder holding `BASCUS-97199RATCHET`, or the game folder holding
+`saves`; `RAC2_RC1_SAVES` does the same for one run). They are only read, never written.
+
 ## By hand
 
 The steps the setup runs, for macOS and Linux (README.md):

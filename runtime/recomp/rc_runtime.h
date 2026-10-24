@@ -151,6 +151,12 @@ void lqc2(int vf, const u128& v);
 void wide_view_in(Ctx& c);
 void wide_view_out(Ctx& c, uint32_t projection);  // (the function it is in)
 void wide_hud_scale(Ctx& c);
+// (fixes.py _hud_sides, rc_game.cpp) the HUD's slot and widget draws: the 2D packet cursor's word before and after one
+void hud_slot_in(Ctx& c, uint32_t cursor);
+void hud_slot_out(Ctx& c, uint32_t cursor);
+void hud_widget_in(Ctx& c, uint32_t cursor);
+void hud_widget_out(Ctx& c, uint32_t cursor);
+void trace_call(Ctx& c, uint32_t addr);  // (testing, fixes.py RAC2_RECOMP_TRACE)
 u128 sqc2(int vf);
 
 }  // namespace rac2::rc

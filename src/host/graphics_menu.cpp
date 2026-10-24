@@ -154,7 +154,9 @@ bool GraphicsMenu::draw(float aspect) {
     };
     apply(0, settings_.scale, 1, 4);
     apply(1, settings_.aa, 0, 1);
-    apply(2, settings_.vibration, 0, 1);
+    apply(2, settings_.screen, 0, 1);
+    apply(3, settings_.hud, 0, 3);
+    apply(4, settings_.vibration, 0, 1);
 
     Shown shown;
     int row;
@@ -239,6 +241,8 @@ bool GraphicsMenu::draw(float aspect) {
                                           "4x  (2560\xc3\x97" "1792)"};
     static const char* const kAa[] = {"Off", "FXAA"};
     static const char* const kOnOff[] = {"Off", "On"};
+    static const char* const kScreens[] = {"Auto", "4:3"};
+    static const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
     struct Row {
         const char* label;
         const char* value;
@@ -246,17 +250,22 @@ bool GraphicsMenu::draw(float aspect) {
         const char* about;
     };
     const int scale = std::clamp(settings_.scale, 1, 4), aa = std::clamp(settings_.aa, 0, 1);
-    const int vib = std::clamp(settings_.vibration, 0, 1);
+    const int vib = std::clamp(settings_.vibration, 0, 1), screen = std::clamp(settings_.screen, 0, 1);
+    const int hud = std::clamp(settings_.hud, 0, 3);
     const Row rows[kRows] = {
         {"Resolution", kScales[scale - 1], scale == 1, scale == 4,
          "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
         {"Anti-aliasing", kAa[aa], aa == 0, aa == 1, "Smooths the jagged edges of the picture (FXAA)."},
+        {"Screen", kScreens[screen], screen == 0, screen == 1,
+         "Auto: the picture takes the window's shape, and wide windows see more of the world at the sides. 4:3: the original picture, with bars at the sides."},
+        {"HUD", kHuds[hud], hud == 0, hud == 3,
+         "How wide the HUD spreads in a wide picture: its side elements at the edges of a box of this shape. 4:3: as the original."},
         {"Vibration", kOnOff[vib], vib == 0, vib == 1, "The gamepad's rumble, as the game asks for it."},
     };
     for (int i = 0; i < kRows; ++i) {
-        const float y0 = 80.0f + static_cast<float>(i) * 42.0f, yc = y0 + 18.0f;
+        const float y0 = 78.0f + static_cast<float>(i) * 34.0f, yc = y0 + 15.0f;
         const bool sel = i == row;
-        panel(132, y0, 508, y0 + 36, 8, sel ? kSelFill : kRowFill, sel ? kSelRim : kRowRim, sel ? 2.0f : 1.2f);
+        panel(132, y0, 508, y0 + 30, 8, sel ? kSelFill : kRowFill, sel ? kSelRim : kRowRim, sel ? 2.0f : 1.2f);
         text(150, yc, rows[i].label, kText, text_size, -1);
         text(474, yc, rows[i].value, sel ? IM_COL32(255, 220, 120, 255) : kText, text_size, 1);
         if (sel) {

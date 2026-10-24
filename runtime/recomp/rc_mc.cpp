@@ -15,6 +15,11 @@
 //                    (64-byte sceMcTblGetDir entries), +0x14 name pattern
 //   0x0f Delete      +0 port, +4 slot, +0x14 name
 //   0x10 / 0x11      Format / Unformat: +4 port, +8 slot
+//
+// Ratchet & Clank 1's saves: the game looks on the card for RC1's save folder (BASCUS-97199RATCHET/save%d.bin; the
+// PAL and Japanese discs' too) and, with one, gives the Megacorp discount. rac1-native keeps its card as plain files
+// too (its memcard folder: one folder per disc, save0.bin ..), so that folder is shown on this card as it is, read
+// only, when the card has none of its own by that name (mc_set_rc1_saves; rc1_dir).
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/sif/sif_rpc.h>
@@ -63,19 +68,60 @@ fs::path card_root(uint32_t port) {
     return fs::path(e != nullptr && *e != 0 ? e : "saves") / ("mc" + std::to_string(port));
 }
 
-// A card path ("/BASCUS-97268SAVE/data.bin", relative to the current directory "/" here) on the host.
-fs::path host_path(uint32_t port, std::string name) {
+// RC1's save folders (the discs': North America, Europe, Japan)
+bool rc1_folder(const std::string& name) {
+    return name == "BASCUS-97199RATCHET" || name == "BESCES-50916RATCHET" || name == "BISCPS-15037RATCHET";
+}
+
+std::string g_rc1_saves;  // (mc_set_rc1_saves)
+
+// The folder holding RC1's save folders: the one given (itself, or its memcard / saves / saves/mc0 / mc0), else
+// rac1-native's default card folder ($RAC1_MEMCARD_DIR; $XDG_DATA_HOME/rac1-native/memcard,
+// ~/.local/share/rac1-native/memcard; %APPDATA%\rac1-native\memcard on Windows). Empty: none found.
+const fs::path& rc1_dir() {
+    static const fs::path dir = [] {
+        std::vector<fs::path> bases;
+        if (const char* e = std::getenv("RAC2_RC1_SAVES"); e != nullptr && *e != 0) bases.emplace_back(e);
+        else if (!g_rc1_saves.empty()) bases.emplace_back(g_rc1_saves);
+        if (const char* e = std::getenv("RAC1_MEMCARD_DIR"); e != nullptr && *e != 0) bases.emplace_back(e);
+        if (const char* e = std::getenv("XDG_DATA_HOME"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / "rac1-native" / "memcard");
+        if (const char* e = std::getenv("HOME"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / ".local" / "share" / "rac1-native" / "memcard");
+        if (const char* e = std::getenv("APPDATA"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / "rac1-native" / "memcard");
+        std::error_code ec;
+        for (const fs::path& b : bases) {
+            for (const fs::path& d : {b, b / "memcard", b / "saves" / "mc0", b / "saves", b / "mc0"}) {
+                for (const char* f : {"BASCUS-97199RATCHET", "BESCES-50916RATCHET", "BISCPS-15037RATCHET"}) {
+                    if (fs::is_directory(d / f, ec)) {
+                        std::fprintf(stderr, "[mc] Ratchet & Clank 1's saves: %s\n", (d / f).string().c_str());
+                        return d;
+                    }
+                }
+            }
+        }
+        return fs::path();
+    }();
+    return dir;
+}
+
+// A card path ("/BASCUS-97268SAVE/data.bin", relative to the current directory "/" here) on the host. `reading`: an
+// RC1 save folder the card lacks is rac1-native's (read only: writes stay on this card).
+fs::path host_path(uint32_t port, std::string name, bool reading = false) {
     while (!name.empty() && name[0] == '/') name.erase(0, 1);
-    fs::path p = card_root(port);
+    std::vector<std::string> parts;
     std::string part;
     for (const char ch : name + "/") {
         if (ch != '/') {
             part += ch;
             continue;
         }
-        if (!part.empty() && part != "." && part != "..") p /= part;
+        if (!part.empty() && part != "." && part != "..") parts.push_back(part);
         part.clear();
     }
+    fs::path p = card_root(port);
+    std::error_code ec;
+    if (reading && port == 0 && !parts.empty() && rc1_folder(parts[0]) && !fs::exists(p / parts[0], ec) && !rc1_dir().empty())
+        p = rc1_dir();
+    for (const std::string& x : parts) p /= x;
     return p;
 }
 
@@ -128,13 +174,13 @@ void put_entry(uint32_t at, const std::string& name, uint32_t size, uint32_t att
 
 int32_t get_dir(uint32_t port, const std::string& pattern, uint32_t flags, uint32_t max, uint32_t table) {
     if (flags != 0) return 0;  // (the listing in one go)
-    const fs::path pp = host_path(port, pattern);
+    const fs::path pp = host_path(port, pattern, true);
     const fs::path dir = pp.parent_path();
     const std::string pat = pp.filename().string();
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return kNotFound;
     uint32_t n = 0;
-    const bool root = dir == card_root(port);
+    const bool root = dir == card_root(port) || dir == rc1_dir();
     if (!root) {  // a directory lists "." and ".." first, as the card's does
         for (const char* dot : {".", ".."}) {
             if (n < max && glob(pat.c_str(), dot)) put_entry(table + 64 * n++, dot, 0, kAttrDir, fs::last_write_time(dir, ec));
@@ -175,14 +221,14 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         const uint32_t port = r32(s), mode = r32(s + 8);
         const std::string name = str(s + 0x14, 0x400);
         if (port != 0) return kNoCard;
-        const fs::path p = host_path(port, name);
+        const bool create = (mode & 0x200) != 0, write = (mode & 3) != 1;
+        const fs::path p = host_path(port, name, (mode & 0x40) == 0 && !create && !write);
         std::error_code ec;
         if (mode & 0x40) {  // a directory
             if (fs::exists(p, ec)) return -4;
             fs::create_directories(p, ec);
             return ec ? -7 : 0;
         }
-        const bool create = (mode & 0x200) != 0, write = (mode & 3) != 1;
         if (!fs::exists(p, ec) && !create) return kNotFound;
         McFile f;
         f.path = p;
@@ -264,13 +310,20 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
 
 void mc_trace(bool on) { g_trace = on; }
 
+void mc_set_rc1_saves(const std::string& dir) { g_rc1_saves = dir; }
+
 void mc_start() {
     if (const char* e = std::getenv("RAC2_TRACE_MC")) g_trace = g_trace || std::atoi(e) != 0;
     sif_rpc_register(0x80000400u, [](uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
         for (uint32_t i = 0; i + 4 <= rsize; i += 4) w32(recv + i, 0);
         const int32_t r = mc_call(fno, send, recv, rsize);
         if (rsize >= 4) w32(recv, static_cast<uint32_t>(r));
-        if (g_trace) std::fprintf(stderr, "[mc] 0x%x -> %d\n", fno, r);
+        if (g_trace) {
+            if (fno == 0x02 || fno == 0x0d || fno == 0x0f)
+                std::fprintf(stderr, "[mc] 0x%x %s -> %d\n", fno, str(send + 0x14, 0x400).c_str(), r);
+            else
+                std::fprintf(stderr, "[mc] 0x%x -> %d\n", fno, r);
+        }
     });
 }
 

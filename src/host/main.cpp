@@ -4,7 +4,7 @@
 //
 // usage: rac2-native [--frames N] [<iso>]
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
-//             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return start, Tab select, 1 2 3 4 d-pad up right down left
+//             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
 #include "host/debug_overlay.h"
 #include "host/settings.h"
 #include "render/vk/vk_renderer.h"
@@ -18,6 +18,7 @@
 #include <runtime/iop/snd989_stream.h>
 #include <runtime/ipu/movie_hw.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_mc.h>
 
 #include <atomic>
 #include <thread>
@@ -203,6 +204,7 @@ struct Input {
             {SDL_SCANCODE_SPACE, rc::kPadCross}, {SDL_SCANCODE_J, rc::kPadSquare}, {SDL_SCANCODE_L, rc::kPadCircle},
             {SDL_SCANCODE_I, rc::kPadTriangle}, {SDL_SCANCODE_LSHIFT, rc::kPadR1}, {SDL_SCANCODE_LCTRL, rc::kPadL1},
             {SDL_SCANCODE_Q, rc::kPadL2}, {SDL_SCANCODE_E, rc::kPadR2}, {SDL_SCANCODE_RETURN, rc::kPadStart},
+            {SDL_SCANCODE_ESCAPE, rc::kPadStart},
             {SDL_SCANCODE_TAB, rc::kPadSelect}, {SDL_SCANCODE_1, rc::kPadUp}, {SDL_SCANCODE_2, rc::kPadRight},
             {SDL_SCANCODE_3, rc::kPadDown}, {SDL_SCANCODE_4, rc::kPadLeft},
         };
@@ -243,7 +245,8 @@ struct Input {
 
 // The picture's shape: the window's (the display's, full screen), between 4:3 (the PS2's) and 21:9. Wider than 4:3, the
 // game's view widens (Hor+) and its 2D keeps its shape (rc::set_view_aspect).
-float window_aspect(SDL_Window* window) {
+float window_aspect(SDL_Window* window, const Settings& settings) {
+    if (settings.screen == 1) return 4.0f / 3.0f;  // (Options > Graphics > Screen: 4:3)
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return 4.0f / 3.0f;
     return std::clamp(static_cast<float>(w) / static_cast<float>(h), 4.0f / 3.0f, 64.0f / 27.0f);
@@ -293,14 +296,18 @@ int run(const Options& opt) {
             settings.load();
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
-            float aspect = window_aspect(window);
+            float aspect = window_aspect(window, settings);
             {
                 int pw = 0, ph = 0;
                 SDL_GetWindowSizeInPixels(window, &pw, &ph);
-                std::fprintf(stderr, "rac2-native: window %dx%d, the picture %.3f:1 (follows the window)\n", pw, ph, aspect);
+                std::fprintf(stderr, "rac2-native: window %dx%d, the picture %.3f:1 (%s)\n", pw, ph, aspect,
+                             settings.screen == 1 ? "Screen 4:3" : "follows the window");
             }
 #ifdef RAC2_HAVE_GAME
+            rc::mc_set_rc1_saves(settings.rc1_saves);
+            if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(aspect);
+            rc::set_hud_aspect(settings.hud_aspect());
 #endif
 
 #ifdef RAC2_HAVE_GAME
@@ -370,7 +377,12 @@ int run(const Options& opt) {
 #endif
                     case SDL_EVENT_KEY_DOWN:
                         if (imgui_keys || e.key.repeat) break;
-                        if (e.key.key == SDLK_ESCAPE) running = false;
+                        if (e.key.key == SDLK_ESCAPE) {
+#ifdef RAC2_HAVE_GAME
+                            if (game) break;  // (the game's Start: its pause menu; the window's close button quits)
+#endif
+                            running = false;
+                        }
                         else if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_GUI)))
                             toggle_fullscreen(window);
                         else if (e.key.key == SDLK_F1) overlay.toggle();
@@ -390,9 +402,10 @@ int run(const Options& opt) {
                     if (game->exited()) running = false;
                 }
 #endif
-                aspect = window_aspect(window);  // (resized, full screen: the picture follows)
+                aspect = window_aspect(window, settings);  // (resized, full screen: the picture follows)
 #ifdef RAC2_HAVE_GAME
                 rc::set_view_aspect(aspect);
+                rc::set_hud_aspect(settings.hud_aspect());
 #endif
                 if (!renderer->begin_frame()) continue;  // swapchain rebuilt or not drawable: try again
                 overlay.build_frame();

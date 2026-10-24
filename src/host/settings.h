@@ -10,7 +10,14 @@ struct Settings {
     int scale = 1;  // the GS's resolution times n (1..4)
     int aa = 0;     // the picture's anti-aliasing: 0 none, 1 FXAA
     int vibration = 1;  // the gamepad's rumble: 0 off, 1 on
-    // (the picture's shape is the window's: main.cpp window_aspect)
+    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
+    int screen = 0;     // the picture's shape: 0 the window's (main.cpp window_aspect), 1 4:3 (bars at the sides)
+    // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
+    // (rc::mc_set_rc1_saves); empty: rac1-native's default place
+    std::string rc1_saves;
+
+    // the HUD's box (rc::set_hud_aspect): 0 the original
+    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }
 
     // From the file (missing or unreadable: the defaults).
     void load();

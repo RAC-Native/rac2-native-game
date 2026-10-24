@@ -1,5 +1,6 @@
 // See rc_gpu.h.
 #include <runtime/recomp/rc_gpu.h>
+#include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_hw.h>
 #include <runtime/recomp/rc_kernel.h>
 
@@ -72,7 +73,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     void start(Handler h) {
         handler_ = h;
@@ -694,6 +695,10 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
 
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
+    if (k == Stage::kHud) {
+        gs.set_hud_side(static_cast<uint8_t>(start));
+        return;
+    }
     if (k == Stage::kTie) {
         std::shared_ptr<mrp::TieDraw> in = tie_get(d, qwc);
         if (in->t->plan.ok && gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9)
@@ -748,6 +753,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     }
 }
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+    // (a HUD side marker goes on in its place: rc::hud_side_at)
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
 }
@@ -772,6 +778,18 @@ uint8_t g_tag[16];
 bool g_tag_pending = false;
 std::vector<uint8_t> g_buf;
 
+// The HUD's side elements (rc::hud_side_at): the side of the data the DMA hands on, told to the GS replica when it
+// changes, in the data's order (through the stages)
+uint8_t g_hud_side_sent = 0;
+void hud_mark(const uint8_t* data) {
+    const uint8_t* ram = ee_detail::g_ram;
+    const uint8_t side = data >= ram && data < ram + 0x2000000 ? hud_side_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (side == g_hud_side_sent) return;
+    g_hud_side_sent = side;
+    if (g_gs_thread.on()) g_gs_thread.put(Stage::kHud, nullptr, 0, side);
+    else gs::gs_global().set_hud_side(side);
+}
+
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
     if (gs::g_xfer_trace && !tag && qwc >= 64) {
@@ -785,6 +803,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         g_tag_pending = true;
         return;
     }
+    hud_mark(data);
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
@@ -824,6 +843,7 @@ void vif0_sink(const uint8_t* data, uint32_t qwc, bool tag) {
 
 void gif_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     if (tag || qwc == 0) return;
+    hud_mark(data);
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kGif, data, qwc, 0);
     else gs::gs_global().gif(data, qwc);
 }

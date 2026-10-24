@@ -55,7 +55,7 @@ void DebugOverlay::build_frame() {
         if (settings_ != nullptr) {
             ImGui::Separator();
             // the GS's 640x448 frame times n
-            static const char* const kScales[] = {"1x (640x448, the PS2's)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)"};
+            static const char* const kScales[] = {"1x (640x448)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)"};
             int i = std::clamp(settings_->scale, 1, 4) - 1;
             ImGui::SetNextItemWidth(200.0f);
             if (ImGui::Combo("Resolution", &i, kScales, 4)) {
@@ -69,13 +69,27 @@ void DebugOverlay::build_frame() {
                 settings_->aa = a;
                 if (on_change_) on_change_();
             }
+            static const char* const kScreens[] = {"Auto (the window's)", "4:3"};
+            int sc = std::clamp(settings_->screen, 0, 1);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Screen", &sc, kScreens, 2)) {
+                settings_->screen = sc;
+                if (on_change_) on_change_();
+            }
+            static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
+            int hd = std::clamp(settings_->hud, 0, 3);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("HUD", &hd, kHuds, 4)) {
+                settings_->hud = hd;
+                if (on_change_) on_change_();
+            }
             bool v = settings_->vibration != 0;
             if (ImGui::Checkbox("Vibration", &v)) {
                 settings_->vibration = v ? 1 : 0;
                 if (on_change_) on_change_();
             }
         }
-        ImGui::TextDisabled("F1 overlay, F11 / Cmd+Enter fullscreen, Esc quit");
+        ImGui::TextDisabled("F1 overlay, F11 / Cmd+Enter fullscreen, Esc pause");
         ImGui::TextDisabled("In the game: pause, Options, square: Graphics");
         ImGui::End();
     }

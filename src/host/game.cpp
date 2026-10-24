@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 
@@ -185,6 +186,9 @@ void GameThread::run() {
     using clock = std::chrono::steady_clock;
     const auto period = std::chrono::nanoseconds(16683350);  // 1 / 59.94 s
     auto next = clock::now();
+    const bool stats = std::getenv("RAC2_PACE_STATS") != nullptr;
+    int st_n = 0, st_late = 0, st_resync = 0;
+    auto st_t0 = next;
     std::vector<std::uint32_t> pic;
     int w = 0, h = 0;
     while (!stop_) {
@@ -210,11 +214,25 @@ void GameThread::run() {
             std::fprintf(stderr, "rac2: the game exited\n");
             break;
         }
+        // the next vsync's slot (rac1-native's HostPacer): slept to 0.5 ms before it, then yielded to it (a sleep alone
+        // wakes late by up to a timer tick, more on Windows); late by more than half a vsync, the slots start again from
+        // now - no catching up (a burst of fast vsyncs after a stall: the game's speed spikes), the game slows as the
+        // console's does
         next += period;
         const auto now = clock::now();
-        if (next > now) std::this_thread::sleep_until(next);
-        else if (now - next > 2 * period) next = now;  // (behind more than two vsyncs: no catching up, the game slows
-                                                       // as the console's does, not a burst of fast vsyncs after it)
+        if (stats && ++st_n == 600) {  // (RAC2_PACE_STATS=1) every 10 s
+            const double s10 = std::chrono::duration<double>(now - st_t0).count();
+            std::fprintf(stderr, "[pace] 600 vsyncs in %.3f s (%.2f a second): %d late, %d restarted\n", s10, 600.0 / s10, st_late, st_resync);
+            st_n = st_late = st_resync = 0;
+            st_t0 = now;
+        }
+        if (now > next) {
+            ++st_late;
+            if (now > next + period / 2) next = now, ++st_resync;
+            continue;
+        }
+        if (next - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next - std::chrono::microseconds(500));
+        while (clock::now() < next) std::this_thread::yield();
     }
     rc::gpu_stop();  // (the GS thread done before the backend goes)
     exited_ = true;

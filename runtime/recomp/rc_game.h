@@ -5,6 +5,8 @@
 #ifndef RAC2_RUNTIME_RECOMP_RC_GAME_H
 #define RAC2_RUNTIME_RECOMP_RC_GAME_H
 
+#include <cstdint>
+
 namespace rac2::rc {
 
 // Registers the replacements (before the game runs).
@@ -14,6 +16,13 @@ void game_register();
 // widened by aspect / (4:3), the vertical kept (the picture is then shown stretched to that aspect, the 2D overlays too).
 void set_view_aspect(float aspect);
 float view_aspect();
+// How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
+// elements are anchored to, centred in the picture and never wider than it (0 or 4:3: the original, in the 4:3 middle;
+// a huge value: the picture's whole width).
+void set_hud_aspect(float aspect);
+// (the DMA's sinks, the game thread) the side the HUD element whose packets are at EE address `a` is anchored to:
+// 1 left, 2 right, 0 none (centred, or not the HUD's)
+uint8_t hud_side_at(uint32_t a);
 
 }  // namespace rac2::rc
 
