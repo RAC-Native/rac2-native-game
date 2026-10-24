@@ -58,8 +58,29 @@ job per core, but no more than one per GB of free memory (the generated code's l
 | `--no-build` | skip the build |
 | `--play` / `--no-play` | start the game at the end without asking / do not offer to |
 | `--check` | change nothing: print what a setup would redo now; exit status 10 when that is something |
+| `--update` | update to the latest version, then set it up (below) |
+| `--channel stable` / `development` | with `--update`: the latest release, or the latest commits on `main`; kept for the next updates |
 
 The logs of the last run are in `build/setup-recomp.log` and `build/setup-build.log`.
+
+## Updating
+
+**`./setup.sh --update`** (Windows: **`setup.cmd --update`**) brings the game to the latest version and sets it up:
+
+1. The new sources: in a git clone, `git fetch`, then the release's tag checked out, or `main` fast-forwarded on the
+   development channel. A clone with local changes or commits of its own is never overwritten (the update stops), and
+   a clone on another branch is left as it is. Without git (a zip download, or a clone git cannot read: Git not
+   installed on Windows, "dubious ownership"), GitHub's source zip is downloaded and unpacked over the folder instead:
+   it leaves `assets/`, `build/`, `.git/`, `.toolchain/` and every file of yours alone, removes only the files the
+   previous archive brought, and asks first when one of its files was edited.
+2. The setup of the new sources, in a new process (the new `tools/setup.py`): the code translated again when the
+   recompiler changed, then the build.
+3. If that fails, the previous sources and `build/rac2-native` are put back (the next setup then translates the code
+   again, as `build/gen/` may hold the new version's).
+
+The channel is `stable` (the latest release) unless `--channel development` was given once; while there is no
+release, the update takes `main`. The repository is private: the source zip and the release check need a GitHub
+login, the GitHub CLI's (`gh auth login`) or a token in `GH_TOKEN`; git uses its own.
 
 ## On Windows
 
