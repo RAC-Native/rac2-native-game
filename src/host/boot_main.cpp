@@ -12,6 +12,7 @@
 #include <runtime/recomp/rc_iop.h>
 #if RAC2_HAVE_GPU_GS
 #include "render/gs_renderer.h"
+#include "profiler/host_profiler.h"
 #endif
 #include <runtime/ipu/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
@@ -79,9 +80,12 @@ int main(int argc, char** argv) {
     }
     std::vector<uint32_t> picture;
     int pw = 0, ph = 0;
+    rac2::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
     for (int f = 0; f < frames; ++f) {
+        rac2::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        rac2::prof::vsync_mark();
         // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin
         static const std::string ram_dump = std::getenv("RAC2_RAM_DUMP") != nullptr ? "," + std::string(std::getenv("RAC2_RAM_DUMP")) + "," : "";
         if (!ram_dump.empty() && ram_dump.find("," + std::to_string(f + 1) + ",") != std::string::npos) {
@@ -103,11 +107,13 @@ int main(int argc, char** argv) {
             rac2::vu1::fallback_report();
             rac2::vu1::hand_verify_report();
             if (rac2::vuprof::enabled()) rac2::vuprof::report();
+            rac2::prof::shutdown();
             return 0;
         }
     }
     std::printf("rac2-boot: %d vsyncs\n", frames);
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
+    rac2::prof::shutdown();
     rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
     rac2::vu1::fallback_report();
     rac2::vu1::hand_verify_report();

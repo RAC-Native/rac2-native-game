@@ -11,6 +11,7 @@
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
+#include <profiler/host_profiler.h>
 
 #include <algorithm>
 #include <cmath>
@@ -75,8 +76,11 @@ class Stage {
 public:
     enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
-    void start(Handler h) {
+    // (`zone`: the profiler's stage for its batches; `name`: its thread's)
+    void start(Handler h, prof::Stage zone, const char* name) {
         handler_ = h;
+        zone_ = zone;
+        name_ = name;
         t_ = std::thread([this] { run(); });
     }
     // (the producer's thread only) a record: its header, then `n1` + `n2` quadwords
@@ -127,6 +131,7 @@ public:
 
 private:
     void run() {
+        prof::thread_name(name_);
         for (;;) {
             std::vector<uint8_t> b;
             {
@@ -139,6 +144,7 @@ private:
             }
             uint64_t vsyncs = 0;
             const auto t0 = std::chrono::steady_clock::now();
+            prof::Zone zone(zone_);
             for (size_t i = 0; i + 16 <= b.size();) {
                 uint32_t h[4];
                 std::memcpy(h, b.data() + i, 16);
@@ -160,6 +166,8 @@ private:
         }
     }
     Handler handler_ = nullptr;
+    prof::Stage zone_ = prof::kGsReplica;
+    const char* name_ = "GS stage";
     std::vector<uint8_t> cur_;
     std::mutex m_;
     std::condition_variable work_cv_, done_cv_;
@@ -347,6 +355,7 @@ private:
 };
 
 void DrawStage::run() {
+    prof::thread_name("drawing");
     gs::Gs& gs = gs::gs_global();
     for (;;) {
         Batch* b;
@@ -360,6 +369,7 @@ void DrawStage::run() {
         }
         const auto t0 = std::chrono::steady_clock::now();
         uint64_t vsyncs = 0;
+        prof::Zone zone(prof::kDrawPrims);  // (the batch; its transfers and vsyncs in their own stages)
         for (size_t i = 0; i < b->n; ++i) {
             Item& it = b->items[i];
             if (gs::g_race_check != nullptr) {
@@ -393,12 +403,22 @@ void DrawStage::run() {
                 p.tie.reset();
                 break;
             }
-            case kUpload: g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]); break;
-            case kStore: g_backend->store(gs, it.a[0], it.a[1], it.a[2]); break;
-            case kVsync:
+            case kUpload: {
+                RAC2_PROF_ZONE(kDrawXfers);
+                g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]);
+                break;
+            }
+            case kStore: {
+                RAC2_PROF_ZONE(kDrawXfers);
+                g_backend->store(gs, it.a[0], it.a[1], it.a[2]);
+                break;
+            }
+            case kVsync: {
+                RAC2_PROF_ZONE(kDrawVsync);
                 g_backend->vsync(gs, it.crtc);
                 ++vsyncs;
                 break;
+            }
             }
             // (one more done: a transfer waiting for it woken)
             const uint64_t d = done_.load(std::memory_order_relaxed) + 1;
@@ -442,8 +462,11 @@ public:
         first().flush();
         ++vsyncs_;
         const auto t0 = std::chrono::steady_clock::now();
-        if (draw_on_) draw_.wait_vsync(vsyncs_ - 1);
-        else gs_.wait_vsync(vsyncs_ - 1);
+        {
+            RAC2_PROF_ZONE(kGameGsWait);
+            if (draw_on_) draw_.wait_vsync(vsyncs_ - 1);
+            else gs_.wait_vsync(vsyncs_ - 1);
+        }
         wait_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         static const bool stats = std::getenv("RAC2_THREAD_STATS") != nullptr;  // (testing) the stages' load a second
         if (stats && vsyncs_ % 60 == 0) {
@@ -461,6 +484,7 @@ public:
     }
     void drain() {
         if (!on_) return;
+        RAC2_PROF_ZONE(kGameDrain);
         const auto t0 = std::chrono::steady_clock::now();
         first().flush();
         if (vu_on_) vu_.wait_idle();
@@ -920,10 +944,10 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
         draw_.start();
         gs_.after_batch = [] { g_gs_thread.draw_.flush(); };
     }
-    gs_.start(gs_stage);
+    gs_.start(gs_stage, prof::kGsReplica, "GS replica");
     if (vu_on_) {
         vu_.next = &gs_;
-        vu_.start(vu_stage);
+        vu_.start(vu_stage, prof::kVuStage, "VU1 stage");
     }
 }
 
@@ -1098,6 +1122,7 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
 
 // (the GS stage's thread) a transfer waits until the drawing is idle
 void xfer_wait_idle() {
+    RAC2_PROF_ZONE(kGsXferWait);
     const auto t0 = std::chrono::steady_clock::now();
     gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
     drawing_idle();

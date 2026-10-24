@@ -14,6 +14,7 @@
 //     a primitive whose alpha (the vertices', the texture's) passes or fails the test throughout is one half only.
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
+#include "render/vk/vk_gpu_timer.h"
 
 #include <runtime/gs/gs_raster.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -409,6 +410,7 @@ private:
     std::uint64_t st_prims_ = 0, st_draws_ = 0, st_tex_up_ = 0, st_copies_ = 0, st_fetches_ = 0, st_t8_ = 0, st_downloads_ = 0, st_rows_up_ = 0;
     std::uint64_t vsyncs_ = 0;
     bool warned_ad_ = false, warned_date_ = false;
+    GpuTimer timer_;  // (the profiler: each command buffer slot's GPU time)
 };
 
 VkGs::~VkGs() {
@@ -417,6 +419,7 @@ VkGs::~VkGs() {
         std::lock_guard<std::mutex> lock(*c_.queue_mutex);
         vkQueueWaitIdle(c_.queue);
     }
+    timer_.destroy();
     for (Slot& s : slots_) {
         destroy_buffer(s.tie_inst);
         destroy_buffer(s.tie_chk);
@@ -620,6 +623,7 @@ void VkGs::to_layout(VkCommandBuffer cmd, Image& im, VkImageLayout to) {
 bool VkGs::init(std::string& error) {
     if (const char* s = std::getenv("RAC2_SCALE")) scale_ = std::clamp(std::atoi(s), 1, 4);
     vkGetPhysicalDeviceMemoryProperties(c_.physical, &memprops_);
+    timer_.init(c_.physical, dev_, c_.queue_family, kSlots, prof::kGpuGs);
 
     if (c_.local_read) att_layout_ = VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ_KHR;
     // binding 0: the texture (gs.frag); 1: the target's own pixels (gs_fetch.frag)
@@ -771,11 +775,15 @@ void VkGs::begin_slot() {
     Slot& s = slots_[slot_i_];
     if (s.submitted) {
         const auto t0 = std::chrono::steady_clock::now();
-        vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+        {
+            RAC2_PROF_ZONE(kDrawFenceWait);
+            vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+        }
         st_fence_us_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
         vkResetFences(dev_, 1, &s.fence);
         s.submitted = false;
         completed_ = std::max(completed_, s.serial);
+        timer_.collect(slot_i_);
     }
     for (Image& im : s.trash) destroy_image(im);
     s.trash.clear();
@@ -787,6 +795,7 @@ void VkGs::begin_slot() {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cmd, &bi);
     vkBeginCommandBuffer(s.up, &bi);
+    timer_.begin(s.cmd, slot_i_);
     s.up_used = false;
     s.vi = s.si = 0;
     s.voff = s.soff = 0;
@@ -808,6 +817,7 @@ void VkGs::submit_slot() {
     flush_batch();
     end_rendering();
     Slot& s = slots_[slot_i_];
+    timer_.end(s.cmd, slot_i_);
     vkEndCommandBuffer(s.up);
     vkEndCommandBuffer(s.cmd);
     VkCommandBuffer cbs[2] = {s.up, s.cmd};

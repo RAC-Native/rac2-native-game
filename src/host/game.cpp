@@ -3,6 +3,7 @@
 
 #include <formats/iso9660.h>
 #include <game/ports.h>
+#include <profiler/host_profiler.h>
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
@@ -86,12 +87,14 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
 }
 
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running) {
+    RAC2_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
     const bool shown = rc::gpu_vsync(rgba, w, h);
     snd989_stream_vsync();
     running = rc::kernel_frame();
     {  // the IOP's 1/60 s (ADR 0013): the sounds' state the game reads advances (a sound ends, its handle frees), and
        // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
+        RAC2_PROF_ZONE(kGameSound);
         static std::int16_t pcm[800 * 2];
         snd989_iop_render(pcm, 800);
         snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
@@ -173,6 +176,7 @@ void GameThread::set_pad(const rc::PadState& s) {
 }
 
 void GameThread::run() {
+    prof::thread_name("game");
     {
         std::string err;
         rc::gpu_set_backend(backend_);
@@ -192,6 +196,13 @@ void GameThread::run() {
     std::vector<std::uint32_t> pic;
     int w = 0, h = 0;
     while (!stop_) {
+        if (paused_ && steps_ == 0) {  // (the debug tools: held between two vsyncs)
+            RAC2_PROF_ZONE(kGamePacing);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            next = clock::now();
+            continue;
+        }
+        if (steps_ > 0) steps_.fetch_sub(1);
         {
             std::lock_guard<std::mutex> lock(m_);
             rc::pad_set(0, pad_);
@@ -199,6 +210,7 @@ void GameThread::run() {
         bool running = true;
         const bool shown = game_vsync(pic, w, h, running);
         vsyncs_.fetch_add(1, std::memory_order_relaxed);
+        prof::vsync_mark();
         {
             std::lock_guard<std::mutex> lock(m_);
             if (shown) {
@@ -220,6 +232,10 @@ void GameThread::run() {
         // console's does
         next += period;
         const auto now = clock::now();
+        if (unpaced_) {  // (the debug tools: no pacing)
+            next = now;
+            continue;
+        }
         if (stats && ++st_n == 600) {  // (RAC2_PACE_STATS=1) every 10 s
             const double s10 = std::chrono::duration<double>(now - st_t0).count();
             std::fprintf(stderr, "[pace] 600 vsyncs in %.3f s (%.2f a second): %d late, %d restarted\n", s10, 600.0 / s10, st_late, st_resync);
@@ -231,6 +247,7 @@ void GameThread::run() {
             if (now > next + period / 2) next = now, ++st_resync;
             continue;
         }
+        RAC2_PROF_ZONE(kGamePacing);
         if (next - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next - std::chrono::microseconds(500));
         while (clock::now() < next) std::this_thread::yield();
     }

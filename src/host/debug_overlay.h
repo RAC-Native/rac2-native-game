@@ -7,6 +7,7 @@
 #include <SDL3/SDL_events.h>
 
 #include <functional>
+#include <vector>
 
 struct SDL_Window;
 
@@ -31,8 +32,9 @@ public:
         settings_ = settings;
         on_change_ = std::move(on_change);
     }
-    // What else draws with ImGui each frame, the overlay hidden or not (the game's graphics menu).
-    void set_draw_hook(std::function<void()> hook) { hook_ = std::move(hook); }
+    // What else draws with ImGui each frame, the overlay hidden or not (the game's graphics menu, the debug tools), in
+    // the order added.
+    void add_draw_hook(std::function<void()> hook) { hooks_.push_back(std::move(hook)); }
 
 private:
     render::Renderer& renderer_;
@@ -40,7 +42,7 @@ private:
     bool visible_ = true;
     Settings* settings_ = nullptr;
     std::function<void()> on_change_;
-    std::function<void()> hook_;
+    std::vector<std::function<void()>> hooks_;
 };
 
 }  // namespace rac2::host

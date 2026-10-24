@@ -42,7 +42,7 @@ void DebugOverlay::build_frame() {
     renderer_.imgui_new_frame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    if (hook_) hook_();
+    for (const auto& h : hooks_) h();
     if (visible_) {
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowBgAlpha(0.7f);
