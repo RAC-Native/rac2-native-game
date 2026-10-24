@@ -93,6 +93,11 @@ public:
     void end_frame() override;
     void resize(int, int) override { swapchain_dirty_ = true; }
     void set_antialias(int mode) override { aa_mode_ = mode; }
+    void set_vsync(bool on) override {
+        if (on == vsync_) return;
+        vsync_ = on;
+        swapchain_dirty_ = true;
+    }
 
     bool imgui_init() override;
     void imgui_shutdown() override;
@@ -120,6 +125,7 @@ private:
     // the picture pipeline's quad over `set`'s w x h image, `aspect` boxed in the frame
     void draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h);
     int aa_mode_ = 0;  // set_antialias's
+    bool vsync_ = true;  // set_vsync's
     // One frame slot: what frame N needs until the GPU has finished with it.
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
@@ -559,7 +565,19 @@ bool VulkanRenderer::create_swapchain() {
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps.currentTransform;
     ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;  // vsync; always supported
+    // V-Sync: FIFO (always supported); off: mailbox (no tearing, no wait), else immediate, else FIFO
+    ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    if (!vsync_) {
+        std::uint32_t pn = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical_, surface_, &pn, nullptr);
+        std::vector<VkPresentModeKHR> modes(pn);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical_, surface_, &pn, modes.data());
+        for (VkPresentModeKHR want : {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+            if (std::find(modes.begin(), modes.end(), want) != modes.end()) {
+                ci.presentMode = want;
+                break;
+            }
+    }
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = swapchain_;
     VkSwapchainKHR fresh = VK_NULL_HANDLE;

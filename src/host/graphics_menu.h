@@ -1,6 +1,8 @@
 // The graphics settings inside the game's own menu. The pause menu's Options screen gets a "Graphics" entry (a
-// button drawn under it, in the game's style: square opens it); its page (drawn the same way, over the game's paused
-// picture) sets the resolution, the anti-aliasing, the screen's shape and the vibration.
+// button drawn under it, in the game's style: square opens it); its pages (drawn the same way, over the game's paused
+// picture; L1 / R1 turn them) set the window (full screen, V-Sync, the frame-rate cap), the picture's shape, the
+// resolution, the anti-aliasing, the HUD and the vibration. The options are a table (graphics_menu.cpp kOptions): an
+// option is a row on a page, a Settings field and its values.
 //
 // The game's menu is not changed: the Options screen is recognised in the EE's RAM, which every level lays out at
 // its own addresses, so everything is found by its contents:
@@ -56,14 +58,14 @@ private:
     int scan_wait_ = 0;
     // the page (game thread), and what draw() reads of it
     bool open_ = false;
-    int row_ = 0;
+    int page_ = 0, row_ = 0;
     std::uint16_t prev_ = 0, held_mask_ = 0;
     std::mutex m_;
     Shown shown_ = Shown::kNone;
-    int shown_row_ = 0;
-    // the player's changes (game thread -> host thread): +1 / -1 a row's value
-    static constexpr int kRows = 5;
-    std::atomic<int> step_[kRows]{};
+    int shown_page_ = 0, shown_row_ = 0;
+    // the player's changes (game thread -> host thread): +1 / -1 an option's value (100: the next, round)
+    static constexpr int kMaxOptions = 32;  // (graphics_menu.cpp kOptions: no more)
+    std::atomic<int> step_[kMaxOptions]{};
 };
 
 }  // namespace rac2::host

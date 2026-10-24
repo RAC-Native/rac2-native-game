@@ -38,6 +38,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <functional>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,49 +58,69 @@ struct Options {
 };
 
 #ifdef RAC2_HAVE_GAME
-// The window's refresh, measured (the median of the last 32 frames, from one begin_frame to the next: with V-Sync the
-// display's refresh, a frame missed now and then aside) and the game's vsyncs paced to it when it is 59.94 Hz times
-// 1, 2 or 4 (GameThread::display_tick). RAC2_DISPLAY_PACE=0: the game's own clock (for comparison).
+// The game's vsyncs paced to the window's refresh (GameThread::display_tick) when it is 59.94 Hz times 1, 2 or 4, with
+// V-Sync on. The refresh is measured from one frame to the next (begin_frame waits for it): first the median of 32
+// frames, then a slow average of the frames near it. The ticks follow a grid of k refreshes that each tick pulls a
+// tenth of the way to its frame: a frame comes up to a millisecond or two off its refresh (more on a busy host), and
+// a grid restarted at each tick's frame took on each delay (59.5 vsyncs a second). A tick goes at the first frame from
+// half a refresh before its slot: a frame that missed a refresh does not lose it. V-Sync off or RAC2_DISPLAY_PACE=0:
+// the game's own clock.
 class DisplayPace {
 public:
     // Once a frame, after the picture to show was taken.
-    void frame(GameThread& game) {
-        const auto now = std::chrono::steady_clock::now();
-        const double ms = std::chrono::duration<double, std::milli>(now - last_).count();
+    void frame(GameThread& game, bool vsync) {
+        const double now = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double ms = now - last_;
         last_ = now;
-        if (!on_ || ms > kVsyncMs * 3.0) {  // (a pause in the frames: a load, minimised, a drag) measured again
+        if (!on_ || !vsync || ms > kVsyncMs * 3.0) {  // (a pause in the frames: a load, minimised, a drag) measured again
             n_ = 0;
-            game.display_untick();
+            set_k(0, game, false);
             return;
         }
         gaps_[n_++ % kGaps] = ms;
         if (n_ < kGaps) {  // (measuring)
-            game.display_untick();
+            set_k(0, game, false);
             return;
         }
-        std::array<double, kGaps> g = gaps_;
-        std::nth_element(g.begin(), g.begin() + kGaps / 2, g.end());
-        const double refresh = g[kGaps / 2];
-        const int r = static_cast<int>(std::lround(kVsyncMs / refresh));
+        if (n_ == kGaps) {  // the median to start with
+            std::array<double, kGaps> g = gaps_;
+            std::nth_element(g.begin(), g.begin() + kGaps / 2, g.end());
+            refresh_ = g[kGaps / 2];
+        } else if (std::fabs(ms - refresh_) < refresh_ * 0.3) {
+            refresh_ += (ms - refresh_) * 0.02;
+        }
+        const int r = static_cast<int>(std::lround(kVsyncMs / refresh_));
         // (within 2% to start, 6% to stop: an uneven window - a busy host - does not switch it back and forth)
         const double tolerance = k_ == r ? 0.06 : 0.02;
-        const int k = (r == 1 || r == 2 || r == 4) && std::fabs(refresh * r - kVsyncMs) < kVsyncMs * tolerance ? r : 0;
-        if (k != k_) {
-            std::fprintf(stderr, "[pace] %s\n", k != 0 ? (k == 1 ? "the game's vsyncs on the display's refresh" : k == 2 ? "the game's vsyncs on every 2nd refresh of the display" : "the game's vsyncs on every 4th refresh of the display") : "the game's vsyncs on its own clock");
-            k_ = k;
-            count_ = 0;
+        set_k((r == 1 || r == 2 || r == 4) && std::fabs(refresh_ * r - kVsyncMs) < kVsyncMs * tolerance ? r : 0, game, true);
+        if (k_ == 0) return;
+        const double slot = k_ * refresh_;
+        if (!grid_on_) {
+            grid_ = now - slot;
+            grid_on_ = true;
         }
-        if (k == 0) game.display_untick();
-        else if (count_++ % k == 0) game.display_tick();
+        const double late = now - (grid_ + slot);
+        if (late < -refresh_ * 0.5) return;
+        grid_ = late > slot ? now : grid_ + slot + late * 0.1;  // (far behind: from this frame)
+        game.display_tick();
     }
 
 private:
+    void set_k(int k, GameThread& game, bool log) {
+        if (k != k_ && log)
+            std::fprintf(stderr, "[pace] %s\n", k == 1 ? "the game's vsyncs on the display's refresh" : k == 2 ? "the game's vsyncs on every 2nd refresh of the display" : k == 4 ? "the game's vsyncs on every 4th refresh of the display" : "the game's vsyncs on their own clock");
+        if (k != k_) grid_on_ = false;
+        if (k == 0) game.display_untick();
+        if (log || k == 0) k_ = k;
+    }
+
     static constexpr int kGaps = 32;
     static constexpr double kVsyncMs = 1000.0 / 59.94;
     const bool on_ = std::getenv("RAC2_DISPLAY_PACE") == nullptr || std::atoi(std::getenv("RAC2_DISPLAY_PACE")) != 0;
-    std::chrono::steady_clock::time_point last_{};
+    double last_ = 0.0, refresh_ = 0.0, grid_ = 0.0;
+    bool grid_on_ = false;
     std::array<double, kGaps> gaps_{};
-    long n_ = 0, count_ = 0;
+    long n_ = 0;
     int k_ = -1;
 };
 
@@ -223,10 +245,30 @@ std::string default_iso() {
     return {};
 }
 
-void toggle_fullscreen(SDL_Window* window) {
-    const bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-    SDL_SetWindowFullscreen(window, !fullscreen);
-}
+// The window's frame-rate cap (Options > Graphics > Frame Rate Cap): the frame's slot slept to 0.5 ms before it, then
+// yielded to (as the game's pacing, game.cpp); late by more than a frame, the slots start again from now.
+class FrameCap {
+public:
+    void wait(int fps) {
+        using clock = std::chrono::steady_clock;
+        const auto now = clock::now();
+        if (fps <= 0) {
+            next_ = now;
+            return;
+        }
+        const auto period = std::chrono::nanoseconds(1000000000LL / fps);
+        next_ += period;
+        if (now > next_) {
+            if (now > next_ + period) next_ = now;
+            return;
+        }
+        if (next_ - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next_ - std::chrono::microseconds(500));
+        while (clock::now() < next_) std::this_thread::yield();
+    }
+
+private:
+    std::chrono::steady_clock::time_point next_ = std::chrono::steady_clock::now();
+};
 
 #ifdef RAC2_HAVE_GAME
 // The controller from the keyboard and the first gamepad (either's presses count; a stick off centre wins).
@@ -380,6 +422,8 @@ int run(const Options& opt) {
             settings.load();
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
+            renderer->set_vsync(settings.vsync != 0);
+            if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
             float aspect = window_aspect(window, settings);
             {
                 int pw = 0, ph = 0;
@@ -394,6 +438,17 @@ int run(const Options& opt) {
             rc::set_hud_aspect(settings.hud_aspect());
 #endif
 
+            // the settings changed (the overlay's, the game menu's, F11): applied and saved; `apply_gs` the game's GS's part
+            std::function<void()> apply_gs;
+            auto apply_settings = [&settings, &renderer, &apply_gs, window] {
+                if (apply_gs) apply_gs();
+                renderer->set_antialias(settings.aa);
+                renderer->set_vsync(settings.vsync != 0);
+                const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+                if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
+                settings.save();
+            };
+            overlay.set_settings(&settings, apply_settings);
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
@@ -428,14 +483,7 @@ int run(const Options& opt) {
                 }
                 input.open_first();
             }
-            // the settings changed (the overlay's, the game menu's): applied and saved
-            render::GsRenderer* const gs_for_settings = gpu_gs.get();
-            auto apply_settings = [&settings, &renderer, gs_for_settings] {
-                if (gs_for_settings != nullptr) gs_for_settings->set_scale(settings.scale);
-                renderer->set_antialias(settings.aa);
-                settings.save();
-            };
-            overlay.set_settings(&settings, apply_settings);
+            if (render::GsRenderer* const g = gpu_gs.get(); g != nullptr) apply_gs = [g, &settings] { g->set_scale(settings.scale); };
             if (game) {  // the graphics settings in the game's pause menu (Options, square)
                 GraphicsMenu::load_font();
                 rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
@@ -456,9 +504,12 @@ int run(const Options& opt) {
 #endif
             long frames = 0;
             bool running = status == 0;
+            FrameCap cap;
             while (running && (opt.frames < 0 || frames < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
+                phase.to(prof::kFrameCap);
+                cap.wait(settings.fps_cap_applied());
                 phase.to(prof::kEvents);
                 SDL_Event e;
                 while (SDL_PollEvent(&e)) {
@@ -479,8 +530,10 @@ int run(const Options& opt) {
 #endif
                             running = false;
                         }
-                        else if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_GUI)))
-                            toggle_fullscreen(window);
+                        else if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_GUI))) {
+                            settings.fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0 ? 0 : 1;
+                            apply_settings();  // (kept: Options > Graphics > Display)
+                        }
                         else if (e.key.key == SDLK_F1) overlay.toggle();
 #ifdef RAC2_DEVTOOLS
                         else if (e.key.key == SDLK_F2) devtools::toggle();
@@ -516,7 +569,7 @@ int run(const Options& opt) {
                     render::GpuPicture gpu_picture;
                     const bool on_gpu = gpu_gs && gpu_gs->picture(gpu_picture);
                     if (!gpu_gs) game->picture(picture, pw, ph, serial);
-                    display_pace.frame(*game);
+                    display_pace.frame(*game, settings.vsync != 0);
                     if (std::getenv("RAC2_DEBUG_PICTURE") != nullptr && frames % 120 == 0) {
                         std::size_t lit = 0;
                         for (std::uint32_t px : picture) lit += (px & 0xffffff) != 0;

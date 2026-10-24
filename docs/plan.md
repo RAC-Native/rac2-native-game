@@ -75,7 +75,10 @@ The game is playable from the boot to every level on macOS arm64.
   exactly two (level 18), and the sound no longer runs dry about once every 10 s (the device takes 800 frames 60 times a
   second). Any other refresh (144 Hz), a frame missed by more than 3 vsyncs (a load, a drag) or `RAC2_DISPLAY_PACE=0`:
   the game's clock, which on macOS now runs at the interactive QoS (at the default one the timers were coalesced and the
-  vsyncs started up to 8 ms late). `RAC2_PACE_STATS=1` counts the vsyncs started on the refresh.
+  vsyncs started up to 8 ms late). The ticks follow a grid of k refreshes pulled slowly toward the frames, so a missed or
+  late frame costs no time (59.9–60.0 vsyncs a second on a busy host). With V-Sync on, Options > Graphics > Frame Rate
+  Cap applies only at 30 (a timer's slots drift from the refresh); the default is Unlimited. `RAC2_PACE_STATS=1` counts
+  the vsyncs started on the refresh.
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling) and the vibration are set from a "Graphics" page added to the
   game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 21:9, or
   4:3 with bars at the sides (Screen: Auto / 4:3); the window opens with the display's shape. Wide screens are Hor+: the camera's horizontal

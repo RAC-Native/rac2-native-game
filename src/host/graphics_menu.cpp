@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 
 // the font, embedded at build time (cmake/embed.cmake: Dear ImGui's misc/fonts/Roboto-Medium.ttf, Apache 2.0)
@@ -41,6 +42,59 @@ bool list_at(std::uint32_t a) {
 
 // the page's buttons, the game's way (a dark disc, the symbol in its colour)
 enum class Icon { kCross, kSquare, kTriangle, kCircle };
+
+// ---- The options: a row each, on its page ----
+// A page holds up to kRowsPerPage rows (the panel's room above the description). A new option: a Settings field (and
+// its key in settings.cpp), then a row here; main.cpp applies it.
+constexpr int kRowsPerPage = 5;
+const char* const kPages[] = {"Display", "Picture"};
+constexpr int kPageCount = 2;
+
+const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)", "4x  (2560\xc3\x97" "1792)"};
+const char* const kAa[] = {"Off", "FXAA"};
+const char* const kOnOff[] = {"Off", "On"};
+const char* const kScreens[] = {"Auto", "4:3"};
+const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
+const char* const kDisplays[] = {"Window", "Full Screen"};
+const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
+
+struct Option {
+    int page;
+    const char* label;
+    int Settings::*field;
+    int lo, hi;
+    const char* const* values;  // values[v - lo]
+    const char* about;
+};
+const Option kOptions[] = {
+    {0, "Display", &Settings::fullscreen, 0, 1, kDisplays, "The game in a window, or full screen on the window's display (F11 too)."},
+    {0, "Screen", &Settings::screen, 0, 1, kScreens,
+     "Auto: the picture takes the window's shape, and wide windows see more of the world at the sides. 4:3: the original picture, with bars at the sides."},
+    {0, "V-Sync", &Settings::vsync, 0, 1, kOnOff,
+     "On: each frame waits for the display's refresh (no tearing). Off: shown at once (less delay, may tear)."},
+    {0, "Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps,
+     "The window's frames a second at most, with V-Sync off. With V-Sync on the display sets the pace (the game runs on its refresh at 60, 120 and 240 Hz) and only 30 applies."},
+    {0, "Vibration", &Settings::vibration, 0, 1, kOnOff, "The gamepad's rumble, as the game asks for it."},
+    {1, "Resolution", &Settings::scale, 1, 4, kScales,
+     "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
+    {1, "Anti-aliasing", &Settings::aa, 0, 1, kAa, "Smooths the jagged edges of the picture (FXAA)."},
+    {1, "HUD", &Settings::hud, 0, 3, kHuds,
+     "How wide the HUD spreads in a wide picture: its side elements at the edges of a box of this shape. 4:3: as the original."},
+};
+constexpr int kOptionCount = static_cast<int>(sizeof kOptions / sizeof kOptions[0]);
+static_assert(kOptionCount <= 32, "GraphicsMenu::kMaxOptions");
+
+// the option of a page's row (-1: none), the rows on a page
+int option_at(int page, int row) {
+    for (int i = 0, n = 0; i < kOptionCount; ++i)
+        if (kOptions[i].page == page && n++ == row) return i;
+    return -1;
+}
+int rows_on(int page) {
+    int n = 0;
+    for (const Option& o : kOptions) n += o.page == page;
+    return n;
+}
 
 }  // namespace
 
@@ -114,23 +168,24 @@ rc::PadState GraphicsMenu::filter(const rc::PadState& in) {
         if (pressed & (rc::kPadTriangle | rc::kPadCircle)) {
             open_ = false;
             held_mask_ = in.buttons;  // (the game does not get the button that closed the page)
+        } else if (pressed & (rc::kPadL1 | rc::kPadR1)) {  // (the pages, round)
+            page_ = (page_ + ((pressed & rc::kPadR1) ? 1 : kPageCount - 1)) % kPageCount;
+            row_ = 0;
         } else if (pressed & rc::kPadUp) {
             row_ = std::max(row_ - 1, 0);
         } else if (pressed & rc::kPadDown) {
-            row_ = std::min(row_ + 1, kRows - 1);
-        } else if (pressed & rc::kPadLeft) {
-            step_[row_] = -1;
-        } else if (pressed & rc::kPadRight) {
-            step_[row_] = 1;
-        } else if (pressed & rc::kPadCross) {
-            step_[row_] = 100;  // (the next value, round)
+            row_ = std::min(row_ + 1, rows_on(page_) - 1);
+        } else if (const int opt = option_at(page_, row_); opt >= 0) {
+            if (pressed & rc::kPadLeft) step_[opt] = -1;
+            else if (pressed & rc::kPadRight) step_[opt] = 1;
+            else if (pressed & rc::kPadCross) step_[opt] = 100;  // (the next value, round)
         }
         out.buttons = 0;
         out.lx = out.ly = out.rx = out.ry = 0x80;
     } else if (shown) {
         if (pressed & rc::kPadSquare) {
             open_ = true;
-            row_ = 0;
+            row_ = 0;  // (the page last shown kept)
         }
         out.buttons &= static_cast<std::uint16_t>(~rc::kPadSquare);
     }
@@ -138,6 +193,7 @@ rc::PadState GraphicsMenu::filter(const rc::PadState& in) {
     out.buttons &= static_cast<std::uint16_t>(~held_mask_);
     std::lock_guard<std::mutex> lock(m_);
     shown_ = open_ ? Shown::kPage : shown ? Shown::kButton : Shown::kNone;
+    shown_page_ = page_;
     shown_row_ = row_;
     return out;
 }
@@ -145,24 +201,22 @@ rc::PadState GraphicsMenu::filter(const rc::PadState& in) {
 bool GraphicsMenu::draw(float aspect) {
     // the player's changes
     bool changed = false;
-    auto apply = [&](int row, int& v, int lo, int hi) {
-        const int s = step_[row].exchange(0);
-        if (s == 0) return;
-        const int n = s == 100 ? (v >= hi ? lo : v + 1) : std::clamp(v + s, lo, hi);
+    for (int i = 0; i < kOptionCount; ++i) {
+        const int s = step_[i].exchange(0);
+        if (s == 0) continue;
+        const Option& o = kOptions[i];
+        int& v = settings_.*o.field;
+        const int n = s == 100 ? (v >= o.hi ? o.lo : v + 1) : std::clamp(v + s, o.lo, o.hi);
         changed |= n != v;
         v = n;
-    };
-    apply(0, settings_.scale, 1, 4);
-    apply(1, settings_.aa, 0, 1);
-    apply(2, settings_.screen, 0, 1);
-    apply(3, settings_.hud, 0, 3);
-    apply(4, settings_.vibration, 0, 1);
+    }
 
     Shown shown;
-    int row;
+    int page, row;
     {
         std::lock_guard<std::mutex> lock(m_);
         shown = shown_;
+        page = shown_page_;
         row = shown_row_;
     }
     if (shown == Shown::kNone) return changed;
@@ -234,35 +288,28 @@ bool GraphicsMenu::draw(float aspect) {
     panel(200, 24, 440, 54, 8, kFill, kRim, 1.5f);
     arrow(196, 39, -1, 9, kRim);
     arrow(444, 39, 1, 9, kRim);
-    text(320, 39, "Graphics", kText, 19.0f * sy, 0);
+    {
+        char title[64];
+        std::snprintf(title, sizeof title, "Graphics: %s", kPages[page]);
+        text(320, 39, title, kText, 19.0f * sy, 0);
+    }
     panel(110, 64, 530, 330, 14, kFill, kRim, 2.0f);
 
-    static const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)",
-                                          "4x  (2560\xc3\x97" "1792)"};
-    static const char* const kAa[] = {"Off", "FXAA"};
-    static const char* const kOnOff[] = {"Off", "On"};
-    static const char* const kScreens[] = {"Auto", "4:3"};
-    static const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
     struct Row {
         const char* label;
         const char* value;
         bool at_lo, at_hi;
         const char* about;
     };
-    const int scale = std::clamp(settings_.scale, 1, 4), aa = std::clamp(settings_.aa, 0, 1);
-    const int vib = std::clamp(settings_.vibration, 0, 1), screen = std::clamp(settings_.screen, 0, 1);
-    const int hud = std::clamp(settings_.hud, 0, 3);
-    const Row rows[kRows] = {
-        {"Resolution", kScales[scale - 1], scale == 1, scale == 4,
-         "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
-        {"Anti-aliasing", kAa[aa], aa == 0, aa == 1, "Smooths the jagged edges of the picture (FXAA)."},
-        {"Screen", kScreens[screen], screen == 0, screen == 1,
-         "Auto: the picture takes the window's shape, and wide windows see more of the world at the sides. 4:3: the original picture, with bars at the sides."},
-        {"HUD", kHuds[hud], hud == 0, hud == 3,
-         "How wide the HUD spreads in a wide picture: its side elements at the edges of a box of this shape. 4:3: as the original."},
-        {"Vibration", kOnOff[vib], vib == 0, vib == 1, "The gamepad's rumble, as the game asks for it."},
-    };
-    for (int i = 0; i < kRows; ++i) {
+    Row rows[kRowsPerPage] = {};
+    const int nrows = std::min(rows_on(page), kRowsPerPage);
+    for (int i = 0; i < nrows; ++i) {
+        const Option& o = kOptions[option_at(page, i)];
+        const int v = std::clamp(settings_.*o.field, o.lo, o.hi);
+        rows[i] = {o.label, o.values[v - o.lo], v == o.lo, v == o.hi, o.about};
+    }
+    row = std::clamp(row, 0, nrows - 1);
+    for (int i = 0; i < nrows; ++i) {
         const float y0 = 78.0f + static_cast<float>(i) * 34.0f, yc = y0 + 15.0f;
         const bool sel = i == row;
         panel(132, y0, 508, y0 + 30, 8, sel ? kSelFill : kRowFill, sel ? kSelRim : kRowRim, sel ? 2.0f : 1.2f);
@@ -279,11 +326,12 @@ bool GraphicsMenu::draw(float aspect) {
         const ImVec2 p = g(140, 254);
         dl->AddText(font, 15.0f * sy, p, kText, rows[row].about, nullptr, 360.0f * sx);
     }
-    panel(220, 342, 420, 404, 10, kFill, kRim, 1.5f);
-    icon(268, 359, Icon::kCross);
-    text(282, 359, "Change", kText, text_size, -1);
-    icon(268, 386, Icon::kTriangle);
-    text(282, 386, "Back", kText, text_size, -1);
+    panel(160, 342, 480, 404, 10, kFill, kRim, 1.5f);
+    icon(198, 359, Icon::kCross);
+    text(212, 359, "Change", kText, text_size, -1);
+    icon(198, 386, Icon::kTriangle);
+    text(212, 386, "Back", kText, text_size, -1);
+    text(330, 372, "L1 / R1  Pages", kText, text_size, -1);
     return changed;
 }
 

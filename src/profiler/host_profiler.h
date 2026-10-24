@@ -33,6 +33,7 @@ enum Stage : int {
     kFrameWait,       // waiting for the frame's slot and the swapchain's image (the GPU two frames back, the display)
     kPicture,         // the game's picture put on the window (the GS's target, or the software GS's upload)
     kPresent,         // the frame's commands ended, submitted and presented
+    kFrameCap,        // waiting for the frame-rate cap (Options > Graphics > Frame Rate Cap)
     // the game's thread (src/host/game.cpp)
     kGameCode,        // the game's own code: the EE's vsync (the recompiled code, the kernel, the IOP's replies)
     kGameSound,       // the IOP's sound for the vsync (989snd) and its mirror's commands
