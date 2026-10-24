@@ -38,6 +38,8 @@ void vif0_packet_fresh(const uint8_t* p, uint32_t n);  // (the same, nothing pen
 void call(uint32_t addr);
 // The running program up to its next wait on the EE or its end.
 void run_until_blocked();
+// Testing (RAC2_VU0_REPLAY=<file>, rac2-boot): the releases a run recorded (RAC2_VU0_RECORD=<file>:<skip>) run again, timed and checked
+int replay_releases(const char* path);
 // The EE waits for the program's end (interlocked transfers, macro ops while it runs).
 void drain();
 bool running();

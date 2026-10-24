@@ -400,6 +400,9 @@ void DrawStage::run() {
     }
 }
 
+// (RAC2_THREAD_STATS) the image transfers that waited for the drawing, and how long
+std::atomic<uint64_t> g_xfer_waits{0}, g_xfer_wait_ns{0};
+
 class GsThreads {
 public:
     bool on() const { return on_; }
@@ -426,9 +429,11 @@ public:
             const auto now = std::chrono::steady_clock::now();
             const double secs = std::chrono::duration<double>(now - stats_t0_).count();
             const uint64_t vu = vu_.busy_ns.exchange(0), gs = gs_.busy_ns.exchange(0), dr = draw_.busy_ns.exchange(0);
-            std::fprintf(stderr, "[threads] vsync %llu: %.1f vsync/s, VU stage %.0f%%, GS stage %.0f%%, draw stage %.0f%%, game waits for the GS %.0f%%, drains %.0f%%\n",
+            const uint64_t xw = g_xfer_waits.exchange(0), xns = g_xfer_wait_ns.exchange(0);
+            std::fprintf(stderr, "[threads] vsync %llu: %.1f vsync/s, VU stage %.0f%%, GS stage %.0f%%, draw stage %.0f%%, game waits for the GS %.0f%%, drains %.0f%%, "
+                         "transfers waiting for the drawing %.1f a vsync (%.0f%%)\n",
                          static_cast<unsigned long long>(vsyncs_), 60.0 / secs, vu * 1e-7 / secs, gs * 1e-7 / secs, dr * 1e-7 / secs,
-                         wait_ns_ * 1e-7 / secs, drain_ns_ * 1e-7 / secs);
+                         wait_ns_ * 1e-7 / secs, drain_ns_ * 1e-7 / secs, xw / 60.0, xns * 1e-7 / secs);
             stats_t0_ = now;
             wait_ns_ = drain_ns_ = 0;
         }
@@ -465,8 +470,9 @@ GsThreads g_gs_thread;
 // (the replica's thread) An image transfer waits for the drawing's thread only when that thread may still read or write
 // the memory it writes, out of order. The drawing touches the local memory:
 //   - for a render target's rows an upload marked: it reads them when it next draws into the target, samples it or
-//     shows it (the rows marked are kept here, from the backend's own list whenever the drawing is idle; "hot" once a
-//     primitive or vsync handed on may read them);
+//     shows it (the rows marked are kept here, from the backend's own list whenever the drawing is idle; their bytes
+//     "hot" once a primitive handed on may sample them or a vsync show them -- reloading them alone does not: see
+//     note_target);
 //   - for a texture inside rows the GPU drew: it downloads the target and decodes the texture again; and for a T8
 //     sampled from inside a target, its CLUT;
 //   - when a target is made, grown or redrawn in another width: it may download its neighbours.
@@ -480,13 +486,20 @@ struct Target {
     uint32_t dlo, dhi;          // the bytes drawn since a transfer last rewrote them (the backend's drawn rows)
 };
 struct Pending {
-    uint32_t lo, hi;  // a target's rows an upload marked (their union, as the backend keeps them)
-    bool hot;         // something handed on may read them
+    uint32_t lo, hi;    // a target's rows an upload marked (their union, as the backend keeps them)
+    uint32_t hlo, hhi;  // (hot) the bytes among them something handed on may read (a texture or CLUT sampled, a frame shown)
+    void heat(uint32_t a, uint32_t b) {
+        a = std::max(a, lo), b = std::min(b, hi);
+        if (a >= b) return;
+        if (hhi <= hlo) hlo = a, hhi = b;
+        else hlo = std::min(hlo, a), hhi = std::max(hhi, b);
+    }
 };
 std::vector<Target> g_targets;
 std::vector<MemRange> g_reread;  // (since the drawing was last idle) the textures and CLUTs it may read
 std::vector<Pending> g_pending;
-bool g_download = false;  // (since the drawing was last idle) it may download a target to the memory
+bool g_download = false;  // (since the drawing was last idle) it may download a target to the memory (one made or grown)
+std::vector<MemRange> g_dl_rows;  // (since the drawing was last idle) the targets' rows it may download for a texture
 uint64_t g_gen = 0;        // bumped when the targets' or the marked rows' bounds change (note_reread's last answer stands)
 std::vector<std::pair<uint32_t, uint32_t>> g_pending_scratch;
 
@@ -507,19 +520,17 @@ bool in_target(uint32_t lo, uint32_t hi) {
 void drawing_idle() {
     g_reread.clear();
     g_download = false;
+    g_dl_rows.clear();
     g_backend->pending_uploads(g_pending_scratch);
     g_pending.clear();
-    for (const auto& [lo, hi] : g_pending_scratch) g_pending.push_back({lo, hi, false});
+    for (const auto& [lo, hi] : g_pending_scratch) g_pending.push_back({lo, hi, 0, 0});
     ++g_gen;
 }
 
-// something handed on may read the marked rows of the targets in [lo, hi)
+// something handed on may read the bytes [lo, hi) of the targets: their marked rows there, reloaded first, read for good
+// (the rest of the marked rows, reloaded too, are reloaded again by a later transfer's own item: no hazard)
 void heat(uint32_t lo, uint32_t hi) {
-    for (const Target& t : g_targets) {
-        if (t.lo >= hi || t.hi <= lo) continue;
-        for (Pending& q : g_pending)
-            if (q.lo < t.hi && q.hi > t.lo) q.hot = true;
-    }
+    for (Pending& q : g_pending) q.heat(lo, hi);
 }
 
 // a buffer's bytes from block `bp`, `bw` x 64 pixels wide, rows y .. y + rows, in format `psm`, by whole rows of pages (as
@@ -582,8 +593,9 @@ void note_target(const gs::Primitive& p) {
         t->psm = psm;
         ++g_gen;
     }
-    for (Pending& q : g_pending)  // (the backend reads all its marked rows before drawing)
-        if (q.lo < t->hi && q.hi > t->lo) q.hot = true;
+    // (the backend reads its marked rows before drawing, but that does not make them hot: a later transfer's bytes read
+    // there early are read again when its own item marks them, and what is drawn over them in between is lost then in
+    // order too -- only what samples or shows the target's image reads them for good)
 }
 
 MemRange tex_range(uint64_t tex0) {
@@ -621,10 +633,12 @@ bool note_reread(const gs::Primitive& p) {
         const uint32_t tpsm = static_cast<uint32_t>((tex0 >> 20) & 0x3f), cbp = static_cast<uint32_t>((tex0 >> 37) & 0x3fff);
         const MemRange c = {cbp * 256, cbp * 256 + 2048};  // (256 entries of 32 bits, an offset CSA's 16 at most)
         const bool upper = tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c, clut = tpsm == 0x13 || tpsm == 0x14 || upper;
-        bool drawn = false;
-        for (const Target& t : g_targets)
+        bool drawn = false, clut_drawn = false;
+        for (const Target& t : g_targets) {
             if (t.dlo < r.hi && t.dhi > r.lo && t.dlo < t.dhi && !(upper && t.psm == 0x01)) drawn = true;
-        if (clut) heat(c.lo, c.hi);
+            if (t.dlo < c.hi && t.dhi > c.lo && t.dlo < t.dhi) clut_drawn = true;
+        }
+        if (clut && clut_drawn) heat(c.lo, c.hi);  // (a CLUT in rows the GPU drew: read from the target's image)
         // (a 32-bit texture from a 32-bit target's page, as wide as it or inside one page: sampled from the target's
         // image, its marked rows read first -- no download, no decode)
         const uint32_t tbp = static_cast<uint32_t>(tex0 & 0x3fff), tbw = static_cast<uint32_t>((tex0 >> 14) & 0x3f);
@@ -632,7 +646,7 @@ bool note_reread(const gs::Primitive& p) {
         for (const Target& t : g_targets)
             if (drawn && tbp * 256 >= t.lo && tbp * 256 < t.hi && tpsm <= 0x01 && t.psm <= 0x01 && (tbw == t.fbw || one_page) &&
                 (tbp * 256 - t.lo) % 8192 == 0) {
-                heat(r.lo, r.hi);
+                heat(std::max(r.lo, t.lo), std::min(r.hi, t.hi));  // (that target's image only: a TH past it reads no memory)
                 drawn = false;
             }
         if (drawn) {
@@ -640,12 +654,30 @@ bool note_reread(const gs::Primitive& p) {
             keep(r);
             if (clut) keep(c);
             touch = true;
+            // the rows a download for it rewrites: the targets' whole rows of pages over its pages (VkGs::draw_split's
+            // spans, a page row more), and over its CLUT
+            const bool t32 = tpsm <= 0x01 || upper, t16 = tpsm == 0x02 || tpsm == 0x0a || tpsm == 0x30 || tpsm == 0x31 || tpsm == 0x32 || tpsm == 0x3a;
+            const uint32_t pw = t32 || t16 ? 64 : 128, ph = t32 ? 32 : t16 ? 64 : tpsm == 0x14 ? 128 : 64;
+            const uint32_t tw = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 26) & 0xf)), th = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 30) & 0xf));
+            const uint32_t ppr = std::max(1u, tbw * 64 / pw), prow = (th + ph - 1) / ph - 1, pcol = (tw + pw - 1) / pw;
+            const uint32_t hi = std::max({r.hi, tbp * 256 + (prow * ppr + pcol) * 8192 + 8192, tbp * 256 + (prow * ppr + std::max(ppr, pcol)) * 8192});
+            const MemRange spans[2] = {{r.lo, hi}, c};
+            for (int k = 0; k < (clut ? 2 : 1); ++k) {
+                const MemRange x = spans[k];
+                for (const Target& t : g_targets) {
+                    if (t.lo >= x.hi || t.hi <= x.lo || t.fbw == 0) continue;
+                    const uint32_t rb = t.fbw * 8192;
+                    const MemRange d = {t.lo + (std::max(x.lo, t.lo) - t.lo) / rb * rb, t.lo + ((std::min(x.hi, t.hi) - t.lo) / rb + 1) * rb};
+                    bool have = false;
+                    for (const MemRange& e : g_dl_rows) have = have || (e.lo <= d.lo && e.hi >= d.hi);
+                    if (!have) g_dl_rows.push_back(d);
+                }
+            }
         }
     };
     if (p.tex != nullptr) check(p.st.tex0);
     for (int l = 0; l < 3; ++l)
         if (p.mip_tex[l] != nullptr) check(p.mip_tex0[l]);
-    if (touch) g_download = true;
     last_gen = g_gen, last_touch = touch;
     std::memcpy(last_tex, tex, sizeof tex);
     return touch;
@@ -734,7 +766,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
                 const uint32_t lo = static_cast<uint32_t>(fb & 0x1ff) * 32 * 256;
                 for (Pending& q : g_pending)
                     for (const Target& t : g_targets)
-                        if (t.lo == lo && q.lo < t.hi && q.hi > t.lo) q.hot = true;
+                        if (t.lo == lo) q.heat(t.lo, t.hi);
             }
             g_gs_thread.draw_.flush();
         } else {
@@ -942,6 +974,16 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
     }
 }
 
+// (the GS stage's thread) a transfer waits until the drawing is idle
+void xfer_wait_idle() {
+    const auto t0 = std::chrono::steady_clock::now();
+    gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
+    drawing_idle();
+    g_xfer_waits.fetch_add(1, std::memory_order_relaxed);
+    g_xfer_wait_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
+                             std::memory_order_relaxed);
+}
+
 void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
@@ -1007,8 +1049,7 @@ void gpu_install() {
             it.kind = DrawStage::kStore;
             it.a[0] = bp, it.a[1] = bw, it.a[2] = psm;
             g_gs_thread.draw_.flush();
-            gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
-            drawing_idle();
+            xfer_wait_idle();
         });
         gs::set_upload_hook([](uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
             if (!g_gs_thread.split()) {
@@ -1042,8 +1083,8 @@ void gpu_install() {
             static const int wait_all = std::getenv("RAC2_WAIT_ALL") != nullptr ? std::atoi(std::getenv("RAC2_WAIT_ALL")) : 0;
             bool wait = wait_all == 1 || (wait_all == 2 && target) || (wait_all == 3 && !target) || overlaps(g_reread, m.lo, m.hi);
             if (target) {
-                wait = wait || g_download;
-                for (const Pending& q : g_pending) wait = wait || (q.hot && q.lo < m.hi && q.hi > m.lo);
+                wait = wait || g_download || overlaps(g_dl_rows, m.lo, m.hi);
+                for (const Pending& q : g_pending) wait = wait || (q.hlo < m.hi && q.hhi > m.lo);
             }
             if (!target && !wait) return;  // (nothing the drawing reads or writes)
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
@@ -1053,8 +1094,7 @@ void gpu_install() {
             std::memcpy(it.a, a, sizeof a);
             g_gs_thread.draw_.flush();
             if (wait) {
-                gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
-                drawing_idle();
+                xfer_wait_idle();
                 return;
             }
             // (handed on: its rows marked in each target, joined to those already marked there, not hot yet)
@@ -1064,7 +1104,7 @@ void gpu_install() {
                 Pending* q = nullptr;
                 for (Pending& e : g_pending)
                     if (e.lo < t.hi && e.hi > t.lo) q = &e;
-                if (q == nullptr) g_pending.push_back({lo, hi, false});
+                if (q == nullptr) g_pending.push_back({lo, hi, 0, 0});
                 else q->lo = std::min(q->lo, lo), q->hi = std::max(q->hi, hi);
                 ++g_gen;
             }

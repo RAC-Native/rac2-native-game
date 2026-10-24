@@ -3,11 +3,16 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_prof.h>
+#include <runtime/ee/ps2_fpu.h>
 
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstddef>
+#include <string>
+#include <memory>
+#include <algorithm>
 #include <array>
 #include <map>
 #include <set>
@@ -369,7 +374,224 @@ void drain() {
     fb.done(v.run);
 }
 
+namespace {
+// A step that ran `n` instructions from pc t straight on and jumped back to t, through code that writes nothing but the pc (NOPs and
+// branches, the tests of the branches it passed false with the registers as they are now): the registers are as they were before the
+// step, the program spins on them waiting for the EE (the loop at 0x01e of the skinning program: `ibeq vi0, vi1, 0x022; nop; b 0x01e; nop`)
+bool spin_iteration(const Vu0& v, uint32_t t, uint64_t n) {
+    if (n < 2 || n > 16 || t + n > v.micro.size()) return false;
+    for (uint32_t k = 0; k < n; ++k) {
+        const uint64_t w = v.micro[t + k];
+        const uint32_t lo = static_cast<uint32_t>(w), up = static_cast<uint32_t>(w >> 32);
+        if (up != 0x2ffu) return false;  // (upper NOP, no I / E / M / D / T bit)
+        if (lo == 0x8000033cu) {  // lower NOP
+            if (k == n - 2) return false;
+            continue;
+        }
+        if ((lo & 0x80000000u) != 0 || k == n - 1) return false;  // (no other lower op; no branch in the last delay slot)
+        const uint32_t op = (lo >> 25) & 0x7f;
+        int32_t imm = static_cast<int32_t>(lo & 0x7ff);
+        if (imm & 0x400) imm -= 0x800;
+        const uint32_t target = static_cast<uint32_t>(static_cast<int32_t>(t + k) + 1 + imm) & 0xffff;
+        const int16_t a = v.st.vi[(lo >> 11) & 15], b = v.st.vi[(lo >> 16) & 15];
+        bool taken;
+        switch (op) {
+        case 0x20: taken = true; break;
+        case 0x28: taken = a == b; break;
+        case 0x29: taken = a != b; break;
+        case 0x2c: taken = a < 0; break;
+        case 0x2d: taken = a > 0; break;
+        case 0x2e: taken = a <= 0; break;
+        case 0x2f: taken = a >= 0; break;
+        default: return false;
+        }
+        if (k == n - 2) return taken && target == t;  // the jump back
+        if (taken) return false;
+    }
+    return false;
+}
+}  // namespace
+
+namespace {
+// Testing: the releases of the VU0 program (each run_until_blocked: the state it starts from and the one it leaves), recorded
+// (RAC2_VU0_RECORD=<file>:<skip>: 4000 of them after the first <skip>) and run again (replay_releases): a fixed benchmark of the VU0
+// ports, checked against the run that recorded them.
+constexpr size_t kRegBytes = offsetof(VUState, mem);
+constexpr uint32_t kRecords = 4000;
+void put_state(FILE* f, const VUState& st, const VuPipe& p) {
+    std::fwrite(&st, 1, kRegBytes, f);
+    std::fwrite(st.mem.data(), 1, 4096, f);
+    std::fwrite(&p, sizeof p, 1, f);
+}
+bool get_state(FILE* f, VUState& st, VuPipe& p) {
+    return std::fread(&st, 1, kRegBytes, f) == kRegBytes && std::fread(st.mem.data(), 1, 4096, f) == 4096 && std::fread(&p, sizeof p, 1, f) == 1;
+}
+struct Recorder {
+    FILE* f = nullptr;
+    uint64_t skip = 0, n = 0;
+    uint32_t written = 0;
+    Recorder() {
+        const char* e = std::getenv("RAC2_VU0_RECORD");
+        if (e == nullptr) return;
+        std::string path(e);
+        if (const size_t c = path.rfind(':'); c != std::string::npos) {
+            skip = std::strtoull(path.c_str() + c + 1, nullptr, 10);
+            path.resize(c);
+        }
+        f = std::fopen(path.c_str(), "wb");
+    }
+};
+Recorder& recorder() {
+    static Recorder r;
+    return r;
+}
+}  // namespace
+
+void run_until_blocked_impl();
 void run_until_blocked() {
+    Recorder& rec = recorder();
+    if (rec.f == nullptr || rec.n++ < rec.skip) {
+        run_until_blocked_impl();
+        return;
+    }
+    Vu0& v = global();
+    std::fwrite(v.micro.data(), 8, v.micro.size(), rec.f);
+    put_state(rec.f, v.st, v.run.pipe());
+    run_until_blocked_impl();
+    put_state(rec.f, v.st, v.run.pipe());
+    if (++rec.written == kRecords) {
+        std::fclose(rec.f);
+        rec.f = nullptr;
+        std::fprintf(stderr, "[vu0] %u releases recorded\n", kRecords);
+    }
+}
+
+void register_generated_programs();
+
+int replay_releases(const char* path) {
+    register_generated_programs();
+    ps2fpu::enter_ee_rounding();  // (the EE thread's float mode, which the VU0 programs run in)
+    struct Rec {
+        std::array<uint64_t, 512> micro;
+        VUState st0, st1;
+        VuPipe p0, p1;
+    };
+    std::vector<std::unique_ptr<Rec>> recs;
+    if (FILE* f = std::fopen(path, "rb")) {
+        for (;;) {
+            auto r = std::make_unique<Rec>();
+            if (std::fread(r->micro.data(), 8, 512, f) != 512 || !get_state(f, r->st0, r->p0) || !get_state(f, r->st1, r->p1)) break;
+            recs.push_back(std::move(r));
+        }
+        std::fclose(f);
+    }
+    if (recs.empty()) return 1;
+    Vu0& v = global();
+    uint64_t bad = 0;
+    double best = 1e30;
+    double best_setup = 1e30;
+    const int reps = std::getenv("RAC2_VU0_REPLAY_REPS") != nullptr ? std::atoi(std::getenv("RAC2_VU0_REPLAY_REPS")) : 60;
+    const bool run_only = std::getenv("RAC2_VU0_REPLAY_REPS") != nullptr;  // (profiling: no setup-only passes)
+    for (int rep = 0; rep < reps; ++rep) {
+        const bool setup_only = !run_only && (rep & 1) != 0;  // (every other pass: the restoring alone, subtracted)
+        const auto t0 = std::chrono::steady_clock::now();
+        for (const auto& r : recs) {
+            if (v.micro != r->micro) {
+                v.micro = r->micro;
+                ++g_micro_gen;
+            }
+            std::memcpy(static_cast<void*>(&v.st), &r->st0, kRegBytes);
+            std::memcpy(v.st.mem.data(), r->st0.mem.data(), 4096);
+            v.run.start(v.st, v.micro.data(), v.micro.size(), r->p0.pc, port_for(r->p0.pc));
+            v.run.set_resolver(port_for);
+            v.run.set_pipe(r->p0);
+            if (setup_only) continue;
+            run_until_blocked_impl();
+            if (rep == 0) {
+                const VuPipe& a = v.run.pipe();
+                const VuPipe& b = r->p1;
+                const bool same = std::memcmp(&v.st, &r->st1, offsetof(VUState, mac_visible)) == 0 && std::memcmp(v.st.mem.data(), r->st1.mem.data(), 4096) == 0 &&
+                                  a.pc == b.pc && a.issued == b.issued && a.cycle == b.cycle && a.halted == b.halted && a.q_pending == b.q_pending &&
+                                  a.q_ready == b.q_ready && a.vi_hz_reg == b.vi_hz_reg && std::memcmp(a.ring_cycle, b.ring_cycle, sizeof a.ring_cycle) == 0 &&
+                                  [&] {  // (a lane's landing cycle as far as it can still stall: one in the past is any one in the past)
+                                      for (int k = 0; k < 32; ++k)
+                                          for (int l = 0; l < 4; ++l)
+                                              if (std::max(a.vf_ready[k][l], a.cycle) != std::max(b.vf_ready[k][l], b.cycle)) return false;
+                                      return true;
+                                  }();
+                if (!same && bad++ < 5) std::fprintf(stderr, "[vu0-replay] release %zu differs (pc %03x / %03x, issued %llu / %llu)\n", static_cast<size_t>(&r - &recs[0]), a.pc, b.pc,
+                                                      static_cast<unsigned long long>(a.issued), static_cast<unsigned long long>(b.issued));
+            }
+        }
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / static_cast<double>(recs.size());
+        double& b = setup_only ? best_setup : best;
+        if (ns < b) b = ns;
+    }
+    if (vuprof::enabled()) vuprof::report();
+    std::printf("vu0 replay: %zu releases, %llu differ, %.1f ns per release (%.1f with restoring the state)\n", recs.size(), static_cast<unsigned long long>(bad),
+                best - best_setup, best);
+    return bad == 0 ? 0 : 1;
+}
+
+namespace {
+// The length of the loop at t that jumps back to t (0: none within 16 instructions).
+uint32_t spin_length(const Vu0& v, uint32_t t) {
+    for (uint32_t k = 0; k < 15 && t + k < v.micro.size(); ++k) {
+        const uint32_t lo = static_cast<uint32_t>(v.micro[t + k]);
+        if ((v.micro[t + k] >> 63) != 0 || (lo & 0x80000000u) != 0) continue;  // (an I bit: no lower op; a special lower op)
+        const uint32_t op = (lo >> 25) & 0x7f;
+        if (op != 0x20 && op != 0x28 && op != 0x29 && (op < 0x2c || op > 0x2f)) continue;
+        int32_t imm = static_cast<int32_t>(lo & 0x7ff);
+        if (imm & 0x400) imm -= 0x800;
+        if (static_cast<uint32_t>(static_cast<int32_t>(t + k) + 1 + imm) == t) return k + 2;
+    }
+    return 0;
+}
+// A turn of the spin loop of `len` instructions at the pipeline's pc, as the ports and the interpreter leave the pipeline: `len` more
+// instructions and cycles (no stall: nothing in it reads a VF register or Q), the cycles and the flags of the last four instructions in the
+// rings, Q landed if due by the end, the turn's backward jump taken.
+void spin_turn(const Vu0& v, VuPipe& p, float& q, uint32_t len) {
+    const uint64_t iss = p.issued, c0 = p.cycle;
+    uint64_t cyc[4 + 16];
+    for (uint32_t a = 0; a < 4; ++a) cyc[a] = p.ring_cycle[(iss + a) & 3];
+    for (uint32_t a = 0; a < len; ++a) cyc[4 + a] = c0 + a;
+    for (uint32_t a = 0; a < 4; ++a) {
+        const size_t at = (iss + len + a) & 3;
+        p.ring_cycle[at] = cyc[len + a];
+        if (len + a >= 4) {
+            p.mac_ring[at] = v.st.macflag;
+            p.status_ring[at] = v.st.statusflag;
+            p.clip_ring[at] = v.st.clipflag;
+        }
+    }
+    p.cycle = c0 + len;
+    p.issued = iss + len;
+    if (p.q_pending && p.cycle > p.q_ready) {
+        q = p.q_next;
+        p.q_pending = false;
+    }
+    p.back_jump = true;
+}
+// (testing, RAC2_VU0_SPIN_CHECK=1) the turn done as above, then run: the same pipeline?
+bool spin_check_pending = false;
+VuPipe spin_expect;
+float spin_expect_q = 0.0f;
+void spin_check_after(const Vu0& v, uint32_t after) {
+    spin_check_pending = false;
+    const VuPipe& a = v.run.pipe();
+    const VuPipe& b = spin_expect;
+    const bool same = a.pc == b.pc && after == b.pc && a.issued == b.issued && a.cycle == b.cycle && a.q_pending == b.q_pending && v.st.q == spin_expect_q &&
+                      std::memcmp(a.ring_cycle, b.ring_cycle, sizeof a.ring_cycle) == 0 && a.vi_hz_reg == b.vi_hz_reg && a.back_jump == b.back_jump;
+    static uint64_t n_ok = 0, n_bad = 0;
+    ++(same ? n_ok : n_bad);
+    if ((!same && n_bad < 10) || ((n_ok + n_bad) & 0xfffff) == 0)
+        std::fprintf(stderr, "[vu0-spin] %llu spin turns as run, %llu not (pc %03x: issued %llu / %llu, cycle %llu / %llu)\n", static_cast<unsigned long long>(n_ok),
+                     static_cast<unsigned long long>(n_bad), a.pc, static_cast<unsigned long long>(a.issued), static_cast<unsigned long long>(b.issued),
+                     static_cast<unsigned long long>(a.cycle), static_cast<unsigned long long>(b.cycle));
+}
+}  // namespace
+
+void run_until_blocked_impl() {
     Vu0& v = global();
     vuprof::Scope prof(0);
     const uint64_t i0 = v.run.pipe().issued;
@@ -396,6 +618,7 @@ void run_until_blocked() {
     };
     static Seen seen[8];
     int nseen = 0;
+    spin_check_pending = false;
     for (uint64_t n = 0; n < 50'000'000 && v.run.running(); ++n) {
         const uint32_t before = v.run.pc();
         const bool stepped = [&] {
@@ -412,6 +635,7 @@ void run_until_blocked() {
             return;
         }
         const uint32_t after = v.run.pc();
+        if (spin_check_pending) spin_check_after(v, after);
         if (after < before || v.run.pipe().back_jump) {  // (a fast port runs on to its backward jump: it says so)
             int k = 0;
             while (k < nseen && seen[k].target != after) ++k;
@@ -426,6 +650,22 @@ void run_until_blocked() {
             seen[k].vi = v.st.vi;
             seen[k].vf = v.st.vf;
             seen[k].acc = v.st.acc;
+            // the jump went back into a loop that only spins (NOPs and branches, its exits not taken with these registers): its next
+            // turn ends here again with the registers as just recorded, which the search above then finds -- that turn's effect
+            // on the pipeline (the instruction and cycle counts) done without running it
+            if (const uint32_t len = spin_length(v, after); len != 0 && v.run.pipe().vi_hz_reg < 0 && !v.run.pipe().branch_pending &&
+                v.run.pipe().kick_delay == 0 && !v.run.pipe().halt_pending && spin_iteration(v, after, len)) {
+                static const bool check = std::getenv("RAC2_VU0_SPIN_CHECK") != nullptr;  // testing: the turn run, compared
+                if (check) {
+                    spin_check_pending = true;
+                    spin_expect = v.run.pipe();
+                    spin_expect_q = v.st.q;
+                    spin_turn(v, spin_expect, spin_expect_q, len);
+                    continue;
+                }
+                spin_turn(v, v.run.pipe_mut(), v.st.q, len);
+                return;
+            }
         }
     }
 }

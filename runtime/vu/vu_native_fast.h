@@ -88,6 +88,69 @@ VUN_INLINE I4 fin(FlagRegs& f, I4 v) {
     return r;
 }
 
+// The flag work of a run of FMAC ops whose flags nothing looks at until the run's last op (vu2cpp_fast.py: no exit, flag read or
+// other flag writer in between): the ops before the last only keep their lane sets as vector masks (fin_acc0 / fin_acc), and the last
+// (fin_end) sets the MAC flag from its own lanes and the status flag's sticky bits from all of them -- the same flags as one fin per op
+// (the MAC flag is the last op's; the status flag's low bits the last op's, its sticky bits the OR of every op's).
+struct FinAcc {
+    I4 z, s, u, o;  // (lanes: zero, sign, underflow, overflow; only bit 31 of each lane counts)
+};
+template <int M>
+VUN_INLINE I4 fin_mask() {
+    return _mm_set_epi32((M & 8) != 0 ? -1 : 0, (M & 4) != 0 ? -1 : 0, (M & 2) != 0 ? -1 : 0, (M & 1) != 0 ? -1 : 0);
+}
+// the result clamped (as fin) and its four lane sets
+template <int M>
+VUN_INLINE I4 fin_sets(I4 v, I4& z, I4& sg, I4& u, I4& o) {
+    const I4 expm = _mm_set1_epi32(0x7f800000);
+    const I4 e = _mm_and_si128(v, expm);
+    const I4 isz = _mm_cmpeq_epi32(e, _mm_setzero_si128());
+    const I4 isi = _mm_cmpeq_epi32(e, expm);
+    const I4 sgn = _mm_and_si128(v, _mm_set1_epi32(static_cast<int>(0x80000000u)));
+    I4 r = _mm_andnot_si128(_mm_and_si128(isz, _mm_set1_epi32(0x7fffffff)), v);
+    r = _mm_or_si128(_mm_andnot_si128(isi, r), _mm_and_si128(isi, _mm_or_si128(sgn, _mm_set1_epi32(0x7f7fffff))));
+    const I4 nz = _mm_cmpeq_epi32(_mm_and_si128(v, _mm_set1_epi32(0x007fffff)), _mm_setzero_si128());
+    if constexpr (M == 15) {
+        z = isz; sg = v; u = _mm_andnot_si128(nz, isz); o = isi;
+    } else {
+        const I4 m = fin_mask<M>();
+        z = _mm_and_si128(isz, m); sg = _mm_and_si128(v, m); u = _mm_and_si128(_mm_andnot_si128(nz, isz), m); o = _mm_and_si128(isi, m);
+    }
+    return r;
+}
+template <int M>
+VUN_INLINE I4 fin_acc0(FinAcc& a, I4 v) {
+    return fin_sets<M>(v, a.z, a.s, a.u, a.o);
+}
+template <int M>
+VUN_INLINE I4 fin_acc(FinAcc& a, I4 v) {
+    I4 z, sg, u, o;
+    const I4 r = fin_sets<M>(v, z, sg, u, o);
+    a.z = _mm_or_si128(a.z, z); a.s = _mm_or_si128(a.s, sg); a.u = _mm_or_si128(a.u, u); a.o = _mm_or_si128(a.o, o);
+    return r;
+}
+VUN_INLINE uint32_t fin_nibbles(I4 z, I4 sg, I4 u, I4 o) {
+    const uint32_t zm = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(z)));
+    const uint32_t sm = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(sg)));
+    const uint32_t um = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(u)));
+    const uint32_t om = static_cast<uint32_t>(_mm_movemask_ps(_mm_castsi128_ps(o)));
+    return zm | (sm << 4) | (um << 8) | (om << 12);
+}
+VUN_INLINE uint32_t fin_status4(uint32_t x) {
+    const uint32_t t = (x | (x >> 1) | (x >> 2) | (x >> 3)) & 0x1111u;
+    return ((t * 0x1248u) >> 12) & 15u;
+}
+template <int M>
+VUN_INLINE I4 fin_end(FlagRegs& f, const FinAcc& a, I4 v) {
+    I4 z, sg, u, o;
+    const I4 r = fin_sets<M>(v, z, sg, u, o);
+    const uint32_t x = fin_nibbles(z, sg, u, o);
+    f.macflag = ((x & 0x1111u) << 3) | ((x & 0x2222u) << 1) | ((x & 0x4444u) >> 1) | ((x & 0x8888u) >> 3);
+    const uint32_t xs = fin_nibbles(_mm_or_si128(a.z, z), _mm_or_si128(a.s, sg), _mm_or_si128(a.u, u), _mm_or_si128(a.o, o));
+    f.statusflag = (f.statusflag & 0xfc0) | fin_status4(x) | (fin_status4(xs) << 6);
+    return r;
+}
+
 }  // namespace rac2::vun
 
 #endif

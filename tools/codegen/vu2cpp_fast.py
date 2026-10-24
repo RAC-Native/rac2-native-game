@@ -151,6 +151,10 @@ class Gen:
         self.stats = dict(blocks=0, handoff_edges=0)
         self.mutate = None  # (testing the proof: a deliberately wrong generator: 'latency', 'qready', 'kick')
         self.debug_stop = False  # (debugging: every block boundary is an exit, so a test can compare there)
+        # superblocks (VU0: its programs branch every few instructions and run beside the EE, which waits on them): a block goes on
+        # along its forward edges (a branch not taken, a forward B, the next block's start) instead of jumping to the next block, so the
+        # stalls and latencies across them are known where the code is generated rather than kept in the VuPipe between blocks
+        self.superblocks = stop_back
 
     # ---- window helpers
     def win_load(self):
@@ -488,6 +492,13 @@ class Gen:
         out.append(f'    B{L0:03x}: {{')
         out.append('        @LIMIT@')
         pc = L0
+        scopes = 0  # (a superblock: the scopes opened where it went on past a branch)
+
+        def go_on(to):
+            """(superblocks) the block goes on at `to` instead of jumping to its block: a forward edge, within the length limit, no
+            kick / E bit in flight"""
+            return (self.superblocks and to > pc and to in self.I and B.j < SUPER_MAX and B.kick is None and B.halt_in is None)
+
         while True:
             if pc not in self.I:
                 out += self.exit_code(B, B.j, f'0x{pc:x}')
@@ -515,11 +526,21 @@ class Gen:
                     else: pce = 'jt'
                     out += self.exit_code(B, n, pce, halted=True)
                     break
+                if k == 'b' and go_on(br['target']):
+                    out.append(f'        {{')
+                    scopes += 1
+                    pc = br['target']
+                    continue
                 if k in ('b', 'bal'):
                     out += self.edge(B, br['target'], n, ds_pc, True)
                 elif k == 'bc':
                     out.append(f'        if (tk)')
                     out += self.edge(B, br['target'], n, ds_pc, True)
+                    if go_on(fall):
+                        out.append(f'        {{')
+                        scopes += 1
+                        pc = fall
+                        continue
                     out += self.edge(B, fall, n)
                 else:
                     ind = B.ind
@@ -539,9 +560,10 @@ class Gen:
             if halted:
                 out += self.exit_code(B, B.j, f'0x{pc:x}', halted=True)
                 break
-            if B.halt_in is None and B.kick is None and pc in self.leaders:
+            if B.halt_in is None and B.kick is None and pc in self.leaders and not (self.superblocks and pc in self.I and B.j < SUPER_MAX):
                 out += self.edge(B, pc, B.j)
                 break
+        out += ['        }'] * scopes
         out.append('    }')
         # the instruction budget (VuPipe::issue_limit): a block that would run past it is left to the exact step
         # function, which stops exactly where the caller does
@@ -554,6 +576,7 @@ class Gen:
         B0.writes = {}
         ex = self.state_stores(B0, 0, f'0x{L0:03x}', False, False)  # (the state as the block found it, then one exact step)
         chk += ex + ['            if (iss >= p.issue_limit) return p.pc < p.size;', f'            return {self.exact}(s, p);', '        }']
+        out = defer_flags(out)
         i = out.index('        @LIMIT@')
         out[i:i + 1] = ['        ' + chk[0]] + chk[1:]
         return out
@@ -587,6 +610,7 @@ class Gen:
         o.append(f'    default: return {self.exact}(s, p);')
         o.append('    }')
         o.append('    FlagRegs f;')
+        o.append('    [[maybe_unused]] FinAcc fa;')
         o.append('    f.macflag = s.macflag; f.statusflag = s.statusflag; f.clipflag = s.clipflag; f.q = s.q;')
         o.append('    uint64_t iss = p.issued;')
         o.append('    uint64_t cyc = p.cycle;')
@@ -607,11 +631,43 @@ class Gen:
         return '\n'.join(o)
 
 
+SUPER_MAX = 48  # (the instructions of a superblock)
+FIN_RE = re.compile(r'\bfin<(\d+)>\(f, ')
+FLAG_SEEN_RE = re.compile(r'f\.macflag|f\.statusflag|\(f[,)]|\bgoto\b|\breturn\b|\bif \(tk\)|\bswitch\b|@LIMIT@')
+
+
+def defer_flags(lines):
+    """a run of FMAC ops (fin) with nothing between them that sees or changes the flags (an exit, a jump, a flag read or another flag
+    writer): the ops before the run's last keep their flag lanes as masks (fin_acc0 / fin_acc), the last sets the flags from all of them
+    (fin_end, vu_native_fast.h), so the flag registers come out as with one fin per op"""
+    out = list(lines)
+    run = []
+
+    def close():
+        if len(run) > 1:
+            for n, i in enumerate(run[:-1]):
+                out[i] = FIN_RE.sub(lambda m: f'fin_acc{"0" if n == 0 else ""}<{m.group(1)}>(fa, ', out[i], count=1)
+            out[run[-1]] = FIN_RE.sub(lambda m: f'fin_end<{m.group(1)}>(f, fa, ', out[run[-1]], count=1)
+        run.clear()
+
+    for i, ln in enumerate(out):
+        if FIN_RE.search(ln):
+            if FLAG_SEEN_RE.search(FIN_RE.sub('', ln)):
+                close()
+                continue
+            run.append(i)
+        elif FLAG_SEEN_RE.search(ln):
+            close()
+    close()
+    return out
+
+
 def gen_fast(mem, first, last, name, entries, exact, stop_back, size=512, debug_stop=False, mutate=None):
     global MUTATE
     MUTATE = mutate
     g = Gen(mem, first, last, name, entries, exact, stop_back, size)
     g.debug_stop = debug_stop
+    g.superblocks = g.superblocks and not debug_stop
     code = g.run()
     sys.stderr.write(f'[vu2cpp --fast] {name}: {g.stats["blocks"]} blocks, {g.stats["handoff_edges"]} hand-off edges, reads {g.reads}\n')
     return code

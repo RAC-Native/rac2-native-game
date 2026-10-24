@@ -126,6 +126,8 @@ public:
     bool ported() const { return native_ != nullptr; }
     // a port that leaves its code goes on as the port `r` finds for the pc there, else on the interpreter
     void set_resolver(VuResolve r) { resolve_ = r; }
+    void set_pipe(const VuPipe& p) { p_ = p; }  // (testing: a recorded run resumed, vu0::replay_releases)
+    VuPipe& pipe_mut() { return p_; }           // (vu0: the turns of a spin loop counted without running them)
 
 private:
     VUState* st_ = nullptr;

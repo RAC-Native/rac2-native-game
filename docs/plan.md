@@ -43,10 +43,21 @@ The game is playable from the boot to every level on macOS arm64.
   `tools/codegen/vu` (entries, coverage and offsets from capture runs, none of the game's bytes), so a fresh setup
   gets the same recompiled VU programs (`tools/codegen/vu_capture.py` extends the recipes).
 * Speed: the game, VU1/VIF1, the GS replica and the drawing each run on their own thread. An image transfer waits for
-  the drawing only when the drawing may still read or write the memory it rewrites (`runtime/recomp/rc_gpu.cpp`). Consecutive triangles of one state go from the GS replica to the
+  the drawing only when the drawing may still read or write the memory it rewrites (`runtime/recomp/rc_gpu.cpp`): a
+  target's rows reloaded early are reloaded again by the transfer's own item, so only the bytes something queued
+  samples or shows count, and a download only the rows it rewrites. On level 22 that took the transfers that waited from
+  about 3 a vsync (the GS stage idle 35–45% of its time) to none, and the GS stage from ~99% to ~58% busy
+  (`RAC2_THREAD_STATS=1` counts them; levels 18 and 26 still wait once or three times a vsync for a CLUT the drawing may
+  decode again). Consecutive triangles of one state go from the GS replica to the
   drawing as one primitive (`RAC2_GS_RUNS=0`: one at a time); on level 22 that halves the drawing's time. The MRP
   (docs/mrp.md) draws the ties and shrubs from per-class templates and per-instance records, their vertices worked out
-  exactly by a vertex shader, and the mobys from per-structure templates on the VU1 stage. Most
+  exactly by a vertex shader, and the mobys from per-structure templates on the VU1 stage. The VU0 programs' fast
+  ports keep the MAC and status flags of a run of FMAC ops pending and work them out once (exact), run on through
+  not-taken branches as superblocks, and a VU0 program spinning in a wait loop for the EE takes its turns without
+  running them (`RAC2_VU0_SPIN_CHECK=1`: run and compared). The skinning on level 22 (EE `f_002e32a0` releasing VU0
+  ~25,000 times a vsync) stays the game thread's heaviest part: these gave a few percent of VU0's time, no measurable
+  frame rate. `RAC2_VU0_RECORD=<file>:<skip>` records 4,000 VU0 releases, `rac2-boot` with `RAC2_VU0_REPLAY=<file>`
+  replays, checks and times them. Most
   levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 114 fps; 1 second out of 51 dips below 60
   (at worst 56).
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling) and the vibration are set from a "Graphics" page added to the

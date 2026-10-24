@@ -18,6 +18,7 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
+#include <runtime/vu/vu_prof.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,7 @@ int main(int argc, char** argv) {
     setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
 #endif
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
+    if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
         std::fprintf(stderr, "usage: rac2-boot <iso> [--frames N] [--trace-syscalls] [--trace-iop]\n");
         return 2;
@@ -96,7 +98,8 @@ int main(int argc, char** argv) {
             rac2::rc::gpu_stop();
             rac2::vu0::fallback_report();
             rac2::vu1::fallback_report();
-    rac2::vu1::hand_verify_report();
+            rac2::vu1::hand_verify_report();
+            if (rac2::vuprof::enabled()) rac2::vuprof::report();
             return 0;
         }
     }
@@ -105,5 +108,6 @@ int main(int argc, char** argv) {
     rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
     rac2::vu1::fallback_report();
     rac2::vu1::hand_verify_report();
+    if (rac2::vuprof::enabled()) rac2::vuprof::report();  // (RAC2_VU_PROF=1)
     return 0;
 }
