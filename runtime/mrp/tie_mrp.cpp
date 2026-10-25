@@ -414,6 +414,58 @@ bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi) {
     return lo > 0.0 || hi < 0.0;
 }
 
+bool moby_q_bounds(const TieDraw& d, const TieGroup& g, float& qmin, float& qmax) {
+    using vun::f_of;
+    const TiePlan& pl = d.t->plan;
+    double plo[3] = {}, phi[3] = {}, slo = 0, shi = 0;
+    bool any = false, once = false, twice = false;
+    for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s)
+        for (uint32_t k = pl.strips[s].first; k < pl.strips[s].first + pl.strips[s].n; ++k) {
+            const size_t o = pl.vidx[k] & 0x7fffu;
+            if (o * 8 + 8 > d.mv.size()) return false;
+            const uint32_t* m = &d.mv[o * 8];
+            const double sz = std::fabs(static_cast<double>(static_cast<int32_t>(m[6]))) / 4096.0;
+            for (int c = 0; c < 3; ++c) {
+                const double x = static_cast<int32_t>(m[c]);
+                plo[c] = any ? std::min(plo[c], x) : x;
+                phi[c] = any ? std::max(phi[c], x) : x;
+            }
+            slo = any ? std::min(slo, sz) : sz;
+            shi = any ? std::max(shi, sz) : sz;
+            ((m[3] & kMobyQTwice) != 0 ? twice : once) = true;
+            any = true;
+        }
+    if (!any) return false;
+    // w: row 3's, plus row n's times the position's n
+    const double r[4] = {f_of(tie_lane(d.m.r0, 3)), f_of(tie_lane(d.m.r1, 3)), f_of(tie_lane(d.m.r2, 3)), f_of(tie_lane(d.m.r3c, 3))};
+    double wlo = r[3], whi = r[3];
+    for (int c = 0; c < 3; ++c) {
+        const double x = r[c] * plo[c], y = r[c] * phi[c];
+        wlo += std::min(x, y);
+        whi += std::max(x, y);
+    }
+    if (!std::isfinite(wlo) || !std::isfinite(whi)) return false;
+    const double mw = (std::fabs(wlo) + std::fabs(whi)) * 1e-4 + 1e-30;
+    wlo -= mw;
+    whi += mw;
+    if (!(wlo > 0.0 || whi < 0.0)) return false;
+    const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;  // (|w|)
+    const double num = std::fabs(static_cast<double>(vun::cop(d.num)));
+    const double qa = num / ahi, qb = num / alo;  // (|Q|)
+    double lo = 1e300, hi = 0;
+    if (once) {
+        lo = std::min(lo, slo * qa);
+        hi = std::max(hi, shi * qb);
+    }
+    if (twice) {
+        lo = std::min(lo, slo * qa * qa);
+        hi = std::max(hi, shi * qb * qb);
+    }
+    qmin = static_cast<float>(lo * (1.0 - 1e-4));
+    qmax = static_cast<float>(std::min(hi * (1.0 + 1e-4), 3.0e38));
+    return true;
+}
+
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
     using namespace vun;
     const TieTemplate& t = *d.t;

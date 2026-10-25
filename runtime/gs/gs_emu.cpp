@@ -986,7 +986,7 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         const mrp::TieGroup& g = pl.groups[gi];
         for (uint32_t k = g.ad_first; k < g.ad_first + g.ad_n; ++k) write_reg(pl.ad[k].first, pl.ad[k].second);
         write_reg(0x00, g.prim);
-        if (adc) continue;
+        if (adc || g.strip_n == 0) continue;  // (no triangle drawn: no primitive, as a kick's)
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
@@ -1005,9 +1005,16 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
                 const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
                 int lo = 0, hi = mxl;
                 double wlo, whi;
-                if (mrp::tie_w_bounds(d, g, wlo, whi)) {
+                float qmin = 0, qmax = 0;
+                bool known = false;
+                if (d.t->moby) {  // (a moby chunk's: |Q| from its record's positions)
+                    known = mrp::moby_q_bounds(d, g, qmin, qmax);
+                } else if (mrp::tie_w_bounds(d, g, wlo, whi)) {
                     const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;  // (|w|)
-                    const float qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
+                    qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
+                    known = true;
+                }
+                if (known) {
                     lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
                     hi = mip_level(p.st.tex1, qmin);
                     if (mip_two(p.st.tex1)) ++hi;

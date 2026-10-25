@@ -1790,7 +1790,18 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool tie = p.type == 9;
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
-        if (!tie_gpu_ || (bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr) || tie_base(*p.tie->t) == UINT32_MAX) {
+        // (a texture from a target: the texels the triangles sample decide only what is copied -- the whole texture here -- but
+        // from the target being drawn each triangle sees what the ones before it drew: those made here, one by one)
+        bool cpu = !tie_gpu_ || tie_base(*p.tie->t) == UINT32_MAX;
+        if (!cpu && bits(p.st.prim, 4, 1) != 0) {
+            const std::uint64_t tex0 = p.st.tex0;
+            const std::uint32_t tbp = bits(tex0, 0, 14);
+            Rt* src = rt_at(tbp * 256);
+            if (src != nullptr && tex_drawn(gs, *src, tbp, bits(tex0, 14, 6), bits(tex0, 20, 6), 1 << std::min(10u, bits(tex0, 26, 4)),
+                                            1 << std::min(10u, bits(tex0, 30, 4))))
+                cpu = src == rt_at(bits(p.st.frame, 0, 9) * 32 * 256);
+        }
+        if (cpu) {
             draw_tie_cpu(gs, p);
             return;
         }
@@ -1901,7 +1912,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                     // the texels the primitive may sample (all of the texture when they leave it: a wrap mode then decides)
                     const bool fst_t = bits(s.prim, 8, 1) != 0;
                     float u0 = 1e30f, v0 = 1e30f, u1 = -1e30f, v1 = -1e30f;
-                    bool whole = false;
+                    bool whole = tie;  // (a tie's: no vertices here)
                     for (std::size_t i = 0; i < p.v.size() && i < 3; ++i) {
                         float u, v;
                         if (fst_t) {
