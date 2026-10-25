@@ -218,3 +218,20 @@ packets), 48 gadget classes (797 packets). The check finds the armors' textures 
 
 On level 4, before the "last writer" rule for slots (a small packet's padding repeats a vertex), 13 templates had a
 strip differing in that vertex.
+
+## The sky
+
+Index +0x10: the sky, in `core_data` (Wrench's Ratchet & Clank / Going Commando layout, cross-checked on the data).
+- **The header (0x40 bytes):** the colour, clear screen, the shells, the sprites (two counts), the textures, the
+  effects, then the texture table, the texels' base, the effects, the sprites, and the shells' offsets (8). All
+  offsets are from the sky.
+- **A texture (16 bytes):** the palette's and the texels' offsets (from the texels' base), width, height. T8, the
+  palette CT32 in CSM1's order.
+- **A shell:** a 16-byte header (the clusters, flags), then the clusters, 0x20 each: the bounding sphere, the data
+  (from the sky), the vertex count, the triangle count, then the vertices' (s16 x y z alpha), s t's (s16) and
+  triangles' (three indices and a texture) offsets in the data.
+
+`src/formats/sky` decodes it; `sky.mrps` holds a level's: every level, 1 to 9 textures, 384 to 5,536 triangles, each
+triangle's indices within its cluster.
+- **Textures:** the check finds the sky's textures among the replica's decodes (level 22: 4 of the 5).
+- **Geometry:** the sky's VU1 program was not among the captures; it is to be proved when the MRP draws it.

@@ -9,6 +9,7 @@
 #include <formats/mrp_textures.h>
 #include <formats/mrp_world.h>
 #include <formats/mrp_mobys.h>
+#include <formats/sky.h>
 #include <runtime/mrp/moby_mrp.h>
 #include <runtime/mrp/tfrag_assets.h>
 #include <runtime/mrp/tfrag_mrp.h>
@@ -31,6 +32,8 @@ namespace {
 std::unordered_set<std::uint64_t> g_known;          // (the exported images' hashes)
 std::unordered_set<std::uint64_t> g_armor_tex;      // (the armors')
 std::atomic<std::uint64_t> g_armor_found{0};
+std::unordered_set<std::uint64_t> g_sky_tex;        // (the skies')
+std::atomic<std::uint64_t> g_sky_found{0};
 std::set<std::pair<int, int>> g_sizes;              // (their sizes)
 std::atomic<std::uint64_t> g_found{0}, g_missed{0}, g_other{0};
 std::mutex g_mu;
@@ -315,6 +318,16 @@ void load(const std::string& dir) {
                 for (const auto& p : lod) add(p);
         for (const auto& c : w.shrubs)
             for (const auto& p : c.packets) add(p);
+        formats::Sky sky;
+        if (formats::read_sky((std::filesystem::path(dir) / ("level" + std::to_string(l)) / "sky.mrps").string(), sky, error))
+            for (const formats::Texture& t : sky.textures) {
+                std::vector<std::uint32_t> px(t.mips[0].size());
+                for (std::size_t i = 0; i < px.size(); ++i) px[i] = t.palette[t.mips[0][i]];
+                const std::uint64_t h = image_hash(t.width, t.height, px.data(), px.size());
+                g_known.insert(h);
+                g_sky_tex.insert(h);
+                g_sizes.emplace(t.width, t.height);
+            }
         std::vector<formats::MobyClass> mobys;
         if (formats::read_mobys((std::filesystem::path(dir) / ("level" + std::to_string(l)) / "mobys.mrpm").string(), mobys, error))
             for (const auto& m : mobys)
@@ -357,6 +370,7 @@ void on_decode(std::uint64_t tex0, const gs::TexImage& img) {
     if (!g_seen.insert(k).second) return;
     if (g_known.count(k) != 0) {
         ++g_found;
+        if (g_sky_tex.count(k) != 0 && ++g_sky_found <= 8) std::fprintf(stderr, "[mrp-assets] a sky texture decoded (%dx%d)\n", img.w, img.h);
         if (g_armor_tex.count(k) != 0 && ++g_armor_found <= 4) std::fprintf(stderr, "[mrp-assets] an armor texture decoded (%dx%d)\n", img.w, img.h);
     } else if (g_sizes.count({img.w, img.h}) != 0) {
         if (++g_missed <= 12) std::fprintf(stderr, "[mrp-assets] a %dx%d T8 texture (TEX0 %016llx) is none of the exported\n", img.w, img.h, static_cast<unsigned long long>(tex0));

@@ -72,7 +72,9 @@ Each phase is a branch and a pull request, checked against the GS replica before
      skinning's vertex data), proved against the skinning's parts and the hand port's chunks.
    - *3.4a The hero and its gadgets* (done): `ARMOR.WAD`'s 15 armors (meshes, PIF2 textures) and `GADGET.WAD`'s 48
      classes, proved by the skinning's parts (every one now exported) and the armors' textures (decoded as 8H).
-   - *3.4b The sky*, *3.4c the particles' and effects' textures*.
+   - *3.4b The sky* (done): each level's sky (textures, shells, clusters) in `sky.mrps`; its textures proved against
+     the replica's decodes, its geometry to be proved when the MRP draws it.
+   - *3.4c The particles' and effects' textures*.
 4. **The MRP's own frame**, in two steps (agreed: B, then A).
 
    **B: the records drawn inside the GS replica's drawing (VkGs), as the ties are.**

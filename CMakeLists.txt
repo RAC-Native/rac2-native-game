@@ -68,6 +68,7 @@ add_library(rac2_formats STATIC
     src/formats/tfrag.cpp
     src/formats/moby_class.cpp
     src/formats/mrp_mobys.cpp
+    src/formats/sky.cpp
     src/formats/ratchet_exe.cpp
     src/formats/wad_lz.cpp
 )

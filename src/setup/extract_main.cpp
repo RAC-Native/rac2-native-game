@@ -5,6 +5,7 @@
 #include <formats/mrp_textures.h>
 #include <formats/mrp_mobys.h>
 #include <formats/mrp_world.h>
+#include <formats/sky.h>
 #include <formats/tie_class.h>
 
 #include <algorithm>
@@ -121,6 +122,21 @@ int export_assets(const Iso& iso, int argc, char** argv) {
             }
             std::printf("; mobys %zu decoded, %zu packets%s", decoded, packets, bad != 0 ? (" (" + std::to_string(bad) + " bad)").c_str() : "");
             failed += bad != 0;
+        }
+        {  // the sky (sky.mrps)
+            Sky sky;
+            if (!decode_sky(core, sky, error) || !write_sky((dir / "sky.mrps").string(), sky, error)) {
+                std::fprintf(stderr, "level %d sky: %s\n", l, error.c_str());
+                ++failed;
+            } else {
+                std::size_t clusters = 0, tris = 0;
+                for (const auto& sh : sky.shells)
+                    for (const auto& c : sh.clusters) {
+                        ++clusters;
+                        tris += c.tris.size();
+                    }
+                std::printf("; sky %zu textures %zu shells %zu clusters %zu triangles", sky.textures.size(), sky.shells.size(), clusters, tris);
+            }
         }
         std::printf("; %zu moby, %zu tie, %zu shrub classes (%.1f s)\n", core.moby_classes.size(), core.tie_classes.size(), core.shrub_classes.size(),
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
