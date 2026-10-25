@@ -1,19 +1,36 @@
-// The debug tools' window (openly invented, src/_devtools/README.md): F2 opens and closes it.
+// The debug tools' window (openly invented, src/_devtools/README.md): F2 or the gamepad's R3 opens and closes it.
 #pragma once
+
+#include <cstdint>
+
+struct SDL_Window;
 
 namespace rac2::host {
 class GameThread;
+struct Settings;
 }
 
 namespace rac2::devtools {
 
-// The window opened or closed (F2).
+// What the window shows of the host (the Display tab, the stats overlay); set once, before the first draw.
+struct HostView {
+    SDL_Window* window = nullptr;
+    host::Settings* settings = nullptr;
+    const float* aspect = nullptr;  // the picture's shape this frame (main.cpp window_aspect)
+};
+void set_host(const HostView& view);
+
+// The window opened or closed (F2, R3).
 void toggle();
 // Opened at the start on that tab (--debug-tools=<tab>, RAC2_DEBUG_TOOLS=<tab>).
 void open_at(const char* tab);
 bool open();
-// Each frame, inside the ImGui frame: the window (when open) and the profiler's overlay. `game`: the running game, or
-// null (the host shell alone).
+// The controller's buttons this frame (rc::PadButton bits, the gamepad's and the keyboard's), before the game gets them:
+// R3 pressed opens or closes the window; while it is open the pad drives it (L1 / R1 the tabs). True when the game must
+// get no buttons this frame (the window has the pad, or R3 is still held from opening or closing it).
+bool pad_owned(std::uint16_t buttons);
+// Each frame, inside the ImGui frame: the window (when open), the stats overlay and the profiler's overlay. `game`: the
+// running game, or null (the host shell alone).
 void draw(host::GameThread* game);
 
 }  // namespace rac2::devtools
