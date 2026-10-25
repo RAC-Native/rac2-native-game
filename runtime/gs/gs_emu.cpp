@@ -529,6 +529,10 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
     }
 }
 
+namespace {
+DecodeHook g_decode_hook = nullptr;  // (testing: set_decode_hook)
+}  // namespace
+
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
     ++tex_uses_;
     const uint64_t tkey = tex0 & 0x1fffffffffffffffull;  // CLD not part of the image
@@ -598,6 +602,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
         for (int y = 0; y < img->h; ++y)
             for (int x = 0; x < img->w; ++x) img->px[static_cast<size_t>(y) * img->w + x] = texel(tex0, texa, x, y);
     rd_track_ = false;
+    if (g_decode_hook != nullptr) g_decode_hook(tex0, *img);
     for (int k = 0; k < 2; ++k) {
         s.rd_lo[k] = rd_lo_[k];
         s.rd_hi[k] = rd_hi_[k];
@@ -1931,6 +1936,7 @@ namespace {
 StoreImageHook g_store_image_hook = nullptr;
 }  // namespace
 void set_upload_hook(UploadHook hook) { g_upload_hook = hook; }
+void set_decode_hook(DecodeHook hook) { g_decode_hook = hook; }
 
 std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     w = std::max(w, 1u), h = std::max(h, 1u);
