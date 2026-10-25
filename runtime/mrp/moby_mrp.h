@@ -78,6 +78,9 @@ void moby_skin_verify_end(uint32_t next);
 // then its skinning done
 void moby_pose(uint32_t rec);
 void moby_skinned();
+// (testing) each part a record's skinning reads (its vertex data, quadwords), the MRP's asset check's
+using MobyPartHook = void (*)(const uint8_t* vdata, uint32_t qwc);
+extern MobyPartHook g_moby_part_hook;
 // (testing) the checks' counts on stderr
 void moby_check_report();
 

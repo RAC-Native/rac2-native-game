@@ -145,6 +145,29 @@ rac1-native's `decode_tfrag_block`. `runtime/mrp/tfrag_assets` derives an entry'
 mid: the shared list to lod 1's end; near: the shared list's common part, then lod 0's) by running the lists on a VU1's
 memory, as rac1-native's `tfrag_image`.
 
+## Moby classes
+
+The class header (0x48 bytes, Going Commando's; Wrench's `MobyClassHeader`, cross-checked on level 22):
+- **+0x00:** the packet table (from the class). 0 for the classes of another layout: the hero's and its gadgets'
+  (ids 0..2), which come from `ARMOR.WAD` and `GADGET.WAD`.
+- **+0x04:** the high, low and metal packet counts.
+- **+0x08:** the joints.
+- **+0x14:** the skeleton.
+- **+0x1c:** the joints' table.
+- **+0x24:** the scale.
+- **+0x30:** the bounding sphere.
+
+A packet table entry (16 bytes): the VIF list (offset, quadwords, the textures' UNPACK offset), the vertex data
+(offset, quadwords), the vertices sent to VU1.
+- **The vertex data** is the skinning's: the header of halfwords (matrix transfers, 2-way, 3-way, single records,
+  duplicates, slots, the records' offset, tail), as `runtime/mrp/moby_mrp`'s `skin_decode` reads it. A skinning
+  record's parts point at it.
+- **The VIF list** is the moby program's chunk (addresses TOPS-relative, B = TOPS - 0x164): s t by a masked V2-16
+  into kStq + 1.., the header, indices and A+D list by V4-8 at kHead, the textures' A+D by V4-32. The positions and
+  the colours come from the skinning, through the chain.
+
+`src/formats/moby_class` decodes them; `mobys.mrpm` (`src/formats/mrp_mobys.h`) holds a level's.
+
 ## The world's check
 
 `RAC2_MRP_ASSET_CHECK` also matches:
@@ -162,6 +185,13 @@ Results:
 | 13 | 1,024, all exported | |
 | 20 | 512, all exported | |
 | 22 | 256, all exported | 2,048, all exported |
+
+For the mobys (with `RAC2_MRP_MOBY=1`, the skinning by the reference), the check matches:
+- every skinning part the records point at (its vertex data, byte for byte);
+- every chunk the moby hand port draws (its index block, at kHead).
+
+Level 22: 193 of 256 distinct parts exported; the 63 others are all the hero's (`ARMOR.WAD`). Level 4: 96 of 176;
+of the 80 others, 63 are the hero's and 17 its gadgets' (`GADGET.WAD`). The hero and the gadgets are phase 3.4.
 
 On level 4, before the "last writer" rule for slots (a small packet's padding repeats a vertex), 13 templates had a
 strip differing in that vertex.

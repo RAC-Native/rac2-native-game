@@ -200,6 +200,9 @@ extern TieSink g_tie_sink;
 // template, rows, offset, numerator, fogs, occurrences, colours), instead of kicking its packets; null: the packets kicked
 using MobySink = void (*)(const TieDraw& d);
 extern MobySink g_moby_sink;
+// (testing) each chunk the moby hand port draws: VU1 memory (16 KB) and the chunk's base B (xtop - 0x164), the MRP's asset check's
+using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
+extern MobyChunkHook g_moby_chunk_hook;
 // RAC2_MRP_MOBY_DRAW: 0 off (the default), 1 the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
 // out), 2 check: every chunk's packets made from its record and compared with the program's (testing)
 int moby_draw_mode();

@@ -7,6 +7,8 @@
 
 #include <formats/mrp_textures.h>
 #include <formats/mrp_world.h>
+#include <formats/mrp_mobys.h>
+#include <runtime/mrp/moby_mrp.h>
 #include <runtime/mrp/tfrag_assets.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -48,6 +50,96 @@ std::uint64_t hash_q(const std::uint8_t* p, std::size_t n) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (std::size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
     return h;
+}
+
+// the exported mobys: their packets' vertex data (by length and content), their chunks' index blocks (the VIF list's V4-8
+// UNPACK as VU1 memory holds it, by its first three quadwords)
+std::unordered_set<std::uint64_t> g_vdata;
+std::unordered_map<std::uint64_t, std::vector<std::vector<std::uint32_t>>> g_index_blocks;
+std::atomic<std::uint64_t> g_part_found{0}, g_part_missed{0}, g_chunk_found{0}, g_chunk_missed{0};
+std::set<std::uint64_t> g_part_seen, g_chunk_seen;
+
+void add_moby_packet(const formats::MobyPacket& p) {
+    g_vdata.insert(hash_q(p.vdata.data(), p.vdata.size()) ^ p.vdata.size());
+    // the list: its V4-8 UNPACK (0x6e / 0x7e masked), each byte a lane (sign-extended, or not with USN)
+    for (std::size_t i = 0; i + 4 <= p.vif.size();) {
+        std::uint32_t code;
+        std::memcpy(&code, p.vif.data() + i, 4);
+        i += 4;
+        const std::uint32_t cmd = (code >> 24) & 0x7f;
+        if (cmd < 0x60) continue;
+        static const std::uint8_t kSize[16] = {4, 2, 1, 0, 8, 4, 2, 0, 12, 6, 3, 0, 16, 8, 4, 2};
+        const std::uint32_t num = ((code >> 16) & 0xff) == 0 ? 256 : (code >> 16) & 0xff;
+        const std::size_t nb = (kSize[cmd & 0xf] * num + 3) / 4 * 4;
+        if ((cmd & 0x6f) == 0x6e && i + nb <= p.vif.size()) {
+            const bool usn = ((code >> 14) & 1) != 0;
+            std::vector<std::uint32_t> q(num * 4);
+            for (std::size_t k = 0; k < num * 4; ++k) {
+                const std::uint8_t v = p.vif[i + k];
+                q[k] = usn ? v : static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(v)));
+            }
+            if (num >= 3) g_index_blocks[hash_q(reinterpret_cast<const std::uint8_t*>(q.data()), 48)].push_back(std::move(q));
+        }
+        i += nb;
+    }
+}
+
+void report_mobys() {
+    std::fprintf(stderr, "[mrp-assets] mobys: %llu distinct skinning parts (%llu exported, %llu not), %llu distinct chunks (%llu exported index blocks, %llu not)\n",
+                 static_cast<unsigned long long>(g_part_found + g_part_missed), static_cast<unsigned long long>(g_part_found.load()),
+                 static_cast<unsigned long long>(g_part_missed.load()), static_cast<unsigned long long>(g_chunk_found + g_chunk_missed),
+                 static_cast<unsigned long long>(g_chunk_found.load()), static_cast<unsigned long long>(g_chunk_missed.load()));
+}
+
+void on_part(const std::uint8_t* vd, std::uint32_t qwc) {
+    const std::uint64_t k = hash_q(vd, 16u * qwc) ^ (16u * qwc);
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (!g_part_seen.insert(k).second) return;
+    }
+    if (g_vdata.count(k) != 0) ++g_part_found;
+    else if (++g_part_missed <= 200) {
+        std::uint16_t h[8];
+        std::memcpy(h, vd, 16);
+        std::fprintf(stderr, "[mrp-assets] a skinning part (%u quadwords; header %u %u %u %u %u %u %u %u) is none of the exported\n", qwc, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        if (const char* dir = std::getenv("RAC2_MRP_ASSET_MISSES")) {
+            const std::string path = std::string(dir) + "/part_" + std::to_string(g_part_missed.load()) + ".bin";
+            if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+                std::fwrite(vd, 16, qwc, f);
+                std::fclose(f);
+            }
+        }
+    }
+    const std::uint64_t n = g_part_found + g_part_missed;
+    if ((n & (n - 1)) == 0 && n >= 16) report_mobys();
+}
+
+void on_chunk(const std::uint8_t* mem, std::uint32_t b) {
+    std::uint8_t head[48];
+    for (std::uint32_t q = 0; q < 3; ++q) std::memcpy(head + 16 * q, mem + ((b + 657 + q) & 0x3ff) * 16, 16);
+    const std::uint64_t k = hash_q(head, 48);
+    bool found = false;
+    std::uint64_t whole = k;
+    auto it = g_index_blocks.find(k);
+    if (it != g_index_blocks.end())
+        for (const auto& blk : it->second) {
+            bool same = true;
+            for (std::size_t q = 0; q < blk.size() / 4 && same; ++q)
+                same = std::memcmp(mem + ((b + 657 + q) & 0x3ff) * 16, &blk[4 * q], 16) == 0;
+            if (same) {
+                found = true;
+                whole = k ^ blk.size();
+                break;
+            }
+        }
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (!g_chunk_seen.insert(whole ^ (found ? 1 : 0)).second) return;
+    }
+    if (found) ++g_chunk_found;
+    else ++g_chunk_missed;
+    const std::uint64_t n = g_chunk_found + g_chunk_missed;
+    if ((n & (n - 1)) == 0 && n >= 16) report_mobys();
 }
 
 void on_tfrag(const mrp::TfragRecord& r) {
@@ -197,6 +289,10 @@ void load(const std::string& dir) {
                 for (const auto& p : lod) add(p);
         for (const auto& c : w.shrubs)
             for (const auto& p : c.packets) add(p);
+        std::vector<formats::MobyClass> mobys;
+        if (formats::read_mobys((std::filesystem::path(dir) / ("level" + std::to_string(l)) / "mobys.mrpm").string(), mobys, error))
+            for (const auto& m : mobys)
+                for (const auto& p : m.packets) add_moby_packet(p);
         for (const auto& t : w.tfrags)
             for (int lod = 0; lod < 3; ++lod) {
                 TfragCandidate c;
@@ -263,6 +359,8 @@ void asset_check_start() {
     gs::set_decode_hook(on_decode);
     g_tie_intern_hook = on_tie;
     g_tfrag_record_hook = on_tfrag;
+    g_moby_part_hook = on_part;
+    g_moby_chunk_hook = on_chunk;
 }
 
 }  // namespace rac2::mrp

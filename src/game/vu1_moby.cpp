@@ -577,6 +577,7 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     const uint32_t b = (s.xtop - 0x164) & 0xffff;
     Walk w;
     if (!walk(s, b, w)) return false;
+    if (mrp::g_moby_chunk_hook != nullptr) mrp::g_moby_chunk_hook(s.mem.data(), b);
     const Key k = key_of(s, b, w);
     Cache& c = cache();
     auto it = c.find(k);

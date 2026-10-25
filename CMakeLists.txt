@@ -66,6 +66,8 @@ add_library(rac2_formats STATIC
     src/formats/mrp_world.cpp
     src/formats/shrub_class.cpp
     src/formats/tfrag.cpp
+    src/formats/moby_class.cpp
+    src/formats/mrp_mobys.cpp
     src/formats/ratchet_exe.cpp
     src/formats/wad_lz.cpp
 )

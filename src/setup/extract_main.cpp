@@ -3,6 +3,7 @@
 #include <formats/iso9660.h>
 #include <formats/level_core.h>
 #include <formats/mrp_textures.h>
+#include <formats/mrp_mobys.h>
 #include <formats/mrp_world.h>
 #include <formats/tie_class.h>
 
@@ -97,6 +98,28 @@ int export_assets(const Iso& iso, int argc, char** argv) {
                 ++failed;
             }
             std::printf("; ties %zu packets %zu vertices%s", packets, verts, bad != 0 ? (" (" + std::to_string(bad) + " bad)").c_str() : "");
+            failed += bad != 0;
+        }
+        {  // the moby classes (mobys.mrpm)
+            std::vector<MobyClass> mobys;
+            std::size_t decoded = 0, packets = 0;
+            int bad = 0;
+            for (const ClassRecord& c : core.moby_classes) {
+                MobyClass m;
+                if (!decode_moby_class(core, c, m, error)) {
+                    if (bad++ < 3) std::fprintf(stderr, "level %d moby class %u: %s\n", l, c.id, error.c_str());
+                    m = MobyClass{};
+                    m.id = c.id;
+                }
+                decoded += m.decoded ? 1 : 0;
+                packets += m.packets.size();
+                mobys.push_back(std::move(m));
+            }
+            if (!write_mobys((dir / "mobys.mrpm").string(), mobys, error)) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                ++failed;
+            }
+            std::printf("; mobys %zu decoded, %zu packets%s", decoded, packets, bad != 0 ? (" (" + std::to_string(bad) + " bad)").c_str() : "");
             failed += bad != 0;
         }
         std::printf("; %zu moby, %zu tie, %zu shrub classes (%.1f s)\n", core.moby_classes.size(), core.tie_classes.size(), core.shrub_classes.size(),
