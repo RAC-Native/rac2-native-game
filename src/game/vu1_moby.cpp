@@ -29,6 +29,7 @@
 // The VU's arithmetic exactly (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results clamped.
 #include "game/vu1_moby.h"
 
+#include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu_native_fast.h>
 
 #include <algorithm>
@@ -167,6 +168,7 @@ struct Template {
     std::vector<Quad> rest;                            // the rest written (after the last kick)
     int16_t vi[16] = {};
     Word vf[32][4];  // the registers left (kKeep: as on entry)
+    const mrp::TieTemplate* mt = nullptr;  // (RAC2_MRP_MOBY_DRAW: its packets as the MRP draws them, mrp::moby_intern; null: none)
 };
 
 // ---- a vertex, as the program works it out ----
@@ -198,33 +200,7 @@ struct Out {
     uint32_t xyz[3];
 };
 void vertex(const VUState& s, uint32_t b, const Consts& c, const Occ& o, Out& out) {
-    const I4 pi = q4(s, b + kPos + o.vert);
-    const I4 p = cop4(clampv(_mm_castps_si128(_mm_cvtepi32_ps(pi))));  // ITOF0
-    const I4 sti = q4(s, b + kStq + o.vert);
-    const I4 st = cop4(clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(sti)), _mm_set1_epi32(0x39800000))));  // ITOF12
-    I4 acc = c.r3c, pp;
-    if ((o.flags & 1) != 0) {
-        acc = clampv(vadd(acc, vmul(c.r0, VUN_BC(p, 0))));
-        acc = clampv(vadd(acc, vmul(c.r1, VUN_BC(p, 1))));
-        pp = clampv(vadd(acc, vmul(c.r2, VUN_BC(p, 2))));
-    } else {
-        acc = clampv(vadd(acc, vmul(c.r2, VUN_BC(p, 2))));
-        acc = clampv(vadd(acc, vmul(c.r1, VUN_BC(p, 1))));
-        pp = clampv(vadd(acc, vmul(c.r0, VUN_BC(p, 0))));
-    }
-    // DIV Q, vf23x, w
-    const uint32_t wu = lane(pp, 3);
-    float q;
-    if (cop(wu) == 0.0f) q = f_of(((wu ^ c.num) & 0x80000000u) != 0 ? 0xff7fffffu : 0x7f7fffffu);
-    else q = copf(cop(c.num) / cop(wu));
-    const I4 qv = vq(q);
-    const I4 x = clampv(vadd(cop4(clampv(vmul(cop4(pp), qv))), c.off));
-    I4 t = clampv(vmul(st, qv));
-    if ((o.flags & 2) != 0) t = clampv(vmul(cop4(t), qv));
-    for (int l = 0; l < 3; ++l) {
-        out.xyz[l] = ftoi(lane(x, l), 16.0f);
-        out.st[l] = lane(t, l);
-    }
+    mrp::moby_vertex({c.r0, c.r1, c.r2, c.r3c}, c.off, c.num, o.flags, q4(s, b + kPos + o.vert), q4(s, b + kStq + o.vert), out.st, out.xyz);
 }
 
 // ---- making a template ----
@@ -427,6 +403,50 @@ struct Builder {
     }
 };
 
+// the template's packets as the MRP draws them (mrp::moby_intern): run A's, the vertices' quadwords as slots (an occurrence and
+// its ADC); null when a word the GS reads is not a constant (the plan then not made)
+const mrp::TieTemplate* mrp_template(const Template& t, const Run& A) {
+    mrp::TieTemplate m;
+    for (size_t k = 0; k < t.kicks.size(); ++k) {
+        const Kicked& kd = t.kicks[k];
+        const auto& bytes = A.kicks[k].second;
+        const size_t n = kd.quads.size();
+        if (n * 16 != bytes.size()) return nullptr;
+        const size_t q0 = m.slot.size();
+        m.packets.push_back(static_cast<uint32_t>(n));
+        m.skel.insert(m.skel.end(), bytes.begin(), bytes.end());
+        m.slot.resize(q0 + n, -1);
+        for (size_t q = 0; q < n; ++q) {
+            const Quad& c = kd.quads[q];
+            if (c.addr != ((kd.addr + q) & 0x3ff)) return nullptr;
+            if (c.w[0].kind == kSt) {
+                if (q + 2 >= n) return nullptr;
+                const Quad &col = kd.quads[q + 1], &xyz = kd.quads[q + 2];
+                const uint16_t o = c.w[0].occ;
+                if (col.w[0].kind != kColour || col.w[0].occ != o || xyz.w[0].kind != kXyz || xyz.w[0].occ != o) return nullptr;
+                const uint16_t gv = static_cast<uint16_t>(o | (xyz.w[3].kind == kFogAdc ? 0x8000u : 0u));
+                const int32_t gi = static_cast<int32_t>(m.gv.size());
+                m.gv.push_back(gv);
+                for (int j = 0; j < 3; ++j) {
+                    m.slot[q0 + q + j] = gi * 3 + j;
+                    std::memset(&m.skel[(q0 + q + j) * 16], 0, 16);
+                }
+                q += 2;
+                continue;
+            }
+            for (int l = 0; l < 3; ++l)
+                if (c.w[l].kind != kConst) return nullptr;
+            if (c.w[3].kind != kConst) {  // (a word the GS reads only in a tag: the plan's to say)
+                m.slot[q0 + q] = -2;
+                std::memset(&m.skel[(q0 + q) * 16 + 12], 0, 4);
+            }
+        }
+    }
+    m.nocc = static_cast<uint32_t>(t.occ.size());
+    const mrp::TieTemplate* r = mrp::moby_intern(std::move(m));
+    return r->plan.ok ? r : nullptr;
+}
+
 bool build(const VUState& s, uint32_t b, const Walk& w, const Original& original, Template& t) {
     const Run A = run_marked(s, b, w, false, original), B = run_marked(s, b, w, true, original);
     if (A.kicks.empty() || A.kicks.size() != B.kicks.size()) REFUSE;
@@ -484,6 +504,7 @@ bool build(const VUState& s, uint32_t b, const Walk& w, const Original& original
             }
         }
     t.ok = true;
+    if (mrp::moby_draw_mode() != 0) t.mt = mrp_template(t, A);
     return true;
 }
 
@@ -495,6 +516,55 @@ Cache& cache() {
     return c;
 }
 std::atomic<uint64_t> g_built{0}, g_drawn{0}, g_refused{0};
+std::atomic<uint64_t> g_records{0}, g_checked{0}, g_bad{0}, g_planned{0};
+
+// a chunk as its record (mrp::g_moby_sink): the template's, the constants, per occurrence its integers and its colour
+const mrp::TieDraw& record(const VUState& s, uint32_t b, const Template& t, const Consts& cs) {
+    thread_local mrp::TieDraw d;
+    thread_local uint64_t serial = 0;
+    d.t = t.mt;
+    d.m = {cs.r0, cs.r1, cs.r2, cs.r3c};
+    d.off = cs.off;
+    d.num = cs.num;
+    d.fog = cs.fog;
+    d.fog_adc = cs.fog_adc;
+    d.factor = 0;
+    d.serial = 1ull << 63 | ++serial;  // (apart from the ties')
+    const size_t n = t.occ.size();
+    d.mv.resize(n * 8);
+    d.col.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        const Occ& o = t.occ[i];
+        uint32_t* v = &d.mv[i * 8];
+        std::memcpy(v, qw(s, b + kPos + o.vert), 12);
+        v[3] = o.flags;
+        std::memcpy(v + 4, qw(s, b + kStq + o.vert), 12);
+        v[7] = 0;
+        const uint32_t* c = qw(s, b + kCol + o.vert);
+        d.col[i] = (c[0] & 0xff) | (c[1] & 0xff) << 8 | (c[2] & 0xff) << 16 | (c[3] & 0xff) << 24;
+    }
+    return d;
+}
+// (RAC2_MRP_MOBY_DRAW=2) a kicked packet against the one the record makes: the words the GS reads
+void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const uint8_t* made, size_t q0) {
+    bool same = true;
+    for (size_t q = 0; q < kd.quads.size(); ++q) {
+        const uint32_t* a = qw(s, kd.addr + static_cast<uint32_t>(q));
+        uint32_t b[4];
+        std::memcpy(b, made + (q0 + q) * 16, 16);
+        const int32_t sl = mt.slot[q0 + q];
+        if (sl == -2) same &= std::memcmp(a, b, 12) == 0;
+        else if (sl < 0) same &= std::memcmp(a, b, 16) == 0;
+        else if (sl % 3 == 0) same &= a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+        else if (sl % 3 == 1) same &= ((a[0] ^ b[0]) & 0xff) == 0 && ((a[1] ^ b[1]) & 0xff) == 0 && ((a[2] ^ b[2]) & 0xff) == 0 && ((a[3] ^ b[3]) & 0xff) == 0;
+        else same &= std::memcmp(a, b, 16) == 0;
+    }
+    const uint64_t n = g_checked.fetch_add(1) + 1;
+    if (!same && g_bad.fetch_add(1) < 10) std::fprintf(stderr, "[mrp-moby] a packet differs from its record's (at 0x%03x)\n", kd.addr);
+    if ((n & (n - 1)) == 0 && n >= 1024)
+        std::fprintf(stderr, "[mrp-moby] %llu packets checked against their records', %llu different\n", static_cast<unsigned long long>(n),
+                     static_cast<unsigned long long>(g_bad.load()));
+}
 
 }  // namespace
 
@@ -520,11 +590,28 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     const Template& t = *it->second;
     if (!t.ok) return false;
     g_drawn.fetch_add(1, std::memory_order_relaxed);
-    // the vertices
     const Consts cs = consts(s, b);
+    // (the MRP: the chunk handed on as its record; the vertices' words left as they were in VU memory -- the GS reads them from
+    // the record, and no start reads them)
+    const int mrp_mode = t.mt != nullptr ? mrp::moby_draw_mode() : 0;
+    if (mrp::moby_draw_mode() != 0) {
+        const uint64_t n = g_drawn.load(std::memory_order_relaxed);
+        if (t.mt != nullptr) g_planned.fetch_add(1, std::memory_order_relaxed);
+        if ((n & (n - 1)) == 0 && n >= 4096)
+            std::fprintf(stderr, "[mrp-moby] %llu chunks drawn, %llu from records (%llu templates, %llu refused)\n", static_cast<unsigned long long>(n),
+                         static_cast<unsigned long long>(g_planned.load()), static_cast<unsigned long long>(g_built.load()),
+                         static_cast<unsigned long long>(g_refused.load()));
+    }
+    const bool sink = mrp_mode == 1 && mrp::g_moby_sink != nullptr;
+    if (sink) {
+        mrp::g_moby_sink(record(s, b, t, cs));
+        g_records.fetch_add(1, std::memory_order_relaxed);
+    }
+    // the vertices
     thread_local std::vector<Out> outs;
-    outs.resize(t.occ.size());
-    for (size_t i = 0; i < t.occ.size(); ++i) vertex(s, b, cs, t.occ[i], outs[i]);
+    outs.resize(sink ? 0 : t.occ.size());
+    if (!sink)
+        for (size_t i = 0; i < t.occ.size(); ++i) vertex(s, b, cs, t.occ[i], outs[i]);
     thread_local std::vector<uint32_t> ent;
     ent.resize(t.entry.size());
     for (size_t i = 0; i < t.entry.size(); ++i) ent[i] = qw(s, t.entry[i].first)[t.entry[i].second];
@@ -534,9 +621,9 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
         case kConst: return w.value;
         case kEntry: return ent[w.occ];
         case kVf12w: return vf12w;
-        case kSt: return outs[w.occ].st[w.lane];
+        case kSt: return sink ? keep : outs[w.occ].st[w.lane];
         case kColour: return qw(s, b + kCol + t.occ[w.occ].vert)[w.lane];
-        case kXyz: return outs[w.occ].xyz[w.lane];
+        case kXyz: return sink ? keep : outs[w.occ].xyz[w.lane];
         case kFog: return cs.fog;
         case kFogAdc: return cs.fog_adc;
         default: return keep;
@@ -548,9 +635,17 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
             for (int l = 0; l < 4; ++l) m[l] = value(q.w[l], m[l]);
         }
     };
+    thread_local std::vector<uint8_t> made;
+    if (mrp_mode == 2) {
+        made.resize(t.mt->skel.size());
+        mrp::tie_expand(record(s, b, t, cs), made.data());
+    }
+    size_t q0 = 0;
     for (const Kicked& kd : t.kicks) {
         put(kd.quads);
-        kick(kd.addr);
+        if (mrp_mode == 2) check(s, kd, *t.mt, made.data(), q0);
+        q0 += kd.quads.size();
+        if (!sink) kick(kd.addr);
     }
     put(t.rest);
     for (int r = 0; r < 16; ++r) s.vi[r] = t.vi[r];

@@ -71,11 +71,13 @@ void tab_rendering() {
     };
     static const char* const kTie[] = {"off (the generated port)", "on", "on, each packet checked against the program's"};
     static const char* const kOnOff[] = {"off", "on", "on"};
+    static const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
     const Path paths[] = {
         {"Ties: drawn from templates and records", "RAC2_MRP_TIE", env_int("RAC2_MRP_TIE", 1), kTie},
         {"Ties: the vertices worked out on the GPU", "RAC2_MRP_TIE_GPU", env_int("RAC2_MRP_TIE_GPU", 1), kOnOff},
         {"Shrubs: drawn by the ties' path", "RAC2_MRP_SHRUB", env_int("RAC2_MRP_SHRUB", 1), kTie},
         {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", env_int("RAC2_VU1_MOBY", 1), kOnOff},
+        {"Mobys: drawn from records, the vertices on the GPU", "RAC2_MRP_MOBY_DRAW", env_int("RAC2_MRP_MOBY_DRAW", 0), kMobyDraw},
         {"Tfrags: drawn from records (MRP phase 1)", "RAC2_MRP_TFRAG", env_int("RAC2_MRP_TFRAG", 0), kTie},
         {"Mobys: the skinning checked against its reference (MRP phase 2)", "RAC2_MRP_MOBY", env_int("RAC2_MRP_MOBY", 0), kTie},
         {"VU1 hand ports (all)", "RAC2_VU1_HAND", env_int("RAC2_VU1_HAND", 1), kOnOff},
