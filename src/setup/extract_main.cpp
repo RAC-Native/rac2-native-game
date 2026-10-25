@@ -40,12 +40,13 @@ int export_assets(const Iso& iso, int argc, char** argv) {
         const std::filesystem::path dir = std::filesystem::path(out) / ("level" + std::to_string(l));
         std::filesystem::create_directories(dir);
         std::printf("level %2d:", l);
-        for (int k = 0; k <= static_cast<int>(TextureKind::Shrub); ++k) {  // (the particles' and effects' textures: their banks, not yet)
+        for (int k = 0; k < static_cast<int>(TextureKind::Count); ++k) {
             std::vector<Texture> tex;
             int bad = 0, elsewhere = 0;
             for (const TextureRecord& r : core.textures[static_cast<std::size_t>(k)]) {
                 Texture t;
-                if (!decode_texture(core, r, t, error)) ++bad;
+                const bool bank = k >= static_cast<int>(TextureKind::Particle);  // (the particles' and effects': their banks)
+                if (!(bank ? decode_bank_texture(core, static_cast<TextureKind>(k), tex.size(), t, error) : decode_texture(core, r, t, error))) ++bad;
                 elsewhere += t.mips.empty() ? 1 : 0;
                 tex.push_back(std::move(t));
             }

@@ -49,6 +49,7 @@ struct LevelCore {
     std::vector<ClassRecord> moby_classes, tie_classes, shrub_classes;
     std::array<std::vector<TextureRecord>, static_cast<int>(TextureKind::Count)> textures;
     std::uint32_t texel_base = 0;
+    std::uint32_t particle_bank = 0, effect_bank = 0;  // (offsets in data)
 };
 
 // Level `level`'s core (G/LEVEL<n>.WAD). False, with `error`, when the disc's data is not as expected.
@@ -62,5 +63,8 @@ struct Texture {
     std::vector<std::vector<std::uint8_t>> mips;
 };
 bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out, std::string& error);
+// A particle's or an effect's texture (index +0x50 / +0x58, 16 bytes each, from their banks at +0x64 / +0x68): a particle's
+// (palette, 0, texels, side), an effect's (palette, texels, width, height); T8, the palette CT32 in CSM1's order, one mip
+bool decode_bank_texture(const LevelCore& core, TextureKind kind, std::size_t index, Texture& out, std::string& error);
 
 }  // namespace rac2::formats

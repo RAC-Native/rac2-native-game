@@ -45,13 +45,12 @@ A texture record (16 bytes):
 - **+8:** low halfword the mip levels; high halfword the palette, in 256-byte pages of `gs_ram`.
   - 3: mips 0 and 1 in `core_data`, and mip 2 in `gs_ram`.
   - 1: mip 0 only.
-  - 0: none in this level's data. Every level has six such moby textures, all 256×256 / 128×128 / 64×64, probably the hero's from another WAD; not exported yet.
+  - 0: none in this level's data. Every level has six such moby textures: the hero's, from `ARMOR.WAD` (below).
 - **+12:** low halfword mip 2's 256-byte page of `gs_ram` (0xffff none); high halfword 0xffff.
 
 The texels are T8, stored linearly (not GS-swizzled): mip 0 (w × h), then mip 1 (w/2 × h/2). One texture on the disc
 (level 11, moby 118, 64×64) has an 8×8 image at its mip-2 page instead of a 16×16: it is exported with mips 0 and 1
-only. The particles' and effects' texture records are another layout (their banks, index +0x64 / +0x68): not decoded
-yet. The palette is 256
+only. The palette is 256
 CT32 colours in the GS's CSM1 order (index i is at `(i & 0xe7) | (i & 8) << 1 | (i & 0x10) >> 1`), alpha
 0..0x80.
 
@@ -59,17 +58,26 @@ The `gs_ram` table (16 bytes an entry) lists what the level puts in VRAM: the fo
 0x400 bytes; 0x13 T8), width | height << 16, the offset in the `gs_ram` blob, and its destination. Palettes and the
 small mips (e.g. 32×32 for a 128×128 texture) alternate.
 
+The particles' and effects' textures (index +0x50 / +0x58, 16 bytes each) are in their banks (index +0x64 / +0x68):
+- **A particle's record:** palette, 0, texels, side (square).
+- **An effect's record:** palette, texels, width, height.
+
+Both are offsets from the bank; T8, one mip, the palette CT32 in CSM1's order (Wrench's `ParticleTextureEntry` /
+`FxTextureEntry`). The effects hold the fonts and the HUD's button icons.
+
 ## The export and its check
 
-`rac2-extract <iso> export <dir> [level ...]` writes each level's tfrag, moby, tie and shrub textures as
+`rac2-extract <iso> export <dir> [level ...]` writes each level's tfrag, moby, tie, shrub, particle and effect textures as
 `<dir>/level<n>/textures_<kind>.mrpt` (`src/formats/mrp_textures.h`).
 - The setup's step 5 writes them to `assets/generated/mrp/`: 27 levels, 143 MB, about a second.
 - `rac2-extract texture <mrpt> <index> <out.pam> [mip]` dumps one, for looking at.
 
 `RAC2_MRP_ASSET_CHECK=<dir>` (testing; `runtime/mrp/asset_check.cpp`) looks for every T8 texture with a CT32 CLUT
 that the GS replica decodes among the exported images, by content (each mip through its palette).
-- On level 22 (scripted run, 4,400 vsyncs): 128 distinct textures, 107 of them exported ones.
-- The 15 of an exported size that were not found are all decoded before the level loads: the boot's and the menus', from other WADs.
+- On level 22 (scripted run, 4,400 vsyncs), with the sky, the particles and the effects: 128 distinct textures, 116 of
+  them exported ones.
+- The 11 of an exported size that were not found are decodes of VRAM that holds no texture then (loading) and the
+  menus' (other WADs).
 
 ## Tie classes
 

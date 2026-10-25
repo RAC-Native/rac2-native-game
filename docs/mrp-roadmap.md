@@ -74,7 +74,8 @@ Each phase is a branch and a pull request, checked against the GS replica before
      classes, proved by the skinning's parts (every one now exported) and the armors' textures (decoded as 8H).
    - *3.4b The sky* (done): each level's sky (textures, shells, clusters) in `sky.mrps`; its textures proved against
      the replica's decodes, its geometry to be proved when the MRP draws it.
-   - *3.4c The particles' and effects' textures*.
+   - *3.4c The particles' and effects' textures* (done): from their banks, in each level's `textures_particle.mrpt` /
+     `textures_effect.mrpt` (the effects: the fonts, the HUD's buttons too), proved against the replica's decodes.
 4. **The MRP's own frame**, in two steps (agreed: B, then A).
 
    **B: the records drawn inside the GS replica's drawing (VkGs), as the ties are.**
