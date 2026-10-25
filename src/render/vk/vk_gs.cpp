@@ -724,7 +724,7 @@ bool VkGs::init(std::string& error) {
             tie_gpu_ = false;
         for (Slot& s : slots_) {
             if (!tie_gpu_) break;
-            if (!make_buffer(s.tie_inst, 8ull << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+            if (!make_buffer(s.tie_inst, 24ull << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
                 !make_buffer(s.tie_chk, tie_verify_ ? (64ull << 20) : 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
                 tie_gpu_ = false;
                 break;
@@ -1686,6 +1686,7 @@ void VkGs::draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p) {
 }
 
 std::uint32_t VkGs::tie_base(const mrp::TieTemplate& t) {
+    if (t.moby) return 0;  // (a moby chunk's vertices: its record's)
     auto it = tie_bases_.find(&t);
     if (it != tie_bases_.end()) return it->second;
     const VkDeviceSize bytes = t.verts.size() * 48;
@@ -1714,6 +1715,27 @@ std::uint32_t VkGs::tie_base(const mrp::TieTemplate& t) {
 std::uint32_t VkGs::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
     Slot& s = slots_[slot_i_];
     if (s.tie_serial == d.serial) return s.tie_index;
+    if (d.t->moby) {  // (rows, header, offset, ADC's fog, then two quadwords per occurrence, then the colours)
+        const std::size_t n = d.t->nocc;
+        const VkDeviceSize bytes = (7 + 2 * n + (n + 3) / 4) * 16;
+        if (s.tie_off + bytes > s.tie_inst.size || d.mv.size() < n * 8 || d.col.size() < n) return UINT32_MAX;
+        std::uint8_t* q = s.tie_inst.ptr + s.tie_off;
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(q), d.m.r0);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 16), d.m.r1);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 32), d.m.r2);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 48), d.m.r3c);
+        const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
+        const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u, static_cast<std::uint32_t>((index + 7 + 2 * n) * 4), d.fog_adc, 0, 0, 0};
+        std::memcpy(q + 64, h, 16);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
+        std::memcpy(q + 96, h + 4, 16);
+        std::memcpy(q + 112, d.mv.data(), n * 32);
+        std::memcpy(q + 112 + n * 32, d.col.data(), n * 4);
+        s.tie_off += bytes;
+        s.tie_serial = d.serial;
+        s.tie_index = index;
+        return index;
+    }
     const VkDeviceSize bytes = (5 + (d.col.size() + 3) / 4) * 16;
     if (s.tie_off + bytes > s.tie_inst.size) return UINT32_MAX;
     std::uint8_t* q = s.tie_inst.ptr + s.tie_off;
@@ -2365,9 +2387,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             const std::uint32_t ntri = strip ? sp.n - 2 : sp.n / 3;
             for (std::uint32_t t = 0; t < ntri; ++t) {
                 const std::uint32_t i = strip ? t : 3 * t;
-                const std::uint32_t c = flat ? ix[i + 2] : 0xffffu;
+                const std::uint32_t c = flat ? ix[i + 2] : 0xffffffffu;
                 for (std::uint32_t j = 0; j < 3; ++j, ob += unit) {
-                    const std::uint32_t r[3] = {ib, ix[i + j] | (c == 0xffffu ? ix[i + j] : c) << 16, 0};
+                    // (a moby chunk's vertex: its occurrence | ADC << 15)
+                    const std::uint32_t r[3] = {ib, ix[i + j] | ((c == 0xffffffffu ? ix[i + j] : c) & 0x7fffu) << 16, 0};
                     std::memcpy(ob, r, unit);
                 }
             }

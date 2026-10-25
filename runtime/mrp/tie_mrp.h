@@ -105,8 +105,14 @@ struct TieTemplate {
     uint32_t id = 0;               // (its index in the cache, from 1)
     std::vector<TieVertex> verts;  // in the program's order: the instance's colours follow it
     std::vector<uint8_t> skel;     // the kicked packet, its vertex slots zero
-    std::vector<int32_t> slot;     // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2)
+    std::vector<int32_t> slot;     // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2); (a moby chunk's)
+                                   // -2: its w not known, 0 in skel (A+D data's: the GS does not read it)
     TiePlan plan;
+    // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
+    bool moby = false;
+    uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
+    std::vector<uint16_t> gv;       // the packets' vertices: occurrence | ADC << 15 (slot's and plan.vidx's vertices index it)
+    std::vector<uint32_t> packets;  // each packet's quadwords
 };
 
 struct TieInstance {
@@ -125,11 +131,52 @@ struct TieDraw {
     uint32_t factor = 0, fog = 0;
     uint64_t serial = 0;  // (unique per instance)
     std::vector<uint32_t> col;
+    // (a moby chunk's: the screen offset, Q's numerator, the fog with ADC's; per occurrence two quadwords, the position's
+    // integers and its flags (MobyOcc's), s t q's integers -- w 0)
+    vun::I4 off = _mm_setzero_si128();
+    uint32_t num = 0, fog_adc = 0;
+    std::vector<uint32_t> mv;
 };
+// A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
+// rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)
+// times Q -- twice when `flags` & 2. The rows as operands, row 3 clamped (TieRows), `off` an operand.
+enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2 };
+inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t flags, vun::I4 pos, vun::I4 stq, uint32_t st[3], uint32_t xyz[3]) {
+    using namespace vun;
+    const I4 p = cop4(tie_clampv(_mm_castps_si128(_mm_cvtepi32_ps(pos))));
+    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
+    I4 acc = m.r3c, pp;
+    if ((flags & kMobyXyzFirst) != 0) {
+        acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
+        acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
+        pp = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+    } else {
+        acc = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+        acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
+        pp = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
+    }
+    // DIV Q, num, w
+    const uint32_t wu = tie_lane(pp, 3);
+    float q;
+    if (cop(wu) == 0.0f) q = f_of(((wu ^ num) & 0x80000000u) != 0 ? 0xff7fffffu : 0x7f7fffffu);
+    else q = copf(cop(num) / cop(wu));
+    const I4 qv = vq(q);
+    const I4 x = tie_clampv(vadd(cop4(tie_clampv(vmul(cop4(pp), qv))), off));
+    I4 t = tie_clampv(vmul(s, qv));
+    if ((flags & kMobyQTwice) != 0) t = tie_clampv(vmul(cop4(t), qv));
+    for (int l = 0; l < 3; ++l) {
+        xyz[l] = ftoi(tie_lane(x, l), 16.0f);
+        st[l] = tie_lane(t, l);
+    }
+}
+
 // clip w's bounds over group `g`'s vertices (widened a little); false: they may hold 0
 bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi);
 // the bytes tie_expand makes, from a TieDraw
 void tie_expand(const TieDraw& d, uint8_t* out);
+
+// a moby chunk's template (its skel, slot, gv, packets and nocc filled; its plan made here), kept as tie_intern keeps them
+const TieTemplate* moby_intern(TieTemplate&& t);
 
 // the template with `t`'s contents, kept (one per contents, never freed: their pointers stay valid)
 const TieTemplate* tie_intern(TieTemplate&& t);
@@ -144,6 +191,14 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
 // the packets kicked
 using TieSink = void (*)(const TieInstance& in);
 extern TieSink g_tie_sink;
+
+// (the VU1 stage's thread, rc_gpu.cpp) where the moby draw hands a chunk whose template has a plan, as a record (its TieDraw:
+// template, rows, offset, numerator, fogs, occurrences, colours), instead of kicking its packets; null: the packets kicked
+using MobySink = void (*)(const TieDraw& d);
+extern MobySink g_moby_sink;
+// RAC2_MRP_MOBY_DRAW: 0 off (the default), 1 the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
+// out), 2 check: every chunk's packets made from its record and compared with the program's (testing)
+int moby_draw_mode();
 
 // RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the
 // program's (testing)

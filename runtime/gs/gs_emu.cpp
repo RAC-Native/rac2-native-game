@@ -969,7 +969,15 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         thread_local std::vector<uint8_t> pkt;
         pkt.resize(d.t->skel.size());
         mrp::tie_expand(d, pkt.data());
-        mirror_->gif(pkt.data(), static_cast<uint32_t>(pkt.size() / 16));
+        if (d.t->moby) {  // (a moby chunk's packets, one after the other)
+            uint32_t q = 0;
+            for (const uint32_t n : d.t->packets) {
+                mirror_->gif(pkt.data() + q * 16, n);
+                q += n;
+            }
+        } else {
+            mirror_->gif(pkt.data(), static_cast<uint32_t>(pkt.size() / 16));
+        }
     }
     vu_kick_ = true;
     vu_start_ = start;

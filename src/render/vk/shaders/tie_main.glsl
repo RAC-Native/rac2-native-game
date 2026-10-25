@@ -74,35 +74,84 @@ uint ftoi4(uint u) {
     return uint(int(f));
 }
 
+// a / b, correctly rounded (b an operand, not 0): the estimate (a times 1 / b, within an ulp) and its neighbours, the one whose
+// residual is the least
+float quot(float a, float b) {
+    precise float r = a * recip(b);
+    precise float best = r;
+    precise float e0 = abs(fma(-b, r, a));
+    uint rb = floatBitsToUint(r);
+    for (int k = -1; k <= 1; k += 2) {
+        precise float c = uintBitsToFloat(uint(int(rb) + k));
+        precise float e = abs(fma(-b, c, a));
+        if (e < e0) {
+            e0 = e;
+            best = c;
+        }
+    }
+    return best;
+}
+// an operand (no denormals, no infinities)
+uvec4 cop4(uvec4 v) { return clampv(v); }
+
 void main() {
     uint ib = in_ref.x;
     uvec4 h = inst[ib + 4u];
     uint vid = in_ref.y & 0xffffu, cid = in_ref.y >> 16;
-    uint tb = h.z + vid * 3u;
-    uvec4 pq = tv[tb];
-    vec4 pos = f4(pq);
-    if (pq.w != 0u) {  // morphing: position * factor + delta
-        vec4 f = vec4(uintBitsToFloat(h.x));
-        pos = f4(clampv(u4(faddv(f4(clampv(u4(fmulv(pos, f)))), f4(tv[tb + 1u])))));
-    }
-    // the rows: row 3, then + row n * position's n
     vec4 r0 = f4(inst[ib]), r1 = f4(inst[ib + 1u]), r2 = f4(inst[ib + 2u]);
     vec4 acc = f4(inst[ib + 3u]);
-    acc = f4(clampv(u4(faddv(acc, fmulv(r0, vec4(pos.x))))));
-    acc = f4(clampv(u4(faddv(acc, fmulv(r1, vec4(pos.y))))));
-    vec4 clip = f4(clampv(u4(faddv(acc, fmulv(r2, vec4(pos.z))))));
-    // DIV Q, 1, w
-    uint wu = floatBitsToUint(clip.w);
-    float q;
-    if ((wu & 0x7fffffffu) == 0u) q = uintBitsToFloat((wu & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
-    else q = uintBitsToFloat(clamp1(floatBitsToUint(recip(clip.w))));
-    uvec4 xyz = clampv(u4(fmulv(clip, vec4(q))));
-    uvec4 st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
+    uvec4 xyz, st;
+    uint fog;
+    if ((h.z & 0x80000000u) != 0u) {
+        // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
+        // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
+        uint oc = vid & 0x7fffu;
+        uvec4 pi = inst[ib + 7u + 2u * oc], si = inst[ib + 8u + 2u * oc];
+        vec4 pos = f4(cop4(u4(vec4(ivec4(pi)))));
+        vec4 stq = f4(cop4(clampv(u4(fmulv(vec4(ivec4(si)), vec4(uintBitsToFloat(0x39800000u)))))));
+        vec4 clip;
+        if ((pi.w & 1u) != 0u) {
+            acc = f4(clampv(u4(faddv(acc, fmulv(r0, vec4(pos.x))))));
+            acc = f4(clampv(u4(faddv(acc, fmulv(r1, vec4(pos.y))))));
+            clip = f4(clampv(u4(faddv(acc, fmulv(r2, vec4(pos.z))))));
+        } else {
+            acc = f4(clampv(u4(faddv(acc, fmulv(r2, vec4(pos.z))))));
+            acc = f4(clampv(u4(faddv(acc, fmulv(r1, vec4(pos.y))))));
+            clip = f4(clampv(u4(faddv(acc, fmulv(r0, vec4(pos.x))))));
+        }
+        uint wu = floatBitsToUint(clip.w);
+        float q;
+        if ((wu & 0x7f800000u) == 0u) q = uintBitsToFloat(((wu ^ h.x) & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
+        else q = uintBitsToFloat(clamp1(floatBitsToUint(quot(uintBitsToFloat(clamp1(h.x)), clip.w))));
+        xyz = clampv(u4(faddv(f4(clampv(u4(fmulv(clip, vec4(q))))), f4(inst[ib + 5u]))));
+        st = clampv(u4(fmulv(stq, vec4(q))));
+        if ((pi.w & 2u) != 0u) st = clampv(u4(fmulv(f4(st), vec4(q))));
+        fog = (((vid & 0x8000u) != 0u ? inst[ib + 6u].x : h.y) >> 4) & 0xffu;
+    } else {
+        uint tb = h.z + vid * 3u;
+        uvec4 pq = tv[tb];
+        vec4 pos = f4(pq);
+        if (pq.w != 0u) {  // morphing: position * factor + delta
+            vec4 f = vec4(uintBitsToFloat(h.x));
+            pos = f4(clampv(u4(faddv(f4(clampv(u4(fmulv(pos, f)))), f4(tv[tb + 1u])))));
+        }
+        // the rows: row 3, then + row n * position's n
+        acc = f4(clampv(u4(faddv(acc, fmulv(r0, vec4(pos.x))))));
+        acc = f4(clampv(u4(faddv(acc, fmulv(r1, vec4(pos.y))))));
+        vec4 clip = f4(clampv(u4(faddv(acc, fmulv(r2, vec4(pos.z))))));
+        // DIV Q, 1, w
+        uint wu = floatBitsToUint(clip.w);
+        float q;
+        if ((wu & 0x7fffffffu) == 0u) q = uintBitsToFloat((wu & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
+        else q = uintBitsToFloat(clamp1(floatBitsToUint(recip(clip.w))));
+        xyz = clampv(u4(fmulv(clip, vec4(q))));
+        st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
+        fog = (h.y >> 4) & 0xffu;
+    }
     uint fx = ftoi4(xyz.x), fy = ftoi4(xyz.y), fz = ftoi4(xyz.z);
     // as the GS reads XYZF2: X / Y 16 bits less XYOFFSET, Z bits 4.., the fog's byte
     vec2 p = vec2((float(fx & 0xffffu) - float(pc.xyoff & 0xffffu)) / 16.0, (float(fy & 0xffffu) - float(pc.xyoff >> 16)) / 16.0);
     uint z = (fz >> 4) & 0xffffffu;
-    uint fog = (h.y >> 4) & 0xffu;
     uint col = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
 
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);

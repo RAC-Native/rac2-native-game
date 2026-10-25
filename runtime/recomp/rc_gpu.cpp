@@ -75,7 +75,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -871,6 +871,54 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
     return in;
 }
 
+// (the MRP, mrp::g_moby_sink: the VU1 stage's thread) a moby chunk handed on as its record: its template, numerator, fogs, serial and
+// occurrences' count, rows and offset (seven quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword)
+void moby_put(const mrp::TieDraw& d) {
+    alignas(16) uint32_t head[28] = {};
+    const uint64_t t = reinterpret_cast<uintptr_t>(d.t);
+    head[0] = static_cast<uint32_t>(t);
+    head[1] = static_cast<uint32_t>(t >> 32);
+    head[2] = d.num;
+    head[3] = d.fog;
+    head[4] = d.fog_adc;
+    head[5] = static_cast<uint32_t>(d.serial);
+    head[6] = static_cast<uint32_t>(d.serial >> 32);
+    head[7] = d.t->nocc;
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[8]), d.m.r0);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[12]), d.m.r1);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), d.m.r2);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[20]), d.m.r3c);
+    _mm_store_si128(reinterpret_cast<__m128i*>(&head[24]), d.off);
+    const size_t n = d.t->nocc;
+    thread_local std::vector<uint32_t> body;
+    body.assign(n * 8 + (n + 3) / 4 * 4, 0);
+    std::memcpy(body.data(), d.mv.data(), n * 32);
+    std::memcpy(body.data() + n * 8, d.col.data(), n * 4);
+    g_gs_thread.gs_.put(Stage::kMoby, head, 7, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+}
+// (the GS stage's thread) a record of moby_put back as a chunk
+std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
+    auto in = std::make_shared<mrp::TieDraw>();
+    uint32_t head[28];
+    std::memcpy(head, d, sizeof head);
+    in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
+    in->num = head[2];
+    in->fog = head[3];
+    in->fog_adc = head[4];
+    in->serial = head[5] | static_cast<uint64_t>(head[6]) << 32;
+    const size_t n = head[7];
+    in->m.r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[8]));
+    in->m.r1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[12]));
+    in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
+    in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[20]));
+    in->off = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[24]));
+    in->mv.resize(n * 8);
+    std::memcpy(in->mv.data(), d + 7 * 16, n * 32);
+    in->col.resize(n);
+    std::memcpy(in->col.data(), d + 7 * 16 + n * 32, n * 4);
+    return in;
+}
+
 // (the MRP, mrp::g_tfrag_sink: the VU1 stage's thread) a tfrag start handed on as its record (docs/mrp-roadmap.md, phase 1): a
 // quadword {start, base}, the image, the constants
 void tfrag_put(const mrp::TfragRecord& r) {
@@ -904,6 +952,32 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     }
     if (k == Stage::kHud) {
         gs.set_hud_side(static_cast<uint8_t>(start));
+        return;
+    }
+    if (k == Stage::kMoby) {
+        std::shared_ptr<mrp::TieDraw> in = moby_get(d);
+        if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
+            std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+            if (g_gs_thread.split()) {
+                lock.lock();
+                g_gs_lock = &lock;
+            }
+            const bool pass = g_pass_on.load(std::memory_order_relaxed);
+            const uint64_t t = pass ? pass_now() : 0;
+            gs.tie_draw(in, start);
+            if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+            g_gs_lock = nullptr;
+            return;
+        }
+        // (its packets made here, then as the VU1's kicks)
+        thread_local std::vector<uint8_t> pkt;
+        pkt.resize(in->t->skel.size());
+        mrp::tie_expand(*in, pkt.data());
+        uint32_t q = 0;
+        for (const uint32_t n : in->t->packets) {
+            gs_stage(Stage::kVuKick, pkt.data() + q * 16, n, start);
+            q += n;
+        }
         return;
     }
     if (k == Stage::kTie) {
@@ -1339,6 +1413,7 @@ void gpu_install() {
         // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
+        if (mrp::moby_draw_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
         std::atexit(gpu_stop);
