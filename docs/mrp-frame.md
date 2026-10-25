@@ -85,27 +85,36 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
 
 ## Where it stands
 
-**A1** (done, `RAC2_RENDERER=mrp`): the ties' and shrubs' type-9 primitives, drawn by VkGs's own path (the records, the
-replica's decoded textures, `gs.frag`). They go into the MRP's target for their frame buffer, not the GS's.
-- **The vertex shader:** `mrp_tie.vert` is `tie_main.glsl` with `MRP`, so x and y are tie.vert's arithmetic; the depth
-  is 1 / w × 0.125, reversed, in a D32F buffer of its own.
-- **The targets:** one per frame buffer, so the game's double buffering keeps its pictures. Each is cleared at its
-  first draw after it was shown.
-- **The composite:** at the vsync that shows a frame buffer, `mrp_composite` lays its MRP target over the replica's
-  picture, where the MRP's depth says it drew (one triangle at depth 0, compare LESS).
+`RAC2_RENDERER=mrp` (the debug menu's Rendering tab shows it):
+- **The frame buffers:** every primitive of a frame buffer the display has shown goes into the MRP's target for that
+  buffer (one per frame buffer, so the game's double buffering keeps its pictures). At the vsync that shows a buffer,
+  its MRP target is the picture.
+- **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
+  1 / w, reversed, in a D32F buffer of their own.
+  - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
+  - The other VU primitives: `mrp_gs.vert` (`gs_vert.glsl` with `MRP`), the depth from their Q (1 / w).
+  - The mobys: their Q is num / w (num is negative and small: -0.0156, -0.0120), so their depth is divided by the
+    record's num; the clipped ones' by the last record's. In MRP mode the moby records are on by default
+    (`RAC2_MRP_MOBY_DRAW`).
+- **The 2D** (the EE's GIF path) is drawn over the 3D, depth test off, in the frame's order.
+- **Unchanged:** the textures, blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
+  (proved against the assets: docs/formats/level-core.md).
 
-What A1 leaves:
-- **No shared depth yet:** the rest of the 3D is still the replica's, under the MRP's ties.
-- **The CPU fallback:** ties that go through it (textures from a target, AFAIL's two passes) still draw in the
-  replica's frame.
-- **The display offset:** a frame shown with one (DISPLAY's DBX / DBY) is left without the MRP's picture.
-- **The resolution:** the replica's (RAC2_SCALE), not yet the window's.
+Seen on levels 1, 4 and 22 (`RAC2_DUMP_PICTURE`): the menus, the space flight, the levels with the hero, the enemies
+and the HUD on top. The 3D shares one depth, so no mobys through the ground.
+
+What is left:
+- **The EE's 3D:** primitives drawn with GS Z by the EE (water, some effects) are taken as 2D, so they cover the
+  3D (seen on level 1). Next: their GS Z mapped to the MRP's depth (the frame's fit z = a + b·q, from the VU
+  primitives), then the effects taken back to world space (A4).
+- **Reads of the frame:** the replica's frame buffers no longer get the 3D. Effects that read the frame (copies, the
+  frame's pixels as a texture) and the EE's reads of the frame (the save menu's picture) see the replica's empty
+  frame.
+- **The resolution:** the replica's (RAC2_SCALE), not yet the window's. **The camera, the widescreen** (A4).
+- **The assets:** the geometry is still the records', and the textures the replica's decodes. The switch to
+  `world.mrpw` / `mobys.mrpm` and the GPU skinning come with A3 / A4.
+- **The display offset:** a frame shown with one (DISPLAY's DBX / DBY) gets its MRP picture from the same offset.
 
 `RAC2_DUMP_PICTURE=<dir>` (every `RAC2_DUMP_EVERY` vsyncs) writes the published picture: the window's, the MRP's
-included.
-
-The scripted runs diverge between two runs after about vsync 3,300 (even with `RAC2_GS_THREAD=0`), so a frame of the
-MRP cannot yet be compared with the replica's frame of another run there.
-
-**Next, A2:** the tfrags (their program's primitives, the depth from their Q, which is 1 / w) and the sky (drawn
-first, at the far plane). With them the world is the MRP's, and the replica's 3D leaves the picture.
+included. The scripted runs diverge between two runs after about vsync 3,300 (even with `RAC2_GS_THREAD=0`), so an
+MRP frame cannot yet be compared with the replica's frame of another run there.

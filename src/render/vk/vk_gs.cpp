@@ -18,6 +18,7 @@
 
 #include <runtime/gs/gs_raster.h>
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/vu/vu1.h>
 
 #include <algorithm>
 #include <atomic>
@@ -60,15 +61,15 @@ constexpr std::uint32_t kPipeDst = 1u << 18;    // (a pipeline's key: gs_dst.fra
 constexpr std::uint32_t kPipeTie = 1u << 19;    // (a pipeline's key: tie.vert, the vertices TieRef)
 constexpr std::uint32_t kPipeMrp = 1u << 20;    // (with kPipeTie: mrp_tie.vert, the MRP frame's -- docs/mrp-frame.md)
 constexpr float kMrpDepth = 0.125f;             // (the MRP frame's depth: 1 / w times this)
+constexpr std::uint64_t kTfragProgram = 0xf42c16b8b9f7e9f8ull;  // (the tfrag program's code: src/game/ports.cpp)
+constexpr std::uint64_t kMobyProgram = 0x7cd6461a1108d0efull, kMobyClipProgram = 0x3da36d8b839afe72ull;  // (the moby program's codes)
 const std::uint32_t kMrpTieVert[] = {
 #include "mrp_tie.vert.spv.inc"
 };
-const std::uint32_t kMrpCompVert[] = {
-#include "mrp_composite.vert.spv.inc"
+const std::uint32_t kMrpGsVert[] = {
+#include "mrp_gs.vert.spv.inc"
 };
-const std::uint32_t kMrpCompFrag[] = {
-#include "mrp_composite.frag.spv.inc"
-};
+
 constexpr int kSlots = 3;               // command buffers in flight
 constexpr int kPresent = 3;             // the published pictures' ring
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
@@ -300,8 +301,8 @@ private:
     void tie_check(Slot& s);
     VkDescriptorSetLayout tie_layout_ = VK_NULL_HANDLE;
     VkShaderModule tie_vert_ = VK_NULL_HANDLE;
-    // (the MRP's frame, docs/mrp-frame.md; RAC2_RENDERER=mrp) per frame buffer, its target: the 3D the MRP draws (A1: the ties
-    // and shrubs from their records), its own depth (1 / w, D32F); laid over the replica's picture at the vsync that shows it
+    // (the MRP's frame, docs/mrp-frame.md; RAC2_RENDERER=mrp) per frame buffer the display shows, its target: the frame's
+    // primitives (the 3D with its own depth, 1 / w, D32F; the 2D over it), the picture at the vsync that shows it
     struct MrpTarget {
         std::unique_ptr<Rt> rt;
         Image depth;
@@ -313,13 +314,12 @@ private:
         return r != nullptr && std::string(r) == "mrp";
     }();
     std::unordered_map<std::uint32_t, MrpTarget> mrp_targets_;
-    VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_comp_vert_ = VK_NULL_HANDLE, mrp_comp_frag_ = VK_NULL_HANDLE;
-    VkPipelineLayout mrp_comp_layout_ = VK_NULL_HANDLE;
-    VkPipeline mrp_comp_pipe_ = VK_NULL_HANDLE;
+    VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE;
     std::uint64_t st_mrp_draws_ = 0;
+    std::set<std::uint32_t> mrp_shown_fbps_;  // (the frame buffers the display showed: their primitives are the MRP's)
+    float mrp_num_ = 1.0f;                     // (the last moby record's Q numerator: the clipped mobys' depth)
     Rt* mrp_target(const Rt& like);
     bool mrp_init();
-    void mrp_composite(Image& shown, std::uint32_t fbp, std::int32_t sx, std::int32_t sy);
     bool tie_gpu_ = false;
     const bool tie_verify_ = std::getenv("RAC2_MRP_TIE_VERIFY") != nullptr;  // (testing: the shader's vertices against the CPU's)
     Buffer tie_tpl_;
@@ -472,9 +472,7 @@ VkGs::~VkGs() {
         }
         destroy_image(t.depth);
     }
-    if (mrp_comp_pipe_) vkDestroyPipeline(dev_, mrp_comp_pipe_, nullptr);
-    if (mrp_comp_layout_) vkDestroyPipelineLayout(dev_, mrp_comp_layout_, nullptr);
-    for (VkShaderModule m : {mrp_tie_vert_, mrp_comp_vert_, mrp_comp_frag_})
+    for (VkShaderModule m : {mrp_tie_vert_, mrp_gs_vert_})
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
     for (auto& [k, t] : texs_) destroy_image(t.img);
     for (auto& [k, v] : tex_pool_)
@@ -1013,73 +1011,16 @@ Rt* VkGs::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t
     return rt;
 }
 
-// (the MRP's frame) the composite's pipeline: one triangle over the picture, the MRP's target sampled where its depth passes
+// (the MRP's frame) its vertex shaders: mrp_tie.vert, mrp_gs.vert (the depth from 1 / w)
 bool VkGs::mrp_init() {
     auto sm = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
     sm.codeSize = sizeof kMrpTieVert;
     sm.pCode = kMrpTieVert;
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_tie_vert_) != VK_SUCCESS) return false;
-    sm.codeSize = sizeof kMrpCompVert;
-    sm.pCode = kMrpCompVert;
-    if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_comp_vert_) != VK_SUCCESS) return false;
-    sm.codeSize = sizeof kMrpCompFrag;
-    sm.pCode = kMrpCompFrag;
-    if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_comp_frag_) != VK_SUCCESS) return false;
-    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT, 0, 16};
-    auto lci = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
-    lci.setLayoutCount = 1;
-    lci.pSetLayouts = &set_layout_;
-    lci.pushConstantRangeCount = 1;
-    lci.pPushConstantRanges = &push;
-    if (vkCreatePipelineLayout(dev_, &lci, nullptr, &mrp_comp_layout_) != VK_SUCCESS) return false;
-    VkPipelineShaderStageCreateInfo stages[2]{};
-    stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, mrp_comp_vert_, "main", nullptr};
-    stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, mrp_comp_frag_, "main", nullptr};
-    auto vi = vk_struct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
-    auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
-    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    auto vp = vk_struct<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
-    vp.viewportCount = 1;
-    vp.scissorCount = 1;
-    auto rs = vk_struct<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
-    rs.polygonMode = VK_POLYGON_MODE_FILL;
-    rs.cullMode = VK_CULL_MODE_NONE;
-    rs.lineWidth = 1.0f;
-    auto ms = vk_struct<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    auto ds = vk_struct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
-    ds.depthTestEnable = VK_TRUE;  // (0 < the MRP's depth: a pixel it drew)
-    ds.depthWriteEnable = VK_FALSE;
-    ds.depthCompareOp = VK_COMPARE_OP_LESS;
-    VkPipelineColorBlendAttachmentState ba{};
-    ba.colorWriteMask = 15u;
-    auto cb = vk_struct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-    cb.attachmentCount = 1;
-    cb.pAttachments = &ba;
-    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    auto dy = vk_struct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
-    dy.dynamicStateCount = 2;
-    dy.pDynamicStates = dyn;
-    const VkFormat color = kColorFormat;
-    auto ri = vk_struct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
-    ri.colorAttachmentCount = 1;
-    ri.pColorAttachmentFormats = &color;
-    ri.depthAttachmentFormat = kDepthFormat;
-    auto ci = vk_struct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
-    ci.pNext = &ri;
-    ci.stageCount = 2;
-    ci.pStages = stages;
-    ci.pVertexInputState = &vi;
-    ci.pInputAssemblyState = &ia;
-    ci.pViewportState = &vp;
-    ci.pRasterizationState = &rs;
-    ci.pMultisampleState = &ms;
-    ci.pDepthStencilState = &ds;
-    ci.pColorBlendState = &cb;
-    ci.pDynamicState = &dy;
-    ci.layout = mrp_comp_layout_;
-    if (vkCreateGraphicsPipelines(dev_, cache_, 1, &ci, nullptr, &mrp_comp_pipe_) != VK_SUCCESS) return false;
-    std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the ties and shrubs drawn by it, over the replica's picture\n");
+    sm.codeSize = sizeof kMrpGsVert;
+    sm.pCode = kMrpGsVert;
+    if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gs_vert_) != VK_SUCCESS) return false;
+    std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n");
     return true;
 }
 
@@ -1130,60 +1071,6 @@ Rt* VkGs::mrp_target(const Rt& like) {
         t.drawn = true;
     }
     return t.rt.get();
-}
-
-// (the MRP's frame, at the vsync) the MRP's target of the frame buffer shown laid over the picture `shown` (its layout: transfer
-// destination, then left so), where its depth says it drew
-void VkGs::mrp_composite(Image& shown, std::uint32_t fbp, std::int32_t sx, std::int32_t sy) {
-    auto it = mrp_targets_.find(fbp);
-    if (it == mrp_targets_.end() || !it->second.drawn || it->second.rt == nullptr) return;
-    MrpTarget& t = it->second;
-    if (t.shown) return;  // (nothing drawn since)
-    t.shown = true;
-    if (sx != 0 || sy != 0) {  // (the depth is the target's: the same pixels' only; a display offset: not yet)
-        static bool said = false;
-        if (!said) std::fprintf(stderr, "[gs-vk] the MRP's frame: a display offset (%d, %d), its picture left out\n", sx, sy);
-        said = true;
-        return;
-    }
-    flush_batch();
-    end_rendering();
-    cur_rt_ = nullptr;
-    cur_depth_ = nullptr;
-    to_layout(cmd_, t.rt->color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    to_layout(cmd_, t.depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-    to_layout(cmd_, shown, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-    ca.imageView = shown.view;
-    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
-    da.imageView = t.depth.view;
-    da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    const std::uint32_t w = std::min(shown.w, t.depth.w), h = std::min(shown.h, t.depth.h);
-    auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-    ri.renderArea = {{0, 0}, {w, h}};
-    ri.layerCount = 1;
-    ri.colorAttachmentCount = 1;
-    ri.pColorAttachments = &ca;
-    ri.pDepthAttachment = &da;
-    vkCmdBeginRendering(cmd_, &ri);
-    VkViewport vp{0, 0, static_cast<float>(shown.w), static_cast<float>(shown.h), 0, 1};
-    VkRect2D sc{{0, 0}, {w, h}};
-    vkCmdSetViewport(cmd_, 0, 1, &vp);
-    vkCmdSetScissor(cmd_, 0, 1, &sc);
-    vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, mrp_comp_pipe_);
-    vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, mrp_comp_layout_, 0, 1, &t.rt->color.set, 0, nullptr);
-    // the triangle's uv: 0 at the picture's corner, 2 x the picture's share of the source at the far corners
-    const float uv[4] = {0.0f, 0.0f, 2.0f * static_cast<float>(shown.w) / static_cast<float>(t.rt->color.w),
-                         2.0f * static_cast<float>(shown.h) / static_cast<float>(t.rt->color.h)};
-    vkCmdPushConstants(cmd_, mrp_comp_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof uv, uv);
-    vkCmdDraw(cmd_, 3, 1, 0, 0);
-    vkCmdEndRendering(cmd_);
-    to_layout(cmd_, shown, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 }
 
 Image* VkGs::depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h) {
@@ -1494,7 +1381,7 @@ VkPipeline VkGs::pipeline(std::uint32_t key) {
     }
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
-                 (key & kPipeMrp) != 0 ? mrp_tie_vert_ : (key & kPipeTie) != 0 ? tie_vert_ : vert_, "main", nullptr};
+                 (key & kPipeMrp) != 0 ? ((key & kPipeTie) != 0 ? mrp_tie_vert_ : mrp_gs_vert_) : (key & kPipeTie) != 0 ? tie_vert_ : vert_, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, (key & kPipeFetch) != 0 ? fetch_frag_ : (key & kPipeDst) != 0 ? dst_frag_ : frag_,
                  "main", nullptr};
     VkVertexInputBindingDescription binding{0, (key & kPipeTie) != 0 ? tie_unit() : static_cast<std::uint32_t>(sizeof(GsVertex)), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -2063,12 +1950,20 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
 
     Rt* rt = target(gs, fbp, fbw, fpsm, static_cast<std::uint32_t>(by1) + 1);
     if (rt == nullptr) return;
-    // (the MRP's frame: a tie's or shrub's strips into the MRP's target for this frame buffer, with its own depth)
-    const bool mrp_draw = mrp_ && tie && !p.tie->t->moby;
+    // (the MRP's frame, docs/mrp-frame.md: every primitive of a frame buffer the display shows goes into the MRP's target for it --
+    // the 3D (the VU programs' and the records') with its own depth, from Q = 1 / w (a moby's: num / w); the 2D over it, untested)
+    const bool mrp_draw = mrp_ && mrp_shown_fbps_.count(fbp) != 0;
+    const bool mrp_moby = tie ? p.tie->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
+    const bool mrp_3d = mrp_draw && (tie || p.vu);
     if (mrp_draw) {
         rt = mrp_target(*rt);
         if (rt == nullptr) return;
         ++st_mrp_draws_;
+        if (tie && p.tie->t->moby && p.tie->num != 0) {
+            float n;
+            std::memcpy(&n, &p.tie->num, 4);
+            if (std::isfinite(n) && n != 0.0f) mrp_num_ = n;
+        }
     }
     const std::uint32_t zbp = bits(s.zbuf, 0, 9) * 32, zpsm = bits(s.zbuf, 24, 4);
     const bool zmsk = bits(s.zbuf, 32, 1) != 0;
@@ -2410,6 +2305,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             : ztst == 2 ? VK_COMPARE_OP_GREATER_OR_EQUAL
                         : VK_COMPARE_OP_GREATER;
     k.dwrite = zte && !zmsk ? 1u : 0u;
+    if (mrp_draw && !mrp_3d) {  // (the MRP's frame: the 2D over the 3D, as drawn)
+        k.cmp = VK_COMPARE_OP_ALWAYS;
+        k.dwrite = 0u;
+    }
 
     // blending
     std::uint32_t mask = 15u;
@@ -2466,10 +2365,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (tie) {
         pkey |= kPipeTie;
         pu.xyoff = bits(s.xyoffset, 0, 16) | bits(s.xyoffset, 32, 16) << 16;
-        if (mrp_draw) {
-            pkey |= kPipeMrp;
-            pu.target[3] = kMrpDepth;
-        }
+    }
+    if (mrp_3d) {
+        pkey |= kPipeMrp;
+        pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
     }
     if (fetch) pkey |= kPipeFetch;
     else if (dstread) {
@@ -2879,7 +2778,20 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                         vkCmdCopyImage(cmd_, rt->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shown->img.image,
                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
                     }
-                    if (mrp_) mrp_composite(shown->img, fbp, sx, sy);  // (the MRP's frame over it)
+                    if (mrp_) {  // (the MRP's frame: its target is the picture; this frame buffer's primitives the MRP's from now on)
+                        mrp_shown_fbps_.insert(fbp);
+                        auto mt = mrp_targets_.find(fbp);
+                        if (mt != mrp_targets_.end() && mt->second.rt != nullptr && mt->second.drawn && !mt->second.shown && cw > 0 && ch > 0) {
+                            mt->second.shown = true;
+                            to_layout(cmd_, mt->second.rt->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                            VkImageCopy region{};
+                            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                            region.srcOffset = {sx, sy, 0};
+                            region.extent = {static_cast<std::uint32_t>(cw), static_cast<std::uint32_t>(ch), 1};
+                            vkCmdCopyImage(cmd_, mt->second.rt->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shown->img.image,
+                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                        }
+                    }
                     // (testing, RAC2_DUMP_PICTURE=<dir>: the published picture every RAC2_DUMP_EVERY-th vsync, as a PPM)
                     static const char* const pic_dir = std::getenv("RAC2_DUMP_PICTURE");
                     static const long pic_every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1L, std::atol(std::getenv("RAC2_DUMP_EVERY"))) : 60;

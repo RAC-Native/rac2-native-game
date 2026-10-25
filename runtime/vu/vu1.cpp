@@ -560,6 +560,8 @@ void verify_port(Vu1& vu, uint32_t start, const Registered& port, const std::fun
 }
 }  // namespace
 
+uint64_t program_hash(uint32_t prog) { return prog >= 1 && prog <= registry().size() ? registry()[prog - 1].hash : 0; }
+
 const char* program_name(uint32_t prog) {
     if (prog == 0) return "(EE: GIF path 2/3)";
     return prog <= registry().size() ? registry()[prog - 1].name : "(interpreter)";

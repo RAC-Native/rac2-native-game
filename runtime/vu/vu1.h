@@ -43,6 +43,8 @@ extern thread_local uint32_t g_last_start;  // the micro address of the program 
 // (testing, RAC2_PASS_STATS) the program started last on this thread: its port's index + 1 (program_name), 0 for none
 extern thread_local uint32_t g_last_prog;
 const char* program_name(uint32_t prog);
+// its code's hash (as tools/codegen/vu registers it; 0 for none)
+uint64_t program_hash(uint32_t prog);
 // (testing, RAC2_PASS_STATS) the VU1 time per program (ns), indexed as g_last_prog; at most kStatProgs
 constexpr uint32_t kStatProgs = 512;
 extern uint64_t g_prog_ns[kStatProgs], g_prog_runs[kStatProgs];

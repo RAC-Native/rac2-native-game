@@ -9,6 +9,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 namespace rac2::mrp {
@@ -247,7 +248,9 @@ MobySink g_moby_sink = nullptr;
 MobyChunkHook g_moby_chunk_hook = nullptr;
 
 int moby_draw_mode() {
-    static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW")) : 0;
+    // (the MRP's frame, RAC2_RENDERER=mrp: on by default -- the records carry the mobys' Q numerator, their depth's)
+    static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW"))
+                            : (std::getenv("RAC2_RENDERER") != nullptr && std::string(std::getenv("RAC2_RENDERER")) == "mrp") ? 1 : 0;
     return mode;
 }
 

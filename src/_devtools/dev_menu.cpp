@@ -73,7 +73,7 @@ void tab_rendering() {
     static const char* const kOnOff[] = {"off", "on", "on"};
     static const char* const kMoby[] = {"off (the game's skinning)", "on", "off, checked against it (2, 3)"};
     static const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
-    static const char* const kRenderer[] = {"GS replica", "MRP frame (A1: ties, shrubs)", "MRP frame"};
+    static const char* const kRenderer[] = {"GS replica", "MRP frame (the shown frames: 3D with its own depth, 2D on top)", "MRP frame"};
     const char* const ren = std::getenv("RAC2_RENDERER");
     const int ren_v = ren != nullptr && std::string(ren) == "mrp" ? 1 : 0;
     const Path paths[] = {
