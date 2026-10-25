@@ -1,7 +1,8 @@
 # The MRP's own frame (phase 4 A): the design
 
-Status: a proposal, to be agreed (it changes VkGs's presentation and how the 2D is drawn: Matteo's paths, docs/mrp-roadmap.md
-"Who does what"). Built on phase 3's assets (docs/formats/level-core.md) and the records of phases 1, 2 and B.
+Status: agreed with Matteo (it changes VkGs's presentation and how the 2D is drawn: his paths, docs/mrp-roadmap.md "Who does
+what"); being built on our branches, step by step. Built on phase 3's assets (docs/formats/level-core.md) and the records of
+phases 1, 2 and B.
 
 ## What it is
 
@@ -74,7 +75,7 @@ world space, as rac1-native's `mrp_fx`.
 Each step is checked against the replica: the same frame drawn both ways, the MRP's picture compared where it should
 agree (the geometry's coverage, the textures), and timed with the profiler.
 
-## What it asks of VkGs (to agree with Matteo)
+## What it asks of VkGs (agreed)
 
 - **The picture:** a hook at the vsync, where VkGs publishes its picture, so that the MRP's picture is published
   instead.

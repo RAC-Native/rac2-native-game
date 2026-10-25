@@ -92,7 +92,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
      shader from the records, the chain's positions and colours no longer written.
    - *The tfrags on the GPU*: the records' vertices worked out by VkGs.
 
-   **A: the MRP's own frame.** A Vulkan scene renderer next to VkGs: the world (ties, shrubs, tfrags), the sky and the
+   **A: the MRP's own frame** (agreed with Matteo; the design: docs/mrp-frame.md, steps A1..A5). A Vulkan scene renderer next to VkGs: the world (ties, shrubs, tfrags), the sky and the
    mobys from their records into one color and one depth target at the window's resolution, the GS's texture
    function, alpha test and fog in the fragment shader; the effects taken back from the replica; the 2D on top.
    Options > Graphics > Renderer: GS replica / MRP.
