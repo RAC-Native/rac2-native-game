@@ -724,7 +724,8 @@ bool VkGs::init(std::string& error) {
             tie_gpu_ = false;
         for (Slot& s : slots_) {
             if (!tie_gpu_) break;
-            if (!make_buffer(s.tie_inst, 24ull << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+            // (the moby chunks' records, RAC2_MRP_MOBY_DRAW=1: room for them too)
+            if (!make_buffer(s.tie_inst, (mrp::moby_draw_mode() == 1 ? 24ull : 8ull) << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
                 !make_buffer(s.tie_chk, tie_verify_ ? (64ull << 20) : 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
                 tie_gpu_ = false;
                 break;
