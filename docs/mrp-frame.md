@@ -82,3 +82,30 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
 - **The 2D:** in MRP mode, the display frame's primitives routed by kind. The 3D's are dropped; the 2D's are drawn
   into the MRP's target (a second kind of target: the window's size, not the GS's memory).
 - **A per-frame list of the records**, alongside the GS stage's queue (the sinks of phases 1 and B), in the frame's order.
+
+## Where it stands
+
+**A1** (done, `RAC2_RENDERER=mrp`): the ties' and shrubs' type-9 primitives, drawn by VkGs's own path (the records, the
+replica's decoded textures, `gs.frag`). They go into the MRP's target for their frame buffer, not the GS's.
+- **The vertex shader:** `mrp_tie.vert` is `tie_main.glsl` with `MRP`, so x and y are tie.vert's arithmetic; the depth
+  is 1 / w × 0.125, reversed, in a D32F buffer of its own.
+- **The targets:** one per frame buffer, so the game's double buffering keeps its pictures. Each is cleared at its
+  first draw after it was shown.
+- **The composite:** at the vsync that shows a frame buffer, `mrp_composite` lays its MRP target over the replica's
+  picture, where the MRP's depth says it drew (one triangle at depth 0, compare LESS).
+
+What A1 leaves:
+- **No shared depth yet:** the rest of the 3D is still the replica's, under the MRP's ties.
+- **The CPU fallback:** ties that go through it (textures from a target, AFAIL's two passes) still draw in the
+  replica's frame.
+- **The display offset:** a frame shown with one (DISPLAY's DBX / DBY) is left without the MRP's picture.
+- **The resolution:** the replica's (RAC2_SCALE), not yet the window's.
+
+`RAC2_DUMP_PICTURE=<dir>` (every `RAC2_DUMP_EVERY` vsyncs) writes the published picture: the window's, the MRP's
+included.
+
+The scripted runs diverge between two runs after about vsync 3,300 (even with `RAC2_GS_THREAD=0`), so a frame of the
+MRP cannot yet be compared with the replica's frame of another run there.
+
+**Next, A2:** the tfrags (their program's primitives, the depth from their Q, which is 1 / w) and the sky (drawn
+first, at the far plane). With them the world is the MRP's, and the replica's 3D leaves the picture.

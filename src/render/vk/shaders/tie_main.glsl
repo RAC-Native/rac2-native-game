@@ -102,6 +102,7 @@ void main() {
     vec4 acc = f4(inst[ib + 3u]);
     uvec4 xyz, st;
     uint fog;
+    float qq;  // (MRP: the depth's 1 / w, or its moby's num / w)
     if ((h.z & 0x80000000u) != 0u) {
         // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
         // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
@@ -123,6 +124,7 @@ void main() {
         float q;
         if ((wu & 0x7f800000u) == 0u) q = uintBitsToFloat(((wu ^ h.x) & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
         else q = uintBitsToFloat(clamp1(floatBitsToUint(quot(uintBitsToFloat(clamp1(h.x)), clip.w))));
+        qq = q;
         xyz = clampv(u4(faddv(f4(clampv(u4(fmulv(clip, vec4(q))))), f4(inst[ib + 5u]))));
         st = clampv(u4(fmulv(stq, vec4(q))));
         if ((pi.w & 2u) != 0u) st = clampv(u4(fmulv(f4(st), vec4(q))));
@@ -144,6 +146,7 @@ void main() {
         float q;
         if ((wu & 0x7fffffffu) == 0u) q = uintBitsToFloat((wu & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
         else q = uintBitsToFloat(clamp1(floatBitsToUint(recip(clip.w))));
+        qq = q;
         xyz = clampv(u4(fmulv(clip, vec4(q))));
         st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
         fog = (h.y >> 4) & 0xffu;
@@ -154,7 +157,13 @@ void main() {
     uint z = (fz >> 4) & 0xffffffu;
     uint col = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
 
+#ifdef MRP
+    // (the MRP's frame, docs/mrp-frame.md: the depth from 1 / w, reversed -- nearer is larger, as the GS's Z -- in a float
+    // buffer of its own; target.w its scale)
+    gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, clamp(abs(qq) * pc.target.w, 0.0, 1.0), 1.0);
+#else
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);
+#endif
     v_color = unpackUnorm4x8(col) * 255.0;
     v_stq = uintBitsToFloat(st.xyz);
     v_fog = float(fog);
