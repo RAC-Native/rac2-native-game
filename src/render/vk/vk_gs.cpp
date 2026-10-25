@@ -17,6 +17,7 @@
 #include "render/vk/vk_gpu_timer.h"
 
 #include <runtime/gs/gs_raster.h>
+#include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu1.h>
 
@@ -279,6 +280,17 @@ private:
     void download(gs::Gs& gs, Rt& rt, std::uint32_t y0 = 0, std::uint32_t y1 = 0xffffffffu);  // rows [y0, y1): whole pages
     Image* texture(const gs::TexImage& t);
     Image* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h);
+    // (the MRP's full textures, runtime/mrp/texture_assets.h) the exported texture whose mip `mip` the decode `t` is: its
+    // levels in one image (mip_atlas's layout), level 0's size, the levels after the first; nullptr: none
+    Image* mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uint32_t& h0, std::uint32_t& more, int& mip);
+    struct MrpTexHit {
+        const formats::Texture* tex = nullptr;  // (nullptr: the decode is no exported texture)
+        std::uint64_t id = 0;
+        int mip = 0;
+    };
+    std::unordered_map<std::uint64_t, MrpTexHit> mrp_tex_hits_;  // a decode's id -> its texture
+    std::uint64_t st_mrp_full_ = 0, st_mrp_gs_tex_ = 0;
+    bool mrp_full_tex_ = false;  // (RAC2_MRP_MIP=faithful: the GS's textures and mip choice)
     Image* new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h, const std::uint32_t* px);
     VkPipeline pipeline(std::uint32_t key);
 
@@ -1056,6 +1068,8 @@ bool VkGs::mrp_init() {
     sm.pCode = kMrpGszVert;
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gsz_vert_) != VK_SUCCESS) return false;
     std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n");
+    const char* mip = std::getenv("RAC2_MRP_MIP");
+    mrp_full_tex_ = (mip == nullptr || std::strcmp(mip, "faithful") != 0) && mrp::texture_assets_start();
     return true;
 }
 
@@ -1408,6 +1422,51 @@ Image* VkGs::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& 
         y += lh;
     }
     return new_texture(key, w, h, px.data());
+}
+
+Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uint32_t& h0, std::uint32_t& more, int& mip) {
+    auto hit = mrp_tex_hits_.find(t.id);
+    if (hit == mrp_tex_hits_.end()) {
+        MrpTexHit h;
+        if (t.w > 0 && t.h > 0 && t.px.size() >= static_cast<std::size_t>(t.w) * t.h) {
+            const std::uint64_t k = mrp::image_hash(t.w, t.h, t.px.data(), static_cast<std::size_t>(t.w) * t.h);
+            h.tex = mrp::texture_asset(k, h.mip, h.id);
+        }
+        if (h.tex == nullptr && !mrp::texture_assets_ready()) return nullptr;  // (the index not built yet: asked again later)
+        if (mrp_tex_hits_.size() > 200000) mrp_tex_hits_.clear();
+        hit = mrp_tex_hits_.emplace(t.id, h).first;
+    }
+    const MrpTexHit& h = hit->second;
+    if (h.tex == nullptr || h.tex->mips.empty()) return nullptr;
+    const formats::Texture& a = *h.tex;
+    mip = h.mip;
+    w0 = a.width;
+    h0 = a.height;
+    more = static_cast<std::uint32_t>(std::min<std::size_t>(a.mips.size() - 1, 3));
+    const std::uint64_t key = h.id | 3ull << 62;
+    if (auto it = texs_.find(key); it != texs_.end()) {
+        it->second.last = serial_;
+        return &it->second.img;
+    }
+    // level 0 at the left, the next ones to its right, stacked (gs_main.glsl's texel_mip), through the palette
+    std::uint32_t right = 0, col = 0;
+    for (std::uint32_t i = 1; i <= more; ++i) {
+        right = std::max(right, std::max(w0 >> i, 1u));
+        col += std::max(h0 >> i, 1u);
+    }
+    const std::uint32_t w = w0 + right, hh = std::max(h0, col);
+    std::vector<std::uint32_t> px(static_cast<std::size_t>(w) * hh, 0);
+    std::uint32_t y = 0;
+    for (std::uint32_t i = 0; i <= more; ++i) {
+        const std::uint32_t lw = std::max(w0 >> i, 1u), lh = std::max(h0 >> i, 1u);
+        const std::uint32_t x0 = i == 0 ? 0 : w0, y0 = i == 0 ? 0 : y;
+        const std::vector<std::uint8_t>& idx = a.mips[i];
+        for (std::uint32_t r = 0; r < lh; ++r)
+            for (std::uint32_t c = 0; c < lw && static_cast<std::size_t>(r) * lw + c < idx.size(); ++c)
+                px[static_cast<std::size_t>(y0 + r) * w + x0 + c] = a.palette[idx[static_cast<std::size_t>(r) * lw + c]];
+        if (i > 0) y += lh;
+    }
+    return new_texture(key, w, hh, px.data());
 }
 
 // key: bit 0 blend on, 1-2 op, 3-7 source factor, 8-12 destination factor, 13-16 the colour write mask
@@ -2264,12 +2323,25 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t mmin_m = bits(s.tex1, 6, 3), mxl_m = std::min(bits(s.tex1, 2, 3), 3u);
         const bool mipped = !from_rt && !no_mip && img == p.tex.get() && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
         bool atlas = false;
+        bool full_tex = false;
+        std::uint32_t full_tex_more = 0;
+        int full_tex_mip = 0;
         if (!from_rt) {
             Image* ti = nullptr;
             if (mipped && p.mip_n > 0) {
                 std::uint32_t aw, ah;
                 ti = mip_atlas(p, aw, ah);
                 atlas = ti != nullptr;
+            }
+            // (the MRP's 3D: the exported texture, every mip, in place of the GS's decode -- a T8 / 8H one with a CT32 CLUT, by
+            // its content; not with REGION_REPEAT's masks, nor with UV coordinates)
+            std::uint32_t full_w = 0, full_h = 0, full_more = 0;
+            int full_mip = 0;
+            if (ti == nullptr && img != nullptr && mrp_3d && mrp_full_tex_ && (tpsm == 0x13 || tpsm == 0x1b) &&
+                bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
+                ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip);
+                if (ti != nullptr) ++st_mrp_full_;
+                else ++st_mrp_gs_tex_;
             }
             if (ti == nullptr && img != nullptr) ti = texture(*img);
             if (ti == nullptr) return;
@@ -2279,13 +2351,20 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             pu.toff[2] = pu.toff[3] = std::bit_cast<std::int32_t>(1.0f);
             pu.tsize[0] = img->w;
             pu.tsize[1] = img->h;
+            if (full_w != 0) {
+                pu.tsize[0] = static_cast<std::int32_t>(full_w);
+                pu.tsize[1] = static_cast<std::int32_t>(full_h);
+                full_tex = true;
+                full_tex_more = full_more;
+                full_tex_mip = full_mip;
+            }
         }
         pu.tsize[2] = static_cast<std::int32_t>(bits(s.clamp, 0, 2));
         pu.tsize[3] = static_cast<std::int32_t>(bits(s.clamp, 2, 2));
-        pu.region[0] = static_cast<std::int32_t>(bits(s.clamp, 4, 10));
-        pu.region[1] = static_cast<std::int32_t>(bits(s.clamp, 14, 10));
-        pu.region[2] = static_cast<std::int32_t>(bits(s.clamp, 24, 10));
-        pu.region[3] = static_cast<std::int32_t>(bits(s.clamp, 34, 10));
+        pu.region[0] = static_cast<std::int32_t>(bits(s.clamp, 4, 10)) << full_tex_mip;
+        pu.region[1] = static_cast<std::int32_t>(bits(s.clamp, 14, 10)) << full_tex_mip;
+        pu.region[2] = static_cast<std::int32_t>(bits(s.clamp, 24, 10)) << full_tex_mip;
+        pu.region[3] = static_cast<std::int32_t>(bits(s.clamp, 34, 10)) << full_tex_mip;
         pu.flags |= 1u;
         if (bits(s.prim, 8, 1) != 0) pu.flags |= 2u;
         pu.flags |= bits(tex0, 35, 2) << 2;
@@ -2298,7 +2377,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t min_lin = mmin == 1 || mmin == 4 || mmin == 5 ? 1u : 0u;
         if (!nearest && (mmag | min_lin) != 0 && !fetch)
             pu.filter = 1u | (mmag << 1) | (min_lin << 2) | (bits(t1, 0, 1) << 3) | (bits(t1, 19, 2) << 4) | (bits(t1, 32, 12) << 8);
-        if (mipped) {
+        if (full_tex) {  // (the MRP's full texture: bilinear, every level, two blended; the level from the screen)
+            pu.filter = 1u | 2u | 4u;
+            pu.mip = full_tex_more != 0 ? 128u | full_tex_more | 16u | (full_tex_more << 5) : 0u;
+        } else if (mipped) {
             pu.mip = 128u | (atlas ? static_cast<std::uint32_t>(p.mip_n & 3) : 0u) | (static_cast<std::uint32_t>(p.mip_lo & 3) << 2) |
                      ((mmin_m == 3 || mmin_m == 5) ? 16u : 0u) | (mxl_m << 5);
             if (pu.filter == 0) pu.filter = (bits(t1, 0, 1) << 3) | (bits(t1, 19, 2) << 4) | (bits(t1, 32, 12) << 8);  // (the LOD's terms)
@@ -2428,6 +2510,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         pkey |= kPipeTie;
         pu.xyoff = bits(s.xyoffset, 0, 16) | bits(s.xyoffset, 32, 16) << 16;
     }
+    // (the MRP's textures: the mip from the screen, RAC2_MRP_MIP=faithful the GS's)
+    static const bool mrp_mip_gs = std::getenv("RAC2_MRP_MIP") != nullptr && std::strcmp(std::getenv("RAC2_MRP_MIP"), "faithful") == 0;
+    if ((mrp_3d || mrp_eez) && !mrp_mip_gs) pu.flags |= 1u << 26;
     if (mrp_3d) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
@@ -2929,12 +3014,13 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     static const bool mrp_stats = std::getenv("RAC2_MRP_STATS") != nullptr;
                     if (mrp_ && mrp_stats && vsyncs_ % 300 == 0) {
                         std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s; "
-                                     "pictures shown again %llu, the replica's %llu\n",
+                                     "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's\n",
                                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
                                      static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
                                      mrp_zfit_ ? "" : " (no fit yet)", static_cast<unsigned long long>(st_mrp_again_),
-                                     static_cast<unsigned long long>(st_mrp_replica_));
-                        st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = 0;
+                                     static_cast<unsigned long long>(st_mrp_replica_), static_cast<unsigned long long>(st_mrp_full_),
+                                     static_cast<unsigned long long>(st_mrp_gs_tex_));
+                        st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = st_mrp_full_ = st_mrp_gs_tex_ = 0;
                     }
                     if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)
                     // (testing, RAC2_DUMP_PICTURE=<dir>: the published picture every RAC2_DUMP_EVERY-th vsync, as a PPM)
