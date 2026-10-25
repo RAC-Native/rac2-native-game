@@ -18,6 +18,7 @@
 #ifdef RAC2_HAVE_GAME
 #include "host/game.h"
 #include "host/graphics_menu.h"
+#include "host/progress.h"
 #include "render/gs_renderer.h"
 
 #include <runtime/iop/snd989_iop.h>
@@ -475,6 +476,12 @@ int run(const Options& opt) {
                         gpu_gs->set_scale(settings.scale);
                     }
                     game->set_backend(gpu_gs.get());
+                }
+                // the progress for the launcher (host/progress.h): RAC2_PROGRESS=<file> elsewhere, =0 none
+                if (const char* pr = std::getenv("RAC2_PROGRESS"); pr != nullptr) {
+                    if (std::strcmp(pr, "0") != 0) progress_enable(pr);
+                } else if (const std::filesystem::path d = platform::data_dir(); !d.empty()) {
+                    progress_enable((d / "progress.json").string());
                 }
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());

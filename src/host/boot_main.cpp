@@ -5,6 +5,8 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "host/progress.h"
+#include "host/progress.h"
 
 #include <formats/iso9660.h>
 #include <runtime/recomp/rc_game.h>
@@ -76,6 +78,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "rac2-boot: the GS on the GPU (headless)\n");
     }
 #endif
+    if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
+    if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
         return 1;

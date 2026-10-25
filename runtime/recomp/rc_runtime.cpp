@@ -205,6 +205,11 @@ void identify_overlay() {
 
 }  // namespace
 
+const char* overlay_name() {
+    const ImageDesc* o = reg().overlay;
+    return o != nullptr ? o->name : nullptr;
+}
+
 void register_image(const ImageDesc* d) {
     Registry& r = reg();
     r.images.push_back(d);

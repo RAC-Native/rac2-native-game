@@ -1,5 +1,6 @@
 // See game.h.
 #include "host/game.h"
+#include "host/progress.h"
 
 #include <formats/iso9660.h>
 #include <game/ports.h>
@@ -96,6 +97,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running)
     const bool shown = rc::gpu_vsync(rgba, w, h);
     snd989_stream_vsync();
     running = rc::kernel_frame();
+    progress_vsync();
     {  // the IOP's 1/60 s (ADR 0013): the sounds' state the game reads advances (a sound ends, its handle frees), and
        // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
         RAC2_PROF_ZONE(kGameSound);

@@ -96,6 +96,8 @@ Fn lookup(uint32_t addr);
 RC_INLINE void call(Ctx& c, uint32_t addr) { lookup(addr)(c); }
 // The overlay region was written (FlushCache after the loader's copy): the next lookup there identifies it again.
 void overlay_changed();
+// The name of the overlay identified last ("front", "level00" ... "level26"); nullptr before the first.
+const char* overlay_name();
 
 // An image of generated code: its functions (sorted by address), its code range and the hash of that range's bytes.
 struct FnEntry {
