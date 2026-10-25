@@ -3,6 +3,7 @@
 
 #include <runtime/kernel/ee_memory.h>
 
+#include <SDL3/SDL_video.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -47,40 +48,74 @@ enum class Icon { kCross, kSquare, kTriangle, kCircle };
 // A page holds up to kRowsPerPage rows (the panel's room above the description). A new option: a Settings field (and
 // its key in settings.cpp), then a row here; main.cpp applies it.
 constexpr int kRowsPerPage = 5;
-const char* const kPages[] = {"Display", "Picture"};
-constexpr int kPageCount = 2;
+const char* const kPages[] = {"Display", "Picture", "Controller"};
+constexpr int kPageCount = 3;
 
-const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)", "4x  (2560\xc3\x97" "1792)"};
 const char* const kAa[] = {"Off", "FXAA"};
 const char* const kOnOff[] = {"Off", "On"};
-const char* const kScreens[] = {"Auto", "4:3"};
+const char* const kAspects[] = {"4:3 Original", "16:9", "Fill Screen"};
+const char* const kFits[] = {"Black Bars", "Stretch"};
 const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
-const char* const kDisplays[] = {"Window", "Full Screen"};
+const char* const kDisplays[] = {"Window", "Fullscreen"};
 const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
+
+// the values made from the settings' own lists and the host's displays (a static buffer: the host thread's)
+const char* monitor_text(int v) {
+    static char b[96];
+    int n = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    const char* name = ids != nullptr && v >= 0 && v < n ? SDL_GetDisplayName(ids[v]) : nullptr;
+    std::snprintf(b, sizeof b, "%s", name != nullptr ? name : "?");
+    SDL_free(ids);
+    return b;
+}
+int monitor_count() {
+    int n = 0;
+    SDL_free(SDL_GetDisplays(&n));
+    return std::max(n, 1);
+}
+const char* window_text(int v) {
+    static char b[32];
+    if (v < 0 || v >= Settings::kSizeCount) return "Auto";
+    std::snprintf(b, sizeof b, "%d \xc3\x97 %d", Settings::kSizes[v].w, Settings::kSizes[v].h);
+    return b;
+}
+const char* scale_text(int v) {
+    static char b[16];
+    std::snprintf(b, sizeof b, "%d%%", Settings::kRenderScales[std::clamp(v, 0, 6)]);
+    return b;
+}
 
 struct Option {
     int page;
     const char* label;
     int Settings::*field;
     int lo, hi;
-    const char* const* values;  // values[v - lo]
+    const char* const* values;  // values[v - lo]; or:
+    const char* (*text)(int v);
+    int (*count)();  // (the values' count when it is the host's: hi = lo + count - 1)
     const char* about;
 };
 const Option kOptions[] = {
-    {0, "Display", &Settings::fullscreen, 0, 1, kDisplays, "The game in a window, or full screen on the window's display (F11 too)."},
-    {0, "Screen", &Settings::screen, 0, 1, kScreens,
-     "Auto: the picture takes the window's shape, and wide windows see more of the world at the sides. 4:3: the original picture, with bars at the sides."},
-    {0, "V-Sync", &Settings::vsync, 0, 1, kOnOff,
-     "On: each frame waits for the display's refresh (no tearing). Off: shown at once (less delay, may tear)."},
-    {0, "Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps,
-     "The window's frames a second at most, with V-Sync off. With V-Sync on the display sets the pace (the game runs on its refresh at 60, 120 and 240 Hz) and only 30 applies."},
-    {0, "Vibration", &Settings::vibration, 0, 1, kOnOff, "The gamepad's rumble, as the game asks for it."},
-    {1, "Resolution", &Settings::scale, 1, 4, kScales,
-     "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
-    {1, "Anti-aliasing", &Settings::aa, 0, 1, kAa, "Smooths the jagged edges of the picture (FXAA)."},
-    {1, "HUD", &Settings::hud, 0, 3, kHuds,
-     "How wide the HUD spreads in a wide picture: its side elements at the edges of a box of this shape. 4:3: as the original."},
+    {0, "Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr, nullptr,
+     "In a window, or on the whole screen at its own resolution (F11 too)."},
+    {0, "Monitor", &Settings::monitor, 0, 0, nullptr, monitor_text, monitor_count, "Which screen the window is put on."},
+    {0, "Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text, nullptr,
+     "The window's size (in window mode). Auto: the screen's shape, most of its height."},
+    {0, "V-Sync", &Settings::vsync, 0, 1, kOnOff, nullptr, nullptr,
+     "Waits for the screen's refresh: no tearing. Off: shown at once (less delay, may tear)."},
+    {0, "Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps, nullptr, nullptr,
+     "The most frames a second, with V-Sync off. With V-Sync on the screen sets the pace and only 30 applies."},
+    {1, "Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text, nullptr,
+     "The 3D's resolution, times the screen's picture. 100%: the screen's own pixels."},
+    {1, "Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr, nullptr,
+     "4:3 as the original, 16:9, or the view widened to fill the screen."},
+    {1, "Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr, nullptr, "When the picture's shape is not the screen's: black bars, or stretched."},
+    {1, "Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr, nullptr, "Smooths the jagged edges of the picture (FXAA)."},
+    {1, "HUD", &Settings::hud, 0, 3, kHuds, nullptr, nullptr, "How wide the HUD spreads in a widened view. 4:3: as the original."},
+    {2, "Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr, nullptr, "The gamepad's rumble, as the game asks for it."},
 };
+int option_hi(const Option& o) { return o.count != nullptr ? o.lo + o.count() - 1 : o.hi; }
 constexpr int kOptionCount = static_cast<int>(sizeof kOptions / sizeof kOptions[0]);
 static_assert(kOptionCount <= 32, "GraphicsMenu::kMaxOptions");
 
@@ -206,7 +241,8 @@ bool GraphicsMenu::draw(float aspect) {
         if (s == 0) continue;
         const Option& o = kOptions[i];
         int& v = settings_.*o.field;
-        const int n = s == 100 ? (v >= o.hi ? o.lo : v + 1) : std::clamp(v + s, o.lo, o.hi);
+        const int hi = option_hi(o);
+        const int n = s == 100 ? (v >= hi ? o.lo : v + 1) : std::clamp(v + s, o.lo, hi);
         changed |= n != v;
         v = n;
     }
@@ -305,8 +341,8 @@ bool GraphicsMenu::draw(float aspect) {
     const int nrows = std::min(rows_on(page), kRowsPerPage);
     for (int i = 0; i < nrows; ++i) {
         const Option& o = kOptions[option_at(page, i)];
-        const int v = std::clamp(settings_.*o.field, o.lo, o.hi);
-        rows[i] = {o.label, o.values[v - o.lo], v == o.lo, v == o.hi, o.about};
+        const int hi = option_hi(o), v = std::clamp(settings_.*o.field, o.lo, hi);
+        rows[i] = {o.label, o.text != nullptr ? o.text(v) : o.values[v - o.lo], v == o.lo, v == hi, o.about};
     }
     row = std::clamp(row, 0, nrows - 1);
     for (int i = 0; i < nrows; ++i) {

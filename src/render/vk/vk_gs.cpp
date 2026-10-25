@@ -346,6 +346,10 @@ private:
     float mrp_sx_ = 0, mrp_sy_ = 0;
     std::uint64_t mrp_out_ = 0, mrp_out_new_ = 0;  // (the box | the display's size << 32 that the scale follows; the last one seen)
     std::uint64_t mrp_out_since_ = 0;
+    // (the MRP's last picture, its frame buffer and size: shown again while that buffer is, undrawn since)
+    Present* mrp_last_ = nullptr;
+    std::uint32_t mrp_last_fbp_ = 0, mrp_last_w_ = 0, mrp_last_h_ = 0;
+    std::uint64_t st_mrp_again_ = 0, st_mrp_replica_ = 0;
     float rt_sx(const Rt& r) const { return r.sx > 0 ? r.sx : static_cast<float>(scale_); }
     float rt_sy(const Rt& r) const { return r.sy > 0 ? r.sy : static_cast<float>(scale_); }
     bool tie_gpu_ = false;
@@ -2842,7 +2846,17 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
             if (mrp_)
                 if (auto mt = mrp_targets_.find(fbp); mt != mrp_targets_.end() && mt->second.rt != nullptr && mt->second.drawn && !mt->second.shown)
                     mrp_shown = &mt->second;
-            if (rt != nullptr) {
+            // (the MRP's frame: a buffer it draws shown again -- the game's 30 frames a second, each shown 2 vsyncs --: its
+            // last picture again, not the replica's, which has no 3D)
+            bool mrp_again = false;
+            if (mrp_ && mrp_shown == nullptr && mrp_last_ != nullptr && mrp_last_fbp_ == fbp)
+                if (auto mt = mrp_targets_.find(fbp); mt != mrp_targets_.end() && mt->second.drawn) mrp_again = true;
+            if (mrp_again) {
+                shown = mrp_last_;
+                pw = mrp_last_w_;
+                ph = mrp_last_h_;
+                ++st_mrp_again_;
+            } else if (rt != nullptr) {
                 apply_pending(gs, *rt);
                 // the picture's size: the replica's; the MRP's (its shown target's scale, or the scale its next ones take)
                 const float px = mrp_shown != nullptr ? mrp_shown->rt->sx : mrp_sx_ > 0 ? mrp_sx_ : static_cast<float>(scale_);
@@ -2850,6 +2864,10 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(w) * px));
                 ph = static_cast<std::uint32_t>(std::lround(static_cast<float>(h) * py));
                 shown = present_target(pw, ph);
+                mrp_last_ = mrp_shown != nullptr ? shown : nullptr;  // (a picture of the replica's: none to show again)
+                mrp_last_fbp_ = fbp;
+                mrp_last_w_ = pw;
+                mrp_last_h_ = ph;
                 if (shown != nullptr) {
                     to_layout(cmd_, rt->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                     to_layout(cmd_, shown->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -2877,6 +2895,7 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
                         }
                     } else if (cw > 0 && ch > 0 && (pw != static_cast<std::uint32_t>(w * scale_) || ph != static_cast<std::uint32_t>(h * scale_))) {
+                        ++st_mrp_replica_;
                         // (the replica's picture in the MRP's size: scaled)
                         VkImageBlit b{};
                         b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -2909,16 +2928,21 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     // (RAC2_MRP_STATS: every 300 vsyncs, the MRP frame's primitives and its fit)
                     static const bool mrp_stats = std::getenv("RAC2_MRP_STATS") != nullptr;
                     if (mrp_ && mrp_stats && vsyncs_ % 300 == 0) {
-                        std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s\n",
+                        std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s; "
+                                     "pictures shown again %llu, the replica's %llu\n",
                                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
                                      static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
-                                     mrp_zfit_ ? "" : " (no fit yet)");
-                        st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = 0;
+                                     mrp_zfit_ ? "" : " (no fit yet)", static_cast<unsigned long long>(st_mrp_again_),
+                                     static_cast<unsigned long long>(st_mrp_replica_));
+                        st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = 0;
                     }
                     if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)
                     // (testing, RAC2_DUMP_PICTURE=<dir>: the published picture every RAC2_DUMP_EVERY-th vsync, as a PPM)
-                    static const char* const pic_dir = std::getenv("RAC2_DUMP_PICTURE");
+                    static const char* const pic_env = std::getenv("RAC2_DUMP_PICTURE");  // (RAC2_DUMP_FROM: from that vsync)
+                    const char* pic_dir = pic_env;
                     static const long pic_every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1L, std::atol(std::getenv("RAC2_DUMP_EVERY"))) : 60;
+                    static const unsigned long long pic_from = std::getenv("RAC2_DUMP_FROM") != nullptr ? std::strtoull(std::getenv("RAC2_DUMP_FROM"), nullptr, 10) : 0;
+                    if (vsyncs_ < pic_from) pic_dir = nullptr;
                     if (pic_dir != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && pw * ph * 4 > readback_.size) {
                         flush_wait();  // (a larger picture: a larger buffer)
                         destroy_buffer(readback_);
@@ -2944,6 +2968,7 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     to_layout(cmd_, shown->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
             } else {  // a frame the GPU never drew: the local memory's
+                mrp_last_ = nullptr;
                 std::vector<std::uint32_t> rgba;
                 int rw = 0, rh = 0;
                 if (gs::read_display(gs, crtc, rgba, rw, rh)) {

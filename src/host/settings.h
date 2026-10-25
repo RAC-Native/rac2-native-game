@@ -7,12 +7,28 @@
 namespace rac2::host {
 
 struct Settings {
-    int scale = 1;  // the GS's resolution times n (1..4)
     int aa = 0;     // the picture's anti-aliasing: 0 none, 1 FXAA
     int vibration = 1;  // the gamepad's rumble: 0 off, 1 on
     int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
-    int screen = 0;     // the picture's shape: 0 the window's (main.cpp window_aspect), 1 4:3 (bars at the sides)
-    int fullscreen = 0;  // the window: 0 a window, 1 full screen (F11 changes it too)
+    // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
+    // 4:3 .. 21:9: main.cpp window_aspect); the game's view widens to it (Hor+)
+    int aspect = 2;
+    int fit = 0;         // a picture of another shape than the window's: 0 black bars, 1 stretched to the window
+    int fullscreen = 0;  // the window: 0 a window, 1 full screen at the display's own resolution (F11 changes it too)
+    int monitor = 0;     // the display the window goes on (SDL's list; saved by name)
+    std::string monitor_name;
+    int window_size = -1;  // the window's size in a window: kSizes' (-1: the display's shape, 85% of its height)
+    struct Size {
+        int w, h;
+    };
+    static constexpr Size kSizes[] = {{640, 480},   {854, 480},   {800, 600},   {1024, 576},  {960, 720},   {1024, 768},
+                                      {1280, 720},  {1280, 960},  {1366, 768},  {1600, 900},  {1600, 1200}, {1920, 1080},
+                                      {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}};
+    static constexpr int kSizeCount = static_cast<int>(sizeof kSizes / sizeof kSizes[0]);
+    // the 3D's resolution, the window's picture times kRenderScales[render_scale] percent (the MRP's frame; the replica's
+    // the nearest whole multiple of the GS's)
+    int render_scale = 2;
+    static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
     // window, and the game's vsyncs on its refresh: main.cpp DisplayPace)

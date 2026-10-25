@@ -370,13 +370,60 @@ struct Input {
 };
 #endif
 
-// The picture's shape: the window's (the display's, full screen), between 4:3 (the PS2's) and 21:9. Wider than 4:3, the
-// game's view widens (Hor+) and its 2D keeps its shape (rc::set_view_aspect).
+// The view's shape (Options > Graphics > Aspect Ratio): 4:3 (the PS2's), 16:9, or the window's (the display's, full
+// screen) between 4:3 and 21:9. Wider than 4:3, the game's view widens (Hor+) and its 2D keeps its shape
+// (rc::set_view_aspect).
 float window_aspect(SDL_Window* window, const Settings& settings) {
-    if (settings.screen == 1) return 4.0f / 3.0f;  // (Options > Graphics > Screen: 4:3)
+    if (settings.aspect == 0) return 4.0f / 3.0f;
+    if (settings.aspect == 1) return 16.0f / 9.0f;
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return 4.0f / 3.0f;
     return std::clamp(static_cast<float>(w) / static_cast<float>(h), 4.0f / 3.0f, 64.0f / 27.0f);
+}
+
+// The picture's box in the window: the view's shape (black bars), or the window's own (Fit to Screen: Stretch).
+float picture_aspect(SDL_Window* window, const Settings& settings, float view) {
+    int w = 0, h = 0;
+    if (settings.fit == 0 || !SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return view;
+    return static_cast<float>(w) / static_cast<float>(h);
+}
+
+// The display of Options > Graphics > Monitor (the saved name's, else the primary): its index in SDL's list, its id.
+int monitor_index(const Settings& settings, SDL_DisplayID& id) {
+    int n = 0, at = -1, primary = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    for (int i = 0; i < n; ++i) {
+        if (ids[i] == SDL_GetPrimaryDisplay()) primary = i;
+        const char* name = SDL_GetDisplayName(ids[i]);
+        if (at < 0 && !settings.monitor_name.empty() && name != nullptr && settings.monitor_name == name) at = i;
+    }
+    if (at < 0) at = primary;
+    id = ids != nullptr && at < n ? ids[at] : SDL_GetPrimaryDisplay();
+    SDL_free(ids);
+    return at;
+}
+
+// The window's size in a window (Options > Graphics > Window Size): the chosen one, else the display's shape at 85% of
+// its usable height (1280 x 896 when unknown).
+void window_size(const Settings& settings, SDL_DisplayID d, int& win_w, int& win_h) {
+    if (settings.window_size >= 0 && settings.window_size < Settings::kSizeCount) {
+        win_w = Settings::kSizes[settings.window_size].w;
+        win_h = Settings::kSizes[settings.window_size].h;
+        return;
+    }
+    win_w = 1280;
+    win_h = 896;
+    const SDL_DisplayMode* mode = d != 0 ? SDL_GetDesktopDisplayMode(d) : nullptr;
+    SDL_Rect usable{};
+    if (mode != nullptr && mode->w > 0 && mode->h > 0 && SDL_GetDisplayUsableBounds(d, &usable) && usable.h > 0) {
+        const float shape = static_cast<float>(mode->w) / static_cast<float>(mode->h);
+        win_h = static_cast<int>(static_cast<float>(usable.h) * 0.85f);
+        win_w = static_cast<int>(static_cast<float>(win_h) * shape);
+        if (win_w > usable.w * 95 / 100) {
+            win_w = usable.w * 95 / 100;
+            win_h = static_cast<int>(static_cast<float>(win_w) / shape);
+        }
+    }
 }
 
 int run(const Options& opt) {
@@ -384,23 +431,24 @@ int run(const Options& opt) {
         std::fprintf(stderr, "rac2-native: SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    // the display's shape (the picture takes the window's), 85% of its usable height; 1280 x 896 when unknown
+    // the window on its display (Options > Graphics: Monitor, Window Size), centred
+    Settings settings;
+    settings.load();
+    SDL_DisplayID display = 0;
+    settings.monitor = monitor_index(settings, display);
     int win_w = 1280, win_h = 896;
-    if (const SDL_DisplayID d = SDL_GetPrimaryDisplay(); d != 0) {
-        const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(d);
-        SDL_Rect usable{};
-        if (mode != nullptr && mode->w > 0 && mode->h > 0 && SDL_GetDisplayUsableBounds(d, &usable) && usable.h > 0) {
-            const float shape = static_cast<float>(mode->w) / static_cast<float>(mode->h);
-            win_h = static_cast<int>(static_cast<float>(usable.h) * 0.85f);
-            win_w = static_cast<int>(static_cast<float>(win_h) * shape);
-            if (win_w > usable.w * 95 / 100) {
-                win_w = usable.w * 95 / 100;
-                win_h = static_cast<int>(static_cast<float>(win_w) / shape);
-            }
-        }
-    }
-    SDL_Window* window = SDL_CreateWindow("Ratchet & Clank: Going Commando — rac2-native", win_w, win_h,
-                                          SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    window_size(settings, display, win_w, win_h);
+    SDL_PropertiesID wp = SDL_CreateProperties();
+    SDL_SetStringProperty(wp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Ratchet & Clank: Going Commando — rac2-native");
+    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
+    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
+    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
+    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+    SDL_Window* window = SDL_CreateWindowWithProperties(wp);
+    SDL_DestroyProperties(wp);
     if (!window) {
         std::fprintf(stderr, "rac2-native: SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
@@ -419,33 +467,59 @@ int run(const Options& opt) {
                          renderer->device_name().data());
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
-            Settings settings;
-            settings.load();
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
             renderer->set_vsync(settings.vsync != 0);
             if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
-            float aspect = window_aspect(window, settings);
+            float view_aspect = window_aspect(window, settings);  // (the game's view)
+            float aspect = picture_aspect(window, settings, view_aspect);  // (the picture's box)
             {
                 int pw = 0, ph = 0;
                 SDL_GetWindowSizeInPixels(window, &pw, &ph);
-                std::fprintf(stderr, "rac2-native: window %dx%d, the picture %.3f:1 (%s)\n", pw, ph, aspect,
-                             settings.screen == 1 ? "Screen 4:3" : "follows the window");
+                static const char* const kAspectNames[] = {"4:3", "16:9", "Fill Screen"};
+                std::fprintf(stderr, "rac2-native: window %dx%d on %s, the view %.3f:1 (%s), %s\n", pw, ph, SDL_GetDisplayName(display), view_aspect,
+                             kAspectNames[std::clamp(settings.aspect, 0, 2)], settings.fit != 0 ? "stretched" : "black bars");
             }
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
-            rc::set_view_aspect(aspect);
+            rc::set_view_aspect(view_aspect);
             rc::set_hud_aspect(settings.hud_aspect());
 #endif
 
-            // the settings changed (the overlay's, the game menu's, F11): applied and saved; `apply_gs` the game's GS's part
-            std::function<void()> apply_gs;
-            auto apply_settings = [&settings, &renderer, &apply_gs, window] {
-                if (apply_gs) apply_gs();
+            // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
+            int shown_monitor = settings.monitor, shown_size = settings.window_size;
+            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size] {
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
                 const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+                // another display: the window over there (out of full screen for the move, back after); its name kept
+                if (settings.monitor != shown_monitor) {
+                    int n = 0;
+                    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+                    if (ids != nullptr && settings.monitor >= 0 && settings.monitor < n) {
+                        const SDL_DisplayID d = ids[settings.monitor];
+                        if (const char* name = SDL_GetDisplayName(d)) settings.monitor_name = name;
+                        if (full) SDL_SetWindowFullscreen(window, false);
+                        int w = 0, h = 0;
+                        window_size(settings, d, w, h);
+                        SDL_SetWindowSize(window, w, h);
+                        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(d), SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+                        if (full) SDL_SetWindowFullscreen(window, true);
+                    }
+                    SDL_free(ids);
+                    shown_monitor = settings.monitor;
+                }
+                if (settings.window_size != shown_size) {  // (the window's size, kept for when it leaves full screen)
+                    int w = 0, h = 0;
+                    window_size(settings, SDL_GetDisplayForWindow(window), w, h);
+                    SDL_SetWindowSize(window, w, h);
+                    if (!full) {
+                        const SDL_DisplayID d = SDL_GetDisplayForWindow(window);
+                        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(d), SDL_WINDOWPOS_CENTERED_DISPLAY(d));
+                    }
+                    shown_size = settings.window_size;
+                }
                 if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
                 settings.save();
             };
@@ -470,10 +544,8 @@ int run(const Options& opt) {
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
                     gpu_gs = render::create_vulkan_gs(*renderer, game_error);
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
-                    if (gpu_gs) {
-                        // the saved resolution (RAC2_SCALE, when set, wins for this run)
-                        if (const char* sc = std::getenv("RAC2_SCALE")) settings.scale = std::clamp(std::atoi(sc), 1, 4);
-                        gpu_gs->set_scale(settings.scale);
+                    if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
+                        if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 4));
                     }
                     game->set_backend(gpu_gs.get());
                 }
@@ -490,7 +562,6 @@ int run(const Options& opt) {
                 }
                 input.open_first();
             }
-            if (render::GsRenderer* const g = gpu_gs.get(); g != nullptr) apply_gs = [g, &settings] { g->set_scale(settings.scale); };
             if (game) {  // the graphics settings in the game's pause menu (Options, square)
                 GraphicsMenu::load_font();
                 rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
@@ -561,9 +632,10 @@ int run(const Options& opt) {
                     if (game->exited()) running = false;
                 }
 #endif
-                aspect = window_aspect(window, settings);  // (resized, full screen: the picture follows)
+                view_aspect = window_aspect(window, settings);  // (resized, full screen: the picture follows)
+                aspect = picture_aspect(window, settings, view_aspect);
 #ifdef RAC2_HAVE_GAME
-                rc::set_view_aspect(aspect);
+                rc::set_view_aspect(view_aspect);
                 rc::set_hud_aspect(settings.hud_aspect());
 #endif
                 phase.to(prof::kFrameWait);
@@ -574,12 +646,18 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
                 if (game) {
                     render::GpuPicture gpu_picture;
-                    if (gpu_gs) {  // (the window's picture box: the MRP's frame is drawn at its size)
+                    if (gpu_gs) {  // (the window's picture box times the Render Resolution: the MRP's frame is drawn at its size)
                         int ww = 0, wh = 0;
                         if (SDL_GetWindowSizeInPixels(window, &ww, &wh) && ww > 0 && wh > 0) {
                             const bool wide = static_cast<float>(ww) / static_cast<float>(wh) > aspect;
-                            gpu_gs->set_output_size(wide ? static_cast<int>(static_cast<float>(wh) * aspect + 0.5f) : ww,
-                                                    wide ? wh : static_cast<int>(static_cast<float>(ww) / aspect + 0.5f));
+                            const float bw = wide ? static_cast<float>(wh) * aspect : static_cast<float>(ww);
+                            const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
+                            const float pc = static_cast<float>(Settings::kRenderScales[std::clamp(settings.render_scale, 0, 6)]) / 100.0f;
+                            gpu_gs->set_output_size(static_cast<int>(bw * pc + 0.5f), static_cast<int>(bh * pc + 0.5f));
+                            // the replica's: the nearest whole multiple of the GS's 448 lines (1 with the MRP: its frame is the picture)
+                            static const bool fixed = std::getenv("RAC2_SCALE") != nullptr;
+                            static const bool mrp = std::getenv("RAC2_RENDERER") != nullptr && std::strcmp(std::getenv("RAC2_RENDERER"), "mrp") == 0;
+                            if (!fixed) gpu_gs->set_scale(mrp ? 1 : std::clamp(static_cast<int>(std::lround(bh * pc / 448.0f)), 1, 4));
                         }
                     }
                     const bool on_gpu = gpu_gs && gpu_gs->picture(gpu_picture);

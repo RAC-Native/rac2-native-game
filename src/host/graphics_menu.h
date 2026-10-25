@@ -1,8 +1,9 @@
 // The graphics settings inside the game's own menu. The pause menu's Options screen gets a "Graphics" entry (a
 // button drawn under it, in the game's style: square opens it); its pages (drawn the same way, over the game's paused
-// picture; L1 / R1 turn them) set the window (full screen, V-Sync, the frame-rate cap), the picture's shape, the
-// resolution, the anti-aliasing, the HUD and the vibration. The options are a table (graphics_menu.cpp kOptions): an
-// option is a row on a page, a Settings field and its values.
+// picture; L1 / R1 turn them) set the window (full screen, the monitor, its size, V-Sync, the frame-rate cap), the
+// picture (the render resolution, the aspect ratio and fit, the anti-aliasing, the HUD) and the vibration: rac1-native's
+// Graphics page's display rows. The options are a table (graphics_menu.cpp kOptions): an option is a row on a page, a
+// Settings field and its values (or a function's, the host's: the monitors).
 //
 // The game's menu is not changed: the Options screen is recognised in the EE's RAM, which every level lays out at
 // its own addresses, so everything is found by its contents:

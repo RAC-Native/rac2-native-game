@@ -104,7 +104,9 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - On level 1 the fit is Z = -480 + 1.677·10⁷ q (b ≈ 2²⁴, the world's projection), the same every frame.
   - Any primitive that tests Z (GEQUAL / GREATER) or writes it goes this way.
 - **The 2D** (no Z) is drawn over the 3D, depth test off, in the frame's order.
-- **The resolution:** the window's. The window gives VkGs its picture box in pixels (`set_output_size`, every frame);
+- **The resolution:** the window's, times Options > Graphics > Render Resolution (50% .. 200%, rac1-native's). The
+  window gives VkGs its picture box in pixels times that (`set_output_size`, every frame); the replica draws at 1x in
+  MRP mode (its frames are no longer the picture), else at the whole multiple of the GS's 448 lines nearest the box;
   the MRP's targets take their own scale from it, the box over the display's size (x and y apart, not whole numbers:
   on a 1920 x 1080 window in 4:3, 1440 x 1080 over the levels' 512 x 448, 2.81 x 2.41), whatever `RAC2_SCALE` the
   replica has.
@@ -115,7 +117,9 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
     not draw (the replica's) is scaled to the same size.
   - A texture read from an MRP target (the game's copies) is read at its scale: `gs_main.glsl` takes the image's scale
     as two floats (`toff.zw`), for the replica's targets the whole `RAC2_SCALE`, as before.
-  - `RAC2_MRP_OUTPUT=<w>x<h>` (testing, no window) gives the box.
+  - `RAC2_MRP_OUTPUT=<w>x<h>` (testing, no window) gives the box; `RAC2_SCALE` still fixes the replica's.
+- **A frame shown twice** (the game's 30 frames a second: a buffer shown 2 vsyncs): its MRP picture again, not the
+  replica's (which has no 3D any more: the picture flickered between the two in the window).
 - **Unchanged:** the textures, blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
   (proved against the assets: docs/formats/level-core.md).
 

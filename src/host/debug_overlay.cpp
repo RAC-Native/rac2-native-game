@@ -54,12 +54,12 @@ void DebugOverlay::build_frame() {
         ImGui::Text("GPU: %.*s", static_cast<int>(gpu.size()), gpu.data());
         if (settings_ != nullptr) {
             ImGui::Separator();
-            // the GS's 640x448 frame times n
-            static const char* const kScales[] = {"1x (640x448)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)"};
-            int i = std::clamp(settings_->scale, 1, 4) - 1;
+            // the 3D's resolution: the picture's times n percent (Options > Graphics > Render Resolution)
+            static const char* const kScales[] = {"50%", "75%", "100%", "125%", "150%", "175%", "200%"};
+            int i = std::clamp(settings_->render_scale, 0, 6);
             ImGui::SetNextItemWidth(200.0f);
-            if (ImGui::Combo("Resolution", &i, kScales, 4)) {
-                settings_->scale = i + 1;
+            if (ImGui::Combo("Render Resolution", &i, kScales, 7)) {
+                settings_->render_scale = i;
                 if (on_change_) on_change_();
             }
             static const char* const kAa[] = {"Off", "FXAA"};
@@ -69,11 +69,18 @@ void DebugOverlay::build_frame() {
                 settings_->aa = a;
                 if (on_change_) on_change_();
             }
-            static const char* const kScreens[] = {"Auto (the window's)", "4:3"};
-            int sc = std::clamp(settings_->screen, 0, 1);
+            static const char* const kAspects[] = {"4:3 (the original)", "16:9", "Fill Screen"};
+            int sc = std::clamp(settings_->aspect, 0, 2);
             ImGui::SetNextItemWidth(200.0f);
-            if (ImGui::Combo("Screen", &sc, kScreens, 2)) {
-                settings_->screen = sc;
+            if (ImGui::Combo("Aspect Ratio", &sc, kAspects, 3)) {
+                settings_->aspect = sc;
+                if (on_change_) on_change_();
+            }
+            static const char* const kFits[] = {"Black Bars", "Stretch"};
+            int ft = std::clamp(settings_->fit, 0, 1);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Fit to Screen", &ft, kFits, 2)) {
+                settings_->fit = ft;
                 if (on_change_) on_change_();
             }
             static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};

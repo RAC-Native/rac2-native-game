@@ -30,11 +30,24 @@ void Settings::load() {
         *eq = '\0';
         char* value = eq + 1;
         value[std::strcspn(value, "\r\n")] = '\0';
-        if (std::strcmp(line, "scale") == 0) scale = std::clamp(std::atoi(value), 1, 4);
-        else if (std::strcmp(line, "aa") == 0) aa = std::clamp(std::atoi(value), 0, 1);
+        if (std::strcmp(line, "aa") == 0) aa = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "hud") == 0) hud = std::clamp(std::atoi(value), 0, 3);
-        else if (std::strcmp(line, "screen") == 0) screen = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "screen") == 0) aspect = std::atoi(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
+        else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(std::atoi(value), 0, 2);
+        else if (std::strcmp(line, "fit") == 0) fit = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
+        else if (std::strcmp(line, "render_scale") == 0) {
+            const int pc = std::atoi(value);
+            for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)
+                if (kRenderScales[i] == pc) render_scale = i;
+        } else if (std::strcmp(line, "window") == 0) {
+            int w = 0, h = 0;
+            window_size = -1;
+            if (std::sscanf(value, "%dx%d", &w, &h) == 2)
+                for (int i = 0; i < kSizeCount; ++i)
+                    if (kSizes[i].w == w && kSizes[i].h == h) window_size = i;
+        }
         else if (std::strcmp(line, "fullscreen") == 0) fullscreen = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(std::atoi(value), 0, 5);
@@ -50,8 +63,10 @@ bool Settings::save() const {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", p.empty() ? SDL_GetError() : p.c_str());
         return false;
     }
-    std::fprintf(f, "scale=%d\naa=%d\nvibration=%d\nscreen=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\n", scale, aa, vibration, screen, hud,
-                 fullscreen, vsync, fps_cap);
+    std::fprintf(f, "aa=%d\nvibration=%d\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
+                 vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
+    if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
+    if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     std::fclose(f);
     return true;
