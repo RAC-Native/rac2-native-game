@@ -32,5 +32,19 @@ struct MobyClass {
 };
 
 bool decode_moby_class(const LevelCore& core, const ClassRecord& c, MobyClass& out, std::string& error);
+// A class at `offset` of `b` (a gadget's, decompressed from GADGET.WAD), the level's layout
+bool decode_moby_class_at(const std::vector<std::uint8_t>& b, std::size_t offset, MobyClass& out, std::string& error);
+// An armor's mesh (ARMOR.WAD): its 16-byte header (high / low / metal counts, the packet table) then the packets
+bool decode_armor_mesh(const std::vector<std::uint8_t>& b, MobyClass& out, std::string& error);
+
+// The hero's armors and gadgets, from their WADs: each armor its mesh and its textures (PIF2 images: T8, a CT32 palette in
+// CSM1's order, one mip), each gadget its class (its textures are the level's moby textures, by the level's record of
+// its class)
+struct Armor {
+    MobyClass mesh;
+    std::vector<Texture> textures;
+};
+bool read_armors(const Iso& iso, std::vector<Armor>& out, std::string& error);
+bool read_gadgets(const Iso& iso, std::vector<MobyClass>& out, std::string& error);
 
 }  // namespace rac2::formats

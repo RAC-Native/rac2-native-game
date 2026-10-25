@@ -610,7 +610,7 @@ def run_logged(cmd, log):
 
 
 MRP_ASSETS = ROOT / "assets" / "generated" / "mrp"  # (docs/formats/level-core.md: the MRP's assets, from the disc)
-MRP_ASSETS_VERSION = "3"  # (bumped when the export changes: the assets are written again)
+MRP_ASSETS_VERSION = "4"  # (bumped when the export changes: the assets are written again)
 
 
 def export_assets(iso, force):

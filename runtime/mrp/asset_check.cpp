@@ -1,8 +1,9 @@
-// (testing, RAC2_MRP_ASSET_CHECK=<dir>) The MRP's exported textures (docs/formats/level-core.md, `rac2-extract export`)
-// against the game's: every T8 texture with a CT32 CLUT the GS replica decodes is looked for, by content, among the
+// (testing, RAC2_MRP_ASSET_CHECK=<dir>) The MRP's exported assets (docs/formats/level-core.md, `rac2-extract export`) against
+// the game's: the textures (every T8 or 8H texture with a CT32 CLUT the GS replica decodes is looked for, by content, among the
 // exported ones (each mip of each texture of every level, its indices through its palette). The counts on stderr:
 // those found, those not -- a texture the levels' data does not hold (the HUD's, the fonts', the effects', the
-// frame's) is not, but one of an exported size that is not found is reported.
+// frame's) is not, but one of an exported size that is not found is reported); the tie and shrub templates the hand ports
+// intern; the tfrag records' images; the mobys' skinning parts and drawn chunks (docs/formats/level-core.md).
 #include <runtime/gs/gs_emu.h>
 
 #include <formats/mrp_textures.h>
@@ -28,6 +29,8 @@ namespace rac2::mrp {
 namespace {
 
 std::unordered_set<std::uint64_t> g_known;          // (the exported images' hashes)
+std::unordered_set<std::uint64_t> g_armor_tex;      // (the armors')
+std::atomic<std::uint64_t> g_armor_found{0};
 std::set<std::pair<int, int>> g_sizes;              // (their sizes)
 std::atomic<std::uint64_t> g_found{0}, g_missed{0}, g_other{0};
 std::mutex g_mu;
@@ -271,6 +274,29 @@ void load(const std::string& dir) {
                 }
         }
     std::fprintf(stderr, "[mrp-assets] %zu exported images (%zu distinct) from %s\n", n, g_known.size(), dir.c_str());
+    {  // the hero's armors and gadgets
+        std::vector<formats::MobyClass> mobys;
+        std::string error;
+        for (int k = 0; k < 64; ++k)
+            if (formats::read_mobys((std::filesystem::path(dir) / "armor" / ("armor" + std::to_string(k) + ".mrpm")).string(), mobys, error))
+                for (const auto& m : mobys)
+                    for (const auto& p : m.packets) add_moby_packet(p);
+        if (formats::read_mobys((std::filesystem::path(dir) / "gadgets" / "gadgets.mrpm").string(), mobys, error))
+            for (const auto& m : mobys)
+                for (const auto& p : m.packets) add_moby_packet(p);
+        for (int k = 0; k < 64; ++k) {  // (the armors' textures, as the level's are)
+            std::vector<formats::Texture> tex;
+            if (!formats::read_textures((std::filesystem::path(dir) / "armor" / ("textures_armor" + std::to_string(k) + ".mrpt")).string(), tex, error)) continue;
+            for (const formats::Texture& t : tex)
+                for (std::size_t m = 0; m < t.mips.size(); ++m) {
+                    std::vector<std::uint32_t> px(t.mips[m].size());
+                    for (std::size_t i = 0; i < px.size(); ++i) px[i] = t.palette[t.mips[m][i]];
+                    g_known.insert(image_hash(t.width >> m, t.height >> m, px.data(), px.size()));
+                    g_armor_tex.insert(image_hash(t.width >> m, t.height >> m, px.data(), px.size()));
+                    g_sizes.emplace(t.width >> m, t.height >> m);
+                }
+        }
+    }
     std::size_t np = 0;
     for (int l = 0; l <= 26; ++l) {
         formats::World w;
@@ -320,17 +346,23 @@ void load(const std::string& dir) {
 
 void on_decode(std::uint64_t tex0, const gs::TexImage& img) {
     const std::uint32_t psm = (tex0 >> 20) & 0x3f, cpsm = (tex0 >> 51) & 0xf, csm = (tex0 >> 55) & 1;
-    if (psm != 0x13 || cpsm != 0 || csm != 0) return;
+    if ((psm != 0x13 && psm != 0x1b) || cpsm != 0 || csm != 0) {  // (T8, or 8H: T8 in the upper byte of 32-bit words)
+        static std::set<std::uint32_t> kinds;
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (kinds.insert(psm | cpsm << 8 | csm << 16).second) std::fprintf(stderr, "[mrp-assets] (decodes of PSM %x CPSM %x CSM %u not checked)\n", psm, cpsm, csm);
+        return;
+    }
     const std::uint64_t k = image_hash(img.w, img.h, img.px.data(), img.px.size());
     std::lock_guard<std::mutex> lock(g_mu);
     if (!g_seen.insert(k).second) return;
     if (g_known.count(k) != 0) {
         ++g_found;
+        if (g_armor_tex.count(k) != 0 && ++g_armor_found <= 4) std::fprintf(stderr, "[mrp-assets] an armor texture decoded (%dx%d)\n", img.w, img.h);
     } else if (g_sizes.count({img.w, img.h}) != 0) {
         if (++g_missed <= 12) std::fprintf(stderr, "[mrp-assets] a %dx%d T8 texture (TEX0 %016llx) is none of the exported\n", img.w, img.h, static_cast<unsigned long long>(tex0));
         // (RAC2_MRP_ASSET_MISSES=<dir>: those images as files, for study: w, h, then the RGBA pixels)
         static const char* const misses = std::getenv("RAC2_MRP_ASSET_MISSES");
-        if (misses != nullptr && g_missed <= 400) {
+        if (misses != nullptr && g_missed <= 2000) {
             const std::string path = std::string(misses) + "/miss_" + std::to_string(g_missed.load()) + ".bin";
             if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
                 const std::uint32_t wh[4] = {static_cast<std::uint32_t>(img.w), static_cast<std::uint32_t>(img.h), static_cast<std::uint32_t>(tex0), static_cast<std::uint32_t>(tex0 >> 32)};
