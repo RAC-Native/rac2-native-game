@@ -272,6 +272,8 @@ int replay(const char* path) {
                 }
         }
     });
+    // (RAC2_VU1_REPLAY_OUT=<path>: the state the run left, in the same format)
+    if (const char* out = std::getenv("RAC2_VU1_REPLAY_OUT")) write_state(*vu, hdr[1], out);
     return 0;
 }
 

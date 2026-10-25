@@ -3,6 +3,8 @@
 #include <formats/iso9660.h>
 #include <formats/level_core.h>
 #include <formats/mrp_textures.h>
+#include <formats/mrp_world.h>
+#include <formats/tie_class.h>
 
 #include <algorithm>
 #include <chrono>
@@ -54,10 +56,54 @@ int export_assets(const Iso& iso, int argc, char** argv) {
                         elsewhere != 0 ? (" (" + std::to_string(elsewhere) + " elsewhere)").c_str() : "", bad != 0 ? (" (" + std::to_string(bad) + " bad)").c_str() : "");
             failed += bad != 0;
         }
+        {  // the world: the tie classes (world.mrpw)
+            std::size_t packets = 0, verts = 0;
+            int bad = 0;
+            std::vector<TieClass> ties;
+            for (const ClassRecord& c : core.tie_classes) {
+                TieClass t;
+                if (!decode_tie_class(core, c, t, error)) {
+                    if (bad++ < 3) std::fprintf(stderr, "level %d tie class %u: %s\n", l, c.id, error.c_str());
+                    t = TieClass{};
+                    t.id = c.id;
+                }
+                for (const auto& lod : t.lods)
+                    for (const auto& p : lod) {
+                        ++packets;
+                        verts += p.verts.size();
+                    }
+                ties.push_back(std::move(t));
+            }
+            if (!write_world((dir / "world.mrpw").string(), ties, error)) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                ++failed;
+            }
+            std::printf("; ties %zu packets %zu vertices%s", packets, verts, bad != 0 ? (" (" + std::to_string(bad) + " bad)").c_str() : "");
+            failed += bad != 0;
+        }
         std::printf("; %zu moby, %zu tie, %zu shrub classes (%.1f s)\n", core.moby_classes.size(), core.tie_classes.size(), core.shrub_classes.size(),
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
     return failed != 0 ? 1 : 0;
+}
+
+// core <level> <dir>: a level's index, gs_ram and core_data, decompressed, as <dir>/level<n>_{index,gs_ram,core}.bin (study)
+int dump_core(const Iso& iso, char** argv) {
+    LevelCore core;
+    std::string error;
+    const int l = std::atoi(argv[3]);
+    if (!read_level_core(iso, l, core, error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    for (const auto& [name, blob] : {std::pair<const char*, const std::vector<std::uint8_t>*>{"index", &core.index}, {"gs_ram", &core.gs_ram}, {"core", &core.data}}) {
+        const std::string path = std::string(argv[4]) + "/level" + std::to_string(l) + "_" + name + ".bin";
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        if (f == nullptr) return 1;
+        std::fwrite(blob->data(), 1, blob->size(), f);
+        std::fclose(f);
+    }
+    return 0;
 }
 
 // texture <mrpt> <index> <out.pam> [mip]: one texture's mip as an RGBA PAM (checking by eye)
@@ -92,7 +138,7 @@ int dump_texture(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: rac2-extract <iso> identify|list | <iso> export <out> [level ...] | texture <mrpt> <index> <out.pam> [mip]\n");
+        std::fprintf(stderr, "usage: rac2-extract <iso> identify|list | <iso> export <out> [level ...] | <iso> core <level> <dir> | texture <mrpt> <index> <out.pam> [mip]\n");
         return 2;
     }
     if (std::strcmp(argv[1], "texture") == 0 && argc >= 5) return dump_texture(argc, argv);
@@ -102,6 +148,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (std::strcmp(argv[2], "export") == 0 && argc >= 4) return export_assets(iso, argc, argv);
+    if (std::strcmp(argv[2], "core") == 0 && argc >= 5) return dump_core(iso, argv);
     if (std::strcmp(argv[2], "list") == 0) {
         for (const auto& [name, f] : iso.files()) std::printf("%8u %10u %s\n", f.lba, f.size, name.c_str());
         return 0;

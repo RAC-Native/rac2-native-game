@@ -62,6 +62,8 @@ add_library(rac2_formats STATIC
     src/formats/iso9660.cpp
     src/formats/level_core.cpp
     src/formats/mrp_textures.cpp
+    src/formats/tie_class.cpp
+    src/formats/mrp_world.cpp
     src/formats/ratchet_exe.cpp
     src/formats/wad_lz.cpp
 )
