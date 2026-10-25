@@ -59,7 +59,8 @@ int export_assets(const Iso& iso, int argc, char** argv) {
         {  // the world: the tie classes (world.mrpw)
             std::size_t packets = 0, verts = 0;
             int bad = 0;
-            std::vector<TieClass> ties;
+            World world;
+            auto& ties = world.ties;
             for (const ClassRecord& c : core.tie_classes) {
                 TieClass t;
                 if (!decode_tie_class(core, c, t, error)) {
@@ -74,7 +75,24 @@ int export_assets(const Iso& iso, int argc, char** argv) {
                     }
                 ties.push_back(std::move(t));
             }
-            if (!write_world((dir / "world.mrpw").string(), ties, error)) {
+            std::size_t spackets = 0;
+            for (const ClassRecord& c : core.shrub_classes) {
+                ShrubClass sc;
+                if (!decode_shrub_class(core, c, sc, error)) {
+                    if (bad++ < 3) std::fprintf(stderr, "level %d shrub class %u: %s\n", l, c.id, error.c_str());
+                    sc = ShrubClass{};
+                    sc.id = c.id;
+                }
+                spackets += sc.packets.size();
+                world.shrubs.push_back(std::move(sc));
+            }
+            std::printf("; shrubs %zu packets", spackets);
+            if (!decode_tfrags(core, world.tfrags, error)) {
+                std::fprintf(stderr, "level %d tfrags: %s\n", l, error.c_str());
+                ++bad;
+            }
+            std::printf("; tfrags %zu", world.tfrags.size());
+            if (!write_world((dir / "world.mrpw").string(), world, error)) {
                 std::fprintf(stderr, "%s\n", error.c_str());
                 ++failed;
             }

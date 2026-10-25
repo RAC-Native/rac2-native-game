@@ -74,14 +74,15 @@ bool decode_packet(const std::vector<std::uint8_t>& b, std::size_t table, std::s
             x.morph = l >= 2 ? 1 : 0;
             out.verts.push_back(x);
         }
-    // the slots: GS packet quadword -> vertex (a dual's second slot too)
+    // the slots: GS packet quadword -> vertex (a dual's second slot too); a slot several vertices write (a small packet's
+    // padding repeats one) is the last's, as the program writes them in the lists' order
     std::map<std::int32_t, std::uint16_t> at;
     for (std::size_t i = 0; i < out.verts.size(); ++i) {
         float p, q;
         std::memcpy(&p, &out.verts[i].pos[3], 4);
         std::memcpy(&q, &out.verts[i].stq[3], 4);
-        at.emplace(static_cast<std::int32_t>(p), static_cast<std::uint16_t>(i));
-        if (q != 0.0f && q != p) at.emplace(static_cast<std::int32_t>(q), static_cast<std::uint16_t>(i));
+        at[static_cast<std::int32_t>(p)] = static_cast<std::uint16_t>(i);
+        if (q != 0.0f && q != p) at[static_cast<std::int32_t>(q)] = static_cast<std::uint16_t>(i);
     }
     // the textures: the first ad-gif at the packet's start (+0x10: its source, 0x50 bytes a texture), then one at each
     // destination (+0x00) with the next source
