@@ -90,6 +90,7 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
     auto store = [&](uint8_t at, const float* rows) {
         for (int r = 0; r < 4; ++r)
             for (int l = 0; l < 4; ++l) st.vu0[static_cast<uint8_t>(at + r)][static_cast<size_t>(l)] = rows[4 * r + l];
+        for (int r = 0; r < 4; ++r) st.written[static_cast<uint8_t>(at + r)] = true;
     };
     auto joint = [&](uint32_t j) -> const float* {
         static const float zero[16] = {};
@@ -293,7 +294,185 @@ void moby_skinned() {
     }
 }
 
+// ---- The reference in place of the game's skinning (modes 1, 3) ----
+
+namespace {
+
+uint8_t* ram_w(uint32_t a) { return ee_detail::g_ram + (a & 0x1ffffff); }
+
+// a record's skinning by the reference: per part its chain's positions and colours (where the game's skinning writes them),
+// VU0's matrices after it, the next record; false when the reference does not do it
+struct RecordResult {
+    std::vector<uint32_t> pos_at, col_at;  // per part: where the positions (s16 x3) and the colours (RGBA) go
+    std::vector<std::vector<std::array<int16_t, 3>>> pos;
+    std::vector<std::vector<std::array<uint8_t, 4>>> rgba;
+    std::array<std::array<float, 4>, 256> vu0{};
+    std::array<bool, 256> written{};
+    uint32_t next = 0;
+    bool shadow = false;  // a shadow mesh (+0x14): its parts worked out (the vertex cache kept up), the record left to the game's skinning
+};
+SkinState g_live;  // (modes 1 and 3: its vertex cache kept from record to record, as the game's)
+
+bool skin_record(uint32_t rec, RecordResult& out) {
+    const uint8_t* r = ram(rec);
+    const uint32_t count = rd<uint16_t>(r, 0);
+    if (count == 0 || count > 64 || ee_detail::g_spr == nullptr) return false;
+    out.shadow = rd<uint16_t>(r, 0x14) != 0;
+    const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd<uint16_t>(r, 0x10)), 0x3800 / 0x40);
+    SkinInput in;
+    in.joints = reinterpret_cast<const float(*)[16]>(ee_detail::g_spr);
+    in.joint_count = joints;
+    std::memcpy(in.light, r + 0x40, sizeof in.light);
+    in.normal_table = reinterpret_cast<const float(*)[2]>(ee_detail::g_spr + 0x3800);
+    std::memcpy(in.flat, r + 0xac, 4);
+    out.pos_at.clear(), out.col_at.clear(), out.pos.clear(), out.rgba.clear();
+    // the parts first, all decoded (none written before the record is known to be one the reference does)
+    thread_local std::vector<SkinPacket> packets;
+    packets.resize(count);
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t w0 = rd<uint32_t>(r, 0xc0 + 8 * k), w1 = rd<uint32_t>(r, 0xc4 + 8 * k);
+        const uint8_t* tag_pos = ram(w1 - 0x20);
+        const uint8_t* tag_col = ram(w1 - 0x10);
+        const uint32_t vp = rd<uint32_t>(tag_pos, 12), vc = rd<uint32_t>(tag_col, 12);
+        if ((vp >> 24 & 0x6f) != 0x69 || (vc >> 24 & 0x6f) != 0x6e || !skin_decode(ram((w0 & ~0xffu) >> 4), w0 & 0xff, packets[k])) return false;
+        if (((vp >> 16) & 0xff) != packets[k].n_slots || ((vc >> 16) & 0xff) != packets[k].n_slots) return false;
+        out.pos_at.push_back(rd<uint32_t>(tag_pos, 4));
+        out.col_at.push_back(w1);
+    }
+    SkinState& st = g_live;
+    std::memcpy(st.vu0.data(), vu0::global().st.mem.data(), sizeof st.vu0);
+    st.written.fill(false);
+    out.pos.resize(count), out.rgba.resize(count);
+    for (uint32_t k = 0; k < count; ++k) skin_packet(packets[k], in, st, out.pos[k], out.rgba[k]);
+    out.vu0 = st.vu0;
+    out.written = st.written;
+    out.next = rec + 0x40 + 16 * ((count >> 1) + 9);
+    return true;
+}
+
+struct VerifyCounts {
+    uint64_t records = 0, refused = 0, same = 0, chain_diff = 0, vu0_diff = 0, next_diff = 0, scratch_qw = 0;
+};
+VerifyCounts g_v;
+bool g_v_on = false;
+RecordResult g_v_res;
+
+}  // namespace
+
+// What the game's skinning writes after a block, to its quadword's end (it moves whole quadwords; the VIF reads the words after
+// the data as its codes): zeros, but the first byte after the positions 1. (That byte is what the game's packing left in
+// its scratchpad buffer: 1 in 99.8 % of the parts, 0 in a few whose positions end on a word; either way the VIF reads a
+// NOP there, whose immediate it ignores.)
+void pad_after(uint32_t at, size_t bytes, bool positions) {
+    const size_t pad = (16 - bytes % 16) % 16;
+    uint8_t* p = ram_w(at + static_cast<uint32_t>(bytes));
+    std::memset(p, 0, pad);
+    if (positions && pad >= 2) p[0] = 1;
+}
+
+bool moby_skin_record(uint32_t rec, uint32_t* next) {
+    thread_local RecordResult res;
+    if (!skin_record(rec, res) || res.shadow) return false;
+    for (size_t k = 0; k < res.pos.size(); ++k) {
+        std::memcpy(ram_w(res.pos_at[k]), res.pos[k].data(), res.pos[k].size() * 6);
+        pad_after(res.pos_at[k], res.pos[k].size() * 6, true);
+        std::memcpy(ram_w(res.col_at[k]), res.rgba[k].data(), res.rgba[k].size() * 4);
+        pad_after(res.col_at[k], res.rgba[k].size() * 4, false);
+    }
+    std::memcpy(vu0::global().st.mem.data(), res.vu0.data(), sizeof res.vu0);
+    *next = res.next;
+    return true;
+}
+
+// (testing) what the game's skinning writes around the parts' data: the two quadwords before the colours (the tags and
+// VIF codes), the bytes after each block to its quadword's end
+std::vector<std::vector<uint8_t>> g_v_before;
+uint64_t g_v_tag_changed = 0, g_v_pad_changed = 0, g_v_tag_parts = 0;
+void around(std::vector<std::vector<uint8_t>>& out) {
+    out.clear();
+    for (size_t k = 0; k < g_v_res.pos.size(); ++k) {
+        const size_t np = g_v_res.pos[k].size() * 6, nc = g_v_res.rgba[k].size() * 4;
+        std::vector<uint8_t> b(0x20 + 16 + 16);
+        std::memcpy(b.data(), ram(g_v_res.col_at[k] - 0x20), 0x20);
+        std::memcpy(b.data() + 0x20, ram(g_v_res.col_at[k] + static_cast<uint32_t>(nc)), 16);
+        std::memcpy(b.data() + 0x30, ram(g_v_res.pos_at[k] + static_cast<uint32_t>(np)), 16);
+        out.push_back(std::move(b));
+    }
+}
+
+void moby_skin_verify_begin(uint32_t rec) {
+    g_v_on = skin_record(rec, g_v_res) && !g_v_res.shadow;
+    ++g_v.records;
+    if (!g_v_on) ++g_v.refused;
+    else around(g_v_before);
+}
+
+void moby_skin_verify_end(uint32_t next) {
+    if (!g_v_on) return;
+    g_v_on = false;
+    bool chain = true;
+    for (size_t k = 0; k < g_v_res.pos.size(); ++k) {
+        chain = chain && std::memcmp(ram(g_v_res.pos_at[k]), g_v_res.pos[k].data(), g_v_res.pos[k].size() * 6) == 0;
+        chain = chain && std::memcmp(ram(g_v_res.col_at[k]), g_v_res.rgba[k].data(), g_v_res.rgba[k].size() * 4) == 0;
+    }
+    // VU0's matrices (the quadwords the reference stored: what the next records read); the program's other quadwords (its
+    // working memory) counted, not checked
+    bool vu0 = true;
+    for (int q = 0; q < 256; ++q) {
+        const bool eq = std::memcmp(vu0::global().st.mem.data() + 16 * q, g_v_res.vu0[static_cast<size_t>(q)].data(), 16) == 0;
+        if (g_v_res.written[static_cast<size_t>(q)]) vu0 = vu0 && eq;
+        else if (!eq) ++g_v.scratch_qw;
+    }
+    const bool nx = next == g_v_res.next;
+    if (chain && vu0 && nx) ++g_v.same;
+    if (!chain) ++g_v.chain_diff;
+    if (!vu0) ++g_v.vu0_diff;
+    if (!nx) ++g_v.next_diff;
+    {
+        std::vector<std::vector<uint8_t>> after;
+        around(after);
+        for (size_t k = 0; k < after.size(); ++k) {
+            ++g_v_tag_parts;
+            const size_t np = g_v_res.pos[k].size() * 6, nc = g_v_res.rgba[k].size() * 4;
+            if (std::memcmp(after[k].data(), g_v_before[k].data(), 0x20) != 0) {
+                if (g_v_tag_changed++ < 3) {
+                    std::fprintf(stderr, "[mrp-moby] part tags before:");
+                    for (int i = 0; i < 8; ++i) std::fprintf(stderr, " %08x", rd<uint32_t>(g_v_before[k].data(), 4 * i));
+                    std::fprintf(stderr, "\n[mrp-moby]           after: ");
+                    for (int i = 0; i < 8; ++i) std::fprintf(stderr, " %08x", rd<uint32_t>(after[k].data(), 4 * i));
+                    std::fprintf(stderr, "\n");
+                }
+            }
+            const size_t pc = (16 - nc % 16) % 16, pp = (16 - np % 16) % 16;
+            uint8_t want_c[16] = {}, want_p[16] = {};
+            if (pp >= 2) want_p[0] = 1;
+            if (std::memcmp(after[k].data() + 0x20, want_c, pc) != 0 || std::memcmp(after[k].data() + 0x30, want_p, pp) != 0)
+            {
+                ++g_v_pad_changed;
+                static int shown = 0;
+                if (shown++ < 6) {
+                    std::fprintf(stderr, "[mrp-moby] part of %zu slots: after the colours (%zu bytes) the game's", g_v_res.pos[k].size(), pc);
+                    for (size_t i = 0; i < pc; ++i) std::fprintf(stderr, " %02x", after[k][0x20 + i]);
+                    std::fprintf(stderr, "; after the positions (%zu bytes)", pp);
+                    for (size_t i = 0; i < pp; ++i) std::fprintf(stderr, " %02x", after[k][0x30 + i]);
+                    std::fprintf(stderr, "\n");
+                }
+            }
+        }
+    }
+    // (the game's result kept: the next record's reference starts from VU0's real matrices)
+}
+
 void moby_check_report() {
+    if (g_v.records != 0)
+        std::fprintf(stderr, "[mrp-moby] skip check: %llu records, %llu not the reference's (shadow meshes), %llu the same; chain data differing %llu, "
+                             "VU0's matrices %llu, the next record %llu (VU0's other quadwords: %llu differing, the program's working memory)\n",
+                     (unsigned long long)g_v.records, (unsigned long long)g_v.refused, (unsigned long long)g_v.same, (unsigned long long)g_v.chain_diff,
+                     (unsigned long long)g_v.vu0_diff, (unsigned long long)g_v.next_diff, (unsigned long long)g_v.scratch_qw);
+    if (g_v_tag_parts != 0)
+        std::fprintf(stderr, "[mrp-moby] skip check: of %llu parts, the game's skinning changed the tags before the data in %llu; the padding after it "
+                             "differs from the reference's in %llu\n",
+                     (unsigned long long)g_v_tag_parts, (unsigned long long)g_v_tag_changed, (unsigned long long)g_v_pad_changed);
     if (g_n.records == 0) return;
     std::fprintf(stderr,
                  "[mrp-moby] %llu records, %llu parts (%llu skipped): %llu slots, positions %llu the same, %llu differing (+%llu duplicates "
