@@ -164,6 +164,7 @@ rac2_add_spirv(rac2_render_shaders SOURCES
     src/render/vk/shaders/tie_check.vert
     src/render/vk/shaders/mrp_tie.vert
     src/render/vk/shaders/mrp_gs.vert
+    src/render/vk/shaders/mrp_gsz.vert
 )
 add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
 target_include_directories(rac2_render PUBLIC src)

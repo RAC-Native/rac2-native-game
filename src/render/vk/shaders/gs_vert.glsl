@@ -19,7 +19,10 @@ void main() {
     // +0.5: the GS samples a pixel at its integer position, Vulkan at its centre
     vec2 p = (in_pos + 0.5) * pc.target.xy - 1.0;
     float z = min(float(in_z), pc.target.z) * (1.0 / 4294967296.0);
-#ifdef MRP
+#if defined(MRP_Z)
+    // (the MRP's frame: the EE's 3D, its depth from its GS Z -- Z = a + b q, so q = (Z - a) / b --: target.z a, target.w k / b)
+    gl_Position = vec4(p, clamp((float(in_z) - pc.target.z) * pc.target.w, 0.0, 1.0), 1.0);
+#elif defined(MRP)
     // (the MRP's frame, docs/mrp-frame.md: the depth from Q -- the VU programs' 1 / w -- reversed, target.w its scale)
     gl_Position = vec4(p, clamp(abs(in_stq.z) * pc.target.w, 0.0, 1.0), 1.0);
 #else

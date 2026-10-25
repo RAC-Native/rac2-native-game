@@ -60,6 +60,7 @@ constexpr std::uint32_t kPipeFetch = 1u << 17;  // (a pipeline's key: gs_fetch.f
 constexpr std::uint32_t kPipeDst = 1u << 18;    // (a pipeline's key: gs_dst.frag)
 constexpr std::uint32_t kPipeTie = 1u << 19;    // (a pipeline's key: tie.vert, the vertices TieRef)
 constexpr std::uint32_t kPipeMrp = 1u << 20;    // (with kPipeTie: mrp_tie.vert, the MRP frame's -- docs/mrp-frame.md)
+constexpr std::uint32_t kPipeMrpZ = 1u << 21;   // (mrp_gsz.vert: the MRP frame's depth from the GS's Z, the EE's 3D)
 constexpr float kMrpDepth = 0.125f;             // (the MRP frame's depth: 1 / w times this)
 constexpr std::uint64_t kTfragProgram = 0xf42c16b8b9f7e9f8ull;  // (the tfrag program's code: src/game/ports.cpp)
 constexpr std::uint64_t kMobyProgram = 0x7cd6461a1108d0efull, kMobyClipProgram = 0x3da36d8b839afe72ull;  // (the moby program's codes)
@@ -68,6 +69,9 @@ const std::uint32_t kMrpTieVert[] = {
 };
 const std::uint32_t kMrpGsVert[] = {
 #include "mrp_gs.vert.spv.inc"
+};
+const std::uint32_t kMrpGszVert[] = {
+#include "mrp_gsz.vert.spv.inc"
 };
 
 constexpr int kSlots = 3;               // command buffers in flight
@@ -314,10 +318,21 @@ private:
         return r != nullptr && std::string(r) == "mrp";
     }();
     std::unordered_map<std::uint32_t, MrpTarget> mrp_targets_;
-    VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE;
-    std::uint64_t st_mrp_draws_ = 0;
+    VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE, mrp_gsz_vert_ = VK_NULL_HANDLE;
+    std::uint64_t st_mrp_draws_ = 0, st_mrp_3d_ = 0, st_mrp_eez_ = 0;
     std::set<std::uint32_t> mrp_shown_fbps_;  // (the frame buffers the display showed: their primitives are the MRP's)
+    std::set<std::uint32_t> mrp_3d_fbps_;     // (and those the 3D draws into: the game's own back buffers)
+    // (the MRP's frame) a texture read from a target the MRP draws instead: its MRP target (the game's copies of its 3D)
+    Rt* mrp_source(Rt* src) {
+        if (!mrp_ || src == nullptr) return src;
+        auto it = mrp_targets_.find(src->fbp);
+        return it != mrp_targets_.end() && it->second.rt != nullptr && it->second.drawn ? it->second.rt.get() : src;
+    }
     float mrp_num_ = 1.0f;                     // (the last moby record's Q numerator: the clipped mobys' depth)
+    // (the EE's 3D: its GS Z to the MRP's depth -- Z = a + b q over a frame's VU primitives, q = 1 / w; the last frame's fit)
+    double mrp_fit_[5] = {};  // n, the sums of q, z, q q, q z
+    double mrp_za_ = 0, mrp_zb_ = 0;
+    bool mrp_zfit_ = false;
     Rt* mrp_target(const Rt& like);
     bool mrp_init();
     bool tie_gpu_ = false;
@@ -472,7 +487,7 @@ VkGs::~VkGs() {
         }
         destroy_image(t.depth);
     }
-    for (VkShaderModule m : {mrp_tie_vert_, mrp_gs_vert_})
+    for (VkShaderModule m : {mrp_tie_vert_, mrp_gs_vert_, mrp_gsz_vert_})
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
     for (auto& [k, t] : texs_) destroy_image(t.img);
     for (auto& [k, v] : tex_pool_)
@@ -1020,6 +1035,9 @@ bool VkGs::mrp_init() {
     sm.codeSize = sizeof kMrpGsVert;
     sm.pCode = kMrpGsVert;
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gs_vert_) != VK_SUCCESS) return false;
+    sm.codeSize = sizeof kMrpGszVert;
+    sm.pCode = kMrpGszVert;
+    if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gsz_vert_) != VK_SUCCESS) return false;
     std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n");
     return true;
 }
@@ -1381,7 +1399,7 @@ VkPipeline VkGs::pipeline(std::uint32_t key) {
     }
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT,
-                 (key & kPipeMrp) != 0 ? ((key & kPipeTie) != 0 ? mrp_tie_vert_ : mrp_gs_vert_) : (key & kPipeTie) != 0 ? tie_vert_ : vert_, "main", nullptr};
+                 (key & kPipeMrpZ) != 0 ? mrp_gsz_vert_ : (key & kPipeMrp) != 0 ? ((key & kPipeTie) != 0 ? mrp_tie_vert_ : mrp_gs_vert_) : (key & kPipeTie) != 0 ? tie_vert_ : vert_, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, (key & kPipeFetch) != 0 ? fetch_frag_ : (key & kPipeDst) != 0 ? dst_frag_ : frag_,
                  "main", nullptr};
     VkVertexInputBindingDescription binding{0, (key & kPipeTie) != 0 ? tie_unit() : static_cast<std::uint32_t>(sizeof(GsVertex)), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -1952,7 +1970,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (rt == nullptr) return;
     // (the MRP's frame, docs/mrp-frame.md: every primitive of a frame buffer the display shows goes into the MRP's target for it --
     // the 3D (the VU programs' and the records') with its own depth, from Q = 1 / w (a moby's: num / w); the 2D over it, untested)
-    const bool mrp_draw = mrp_ && mrp_shown_fbps_.count(fbp) != 0;
+    if (mrp_ && (tie || p.vu)) mrp_3d_fbps_.insert(fbp);
+    const bool mrp_draw = mrp_ && (mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
     const bool mrp_moby = tie ? p.tie->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
     const bool mrp_3d = mrp_draw && (tie || p.vu);
     if (mrp_draw) {
@@ -1985,7 +2004,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint64_t tex0 = s.tex0;
         const std::uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), tpsm = bits(tex0, 20, 6);
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
-        Rt* src = rt_at(tbp * 256);
+        Rt* src = mrp_source(rt_at(tbp * 256));
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th)) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
@@ -2305,10 +2324,27 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             : ztst == 2 ? VK_COMPARE_OP_GREATER_OR_EQUAL
                         : VK_COMPARE_OP_GREATER;
     k.dwrite = zte && !zmsk ? 1u : 0u;
-    if (mrp_draw && !mrp_3d) {  // (the MRP's frame: the 2D over the 3D, as drawn)
+    // (the MRP's frame) the EE's 3D -- its Z tested, GEQUAL / GREATER --: its Z through the last frame's fit to the MRP's depth;
+    // the 2D over the 3D, as drawn
+    // (and its Z clears: a Z written, its Z through the fit too)
+    const bool mrp_eez = mrp_draw && !mrp_3d && zte && (ztst >= 2 || !zmsk) && mrp_zfit_;
+    st_mrp_3d_ += mrp_3d ? 1 : 0;
+    st_mrp_eez_ += mrp_eez ? 1 : 0;
+    if (mrp_draw && !mrp_3d && !mrp_eez) {
         k.cmp = VK_COMPARE_OP_ALWAYS;
         k.dwrite = 0u;
     }
+    // (the fit's samples: the tfrags' vertices -- the terrain, the world's projection; Q = 1 / w)
+    if (mrp_3d && !tie && p.type == 3 && bits(s.prim, 8, 1) == 0 && zte && vu1::program_hash(p.vu_start >> 12) == kTfragProgram)
+        for (const gs::Vertex& v : p.v)
+            if (v.q > 0.0f && std::isfinite(v.q)) {
+                const double q = v.q, z = static_cast<double>(v.z);
+                mrp_fit_[0] += 1;
+                mrp_fit_[1] += q;
+                mrp_fit_[2] += z;
+                mrp_fit_[3] += q * q;
+                mrp_fit_[4] += q * z;
+            }
 
     // blending
     std::uint32_t mask = 15u;
@@ -2369,6 +2405,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (mrp_3d) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
+    } else if (mrp_eez) {  // (q = (Z - a) / b: the depth (Z - a) * k / b)
+        pkey |= kPipeMrpZ;
+        pu.target[2] = static_cast<float>(mrp_za_);
+        pu.target[3] = static_cast<float>(kMrpDepth / mrp_zb_);
     }
     if (fetch) pkey |= kPipeFetch;
     else if (dstread) {
@@ -2777,6 +2817,27 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                         region.extent = {static_cast<std::uint32_t>(cw), static_cast<std::uint32_t>(ch), 1};
                         vkCmdCopyImage(cmd_, rt->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shown->img.image,
                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                    }
+                    if (mrp_ && mrp_fit_[0] >= 64) {  // (the MRP's frame: this frame's fit of Z against q, for the next's EE 3D)
+                        const double n = mrp_fit_[0], d = n * mrp_fit_[3] - mrp_fit_[1] * mrp_fit_[1];
+                        if (d > 0) {
+                            const double b = (n * mrp_fit_[4] - mrp_fit_[1] * mrp_fit_[2]) / d, a = (mrp_fit_[2] - b * mrp_fit_[1]) / n;
+                            if (b > 0 && std::isfinite(a) && std::isfinite(b)) {
+                                mrp_za_ = a;
+                                mrp_zb_ = b;
+                                mrp_zfit_ = true;
+                            }
+                        }
+                    }
+                    std::fill(std::begin(mrp_fit_), std::end(mrp_fit_), 0.0);
+                    // (RAC2_MRP_STATS: every 300 vsyncs, the MRP frame's primitives and its fit)
+                    static const bool mrp_stats = std::getenv("RAC2_MRP_STATS") != nullptr;
+                    if (mrp_ && mrp_stats && vsyncs_ % 300 == 0) {
+                        std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s\n",
+                                     static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
+                                     static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
+                                     mrp_zfit_ ? "" : " (no fit yet)");
+                        st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = 0;
                     }
                     if (mrp_) {  // (the MRP's frame: its target is the picture; this frame buffer's primitives the MRP's from now on)
                         mrp_shown_fbps_.insert(fbp);

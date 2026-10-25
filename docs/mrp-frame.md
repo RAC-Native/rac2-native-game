@@ -86,9 +86,12 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
 ## Where it stands
 
 `RAC2_RENDERER=mrp` (the debug menu's Rendering tab shows it):
-- **The frame buffers:** every primitive of a frame buffer the display has shown goes into the MRP's target for that
-  buffer (one per frame buffer, so the game's double buffering keeps its pictures). At the vsync that shows a buffer,
-  its MRP target is the picture.
+- **Which frame buffers are the MRP's:** those the 3D draws into (the game's back buffers) and those the display has
+  shown. Every primitive into them goes to the MRP's target for that buffer (one per buffer, so the game's double
+  buffering keeps its pictures). At the vsync that shows a buffer, its MRP target is the picture.
+- **The game's copies:** the game draws its 3D into a back buffer, then copies it to the shown one with 2D sprites (its
+  effects on the way). A texture read from a buffer the MRP draws is read from that buffer's MRP target
+  (`mrp_source`), so the copies carry the MRP's 3D.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
@@ -96,24 +99,27 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - The mobys: their Q is num / w (num is negative and small: -0.0156, -0.0120), so their depth is divided by the
     record's num; the clipped ones' by the last record's. In MRP mode the moby records are on by default
     (`RAC2_MRP_MOBY_DRAW`).
-- **The 2D** (the EE's GIF path) is drawn over the 3D, depth test off, in the frame's order.
+- **The EE's 3D** (water, the swamp's liquid, some effects, and the Z clears), drawn with GS Z by the EE: its Z goes
+  to the MRP's depth through the last frame's fit of Z against q over the tfrags' vertices (`mrp_gsz.vert`).
+  - On level 1 the fit is Z = -480 + 1.677·10⁷ q (b ≈ 2²⁴, the world's projection), the same every frame.
+  - Any primitive that tests Z (GEQUAL / GREATER) or writes it goes this way.
+- **The 2D** (no Z) is drawn over the 3D, depth test off, in the frame's order.
 - **Unchanged:** the textures, blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
   (proved against the assets: docs/formats/level-core.md).
 
-Seen on levels 1, 4 and 22 (`RAC2_DUMP_PICTURE`): the menus, the space flight, the levels with the hero, the enemies
-and the HUD on top. The 3D shares one depth, so no mobys through the ground.
+`RAC2_MRP_STATS=1` prints every 300 vsyncs the primitives that went to the MRP (3D, the EE's 3D, 2D) and the fit (level
+1: about 4 million primitives every 300 vsyncs, 200,000 of them the EE's 3D).
+
+Seen on levels 1 and 4 (`RAC2_DUMP_PICTURE`): the menus, the space flight, the levels with the hero, the enemies,
+the swamp, the walls and fences in front of the hero and behind him, the HUD on top.
 
 What is left:
-- **The EE's 3D:** primitives drawn with GS Z by the EE (water, some effects) are taken as 2D, so they cover the
-  3D (seen on level 1). Next: their GS Z mapped to the MRP's depth (the frame's fit z = a + b·q, from the VU
-  primitives), then the effects taken back to world space (A4).
-- **Reads of the frame:** the replica's frame buffers no longer get the 3D. Effects that read the frame (copies, the
-  frame's pixels as a texture) and the EE's reads of the frame (the save menu's picture) see the replica's empty
-  frame.
-- **The resolution:** the replica's (RAC2_SCALE), not yet the window's. **The camera, the widescreen** (A4).
+- **The resolution:** the replica's (RAC2_SCALE), not yet the window's.
+- **The camera, the widescreen** (A4).
 - **The assets:** the geometry is still the records', and the textures the replica's decodes. The switch to
-  `world.mrpw` / `mobys.mrpm` and the GPU skinning come with A3 / A4.
-- **The display offset:** a frame shown with one (DISPLAY's DBX / DBY) gets its MRP picture from the same offset.
+  `world.mrpw` / `mobys.mrpm` and the GPU skinning come later.
+- **Effects that read the frame by downloading it** (another format than the 32-bit copy) read the replica's
+  memory, which no longer gets the MRP's 3D.
 
 `RAC2_DUMP_PICTURE=<dir>` (every `RAC2_DUMP_EVERY` vsyncs) writes the published picture: the window's, the MRP's
 included. The scripted runs diverge between two runs after about vsync 3,300 (even with `RAC2_GS_THREAD=0`), so an
