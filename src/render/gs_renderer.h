@@ -18,6 +18,8 @@ public:
     // The resolution, n times the GS's (1..4), from any thread: taken at the next vsync (the frames the GPU holds go to the
     // local memory and come back at the new size).
     virtual void set_scale(int n) { (void)n; }
+    // The window's picture box in pixels, from any thread (the MRP's frame, RAC2_RENDERER=mrp, is drawn at that size).
+    virtual void set_output_size(int w, int h) { (void)w, (void)h; }
 };
 
 // The Vulkan GS, on the device of `renderer` (a Vulkan renderer). RAC2_SCALE=<n> draws at n times the GS's

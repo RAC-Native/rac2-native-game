@@ -104,6 +104,18 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - On level 1 the fit is Z = -480 + 1.677·10⁷ q (b ≈ 2²⁴, the world's projection), the same every frame.
   - Any primitive that tests Z (GEQUAL / GREATER) or writes it goes this way.
 - **The 2D** (no Z) is drawn over the 3D, depth test off, in the frame's order.
+- **The resolution:** the window's. The window gives VkGs its picture box in pixels (`set_output_size`, every frame);
+  the MRP's targets take their own scale from it, the box over the display's size (x and y apart, not whole numbers:
+  on a 1920 x 1080 window in 4:3, 1440 x 1080 over the levels' 512 x 448, 2.81 x 2.41), whatever `RAC2_SCALE` the
+  replica has.
+  - A new box, or a new display size, is taken once it has held for 15 vsyncs (a window being resized does not remake
+    the targets every frame).
+  - Seen on levels 1 (1440 x 1080) and 4 (1920 x 1080) with `RAC2_MRP_OUTPUT`.
+  - The picture is the MRP target's region at that scale, so the window shows it pixel for pixel; a frame the MRP did
+    not draw (the replica's) is scaled to the same size.
+  - A texture read from an MRP target (the game's copies) is read at its scale: `gs_main.glsl` takes the image's scale
+    as two floats (`toff.zw`), for the replica's targets the whole `RAC2_SCALE`, as before.
+  - `RAC2_MRP_OUTPUT=<w>x<h>` (testing, no window) gives the box.
 - **Unchanged:** the textures, blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
   (proved against the assets: docs/formats/level-core.md).
 
@@ -114,7 +126,6 @@ Seen on levels 1 and 4 (`RAC2_DUMP_PICTURE`): the menus, the space flight, the l
 the swamp, the walls and fences in front of the hero and behind him, the HUD on top.
 
 What is left:
-- **The resolution:** the replica's (RAC2_SCALE), not yet the window's.
 - **The camera, the widescreen** (A4).
 - **The assets:** the geometry is still the records', and the textures the replica's decodes. The switch to
   `world.mrpw` / `mobys.mrpm` and the GPU skinning come later.

@@ -574,6 +574,14 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
                 if (game) {
                     render::GpuPicture gpu_picture;
+                    if (gpu_gs) {  // (the window's picture box: the MRP's frame is drawn at its size)
+                        int ww = 0, wh = 0;
+                        if (SDL_GetWindowSizeInPixels(window, &ww, &wh) && ww > 0 && wh > 0) {
+                            const bool wide = static_cast<float>(ww) / static_cast<float>(wh) > aspect;
+                            gpu_gs->set_output_size(wide ? static_cast<int>(static_cast<float>(wh) * aspect + 0.5f) : ww,
+                                                    wide ? wh : static_cast<int>(static_cast<float>(ww) / aspect + 0.5f));
+                        }
+                    }
                     const bool on_gpu = gpu_gs && gpu_gs->picture(gpu_picture);
                     if (!gpu_gs) game->picture(picture, pw, ph, serial);
                     display_pace.frame(*game, settings.vsync != 0);

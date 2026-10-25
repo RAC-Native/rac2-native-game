@@ -132,6 +132,7 @@ public:
     void sync_all(gs::Gs& gs) override { gs_->sync_all(gs); }
     bool picture(GpuPicture& out) override { return gs_->picture(out); }
     void set_scale(int n) override { gs_->set_scale(n); }
+    void set_output_size(int w, int h) override { gs_->set_output_size(w, h); }
 
 private:
     VkContext c_;

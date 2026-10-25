@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -145,6 +146,7 @@ struct Rt {
     std::uint32_t psm = 0;
     std::uint32_t rows = 0;  // in use (a whole number of pages)
     Image color, copy;
+    float sx = 0, sy = 0;  // (an MRP target: its own scale, image pixels to a GS pixel; 0 the replica's, scale_)
     bool copy_valid = false;  // `copy` holds what `color` does, but in the `dirty` rectangles
     std::vector<std::array<int, 4>> dirty;  // drawn since the copy: x0, y0, x1, y1 (GS pixels, exclusive ends)
     void add_dirty(int x0, int y0, int x1, int y1) {
@@ -211,6 +213,9 @@ public:
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
     void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
+    void set_output_size(int w, int h) override {
+        if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
+    }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
     void pending_uploads(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const override {
@@ -335,6 +340,14 @@ private:
     bool mrp_zfit_ = false;
     Rt* mrp_target(const Rt& like);
     bool mrp_init();
+    // (the MRP's frame at the window's resolution) set_output_size's box (w | h << 16; 0 none: the replica's scale); the
+    // targets' scale now (0 none yet), and since which vsync the box or the display's size asked for another
+    std::atomic<std::uint32_t> want_out_{0};
+    float mrp_sx_ = 0, mrp_sy_ = 0;
+    std::uint64_t mrp_out_ = 0, mrp_out_new_ = 0;  // (the box | the display's size << 32 that the scale follows; the last one seen)
+    std::uint64_t mrp_out_since_ = 0;
+    float rt_sx(const Rt& r) const { return r.sx > 0 ? r.sx : static_cast<float>(scale_); }
+    float rt_sy(const Rt& r) const { return r.sy > 0 ? r.sy : static_cast<float>(scale_); }
     bool tie_gpu_ = false;
     const bool tie_verify_ = std::getenv("RAC2_MRP_TIE_VERIFY") != nullptr;  // (testing: the shader's vertices against the CPU's)
     Buffer tie_tpl_;
@@ -1045,7 +1058,11 @@ bool VkGs::mrp_init() {
 // (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown
 Rt* VkGs::mrp_target(const Rt& like) {
     MrpTarget& t = mrp_targets_[like.fbp];
-    if (t.rt == nullptr || t.rt->color.w != like.color.w || t.rt->color.h != like.color.h) {
+    // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
+    const std::uint32_t gw = std::max(1u, like.fbw) * 64;
+    const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_)) : like.color.w;
+    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_)) : like.color.h;
+    if (t.rt == nullptr || t.rt->color.w != w || t.rt->color.h != h) {
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
                 flush_batch();
@@ -1062,10 +1079,12 @@ Rt* VkGs::mrp_target(const Rt& like) {
         t.rt->fbw = like.fbw;
         t.rt->psm = like.psm;
         t.rt->rows = like.rows;
-        if (!make_image(t.rt->color, like.color.w, like.color.h, kColorFormat,
+        t.rt->sx = static_cast<float>(w) / static_cast<float>(gw);
+        t.rt->sy = static_cast<float>(h) / static_cast<float>(kRtRows);
+        if (!make_image(t.rt->color, w, h, kColorFormat,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, true) ||
-            !make_image(t.rt->copy, like.color.w, like.color.h, kColorFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, true) ||
-            !make_image(t.depth, like.color.w, like.color.h, kDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false)) {
+            !make_image(t.rt->copy, w, h, kColorFormat, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, true) ||
+            !make_image(t.depth, w, h, kDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false)) {
             std::fprintf(stderr, "[gs-vk] the MRP's target could not be made\n");
             mrp_targets_.erase(like.fbp);
             return nullptr;
@@ -1189,12 +1208,13 @@ void VkGs::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
     to_layout(cmd_, rt.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     to_layout(cmd_, rt.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     std::vector<VkImageCopy> regions;
-    const int sc = scale_, W = static_cast<int>(rt.color.w), H = static_cast<int>(std::min(rt.color.h, rt.rows * static_cast<std::uint32_t>(sc)));
+    const float fx = rt_sx(rt), fy = rt_sy(rt);
+    const int W = static_cast<int>(rt.color.w), H = std::min(static_cast<int>(rt.color.h), static_cast<int>(std::ceil(static_cast<float>(rt.rows) * fy)));
     auto add = [&](int ax0, int ay0, int ax1, int ay1) {
-        ax0 = std::max(0, ax0 * sc);
-        ay0 = std::max(0, ay0 * sc);
-        ax1 = std::min(W, ax1 * sc);
-        ay1 = std::min(H, ay1 * sc);
+        ax0 = std::max(0, static_cast<int>(std::floor(static_cast<float>(ax0) * fx)));
+        ay0 = std::max(0, static_cast<int>(std::floor(static_cast<float>(ay0) * fy)));
+        ax1 = std::min(W, static_cast<int>(std::ceil(static_cast<float>(ax1) * fx)));
+        ay1 = std::min(H, static_cast<int>(std::ceil(static_cast<float>(ay1) * fy)));
         if (ax1 <= ax0 || ay1 <= ay0) return;
         VkImageCopy r{};
         r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -1202,7 +1222,7 @@ void VkGs::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
         r.extent = {static_cast<std::uint32_t>(ax1 - ax0), static_cast<std::uint32_t>(ay1 - ay0), 1};
         regions.push_back(r);
     };
-    if (!rt.copy_valid) add(0, 0, W, H);
+    if (!rt.copy_valid) add(0, 0, static_cast<int>(std::max(1u, rt.fbw) * 64), static_cast<int>(rt.rows));
     else
         for (const auto& d : rt.dirty) add(d[0], d[1], d[2], d[3]);
     if (!regions.empty())
@@ -2083,7 +2103,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 k.pad = fetch ? 1u : 0u;
                 pu.toff[0] = static_cast<std::int32_t>(page % std::max(1u, src->fbw) * 64);
                 pu.toff[1] = static_cast<std::int32_t>(page / std::max(1u, src->fbw) * page_h);
-                pu.toff[2] = scale_;
+                pu.toff[2] = std::bit_cast<std::int32_t>(rt_sx(*src));
+                pu.toff[3] = std::bit_cast<std::int32_t>(rt_sy(*src));
                 if (tpsm == CT24) pu.flags |= 1u << 20;
                 if (sixteen) pu.flags |= 1u << 24;
                 pu.texa = bits(s.texa, 0, 8) | (bits(s.texa, 15, 1) << 8) | (bits(s.texa, 32, 8) << 16);
@@ -2125,7 +2146,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 pu.flags |= 1u << 21;
                 if (f16) pu.flags |= 1u << 25;
                 pu.t8 = ppr8 | (fbw << 8) | (rel << 16);
-                pu.toff[2] = scale_;
+                pu.toff[2] = std::bit_cast<std::int32_t>(rt_sx(*src));
+                pu.toff[3] = std::bit_cast<std::int32_t>(rt_sy(*src));
                 pu.tsize[0] = tw;
                 pu.tsize[1] = th;
                 ++st_t8_;
@@ -2250,7 +2272,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             arange_img = img;
             arange_mip = mipped;
             k.set = ti->set;
-            pu.toff[2] = 1;
+            pu.toff[2] = pu.toff[3] = std::bit_cast<std::int32_t>(1.0f);
             pu.tsize[0] = img->w;
             pu.tsize[1] = img->h;
         }
@@ -2418,10 +2440,12 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     k.pipe = pipeline(pkey | (mask << 13));
 
     // the scissor, in the target's pixels
-    const std::int32_t sc = scale_;
-    k.sc.offset = {std::max(0, sx0) * sc, std::max(0, sy0) * sc};
-    const std::int32_t sw = (std::min(sx1, static_cast<int>(fbw * 64) - 1) - std::max(0, sx0) + 1) * sc;
-    const std::int32_t sh = (std::min(sy1, static_cast<int>(kRtRows) - 1) - std::max(0, sy0) + 1) * sc;
+    const float fx = rt_sx(*rt), fy = rt_sy(*rt);
+    const auto ix0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(0, sx0)) * fx));
+    const auto iy0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(0, sy0)) * fy));
+    k.sc.offset = {ix0, iy0};
+    const std::int32_t sw = std::min(static_cast<std::int32_t>(rt->color.w), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sx1, static_cast<int>(fbw * 64) - 1) + 1) * fx))) - ix0;
+    const std::int32_t sh = std::min(static_cast<std::int32_t>(rt->color.h), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sy1, static_cast<int>(kRtRows) - 1) + 1) * fy))) - iy0;
     if (sw <= 0 || sh <= 0) return;
     k.sc.extent = {static_cast<std::uint32_t>(sw), static_cast<std::uint32_t>(sh)};
 
@@ -2796,10 +2820,35 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
         for (auto& r : rts_)
             if (r->fbp == fbp && r->rows != 0) rt = r.get();
         if (w > 0 && h > 0 && w <= 2048 && h <= 2048) {
+            if (mrp_) {  // (the MRP's frame: its targets' scale, the window's picture box over the display's; a new box once it holds)
+                static const char* const out_env = std::getenv("RAC2_MRP_OUTPUT");  // (testing, no window: <w>x<h>)
+                if (out_env != nullptr)
+                    if (const char* x = std::strchr(out_env, 'x')) set_output_size(std::atoi(out_env), std::atoi(x + 1));
+                const std::uint64_t out = want_out_.load() | static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h) << 48;
+                if (out != mrp_out_new_) {
+                    mrp_out_new_ = out;
+                    mrp_out_since_ = vsyncs_;
+                }
+                if ((out & 0xffffffff) != 0 && out != mrp_out_ && (mrp_out_ == 0 || vsyncs_ - mrp_out_since_ >= 15)) {
+                    mrp_out_ = out;
+                    mrp_sx_ = std::clamp(static_cast<float>(out & 0xffff) / static_cast<float>(w), 0.25f, 8.0f);
+                    mrp_sy_ = std::clamp(static_cast<float>(out >> 16 & 0xffff) / static_cast<float>(h), 0.25f, 8.0f);
+                    std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f)\n", static_cast<unsigned>(out & 0xffff),
+                                 static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_);
+                }
+            }
+            // (the MRP's frame: its target for this frame buffer, when drawn since it was last shown, is the picture)
+            MrpTarget* mrp_shown = nullptr;
+            if (mrp_)
+                if (auto mt = mrp_targets_.find(fbp); mt != mrp_targets_.end() && mt->second.rt != nullptr && mt->second.drawn && !mt->second.shown)
+                    mrp_shown = &mt->second;
             if (rt != nullptr) {
                 apply_pending(gs, *rt);
-                pw = static_cast<std::uint32_t>(w * scale_);
-                ph = static_cast<std::uint32_t>(h * scale_);
+                // the picture's size: the replica's; the MRP's (its shown target's scale, or the scale its next ones take)
+                const float px = mrp_shown != nullptr ? mrp_shown->rt->sx : mrp_sx_ > 0 ? mrp_sx_ : static_cast<float>(scale_);
+                const float py = mrp_shown != nullptr ? mrp_shown->rt->sy : mrp_sy_ > 0 ? mrp_sy_ : static_cast<float>(scale_);
+                pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(w) * px));
+                ph = static_cast<std::uint32_t>(std::lround(static_cast<float>(h) * py));
                 shown = present_target(pw, ph);
                 if (shown != nullptr) {
                     to_layout(cmd_, rt->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -2808,9 +2857,36 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                     vkCmdClearColorImage(cmd_, shown->img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
                     const std::int32_t sx = dbx * scale_, sy = dby * scale_;
-                    const std::int32_t cw = std::min(static_cast<std::int32_t>(pw), static_cast<std::int32_t>(rt->color.w) - sx);
-                    const std::int32_t ch = std::min(static_cast<std::int32_t>(ph), static_cast<std::int32_t>(rt->color.h) - sy);
-                    if (cw > 0 && ch > 0) {
+                    const std::int32_t cw = std::min(w * scale_, static_cast<std::int32_t>(rt->color.w) - sx);
+                    const std::int32_t ch = std::min(h * scale_, static_cast<std::int32_t>(rt->color.h) - sy);
+                    if (cw > 0 && ch > 0 && mrp_shown != nullptr) {
+                        // (the MRP's: its region, at its scale)
+                        Rt& m = *mrp_shown->rt;
+                        mrp_shown->shown = true;
+                        to_layout(cmd_, m.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                        const auto mx = static_cast<std::int32_t>(std::lround(static_cast<float>(dbx) * m.sx));
+                        const auto my = static_cast<std::int32_t>(std::lround(static_cast<float>(dby) * m.sy));
+                        const std::int32_t mw = std::min(static_cast<std::int32_t>(pw), static_cast<std::int32_t>(m.color.w) - mx);
+                        const std::int32_t mh = std::min(static_cast<std::int32_t>(ph), static_cast<std::int32_t>(m.color.h) - my);
+                        if (mw > 0 && mh > 0) {
+                            VkImageCopy region{};
+                            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                            region.srcOffset = {mx, my, 0};
+                            region.extent = {static_cast<std::uint32_t>(mw), static_cast<std::uint32_t>(mh), 1};
+                            vkCmdCopyImage(cmd_, m.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shown->img.image,
+                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                        }
+                    } else if (cw > 0 && ch > 0 && (pw != static_cast<std::uint32_t>(w * scale_) || ph != static_cast<std::uint32_t>(h * scale_))) {
+                        // (the replica's picture in the MRP's size: scaled)
+                        VkImageBlit b{};
+                        b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                        b.srcOffsets[0] = {sx, sy, 0};
+                        b.srcOffsets[1] = {sx + cw, sy + ch, 1};
+                        b.dstOffsets[1] = {static_cast<std::int32_t>(static_cast<std::int64_t>(cw) * pw / (w * scale_)),
+                                           static_cast<std::int32_t>(static_cast<std::int64_t>(ch) * ph / (h * scale_)), 1};
+                        vkCmdBlitImage(cmd_, rt->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shown->img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       1, &b, VK_FILTER_LINEAR);
+                    } else if (cw > 0 && ch > 0) {
                         VkImageCopy region{};
                         region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                         region.srcOffset = {sx, sy, 0};
@@ -2839,23 +2915,16 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                                      mrp_zfit_ ? "" : " (no fit yet)");
                         st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = 0;
                     }
-                    if (mrp_) {  // (the MRP's frame: its target is the picture; this frame buffer's primitives the MRP's from now on)
-                        mrp_shown_fbps_.insert(fbp);
-                        auto mt = mrp_targets_.find(fbp);
-                        if (mt != mrp_targets_.end() && mt->second.rt != nullptr && mt->second.drawn && !mt->second.shown && cw > 0 && ch > 0) {
-                            mt->second.shown = true;
-                            to_layout(cmd_, mt->second.rt->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                            VkImageCopy region{};
-                            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                            region.srcOffset = {sx, sy, 0};
-                            region.extent = {static_cast<std::uint32_t>(cw), static_cast<std::uint32_t>(ch), 1};
-                            vkCmdCopyImage(cmd_, mt->second.rt->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shown->img.image,
-                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-                        }
-                    }
+                    if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)
                     // (testing, RAC2_DUMP_PICTURE=<dir>: the published picture every RAC2_DUMP_EVERY-th vsync, as a PPM)
                     static const char* const pic_dir = std::getenv("RAC2_DUMP_PICTURE");
                     static const long pic_every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1L, std::atol(std::getenv("RAC2_DUMP_EVERY"))) : 60;
+                    if (pic_dir != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && pw * ph * 4 > readback_.size) {
+                        flush_wait();  // (a larger picture: a larger buffer)
+                        destroy_buffer(readback_);
+                        if (!make_buffer(readback_, static_cast<VkDeviceSize>(pw) * ph * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+                            std::fprintf(stderr, "[gs-vk] the readback buffer could not be made\n");
+                    }
                     if (pic_dir != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && pw * ph * 4 <= readback_.size) {
                         to_layout(cmd_, shown->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                         VkBufferImageCopy region{};

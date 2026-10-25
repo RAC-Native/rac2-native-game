@@ -34,7 +34,7 @@ layout(push_constant) uniform Push {
     vec4 target;     // (the vertex shader's)
     ivec4 tsize;     // TEX0's width, height (texels); CLAMP's WMS, WMT
     ivec4 region;    // CLAMP's MINU, MAXU, MINV, MAXV
-    ivec4 toff;      // the texture's origin in the image (a frame: its page's x, y); the image's scale; x: CT24 alpha
+    ivec4 toff;      // the texture's origin in the image (a frame: its page's x, y); zw: the image's scale, x and y (float bits)
     uint flags;      // see below
     uint fogcol;     // FOGCOL (RGB)
     uint blend;      // see below
@@ -81,7 +81,7 @@ int wrap(int c, int size, int mode, int mn, int mx) {
 vec4 texel_at(ivec2 cxy, vec2 sub) {
     int x = wrap(cxy.x, pc.tsize.x, pc.tsize.z, pc.region.x, pc.region.y);
     int y = wrap(cxy.y, pc.tsize.y, pc.tsize.w, pc.region.z, pc.region.w);
-    int s = pc.toff.z;
+    vec2 s = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
     if ((pc.flags & (1u << 21)) != 0u) {  // the T8 texel's byte, found in the frame's pixels; its colour from the CLUT
         uint ux = uint(x), uy = uint(y);
         uint ppr = pc.t8 & 0xffu, fbw = max((pc.t8 >> 8) & 0xffu, 1u);
@@ -94,7 +94,7 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
             uint word = b / 4u, ch = b % 4u;
             uint bl = iblock32(word / 64u), pp = ipix32(word % 64u);
             ivec2 fp = ivec2((page % fbw) * 64u + (bl & 15u) * 8u + (pp & 15u), (page / fbw) * 32u + (bl >> 4) * 8u + (pp >> 4));
-            vec4 c = texelFetch(tex, clamp(fp * s, ivec2(0), textureSize(tex, 0) - 1), 0);
+            vec4 c = texelFetch(tex, clamp(ivec2(vec2(fp) * s), ivec2(0), textureSize(tex, 0) - 1), 0);
             float v = ch == 0u ? c.r : ch == 1u ? c.g : ch == 2u ? c.b : c.a;
             idx = uint(floor(v * 255.0 + 0.5));
         } else {  // a CT16 frame: a half of a pixel (5:5:5:1 as the memory holds it)
@@ -103,14 +103,14 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
             uint bx = bit(bl, 1u) | bit(bl, 3u) << 1, by = bit(bl, 0u) | bit(bl, 2u) << 1 | bit(bl, 4u) << 2;
             uint qx = bit(w, 1u) | bit(w, 3u) << 1 | bit(w, 4u) << 2 | bit(w, 0u) << 3, qy = bit(w, 2u) | bit(w, 5u) << 1 | bit(w, 6u) << 2;
             ivec2 fp = ivec2((page % fbw) * 64u + bx * 16u + qx, (page / fbw) * 64u + by * 8u + qy);
-            uvec4 c = uvec4(floor(texelFetch(tex, clamp(fp * s, ivec2(0), textureSize(tex, 0) - 1), 0) * 255.0 + 0.5));
+            uvec4 c = uvec4(floor(texelFetch(tex, clamp(ivec2(vec2(fp) * s), ivec2(0), textureSize(tex, 0) - 1), 0) * 255.0 + 0.5));
             uint v16 = (c.r >> 3) | (c.g >> 3) << 5 | (c.b >> 3) << 10 | (c.a >> 7) << 15;
             idx = (v16 >> (8u * half_)) & 0xffu;
         }
         uint e = pc.pal[idx];
         return vec4(float(e & 0xffu), float((e >> 8) & 0xffu), float((e >> 16) & 0xffu), float(e >> 24));
     }
-    ivec2 at = ivec2((x + pc.toff.x) * s + int(sub.x * float(s)), (y + pc.toff.y) * s + int(sub.y * float(s)));
+    ivec2 at = ivec2((vec2(x + pc.toff.x, y + pc.toff.y) + sub) * s);
     at = clamp(at, ivec2(0), textureSize(tex, 0) - 1);
     vec4 t = floor(texelFetch(tex, at, 0) * 255.0 + 0.5);
     if ((pc.flags & (1u << 20)) != 0u) {  // a CT24 frame read as a texture: TEXA's alpha
@@ -145,11 +145,10 @@ vec4 texel_mip(ivec2 cxy, int rel) {
 // one level at (u, v) (its texels): nearest or bilinear
 vec4 sample_level(vec2 uv, bool lin, int rel) {
     if (!lin) return rel == 0 ? texel_at(ivec2(floor(uv)), fract(uv)) : texel_mip(ivec2(floor(uv)), rel);
-    int s = pc.toff.z;
-    if (rel == 0 && s > 1 && (pc.flags & (1u << 21)) == 0u) {
-        // an upscaled frame read as a texture: bilinear between its own pixels (s to a texel), not the texels' first ones
+    vec2 fs = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
+    if (rel == 0 && fs != vec2(1.0) && (pc.flags & (1u << 21)) == 0u) {
+        // a scaled frame read as a texture: bilinear between its own pixels (s to a texel), not the texels' first ones
         // (a frame copied with the filter on keeps its resolution)
-        float fs = float(s);
         vec2 hp = uv * fs - 0.5;
         ivec2 hi = ivec2(floor(hp));
         vec2 hfr = floor(fract(hp) * 16.0) / 16.0;
@@ -157,7 +156,7 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         for (int k = 0; k < 4; ++k) {
             ivec2 h = hi + ivec2(k & 1, k >> 1);
             ivec2 t = ivec2(floor(vec2(h) / fs));
-            q[k] = texel_at(t, (vec2(h - t * s) + 0.5) / fs);
+            q[k] = texel_at(t, (vec2(h) + 0.5) / fs - vec2(t));
         }
         return floor(mix(mix(q[0], q[1], hfr.x), mix(q[2], q[3], hfr.x), hfr.y));
     }
