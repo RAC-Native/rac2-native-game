@@ -246,6 +246,7 @@ std::vector<std::string> environment_names(const char* prefix) {
 }
 
 void unset_environment(const char* name) { unsetenv(name); }
+void set_environment(const char* name, const char* value) { setenv(name, value, 1); }
 
 // ---- Threads, time ----
 

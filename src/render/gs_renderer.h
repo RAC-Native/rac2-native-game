@@ -6,6 +6,8 @@
 
 #include <runtime/gs/gs_backend.h>
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -24,6 +26,18 @@ public:
     // level from the screen), false the GS's (RAC2_MRP_MIP=faithful wins).
     virtual void set_full_textures(bool on) { (void)on; }
 };
+
+// (the debug tools' Rendering tab, src/_devtools) the Vulkan GS's counts over its last 60 vsyncs, published at every 60th
+// whatever RAC2_GPU_STATS says (which prints them too), and the MRP frame's over its last 300 (RAC2_MRP_STATS prints them).
+struct GsStats {
+    std::atomic<std::uint64_t> vsync{0}, prims{0}, draws{0}, tex_up{0}, copies{0}, fetches{0}, downloads{0}, textures{0}, targets{0};
+    std::atomic<std::uint64_t> fence_us{0}, lock_us{0};
+    std::atomic<std::uint64_t> mrp_vsync{0}, mrp_draws{0}, mrp_3d{0}, mrp_eez{0}, mrp_again{0}, mrp_replica{0};
+};
+extern GsStats g_gs_stats;
+// (the debug tools) the textures' detail, live: 0 as the GS has them (TEX1's mip levels and filters), 1 the base level only
+// (as RAC2_NO_MIP), 2 the base level, nearest (as RAC2_NEAREST too).
+extern std::atomic<int> g_tex_detail;
 
 // The Vulkan GS, on the device of `renderer` (a Vulkan renderer). RAC2_SCALE=<n> draws at n times the GS's
 // resolution (set_scale changes it later). Null on failure, with the reason in `error`.

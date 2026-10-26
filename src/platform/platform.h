@@ -85,6 +85,8 @@ std::string python_program();
 std::vector<std::string> environment_names(const char* prefix);
 // Removes a variable from the environment.
 void unset_environment(const char* name);
+// Sets a variable of the environment (replacing its value).
+void set_environment(const char* name, const char* value);
 
 // ---- Threads, time ----
 

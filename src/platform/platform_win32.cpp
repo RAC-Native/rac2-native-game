@@ -309,6 +309,10 @@ void unset_environment(const char* name) {
     _putenv_s(name, "");  // (an empty value removes the C runtime's variable)
     SetEnvironmentVariableA(name, nullptr);
 }
+void set_environment(const char* name, const char* value) {
+    _putenv_s(name, value);
+    SetEnvironmentVariableA(name, value);
+}
 
 // ---- Threads, time ----
 

@@ -6,7 +6,7 @@
 //   without <iso>: RAC2_ISO, else the disc image the setup was given (assets/iso-path.txt); none: the host shell alone
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
 //             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
-//   F1 the overlay, F2 the debug tools (src/_devtools: the profiler), F11 full screen
+//   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools), F11 full screen
 #include "host/debug_overlay.h"
 #include "host/settings.h"
 #include "profiler/host_profiler.h"
@@ -731,6 +731,7 @@ int run(const Options& opt) {
             if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: built without the generated code (tools/recomp/recomp.py): no game\n");
 #endif
 #ifdef RAC2_DEVTOOLS
+            devtools::set_host({window, &settings, &aspect});
             if (!opt.debug_tools.empty()) devtools::open_at(opt.debug_tools.c_str());
 #ifdef RAC2_HAVE_GAME
             overlay.add_draw_hook([&game] { devtools::draw(game.get()); });
@@ -800,6 +801,12 @@ int run(const Options& opt) {
                     case SDL_EVENT_GAMEPAD_REMOVED: input.closed(e.gdevice.which); break;
 #endif
                     case SDL_EVENT_KEY_DOWN:
+#ifdef RAC2_DEVTOOLS
+                        if (e.key.key == SDLK_F2 && !e.key.repeat) {  // (also while the debug tools have the keyboard)
+                            devtools::toggle();
+                            break;
+                        }
+#endif
                         if (imgui_keys || e.key.repeat) break;
                         if (e.key.key == SDLK_ESCAPE) {
 #ifdef RAC2_HAVE_GAME
@@ -812,9 +819,6 @@ int run(const Options& opt) {
                             apply_settings();  // (kept: Options > Graphics > Display)
                         }
                         else if (e.key.key == SDLK_F1) overlay.toggle();
-#ifdef RAC2_DEVTOOLS
-                        else if (e.key.key == SDLK_F2) devtools::toggle();
-#endif
                         break;
                     default: break;
                     }
@@ -826,7 +830,14 @@ int run(const Options& opt) {
                 }
 #ifdef RAC2_HAVE_GAME
                 if (game) {
-                    game->set_pad(input.state(!ImGui::GetIO().WantCaptureKeyboard));
+                    rc::PadState pad = input.state(!ImGui::GetIO().WantCaptureKeyboard);
+#ifdef RAC2_DEVTOOLS
+                    if (devtools::pad_owned(pad.buttons)) {  // (R3 opens the debug tools; while open the pad drives them)
+                        pad = rc::PadState{};
+                        pad.connected = true;
+                    }
+#endif
+                    game->set_pad(pad);
                     input.rumble(rc::pad_motors(0), settings.vibration != 0 && !game->exited());
                     if (game->exited()) running = false;
                 }
@@ -909,9 +920,13 @@ int main(int argc, char** argv) {
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
                              "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
-                             "  --debug-tools[=<tab>]  the debug tools (F2) open at the start: Profiler (the default), Game, Environment\n");
+                             "  --debug-tools[=<tab>]  the debug tools (F2, R3) open at the start: Profiler (the default), Game, Player,\n"
+                             "                         Mobys, Levels, Unlocks, Rendering, Display, Audio, Input, Engine, Environment\n");
         return 2;
     }
+#ifdef RAC2_DEVTOOLS
+    rac2::devtools::start_env();  // (the debug tools' switches for this start: the renderer, the MRP's paths)
+#endif
     if (opt.iso.empty()) {
         opt.iso = rac2::host::default_iso();
         if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: the disc image %s\n", opt.iso.c_str());

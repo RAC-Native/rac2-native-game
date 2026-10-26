@@ -37,6 +37,9 @@
 #include <vector>
 
 namespace rac2::render {
+
+GsStats g_gs_stats;
+std::atomic<int> g_tex_detail{0};
 namespace {
 
 const std::uint32_t kGsVert[] = {
@@ -2334,7 +2337,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             }
         }
         // mipmapped (TEX1 MXL > 0, MMIN 2..5): the levels the pixels may pick in one image (mip_atlas)
-        static const bool no_mip = std::getenv("RAC2_NO_MIP") != nullptr;
+        static const bool no_mip_env = std::getenv("RAC2_NO_MIP") != nullptr;
+        const bool no_mip = no_mip_env || g_tex_detail.load(std::memory_order_relaxed) >= 1;  // (the debug tools' texture detail)
         const std::uint32_t mmin_m = bits(s.tex1, 6, 3), mxl_m = std::min(bits(s.tex1, 2, 3), 3u);
         const bool mipped = !from_rt && !no_mip && img == p.tex.get() && mxl_m != 0 && mmin_m >= 2 && mmin_m <= 5 && bits(s.prim, 8, 1) == 0;
         bool atlas = false;
@@ -2386,7 +2390,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         if (bits(tex0, 34, 1) != 0) pu.flags |= 16u;
         // TEX1's filters (bilinear; no mipmaps: the base level's filter); not the textures read pixel by pixel (a T8 one
         // inside a frame too: the shader's bilinear reads its four texels through the CLUT, as the GS)
-        static const bool nearest = std::getenv("RAC2_NEAREST") != nullptr;
+        static const bool nearest_env = std::getenv("RAC2_NEAREST") != nullptr;
+        const bool nearest = nearest_env || g_tex_detail.load(std::memory_order_relaxed) >= 2;
         const std::uint64_t t1 = s.tex1;
         const std::uint32_t mmag = bits(t1, 5, 1), mmin = bits(t1, 6, 3);
         const std::uint32_t min_lin = mmin == 1 || mmin == 4 || mmin == 5 ? 1u : 0u;
@@ -3030,16 +3035,20 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     std::fill(std::begin(mrp_fit_), std::end(mrp_fit_), 0.0);
                     // (RAC2_MRP_STATS: every 300 vsyncs, the MRP frame's primitives and its fit)
                     static const bool mrp_stats = std::getenv("RAC2_MRP_STATS") != nullptr;
-                    if (mrp_ && mrp_stats && vsyncs_ % 300 == 0) {
-                        std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s; "
-                                     "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's; ties on the CPU %llu %llu %llu %llu\n",
-                                     static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
-                                     static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
-                                     mrp_zfit_ ? "" : " (no fit yet)", static_cast<unsigned long long>(st_mrp_again_),
-                                     static_cast<unsigned long long>(st_mrp_replica_), static_cast<unsigned long long>(st_mrp_full_),
-                                     static_cast<unsigned long long>(st_mrp_gs_tex_), static_cast<unsigned long long>(st_tie_cpu_why_[0]),
-                                     static_cast<unsigned long long>(st_tie_cpu_why_[1]), static_cast<unsigned long long>(st_tie_cpu_why_[2]),
-                                     static_cast<unsigned long long>(st_tie_cpu_why_[3]));
+                    if (mrp_ && vsyncs_ % 300 == 0) {  // (published for the debug tools, printed with RAC2_MRP_STATS)
+                        g_gs_stats.mrp_draws = st_mrp_draws_, g_gs_stats.mrp_3d = st_mrp_3d_, g_gs_stats.mrp_eez = st_mrp_eez_;
+                        g_gs_stats.mrp_again = st_mrp_again_, g_gs_stats.mrp_replica = st_mrp_replica_, g_gs_stats.mrp_vsync = vsyncs_;
+                        if (mrp_stats) {
+                            std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s; "
+                                         "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's; ties on the CPU %llu %llu %llu %llu\n",
+                                         static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
+                                         static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
+                                         mrp_zfit_ ? "" : " (no fit yet)", static_cast<unsigned long long>(st_mrp_again_),
+                                         static_cast<unsigned long long>(st_mrp_replica_), static_cast<unsigned long long>(st_mrp_full_),
+                                         static_cast<unsigned long long>(st_mrp_gs_tex_), static_cast<unsigned long long>(st_tie_cpu_why_[0]),
+                                         static_cast<unsigned long long>(st_tie_cpu_why_[1]), static_cast<unsigned long long>(st_tie_cpu_why_[2]),
+                                         static_cast<unsigned long long>(st_tie_cpu_why_[3]));
+                        }
                         std::fill(std::begin(st_tie_cpu_why_), std::end(st_tie_cpu_why_), 0);
                         st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = st_mrp_full_ = st_mrp_gs_tex_ = 0;
                     }
@@ -3108,6 +3117,16 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
 
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
+    if (vsyncs_ % 60 == 0) {  // (published for the debug tools; printed with RAC2_GPU_STATS)
+        GsStats& g = g_gs_stats;
+        g.prims = st_prims_, g.draws = st_draws_, g.tex_up = st_tex_up_, g.copies = st_copies_, g.fetches = st_fetches_;
+        g.downloads = st_downloads_, g.textures = texs_.size(), g.targets = rts_.size(), g.fence_us = st_fence_us_, g.lock_us = st_lock_us_;
+        g.vsync = vsyncs_;
+    }
+    if (!stats_ && vsyncs_ % 60 == 0) {
+        st_fence_us_ = st_lock_us_ = 0;
+        st_prims_ = st_draws_ = st_tex_up_ = st_copies_ = st_fetches_ = st_t8_ = st_downloads_ = st_rows_up_ = 0;
+    }
     if (stats_ && vsyncs_ % 60 == 0) {
         std::fprintf(stderr, "[gs-vk] waits over 60 vsyncs: fence %.1f ms, queue lock %.1f ms\n", st_fence_us_ / 1000.0, st_lock_us_ / 1000.0);
         st_fence_us_ = st_lock_us_ = 0;

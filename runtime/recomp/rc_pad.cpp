@@ -3,6 +3,7 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_runtime.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,6 +18,7 @@ PadState g_pad[2];
 PadState g_seen[2];  // what the game reads: g_pad, port 0 through the filter (set at each vsync)
 PadFilter g_filter = nullptr;
 void* g_filter_user = nullptr;
+std::atomic<GameHook> g_game_hook{nullptr};
 
 uint32_t arg(const Ctx& c, int i) { return static_cast<uint32_t>(c.gpr[4 + i].lo); }
 void ret(Ctx& c, int32_t v) { c.set32(2, v); }
@@ -48,6 +50,7 @@ void get_act_profile(Ctx& c) {
 
 // 0x128a50 Read(socket, out): 18 bytes
 void read_pad(Ctx& c) {
+    if (GameHook h = g_game_hook.load(std::memory_order_acquire); h != nullptr) h(c);
     const int p = port_of(arg(c, 0));
     if (p < 0 || !g_pad[p].connected) {
         ret(c, 0);
@@ -187,6 +190,8 @@ void pad_vsync() {
 PadMotors pad_motors(int port) { return port >= 0 && port < 2 ? g_motors[port] : PadMotors{}; }
 
 PadState pad_seen(int port) { return port == 0 || port == 1 ? g_seen[port] : PadState{}; }
+
+void pad_set_game_hook(GameHook hook) { g_game_hook.store(hook, std::memory_order_release); }
 
 void pad_set_filter(PadFilter f, void* user) {
     g_filter_user = user;

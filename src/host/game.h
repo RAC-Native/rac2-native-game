@@ -64,6 +64,9 @@ public:
     void step() { steps_.fetch_add(1); }
     void set_unpaced(bool on) { unpaced_.store(on); }
     bool unpaced() const { return unpaced_.load(); }
+    // the game's speed (1: the console's 59.94 vsyncs a second); not 1, the clock paces the vsyncs (not the display)
+    void set_speed(float x) { speed_.store(x); }
+    float speed() const { return speed_.load(); }
 
     // The display paces the vsyncs (from the window's thread): one vsync starts at each tick - the window presenting with
     // V-Sync on a display of 59.94 Hz times 1, 2 or 4 (60, 120, 240 Hz: 60.00), a tick every that many refreshes, just
@@ -95,6 +98,7 @@ private:
     std::atomic<bool> stop_{false}, exited_{false};
     std::atomic<bool> paused_{false}, unpaced_{false};
     std::atomic<int> steps_{0};
+    std::atomic<float> speed_{1.0f};
     std::mutex tick_m_;
     std::condition_variable tick_cv_;
     bool tick_ = false;
