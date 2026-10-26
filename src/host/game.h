@@ -27,8 +27,9 @@ namespace rac2::host {
 // too). `iso` must outlive the game. False with the reason in `error`.
 bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& error);
 // One vsync: the controllers' state taken, the picture the PCRTC shows read into `rgba` (w x h, 0xAABBGGRR; false
-// when the display is off), the game run to its next vsync. `running` false: the game exited.
-bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running);
+// when the display is off), the game run to its next vsync. `running` false: the game exited. `drawn` (when set) is
+// called once the GS threads have drawn the vsync before (its picture published), before the game's code runs.
+bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*) = nullptr, void* arg = nullptr);
 
 // The game on a thread of its own, paced to the PS2's 59.94 vsyncs a second (slower when the host cannot keep up), or to
 // the display's refresh (display_tick):
@@ -45,6 +46,14 @@ public:
     bool start(const std::string& iso_path, std::string& error);
     // The latest picture if it is newer than `serial` (which it updates).
     bool picture(std::vector<std::uint32_t>& rgba, int& w, int& h, std::uint64_t& serial);
+    // The pictures shown so far (one a vsync: the latest is picture()'s, or the GPU GS's) once above `after`, or after
+    // `timeout_ms`. A GPU picture counts once the next vsync's start found it drawn: on the game's clock, so the window
+    // that shows each as it counts shows them evenly (the drawing's own end varies with its work).
+    std::uint64_t wait_picture(std::uint64_t after, double timeout_ms);
+    std::uint64_t pictures() {
+        std::lock_guard<std::mutex> lock(m_);
+        return shown_;
+    }
     void set_pad(const rc::PadState& s);
     std::uint64_t vsyncs() const { return vsyncs_.load(std::memory_order_relaxed); }
     bool exited() const { return exited_.load(); }
@@ -92,9 +101,10 @@ private:
     std::atomic<bool> ticking_{false};
     std::atomic<std::uint64_t> vsyncs_{0};
     std::mutex m_;
+    std::condition_variable pic_cv_;
     std::vector<std::uint32_t> pic_;
     int pw_ = 0, ph_ = 0;
-    std::uint64_t serial_ = 0;
+    std::uint64_t serial_ = 0, shown_ = 0;
     rc::PadState pad_ = [] { rc::PadState s; s.connected = true; return s; }();
     // boot result handed back to start()
     std::mutex boot_m_;

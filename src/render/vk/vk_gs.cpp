@@ -902,7 +902,11 @@ void VkGs::submit_slot() {
     si.pCommandBuffers = s.up_used ? cbs : &s.cmd;
     {
         const auto t0 = std::chrono::steady_clock::now();
-        std::lock_guard<std::mutex> lock(*c_.queue_mutex);
+        std::unique_lock<std::mutex> lock(*c_.queue_mutex, std::defer_lock);
+        {
+            RAC2_PROF_ZONE(kDrawQueueWait);  // (the window's present holds it: on Wayland a present can wait for the display)
+            lock.lock();
+        }
         const auto t1 = std::chrono::steady_clock::now();
         st_lock_us_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
         if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)

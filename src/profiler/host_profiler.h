@@ -33,7 +33,7 @@ enum Stage : int {
     kFrameWait,       // waiting for the frame's slot and the swapchain's image (the GPU two frames back, the display)
     kPicture,         // the game's picture put on the window (the GS's target, or the software GS's upload)
     kPresent,         // the frame's commands ended, submitted and presented
-    kFrameCap,        // waiting for the frame-rate cap (Options > Graphics > Frame Rate Cap)
+    kFrameCap,        // waiting for the game's next picture (V-Sync off) or the frame-rate cap (Options > Graphics)
     // the game's thread (src/host/game.cpp)
     kGameCode,        // the game's own code: the EE's vsync (the recompiled code, the kernel, the IOP's replies)
     kGameSound,       // the IOP's sound for the vsync (989snd) and its mirror's commands
@@ -50,6 +50,7 @@ enum Stage : int {
     kDrawXfers,       // image transfers: uploads into the targets, stores back into the GS's memory
     kDrawVsync,       // the vsync: the picture presented to the window, the command buffer submitted
     kDrawFenceWait,   // waiting for the GPU to finish a command buffer slot (the GPU behind)
+    kDrawQueueWait,   // waiting for the queue, shared with the window (its submit and present: a present can wait for the display)
     // the sound's thread
     kAudioMix,        // the vsync's sound mixed and queued on the device (the mirror, a movie's sound)
     kStageCount

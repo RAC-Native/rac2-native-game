@@ -91,10 +91,11 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     return true;
 }
 
-bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running) {
+bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*), void* arg) {
     RAC2_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
     const bool shown = rc::gpu_vsync(rgba, w, h);
+    if (drawn != nullptr) drawn(arg);
     snd989_stream_vsync();
     running = rc::kernel_frame();
     progress_vsync();
@@ -176,6 +177,12 @@ bool GameThread::picture(std::vector<std::uint32_t>& rgba, int& w, int& h, std::
     return true;
 }
 
+std::uint64_t GameThread::wait_picture(std::uint64_t after, double timeout_ms) {
+    std::unique_lock<std::mutex> lock(m_);
+    pic_cv_.wait_for(lock, std::chrono::duration<double, std::milli>(timeout_ms), [&] { return shown_ > after; });
+    return shown_;
+}
+
 void GameThread::set_pad(const rc::PadState& s) {
     std::lock_guard<std::mutex> lock(m_);
     pad_ = s;
@@ -213,12 +220,22 @@ void GameThread::run() {
             continue;
         }
         if (steps_ > 0) steps_.fetch_sub(1);
+        const auto start = clock::now();
         {
             std::lock_guard<std::mutex> lock(m_);
             rc::pad_set(0, pad_);
         }
         bool running = true;
-        const bool shown = game_vsync(pic, w, h, running);
+        // (the GPU GS: the vsync before drawn, its picture published - counted now, at this vsync's start on the clock)
+        auto drawn = [](void* self) {
+            auto* t = static_cast<GameThread*>(self);
+            {
+                std::lock_guard<std::mutex> lock(t->m_);
+                ++t->shown_;
+            }
+            t->pic_cv_.notify_all();
+        };
+        const bool shown = game_vsync(pic, w, h, running, backend_ != nullptr ? +drawn : nullptr, this);
         vsyncs_.fetch_add(1, std::memory_order_relaxed);
         prof::vsync_mark();
         {
@@ -231,7 +248,9 @@ void GameThread::run() {
                 std::fill(pic_.begin(), pic_.end(), 0u);
             }
             ++serial_;
+            if (backend_ == nullptr) ++shown_;  // (the software GS's picture: read at this vsync, there now)
         }
+        if (backend_ == nullptr) pic_cv_.notify_all();
         if (!running) {
             std::fprintf(stderr, "rac2: the game exited\n");
             break;
@@ -265,6 +284,13 @@ void GameThread::run() {
             lock.unlock();
             now = clock::now();
             if (tick) {
+                // never faster than the game's 59.94 Hz (but for the display's 60.00): a tick held while the vsync ran
+                // starts the next at once, and no tick starts one within 97 % of a vsync of this one's start - whatever
+                // the window's frames do (a burst of them, a wrong refresh), the game is not sped up
+                if (const auto soonest = start + period * 97 / 100; now < soonest) {
+                    std::this_thread::sleep_until(soonest);
+                    now = clock::now();
+                }
                 next = now;
                 ++st_ticks;
                 continue;

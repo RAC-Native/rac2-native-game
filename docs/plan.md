@@ -69,7 +69,7 @@ The game is playable from the boot to every level on macOS arm64.
   levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 114 fps; 1 second out of 51 dips below 60
   (at worst 56).
 * Frame pacing: with V-Sync on a 60, 120 or 240 Hz display, the window starts each of the game's vsyncs every 1, 2 or
-  4 refreshes, just after taking the picture to show (`DisplayPace` in `src/host/main.cpp`, `GameThread::display_tick`):
+  4 refreshes (3 at 180 Hz), just after taking the picture to show (`DisplayPace` in `src/host/main.cpp`, `GameThread::display_tick`):
   the game runs at 60.00 Hz and each picture stays the same number of refreshes. On the game's own 59.94 Hz clock the two
   drift: at 120 Hz a quarter of the pictures stayed one refresh and a quarter three (judder); on the refresh, 99% stay
   exactly two (level 18), and the sound no longer runs dry about once every 10 s (the device takes 800 frames 60 times a
@@ -78,7 +78,10 @@ The game is playable from the boot to every level on macOS arm64.
   vsyncs started up to 8 ms late). The ticks follow a grid of k refreshes pulled slowly toward the frames, so a missed or
   late frame costs no time (59.9–60.0 vsyncs a second on a busy host). With V-Sync on, Options > Graphics > Frame Rate
   Cap applies only at 30 (a timer's slots drift from the refresh); the default is Unlimited. `RAC2_PACE_STATS=1` counts
-  the vsyncs started on the refresh.
+  the vsyncs started on the refresh. Otherwise (V-Sync off, the cap of 30, a display the game is not locked to) the
+  window shows each of the game's pictures as it comes, on the game's clock, evened out when the host cannot keep up;
+  the multiple is the display mode's refresh, and a vsync never starts within 97 % of a vsync of the one before
+  (docs/pacing.md).
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling) and the vibration are set from a "Graphics" page added to the
   game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 21:9, or
   4:3 with bars at the sides (Screen: Auto / 4:3); the window opens with the display's shape. Wide screens are Hor+: the camera's horizontal

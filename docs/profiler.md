@@ -6,11 +6,11 @@ runs the game and draws on one thread, rac2-native on six.
 
 | thread | its stages |
 |---|---|
-| window (main) | the events, the UI (the overlay, the debug tools, the game's graphics menu), the wait for the frame's slot and the swapchain's image, the picture put on the window, the submit and present |
+| window (main) | the events, the UI (the overlay, the debug tools, the game's graphics menu), the wait for the game's next picture or the frame-rate cap (docs/pacing.md), the wait for the frame's slot and the swapchain's image, the picture put on the window, the submit and present |
 | game | the game's code (the EE's vsync: the recompiled code, the kernel, the IOP's replies), its sound (the IOP, 989snd), the waits for the GS threads (the vsync before; a drain), the pacing to 59.94 Hz |
 | VU1 stage | the VIF1 and the VU1 programs (the generated ports, the hand ports, the MRP's records) |
 | GS replica | the replica (GIF data into primitives, the textures), an image transfer's wait for the drawing |
-| drawing | `VkGs`: the primitives, the image transfers, the vsync's present and submit, the wait for a command buffer slot (the GPU behind) |
+| drawing | `VkGs`: the primitives, the image transfers, the vsync's present and submit, the wait for a command buffer slot (the GPU behind), the wait for the queue it shares with the window (a present that waits for the display holds it) |
 | sound | the mixing onto the device |
 
 A stage's time is its own (its *self* time: a zone inside another counts in its own stage only), so a thread's stages add
@@ -50,4 +50,5 @@ buffer cannot start before it was submitted): exact for those, a lower bound for
 
 The profiler does not replace the per-subsystem reports, which measure what it does not: `RAC2_PASS_STATS` (the time
 per VU1 program on each thread), `RAC2_THREAD_STATS` (the stages' load a second, the transfers that waited),
-`RAC2_GPU_STATS` (`VkGs`'s draws, uploads and batch breaks), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`.
+`RAC2_GPU_STATS` (`VkGs`'s draws, uploads and batch breaks), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`, and the window's
+`[display]` line (the presents and the pictures shown twice or never: docs/pacing.md).

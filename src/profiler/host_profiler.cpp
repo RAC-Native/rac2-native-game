@@ -23,7 +23,7 @@ const StageInfo kStages[kStageCount] = {
     {"Wait: frame slot, swapchain image", kLaneMain, true, rgb(230, 60, 60)},
     {"Picture on the window", kLaneMain, false, rgb(130, 130, 200)},
     {"Submit & present", kLaneMain, false, rgb(240, 110, 60)},
-    {"Wait: frame-rate cap", kLaneMain, true, rgb(70, 70, 70)},
+    {"Wait: next picture, frame-rate cap", kLaneMain, true, rgb(70, 70, 70)},
     {"Game code (EE vsync)", kLaneGame, false, rgb(60, 110, 230)},
     {"Sound (IOP, 989snd)", kLaneGame, false, rgb(150, 110, 220)},
     {"Wait: GS threads (vsync before)", kLaneGame, true, rgb(240, 170, 40)},
@@ -36,6 +36,7 @@ const StageInfo kStages[kStageCount] = {
     {"Drawing: image transfers", kLaneDraw, false, rgb(40, 150, 160)},
     {"Drawing: vsync, submit", kLaneDraw, false, rgb(110, 200, 170)},
     {"Wait: GPU (command buffer slot)", kLaneDraw, true, rgb(190, 120, 70)},
+    {"Wait: queue (the window's present)", kLaneDraw, true, rgb(220, 90, 150)},
     {"Sound mix (device)", kLaneAudio, false, rgb(170, 140, 250)},
 };
 const char* const kLaneNames[kLaneCount] = {"window (main)", "game", "VU1 stage", "GS replica", "drawing", "sound"};

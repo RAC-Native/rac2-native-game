@@ -359,6 +359,27 @@ private:
     std::atomic<uint64_t> done_{0}, want_{0};             // (written by this stage's thread / by a waiter)
 };
 
+// (testing the pacing, RAC2_TEST_DRAW_MS=<ms>[,<ms>...]) the drawing's thread busy that long at each vsync, the list in
+// turn: a host that cannot keep up (30,5: the game's 30 frames a second, a heavy vsync and a light one; docs/pacing.md)
+void test_load() {
+    static const std::vector<double> ms = [] {
+        std::vector<double> v;
+        if (const char* e = std::getenv("RAC2_TEST_DRAW_MS"))
+            for (const char* p = e; *p != 0;) {
+                char* end = nullptr;
+                v.push_back(std::strtod(p, &end));
+                if (end == p) break;
+                p = *end == ',' ? end + 1 : end;
+            }
+        return v;
+    }();
+    if (ms.empty()) return;
+    static size_t i = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(ms[i++ % ms.size()]);
+    while (std::chrono::steady_clock::now() < until) {
+    }
+}
+
 void DrawStage::run() {
     prof::thread_name("drawing");
     gs::Gs& gs = gs::gs_global();
@@ -420,6 +441,7 @@ void DrawStage::run() {
             }
             case kVsync: {
                 RAC2_PROF_ZONE(kDrawVsync);
+                test_load();
                 g_backend->vsync(gs, it.crtc);
                 ++vsyncs;
                 break;

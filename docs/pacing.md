@@ -1,0 +1,104 @@
+# Pacing: the game's vsyncs and the window's frames
+
+Two clocks meet in the window: the game's vsyncs (59.94 a second, on the game's thread: `GameThread`, src/host/game.cpp)
+and the window's frames (the main thread's loop, src/host/main.cpp), which show the latest picture the GS threads
+published. rac1-native runs both on one thread (its HostPacer: the work, then the present on a precise slot); rac2-native
+runs the game, the VU1 stage, the GS replica and the drawing on threads of their own (docs/profiler.md), so the pictures
+come from a pipeline and the window has to meet them.
+
+## The game's vsyncs
+
+- **The game's own clock** (`GameThread::run`): a vsync every 1/59.94 s, slept to 0.5 ms before its slot, then yielded
+  to. Late by more than half a vsync, the slots start again from now: no catching up, the game slows as the console's
+  does. The game's speed is its vsyncs: it reads neither the COP0 Count nor (in play) the EE timers, so a slow host
+  slows the game and never speeds it up.
+- **On the display's refresh** (`DisplayPace`, main.cpp): with V-Sync on, when the display's refresh (SDL's display
+  mode) is 59.94 Hz times 1, 2, 3 or 4 (60, 120, 180, 240 Hz, within 0.6 %) and the window keeps up with it (its frames
+  a refresh apart, measured: the median of 32, then a slow average), each vsync starts at a tick of the window every
+  k refreshes, just after it took the picture to show. Each picture then stays the same number of refreshes (on the
+  game's clock the two drift: at 120 Hz a quarter of the pictures stayed one refresh and a quarter three). The multiple
+  is the display's, not the frames': a window that could only show every 2nd refresh of a 240 Hz display measured
+  120 Hz and was taken for one. A window that does not keep up is not locked; it then shows the game's pictures as they
+  come (below), and every 30 s runs free for 48 frames to measure the refresh again. 75, 144, 165 Hz: never locked.
+- **Never faster**: in either way a vsync starts no sooner than 97 % of a vsync after the one before (a tick held while
+  a vsync ran starts the next at once, but no burst of window frames, no wrong refresh, can speed the game up).
+  At 60.00 Hz the game runs 0.1 % fast, on the display's refresh.
+
+## The window's frames
+
+- **V-Sync off** (any cap above 30, Unlimited too), **the 30 FPS cap**, and **V-Sync on with the game not locked**: each
+  frame waits for the game's next picture (`GameThread::wait_picture`; every 2nd at the cap of 30) and shows it. A GPU
+  picture counts at the next vsync's start, when the game thread finds the GS threads done with it: on the game's
+  clock, so at full speed the pictures come evenly (the drawing's own end varies with its work: shown as they were
+  published, they came 9.8 .. 23.6 ms apart). The picture is taken as soon as it counts, before the frame's own waits
+  (taken after them, it was at times the next one, published meanwhile: shown early, the one after shown twice).
+  Before, the window's frames ran on a timer of their own (FrameCap at the cap, none at Unlimited): two clocks of
+  about 60 Hz, which beat - a picture shown twice and the next never, each time the two passed in phase, often under
+  load - and Unlimited showed the same picture hundreds of times a second.
+- **V-Sync on, no cap, the game locked** (or the refresh being measured): the display paces the frames (FIFO).
+- **A host that cannot keep up** (`PictureSlot`, main.cpp): the pictures come as the GS threads finish them, unevenly -
+  the game's 30 frames a second are a heavy vsync (a frame drawn) and a light one (the same frame shown again). Each
+  picture is then held until the average interval since the previous one was shown (at most that long after it came),
+  so a slower game is shown at an even rate, up to one interval later. At full speed nothing is held.
+- No picture for 100 ms (a load): the frame anyway (the UI goes on). The game held by the debug tools: the cap.
+
+`RAC2_WINDOW_PACE=0`: the cap's timer, as before (comparisons); `RAC2_WINDOW_SMOOTH=0`: the pictures shown as they come,
+not evened out; `RAC2_DISPLAY_PACE=0`: the game's own clock always.
+
+## Measuring it
+
+- **The `[display]` line** (stderr, always): from 2 s to 22 s after the start and after each change of V-Sync or the
+  cap - the presents a second, the time between them (median, 5th and 95th percentile), how long the present took, the
+  game's pictures shown again and never shown (at the cap of 30 every 2nd is meant to be skipped), the game's vsyncs a
+  second and whether they are on the display's refresh.
+- `RAC2_PACE_STATS=1`: every 600 vsyncs, how many started on the refresh, late, restarted.
+- **The profiler** (docs/profiler.md): the window's "Wait: next picture, frame-rate cap"; the drawing's
+  "Wait: queue (the window's present)", the time the drawing's submit waited for the queue it shares with the window
+  (a present that waits for the display holds it).
+- `RAC2_TEST_DRAW_MS=<ms>[,<ms>...]` (testing): the drawing's thread busy that long at each vsync, the list in turn - a
+  host that cannot keep up (`30,5`: a heavy vsync and a light one).
+
+## The numbers (2026-10-26, AMD Ryzen AI 9 HX 470 / Radeon 890M, RADV)
+
+Level 1 (Oozla), the scripted run (`tools/test/pad_scripted_run.txt`), `RAC2_RENDERER=mrp` unless said. The window
+under XWayland (the session's Wayland socket refused the test runs), 3440 x 1440 (the MRP's frame 3413 x 1440, the
+user's 5120 x 1440 screen in Fill Screen at the 21:9 limit); the display was asleep, so the compositor did not compose
+and V-Sync on could not be measured on screen (FIFO there: one present a second; the game held 59.9 vsyncs a second on
+its own clock, before and after). The `[display]` line, 20 s:
+
+| case | before | after |
+|---|---|---|
+| V-Sync off, cap 60 | 60.0 presents/s, 16.52 .. 16.83 ms apart; 4 pictures shown twice, 2 never | 60.0, 16.38 .. 17.02 ms; 0, 0 |
+| V-Sync off, Unlimited (the replica) | 377 .. 633 frames/s, the same picture | 59.9, 16.53 .. 16.86 ms; 0, 0 |
+| V-Sync off, cap 30 | 30.0, 33.21 .. 33.48 ms | 30.0, 33.19 .. 33.58 ms (every 2nd picture) |
+| cap 60, the process on 2 cores | 60.0; 25 shown twice, 23 never | 59.9, 16.53 .. 16.87 ms; 0, 0 |
+| cap 60, on 1 core | 60.0; 48 shown twice, 46 never | 59.9, 16.03 .. 17.27 ms; 0, 0 |
+| cap 60, drawing 30 / 5 ms a vsync (52 vsyncs/s) | 60.0; 493 shown twice, 335 never | 51.4, 18.3 .. 22.5 ms; 0, 14 (as they come: 4.8 .. 33.5 ms) |
+| cap 60, drawing 25 ms a vsync (37.8 vsyncs/s) | 59.9; 474 shown twice | 37.8, 25.0 .. 27.6 ms; 0, 0 |
+
+The game's vsyncs: 59.9 .. 59.94 a second in every case at full speed, before and after. `DisplayPace` on a synthetic
+window (FIFO at a given refresh, its frames late at times; the class itself, 5 s each): 60, 120, 239.9 Hz keeping up:
+locked, 60.00 / 60.00 / 59.98 ticks a second; 239.9 Hz missing 3 % or half of the refreshes: locked, 59.98 / 58.98;
+239.9 Hz showing every 2nd refresh: not locked (before: taken for 120 Hz, locked at 2); 144 Hz: never.
+
+**Where the time goes.** Headless (`rac2-boot`, unpaced: as fast as the slowest stage), level 1, vsyncs 1000 .. 2000:
+
+| | vsyncs/s | GS replica (CPU) a vsync | game code | the GPU a vsync |
+|---|---|---|---|---|
+| the replica, 1x | 202 | 4.96 ms (99 % busy) | 0.51 ms | 0.81 ms |
+| the replica, 3x (the window's at 1440 lines) | 361 | 2.77 ms (99 %) | 0.44 ms | 2.44 ms |
+| the MRP, 3413 x 1440 | 299 | 3.35 ms (99 %) | 0.48 ms | 2.41 ms |
+
+The bottleneck is the GS replica's thread (GIF data into primitives, the textures decoded), 3 .. 5 ms a vsync on
+average, 10 .. 37 ms at its worst; the GPU 0.8 .. 2.5 ms a vsync at the window's resolution, the window's own thread
+0.6 ms a frame and its GPU work (the picture, the UI) 0.15 .. 0.5 ms. The window is not slower than headless: headless
+runs unpaced, at 1 / the GS replica's time; the window is paced to 59.94 and has about 3x that in hand here (its
+threads waited 15 ms of each 16.7).
+
+**The 25.8 vsyncs a second the user saw** (5120 x 1440 full screen, native Wayland, the display on, the profiler's
+bars long for the drawing, the GS replica and the GPU) did not show here at the same picture size: 60 vsyncs a second
+with the GPU 14 % busy. Left to tell apart on that machine: (1) the present waiting for the compositor while it holds
+the queue the drawing submits to (Mesa's Wayland WSI can wait in `vkQueuePresentKHR`): the drawing's "Wait: queue (the
+window's present)" stage shows it; (2) the compositor composing 5120 x 1440 at 240 Hz on the same iGPU (the GPU's
+bar; the kernel's figure counts this process only); (3) a heavier scene than the scripted run's (rain: the GS replica's
+worst). The `[display]` line and `RAC2_PROFILER_DUMP=600` from such a run say which.
