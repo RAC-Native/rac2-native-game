@@ -139,7 +139,10 @@ with `RAC2_SAMPLE_PROF`, docs/profiler.md):
 - the ties with AFAIL (an alpha test whose failing pixels still write colour or depth) were made on the CPU, each pixel
   checked against the batch's (`cover`), to draw the two halves in the GS's order: 51% of what was left. The MRP's 3D
   has a depth buffer of its own: its batches draw the two halves one after the other, as rac1-native's;
-- from 45 to 60.5 vsyncs a second (the drawing thread 87% -> under 60% busy).
+- from 45 to 60.5 vsyncs a second (the drawing thread 87% -> under 60% busy);
+- the game's thread: a quarter of it was the moby skinning on the emulated EE and VU0. In MRP mode the skinning is the
+  reference's by default (`RAC2_MRP_MOBY=1`, proved the same as the game's, docs/mrp-roadmap.md phase 2): the game's
+  code from about 18 to 14.5 ms a vsync on level 1. Level 4 at 2560 x 1080: 64 vsyncs a second headless.
 
 `RAC2_MRP_STATS=1` prints every 300 vsyncs the primitives that went to the MRP (3D, the EE's 3D, 2D) and the fit (level
 1: about 4 million primitives every 300 vsyncs, 200,000 of them the EE's 3D).
