@@ -103,6 +103,7 @@ void main() {
     uvec4 xyz, st;
     uint fog;
     float qq;  // (MRP: the depth's 1 / w, or its moby's num / w)
+    float ww = 1.0;  // (MRP: the vertex's w, its depth's)
     if ((h.z & 0x80000000u) != 0u) {
         // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
         // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
@@ -125,6 +126,7 @@ void main() {
         if ((wu & 0x7f800000u) == 0u) q = uintBitsToFloat(((wu ^ h.x) & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
         else q = uintBitsToFloat(clamp1(floatBitsToUint(quot(uintBitsToFloat(clamp1(h.x)), clip.w))));
         qq = q;
+        ww = clip.w;
         xyz = clampv(u4(faddv(f4(clampv(u4(fmulv(clip, vec4(q))))), f4(inst[ib + 5u]))));
         st = clampv(u4(fmulv(stq, vec4(q))));
         if ((pi.w & 2u) != 0u) st = clampv(u4(fmulv(f4(st), vec4(q))));
@@ -147,6 +149,7 @@ void main() {
         if ((wu & 0x7fffffffu) == 0u) q = uintBitsToFloat((wu & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu);
         else q = uintBitsToFloat(clamp1(floatBitsToUint(recip(clip.w))));
         qq = q;
+        ww = clip.w;
         xyz = clampv(u4(fmulv(clip, vec4(q))));
         st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
         fog = (h.y >> 4) & 0xffu;
@@ -160,7 +163,9 @@ void main() {
 #ifdef MRP
     // (the MRP's frame, docs/mrp-frame.md: the depth from 1 / w, reversed -- nearer is larger, as the GS's Z -- in a float
     // buffer of its own; target.w its scale)
-    gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, clamp(abs(qq) * pc.target.w, 0.0, 1.0), 1.0);
+    // (from the vertex's own w: a moby's Q is its record's num / w, and the num a batch's push carries need not be the
+    // vertex's -- Ratchet under the glass floor, crates through walls)
+    gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, clamp(pc.target.w / max(abs(ww), 1e-30), 0.0, 1.0), 1.0);
 #else
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);
 #endif

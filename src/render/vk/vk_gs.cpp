@@ -2704,7 +2704,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool moby_z = mrp_3d && !tie && mrp_zfit_ && zte && !moby_q && depth_mode != 2 && (depth_mode == 1 || mrp_moby || q_foreign);
     if (mrp_3d && !moby_z) {
         pkey |= kPipeMrp;
-        pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
+        pu.target[3] = kMrpDepth;  // (the records' depth from their own w: tie_main.glsl; a VU1 primitive's from its Q, 1 / w)
     } else if (mrp_eez || moby_z) {  // (q = (Z - a) / b: the depth (Z - a) * k / b)
         pkey |= kPipeMrpZ;
         pu.target[2] = static_cast<float>(mrp_za_);
