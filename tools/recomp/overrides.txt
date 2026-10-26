@@ -126,6 +126,118 @@ level23 0x002ef660  # the projection (rac1 0x1f7980; its copies differ in their 
 level24 0x002e3d48  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level25 0x002f7e48  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level26 0x002e53c8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+front 0x002a03c0  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level00 0x00311d50  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level01 0x00307b60  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level02 0x00315de8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level03 0x00313068  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level04 0x003330f8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level05 0x0032a130  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level06 0x00351c98  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level07 0x00308110  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level08 0x0031ee50  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level09 0x0030e0a0  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level10 0x0032c838  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level11 0x00324128  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level12 0x00315918  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level13 0x0031c028  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level14 0x003196a0  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level15 0x0032a958  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level16 0x0030b518  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level17 0x003127d8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level18 0x0032cdb0  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level19 0x0030f938  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level20 0x00326cf8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level21 0x003186c8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level22 0x00317300  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level23 0x0031ba18  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level24 0x00310058  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level25 0x00324488  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+level26 0x00311ed8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+front 0x002a0250  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level00 0x00311be0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level01 0x003079f0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level02 0x00315c78  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level03 0x00312ef8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level04 0x00332f88  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level05 0x00329fc0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level06 0x00351b28  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level07 0x00307fa0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level08 0x0031ece0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level09 0x0030df30  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level10 0x0032c6c8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level11 0x00323fb8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level12 0x003157a8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level13 0x0031beb8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level14 0x00319530  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level15 0x0032a7e8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level16 0x0030b3a8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level17 0x00312668  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level18 0x0032cc40  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level19 0x0030f7c8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level20 0x00326b88  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level21 0x00318558  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level22 0x00317190  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level23 0x0031b8a8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level24 0x0030fee8  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level25 0x00324318  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+level26 0x00311d68  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+front 0x002a0380  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level00 0x00311d10  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level01 0x00307b20  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level02 0x00315da8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level03 0x00313028  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level04 0x003330b8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level05 0x0032a0f0  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level06 0x00351c58  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level07 0x003080d0  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level08 0x0031ee10  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level09 0x0030e060  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level10 0x0032c7f8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level11 0x003240e8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level12 0x003158d8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level13 0x0031bfe8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level14 0x00319660  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level15 0x0032a918  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level16 0x0030b4d8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level17 0x00312798  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level18 0x0032cd70  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level19 0x0030f8f8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level20 0x00326cb8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level21 0x00318688  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level22 0x003172c0  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level23 0x0031b9d8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level24 0x00310018  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level25 0x00324448  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+level26 0x00311e98  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+front 0x002a0300  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level00 0x00311c90  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level01 0x00307aa0  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level02 0x00315d28  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level03 0x00312fa8  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level04 0x00333038  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level05 0x0032a070  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level06 0x00351bd8  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level07 0x00308050  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level08 0x0031ed90  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level09 0x0030dfe0  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level10 0x0032c778  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level11 0x00324068  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level12 0x00315858  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level13 0x0031bf68  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level14 0x003195e0  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level15 0x0032a898  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level16 0x0030b458  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level17 0x00312718  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level18 0x0032ccf0  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level19 0x0030f878  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level20 0x00326c38  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level21 0x00318608  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level22 0x00317240  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level23 0x0031b958  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level24 0x0030ff98  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level25 0x003243c8  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+level26 0x00311e18  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)

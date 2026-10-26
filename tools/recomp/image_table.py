@@ -82,7 +82,18 @@ GLOBALS = {
     0x0028D020: "proj_rows1",      # (projection_setup) copies of the projection's rows +0x1a0 / +0x190 / +0x1c0 ...
     0x0028D0E0: "proj_rows2",
     0x0028D310: "proj_rows3",
-    0x001BDC40: "proj_view",       # (render_view_setup) the rotation's rows and the camera times 1024 (rac1 0x16ccc0)
+    0x001BDC40: "proj_view",
+    0x001B255C: "moby_list",       # (moby_pass) the mobys' draw list, and the draw loop's output cursor (also gp+0x3568)
+    0x001B2558: "moby_out",
+    0x001B2CCC: "packet_limit",    # the packet cursor's limit (rac1 0x1611c8)
+    0x001AA140: "moby_overflow",   # (moby_pass) the message when the packets passed their limit
+    0x00100080: "vu0_chain",       # (moby_pass_start) the VU0 chain (its micro programs)
+    0x001B2550: "moby_chain",      # (moby_pass_start) the packet cursor at the pass's start
+    0x001B20B4: "packet_end",      # (moby_pass_start) the packet buffer's end: the limit is 64 KB below it
+    0x001B20B0: "moby_records",    # (moby_pass_start) the draw loop's output buffer
+    0x001A72D4: "moby_word_src",   # (moby_pass_start) a word copied at the pass's start (users not identified)
+    0x001A72D0: "moby_word",
+    0x001B2580: "moby_shadows_on", # (moby_pass_start clears it; moby_pass_end draws the shadows when set) (rac1 0x160000)       # (render_view_setup) the rotation's rows and the camera times 1024 (rac1 0x16ccc0)
 }
 
 # level01's callee -> its name (by position in render_frame's calls; docs/port-render-inventory.md)
@@ -108,14 +119,28 @@ FUNCTIONS = {
     0x002E4050: "mat4_mul", 0x002E3510: "vec4_scale", 0x002E34E0: "vec3_scale", 0x002DA4F8: "projection_setup",
     # (projection_setup's: libvu0's atan2 (f12, f13) and tan (f12), a memcpy, the tfrag pass's view constants (guess))
     0x002E3B10: "vu0_atan2", 0x002E3A48: "vu0_tan", 0x002E3248: "memcpy", 0x0035F170: "tfrag_view_update",
+    # (the moby pass's: its start, draw loop, end and theirs; the overflow message)
+    0x00307968: "spr_moby_fill", 0x003079F0: "moby_pass_start", 0x0030DB30: "moby_draw_loop", 0x00307B20: "moby_pass_end",
+    0x002A6CF0: "debug_printf", 0x00307590: "moby_textures_chain", 0x00307920: "moby_joints", 0x003077E8: "moby_shadows",
+    0x00307990: "spr_moby_save", 0x003079C0: "spr_moby_load", 0x00307AA0: "moby_draw_list",
+    # (the mode-2 path's: libvu0's matrix calls and its own helpers, not identified)
+    0x00129178: "vu0_129178", 0x00129218: "vu0_129218", 0x001292C0: "vu0_1292c0", 0x00129368: "vu0_129368",
+    0x002DAFD8: "mode2_2dafd8", 0x002DB060: "mode2_2db060", 0x002E02D8: "mode2_2e02d8", 0x002E32E8: "mode2_2e32e8",
+    0x00307EA8: "mode2_307ea8", 0x003719B0: "packet_ref_1c2f00",
 }
 # the callees compared too (their globals in GLOBALS)
-CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup")
+CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
+           "moby_pass_mode2", "moby_draw_list")
+
+
+_WORDS = {}
 
 
 def words_of(seg):
-    data = getattr(seg, "orig", seg.data)  # (the disc's bytes, before fixes.py's patches)
-    return list(struct.unpack_from("<%dI" % (len(data) // 4), data, 0))
+    if id(seg) not in _WORDS:
+        data = getattr(seg, "orig", seg.data)  # (the disc's bytes, before fixes.py's patches)
+        _WORDS[id(seg)] = (seg, list(struct.unpack_from("<%dI" % (len(data) // 4), data, 0)))
+    return _WORDS[id(seg)][1]
 
 
 def find_render(im):

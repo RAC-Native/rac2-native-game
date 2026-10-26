@@ -148,9 +148,9 @@ What unblocks a native MRP (docs/mrp-frame.md A3 / A4) fastest, each step proved
 2. **`render_frame` and its gates** (`render_frame` done, docs/image-table.md; the gates not) (L1 0x2db388): a port that calls the generated passes through the dispatch. It
    replaces `_render_window`'s two hooks with code, and gives the MRP its frame boundaries, the pass order and a place
    per pass to note what the frame drew (rac1's `world_pass` wrapper). Small, mostly calls and flags.
-3. **`render_view_setup` + `projection_setup`**: the camera and projection blocks the MRP's one projection reads, and
+3. **`render_view_setup` + `projection_setup`** (done: docs/image-table.md, the widened view still by its hooks): the camera and projection blocks the MRP's one projection reads, and
    the widescreen as rac1's `render_view_projection` instead of `_wide_view`'s patching of the generated code.
-4. **The moby pass**: `moby_pass` / `start` / `end`, `moby_draw_list`, then the draw loop 0x30db30 with a draw observer
+4. **The moby pass** (`moby_pass` / start / end, `moby_draw_list` done: docs/image-table.md; the draw loop and its observer not): `moby_pass` / `start` / `end`, `moby_draw_list`, then the draw loop 0x30db30 with a draw observer
    (rac1's `g_moby_draw_observer`: class, LOD, rows, lights, tint per moby). With the pose / skin records the
    `_moby_skin` hooks already give, the mobys can be skinned on the GPU, and `g_moby_mrp_skip` (the skinning, the
    texture slots, the textures' uploads) follows. The draw loop is the largest single function here (~1000 instructions)

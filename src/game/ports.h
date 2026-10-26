@@ -43,6 +43,12 @@ void render_frame_register();
 void render_view_setup(Ctx& c);
 void projection_setup(Ctx& c);
 void render_view_register();
+// moby_pass.cpp: the moby pass's frame (its start, end, and moby_draw_list), every image's copy
+void moby_pass(Ctx& c);
+void moby_pass_start(Ctx& c);
+void moby_pass_end(Ctx& c);
+void moby_draw_list(Ctx& c);
+void moby_pass_register();
 
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();

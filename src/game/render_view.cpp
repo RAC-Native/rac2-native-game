@@ -395,23 +395,8 @@ void projection_setup(Ctx& c) {
 }
 
 void render_view_register() {
-    const char* gen = std::getenv("RAC2_GENERATED");
-    int n = 0;
-    const ImageTable* rows = image_tables(&n);
-    std::vector<rc::Site> sites;
-    if (gen != nullptr && std::strstr(gen, "render_view_setup") != nullptr) {
-        std::fprintf(stderr, "[port] render_view_setup: the generated copies (RAC2_GENERATED)\n");
-    } else {
-        for (int i = 0; i < n; ++i) sites.push_back({rows[i].image, rows[i].f.render_view_setup});
-        rc::register_port_copies(sites, render_view_setup, "render_view_setup", rc::Ret::None);
-    }
-    if (gen != nullptr && std::strstr(gen, "projection_setup") != nullptr) {
-        std::fprintf(stderr, "[port] projection_setup: the generated copies (RAC2_GENERATED)\n");
-        return;
-    }
-    sites.clear();
-    for (int i = 0; i < n; ++i) sites.push_back({rows[i].image, rows[i].f.projection_setup});
-    rc::register_port_copies(sites, projection_setup, "projection_setup", rc::Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.render_view_setup; }, render_view_setup, "render_view_setup");
+    register_copies([](const ImageTable& t) { return t.f.projection_setup; }, projection_setup, "projection_setup");
 }
 
 }  // namespace rac2::game

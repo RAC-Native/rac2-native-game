@@ -7,6 +7,8 @@
 
 #include "game/image_table.inc"
 
+#include <runtime/recomp/rc_runtime.h>
+
 #include <cstdint>
 
 namespace rac2::game {
@@ -31,6 +33,12 @@ const ImageTable* image_table();
 const ImageTable* image_table(const char* image);
 // All the rows (28).
 const ImageTable* image_tables(int* n);
+// The row of the overlay loaded now; a port's way in (it stops the game, naming the port, when there is none).
+const ImageTable& image_row(const char* port);
+
+// A port of one of the table's functions registered over every image's copy (rc::register_port_copies: the oracle's /
+// the port checker's name), unless RAC2_GENERATED names it (a comma list: the generated copies kept, for comparison).
+void register_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name);
 
 }  // namespace rac2::game
 

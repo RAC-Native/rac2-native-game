@@ -265,19 +265,6 @@ void render_frame(Ctx& c) {
     c.set32(29, static_cast<int32_t>(sp + 0x70u));
 }
 
-void render_frame_register() {
-    const char* gen = std::getenv("RAC2_GENERATED");
-    if (gen != nullptr && std::strstr(gen, "render_frame") != nullptr) {
-        std::fprintf(stderr, "[port] render_frame: the generated copies (RAC2_GENERATED)\n");
-        return;
-    }
-    int n = 0;
-    const ImageTable* rows = image_tables(&n);
-    std::vector<rc::Site> sites;
-    for (int i = 0; i < n; ++i) sites.push_back({rows[i].image, rows[i].render_frame});
-    // (the oracle's name; RAC2_PORT_CHECK=render_frame checks it: it starts DMA, docs/oracle.md)
-    rc::register_port_copies(sites, render_frame, "render_frame", rc::Ret::None);
-    std::fprintf(stderr, "[port] render_frame: %d images' copies\n", n);
-}
+void render_frame_register() { register_copies([](const ImageTable& t) { return t.render_frame; }, render_frame, "render_frame"); }
 
 }  // namespace rac2::game

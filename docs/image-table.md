@@ -1,7 +1,8 @@
-# The images' table, and render_frame as a hand port
+# The images' table, and the render path's first hand ports
 
-The first two steps of docs/port-render-inventory.md's port order: the per-image addresses, then the frame's drawing
-(`render_frame`, rac1's 0x1f85b8) ported by hand for every image.
+docs/port-render-inventory.md's port order, steps 1 to 3 and the start of 4: the per-image addresses; the frame's
+drawing (`render_frame`, rac1's 0x1f85b8); the view (`render_view_setup`, `projection_setup`); the moby pass's frame
+(`moby_pass`, its start and end, `moby_draw_list`). Each is one port for the 28 images' copies.
 
 ## The table
 
@@ -20,15 +21,18 @@ What a row holds:
 
 - `render_frame`: the frame's drawing (L1 0x2db388, L22 0x2ebe10, front 0x27bd70).
 - `gp`: 0x1aeff0 in every image (the resident code sets it). The images' gp offsets differ, not gp.
-- `g`: the 37 globals render_frame and two of its callees use. Among them the inventory's: `camera` (L1 0x1b9380),
+- `g`: the 63 globals render_frame and the callees below use. Among them the inventory's: `camera` (L1 0x1b9380),
   `projection` (L1 0x1bd9c0, from `fog_setup`), `packet_cursor` (L1 0x1b2cc8, from `packet_mark`), `flags`
   (L1 0x1b1f94), `vu1_program` (L1 0x1b209c), the draw lists' counts, the lighting lists (`tfrag_lights`,
   `shrub_lights`). Some are the same in every image (`vif0_chain` 0x100ae0, `moby_vu1`, `timer1`, the pad's
   0x138320); the table still carries them, so that a port never mixes a table read with a literal.
-- `f`: the 54 functions render_frame calls (87 calls), by name. The names are the inventory's where it had one;
+- `f`: the 83 functions render_frame and the callees below call, by name (render_frame's 87 calls go to 54 of them).
+  The names are the inventory's where it had one;
   `float_to_double` (core 0x1234f0, libgcc's `__extendsfdf2` for the debug print), `float_to_int` / `int_to_float`
   (L1 0x2e45b8 / 0x2e45a8, one cvt each), `state_test` (L1 0x320b28), `hud_callbacks` (L1 0x302a10),
-  `callbacks_draw` (L1 0x2dc758), `moby_pass_mode2` (L1 0x2db080) are this work's.
+  `callbacks_draw` (L1 0x2dc758), `moby_pass_mode2` (L1 0x2db080), `vu0_atan2` / `vu0_tan` (L1 0x2e3b10 / 0x2e3a48,
+  the side scale's two), `tfrag_view_update` (L1 0x35f170, a guess) are this work's. The mode-2 path's callees not
+  identified are named by their address (`mode2_2dafd8`, `vu0_129178`, ...).
 
 ### How it is derived and checked
 
@@ -43,17 +47,22 @@ python3 tools/recomp/image_table.py "$(cat assets/iso-path.txt)" --write src/gam
    addresses masked: a `lui` that builds an address (followed along the forward branches: a `lui` in a branch's delay
    slot reaches the target), the offset of a load / store / `addiu` / `ori` on such a register or on gp, a `jal`'s
    target. Every other word must be the same, and the copies the same length: the same layout, so a call's return
-   address is at the same offset from the start in every image (the port relies on it).
+   address is at the same offset from the start in every image (the ports rely on it). A `lui` + `ori` that builds a
+   constant rather than an address (0x437effff, a GIF tag) must be the same in every image.
 3. Each address is read back at its place. Every place that uses one of level01's addresses must give one address in
    each image, the gp-relative places included (gp is derived from the places that use an address both ways: one value
    per image, or it stops). A callee used at several positions (`packet_mark` four times) must be one function per
    image; a resident callee (below 0x200000) the same in every image.
-4. `fog_setup` and `packet_mark` (found through the calls) are compared the same way, for the projection block and
-   the packet cursor.
+   The addresses derived from those (an `addiu` / a `move` off a register holding one, a load or store's offset on it:
+   `camera` = `camera_rows` - 0x370 in render_view_setup) are read back too: what they reach must agree with the
+   table's other uses of that address, in every image (so `g.camera` is the block render_view_setup derives).
+4. The callees in `CALLEES`, found through the calls (render_frame's, then theirs), are compared the same way, and
+   their calls named too: `fog_setup` (the projection block), `packet_mark` (the packet cursor), `render_view_setup`,
+   `projection_setup`, `moby_pass`, `moby_pass_start`, `moby_pass_end`, `moby_pass_mode2`, `moby_draw_list`.
 5. Every named global must be found in every image. The `.inc` written must be the one in the repository.
 
-Result (SCUS-97268 v1.01): render_frame in all 28 images, the same layout, 87 calls to 54 functions, 37 globals: all
-found, one address each.
+Result (SCUS-97268 v1.01): render_frame and the 9 callees in all 28 images, each with the same layout everywhere; 83
+functions, 63 globals: all found, one address each.
 
 Adding a function to the table: name its globals in `GLOBALS` (by level01's address) and, if they are not in
 render_frame, add the callee that uses them to `CALLEES`; a function that render_frame does not call needs a way to
@@ -61,10 +70,11 @@ find it first (its callers' position, as here).
 
 ## render_frame
 
-`src/game/render_frame.cpp`: one port for the 28 copies, registered over each (`register_override`, the images'
-addresses from the table; `overrides.txt` lists them, so the generated callers reach them through the dispatch).
-`RAC2_GENERATED=render_frame` keeps the generated copies (the generated function is the same code, its callers still
-go through the dispatch).
+`src/game/render_frame.cpp`: one port for the 28 copies, registered over each by `register_copies` (image_table.h:
+`rc::register_port_copies` with the table's addresses, under the oracle's / the port checker's name; `overrides.txt`
+lists them, so the generated callers reach them through the dispatch). `RAC2_GENERATED=<name>[,<name>...]` keeps the
+generated copies of the ports named (the generated function is the same code, its callers still go through the
+dispatch); every port below takes it.
 
 From rac1-native's `render_frame` and RC2's generated code: the same flags and passes, the packet marks, the texture
 blocks, the tints, `vif0_send(0x100ae0)`, the DMA waits and the lighting / end routines per pass, the fog. RC2's
@@ -81,40 +91,81 @@ is the generated function's byte for byte, the callees' stack frames included.
 `fixes.py` `_render_window` still hooks the generated copies; the port calls the same `rc::view_window_open` at its
 start and `rc::view_window_close` before its return (the widened projection while the frame is drawn).
 
-### How it was proved
+## The view
 
-The oracle cannot run it (its callees reach DMA). Instead, whole runs against the generated code, the same input:
-`RAC2_VCLOCK=1` (a run is then the same run byte for byte), the scripted pad (`tools/test/pad_scripted_run.txt`), a
-fresh copy of the saves (`cp -a`), `RAC2_RAM_DUMP` at the vsyncs below, the pictures every 100 vsyncs
-(`RAC2_DUMP_PICTURE`). The DMA chains the frame builds are in EE memory (the packet buffers), so equal memory is equal
-chains.
+`src/game/render_view.cpp`:
 
-Each run is to vsync 5000; render_frame first runs at vsync 3971 (L1, L4) and 3976 (L22), after the front end's menus
-and the save screen (circle at 3300). Two generated runs of L1 were compared first: the same, so a difference would be
-the port's.
+- `render_view_setup` (L1 0x2d96d0; rac1's 0x1f6e48): the camera block's rotation from the camera's rows, its products
+  with the projection's matrices, the scaled rows, the view block (the rotation's rows, the camera times 1024). RC2's
+  has no debug view.
+- `projection_setup` (L1 0x2da4f8; rac1's 0x1f7980): the vertical scale from the horizontal one (the pixels' aspect,
+  narrowed by the game's own 16:9), the side scales through libvu0's atan2 / tan, the depth range and its copies in
+  the overlay's data (`depth_range1` .. 3, `proj_depth` .. 3), the projection matrices, the VU rows and the GIF block.
+  The widened view hooks it as it hooks the generated copies (`fixes.py` `_wide_view`): the port calls
+  `rc::wide_view_in` / `wide_view_out` / `wide_view_end` at the same points, with the registers the hooks' copies of
+  the context see as the original's; the widened copy `wide_view_end` runs is this port again, through the dispatch.
 
-| run | RAM at vsync 3200, 3600, 4000, 4500, 5000 | pictures (every 100 vsyncs) |
+Both leave what a later function can see as the original does: the stack frame, the saved registers, the return
+addresses, and the temporaries (f0 .. f19, v0 / v1, the a / t registers): a later function's frame can keep one, and a
+whole run's memory showed it (a temporary left unset changed 4 bytes of a later frame).
+
+## The moby pass's frame
+
+`src/game/moby_pass.cpp`: `moby_pass` (L1 0x307b60), `moby_pass_start` (0x3079f0: the moby VU1 programs, the VU0 chain,
+the packet limit 64 KB below the buffer's end), `moby_pass_end` (0x307b20: the textures' chain, the joints, the
+shadows when `moby_shadows_on`), `moby_draw_list` (0x307aa0: a list drawn outside the pass). The draw loop (L1
+0x30db30, rac1's moby_draw_loop) is still the generated one: a draw observer (rac1's `g_moby_draw_observer`: class,
+LOD, rows, lights, tint per moby) belongs in it, the next step.
+
+## How they were proved
+
+**The port checker** (`RAC2_PORT_CHECK`, docs/oracle.md "Ports that start DMA"): each call of the port against the
+generated function from the same state, memory, registers, DMA transfers and VU0 compared. Every call to vsync 5000
+(`RAC2_PORT_CHECK_CASES=100000`; a port called inside a checked call runs unchecked, so the nested ones were checked in
+runs of their own):
+
+| port | L1 | L4 | L22 |
+|---|---|---|---|
+| render_frame | 1030 / 1030 | 1030 / 1030 | 1017 / 1017 |
+| render_view_setup | 1837 / 1837 | 1837 / 1837 | 1837 / 1837 |
+| projection_setup | 6202 / 6202 | 6202 / 6202 | 7462 / 7462 |
+| moby_pass | 612 / 612 (with render_frame checked: the front end's) | 612 / 612 | 1629 / 1629 (alone) |
+| moby_pass_start, moby_pass_end (alone) | 1642 / 1642 each | | 1629 / 1629 each |
+
+render_view_setup, projection_setup and moby_pass are called by the front end's menus too (807, about 5200 and 612
+calls before the level, vsync 3971): their front copies are checked. render_frame's DMA: VIF0 2060, the scratchpad's
+to / from about 650,000 transfers on L1.
+
+**Whole runs** against the generated code, the same input: `RAC2_VCLOCK=1` (a run is then the same run byte for byte),
+the scripted pad (`tools/test/pad_scripted_run.txt`), a fresh copy of the saves (`cp -a`), `RAC2_RAM_DUMP` at vsyncs
+3200, 3600, 4000, 4500, 5000, the pictures every 100 vsyncs. The baseline is `RAC2_GENERATED` naming all seven ports,
+in the same binary (an older binary's runs differ in a few bytes: compare a build with itself).
+
+| run | RAM | pictures |
 |---|---|---|
-| L1: generated against generated | the same (also 3400, 3800) | 50 of 50 the same |
-| L1: generated against the port | the same, byte for byte (also 3400, 3800) | 50 of 50 the same |
-| L4: generated against the port | the same | 50 of 50 the same |
-| L22: generated against the port | the same | 50 of 50 the same |
-| L1, the port with its last write broken (`frame_end` = 1, a test build) | 3600 the same, 4000 and 4500: 1 byte differs | |
+| L1, L4, L22, 4:3 | the same, byte for byte, at every vsync | 50 of 50 the same (L1: picture_4000 differs in a 25 x 14 corner, as two generated runs do) |
+| L1, 32:9, field of view 120 % (`RAC2_ASPECT=2.3703704 RAC2_FOV=120`) | the same | 50 of 50 the same |
+| L1, the game's own 16:9 (`RAC2_GAME_WIDE=1`) | the same (4500, 5000) | |
+| L1, render_frame with its last write broken (a test build, the first proof) | 4000 and 4500: 1 byte differs | |
 
-The last row shows the comparison sees the port: the port runs, and what it writes reaches the memory compared.
+With the widened view (32:9, or the game's 16:9), the checker finds render_frame's first call (vsync 3971) different
+(packet pointers in 0x1b1ff4..): the host's widened view learns on its first runs which pages its widened copy writes
+(rc_game.cpp `view_shadow`, `kLearn`), and under the checker that call runs twice, the second one learning from the
+first's state (docs/oracle.md: a host hook inside the call runs in both runs). From vsync 3972 every call matches
+(1029 / 1029), and the whole run's memory is the generated code's.
 
-**The front end's copy** (front 0x27bd70) is in the table and replaced, but no run reached it: the front end's menus
-draw their 3D scene by another path, and its main loop (front 0x26f3cc, mode word 0x1a8bb0) calls the frame's drawing
-only in modes 4 (front 0x26f52c, through 0x27c4a8) and 6 (through 0x2ea8e8), which the title, the menus, the save
-screen and 7000 idle vsyncs (no pad, the attract movies skipped) do not enter. The front end's runs (vsyncs 0 .. 3970
-of every run above) are the same with the port registered. What modes 4 and 6 are, and a run that reaches them, is
-open.
-
-The checker another session is building (`RAC2_PORT_CHECK`, a per-call comparison of memory and the DMA chain) was not
-ready; these whole-run comparisons stand in for it.
+**Not reached:** render_frame's front end copy (front 0x27bd70): the front end's menus draw by another path, and its
+main loop (front 0x26f3cc, mode word 0x1a8bb0) calls the frame's drawing only in modes 4 (front 0x26f52c, through
+0x27c4a8) and 6 (through 0x2ea8e8), which the title, the menus, the save screen and 7000 idle vsyncs (no pad, the
+attract movies skipped) do not enter; the mode stays 3 (the main menu). `moby_draw_list` (the mode-2 path, level 1's
+0x3440e8): no call in these runs. Both are in the table (the same code as the copies proved, by the table's check) but
+not run.
 
 ## Not done
 
-- The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48) and the passes are still generated.
+- The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48), the passes and the moby draw loop are still generated.
+- A run that reaches the front end's modes 4 / 6 and the mode-2 moby path.
+- The widened view as rac1's `render_view_projection` (the projection run twice by the port itself) instead of the
+  hooks: now possible in `projection_setup`'s port.
 - `image_table.py` finds render_frame by its start pattern; the next functions need their own way in (their position in
   a ported caller's calls, as `fog_setup` and `packet_mark` here).

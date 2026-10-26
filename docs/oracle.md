@@ -75,6 +75,8 @@ RAC2_PORT_CHECK=dma_send,vif0_send RAC2_WARP=1 RAC2_NO_AUDIO=1 build/rac2-boot <
 ```
 
 A port is checked by its name in `src/game/ports.cpp` (`rc::register_port`, as for the oracle): nothing else to add.
+A function whose copies differ in their globals (no `same` line) is registered with `rc::register_port_copies` and
+the images' table's addresses (`src/game/image_table.h` `register_copies`, docs/image-table.md): checked the same way.
 
 The switches:
 
