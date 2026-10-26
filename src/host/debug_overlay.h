@@ -39,7 +39,7 @@ public:
 private:
     render::Renderer& renderer_;
     bool ok_ = false;
-    bool visible_ = true;
+    bool visible_ = false;  // (F1 shows it: the game's own Options > Graphics is the settings' place, as rac1-native's)
     Settings* settings_ = nullptr;
     std::function<void()> on_change_;
     std::vector<std::function<void()>> hooks_;
