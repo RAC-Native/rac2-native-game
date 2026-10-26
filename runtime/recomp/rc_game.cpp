@@ -567,8 +567,8 @@ struct HudNote {
 };
 std::vector<HudNote> g_hud_notes;
 // The elements being drawn, outermost first (a slot, a widget inside it): the side (an element with none inherits its
-// parent's) and the cursor before it. The outermost element with a side notes its packets with it; the outermost
-// element notes them as the HUD's.
+// parent's) and the cursor before it. The outermost element with a side notes its packets with it; every other element
+// notes them as the HUD's (a note with a side wins where they overlap: hud_side_at).
 struct HudOpen {
     uint8_t side;
     uint32_t at;
@@ -598,7 +598,7 @@ void hud_end(uint32_t cursor) {
     const uint32_t end = rd<uint32_t>(cursor) & 0x01ffffffu;
     if (end <= o.at || end - o.at >= 0x100000u) return;
     if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
-    if (g_hud_open.empty()) hud_note(o.at, end, 3);  // (after its sides': those are found first)
+    else hud_note(o.at, end, 3);
 }
 }  // namespace
 
@@ -630,12 +630,23 @@ void hud_widget_in(Ctx& c, uint32_t cursor) {
 }
 void hud_widget_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
-// the HUD's model draw (fixes.py _wide_hud), within a slot or a widget or not (the weapon's icon): its packets the HUD's
-void hud_model_in(Ctx&, uint32_t cursor) {
+// the HUD's model draw (fixes.py _wide_hud), within a slot or a widget or not (the weapon's icon): its packets the HUD's,
+// in the 2D list and in the 3D one (the icons' models)
+namespace {
+uint32_t g_hud_model_3d = 0;  // the 3D packets' cursor when the model draw started
+}  // namespace
+void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     if (!view_wide()) return g_hud_open.clear();
     hud_begin(0, cursor);
+    g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
 }
-void hud_model_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
+    hud_end(cursor);
+    if (!view_wide() || g_hud_model_3d == 0) return;
+    const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+    if (end > g_hud_model_3d && end - g_hud_model_3d < 0x100000u) hud_note(g_hud_model_3d, end, 3);
+    g_hud_model_3d = 0;
+}
 
 uint8_t hud_side_at(uint32_t a) {
     if (g_hud_notes.empty()) return 0;
@@ -643,9 +654,13 @@ uint8_t hud_side_at(uint32_t a) {
     if (g_hud_notes.front().vsync + 2 < now)
         g_hud_notes.erase(std::remove_if(g_hud_notes.begin(), g_hud_notes.end(), [now](const HudNote& n) { return n.vsync + 2 < now; }),
                           g_hud_notes.end());
+    uint8_t side = 0;
     for (const HudNote& n : g_hud_notes)
-        if (a >= n.first && a < n.end) return n.side;
-    return 0;
+        if (a >= n.first && a < n.end) {
+            if (n.side != 3) return n.side;
+            side = 3;
+        }
+    return side;
 }
 
 void trace_call(Ctx& c, uint32_t addr) {

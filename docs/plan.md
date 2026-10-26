@@ -80,10 +80,10 @@ The game is playable from the boot to every level on macOS arm64.
   Cap applies only at 30 (a timer's slots drift from the refresh); the default is Unlimited. `RAC2_PACE_STATS=1` counts
   the vsyncs started on the refresh.
 * Resolution 1x–4x, anti-aliasing (FXAA, supersampling) and the vibration are set from a "Graphics" page added to the
-  game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 21:9, or
-  4:3 with bars at the sides (Screen: Auto / 4:3); the window opens with the display's shape. Wide screens are Hor+: the camera's horizontal
-  view is widened where the game derives its projection (a hook placed by `tools/recomp/fixes.py`), so 4:3 runs the
-  game's code unchanged. The 2D (HUD, menus, text, the HUD's models) keeps its shape: the GS replica narrows what the
+  game's own Options screen. The screen's shape is the window's (the display's, full screen), from 4:3 to 32:9, or
+  4:3 with bars at the sides; the window opens with the display's shape. Wide screens are Hor+, with a field of view
+  from 75 % to 150 %: a widened copy of the game's projection exists only while the frame is drawn, so the game's
+  logic sees its own view and its state is the same as at 4:3 (docs/widescreen.md). The 2D (HUD, menus, text, the HUD's models) keeps its shape: the GS replica narrows what the
   EE draws in 2D toward the screen's centre, leaving out the screen's effects (fog, frame copies, fades).
   The HUD option (4:3, 16:9, 21:9, Fit Screen) spreads the top bar's corners (the weapon's, the bolts') to the edges
   of a box of that shape: hooks in the HUD's widget draws (`fixes.py` _hud_sides) note which packets each corner

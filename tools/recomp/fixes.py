@@ -47,14 +47,16 @@ def _sound_slots(seg_words, log):
 
 
 # --- the widescreen view (every level and front) ----------------------------------------------------------------
-# Not a bug: the host's wide pictures (16:9, 21:9). The camera's projection code reads the horizontal view scale from the
-# camera (+0xb0), derives the vertical one (+0xb4 = +0xb0 x f1), and with the game's own (unused, NTSC) widescreen flag
-# (0x1a7bb1) narrows the vertical one -- a cropped view. Instead the host widens the horizontal one by the picture's
-# aspect over 4:3 and keeps the vertical (runtime/recomp/rc_game.cpp, wide_view_*): hooks around the derivation
-# (Image.hooks: a host call before the instruction there), the game's flag left off. The widened scale stays in the
-# camera for the frame (the culling reads it too), but some cameras (level 0's) derive the next frame's scale from the
-# current one before they call the projection (`jal <projection>` with `swc1 fX,0xb0(rY)` in its delay slot): each
-# read of +0xb0 shortly before such a call first gets the camera's own scale back, or it would widen again every frame.
+# Not a bug: the host's wide pictures (16:9 .. 32:9) and field of view (docs/widescreen.md). The camera's projection code
+# reads the horizontal view scale from the camera (+0xb0), derives the vertical one (+0xb4 = +0xb0 x f1), and with the
+# game's own (unused, NTSC) widescreen flag (0x1a7bb1) narrows the vertical one -- a cropped view. Instead, in a widened
+# copy of the projection the host runs while the frame is drawn (runtime/recomp/rc_game.cpp, view_shadow), the
+# horizontal one is widened by the picture's aspect over 4:3 and both by the field of view: hooks around the derivation
+# (Image.hooks: a host call before the instruction there) and at the projection's return (the copy run after the game's),
+# the game's flag left off. The game's own projection is never widened. Some cameras (level 0's) derive the next frame's
+# scale from the current one before they call the projection (`jal <projection>` with `swc1 fX,0xb0(rY)` in its delay
+# slot): each read of +0xb0 shortly before such a call first gets the camera's own scale back (the widened copy's may be
+# there while the frame is drawn).
 _VIEW = (0xC46000B0, 0x46010002, 0xE46000B4, 0x3C02001A, 0x90427BB1)  # lwc1 f0,0xb0(v1); mul.s f0,f0,f1; swc1 f0,0xb4(v1); lui v0,0x1a; lbu v0,0x7bb1(v0)
 
 
@@ -157,7 +159,7 @@ def _render_window(image, seg_words, log):
 
 # The HUD's 3D models (the health frame, the icons, the pause menu's buttons) have their own projection, drawn by the
 # EE as 2D: the GS narrows them with the rest of the 2D (gs::set_hud_squeeze), all of what the model draw appends to the
-# HUD's packets (its cursor before and after: rc::hud_model_in / out), depth tested as they are. Its horizontal scale (cam+0x200 /
+# HUD's packets and to the 3D's (their cursors before and after: rc::hud_model_in / out), depth tested as they are. Its horizontal scale (cam+0x200 /
 # cam+0xb0, kept at a gp word) is put back to the 4:3 one when it read the camera's widened +0xb0
 # (rc::wide_hud_scale, before it is stored).
 _HUD = (0xC4410204, 0xC4420200, 0, 0, 0x46030843, 0xC44000B0, 0, 0x46001083, 0x46000847)  # ... div.s f2,f2,f0; neg.s f1,f1
@@ -177,8 +179,12 @@ def _wide_hud(image, seg_words, log):
                 cur = _hud_cursor(seg_words)
                 if cur is None:
                     raise SystemExit("fixes: the HUD's model draw at %08x: the packet cursor not found" % (seg.addr + k * 4))
-                image.hooks[seg.addr + start * 4] = "rc::hud_model_in(c, 0x%08xu);" % cur
-                image.hooks[seg.addr + ret * 4] = "rc::hud_model_out(c, 0x%08xu);" % cur
+                # the 3D packets' cursor it appends to too (the first `lw rX,off(gp)` in it; the moby pass's)
+                gpo = next((words[i] & 0xFFFF for i in range(start, ret) if words[i] >> 26 == 0x23 and (words[i] >> 21) & 31 == 28), None)
+                if gpo is None:
+                    raise SystemExit("fixes: the HUD's model draw at %08x: the 3D packets' cursor not found" % (seg.addr + k * 4))
+                image.hooks[seg.addr + start * 4] = "rc::hud_model_in(c, 0x%08xu, 0x%04xu);" % (cur, gpo)
+                image.hooks[seg.addr + ret * 4] = "rc::hud_model_out(c, 0x%08xu, 0x%04xu);" % (cur, gpo)
                 n += 1
     if n:
         log("wide view: %d HUD projection(s) hooked" % n)
