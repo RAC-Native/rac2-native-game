@@ -97,7 +97,9 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
   - The other VU primitives: `mrp_gs.vert` (`gs_vert.glsl` with `MRP`), the depth from their Q (1 / w).
   - The mobys: their Q is num / w (num is negative and small: -0.0156, -0.0120), so their depth is divided by the
-    record's num; the clipped ones' by the last record's. In MRP mode the moby records are on by default
+    record's num. The ones from the moby's VU1 program instead of a record (the clipping program's) take their depth
+    from their GS Z through the frame's fit, as the EE's 3D: with the last record's num (each moby has its own), crates
+    showed through the wall in front of them (`RAC2_MRP_MOBY_Q=1`: as before). In MRP mode the moby records are on by default
     (`RAC2_MRP_MOBY_DRAW`).
 - **The EE's 3D** (water, the swamp's liquid, some effects, and the Z clears), drawn with GS Z by the EE: its Z goes
   to the MRP's depth through the last frame's fit of Z against q over the tfrags' vertices (`mrp_gsz.vert`).

@@ -2658,10 +2658,15 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
         if (!no_smooth) pu.flags |= 1u << 27;
     }
-    if (mrp_3d) {
+    // (a moby's primitives from its VU1 program, not a record -- the clipping program's --: their Q's numerator is their own
+    // moby's, not the last record's, so their depth from their GS Z through the frame's fit, as the EE's 3D: the GS's Z is
+    // the world's and the mobys' alike. With the last record's numerator, crates showed through the walls in front of them)
+    static const bool moby_q = std::getenv("RAC2_MRP_MOBY_Q") != nullptr;  // (testing: the last record's numerator, as before)
+    const bool moby_z = mrp_3d && mrp_moby && !tie && mrp_zfit_ && zte && !moby_q;
+    if (mrp_3d && !moby_z) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
-    } else if (mrp_eez) {  // (q = (Z - a) / b: the depth (Z - a) * k / b)
+    } else if (mrp_eez || moby_z) {  // (q = (Z - a) / b: the depth (Z - a) * k / b)
         pkey |= kPipeMrpZ;
         pu.target[2] = static_cast<float>(mrp_za_);
         pu.target[3] = static_cast<float>(kMrpDepth / mrp_zb_);
