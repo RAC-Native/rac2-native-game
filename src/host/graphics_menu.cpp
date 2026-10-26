@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace rac2::host {
 
@@ -18,6 +20,10 @@ const char* const kFits[] = {"Black Bars", "Stretch"};
 const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
 const char* const kDisplays[] = {"Window", "Fullscreen"};
 const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
+const char* const kTextures[] = {"Full", "Original (PS2)"};
+const char* const kRenderers[] = {"GS Replica", "MRP"};
+
+int g_renderer_running = -1;  // the renderer of this run (the Renderer row takes effect at the next start)
 
 // the values made from the settings' own lists and the host's displays
 std::string monitor_text(int v, const std::vector<std::string>& monitors) {
@@ -39,6 +45,12 @@ std::string scale_text(int v, const std::vector<std::string>&) {
     return b;
 }
 
+std::string renderer_text(int v, const std::vector<std::string>&) {
+    std::string s = kRenderers[std::clamp(v, 0, 1)];
+    if (g_renderer_running >= 0 && v != g_renderer_running) s += " (next start)";  // (the row has no help: rac1's says so)
+    return s;
+}
+
 struct Option {
     const char* label;
     int Settings::*field;
@@ -47,6 +59,7 @@ struct Option {
     std::string (*text)(int v, const std::vector<std::string>& monitors);
 };
 const Option kOptions[] = {
+    {"Renderer", &Settings::renderer, 0, 1, nullptr, renderer_text},
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
     {"Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text},
@@ -57,6 +70,7 @@ const Option kOptions[] = {
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
+    {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
     {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
 };
 constexpr int kOptionCount = static_cast<int>(sizeof kOptions / sizeof kOptions[0]);
@@ -80,6 +94,8 @@ bool step(Settings& s, const std::vector<std::string>& monitors, int i, int dir)
 }  // namespace
 
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
+    g_renderer_running = settings.renderer;  // (RAC2_RENDERER, when set, wins: main.cpp)
+    if (const char* r = std::getenv("RAC2_RENDERER")) g_renderer_running = std::strcmp(r, "mrp") == 0 ? 1 : 0;
     page_.entry = "Graphics";
     page_.help = "Display, picture and vibration settings of the PC version.";
     page_.rows = kOptionCount;

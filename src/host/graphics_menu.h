@@ -1,7 +1,7 @@
 // The graphics settings as a page of the game's own pause menu: Options > Graphics (runtime/recomp/rc_menu.h: the
-// entry, the page, how the game draws it). Its rows set the window (full screen, the monitor, its size, V-Sync, the
-// frame-rate cap), the picture (the render resolution, the aspect ratio and fit, the anti-aliasing, the HUD) and the
-// vibration: rac1-native's Graphics page's display rows. The rows are a table (graphics_menu.cpp kOptions): a Settings
+// entry, the page, how the game draws it). Its rows set the renderer (at the next start), the window (full screen, the
+// monitor, its size, V-Sync, the frame-rate cap), the picture (the render resolution, the aspect ratio and fit, the
+// anti-aliasing, the HUD, the texture detail) and the vibration: rac1-native's Graphics page's display rows. The rows are a table (graphics_menu.cpp kOptions): a Settings
 // field and its values (or a function's: the monitors are the host's).
 //
 // The game's thread reads the rows and steps them; the host's applies the steps to the settings once a frame (sync),
