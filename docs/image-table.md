@@ -137,6 +137,44 @@ class (+0x24), flags, state, alpha (+0x23), light sets and blend (+0x38 .. +0x3a
 copy of the record (the lights' colours and directions, the tint with the fade). The joints come with the pose (the
 next step). Levels 1 / 4 / 22: 16 to 30 mobys a frame, records of 17 to 21 quadwords.
 
+## The joints, the pose and the skip
+
+`src/game/moby_joints.cpp`, the pass end's joints (rac1-native's ovl/moby_joints.cpp):
+
+- `moby_joints` (L1 0x307920): the scratchpad's joint masks (0x3800, 0x800 bytes from `joint_masks`), then the
+  skinning loop over the ring from `moby_records`, the packet buffer's end as its work buffer.
+- `moby_skin_all` (L1 0x30da50, rac1's 0x2558e0): per record its pose, then its skinning (L1 0x2d2818, still generated;
+  `src/game/moby_skin.cpp`'s MRP reference where `RAC2_MRP_MOBY` asks), the record and the work buffer kept in f0 / f1,
+  the saved registers at `skin_regs`; the fixes.py `_moby_skin` hooks (`rc::moby_pose` / `rc::moby_skinned`) called
+  where the generated copies call them.
+- `moby_pose` (L1 0x309128 .. 0x309e3c, rac1's 0x250fe0): a record's joints posed on the scratchpad (0x40 bytes a
+  joint). Hand-written VU0 assembly, kept instruction for instruction from the generated code as the draw loop is; it
+  has no globals (its copies differ only in their jumps' targets, which the table checks).
+
+**The pose observer** (`moby_draw.h` `g_moby_pose_observer`, rac1's): after a record's pose, before its skinning, the
+record; the moby scene copies the joints (their count at the record's +0x10) into the entry whose `draw.ring` is the
+record (`MobySceneEntry::joints`, 16 floats a joint: the one field added to the entry).
+
+**The skip** (`RAC2_MOBY_SKIP`, rac1's `g_moby_mrp_skip`): with the MRP drawing the mobys, the EE's work only the GS
+path reads is not done: the skinning (bit 1 of `RAC2_MOBY_SKIP_PARTS`: the moby chains' vertices; the next record taken
+from the draw loop's, `rec + qwords * 16`) and the texture slots (bit 2, render_frame's `moby_texture_slots`: the class
+packets' TEX0). RC2's pass has no sub-mesh colour fill (rac1's third part). `RAC2_MOBY_SKIP=verify` runs the skinning
+and checks each next record the skip would have taken. The moby scene is on with it (the skip reads its records).
+
+How it was proved (level 1, the scripted run, `RAC2_VCLOCK=1`):
+
+- `RAC2_MOBY_SKIP=verify`, levels 1 and 22 to vsync 5000: every next record right (24,784 and 23,262, none unknown),
+  and the RAM at 3600 .. 5000 the generated code's, byte for byte.
+- `RAC2_MOBY_SKIP=1` against the generated code: the game's course the same (all 188,342 `rand` calls to vsync 4000,
+  with their callers), and every byte of RAM that differs at vsync 4000 (320,750 in 370 ranges) is GS-only output: the
+  moby chains in the two packet buffers (L1 0x46a5a0 .. 0x49xxxx and 0x5e0000 .. 0x61xxxx), the skinning's work buffer
+  and the ring in the two halves (0x54c000 .. 0x54e4ef, 0x6cc000 .. 0x6ccffb), and a class packet's MIPTBP1 (2 bytes at
+  0x130d620: the texture slots).
+- **Not usable alone yet:** with the skinning skipped, the run stops at vsync 4034, twice (the GS path, the VU1 moby
+  program on the replica, reads the chains the skinning did not fill). rac1 skipped the GS replica's processing of the
+  moby chain with it (its fourth part); here that belongs with the MRP's moby renderer, which draws them instead. The
+  texture slots' part alone (`RAC2_MOBY_SKIP_PARTS=2`) only leaves the class packets' mip addresses stale.
+
 ## How they were proved
 
 **The port checker** (`RAC2_PORT_CHECK`, docs/oracle.md "Ports that start DMA"): each call of the port against the
@@ -152,6 +190,9 @@ runs of their own):
 | moby_pass | 612 / 612 (with render_frame checked: the front end's) | 612 / 612 | 1629 / 1629 (alone) |
 | moby_pass_start, moby_pass_end (alone) | 1642 / 1642 each | | 1629 / 1629 each |
 | moby_draw_loop (alone) | 1642 / 1642 | 1642 / 1642 | 1629 / 1629 |
+| moby_joints (alone) | 1642 / 1642 | 1642 / 1642 | 1629 / 1629 |
+| moby_skin_all (alone) | 1642 / 1642 | | |
+| moby_pose (alone) | 24784 / 24784 | 31884 / 31884 | 23262 / 23262 |
 
 render_view_setup, projection_setup, moby_pass and the draw loop are called by the front end's menus too (807, about 5200 and 612
 calls before the level, vsync 3971): their front copies are checked. render_frame's DMA: VIF0 2060, the scratchpad's

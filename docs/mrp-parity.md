@@ -39,6 +39,10 @@ mobys' GPU skinning; (6) effects in world space; (7) level of detail, field of v
 - GPU / game test runs one at a time on this machine (a GPU reset once took the desktop down): every run of
   `rac2-boot` or `rac2-native` goes through the machine-wide lock, `flock /tmp/rac2-gpu.lock <command>`, so the
   sessions' runs queue instead of overlapping. Keep runs short (a few thousand vsyncs) so the others are not held long.
+- Memory: the machine has 59 GB shared with other work, and runs and builds of the sessions took it all twice (a run at
+  44 GB: the moby skip's skinning part with the replica drawing the mobys). Every game run goes through
+  `tools/test/run_guarded.sh <log> <command...>` (the GPU lock and a 4 GB limit, `RAC2_RUN_MAX_GB`); builds at most 8
+  jobs; one session at a time, the main session hands the work on.
 - A scripted run gets a fresh copy of the saves (`RAC2_SAVE_DIR`), never the repo's `saves/`.
 - The GS replica stays the reference: what the MRP draws is checked against it where they should agree.
 - Docs next to the code (docs/), in the project's style.

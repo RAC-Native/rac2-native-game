@@ -22,6 +22,7 @@ void ports_register() {
     render_view_register();
     moby_pass_register();
     moby_draw_loop_register();
+    moby_joints_register();
     moby_scene_init();
     moby_native_init();  // (after the scene: its observer chained after the scene's)
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)

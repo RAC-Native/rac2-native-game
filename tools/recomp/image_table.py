@@ -106,6 +106,8 @@ GLOBALS = {
     0x001AC740: "moby_vu1_setup",  # (moby_draw_loop) the VU1 set-up the chain's head refers to (rac1 0x1c2480)
     0x001FBBE0: "moby_end_word",   # (moby_draw_loop) read at the loop's end
     0x001B257C: "moby_last",       # (moby_draw_loop) written at the loop's end
+    0x001DEF00: "skin_regs",       # (moby_skin_all) where it keeps s0 .. s8, gp, sp, ra (the skinning uses them all)
+    0x0025F410: "joint_masks",     # (moby_joints) 0x800 bytes to the scratchpad's 0x3800 (rac1 0x166080)
     0x001B2580: "moby_shadows_on", # (moby_pass_start clears it; moby_pass_end draws the shadows when set) (rac1 0x160000)       # (render_view_setup) the rotation's rows and the camera times 1024 (rac1 0x16ccc0)
 }
 
@@ -138,12 +140,14 @@ FUNCTIONS = {
     0x00307990: "spr_moby_save", 0x003079C0: "spr_moby_load", 0x00307AA0: "moby_draw_list",
     # (the mode-2 path's: libvu0's matrix calls and its own helpers, not identified)
     0x00129178: "vu0_129178", 0x00129218: "vu0_129218", 0x001292C0: "vu0_1292c0", 0x00129368: "vu0_129368",
-    0x002DAFD8: "mode2_2dafd8", 0x002DB060: "mode2_2db060", 0x002E02D8: "mode2_2e02d8", 0x002E32E8: "mode2_2e32e8",
+    0x002DAFD8: "mode2_2dafd8", 0x002DB060: "mode2_2db060", 0x002E02D8: "mode2_2e02d8", 0x002E32E8: "copy_qwords",
     0x00307EA8: "mode2_307ea8", 0x003719B0: "packet_ref_1c2f00",
+    # (the joints' pass: the skinning loop, the pose, the skinning (src/game/moby_skin.cpp's sites))
+    0x0030DA50: "moby_skin_all", 0x00309128: "moby_pose", 0x002D2818: "moby_skin",
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
-           "moby_pass_mode2", "moby_draw_list", "moby_draw_loop")
+           "moby_pass_mode2", "moby_draw_list", "moby_draw_loop", "moby_joints", "moby_skin_all", "moby_pose")
 
 
 _WORDS = {}
@@ -167,7 +171,7 @@ def find_render(im):
 
 
 # a function whose code runs past its first `jr ra` (out-of-line blocks after it): its length in level01, in bytes
-EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30}
+EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x309128}
 
 
 def function(im, start, size=None):

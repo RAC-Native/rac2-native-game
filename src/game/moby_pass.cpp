@@ -7,6 +7,7 @@
 // As render_frame.cpp: the original's stack frame, the saved registers it leaves for its callees and their return
 // addresses are kept, so that EE memory is the generated function's byte for byte.
 #include "game/image_table.h"
+#include "game/moby_draw.h"
 #include "game/ports.h"
 
 namespace rac2::game {
@@ -51,6 +52,7 @@ void moby_pass_start(Ctx& c) {
     const ImageTable& t = image_row("moby_pass_start");
     const ImageTable::Globals& g = t.g;
     const Fn f{c, t.f.moby_pass_start};
+    moby_scene_begin_frame();  // (host: the moby scene's frame is the pass's, moby_draw.h)
     Frame fr(c, 0x10, 0x0);
     f.set(4, g.moby_vu1);
     f.set(5, rd<uint16_t>(g.moby_vu1_size));

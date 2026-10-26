@@ -31,7 +31,8 @@ void moby_draw_loop(rc::Ctx& c);
 void moby_draw_loop_register();
 
 // The frame's moby scene: per moby drawn, the observer's record with what the MRP needs of the moby itself, gathered
-// while the frame is drawn (render_frame's port starts a frame). RAC2_MOBY_SCENE=1 records it; =stats also prints a
+// while the frame is drawn (a frame is a moby pass: moby_pass_start's port starts one; the front end's menus draw
+// their mobys with a pass too). RAC2_MOBY_SCENE=1 records it; =stats also prints a
 // summary every 300 frames.
 struct MobySceneEntry {
     MobyDraw draw;
@@ -43,7 +44,31 @@ struct MobySceneEntry {
     uint32_t colour;                     // moby +0x3c (the tint's bytes)
     float pos[3], scale;                 // moby +0x10, +0x2c
     std::vector<uint8_t> record;         // the skinning record (the lights' colours and directions, the tint, the fade)
+    std::vector<float> joints;           // its joints as posed for the skinning (16 floats, 4 rows, each; the pose observer's)
 };
+// The pose observer (rac1-native's g_moby_pose_observer; moby_joints.cpp): a record's joints just posed on the
+// scratchpad (0x40 bytes a joint from 0x70000000, their count at the record's +0x10), before the skinning reads them.
+using MobyPoseObserver = void (*)(uint32_t rec);
+extern MobyPoseObserver g_moby_pose_observer;
+
+// The skip of the EE's work only the GS path reads (rac1-native's g_moby_mrp_skip), for when the MRP draws the mobys:
+// RAC2_MOBY_SKIP=1 skips the skinning (its output is the moby chains' vertices) and the texture slots (the class
+// packets' TEX0); =verify runs the skinning and checks the next record the skip would have taken. RAC2_MOBY_SKIP_PARTS
+// (hex: 1 the skinning, 2 the texture slots; default 3). It needs the moby scene (the draw loop's records): on with it.
+// The skinning's part only with the GS path not running the moby chains (the MRP drawing them): the replica's VU1 moby
+// program reads the vertices the skinning did not write, and the run stops (docs/image-table.md).
+struct MobySkip {
+    bool skinning = false, slots = false, verify = false;
+    uint64_t ok = 0, bad = 0, unknown = 0;  // (verify: the next records right, wrong; records the scene did not know)
+    uint32_t next(uint32_t rec);            // the record after `rec`, 0 when unknown (the skinning then runs)
+    void checked(uint32_t predicted, uint32_t actual);
+};
+extern MobySkip g_moby_skip;
+void moby_joints(rc::Ctx& c);
+void moby_skin_all(rc::Ctx& c);
+void moby_pose(rc::Ctx& c);
+void moby_joints_register();
+
 void moby_scene_init();
 void moby_scene_begin_frame();
 const std::vector<MobySceneEntry>& moby_scene();
