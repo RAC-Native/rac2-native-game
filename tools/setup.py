@@ -623,6 +623,7 @@ def export_assets(iso, force):
     if not extract.exists():
         fail(f"{extract.relative_to(ROOT)} was not built.")
     MRP_ASSETS.mkdir(parents=True, exist_ok=True)
+    stamp.unlink(missing_ok=True)  # (an export that fails half way leaves no stamp over its files)
     r = subprocess.run([str(extract), str(iso), "export", str(MRP_ASSETS)], capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stdout + r.stderr)
