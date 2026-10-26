@@ -4,6 +4,7 @@
 #include <runtime/vu/vu0.h>
 #include <platform/platform.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -285,13 +286,21 @@ void bad(Ctx& c, uint32_t pc, uint32_t insn, const char* why) {
     std::abort();
 }
 
-uint32_t mfc0(int reg) {
-    if (reg == 9) {  // Count: the EE clock, 294.912 MHz
-        using namespace std::chrono;
-        static const auto t0 = steady_clock::now();
-        const auto ns = duration_cast<nanoseconds>(steady_clock::now() - t0).count();
-        return static_cast<uint32_t>(static_cast<uint64_t>(ns) * 294912ull / 1000000ull);
+uint64_t clock_ns() {
+    static const bool virt = std::getenv("RAC2_VCLOCK") != nullptr && std::atoi(std::getenv("RAC2_VCLOCK")) != 0;
+    if (virt) {
+        static uint64_t vsync = 0, reads = 0;
+        const uint64_t v = kernel_vsyncs();
+        if (v != vsync) vsync = v, reads = 0;
+        return v * 1000000000ull / 60ull + std::min<uint64_t>(++reads, 16000) * 1000ull;
     }
+    using namespace std::chrono;
+    static const auto t0 = steady_clock::now();
+    return static_cast<uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - t0).count());
+}
+
+uint32_t mfc0(int reg) {
+    if (reg == 9) return static_cast<uint32_t>(clock_ns() * 294912ull / 1000000ull);  // Count: the EE clock, 294.912 MHz
     if (reg == 15) return 0x2e20;  // PRId: the R5900
     return 0;
 }

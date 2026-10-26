@@ -1091,7 +1091,8 @@ std::vector<uint8_t> g_buf;
 uint8_t g_hud_side_sent = 0;
 void hud_mark(const uint8_t* data) {
     const uint8_t* ram = ee_detail::g_ram;
-    const uint8_t side = data >= ram && data < ram + 0x2000000 ? hud_side_at(static_cast<uint32_t>(data - ram)) : 0;
+    uint8_t side = data >= ram && data < ram + 0x2000000 ? hud_side_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (side == 0 && hw_dma_tag() != 0) side = hud_side_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
     if (side == g_hud_side_sent) return;
     g_hud_side_sent = side;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kHud, nullptr, 0, side);

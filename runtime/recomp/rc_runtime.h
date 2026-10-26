@@ -132,6 +132,9 @@ void syscall(Ctx& c, uint32_t pc);           // the number is in v1 (the libkern
 void brk(Ctx& c, uint32_t pc, uint32_t code);
 [[noreturn]] void bad(Ctx& c, uint32_t pc, uint32_t insn, const char* why);
 uint32_t mfc0(int reg);
+// The EE's clock (Count, the timers) in ns: the host's; (testing) RAC2_VCLOCK=1 a virtual one, the vsyncs' 1/60 s plus
+// 1 us at each read, so that two headless runs of the same input are the same run (their EE memory compared byte for byte)
+uint64_t clock_ns();
 void mtc0(int reg, uint32_t v);
 void cop2(Ctx& c, uint32_t insn);            // a COP2 macro operation or transfer (VU0)
 // VU0's registers for a macro operation the recompiler wrote inline: a running micro program goes to its end first (as rc::cop2)
@@ -154,8 +157,19 @@ void wide_view_in(Ctx& c);
 // (the MRP, tools/recomp/fixes.py _moby_skin; rc_mrp.cpp) the moby skinning's loop: a record's pose done, its skinning done
 void moby_pose(Ctx& c);
 void moby_skinned(Ctx& c);
-void wide_view_out(Ctx& c, uint32_t projection);  // (the function it is in)
+// (the function it is in; the two its side scale +0xb8 is derived through, from +0xb0)
+void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b);
+void wide_view_end(Ctx& c);  // (its return)
+// (fixes.py _render_window) the frame's drawing starts, ends: the widened projection only in between
+void view_window_open(Ctx& c);
+void view_window_close(Ctx& c);
+// (fixes.py _moby_side) the moby pass's side test, on the path that draws a moby: again with the 4:3 scales; after it
+void moby_side_in(Ctx& c);
+void moby_side_out(Ctx& c);
 void wide_hud_scale(Ctx& c);
+// (fixes.py _wide_hud) the HUD's model draw starts, returns: the 2D packets' cursor, the 3D's (at gp + gp_cursor)
+void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor);
+void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor);
 // (fixes.py _hud_sides, rc_game.cpp) the HUD's slot and widget draws: the 2D packet cursor's word before and after one
 void hud_slot_in(Ctx& c, uint32_t cursor);
 void hud_slot_out(Ctx& c, uint32_t cursor);

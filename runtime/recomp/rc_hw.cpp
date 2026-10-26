@@ -28,6 +28,7 @@ uint32_t& reg(uint32_t a) {
 }
 
 DmaSink g_sink[3];  // VIF0, VIF1, GIF
+uint32_t g_chain_tag = 0;  // (hw_dma_tag) the tag of the chain's data being handed to a sink
 HwGsLink g_gs;
 uint64_t g_finish_seen = 0;  // the FINISH writes CSR.FINISH has shown
 
@@ -134,8 +135,10 @@ void dma_chain(int ch) {
         }
         chcr = (chcr & ~0x30u) | (asp << 4);
         if (sink) {
+            g_chain_tag = tadr;
             if (tte) sink(reinterpret_cast<const uint8_t*>(&tag[1]), 0, true);
             sink(dma_ptr(madr), qwc, false);
+            g_chain_tag = 0;
         }
         reg(base + 0x10) = madr + qwc * 16;
         reg(base + 0x20) = 0;
@@ -374,6 +377,8 @@ uint64_t hw_gs_priv(uint32_t offset) {
     const uint32_t i = (offset & 0x1ff8u) >> 2;
     return g_gs_regs[i] | (static_cast<uint64_t>(g_gs_regs[i + 1]) << 32);
 }
+
+uint32_t hw_dma_tag() { return g_chain_tag; }
 
 void hw_set_dma_sink(int ch, DmaSink sink) {
     if (ch >= 0 && ch < 3) g_sink[ch] = std::move(sink);

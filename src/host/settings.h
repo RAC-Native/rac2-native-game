@@ -11,9 +11,14 @@ struct Settings {
     int vibration = 1;  // the gamepad's rumble: 0 off, 1 on
     int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
     // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
-    // 4:3 .. 21:9: main.cpp window_aspect); the game's view widens to it (Hor+)
+    // 4:3 .. 32:9: main.cpp window_aspect); the game's view widens to it (Hor+)
     int aspect = 2;
     int fit = 0;         // a picture of another shape than the window's: 0 black bars, 1 stretched to the window
+    // the field of view, kFovs[fov] percent of the original's (both its angles; rc::set_view_fov): 100 the original
+    int fov = 5;
+    static constexpr int kFovs[] = {75, 80, 85, 90, 95, 100, 105, 110, 115, 120, 130, 140, 150};
+    static constexpr int kFovCount = static_cast<int>(sizeof kFovs / sizeof kFovs[0]);
+    float fov_scale() const { return static_cast<float>(kFovs[fov < 0 || fov >= kFovCount ? 5 : fov]) / 100.0f; }
     int fullscreen = 0;  // the window: 0 a window, 1 full screen at the display's own resolution (F11 changes it too)
     int monitor = 0;     // the display the window goes on (SDL's list; saved by name)
     std::string monitor_name;

@@ -20,6 +20,8 @@ void hw_intc_raise(int cause);
 // Where a channel's data go (VIF0 0, VIF1 1, GIF 2): `qwc` quadwords at `data`, or (tag) the upper 8 bytes of a
 // chain's tag when CHCR.TTE sends them (qwc 0). None: the data are dropped.
 using DmaSink = std::function<void(const uint8_t* data, uint32_t qwc, bool tag)>;
+// (a sink) the address of the chain tag whose data it is handed now (a ref's data are elsewhere); 0 outside a chain
+uint32_t hw_dma_tag();
 void hw_set_dma_sink(int ch, DmaSink sink);
 
 // The GS's side of what the EE reads back from it: CSR.FINISH (the FINISH register's writes) and the local -> host

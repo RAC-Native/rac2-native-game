@@ -515,7 +515,7 @@ struct Input {
 #endif
 
 // The view's shape (Options > Graphics > Aspect Ratio): 4:3 (the PS2's), 16:9, or the window's (the display's, full
-// screen) between 4:3 and 21:9. Wider than 4:3, the game's view widens (Hor+) and its 2D keeps its shape
+// screen) between 4:3 and 32:9. Wider than 4:3, the game's view widens (Hor+) and its 2D keeps its shape
 // (rc::set_view_aspect).
 void setenv_portable(const char* name, const char* value) {
 #ifdef _WIN32
@@ -530,7 +530,7 @@ float window_aspect(SDL_Window* window, const Settings& settings) {
     if (settings.aspect == 1) return 16.0f / 9.0f;
     int w = 0, h = 0;
     if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) return 4.0f / 3.0f;
-    return std::clamp(static_cast<float>(w) / static_cast<float>(h), 4.0f / 3.0f, 64.0f / 27.0f);
+    return std::clamp(static_cast<float>(w) / static_cast<float>(h), 4.0f / 3.0f, 32.0f / 9.0f);
 }
 
 // The picture's box in the window: the view's shape (black bars), or the window's own (Fit to Screen: Stretch).
@@ -636,6 +636,7 @@ int run(const Options& opt) {
             rc::mc_set_rc1_saves(settings.rc1_saves);
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(view_aspect);
+            rc::set_view_fov(settings.fov_scale());
             rc::set_hud_aspect(settings.hud_aspect());
 #endif
 
@@ -853,6 +854,7 @@ int run(const Options& opt) {
                 aspect = picture_aspect(window, settings, view_aspect);
 #ifdef RAC2_HAVE_GAME
                 rc::set_view_aspect(view_aspect);
+                rc::set_view_fov(settings.fov_scale());
                 rc::set_hud_aspect(settings.hud_aspect());
 #endif
                 phase.to(prof::kFrameWait);

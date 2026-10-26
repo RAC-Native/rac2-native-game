@@ -639,8 +639,9 @@ float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 
 // (set_hud_squeeze) a 2D primitive narrowed about the screen's centre. Left alone, besides what is not drawn into a
 // screen: what is textured from one or from its depth buffer (the frame's copies, the post effects, the
-// depth fog), what spans the screen's width or height (fades, fills in columns), a line down a side, what is depth
-// tested at the world's depths (its particles: the HUD's boxes are tested at the front), and the draw states whose primitives together reached past both of the screen's sides
+// depth fog), what spans the screen's width or height (fades, fills in columns), a line down a side, what is fogged or
+// depth tested at the world's depths (its particles: the HUD's boxes are tested at the front; not the HUD's own
+// elements, rc::hud_side_at), and the draw states whose primitives together reached past both of the screen's sides
 // last frame (the fog: the world's effects the EE draws in pieces).
 void Gs::squeeze_2d(Primitive& p) {
     const float k = g_hud_squeeze.load(std::memory_order_relaxed);
@@ -687,7 +688,9 @@ void Gs::squeeze_2d(Primitive& p) {
         if (top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;  // or height (a fill in columns)
     }
     if (hi - lo < 1.0f && (hi <= 1.0f || lo >= w - 1.0f)) return;              // a line down a side
-    if (bits(s.test, 16, 1) && bits(s.test, 17, 2) >= 2) {  // depth tested: the world's, unless put in front of it
+    if (bits(s.prim, 5, 1) != 0 && hud_side_ == 0) return;  // fogged: the world's (the 2D has no fog; Feltzin's ship's shield)
+    if (bits(s.test, 16, 1) && bits(s.test, 17, 2) >= 2 && hud_side_ == 0) {  // depth tested: the world's, unless put in front of it
+        // (or the HUD's: its 3D models, rc::hud_side_at)
         const uint32_t zpsm = bits(s.zbuf, 24, 4);
         const uint32_t zmax = zpsm == 0 ? 0xffffffffu : zpsm == 1 ? 0xffffffu : 0xffffu;
         for (const Vertex& v : p.v)
@@ -708,7 +711,7 @@ void Gs::squeeze_2d(Primitive& p) {
     }
     // a HUD element anchored to a side: moved toward it, by whole pixels of the frame (as sharp)
     float dx = 0.0f;
-    if (hud_side_ != 0) {
+    if (hud_side_ == 1 || hud_side_ == 2) {
         const float widen = std::min(g_hud_widen.load(std::memory_order_relaxed), k);
         dx = std::round(c * (widen - 1.0f) * inv) * (hud_side_ == 1 ? -1.0f : 1.0f);
     }

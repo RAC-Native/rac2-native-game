@@ -49,6 +49,7 @@ int main(int argc, char** argv) {
     }
     rac2::movie_hw_enable(std::getenv("RAC2_MOVIES") != nullptr);
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
+    if (const char* v = std::getenv("RAC2_FOV")) rac2::rc::set_view_fov(static_cast<float>(std::atof(v)) / 100.0f);  // (percent)
     if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width)
         const int i = std::atoi(h);
         rac2::rc::set_hud_aspect(i == 1 ? 16.0f / 9.0f : i == 2 ? 64.0f / 27.0f : i == 3 ? 1.0e6f : 0.0f);

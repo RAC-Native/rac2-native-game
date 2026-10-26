@@ -1,6 +1,8 @@
 // The replaced game functions: see rc_game.h.
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_runtime.h>
+#include <runtime/recomp/rc_ops.h>
+#include <runtime/vu/vu_native.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/gs/gs_emu.h>
@@ -9,9 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <cstdlib>
@@ -286,41 +290,152 @@ void register_traced(std::integer_sequence<int, I...>) {
 
 }  // namespace
 
-// --- the wide view (tools/recomp/fixes.py _wide_view) ---------------------------------------------------------------
-// The projection code, a camera at v1: wide_view_out after it derives the vertical view scale (+0xb4) from the
-// horizontal one (+0xb0): the horizontal one widened by aspect / (4:3), left there for the frame (the projection, the
-// culling). wide_view_in: the camera's own put back (before the projection reads it, and before the camera's logic
-// reads it to derive the next one).
+// --- the wide view (tools/recomp/fixes.py _wide_view, _render_window) ---------------------------------------------
+// As rac1-native's render_view_projection: the game's own projection (4:3) is the one the game's logic ever sees; a widened
+// one exists only while the frame is drawn. The projection code (a camera at v1) is the game's: wide_view_out, after it
+// derives the vertical view scale (+0xb4) from the horizontal one (+0xb0), widens the horizontal one by aspect / (4:3) in
+// the widened copy only. That copy (view_shadow) runs the whole projection function again on a copy of the context: when
+// the frame's drawing starts (view_window_open) and after each of the game's own projections while it draws
+// (wide_view_end). What it changed in memory is noted byte by byte, its 4:3 value with it, and put back when the drawing
+// ends (view_window_close; a byte written since by anything else is left), so the game's update reads its own view.
+// wide_view_in: the camera's own scale put back before the projection or the camera's logic reads it.
 namespace {
 std::atomic<float> g_view_aspect{4.0f / 3.0f};
 std::atomic<float> g_hud_aspect{0.0f};  // (set_hud_aspect)
+std::atomic<float> g_view_fov{1.0f};     // (set_view_fov) the field of view's scale, both angles
 std::atomic<bool> g_view_dirty{false};  // the setting changed: the projection derived again (wide_hud_scale)
 uint32_t g_wide_at = 0, g_wide_own = 0, g_wide = 0;  // the camera's +0xb0, its own scale, the one written (bits)
 std::array<std::pair<uint32_t, uint32_t>, 16> g_wide_seen{};  // the last scales written, with the own each was widened from
 uint32_t g_wide_next = 0;
 uint32_t g_projection = 0;  // the projection function (its address: the level's code), from its last call
+uint32_t g_side_own = 0, g_side_of = 0;  // the 4:3 side scale (+0xb8, bits) and the own +0xb0 it was derived from
+uint32_t g_wide_own_y = 0, g_wide_y = 0;  // the camera's own vertical scale (+0xb4) and the one written (the field of view)
+uint32_t g_side_own_y = 0, g_side_of_y = 0;  // its side scale (+0xbc) and the own +0xb4 it was derived from
+uint32_t g_side_moby = 0;  // (moby_side_in) the moby the pass draws in the side bands only
+int g_window = 0;          // the frame's drawing running (view_window_open .. close; nested calls counted)
+bool g_shadow = false;     // the widened copy of the projection running
+uint64_t g_window_vsync = 0;  // the vsync of the last drawing seen (none for a while: the game's own widened, see legacy)
+const bool g_wide_log = std::getenv("RAC2_WIDE_LOG") != nullptr;
+
+// the widened copy's scales over the game's: horizontal (the picture's shape and the field of view), vertical
+float view_scale_x() { return g_view_aspect.load(std::memory_order_relaxed) * 0.75f * g_view_fov.load(std::memory_order_relaxed); }
+float view_scale_y() { return g_view_fov.load(std::memory_order_relaxed); }
+bool view_scaled() { return std::fabs(view_scale_x() - 1.0f) > 0.0001f || std::fabs(view_scale_y() - 1.0f) > 0.0001f; }
+
+// The game's own projections are widened themselves (the view as before this, its state not kept) when no frame's drawing
+// has been seen for a few vsyncs: a screen drawn by another function than the frame's (none known yet), never a 4:3 world.
+bool wide_legacy() { return !g_shadow && kernel_vsyncs() > g_window_vsync + 4; }
+
+// The camera's side scale (+0xb8) for a horizontal scale `own` (+0xb0, bits), as the projection derives it: 1 / b(a(1, own)),
+// the game's own two functions run on a copy of the context (what they leave below the stack put back).
+uint32_t side_scale(const Ctx& c, uint32_t own, uint32_t a, uint32_t b) {
+    Ctx sub = c;
+    const uint32_t sp = static_cast<uint32_t>(sub.gpr[29].lo) & 0x01ffffffu;
+    if (sp < 0x400u) return 0;
+    std::array<uint8_t, 0x400> below;
+    std::memcpy(below.data(), ee_detail::g_ram + sp - 0x400u, below.size());
+    const VUState vu0 = vu0_sync();
+    sub.fpr[12] = 1.0f;
+    std::memcpy(&sub.fpr[13], &own, 4);
+    call(sub, a);
+    sub.fpr[12] = sub.fpr[0];
+    call(sub, b);
+    sub.fpr[20] = 1.0f;
+    I_DIV_S(sub, 0, 20, 0);
+    vu0_sync() = vu0;
+    std::memcpy(ee_detail::g_ram + sp - 0x400u, below.data(), below.size());
+    uint32_t r;
+    std::memcpy(&r, &sub.fpr[0], 4);
+    return r;
+}
 
 void wide_restore() {
     if (g_wide_at != 0 && rd<uint32_t>(g_wide_at) == g_wide) wr<uint32_t>(g_wide_at, g_wide_own);
     g_wide_at = 0;
 }
+
+// What the widened copy may write: per projection function, the RAM pages it changed in its first runs (the whole RAM
+// compared, kLearn times), the scratchpad, the stack below the caller's.
+constexpr int kLearn = 4;
+constexpr uint32_t kPage = 0x1000u, kStackBelow = 0x2000u;
+struct ShadowPages {
+    std::vector<uint32_t> pages;
+    int learned = 0;
+};
+std::map<uint32_t, ShadowPages> g_shadow_pages;
+std::vector<uint8_t> g_ram_copy;  // (learning)
+// the bytes the widened copies changed, by EE address (the scratchpad's at 0x70000000 ..): the 4:3 value, the widened
+std::map<uint32_t, std::pair<uint8_t, uint8_t>> g_undo;
+
+uint8_t* view_byte(uint32_t a) { return a >= SPR_BASE ? ee_detail::g_spr + (a - SPR_BASE) : ee_detail::g_ram + a; }
+
+void view_shadow(const Ctx& c) {
+    if (!view_scaled() || g_projection == 0 || g_shadow) return;
+    const uint32_t sp = static_cast<uint32_t>(c.gpr[29].lo) & 0x01ffffffu;
+    if (sp < kStackBelow) return;
+    ShadowPages& sh = g_shadow_pages[g_projection];
+    const bool learn = sh.learned < kLearn;
+    // the ranges compared: [first, end)
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;
+    for (uint32_t pg : sh.pages) ranges.push_back({pg, pg + kPage});
+    ranges.push_back({sp - kStackBelow, sp});
+    ranges.push_back({SPR_BASE, SPR_BASE + static_cast<uint32_t>(SPR_SIZE)});
+    std::vector<uint8_t> before;
+    for (const auto& [a, e] : ranges) before.insert(before.end(), view_byte(a), view_byte(a) + (e - a));
+    if (learn) {
+        g_ram_copy.resize(0x02000000u);
+        std::memcpy(g_ram_copy.data(), ee_detail::g_ram, g_ram_copy.size());
+    }
+    Ctx sub = c;
+    g_shadow = true;
+    call(sub, g_projection);
+    g_shadow = false;
+    if (learn) {
+        for (uint32_t pg = 0; pg < 0x02000000u; pg += kPage)
+            if (std::memcmp(g_ram_copy.data() + pg, ee_detail::g_ram + pg, kPage) != 0 && (pg + kPage <= sp - kStackBelow || pg >= sp) &&
+                std::find(sh.pages.begin(), sh.pages.end(), pg) == sh.pages.end()) {
+                // (a page found now: compared from the copy, put in the ranges for this run)
+                sh.pages.push_back(pg);
+                ranges.insert(ranges.begin(), {pg, pg + kPage});
+                before.insert(before.begin(), g_ram_copy.begin() + pg, g_ram_copy.begin() + pg + kPage);
+            }
+        if (++sh.learned == kLearn && g_wide_log)
+            std::fprintf(stderr, "[wide] projection %08x: its widened copy writes %zu page(s)\n", g_projection, sh.pages.size());
+    }
+    size_t at = 0;
+    for (const auto& [a, e] : ranges) {
+        const uint8_t* was = before.data() + at;
+        const uint8_t* now = view_byte(a);
+        // a byte noted before that this run left as the game's own: no longer the widened copy's
+        for (auto it = g_undo.lower_bound(a); it != g_undo.end() && it->first < e;)
+            it = was[it->first - a] == now[it->first - a] ? g_undo.erase(it) : std::next(it);
+        for (uint32_t i = 0; i < e - a;) {
+            if (i + 8 <= e - a && std::memcmp(was + i, now + i, 8) == 0) {
+                i += 8;
+                continue;
+            }
+            if (was[i] != now[i]) g_undo[a + i] = {was[i], now[i]};
+            ++i;
+        }
+        at += e - a;
+    }
+}
 }  // namespace
 
 void wide_view_in(Ctx&) { wide_restore(); }
 
-void wide_view_out(Ctx& c, uint32_t projection) {
+void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b) {
     g_projection = projection;
     const uint32_t cam = static_cast<uint32_t>(c.gpr[3].lo) + 0xb0u;
-    const float k = g_view_aspect.load(std::memory_order_relaxed) * 0.75f;
-    if (k <= 1.0001f) return;
+    const float k = view_scale_x(), ky = view_scale_y();
+    if (!view_scaled() || (!g_shadow && !wide_legacy())) return;
     g_wide_at = cam;
     g_wide_own = rd<uint32_t>(cam);
     // A scale this code widened, back in the camera as its own: the game kept a copy of the camera while widened (the
     // pause menu's) and put it back. Its own is the one it was widened from, or it would widen again at each such copy.
     for (const auto& [wide, own] : g_wide_seen)
         if (wide == g_wide_own && own != 0) {
-            static const bool log = std::getenv("RAC2_WIDE_LOG") != nullptr;
-            if (log)
+            if (g_wide_log)
                 std::fprintf(stderr, "[wide] vsync %llu: cam %08x widened scale %08x back, own %08x (ra %08x)\n",
                              static_cast<unsigned long long>(kernel_vsyncs()), cam, wide, own, static_cast<uint32_t>(c.gpr[31].lo));
             g_wide_own = own;
@@ -331,10 +446,44 @@ void wide_view_out(Ctx& c, uint32_t projection) {
     f *= k;
     std::memcpy(&g_wide, &f, 4);
     wr<uint32_t>(cam, g_wide);
+    // the vertical one (+0xb4, just derived from the own horizontal one) by the field of view
+    g_wide_own_y = rd<uint32_t>(cam + 4);
+    std::memcpy(&f, &g_wide_own_y, 4);
+    f *= ky;
+    std::memcpy(&g_wide_y, &f, 4);
+    wr<uint32_t>(cam + 4, g_wide_y);
+    if (g_side_of != g_wide_own || g_side_own == 0) {
+        g_side_own = side_scale(c, g_wide_own, side_a, side_b);
+        g_side_of = g_wide_own;
+    }
+    if (g_side_of_y != g_wide_own_y || g_side_own_y == 0) {  // (+0xbc: the same derivation from +0xb4)
+        g_side_own_y = side_scale(c, g_wide_own_y, side_a, side_b);
+        g_side_of_y = g_wide_own_y;
+    }
     if (g_wide_seen[g_wide_next].first != g_wide && g_wide_seen[(g_wide_next + 15) % 16].first != g_wide) {
         g_wide_seen[g_wide_next] = {g_wide, g_wide_own};
         g_wide_next = (g_wide_next + 1) % 16;
     }
+}
+
+// (the projection's return) one of the game's own while the frame is drawn: the widened copy after it
+void wide_view_end(Ctx& c) {
+    if (g_window > 0 && !g_shadow) view_shadow(c);
+}
+
+void view_window_open(Ctx& c) {
+    g_window_vsync = kernel_vsyncs();
+    if (g_window++ == 0) view_shadow(c);
+}
+
+void view_window_close(Ctx&) {
+    if (g_window == 0 || --g_window > 0) return;
+    for (const auto& [a, v] : g_undo) {
+        uint8_t* p = view_byte(a);
+        if (*p == v.second) *p = v.first;
+    }
+    g_undo.clear();
+    g_wide_at = 0;
 }
 
 
@@ -352,41 +501,74 @@ void wide_hud_scale(Ctx& c) {
         call(sub, g_projection);
         vu0_sync() = vu0;
     }
-    const float k = g_view_aspect.load(std::memory_order_relaxed) * 0.75f;
     uint32_t div;
     std::memcpy(&div, &c.fpr[0], 4);
-    if (k <= 1.0001f || g_wide_at == 0 || div != g_wide) return;
-    float f;
+    if (g_wide_at == 0 || div != g_wide || div == g_wide_own) return;
+    float f, w, own;
     std::memcpy(&f, &c.fpr[2], 4);
-    f *= k;
+    std::memcpy(&w, &g_wide, 4);
+    std::memcpy(&own, &g_wide_own, 4);
+    f *= w / own;
     std::memcpy(&c.fpr[2], &f, 4);
 }
 
+// The moby pass (rac1-native's 0x255d18 loop): vf2 the moby's position in the view (x, y made absolute), vf1.w its
+// radius; it is drawn when z * vf20.x - (|x| - r * vf22.x) and the same in y are not negative. Both again with the
+// game's own scales (+0xb0, +0xb8 and +0xb4, +0xbc as its projection has them), as the VU computes them.
+void moby_side_in(Ctx& c) {
+    g_side_moby = 0;
+    if (g_wide_at == 0 || g_side_own == 0) return;
+    const VUState& s = vu0_sync();
+    if (s.vf[20].u[0] != g_wide || s.vf[20].u[1] != g_wide_y) return;  // (not the widened camera's pass)
+    using namespace vun;
+    FlagRegs f;
+    const uint32_t own[2] = {g_wide_own, g_wide_own_y}, side[2] = {g_side_own, g_side_own_y};
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t v5 = macw(f, i, cop(own[i]) * cop(s.vf[2].u[2]));
+        const uint32_t v8 = macw(f, i, cop(side[i]) * cop(s.vf[1].u[3]));
+        const uint32_t v6 = macw(f, i, cop(s.vf[2].u[i]) - cop(v8));
+        const uint32_t v7 = macw(f, i, cop(v5) - cop(v6));
+        if ((v7 & 0x80000000u) != 0) g_side_moby = static_cast<uint32_t>(c.gpr[30].lo);
+    }
+}
+// (after the pass's store) a moby in the side bands only: +0x31 as the 4:3 pass leaves a moby it culls
+void moby_side_out(Ctx& c) {
+    if (g_side_moby != 0 && g_side_moby == static_cast<uint32_t>(c.gpr[30].lo)) wr<uint8_t>(g_side_moby + 0x31u, 0);
+    g_side_moby = 0;
+}
+
 void set_view_aspect(float aspect) {
-    aspect = std::clamp(aspect, 4.0f / 3.0f, 4.0f);
+    aspect = std::clamp(aspect, 4.0f / 3.0f, 32.0f / 9.0f);
     if (g_view_aspect.exchange(aspect, std::memory_order_relaxed) != aspect) g_view_dirty.store(true, std::memory_order_relaxed);
     gs::set_hud_squeeze(aspect * 0.75f);  // (the 2D keeps its shape)
     set_hud_aspect(g_hud_aspect.load(std::memory_order_relaxed));
 }
 float view_aspect() { return g_view_aspect.load(std::memory_order_relaxed); }
 
-// --- the HUD's side elements in a wide picture (tools/recomp/fixes.py _hud_sides) -------------------------------------
+void set_view_fov(float scale) {
+    scale = std::clamp(scale, 0.5f, 2.0f);
+    if (g_view_fov.exchange(scale, std::memory_order_relaxed) != scale) g_view_dirty.store(true, std::memory_order_relaxed);
+}
+
+// --- the HUD's elements in a wide picture (tools/recomp/fixes.py _hud_sides) -----------------------------------------
 // Two kinds of HUD element: the 13 slots (0x90 bytes each, the layout flags at +0x60: 4 anchored to the left, 8 to the
 // right, as the slot's slide-in offset reads them), and the widgets (the top bar's models, bars, sprites and texts: their place
 // on the 512 x 448 screen, y below 80: x 10 .. 64 for the left corner's, 440 .. 498 for the right's, the middle's in
-// between). Each side
-// element's packets, [cursor before, cursor after), are noted; the DMA hands them to the GS within the next vsyncs
-// (the packets are double-buffered: the same memory is written again two frames on), so a note lasts 2 vsyncs. The GS
-// replica moves those primitives toward the picture's side (gs::set_hud_side, Gs::squeeze_2d).
+// between). Each element's packets, [cursor before, cursor after), are noted; the DMA hands them to the GS within the next
+// vsyncs (the packets are double-buffered: the same memory is written again two frames on), so a note lasts 2 vsyncs. The
+// GS replica narrows every HUD primitive with the 2D, the HUD's 3D models among them (they are depth tested at depths
+// the world's effects have, which the 2D's narrowing otherwise leaves alone), and moves those of a side element toward
+// the picture's side (Options > Graphics > HUD; gs::set_hud_side, Gs::squeeze_2d).
 namespace {
 struct HudNote {
     uint32_t first, end;
-    uint8_t side;
+    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is)
     uint64_t vsync;
 };
 std::vector<HudNote> g_hud_notes;
 // The elements being drawn, outermost first (a slot, a widget inside it): the side (an element with none inherits its
-// parent's) and the cursor before it. Only the outermost element with a side notes its packets.
+// parent's) and the cursor before it. The outermost element with a side notes its packets with it; every other element
+// notes them as the HUD's (a note with a side wins where they overlap: hud_side_at).
 struct HudOpen {
     uint8_t side;
     uint32_t at;
@@ -395,6 +577,14 @@ std::vector<HudOpen> g_hud_open;
 bool hud_wide() {
     const float a = g_hud_aspect.load(std::memory_order_relaxed);
     return a > 4.0f / 3.0f + 0.001f && g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f;
+}
+bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f; }
+void hud_note(uint32_t first, uint32_t end, uint8_t side) {
+    const uint64_t now = kernel_vsyncs();
+    if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side)
+        g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
+    else
+        g_hud_notes.push_back({first, end, side, now});
 }
 void hud_begin(uint8_t side, uint32_t cursor) {
     if (g_hud_open.size() >= 16) g_hud_open.clear();  // (unbalanced: never expected)
@@ -405,15 +595,10 @@ void hud_end(uint32_t cursor) {
     if (g_hud_open.empty()) return;
     const HudOpen o = g_hud_open.back();
     g_hud_open.pop_back();
-    if (o.side == 0 || (!g_hud_open.empty() && g_hud_open.back().side != 0)) return;
     const uint32_t end = rd<uint32_t>(cursor) & 0x01ffffffu;
-    const uint64_t now = kernel_vsyncs();
-    if (end > o.at && end - o.at < 0x100000u) {
-        if (!g_hud_notes.empty() && g_hud_notes.back().end == o.at && g_hud_notes.back().side == o.side)
-            g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
-        else
-            g_hud_notes.push_back({o.at, end, o.side, now});
-    }
+    if (end <= o.at || end - o.at >= 0x100000u) return;
+    if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
+    else hud_note(o.at, end, 3);
 }
 }  // namespace
 
@@ -426,14 +611,14 @@ void set_hud_aspect(float aspect) {
 }
 
 void hud_slot_in(Ctx& c, uint32_t cursor) {
-    if (!hud_wide()) return g_hud_open.clear();
+    if (!view_wide()) return g_hud_open.clear();
     const uint32_t f = rd<uint32_t>(static_cast<uint32_t>(c.gpr[16].lo) + 0x60);  // (s0: the slot; a0 is set in the call's delay slot)
-    hud_begin((f & 4) != 0 ? 1 : (f & 8) != 0 ? 2 : 0, cursor);
+    hud_begin(!hud_wide() ? 0 : (f & 4) != 0 ? 1 : (f & 8) != 0 ? 2 : 0, cursor);
 }
 void hud_slot_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
 void hud_widget_in(Ctx& c, uint32_t cursor) {
-    if (!hud_wide()) return g_hud_open.clear();
+    if (!view_wide()) return g_hud_open.clear();
     const uint32_t place = rd<uint32_t>(static_cast<uint32_t>(c.gpr[4].lo));  // (a0: the widget; its place, x then y)
     const uint32_t xb = rd<uint32_t>(place), yb = rd<uint32_t>(place + 4);
     float x, y;
@@ -441,9 +626,27 @@ void hud_widget_in(Ctx& c, uint32_t cursor) {
     std::memcpy(&y, &yb, 4);
     // the top bar's corners (the weapon's at x 10 .. 64, the bolts' at 440 .. 498; health in the middle stays); the
     // quick select's ring (y 113 .. 298) and the menus' widgets (the pause menu's at x 124) are left where they are
-    hud_begin(y >= 80.0f ? 0 : x < 100.0f ? 1 : x > 420.0f ? 2 : 0, cursor);
+    hud_begin(!hud_wide() || y >= 80.0f ? 0 : x < 100.0f ? 1 : x > 420.0f ? 2 : 0, cursor);
 }
 void hud_widget_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+
+// the HUD's model draw (fixes.py _wide_hud), within a slot or a widget or not (the weapon's icon): its packets the HUD's,
+// in the 2D list and in the 3D one (the icons' models)
+namespace {
+uint32_t g_hud_model_3d = 0;  // the 3D packets' cursor when the model draw started
+}  // namespace
+void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
+    if (!view_wide()) return g_hud_open.clear();
+    hud_begin(0, cursor);
+    g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+}
+void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
+    hud_end(cursor);
+    if (!view_wide() || g_hud_model_3d == 0) return;
+    const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+    if (end > g_hud_model_3d && end - g_hud_model_3d < 0x100000u) hud_note(g_hud_model_3d, end, 3);
+    g_hud_model_3d = 0;
+}
 
 uint8_t hud_side_at(uint32_t a) {
     if (g_hud_notes.empty()) return 0;
@@ -451,9 +654,13 @@ uint8_t hud_side_at(uint32_t a) {
     if (g_hud_notes.front().vsync + 2 < now)
         g_hud_notes.erase(std::remove_if(g_hud_notes.begin(), g_hud_notes.end(), [now](const HudNote& n) { return n.vsync + 2 < now; }),
                           g_hud_notes.end());
+    uint8_t side = 0;
     for (const HudNote& n : g_hud_notes)
-        if (a >= n.first && a < n.end) return n.side;
-    return 0;
+        if (a >= n.first && a < n.end) {
+            if (n.side != 3) return n.side;
+            side = 3;
+        }
+    return side;
 }
 
 void trace_call(Ctx& c, uint32_t addr) {
