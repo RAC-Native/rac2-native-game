@@ -23,6 +23,16 @@ primitive) are narrowed while a movie plays; the game's own player's strips are 
 movies were zoomed by the view's widening (2.67 at 32:9: cut and blurred; `RAC2_MOVIE_FILL=1` still does that), the
 front end's pages were stretched. The main menu (its 3D behind the boxes) and the space flight to a planet stay wide.
 
+**The game's own 16:9 option** (Options, its byte 0x1a7bb1; `RAC2_GAME_WIDE=1` sets it in a test run) makes the
+game's frame 16:9 squeezed into 4:3, for a 16:9 TV: its view cropped vertically (the projection's +0xb4 times 0.75),
+its movies zoomed to fill the frame; its 2D (the HUD, the menus) is still drawn for 4:3 (it looked stretched on such a
+TV). With it the widened copy widens the view from 16:9 (the view's aspect over 16:9, not 4:3), the moby pass's own
+vertical test takes the game's 0.75, and the pictures keep a 16:9 box (`gs::set_picture_squeeze`: the view's aspect
+over the game's, polled at each frame drawn and each movie); the 2D keeps its 4:3 shape as without it. So at 32:9 the
+movies are pillarboxed 16:9, at 16:9 they fill the picture. There is no host setting for the movies' shape: it is the
+game's option, whose movies are made for it. Checked at 32:9 and 16:9 (the title loop, the main menu, level 1): every
+`rand` call the same in the two (424,356 to vsync 3,600).
+
 The HUD's 3D models (the health frame's icon, the weapon's icon, the pause menu's buttons) have a projection of their
 own, drawn by the EE as 2D, depth tested at depths the world's effects use too. Their horizontal scale is the game's
 own (`rc::wide_hud_scale`), and their primitives are narrowed with the 2D: what the model draw appends to the HUD's

@@ -638,6 +638,10 @@ std::atomic<float> g_hud_widen{1.0f};
 void set_hud_widen(float widen) { g_hud_widen.store(std::max(widen, 1.0f), std::memory_order_relaxed); }
 
 void set_hud_squeeze(float k) { g_hud_squeeze.store(std::max(k, 1.0f), std::memory_order_relaxed); }
+namespace {
+std::atomic<float> g_picture_squeeze{1.0f};
+}  // namespace
+void set_picture_squeeze(float k) { g_picture_squeeze.store(std::max(k, 1.0f), std::memory_order_relaxed); }
 float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 
 // (set_hud_squeeze) a 2D primitive narrowed about the screen's centre. Left alone, besides what is not drawn into a
@@ -724,7 +728,8 @@ void Gs::squeeze_2d(Primitive& p) {
                 for (const auto& [first, end] : *list)
                     if (tbp >= first && tbp < end) return;
     }
-    const float c = w * 0.5f, inv = 1.0f / k;
+    // (a picture to its own shape: set_picture_squeeze)
+    const float c = w * 0.5f, inv = 1.0f / (picture ? g_picture_squeeze.load(std::memory_order_relaxed) : k);
     if (g_movie_fill.load(std::memory_order_relaxed) && bits(s.prim, 0, 3) == 6 && bits(s.prim, 4, 1) != 0 &&
         bottom - top >= static_cast<float>(rows) * 0.5f) {  // a strip of the movie's picture: zoomed, the width kept
         const float cy = static_cast<float>(rows) * 0.5f;
@@ -1928,9 +1933,9 @@ void Gs::screen_transfer(uint32_t dbp) {
     p.v.resize(2);
     p.v[1].x = static_cast<float>(scr_bw_ * 64);
     p.v[1].y = static_cast<float>(scr_h_);
-    // a movie's picture loaded into the frame (the first movie's): in the wide picture it keeps its shape, narrowed as
-    // the 2D about the frame's centre (set_hud_squeeze; the frame holds nothing else then)
-    if (const float k = g_hud_squeeze.load(std::memory_order_relaxed); k > 1.0001f && g_movie_on.load(std::memory_order_relaxed)) {
+    // a movie's picture loaded into the frame (the first movie's): in the wide picture it keeps its shape (4:3, or 16:9
+    // with the game's option: set_picture_squeeze), narrowed about the frame's centre (the frame holds nothing else then)
+    if (const float k = g_picture_squeeze.load(std::memory_order_relaxed); k > 1.0001f && g_movie_on.load(std::memory_order_relaxed)) {
         const float c = p.v[1].x * 0.5f;
         p.v[0].x = c - c / k;
         p.v[1].x = c + c / k;

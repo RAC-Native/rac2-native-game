@@ -26,6 +26,7 @@
 namespace rac2::rc {
 
 namespace {
+void picture_squeeze_update();  // (the wide view, below)
 
 // front 0x34ef58 play_movie(a0, a1, a2, a3, t0, t1): opens the movie (0x34f408: the IPU, the decoding thread,
 // the stream's reads), plays it (0x34f048), closes it (0x34f690). It returns 1 when the player skipped the movie
@@ -88,6 +89,7 @@ struct GamePictures {
         sub.gpr[4] = c.gpr[9];
         sub.gpr[5] = c.gpr[9];
         call(sub, player.display);
+        picture_squeeze_update();
         gs::set_movie_fill(true);
     }
     ~GamePictures() {
@@ -318,7 +320,11 @@ uint64_t g_window_vsync = 0;  // the vsync of the last drawing seen (none for a 
 const bool g_wide_log = std::getenv("RAC2_WIDE_LOG") != nullptr;
 
 // the widened copy's scales over the game's: horizontal (the picture's shape and the field of view), vertical
-float view_scale_x() { return g_view_aspect.load(std::memory_order_relaxed) * 0.75f * g_view_fov.load(std::memory_order_relaxed); }
+// The game's own 16:9 option (Options; its byte 0x1a7bb1, in every image's code): its frame is then 16:9 squeezed into the
+// 4:3 frame (anamorphic: its view cropped vertically, its movies zoomed), the 2D still drawn for 4:3.
+bool game_wide() { return ee_detail::g_ram != nullptr && rd<uint8_t>(0x1a7bb1u) != 0; }  // (no RAM yet: the setting at the start)
+float game_aspect() { return game_wide() ? 16.0f / 9.0f : 4.0f / 3.0f; }
+float view_scale_x() { return g_view_aspect.load(std::memory_order_relaxed) / game_aspect() * g_view_fov.load(std::memory_order_relaxed); }
 float view_scale_y() { return g_view_fov.load(std::memory_order_relaxed); }
 bool view_scaled() { return std::fabs(view_scale_x() - 1.0f) > 0.0001f || std::fabs(view_scale_y() - 1.0f) > 0.0001f; }
 
@@ -452,6 +458,15 @@ void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b
     f *= ky;
     std::memcpy(&g_wide_y, &f, 4);
     wr<uint32_t>(cam + 4, g_wide_y);
+    if (game_wide()) {  // the game's 16:9 then narrows the vertical one by 0x3f400001 (0.75): as the pass sees them
+        Ctx m = c;
+        std::memcpy(&m.fpr[1], "\x01\x00\x40\x3f", 4);
+        for (uint32_t* v : {&g_wide_y, &g_wide_own_y}) {
+            std::memcpy(&m.fpr[0], v, 4);
+            I_MUL_S(m, 0, 0, 1);
+            std::memcpy(v, &m.fpr[0], 4);
+        }
+    }
     if (g_side_of != g_wide_own || g_side_own == 0) {
         g_side_own = side_scale(c, g_wide_own, side_a, side_b);
         g_side_of = g_wide_own;
@@ -473,6 +488,7 @@ void wide_view_end(Ctx& c) {
 
 void view_window_open(Ctx& c) {
     g_window_vsync = kernel_vsyncs();
+    picture_squeeze_update();
     if (g_window++ == 0) view_shadow(c);
 }
 
@@ -541,9 +557,16 @@ void set_view_aspect(float aspect) {
     aspect = std::clamp(aspect, 4.0f / 3.0f, 32.0f / 9.0f);
     if (g_view_aspect.exchange(aspect, std::memory_order_relaxed) != aspect) g_view_dirty.store(true, std::memory_order_relaxed);
     gs::set_hud_squeeze(aspect * 0.75f);  // (the 2D keeps its shape)
+    picture_squeeze_update();
     set_hud_aspect(g_hud_aspect.load(std::memory_order_relaxed));
 }
 float view_aspect() { return g_view_aspect.load(std::memory_order_relaxed); }
+
+namespace {
+// the pictures' (the movies', the front end's pages) narrowing: to their own shape, 4:3, or 16:9 with the game's option
+// (its movies made for it); polled where the game's option may have changed (a frame drawn, a movie started)
+void picture_squeeze_update() { gs::set_picture_squeeze(g_view_aspect.load(std::memory_order_relaxed) / game_aspect()); }
+}  // namespace
 
 void set_view_fov(float scale) {
     scale = std::clamp(scale, 0.5f, 2.0f);

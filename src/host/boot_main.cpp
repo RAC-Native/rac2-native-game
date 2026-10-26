@@ -111,6 +111,9 @@ int main(int argc, char** argv) {
                 std::fclose(out);
             }
         }
+        // (testing) RAC2_GAME_WIDE=1: the game's own 16:9 option (Options > Display; its byte 0x1a7bb1) set, every vsync
+        static const bool game_wide = std::getenv("RAC2_GAME_WIDE") != nullptr && std::atoi(std::getenv("RAC2_GAME_WIDE")) != 0;
+        if (game_wide) rac2::ee_detail::g_ram[0x1a7bb1] = 1;
         // (testing) RAC2_ASPECT_AT=<vsync>:<aspect>: the setting changed there, as the window's menu changes it
         static const char* aspect_at = std::getenv("RAC2_ASPECT_AT");
         if (aspect_at != nullptr && std::atoi(aspect_at) == f + 1 && std::strchr(aspect_at, ':') != nullptr)
