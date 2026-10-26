@@ -1,5 +1,6 @@
 // The frame's moby scene (moby_draw.h): the draw observer's records, per frame.
 #include "game/moby_draw.h"
+#include "game/moby_native.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +51,7 @@ void moby_scene_init() {
 }
 
 void moby_scene_begin_frame() {
+    moby_native_begin_frame();
     if (g_moby_draw_observer != on_draw) return;
     g_scene.swap(g_building);
     g_building.clear();

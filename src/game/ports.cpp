@@ -1,5 +1,6 @@
 // See ports.h.
 #include "game/moby_draw.h"
+#include "game/moby_native.h"
 #include "game/ports.h"
 #include "game/vu1_moby.h"
 
@@ -22,6 +23,7 @@ void ports_register() {
     moby_pass_register();
     moby_draw_loop_register();
     moby_scene_init();
+    moby_native_init();  // (after the scene: its observer chained after the scene's)
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)
     vu1::register_hand_port(0xe69a22593ba80e82ull, 0x000, 0x123, 754, 0xf5960e4b4a282ec6ull, 1u << 13, vu1_tie_instance, "tie instance");
     // (the shrub draw keeps vi11 / vi12, the class; vf17 / vf28, the buffers; vf18..vf22 as its pipeline leaves them)
@@ -32,6 +34,11 @@ void ports_register() {
     vu1::register_hand_port(0x7cd6461a1108d0efull, 0x00e, 0x43, 1218, 0x3da36d8b839afe72ull, 0,
                             [](VUState& s, const std::function<void(uint32_t)>& kick) { return moby::draw_e(s, kick, vu1::run_original); },
                             "moby", (0xffu << 17) | (3u << 27));
+    // (the MRP's native mobys, runtime/mrp/moby_native.h: the clipping start too, its chunks drawn by the GPU; otherwise the
+    // generated port)
+    vu1::register_hand_port(0x7cd6461a1108d0efull, 0x00a, 0x43, 1218, 0x3da36d8b839afe72ull, 0,
+                            [](VUState& s, const std::function<void(uint32_t)>& kick) { return moby::draw_a(s, kick, vu1::run_original, vu1::run_original_at); },
+                            "moby clip", (0xffu << 17) | (3u << 27));
     // (the tfrag program's starts, docs/mrp-roadmap.md: the generated port still runs them, their packets made from records
     // where RAC2_MRP_TFRAG asks; the morphed levels through the emitter 0x45d, the far ones through 0x652)
     for (const uint32_t start : {0x008u, 0x00au, 0x00eu, 0x010u})

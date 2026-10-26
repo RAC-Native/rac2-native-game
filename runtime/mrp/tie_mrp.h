@@ -12,6 +12,7 @@
 #include <runtime/vu/vu_native_fast.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace rac2::gs {
@@ -19,6 +20,9 @@ struct Vertex;
 }
 
 namespace rac2::mrp {
+
+struct MobyNativeChunk;  // (moby_native.h)
+
 
 // a result clamped as the MAC flag update does (fin, without the flags)
 inline vun::I4 tie_clampv(vun::I4 v) {
@@ -136,6 +140,9 @@ struct TieDraw {
     vun::I4 off = _mm_setzero_si128();
     uint32_t num = 0, fog_adc = 0;
     std::vector<uint32_t> mv;
+    // (a moby chunk drawn natively, moby_native.h: its moby's pose and its occurrences' slots; mv and col are then the CPU
+    // reference's, for the checks)
+    std::shared_ptr<const MobyNativeChunk> native;
 };
 // A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
 // rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)

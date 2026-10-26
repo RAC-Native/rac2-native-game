@@ -15,6 +15,10 @@ using Original = std::function<void(VUState&, const Kick&)>;
 
 // The draw of the moby chunk VU1 memory holds, as the program would make it; false: left to the original (nothing done)
 bool draw_e(VUState& s, const Kick& kick, const Original& original);
+// the original run from another start (vu1::run_original_at)
+using OriginalAt = std::function<void(VUState&, uint32_t, const Kick&)>;
+// (the MRP's native mobys) the clipping start 0x00a: a marked moby's chunk drawn natively; false: left to the original
+bool draw_a(VUState& s, const Kick& kick, const Original& original, const OriginalAt& original_at);
 
 // (testing) templates made, calls drawn from one, structures the original was left with
 struct Counts {

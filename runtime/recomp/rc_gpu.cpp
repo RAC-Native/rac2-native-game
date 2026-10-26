@@ -7,6 +7,7 @@
 #include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/gs/gs_raster.h>
@@ -79,7 +80,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -899,9 +900,10 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
 }
 
 // (the MRP, mrp::g_moby_sink: the VU1 stage's thread) a moby chunk handed on as its record: its template, numerator, fogs, serial and
-// occurrences' count, rows and offset (seven quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword)
+// occurrences' count, rows and offset, its native data (a pointer to a copy of TieDraw::native, or 0) (eight quadwords), its
+// occurrences (two quadwords each), its colours (RGBA, four to a quadword)
 void moby_put(const mrp::TieDraw& d) {
-    alignas(16) uint32_t head[28] = {};
+    alignas(16) uint32_t head[32] = {};
     const uint64_t t = reinterpret_cast<uintptr_t>(d.t);
     head[0] = static_cast<uint32_t>(t);
     head[1] = static_cast<uint32_t>(t >> 32);
@@ -916,17 +918,22 @@ void moby_put(const mrp::TieDraw& d) {
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), d.m.r2);
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[20]), d.m.r3c);
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[24]), d.off);
+    if (d.native != nullptr) {
+        const uint64_t nat = reinterpret_cast<uintptr_t>(new std::shared_ptr<const mrp::MobyNativeChunk>(d.native));
+        head[28] = static_cast<uint32_t>(nat);
+        head[29] = static_cast<uint32_t>(nat >> 32);
+    }
     const size_t n = d.t->nocc;
     thread_local std::vector<uint32_t> body;
     body.assign(n * 8 + (n + 3) / 4 * 4, 0);
     std::memcpy(body.data(), d.mv.data(), n * 32);
     std::memcpy(body.data() + n * 8, d.col.data(), n * 4);
-    g_gs_thread.gs_.put(Stage::kMoby, head, 7, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+    g_gs_thread.gs_.put(Stage::kMoby, head, 8, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
 }
 // (the GS stage's thread) a record of moby_put back as a chunk
 std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
     auto in = std::make_shared<mrp::TieDraw>();
-    uint32_t head[28];
+    uint32_t head[32];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
     in->num = head[2];
@@ -939,10 +946,15 @@ std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
     in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
     in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[20]));
     in->off = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[24]));
+    if (const uint64_t nat = head[28] | static_cast<uint64_t>(head[29]) << 32; nat != 0) {
+        auto* p = reinterpret_cast<std::shared_ptr<const mrp::MobyNativeChunk>*>(static_cast<uintptr_t>(nat));
+        in->native = std::move(*p);
+        delete p;
+    }
     in->mv.resize(n * 8);
-    std::memcpy(in->mv.data(), d + 7 * 16, n * 32);
+    std::memcpy(in->mv.data(), d + 8 * 16, n * 32);
     in->col.resize(n);
-    std::memcpy(in->col.data(), d + 7 * 16 + n * 32, n * 4);
+    std::memcpy(in->col.data(), d + 8 * 16 + n * 32, n * 4);
     return in;
 }
 
@@ -1087,6 +1099,12 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
 }
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     // (a HUD side marker goes on in its place: rc::hud_side_at)
+    if (k == Stage::kMobyMark) {  // (the MRP's native mobys: the moby program's next starts are this moby's parts)
+        uint64_t m;
+        std::memcpy(&m, d, 8);
+        mrp::moby_native_mark(reinterpret_cast<mrp::MobyNativeMoby*>(static_cast<uintptr_t>(m)));
+        return;
+    }
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
 }
@@ -1124,6 +1142,22 @@ void hud_mark(const uint8_t* data) {
     else gs::gs_global().set_hud_side(side);
 }
 
+// (the MRP's native mobys, runtime/mrp/moby_native.h) the data of a moby's chain, the first sent: its mark ahead of it, to the VU1
+// stage (or VU1 itself, on this thread)
+void moby_mark(const uint8_t* data) {
+    if (mrp::g_moby_native_at == nullptr) return;
+    const uint8_t* ram = ee_detail::g_ram;
+    mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x2000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
+    if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    if (m == nullptr) return;
+    if (g_gs_thread.vu()) {
+        alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(m), 0};
+        g_gs_thread.put(Stage::kMobyMark, q, 1, 0);
+    } else {
+        mrp::moby_native_mark(m);
+    }
+}
+
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
     if (gs::g_xfer_trace && !tag && qwc >= 64) {
@@ -1138,6 +1172,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         return;
     }
     hud_mark(data);
+    moby_mark(data);
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
@@ -1507,6 +1542,7 @@ void gpu_stop() {
     g_gs_thread.stop();
     gs::gs_global().set_gif_out(nullptr);
     if (g_pass_on.exchange(false)) pass_report();
+    mrp::moby_native_report();
 }
 
 uint64_t gpu_primitives() { return g_prims; }

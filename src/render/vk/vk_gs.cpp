@@ -18,6 +18,7 @@
 #include "render/vk/vk_tfrag.h"
 
 #include <runtime/gs/gs_raster.h>
+#include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -73,6 +74,9 @@ constexpr std::uint64_t kTfragProgram = 0xf42c16b8b9f7e9f8ull;  // (the tfrag pr
 constexpr std::uint64_t kMobyProgram = 0x7cd6461a1108d0efull, kMobyClipProgram = 0x3da36d8b839afe72ull;  // (the moby program's codes)
 const std::uint32_t kMrpTieVert[] = {
 #include "mrp_tie.vert.spv.inc"
+};
+const std::uint32_t kMrpTieCheckVert[] = {
+#include "mrp_tie_check.vert.spv.inc"
 };
 const std::uint32_t kMrpGsVert[] = {
 #include "mrp_gs.vert.spv.inc"
@@ -255,6 +259,10 @@ private:
         std::uint64_t tie_serial = 0;
         std::uint32_t tie_index = 0;
         std::vector<gs::Vertex> tie_expect;
+        // (the MRP's native mobys) the mobys' poses written into tie_inst (by the moby's serial), the normal table's
+        std::unordered_map<std::uint64_t, std::uint32_t> moby_skins;
+        const void* moby_normals = nullptr;
+        std::uint32_t moby_normals_at = 0;
     };
     struct Present {
         Image img;
@@ -393,6 +401,7 @@ private:
     VkDeviceSize tie_tpl_off_ = 0;
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
     std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
+    std::uint64_t st_moby_native_ = 0;  // (the MRP's native mobys: chunks drawn so)
     gs::Primitive one_;  // (draw_split: one triangle of a run)
     // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
     struct CovSpan {
@@ -910,6 +919,8 @@ void VkGs::begin_slot() {
     if (tfrag_gpu_) tfrag_.begin(slot_i_);
     s.tie_off = 0;
     s.tie_serial = 0;
+    s.moby_skins.clear();
+    s.moby_normals = nullptr;
     vkResetCommandPool(dev_, s.pool, 0);
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1095,8 +1106,8 @@ Rt* VkGs::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t
 // (the MRP's frame) its vertex shaders: mrp_tie.vert, mrp_gs.vert (the depth from 1 / w)
 bool VkGs::mrp_init() {
     auto sm = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    sm.codeSize = sizeof kMrpTieVert;
-    sm.pCode = kMrpTieVert;
+    sm.codeSize = tie_verify_ ? sizeof kMrpTieCheckVert : sizeof kMrpTieVert;  // (RAC2_MRP_TIE_VERIFY: the vertices written for the check)
+    sm.pCode = tie_verify_ ? kMrpTieCheckVert : kMrpTieVert;
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_tie_vert_) != VK_SUCCESS) return false;
     sm.codeSize = sizeof kMrpGsVert;
     sm.pCode = kMrpGsVert;
@@ -2045,7 +2056,40 @@ std::uint32_t VkGs::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
     if (s.tie_serial == d.serial) return s.tie_index;
     if (d.t->moby) {  // (rows, header, offset, ADC's fog, then two quadwords per occurrence, then the colours)
         const std::size_t n = d.t->nocc;
-        const VkDeviceSize bytes = (7 + 2 * n + (n + 3) / 4) * 16;
+        // (natively: then two quadwords per occurrence, its slot's geometry; the header's third word bit 30, the fourth quadword
+        // the moby's pose (below) and the geometry's places, bit 0 of its w a clipping chunk)
+        const mrp::MobyNativeChunk* nat = d.native.get();
+        if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom.size() < n * 8)) nat = nullptr;
+        std::uint32_t skin_at = 0;
+        if (nat != nullptr) {
+            // (the normal table, 128 quadwords, once a slot; the pose once a moby: its 8 light rows, (flat colour, joints, the
+            // table's place), its joints' rows)
+            const mrp::MobyNativeSkin& k = *nat->skin;
+            if (s.moby_normals != k.normals.get()) {
+                if (s.tie_off + 128 * 16 > s.tie_inst.size) return UINT32_MAX;
+                std::memcpy(s.tie_inst.ptr + s.tie_off, k.normals->data(), 128 * 16);
+                s.moby_normals = k.normals.get();
+                s.moby_normals_at = static_cast<std::uint32_t>(s.tie_off / 16);
+                s.tie_off += 128 * 16;
+            }
+            auto it = s.moby_skins.find(nat->skin_serial);
+            if (it == s.moby_skins.end()) {
+                const std::size_t nj = k.joints.size() / 16;
+                const VkDeviceSize sb = (9 + 4 * nj) * 16;
+                if (s.tie_off + sb > s.tie_inst.size) return UINT32_MAX;
+                std::uint8_t* q = s.tie_inst.ptr + s.tie_off;
+                std::memcpy(q, k.light, 128);
+                const std::uint32_t hd[4] = {k.flat, static_cast<std::uint32_t>(nj), s.moby_normals_at, 0};
+                std::memcpy(q + 128, hd, 16);
+                std::memcpy(q + 144, k.joints.data(), nj * 64);
+                skin_at = static_cast<std::uint32_t>(s.tie_off / 16);
+                s.moby_skins[nat->skin_serial] = skin_at;
+                s.tie_off += sb;
+            } else {
+                skin_at = it->second;
+            }
+        }
+        const VkDeviceSize bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 2 * n : 0)) * 16;
         if (s.tie_off + bytes > s.tie_inst.size || d.mv.size() < n * 8 || d.col.size() < n) return UINT32_MAX;
         std::uint8_t* q = s.tie_inst.ptr + s.tie_off;
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q), d.m.r0);
@@ -2053,12 +2097,18 @@ std::uint32_t VkGs::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 32), d.m.r2);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 48), d.m.r3c);
         const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
-        const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u, static_cast<std::uint32_t>((index + 7 + 2 * n) * 4), d.fog_adc, 0, 0, 0};
+        const std::uint32_t geom_at = static_cast<std::uint32_t>(index + 7 + 2 * n + (n + 3) / 4);
+        const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u | (nat != nullptr ? 0x40000000u : 0u), static_cast<std::uint32_t>((index + 7 + 2 * n) * 4),
+                                    d.fog_adc, skin_at, geom_at, nat != nullptr && nat->clip ? 1u : 0u};
         std::memcpy(q + 64, h, 16);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
         std::memcpy(q + 96, h + 4, 16);
         std::memcpy(q + 112, d.mv.data(), n * 32);
         std::memcpy(q + 112 + n * 32, d.col.data(), n * 4);
+        if (nat != nullptr) {
+            std::memcpy(s.tie_inst.ptr + std::size_t{geom_at} * 16, nat->geom.data(), n * 32);
+            ++st_moby_native_;
+        }
         s.tie_off += bytes;
         s.tie_serial = d.serial;
         s.tie_index = index;

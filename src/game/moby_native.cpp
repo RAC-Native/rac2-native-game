@@ -1,0 +1,346 @@
+// The game's side of the MRP's native mobys (moby_native.h, runtime/mrp/moby_native.h).
+//
+// Per moby the draw loop drew (its observer, chained after the moby scene's): the chain's range in the packet buffer and the
+// ring record. At the record's skinning (moby_skin.cpp): the pose (the joints on the scratchpad), the light rows and flat colour,
+// and the record's parts, each part's vertex data matched with its class's asset by content and resolved into slots (the VU0
+// matrix each slot is skinned with, through the stores of the parts before it: rac1-native's resolve_lod). When the DMA sends
+// the chain to VIF1 (rc_gpu.cpp vif1_sink), the moby's mark goes ahead of it.
+#include "game/moby_draw.h"
+#include "game/moby_native.h"
+
+#include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/moby_native.h>
+#include <runtime/mrp/texture_assets.h>
+#include <formats/mrp_mobys.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+namespace rac2::game {
+
+namespace {
+
+const uint8_t* ram(uint32_t a) { return ee_detail::g_ram + (a & 0x1ffffffu); }
+template <class T>
+T rd_(uint32_t a) {
+    T v;
+    std::memcpy(&v, ram(a), sizeof v);
+    return v;
+}
+uint64_t fnv(const uint8_t* b, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 0x100000001b3ull;
+    return h ^ n;
+}
+
+// ---- the assets: every part's vertex data, by content ----
+
+struct Ref {
+    uint16_t file, cls, packet;
+};
+std::vector<std::string> g_files;
+std::unordered_map<uint64_t, Ref> g_index;
+std::atomic<bool> g_ready{false};
+std::map<uint16_t, std::vector<formats::MobyClass>> g_loaded;  // (the game's thread only, once the index is built)
+std::unordered_map<uint64_t, std::shared_ptr<const mrp::SkinPacket>> g_decoded;  // by the content's hash
+
+void build_index(std::filesystem::path dir) {
+    std::vector<std::filesystem::path> paths;
+    for (int l = 0; l <= 30; ++l) paths.push_back(dir / ("level" + std::to_string(l)) / "mobys.mrpm");
+    for (int k = 0; k < 64; ++k) paths.push_back(dir / "armor" / ("armor" + std::to_string(k) + ".mrpm"));
+    paths.push_back(dir / "gadgets" / "gadgets.mrpm");
+    size_t packets = 0;
+    std::error_code ec;
+    for (const auto& p : paths) {
+        if (!std::filesystem::is_regular_file(p, ec)) continue;
+        std::vector<formats::MobyClass> cs;
+        std::string error;
+        if (!formats::read_mobys(p.string(), cs, error)) continue;
+        const auto file = static_cast<uint16_t>(g_files.size());
+        g_files.push_back(p.string());
+        for (size_t c = 0; c < cs.size() && c < 0xffff; ++c)
+            for (size_t k = 0; k < cs[c].packets.size() && k < 0xffff; ++k) {
+                const auto& v = cs[c].packets[k].vdata;
+                if (v.empty()) continue;
+                g_index.emplace(fnv(v.data(), v.size()), Ref{file, static_cast<uint16_t>(c), static_cast<uint16_t>(k)});
+                ++packets;
+            }
+    }
+    std::fprintf(stderr, "[mrp-mobys] the mobys' assets: %zu parts (%zu distinct) from %zu files\n", packets, g_index.size(), g_files.size());
+    g_ready.store(true, std::memory_order_release);
+}
+
+// the asset's part whose vertex data is the `qwc` quadwords at `vd` (null: none, or the index not built yet)
+struct AddrEntry {
+    uint32_t qwc = 0;
+    uint8_t head[64] = {}, tail[16] = {};
+    std::shared_ptr<const mrp::SkinPacket> pk;
+};
+std::unordered_map<uint32_t, AddrEntry> g_by_addr;
+uint64_t g_no_asset = 0;
+
+std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc) {
+    if (qwc == 0 || !g_ready.load(std::memory_order_acquire)) return nullptr;
+    const uint8_t* b = ram(vd);
+    const size_t n = size_t{qwc} * 16;
+    const size_t nh = std::min<size_t>(64, n);
+    auto it = g_by_addr.find(vd);
+    if (it != g_by_addr.end() && it->second.qwc == qwc && std::memcmp(it->second.head, b, nh) == 0 && std::memcmp(it->second.tail, b + n - 16, 16) == 0)
+        return it->second.pk;
+    if (g_by_addr.size() > 65536) g_by_addr.clear();
+    AddrEntry& e = g_by_addr[vd];
+    e.qwc = qwc;
+    std::memcpy(e.head, b, nh);
+    std::memcpy(e.tail, b + n - 16, 16);
+    e.pk.reset();
+    const uint64_t h = fnv(b, n);
+    auto d = g_decoded.find(h);
+    if (d != g_decoded.end()) return e.pk = d->second;
+    const auto r = g_index.find(h);
+    if (r == g_index.end()) {
+        ++g_no_asset;
+        return nullptr;
+    }
+    auto& cs = g_loaded[r->second.file];
+    if (cs.empty()) {
+        std::string error;
+        if (!formats::read_mobys(g_files[r->second.file], cs, error)) std::fprintf(stderr, "[mrp-mobys] %s\n", error.c_str());
+    }
+    if (r->second.cls >= cs.size() || r->second.packet >= cs[r->second.cls].packets.size()) return nullptr;
+    const auto& v = cs[r->second.cls].packets[r->second.packet].vdata;
+    if (v.size() != n || std::memcmp(v.data(), b, n) != 0) return nullptr;  // (a hash's collision)
+    auto pk = std::make_shared<mrp::SkinPacket>();
+    if (!mrp::skin_decode(v.data(), qwc, *pk)) return nullptr;
+    g_decoded.emplace(h, pk);
+    return e.pk = pk;
+}
+
+// ---- a record's parts resolved (rac1-native's resolve_lod, Going Commando's records) ----
+
+// one VU0 matrix as the skinning leaves it in VU0's memory: a joint (n 1) or a blend (n 2 / 3), row `row` of store `origin`
+struct Vu0Mat {
+    uint8_t n = 0, joint[3] = {}, weight[3] = {};
+    int origin = -1;
+    int8_t row = -1;
+};
+
+using Parts = std::vector<std::shared_ptr<const mrp::MobyNativePart>>;
+void resolve(const std::vector<std::shared_ptr<const mrp::SkinPacket>>& pks, Parts& out) {
+    std::array<Vu0Mat, 256> mem{};
+    int stores = 0;
+    std::array<mrp::MobyNativeSlot, 512> cache{};
+    std::array<bool, 512> cached{};
+    auto store = [&](uint8_t at, const Vu0Mat& m) {
+        ++stores;
+        for (int r = 0; r < 4; ++r) {
+            Vu0Mat& x = mem[static_cast<uint8_t>(at + r)];
+            x = m;
+            x.origin = stores;
+            x.row = static_cast<int8_t>(r);
+        }
+    };
+    auto read = [&](uint8_t at, Vu0Mat& m) {
+        const Vu0Mat& x = mem[at];
+        bool ok = x.n != 0 && x.row == 0;
+        for (int r = 1; r < 4 && ok; ++r) ok = mem[static_cast<uint8_t>(at + r)].origin == x.origin && mem[static_cast<uint8_t>(at + r)].row == r;
+        m = ok ? x : Vu0Mat{};
+        return ok;
+    };
+    out.clear();
+    for (const auto& pk : pks) {
+        if (pk == nullptr) {  // (a part without its asset: what it stores is not known, so neither is what reads it after)
+            mem = {};
+            cached = {};
+            out.push_back(nullptr);
+            continue;
+        }
+        auto part = std::make_shared<mrp::MobyNativePart>();
+        part->slots.resize(pk->n_slots);
+        bool ok = true;
+        for (const auto& mt : pk->matrix_transfers) {
+            Vu0Mat j;
+            j.n = 1;
+            j.joint[0] = mt[0];
+            store(mt[1], j);
+        }
+        for (size_t v = 0; v < pk->vertices.size(); ++v) {
+            const mrp::SkinVertex& sv = pk->vertices[v];
+            mrp::MobyNativeSlot s;
+            std::memcpy(s.pos, sv.pos, sizeof s.pos);
+            s.normal[0] = sv.normal[0];
+            s.normal[1] = sv.normal[1];
+            if (sv.kind == mrp::SkinKind::Single || sv.kind == mrp::SkinKind::TwoWay) {
+                Vu0Mat j;
+                j.n = 1;
+                j.joint[0] = sv.joint;
+                store(sv.store, j);
+            }
+            if (sv.kind == mrp::SkinKind::Single) {
+                Vu0Mat m;
+                if (read(sv.src[0], m)) {
+                    s.n = m.n;
+                    std::memcpy(s.joint, m.joint, 3);
+                    std::memcpy(s.weight, m.weight, 3);
+                }
+            } else {
+                const int nw = sv.kind == mrp::SkinKind::TwoWay ? 2 : 3;
+                Vu0Mat blend;
+                blend.n = static_cast<uint8_t>(nw);
+                for (int k = 0; k < nw; ++k) {
+                    Vu0Mat m;
+                    if (!read(sv.src[k], m) || m.n != 1) {  // (a blend of a blend: not met; counted as not resolved)
+                        blend.n = 0;
+                        break;
+                    }
+                    blend.joint[k] = m.joint[0];
+                    blend.weight[k] = sv.weight[k];
+                }
+                s.n = blend.n;
+                std::memcpy(s.joint, blend.joint, 3);
+                std::memcpy(s.weight, blend.weight, 3);
+                store(sv.blend_store, blend.n != 0 ? blend : Vu0Mat{});
+            }
+            ok = ok && s.n != 0;
+            if (v < part->slots.size()) part->slots[v] = s;
+            cache[sv.cache_index & 0x1ff] = s;
+            cached[sv.cache_index & 0x1ff] = s.n != 0;
+        }
+        for (size_t d = 0; d < pk->duplicates.size(); ++d) {
+            const size_t s = pk->vertices.size() + d;
+            if (s >= part->slots.size()) break;
+            const uint16_t ci = pk->duplicates[d] & 0x1ff;
+            if (!cached[ci]) ok = false;  // (a vertex of a record before this one)
+            part->slots[s] = cache[ci];
+        }
+        for (uint32_t s = pk->n_slots - pk->tail; s < pk->n_slots; ++s) part->slots[s].tail = 1;
+        part->ok = ok;
+        out.push_back(std::move(part));
+    }
+}
+
+struct RecordKey {
+    std::vector<const mrp::SkinPacket*> pks;
+    bool operator==(const RecordKey& o) const { return pks == o.pks; }
+};
+struct RecordKeyHash {
+    size_t operator()(const RecordKey& k) const {
+        uint64_t h = 0x84222325cbf29ce4ull;
+        for (const auto* p : k.pks) h = (h ^ reinterpret_cast<uintptr_t>(p)) * 0x100000001b3ull;
+        return static_cast<size_t>(h);
+    }
+};
+std::unordered_map<RecordKey, Parts, RecordKeyHash> g_records;
+
+// ---- the frame's mobys, by their chain's addresses ----
+
+struct Entry {
+    uint32_t end = 0, ring = 0;
+    uint64_t frame = 0;
+    bool marked = false;
+    std::shared_ptr<const mrp::MobyNativeMoby> m;  // (from its skinning; null: none yet)
+};
+std::map<uint32_t, Entry> g_entries;  // by the chain's first address
+std::unordered_multimap<uint32_t, uint32_t> g_by_ring;  // this frame's: ring record -> chain's first address
+uint64_t g_frame = 0, g_serial = 0;
+MobyDrawObserver g_prev = nullptr;
+std::shared_ptr<const std::array<float, 512>> g_normals;
+
+void on_draw(const MobyDraw& d) {
+    if (g_prev != nullptr) g_prev(d);
+    const uint32_t b = d.chain_begin & 0x1ffffffu, e = d.chain_end & 0x1ffffffu;
+    if (e <= b) return;
+    // (the entries this chain overlaps: a packet buffer's earlier frame)
+    auto it = g_entries.lower_bound(b);
+    if (it != g_entries.begin() && std::prev(it)->second.end > b) --it;
+    while (it != g_entries.end() && it->first < e) it = g_entries.erase(it);
+    Entry& en = g_entries[b];
+    en.end = e;
+    en.ring = d.ring;
+    en.frame = g_frame;
+    g_by_ring.emplace(d.ring, b);
+}
+
+mrp::MobyNativeMoby* at(uint32_t a) {
+    a &= 0x1ffffffu;
+    auto it = g_entries.upper_bound(a);
+    if (it == g_entries.begin()) return nullptr;
+    --it;
+    Entry& e = it->second;
+    if (a >= e.end || e.marked) return nullptr;
+    e.marked = true;
+    auto* m = e.m != nullptr ? new mrp::MobyNativeMoby(*e.m) : new mrp::MobyNativeMoby();
+    m->serial = ++g_serial;
+    return m;
+}
+
+}  // namespace
+
+void moby_native_init() {
+    if (!mrp::moby_native_on()) return;
+    const std::filesystem::path dir = mrp::assets_dir();
+    if (dir.empty()) {
+        std::fprintf(stderr, "[mrp-mobys] no MRP assets: the mobys drawn from the records\n");
+        return;
+    }
+    std::thread(build_index, dir).detach();
+    g_prev = g_moby_draw_observer;
+    g_moby_draw_observer = on_draw;
+    mrp::g_moby_native_at = at;
+}
+
+void moby_native_begin_frame() {
+    if (mrp::g_moby_native_at != at) return;
+    ++g_frame;
+    g_by_ring.clear();
+    for (auto it = g_entries.begin(); it != g_entries.end();) it = it->second.frame + 2 < g_frame ? g_entries.erase(it) : std::next(it);
+}
+
+void moby_native_skin(uint32_t rec) {
+    if (mrp::g_moby_native_at != at || ee_detail::g_spr == nullptr) return;
+    const auto range = g_by_ring.equal_range(rec);
+    if (range.first == range.second) return;
+    auto m = std::make_shared<mrp::MobyNativeMoby>();
+    const uint32_t count = rd_<uint16_t>(rec);
+    if (rd_<uint16_t>(rec + 0x14) == 0 && count != 0 && count <= 64) {  // (a record with a shadow mesh: left to the records)
+        auto skin = std::make_shared<mrp::MobyNativeSkin>();
+        const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd_<uint16_t>(rec + 0x10)), 0x3800 / 0x40);
+        skin->joints.resize(size_t{joints} * 16);
+        std::memcpy(skin->joints.data(), ee_detail::g_spr, size_t{joints} * 0x40);
+        std::memcpy(skin->light, ram(rec + 0x40), sizeof skin->light);
+        skin->flat = rd_<uint32_t>(rec + 0xac);
+        if (g_normals == nullptr || std::memcmp(g_normals->data(), ee_detail::g_spr + 0x3800, 0x800) != 0) {
+            auto n = std::make_shared<std::array<float, 512>>();
+            std::memcpy(n->data(), ee_detail::g_spr + 0x3800, 0x800);
+            g_normals = n;
+        }
+        skin->normals = g_normals;
+        m->skin = skin;
+        RecordKey key;
+        std::vector<std::shared_ptr<const mrp::SkinPacket>> pks;
+        for (uint32_t k = 0; k < count; ++k) {
+            const uint32_t w0 = rd_<uint32_t>(rec + 0xc0 + 8 * k);
+            pks.push_back(part_of((w0 & ~0xffu) >> 4, w0 & 0xff));
+            key.pks.push_back(pks.back().get());
+        }
+        auto r = g_records.find(key);
+        if (r == g_records.end()) {
+            if (g_records.size() > 8192) g_records.clear();
+            Parts parts;
+            resolve(pks, parts);
+            r = g_records.emplace(std::move(key), std::move(parts)).first;
+        }
+        m->parts = r->second;
+    }
+    for (auto it = range.first; it != range.second; ++it) {
+        auto e = g_entries.find(it->second);
+        if (e != g_entries.end() && e->second.ring == rec) e->second.m = m;
+    }
+}
+
+}  // namespace rac2::game

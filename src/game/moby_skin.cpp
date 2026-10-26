@@ -2,6 +2,7 @@
 // replaced by the MRP's reference where RAC2_MRP_MOBY asks (runtime/mrp/moby_mrp.h): docs/mrp-roadmap.md, phase 4 (B).
 // Each copy keeps its generated function: a trampoline per copy calls it when the reference does not do the record (a
 // shadow mesh), or always (RAC2_MRP_MOBY unset, 2, or 3: the reference's result compared with it).
+#include "game/moby_native.h"
 #include "game/ports.h"
 
 #include <runtime/mrp/moby_mrp.h>
@@ -22,6 +23,7 @@ rc::Fn g_original[kSites] = {};
 void skin(Ctx& c, rc::Fn original) {
     const uint32_t rec = static_cast<uint32_t>(c.gpr[4].lo);
     const int mode = mrp::moby_mode();
+    moby_native_skin(rec);  // (the MRP's native mobys: the pose on the scratchpad, the record's lights and parts)
     uint32_t next = 0;
     if (mode == 1 && mrp::moby_skin_record(rec, &next)) {
         c.set32(2, static_cast<int32_t>(next));

@@ -694,6 +694,9 @@ void register_hand_port(uint64_t hash, uint32_t start, uint32_t addr2, uint32_t 
 void run_original(VUState& st, const std::function<void(uint32_t)>& kick) {
     if (t_original != nullptr) t_original->fn(st, t_original_start, kick);
 }
+void run_original_at(VUState& st, uint32_t start, const std::function<void(uint32_t)>& kick) {
+    if (t_original != nullptr) t_original->fn(st, start, kick);
+}
 
 void hand_verify_report() {
     std::lock_guard<std::mutex> lock(g_hand_mutex);

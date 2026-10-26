@@ -94,6 +94,126 @@ float quot(float a, float b) {
 // an operand (no denormals, no infinities)
 uvec4 cop4(uvec4 v) { return clampv(v); }
 
+// ---- the MRP's native mobys (runtime/mrp/moby_native.h): the skinning as the CPU reference does it on the game's thread, whose
+// rounding is the EE's -- toward zero, denormals flushed (operands and results) -- from IEEE operations rounded to nearest and their
+// exact errors (fma for a product, the two-sum for a sum)
+float daz(float x) {
+    uint u = floatBitsToUint(x);
+    return (u & 0x7f800000u) == 0u ? uintBitsToFloat(u & 0x80000000u) : x;
+}
+float big(float r) { return uintBitsToFloat((floatBitsToUint(r) & 0x80000000u) | 0x7f7fffffu); }
+// r rounded to nearest, e the exact result less r: r toward zero
+float toward0(float r, float e) {
+    if (r != 0.0 && e != 0.0 && ((e < 0.0) != (r < 0.0))) r = uintBitsToFloat(floatBitsToUint(r) - 1u);
+    return daz(r);
+}
+float mulz(float a, float b) {
+    precise float r = a * b;
+    if (isinf(r)) return big(r);
+    precise float e = fma(a, b, -r);
+    return toward0(r, e);
+}
+float addz(float a, float b) {
+    precise float s = a + b;
+    if (isinf(s)) return big(s);
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return toward0(s, e);
+}
+// a / b (b not 0), sqrt(x) (x > 0), toward zero: the largest magnitude whose product does not pass the operand
+float divz(float a, float b) {
+    float A = abs(a), B = abs(b);
+    precise float c = A / B;
+    if (isinf(c)) c = uintBitsToFloat(0x7f7fffffu);
+    for (int k = 0; k < 3 && fma(-B, c, A) < 0.0; ++k) c = uintBitsToFloat(floatBitsToUint(c) - 1u);
+    for (int k = 0; k < 3; ++k) {
+        float n = uintBitsToFloat(floatBitsToUint(c) + 1u);
+        if (isinf(n) || fma(-B, n, A) < 0.0) break;
+        c = n;
+    }
+    c = daz(c);
+    return ((a < 0.0) != (b < 0.0)) ? -c : c;
+}
+float sqrtz(float x) {
+    precise float c = sqrt(x);
+    for (int k = 0; k < 3 && fma(c, c, -x) > 0.0; ++k) c = uintBitsToFloat(floatBitsToUint(c) - 1u);
+    for (int k = 0; k < 3; ++k) {
+        float n = uintBitsToFloat(floatBitsToUint(c) + 1u);
+        if (fma(n, n, -x) > 0.0) break;
+        c = n;
+    }
+    return daz(c);
+}
+// the moby's pose at sb (moby_native.h, vk_gs.cpp tie_record): 8 light rows, (flat colour, joints, the normal table's place), the
+// joints' rows
+vec4 nat_row(uint q) { return vec4(daz(uintBitsToFloat(inst[q].x)), daz(uintBitsToFloat(inst[q].y)), daz(uintBitsToFloat(inst[q].z)), daz(uintBitsToFloat(inst[q].w))); }
+vec4 joint_row(uint sb, uint nj, uint j, int r) { return j < nj ? nat_row(sb + 9u + 4u * j + uint(r)) : vec4(0.0); }
+// one slot (its geometry g0 g1) skinned and lit: its position's integers and its colour (RGBA8)
+void nat_slot(uint sb, uvec4 g0, uvec4 g1, out ivec3 q, out uint col) {
+    uvec4 sh = inst[sb + 8u];
+    uint nj = sh.y;
+    uint n = (g0.w >> 16) & 15u;
+    uvec3 jt = uvec3(g1.x & 0xffu, (g1.x >> 8) & 0xffu, (g1.x >> 16) & 0xffu);
+    vec4 m[4];
+    if (n == 1u) {
+        for (int r = 0; r < 4; ++r) m[r] = joint_row(sb, nj, jt.x, r);
+    } else {
+        // (the VU0 blend: M[j0] w0 + M[j1] w1 (+ M[j2] w2), w = the byte / 4096 x 16)
+        vec3 w = vec3(float(g1.y & 0xffu), float((g1.y >> 8) & 0xffu), float((g1.y >> 16) & 0xffu)) * (1.0 / 256.0);
+        for (int r = 0; r < 4; ++r) {
+            vec4 a0 = joint_row(sb, nj, jt.x, r), a1 = joint_row(sb, nj, jt.y, r), a2 = joint_row(sb, nj, jt.z, r);
+            for (int l = 0; l < 4; ++l) {
+                float a = addz(mulz(a0[l], w.x), mulz(a1[l], w.y));
+                if (n == 3u) a = addz(a, mulz(a2[l], w.z));
+                m[r][l] = a;
+            }
+        }
+    }
+    // the position: rows 0..2 by x, y, z, plus row 3; truncated to an integer (x86's: out of range 0x80000000), then 16 bits
+    vec3 bp = vec3(float(int(g0.x)), float(int(g0.y)), float(int(g0.z)));
+    for (int l = 0; l < 3; ++l) {
+        float a = mulz(m[0][l], bp.x);
+        a = addz(a, mulz(m[1][l], bp.y));
+        a = addz(a, mulz(m[2][l], bp.z));
+        a = addz(a, m[3][l]);
+        int i = abs(a) < 2147483648.0 ? int(a) : int(0x80000000u);
+        q[l] = (i << 16) >> 16;
+    }
+    if (((g0.w >> 20) & 1u) != 0u) {  // (the part's tail: the record's flat colour)
+        col = sh.x;
+        return;
+    }
+    // the lighting (moby_mrp.cpp skin_packet): the normal from the table through rows 0..2, per light d = L . n', max(d, d -|row 6|),
+    // rows 3..5 by them over |n'|, plus row 7; the float's low halfword times 0x80, saturated, >> 7
+    uint nb = sh.z;
+    uint i0 = g0.w & 0xffu, i1 = (g0.w >> 8) & 0xffu;
+    vec4 qa = uintBitsToFloat(inst[nb + (i0 >> 1u)]), qe = uintBitsToFloat(inst[nb + (i1 >> 1u)]);
+    vec2 ta = (i0 & 1u) != 0u ? qa.zw : qa.xy, te = (i1 & 1u) != 0u ? qe.zw : qe.xy;
+    ta = vec2(daz(ta.x), daz(ta.y));
+    te = vec2(daz(te.x), daz(te.y));
+    float nx = mulz(ta.x, te.x), ny = mulz(ta.y, te.x), nw = te.y;
+    vec3 nn;
+    for (int l = 0; l < 3; ++l) nn[l] = addz(addz(mulz(m[0][l], nx), mulz(m[1][l], ny)), mulz(m[2][l], nw));
+    float len2 = addz(addz(mulz(nn.x, nn.x), mulz(nn.y, nn.y)), mulz(nn.z, nn.z));
+    float qn = len2 > 0.0 ? divz(1.0, sqrtz(len2)) : 3.4028235e38;
+    vec4 L[8];
+    for (int r = 0; r < 8; ++r) L[r] = nat_row(sb + uint(r));
+    vec4 d;
+    for (int l = 0; l < 4; ++l) {
+        float a = addz(addz(mulz(L[0][l], nn.x), mulz(L[1][l], nn.y)), mulz(L[2][l], nn.z));
+        float b = mulz(a, -abs(L[6][l]));
+        d[l] = a < b ? b : a;
+    }
+    col = 0u;
+    for (int l = 0; l < 4; ++l) {
+        float a = addz(addz(mulz(L[3][l], d.x), mulz(L[4][l], d.y)), mulz(L[5][l], d.z));
+        float c = addz(a == 0.0 ? 0.0 : mulz(a, qn), L[7][l]);
+        int h = int(floatBitsToUint(c) << 16) >> 16;
+        int pr = clamp(h * 0x80, -32768, 32767);
+        col |= uint((pr >> 7) & 0xff) << (8 * l);
+    }
+}
+
 void main() {
     uint ib = in_ref.x;
     uvec4 h = inst[ib + 4u];
@@ -104,11 +224,25 @@ void main() {
     uint fog;
     float qq;  // (MRP: the depth's 1 / w, or its moby's num / w)
     float ww = 1.0;  // (MRP: the vertex's w, its depth's)
+    bool nat = false, nclip = false;  // (a native moby's vertex; a clipping chunk's)
+    uint ncol = 0u;
+    vec4 nclipv = vec4(0.0);
     if ((h.z & 0x80000000u) != 0u) {
         // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
         // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
         uint oc = vid & 0x7fffu;
         uvec4 pi = inst[ib + 7u + 2u * oc], si = inst[ib + 8u + 2u * oc];
+        if ((h.z & 0x40000000u) != 0u) {  // (natively: the slot skinned here, runtime/mrp/moby_native.h)
+            uvec4 h2 = inst[ib + 6u];
+            ivec3 sq;
+            uint sc;
+            nat_slot(h2.y, inst[h2.z + 2u * oc], inst[h2.z + 2u * oc + 1u], sq, sc);
+            pi.xyz = uvec3(sq);
+            ncol = sc;
+            if (cid != (vid & 0x7fffu)) nat_slot(h2.y, inst[h2.z + 2u * cid], inst[h2.z + 2u * cid + 1u], sq, ncol);  // (flat: another's colour)
+            nat = true;
+            nclip = (h2.w & 1u) != 0u;
+        }
         vec4 pos = f4(cop4(u4(vec4(ivec4(pi)))));
         vec4 stq = f4(cop4(clampv(u4(fmulv(vec4(ivec4(si)), vec4(uintBitsToFloat(0x39800000u)))))));
         vec4 clip;
@@ -127,6 +261,7 @@ void main() {
         else q = uintBitsToFloat(clamp1(floatBitsToUint(quot(uintBitsToFloat(clamp1(h.x)), clip.w))));
         qq = q;
         ww = clip.w;
+        nclipv = clip;
         xyz = clampv(u4(faddv(f4(clampv(u4(fmulv(clip, vec4(q))))), f4(inst[ib + 5u]))));
         st = clampv(u4(fmulv(stq, vec4(q))));
         if ((pi.w & 2u) != 0u) st = clampv(u4(fmulv(f4(st), vec4(q))));
@@ -158,7 +293,7 @@ void main() {
     // as the GS reads XYZF2: X / Y 16 bits less XYOFFSET, Z bits 4.., the fog's byte
     vec2 p = vec2((float(fx & 0xffffu) - float(pc.xyoff & 0xffffu)) / 16.0, (float(fy & 0xffffu) - float(pc.xyoff >> 16)) / 16.0);
     uint z = (fz >> 4) & 0xffffffu;
-    uint col = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
+    uint col = nat ? ncol : inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
 
 #ifdef MRP
     // (the MRP's frame, docs/mrp-frame.md: the depth from 1 / w, reversed -- nearer is larger, as the GS's Z -- in a float
@@ -166,6 +301,16 @@ void main() {
     // (from the vertex's own w: a moby's Q is its record's num / w, and the num a batch's push carries need not be the
     // vertex's -- Ratchet under the glass floor, crates through walls)
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, clamp(pc.target.w / max(abs(ww), 1e-30), 0.0, 1.0), 1.0);
+    if (nclip) {
+        // (a native clipping chunk's: homogeneous, w' = w / num = 1 / Q, so that the GPU clips what the clipping program clips; the
+        // depth target.w / |w| as z' / w' with z' constant; in front the GS's snapped x y, behind (w' <= 0) the linear ones)
+        float num = uintBitsToFloat(h.x);
+        float wq = ww / num;
+        vec4 off = f4(inst[ib + 5u]);
+        vec2 xo = vec2(float(pc.xyoff & 0xffffu), float(pc.xyoff >> 16)) / 16.0;
+        vec2 ph = wq > 0.0 ? (p + 0.5) * wq : nclipv.xy + (off.xy - xo + 0.5) * wq;
+        gl_Position = vec4(ph * pc.target.xy - wq, pc.target.w / max(abs(num), 1e-30), wq);
+    }
 #else
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);
 #endif

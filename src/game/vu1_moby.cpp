@@ -29,6 +29,7 @@
 // The VU's arithmetic exactly (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results clamped.
 #include "game/vu1_moby.h"
 
+#include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu_native_fast.h>
 
@@ -523,6 +524,7 @@ const mrp::TieDraw& record(const VUState& s, uint32_t b, const Template& t, cons
     thread_local mrp::TieDraw d;
     thread_local uint64_t serial = 0;
     d.t = t.mt;
+    d.native.reset();
     d.m = {cs.r0, cs.r1, cs.r2, cs.r3c};
     d.off = cs.off;
     d.num = cs.num;
@@ -566,6 +568,46 @@ void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const
                      static_cast<unsigned long long>(g_bad.load()));
 }
 
+// (the MRP's native mobys, runtime/mrp/moby_native.h) the chunk of part `part` of moby `m` drawn natively: its record's native data
+// (the moby's pose, per occurrence its slot's geometry); false (counted) when it is not
+bool native(mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMoby* m, uint32_t part, bool clip) {
+    mrp::MobyNativeCounts& n = mrp::moby_native_counts();
+    if (m == nullptr) {
+        ++n.no_moby;
+        return false;
+    }
+    if (m->skin == nullptr) {
+        ++n.no_pose;
+        return false;
+    }
+    if (part >= m->parts.size()) {
+        ++n.no_part;
+        return false;
+    }
+    const mrp::MobyNativePart* p = m->parts[part].get();
+    if (p == nullptr || !p->ok) {
+        ++n.unresolved;
+        return false;
+    }
+    auto c = std::make_shared<mrp::MobyNativeChunk>();
+    c->skin = m->skin;
+    c->skin_serial = m->serial;
+    c->clip = clip;
+    c->geom.resize(t.occ.size() * 8);
+    for (size_t i = 0; i < t.occ.size(); ++i) {
+        const uint32_t s = t.occ[i].vert - 1u;
+        if (s >= p->slots.size()) {  // (not this part's chunk)
+            ++n.no_part;
+            return false;
+        }
+        p->slots[s].geom(&c->geom[i * 8]);
+    }
+    d.native = std::move(c);
+    ++n.native;
+    if (clip) ++n.clip;
+    return true;
+}
+
 }  // namespace
 
 Counts counts() { return {g_built.load(), g_drawn.load(), g_refused.load()}; }
@@ -573,6 +615,10 @@ Counts counts() { return {g_built.load(), g_drawn.load(), g_refused.load()}; }
 // orig: (vu1) program 7cd6461a1108d0ef / 3da36d8b839afe72, start 0x00e (0x25c .. 0x399, 0x0e5 .. 0x0ed)
 bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     static const bool off = std::getenv("RAC2_VU1_MOBY") != nullptr && std::atoi(std::getenv("RAC2_VU1_MOBY")) == 0;
+    // (the MRP's native mobys: each start is the marked moby's next part)
+    uint32_t part = 0;
+    const mrp::MobyNativeMoby* nm = mrp::moby_native_on() ? mrp::moby_native_start(part) : nullptr;
+    if (mrp::moby_native_on()) ++mrp::moby_native_counts().chunks;
     if (off) return false;
     const uint32_t b = (s.xtop - 0x164) & 0xffff;
     Walk w;
@@ -605,7 +651,9 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     }
     const bool sink = mrp_mode == 1 && mrp::g_moby_sink != nullptr;
     if (sink) {
-        mrp::g_moby_sink(record(s, b, t, cs));
+        mrp::TieDraw& d = const_cast<mrp::TieDraw&>(record(s, b, t, cs));
+        if (mrp::moby_native_on()) native(d, t, nm, part, false);
+        mrp::g_moby_sink(d);
         g_records.fetch_add(1, std::memory_order_relaxed);
     }
     // the vertices
@@ -654,6 +702,50 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     for (int r = 0; r < 32; ++r)
         for (int l = 0; l < 4; ++l) vf[r].u[l] = value(t.vf[r][l], s.vf[r].u[l]);
     for (int r = 0; r < 32; ++r) s.vf[r] = vf[r];
+    return true;
+}
+
+// orig: (vu1) program 7cd6461a1108d0ef / 3da36d8b839afe72, start 0x00a (the chunk with back-face culling and the clipper): with the
+// MRP's native mobys, a marked moby's chunk handed on as its native record (start 0x00e's template: the same chunk, its strips
+// clipped by the GPU) and the generated port run for VU1's state, its kicks dropped; otherwise left to the generated port
+bool draw_a(VUState& s, const Kick& kick, const Original& original, const OriginalAt& original_at) {
+    (void)kick;
+    if (!mrp::moby_native_on()) return false;
+    uint32_t part = 0;
+    const mrp::MobyNativeMoby* nm = mrp::moby_native_start(part);
+    mrp::MobyNativeCounts& n = mrp::moby_native_counts();
+    ++n.chunks;
+    if (mrp::g_moby_sink == nullptr || nm == nullptr) {
+        ++n.no_moby;
+        return false;
+    }
+    const uint32_t b = (s.xtop - 0x164) & 0xffff;
+    Walk w;
+    if (!walk(s, b, w)) {
+        ++n.no_template;
+        return false;
+    }
+    const Key k = key_of(s, b, w);
+    Cache& c = cache();
+    auto it = c.find(k);
+    if (it == c.end()) {
+        if (c.size() > 16384) c.clear();
+        auto t = std::make_unique<Template>();
+        const Original e = [&](VUState& st, const Kick& kk) { original_at(st, 0x00e, kk); };
+        if (!build(s, b, w, e, *t)) t->ok = false;
+        ++(t->ok ? g_built : g_refused);
+        it = c.emplace(k, std::move(t)).first;
+    }
+    const Template& t = *it->second;
+    if (!t.ok || t.mt == nullptr) {
+        ++n.no_template;
+        return false;
+    }
+    mrp::TieDraw& d = const_cast<mrp::TieDraw&>(record(s, b, t, consts(s, b)));
+    if (!native(d, t, nm, part, true)) return false;
+    mrp::g_moby_sink(d);
+    g_records.fetch_add(1, std::memory_order_relaxed);
+    original(s, [](uint32_t) {});
     return true;
 }
 

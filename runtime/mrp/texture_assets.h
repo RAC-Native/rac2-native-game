@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 namespace rac2::mrp {
@@ -23,6 +24,9 @@ inline std::uint64_t image_hash(int w, int h, const std::uint32_t* px, std::size
     for (std::size_t i = 0; i < n; ++i) k = (k ^ px[i]) * 0x100000001b3ull;
     return k;
 }
+
+// The assets' directory (RAC2_MRP_ASSETS, else assets/generated/mrp next to the executable's folder or the current one; empty: none)
+std::filesystem::path assets_dir();
 
 // The assets' directory (RAC2_MRP_ASSETS, else assets/generated/mrp next to the executable's folder or the current one):
 // the index starts building (a second call: nothing). False: no assets there.

@@ -1,0 +1,101 @@
+// The MRP's native mobys (docs/mrp-frame.md, "The mobys drawn natively"; rac1-native's mrp_moby_renderer): every moby the draw
+// loop drew, skinned, lit and transformed on the GPU from its class's asset (`mobys.mrpm`, the armors', the gadgets') and its
+// frame's records (the joints, the light rows, the flat colour), in place of the positions and colours the CPU reference
+// (moby_mrp.h) writes into the chain.
+//
+// How the pieces meet (each on its thread):
+// - the game's thread (src/game/moby_native.cpp): the draw loop's observer and the skinning's give per moby its chain's
+//   addresses, its record's parts (each part's vertex data, resolved here into its asset's slots: per slot its bind position,
+//   normal, and the VU0 matrix it is skinned with as one joint or a blend of two or three) and its pose; when the DMA sends a
+//   moby's chain to VIF1, a mark goes ahead of it into the VU1 stage (rc_gpu.cpp vif1_sink: moby_native_at);
+// - the VU1 stage: each moby program start after the mark is the moby's next part (vu1_moby.cpp): its chunk handed on as a
+//   record (mrp::TieDraw, a primitive of type 9 per group) whose occurrences carry their slot's geometry and whose moby carries
+//   its pose (MobyNativeSkin);
+// - the drawing thread (vk_gs.cpp, tie_main.glsl): the vertex shader does the VU0 skinning, the lighting with the EE's rounding
+//   (toward zero), then the moby program's transform; the GS's texture function, mip, fog and alpha test in gs.frag.
+#pragma once
+
+#include <runtime/mrp/moby_mrp.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace rac2::mrp {
+
+// A moby's pose and lights for its skinning, the frame's: the joints the skinning read (16 floats each, its rows), the record's
+// light rows (+0x40..+0xbf) and flat colour (+0xac), the normal table (the scratchpad's 0x3800: 256 pairs)
+struct MobyNativeSkin {
+    std::vector<float> joints;
+    float light[8][4] = {};
+    uint32_t flat = 0;
+    std::shared_ptr<const std::array<float, 512>> normals;
+};
+
+// One slot of a part (the VU1 vertex the skinning writes) as the shader skins it: the bind position, the normal's angle bytes,
+// the VU0 matrix as n joints (1: the joint's own; 2 / 3: M[j0] w0 + M[j1] w1 (+ M[j2] w2)), and whether it takes the record's
+// flat colour (the part's tail). Two quadwords on the GPU (geom()).
+struct MobyNativeSlot {
+    int16_t pos[3] = {};
+    uint8_t normal[2] = {};
+    uint8_t n = 0;  // (0: not resolved)
+    uint8_t tail = 0;
+    uint8_t joint[3] = {}, weight[3] = {};
+    void geom(uint32_t out[8]) const {
+        out[0] = static_cast<uint32_t>(static_cast<int32_t>(pos[0]));
+        out[1] = static_cast<uint32_t>(static_cast<int32_t>(pos[1]));
+        out[2] = static_cast<uint32_t>(static_cast<int32_t>(pos[2]));
+        out[3] = normal[0] | static_cast<uint32_t>(normal[1]) << 8 | static_cast<uint32_t>(n) << 16 | static_cast<uint32_t>(tail) << 20;
+        out[4] = joint[0] | static_cast<uint32_t>(joint[1]) << 8 | static_cast<uint32_t>(joint[2]) << 16;
+        out[5] = weight[0] | static_cast<uint32_t>(weight[1]) << 8 | static_cast<uint32_t>(weight[2]) << 16;
+        out[6] = out[7] = 0;
+    }
+};
+// A record's part: its slots, resolved through the parts before it in the record (the VU0 matrices they stored, the vertex
+// cache); `ok` false when a slot reads what this record did not write (the part left to the CPU reference's record)
+struct MobyNativePart {
+    bool ok = false;
+    std::vector<MobyNativeSlot> slots;
+};
+
+// A moby drawn this frame, as its mark carries it to the VU1 stage
+struct MobyNativeMoby {
+    uint64_t serial = 0;
+    std::shared_ptr<const MobyNativeSkin> skin;
+    std::vector<std::shared_ptr<const MobyNativePart>> parts;  // (null: the part not drawn natively)
+};
+
+// A chunk's native data, with its record (TieDraw::native): the moby's pose, and per occurrence its slot's geometry (8 words)
+struct MobyNativeChunk {
+    std::shared_ptr<const MobyNativeSkin> skin;
+    uint64_t skin_serial = 0;
+    bool clip = false;  // (the clipping start 0x00a's chunk: its vertices may lie behind the camera, clipped by the GPU)
+    std::vector<uint32_t> geom;
+};
+
+// RAC2_MRP_MOBYS: native (the default in the MRP's frame, RAC2_RENDERER=mrp) or replica (the chunks' records with the CPU
+// reference's vertices, as before)
+bool moby_native_on();
+
+// (the game's thread, rc_gpu.cpp vif1_sink) the moby whose chain holds EE address `a` (data, or the tag of a REF), drawn and not
+// marked yet: its mark (owned by the caller), null when none
+MobyNativeMoby* moby_native_at(uint32_t a);
+// (the VU1 stage's thread) a moby's mark arrived: the moby program's next starts are its parts
+void moby_native_mark(MobyNativeMoby* m);
+// (the VU1 stage's thread) a moby program start (0x00a / 0x00e): the current moby and the part it draws (null: none)
+const MobyNativeMoby* moby_native_start(uint32_t& part);
+
+// The game's side's entry points (src/game/moby_native.cpp sets them)
+using MobyNativeAt = MobyNativeMoby* (*)(uint32_t a);
+extern MobyNativeAt g_moby_native_at;
+
+// (testing) the counts: chunks native, left to the records, and why (RAC2_MRP_STATS / at exit)
+struct MobyNativeCounts {
+    std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, unresolved{0}, no_template{0};
+};
+MobyNativeCounts& moby_native_counts();
+void moby_native_report();
+
+}  // namespace rac2::mrp

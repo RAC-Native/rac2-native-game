@@ -30,6 +30,8 @@ std::atomic<bool> g_ready{false};                           // (the index built:
 std::mutex g_mu;                                            // the files' textures, read on demand
 std::unordered_map<std::uint16_t, std::unique_ptr<std::vector<formats::Texture>>> g_loaded;
 
+}  // namespace
+
 std::filesystem::path assets_dir() {
     if (const char* d = std::getenv("RAC2_MRP_ASSETS"); d != nullptr && *d != 0) return d;
     std::error_code ec;
@@ -40,6 +42,8 @@ std::filesystem::path assets_dir() {
     }
     return {};
 }
+
+namespace {
 
 void build(std::filesystem::path dir) {
     std::size_t images = 0;

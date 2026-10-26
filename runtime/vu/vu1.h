@@ -78,6 +78,8 @@ void hand_verify_report();
 // (for a hand port, while it runs) the generated port it stands in for, run on `st` from the same start: how a hand port that
 // learns from the original (src/game/vu1_moby.cpp) runs it on states of its own
 void run_original(VUState& st, const std::function<void(uint32_t)>& kick);
+// (the same) the generated port run on `st` from another of its starts
+void run_original_at(VUState& st, uint32_t start, const std::function<void(uint32_t)>& kick);
 // (testing, RAC2_VU1_VERIFY) a port's step functions: the fast form and the exact one, compared step by step with the interpreter
 void register_program_steps(uint64_t hash, VuNativeStep fast, VuNativeStep exact);
 // The fast step of the port for the code at `pc` of VU1's micro memory (null: none): a ported run's resolver (VuMicroRun::set_resolver).
