@@ -684,6 +684,7 @@ bool kernel_frame() {
 }
 
 uint64_t kernel_vsyncs() { return K().vsyncs; }
+uint64_t kernel_time() { return K().time; }
 
 // An interrupt: its handlers now, unless a handler runs (the EE masks interrupts in one): then after it.
 void interrupt(bool dmac, int cause) {

@@ -25,6 +25,9 @@ void kernel_boot(uint32_t entry, const std::string& boot_path);
 bool kernel_frame();
 // The vsyncs so far.
 uint64_t kernel_vsyncs();
+// The EE's time in half lines (NTSC: 525 a vsync, 59.94 vsyncs a second): it moves only at the vsyncs, VBLANK's end
+// and the alarms (the EE timers count on it: rc_hw.cpp).
+uint64_t kernel_time();
 // An interrupt raised by the hardware layer: the handlers run now (on the current fiber); the woken threads run
 // at the next scheduling point.
 void kernel_intc(int cause);
