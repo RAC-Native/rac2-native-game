@@ -39,6 +39,34 @@ level23 0x002e7980  # the moby skinning (rac1 0x1ee858; its copies differ in the
 level24 0x002dc068  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level25 0x002f0168  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level26 0x002dd6e8  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
+front 0x0027bd70  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level00 0x002e5c40  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level01 0x002db388  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level02 0x002e90d0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level03 0x002e6740  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level04 0x00306418  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level05 0x002fe3e0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level06 0x003252a0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level07 0x002dbc18  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level08 0x002f1a08  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level09 0x002e1cc8  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level10 0x003008e0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level11 0x002f7a20  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level12 0x002e92d0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level13 0x002f06a8  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level14 0x002ed540  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level15 0x002fe9e0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level16 0x002dee98  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level17 0x002e6c78  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level18 0x00300468  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level19 0x002e3660  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level20 0x002f9bc0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level21 0x002eca70  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level22 0x002ebe10  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level23 0x002f04f0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level24 0x002e4bd8  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level25 0x002f8d60  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+level26 0x002e6258  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)

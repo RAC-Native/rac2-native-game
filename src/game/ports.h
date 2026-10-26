@@ -30,6 +30,10 @@ bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick);
 // moby_skin.cpp: the moby skinning by the MRP's reference (RAC2_MRP_MOBY=1; 3 checks it)
 void moby_skin_register();
 
+// render_frame.cpp: the frame's drawing, every image's copy (image_table.h); RAC2_GENERATED=render_frame keeps them
+void render_frame(Ctx& c);
+void render_frame_register();
+
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();
 

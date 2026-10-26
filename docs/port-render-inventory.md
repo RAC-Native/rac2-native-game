@@ -142,10 +142,10 @@ All between `texture_block_begin(0)` and `texture_block_end` (rac1's `render_fra
 
 What unblocks a native MRP (docs/mrp-frame.md A3 / A4) fastest, each step proved by the oracle before the next:
 
-1. **Per-image addresses.** Every function above has 28 copies whose globals differ, so `same <image> <address>` does
+1. **Per-image addresses** (done: docs/image-table.md). Every function above has 28 copies whose globals differ, so `same <image> <address>` does
    not cover them (overrides.txt already lists the skinning per image). A table of the globals per image (rac1's
    `OV()` through its overlay maps), built by matching the copies' code with their globals masked, is the first piece.
-2. **`render_frame` and its gates** (L1 0x2db388): a port that calls the generated passes through the dispatch. It
+2. **`render_frame` and its gates** (`render_frame` done, docs/image-table.md; the gates not) (L1 0x2db388): a port that calls the generated passes through the dispatch. It
    replaces `_render_window`'s two hooks with code, and gives the MRP its frame boundaries, the pass order and a place
    per pass to note what the frame drew (rac1's `world_pass` wrapper). Small, mostly calls and flags.
 3. **`render_view_setup` + `projection_setup`**: the camera and projection blocks the MRP's one projection reads, and
