@@ -534,6 +534,7 @@ DecodeHook g_decode_hook = nullptr;  // (testing: set_decode_hook)
 }  // namespace
 
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
+    std::lock_guard<std::recursive_mutex> lock(tex_mu_);
     ++tex_uses_;
     const uint64_t tkey = tex0 & 0x1fffffffffffffffull;  // CLD not part of the image
     if (last_snap_ == nullptr || last_snap_tex0_ != tkey || last_snap_texa_ != texa) {

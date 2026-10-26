@@ -133,6 +133,7 @@ public:
     bool picture(GpuPicture& out) override { return gs_->picture(out); }
     void set_scale(int n) override { gs_->set_scale(n); }
     void set_output_size(int w, int h) override { gs_->set_output_size(w, h); }
+    void set_full_textures(bool on) override { gs_->set_full_textures(on); }
 
 private:
     VkContext c_;

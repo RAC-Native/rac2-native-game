@@ -214,6 +214,7 @@ public:
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
     void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
+    void set_full_textures(bool on) override { mrp_full_tex_.store(on, std::memory_order_relaxed); }
     void set_output_size(int w, int h) override {
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
     }
@@ -290,7 +291,9 @@ private:
     };
     std::unordered_map<std::uint64_t, MrpTexHit> mrp_tex_hits_;  // a decode's id -> its texture
     std::uint64_t st_mrp_full_ = 0, st_mrp_gs_tex_ = 0;
-    bool mrp_full_tex_ = false;  // (RAC2_MRP_MIP=faithful: the GS's textures and mip choice)
+    bool mrp_assets_ = false;                // (the full textures' index: the assets there)
+    std::atomic<bool> mrp_full_tex_{true};  // (Texture Detail; RAC2_MRP_MIP=faithful: the GS's textures and mip choice)
+    std::uint64_t st_tie_cpu_why_[4] = {};  // (RAC2_MRP_STATS: ties made on the CPU: a texture from a target or no room, AFAIL, reads, no record room)
     Image* new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h, const std::uint32_t* px);
     VkPipeline pipeline(std::uint32_t key);
 
@@ -362,6 +365,11 @@ private:
     Present* mrp_last_ = nullptr;
     std::uint32_t mrp_last_fbp_ = 0, mrp_last_w_ = 0, mrp_last_h_ = 0;
     std::uint64_t st_mrp_again_ = 0, st_mrp_replica_ = 0;
+    // (the MRP's full textures and its mip from the screen: Texture Detail, unless RAC2_MRP_MIP=faithful)
+    bool mrp_full() const {
+        static const bool faithful = std::getenv("RAC2_MRP_MIP") != nullptr && std::strcmp(std::getenv("RAC2_MRP_MIP"), "faithful") == 0;
+        return !faithful && mrp_full_tex_.load(std::memory_order_relaxed);
+    }
     float rt_sx(const Rt& r) const { return r.sx > 0 ? r.sx : static_cast<float>(scale_); }
     float rt_sy(const Rt& r) const { return r.sy > 0 ? r.sy : static_cast<float>(scale_); }
     bool tie_gpu_ = false;
@@ -1068,8 +1076,7 @@ bool VkGs::mrp_init() {
     sm.pCode = kMrpGszVert;
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gsz_vert_) != VK_SUCCESS) return false;
     std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n");
-    const char* mip = std::getenv("RAC2_MRP_MIP");
-    mrp_full_tex_ = (mip == nullptr || std::strcmp(mip, "faithful") != 0) && mrp::texture_assets_start();
+    mrp_assets_ = mrp::texture_assets_start();
     return true;
 }
 
@@ -1999,6 +2006,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
         if (!tie_gpu_ || (bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr) || tie_base(*p.tie->t) == UINT32_MAX) {
+            ++st_tie_cpu_why_[0];
             draw_tie_cpu(gs, p);
             return;
         }
@@ -2214,7 +2222,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 pu.tsize[0] = tw;
                 pu.tsize[1] = th;
                 ++st_t8_;
-            } else if (src->gpu_dirty && !(src->psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c))) {
+            } else if (src->gpu_dirty && !(src->psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c)) &&
+                       !(mrp_ && (mrp_shown_fbps_.count(src->fbp) != 0 || mrp_3d_fbps_.count(src->fbp) != 0))) {
+                // (not a frame buffer the MRP draws: the replica's pixels there are not the picture's -- its 3D is the MRP's
+                // -- and a download waits for the whole GPU; the local memory's are read as they are)
                 // another format: the replica decodes it from the target's pixels (not the 8H / 4HL / 4HH textures inside a 24-bit frame: they
                 // live in its upper byte, which the GPU never writes, so the replica's copy is already right)
                 if (std::getenv("RAC2_GPU_STATS") != nullptr) {
@@ -2337,7 +2348,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             // its content; not with REGION_REPEAT's masks, nor with UV coordinates)
             std::uint32_t full_w = 0, full_h = 0, full_more = 0;
             int full_mip = 0;
-            if (ti == nullptr && img != nullptr && mrp_3d && mrp_full_tex_ && (tpsm == 0x13 || tpsm == 0x1b) &&
+            if (ti == nullptr && img != nullptr && mrp_3d && mrp_assets_ && mrp_full() && (tpsm == 0x13 || tpsm == 0x1b) &&
                 bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
                 ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip);
                 if (ti != nullptr) ++st_mrp_full_;
@@ -2511,8 +2522,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         pu.xyoff = bits(s.xyoffset, 0, 16) | bits(s.xyoffset, 32, 16) << 16;
     }
     // (the MRP's textures: the mip from the screen, RAC2_MRP_MIP=faithful the GS's)
-    static const bool mrp_mip_gs = std::getenv("RAC2_MRP_MIP") != nullptr && std::strcmp(std::getenv("RAC2_MRP_MIP"), "faithful") == 0;
-    if ((mrp_3d || mrp_eez) && !mrp_mip_gs) pu.flags |= 1u << 26;
+    if ((mrp_3d || mrp_eez) && mrp_full()) pu.flags |= 1u << 26;
     if (mrp_3d) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
@@ -2607,8 +2617,11 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     }
 
     static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
-    // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here)
-    if (tie && ((two || (k.pad & 1u) != 0) && !two_exact_ && !no_cover)) {
+    // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here; not AFAIL's two
+    // halves in the MRP's 3D, which has a depth buffer of its own: the batch's halves drawn one after the other, as rac1-native's)
+    const bool two_cover = two && !mrp_3d;
+    if (tie && ((two_cover || (k.pad & 1u) != 0) && !two_exact_ && !no_cover)) {
+        ++st_tie_cpu_why_[two_cover ? 1 : 2];
         draw_tie_cpu(gs, p);
         return;
     }
@@ -2652,6 +2665,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const mrp::TieGroup& g = pl.groups[p.tie_group];
         const std::uint32_t ib = tie_record(d, tie_base(*d.t));
         if (ib == UINT32_MAX) {
+            ++st_tie_cpu_why_[3];
             draw_tie_cpu(gs, p);
             return;
         }
@@ -2691,7 +2705,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // (a primitive reading its target -- gs_fetch / gs_dst.frag -- sees what the batch's earlier ones drew there only from another
     // draw: any pixel covered twice breaks the batch)
     const bool reads = (k.pad & 1u) != 0;
-    const bool cov = (two || reads) && !two_exact_ && !no_cover;
+    const bool cov = (two_cover || reads) && !two_exact_ && !no_cover;
     const int zmode = !zte || ztst == 1 || reads ? 0 : ztst == 2 ? 1 : 2;
     if (p.type == 3) {  // (a run: its triangles in order, those with finite coordinates)
         const std::size_t n = p.v.size() / 3;
@@ -3014,12 +3028,15 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     static const bool mrp_stats = std::getenv("RAC2_MRP_STATS") != nullptr;
                     if (mrp_ && mrp_stats && vsyncs_ % 300 == 0) {
                         std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s; "
-                                     "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's\n",
+                                     "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's; ties on the CPU %llu %llu %llu %llu\n",
                                      static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
                                      static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
                                      mrp_zfit_ ? "" : " (no fit yet)", static_cast<unsigned long long>(st_mrp_again_),
                                      static_cast<unsigned long long>(st_mrp_replica_), static_cast<unsigned long long>(st_mrp_full_),
-                                     static_cast<unsigned long long>(st_mrp_gs_tex_));
+                                     static_cast<unsigned long long>(st_mrp_gs_tex_), static_cast<unsigned long long>(st_tie_cpu_why_[0]),
+                                     static_cast<unsigned long long>(st_tie_cpu_why_[1]), static_cast<unsigned long long>(st_tie_cpu_why_[2]),
+                                     static_cast<unsigned long long>(st_tie_cpu_why_[3]));
+                        std::fill(std::begin(st_tie_cpu_why_), std::end(st_tie_cpu_why_), 0);
                         st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = st_mrp_full_ = st_mrp_gs_tex_ = 0;
                     }
                     if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)
