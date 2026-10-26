@@ -2698,7 +2698,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         }
         q_foreign = n == 0 || r < 0.8 * n || r > 1.25 * n;
     }
-    const bool moby_z = mrp_3d && !tie && mrp_zfit_ && zte && !moby_q && (mrp_moby || q_foreign);
+    // (testing, RAC2_MRP_DEPTH=z: every VU1 primitive's depth from its GS Z, =q: from its Q, the mobys' and the foreign ones' too)
+    static const char* const depth_env = std::getenv("RAC2_MRP_DEPTH");
+    static const int depth_mode = depth_env == nullptr ? 0 : depth_env[0] == 'z' ? 1 : depth_env[0] == 'q' ? 2 : 0;
+    const bool moby_z = mrp_3d && !tie && mrp_zfit_ && zte && !moby_q && depth_mode != 2 && (depth_mode == 1 || mrp_moby || q_foreign);
     if (mrp_3d && !moby_z) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
