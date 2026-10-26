@@ -53,6 +53,9 @@ mobys' GPU skinning; (6) effects in world space; (7) level of detail, field of v
   45 to 60 vsyncs a second, level 4 64 (docs/mrp-frame.md, Performance).
 - A crash fixed (the GS's texture caches raced between the GS stage and the drawing thread).
 - A sampling profiler for any thread (`RAC2_SAMPLE_PROF`, docs/profiler.md), as perf is not usable here.
+- (4) tfrag on a compute shader (`src/render/vk/vk_tfrag.cpp`, docs/mrp-frame.md "The tfrags on the GPU"): the records' vertices
+  on the GPU, bit for bit the reference's; the GS replica and the drawing no longer handle their packets and triangles (level 1
+  headless at 3360 x 1440: 68 -> 86 vsyncs a second unpaced, the GPU now the busiest).
 
-Next: tfrag on a compute shader (proposed as a session of its own), the mobys skinned on the GPU from `mobys.mrpm`, the
-effects in world space, Level of Detail (after the widescreen's culling, which it shares).
+Next: the mobys skinned on the GPU from `mobys.mrpm`, the effects in world space, Level of Detail (after the widescreen's
+culling, which it shares).

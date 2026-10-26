@@ -47,8 +47,8 @@ Each phase is a branch and a pull request, checked against the GS replica before
    `src/game/vu1_tfrag.cpp` makes the records (the generated port still runs, so VU1's state stays the original's).
    `RAC2_MRP_TFRAG=2` checks every start's packets against the program's: on every level (the 24 that have
    tfrags; a scripted run of 4,400 vsyncs each), 0 differing starts out of 854,738 (128 million quadwords). `RAC2_MRP_TFRAG=1` hands the records to the GS
-   stage, which makes the packets there. The compute shader (rac1-native's mrp_tfrag_gpu) comes with the MRP's own
-   frame (phase 4), where a compute pass goes before the world as in rac1-native.
+   stage, which makes the packets there (the default in the MRP's frame, which works the records out on the GPU: phase 4 B,
+   "The tfrags on the GPU").
 2. **Mobys on the GPU.** Going Commando's moby skinning is Ratchet & Clank 1's: the EE routine has the same shape and
    its VU0 program is the same, word for word (micro image 07da7819d543e9c4, the 274 instructions of the skinning), and
    the draw loop, the skinning record and the moby's fields are rac1's (the class id at +0xaa, the animation block
@@ -90,7 +90,9 @@ Each phase is a branch and a pull request, checked against the GS replica before
      skinning itself still on the CPU.
    - *The mobys' vertices on the GPU* (next): the skinning, the lighting and the VU1 transform in VkGs's vertex
      shader from the records, the chain's positions and colours no longer written.
-   - *The tfrags on the GPU*: the records' vertices worked out by VkGs.
+   - *The tfrags on the GPU* (done): in the MRP's frame the records' vertices worked out by a compute shader on VkGs's device
+     (`src/render/vk/vk_tfrag.cpp`, `shaders/mrp_tfrag.comp`, rac1-native's mrp_tfrag_gpu), the GS replica's packets left out:
+     bit for bit the reference's on levels 1, 4 and 9 (`RAC2_MRP_TFRAG_GPU_VERIFY`); docs/mrp-frame.md, "The tfrags on the GPU".
 
    **A: the MRP's own frame** (agreed with Matteo; the design: docs/mrp-frame.md, steps A1..A5). A Vulkan scene renderer next to VkGs: the world (ties, shrubs, tfrags), the sky and the
    mobys from their records into one color and one depth target at the window's resolution, the GS's texture

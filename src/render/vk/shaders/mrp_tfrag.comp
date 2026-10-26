@@ -1,0 +1,459 @@
+// The MRP's tfrags on the GPU (src/render/vk/vk_tfrag.cpp, docs/mrp-frame.md): the terrain's VU1 program run from its records
+// (runtime/mrp/tfrag_mrp.cpp is its reference, tfrag_expand), one workgroup a record, its image in shared memory. Its steps
+// (T: the records through the view; M / MS: the finer levels morphed toward their parents, MS with substitutions; F: the lists'
+// fix-ups) in the program's order, then the strips' vertices as the GS reads the packets the program kicks: per triangle three
+// vertices as gs.vert / mrp_gs.vert read them (vk_gs.cpp GsVertex), the triangles of the strips in the emission's order, one
+// whose last vertex has ADC degenerate (the GS draws it not).
+//
+// The VU's arithmetic exactly (as tie_main.glsl's): IEEE single rounding, no fused multiply-add (precise), operands clamped
+// (denormals signed zero, infinities and NaNs the signed largest float), results clamped, the division correctly rounded.
+// A step's iterations run in parallel unless one of them reads or writes what another writes (then in order, on one thread).
+#version 450
+#extension GL_EXT_spirv_intrinsics : require
+
+spirv_execution_mode(capabilities = [4466], 4461, 32);  // SignedZeroInfNanPreserve, 32 bits
+
+layout(local_size_x = 64) in;
+
+// per record: {start, base, its first output vertex, its triangles}, {XYOFFSET x, y, flat, 0}, the image (0x148 quadwords),
+// the constants (0x290..0x29d)
+layout(std430, set = 0, binding = 0) readonly buffer Records { uvec4 rin[]; };
+// the triangles' vertices: x, y, z, rgba, s, t, q, fog (floats as their bits)
+layout(std430, set = 0, binding = 1) coherent buffer Out { uvec4 vout[]; };
+
+layout(push_constant) uniform Push {
+    uint first;  // the dispatch's first record
+} pc;
+
+const uint kImage = 0x148u;
+const uint kConst = 14u;
+const uint kRecQw = 2u + kImage + kConst;
+const uint kMaxVerts = kImage * 4u;
+const uint kOne = 0x3f800000u;
+const uint kNone = 0xffffffffu;
+
+shared uvec4 m[kImage + kConst];  // the image, then the constants
+shared uint wmin[kImage], wmax[kImage];  // (a step's check: the least and the greatest iteration writing each quadword)
+shared uint sx[kImage + 1u], stri[kImage];  // the strips: their first vertex (sx[ns]: the vertices), their first triangle
+shared uint vs[kMaxVerts];  // per sent vertex: its strip | its place in it << 12 (| its ADC << 31, once known)
+shared uint vclip[kMaxVerts];  // per sent vertex: its own CLIP's six bits (the far form)
+shared uint s_base, s_ns, s_flag;  // (s_flag: 1 a quadword out of the image, 2 a step's conflict, 4 a walk that failed)
+
+uint base;
+
+// ---- VU memory: the image at base, the constants at 0x290 ----
+int li(uint a) {
+    a &= 0x3ffu;
+    uint r = (a - base) & 0x3ffu;
+    if (r < kImage) return int(r);
+    if (a >= 0x290u && a < 0x290u + kConst) return int(kImage + a - 0x290u);
+    return -1;
+}
+uvec4 ld(uint a) {
+    int i = li(a);
+    if (i < 0) {
+        atomicOr(s_flag, 1u);
+        return uvec4(0u);
+    }
+    return m[i];
+}
+void st(uint a, uvec4 v) {
+    int i = li(a);
+    if (i < 0 || i >= int(kImage)) {
+        atomicOr(s_flag, 1u);
+        return;
+    }
+    m[i] = v;
+}
+uint u16(uint a, uint l) { return ld(a)[l] & 0xffffu; }
+int i16(uint a, uint l) { return int(ld(a)[l] << 16) >> 16; }
+uint hdr(uint q, uint l) { return u16(base + q, l); }
+
+// ---- the VU's arithmetic on words ----
+uint fin(uint v) {
+    uint e = v & 0x7f800000u;
+    uint s = v & 0x80000000u;
+    return e == 0u ? s : e == 0x7f800000u ? (s | 0x7f7fffffu) : v;
+}
+float cop(uint u) { return uintBitsToFloat(fin(u)); }
+uint fadd(uint a, uint b) {
+    precise float r = cop(a) + cop(b);
+    return fin(floatBitsToUint(r));
+}
+uint fsub(uint a, uint b) {
+    precise float r = cop(a) - cop(b);
+    return fin(floatBitsToUint(r));
+}
+uint fmul(uint a, uint b) {
+    precise float r = cop(a) * cop(b);
+    return fin(floatBitsToUint(r));
+}
+uint fmadd(uint acc, uint a, uint b) {
+    precise float p = cop(a) * cop(b);
+    precise float r = cop(acc) + p;
+    return fin(floatBitsToUint(r));
+}
+uint fmax_u(uint a, uint b) {
+    int x = int(a), y = int(b);
+    return uint((x < 0 && y < 0) ? min(x, y) : max(x, y));
+}
+uint fmin_u(uint a, uint b) {
+    int x = int(a), y = int(b);
+    return uint((x < 0 && y < 0) ? max(x, y) : min(x, y));
+}
+uvec4 itof4(uvec4 a) { return floatBitsToUint(vec4(ivec4(a))); }
+// FTOIn: times the scale, truncated, saturated (the operand as it is)
+uint ftoi(uint u, float scale) {
+    precise float f = uintBitsToFloat(u) * scale;
+    uint r = floatBitsToUint(f);
+    if ((r & 0x7f800000u) >= 0x4f000000u) return (r & 0x80000000u) != 0u ? 0x80000000u : 0x7fffffffu;
+    return uint(int(f));
+}
+// 1 / w and a / b correctly rounded (operands, b not 0): the estimate and its neighbours, the least residual
+float recip(float w) {
+    precise float r = 1.0 / w;
+    precise float best = r;
+    precise float e0 = abs(fma(-w, r, 1.0));
+    uint rb = floatBitsToUint(r);
+    for (int k = -1; k <= 1; k += 2) {
+        precise float c = uintBitsToFloat(uint(int(rb) + k));
+        precise float e = abs(fma(-w, c, 1.0));
+        if (e < e0) {
+            e0 = e;
+            best = c;
+        }
+    }
+    return best;
+}
+float quot(float a, float b) {
+    precise float r = a * recip(b);
+    precise float best = r;
+    precise float e0 = abs(fma(-b, r, a));
+    uint rb = floatBitsToUint(r);
+    for (int k = -1; k <= 1; k += 2) {
+        precise float c = uintBitsToFloat(uint(int(rb) + k));
+        precise float e = abs(fma(-b, c, a));
+        if (e < e0) {
+            e0 = e;
+            best = c;
+        }
+    }
+    return best;
+}
+bool neg(uint u) { return (u & 0x80000000u) != 0u; }
+
+// MULAw T, vf0w; MADDAx R0, p.x; MADDAy R1, p.y; MADDz R2, p.z (rows at r0)
+uvec4 xform(uint r0, uvec4 p) {
+    uvec4 R0 = ld(r0), R1 = ld(r0 + 1u), R2 = ld(r0 + 2u), T = ld(r0 + 3u);
+    uvec4 o;
+    for (int l = 0; l < 4; ++l) {
+        uint a = fmul(T[l], kOne);
+        a = fmadd(a, R0[l], p.x);
+        a = fmadd(a, R1[l], p.y);
+        o[l] = fmadd(a, R2[l], p.z);
+    }
+    return o;
+}
+
+// ---- the steps: one iteration each, and the quadwords it reads and writes (for the check) ----
+// T: record k of `count` from `rec`
+void t_iter(uint rec, uint k) {
+    uint a = base + rec + 2u * k;
+    uvec4 p = xform(base + 5u, itof4(ld(a)));
+    uvec4 c = itof4(ld(a + 1u));
+    st(a, p);
+    st(a + 1u, c);
+}
+// M / MS: vertex info j of `vi`, parent list `pi`, band `band`
+void m_iter(uint vi, uint pi, uint band, bool subst, uint j) {
+    uvec4 k = ld(band), c = ld(band + 2u), mx = ld(0x291u);
+    uint thr = k.w;
+    uint via = base + vi + j;
+    uint rec = base + u16(via, 3u);
+    uint pvi = base + (ld(base + pi + j / 4u)[j % 4u] & 0xffffu);
+    uint r1 = base + u16(pvi, 3u), r2 = base + u16(via, 2u);
+    uvec4 p = xform(base + 5u, itof4(ld(rec)));
+    uvec4 col = itof4(ld(rec + 1u));
+    uvec4 P1 = ld(r1), C1 = ld(r1 + 1u), P2 = ld(r2), C2 = ld(r2 + 1u);
+    uint f[2];
+    for (int l = 0; l < 2; ++l) {
+        f[l] = fmadd(fmul(c[l], kOne), k[l], p.w);
+        f[l] = fmin_u(f[l], mx[l]);
+        f[l] = fmax_u(f[l], 0u);
+    }
+    uvec4 po, co;
+    for (int l = 0; l < 4; ++l) {
+        uint S = fadd(P1[l], P2[l]), SC = fadd(C1[l], C2[l]);
+        po[l] = fmadd(fmul(S, f[0]), p[l], f[1]);
+        co[l] = fmadd(fmul(SC, f[0]), col[l], f[1]);
+    }
+    if (subst && neg(fsub(P1.w, thr)) && neg(fsub(P2.w, thr))) {
+        st(via, ld(pvi));
+        return;
+    }
+    st(rec, po);
+    st(rec + 1u, co);
+}
+// F: entry j of `list`, the second index list `idx2`, threshold `thr`
+void f_iter(uint list, uint idx2, uint thr, uint j) {
+    uint la = base + list + j;
+    uint vi = base + (ld(base + idx2 + j / 4u)[j % 4u] & 0xffffu);
+    uint ra = base + u16(la, 2u), rb = base + u16(vi, 3u);
+    if (neg(fsub(ld(ra).w, thr)) && neg(fsub(ld(rb).w, thr))) st(la, ld(vi));
+}
+
+// the quadwords an iteration writes (w, up to 3) and reads besides them (r, up to 6), image-relative (kNone: none)
+void m_sets(uint vi, uint pi, bool subst, uint j, out uint w[3], out uint r[6]) {
+    uint via = base + vi + j;
+    uint rec = base + u16(via, 3u);
+    uint pvi = base + (ld(base + pi + j / 4u)[j % 4u] & 0xffffu);
+    uint r1 = base + u16(pvi, 3u), r2 = base + u16(via, 2u);
+    w[0] = rec; w[1] = rec + 1u; w[2] = subst ? via : kNone;
+    r[0] = via; r[1] = pvi; r[2] = r1; r[3] = r1 + 1u; r[4] = r2; r[5] = r2 + 1u;
+}
+void f_sets(uint list, uint idx2, uint j, out uint w[3], out uint r[6]) {
+    uint la = base + list + j;
+    uint vi = base + (ld(base + idx2 + j / 4u)[j % 4u] & 0xffffu);
+    w[0] = la; w[1] = kNone; w[2] = kNone;
+    r[0] = vi; r[1] = base + u16(la, 2u); r[2] = base + u16(vi, 3u); r[3] = kNone; r[4] = kNone; r[5] = kNone;
+}
+int img(uint a) {
+    if (a == kNone) return -1;
+    int i = li(a);
+    return i >= 0 && i < int(kImage) ? i : -1;
+}
+
+// kind 1 M, 2 MS, 3 F
+void step(uint kind, uint a, uint b, uint n, uint band, uint thr) {
+    uint lid = gl_LocalInvocationID.x;
+    for (uint i = lid; i < kImage; i += 64u) {
+        wmin[i] = kNone;
+        wmax[i] = 0u;
+    }
+    if (lid == 0u) s_flag &= ~2u;
+    barrier();
+    uint w[3], r[6];
+    for (uint j = lid; j < n; j += 64u) {
+        if (kind == 3u) f_sets(a, b, j, w, r);
+        else m_sets(a, b, kind == 2u, j, w, r);
+        for (int q = 0; q < 3; ++q) {
+            int i = img(w[q]);
+            if (i < 0) continue;
+            atomicMin(wmin[i], j);
+            atomicMax(wmax[i], j);
+        }
+    }
+    barrier();
+    for (uint j = lid; j < n; j += 64u) {
+        if (kind == 3u) f_sets(a, b, j, w, r);
+        else m_sets(a, b, kind == 2u, j, w, r);
+        bool bad = false;
+        for (int q = 0; q < 9; ++q) {
+            int i = img(q < 3 ? w[q] : r[q - 3]);
+            if (i < 0 || wmin[i] == kNone) continue;
+            if (wmin[i] != j || wmax[i] != j) bad = true;
+        }
+        if (bad) atomicOr(s_flag, 2u);
+    }
+    barrier();
+    bool serial = (s_flag & 2u) != 0u;
+    barrier();
+    if (serial) {
+        if (lid == 0u)
+            for (uint j = 0u; j < n; ++j) {
+                if (kind == 3u) f_iter(a, b, thr, j);
+                else m_iter(a, b, band, kind == 2u, j);
+            }
+    } else {
+        for (uint j = lid; j < n; j += 64u) {
+            if (kind == 3u) f_iter(a, b, thr, j);
+            else m_iter(a, b, band, kind == 2u, j);
+        }
+    }
+    barrier();
+}
+void transform(uint rec, uint count) {
+    for (uint k = gl_LocalInvocationID.x; k < count; k += 64u) t_iter(rec, k);
+    barrier();
+}
+
+void put(uint at, uvec4 a, uvec4 b) {
+    vout[at * 2u] = a;
+    vout[at * 2u + 1u] = b;
+}
+
+void main() {
+    uint lid = gl_LocalInvocationID.x;
+    uint ri = (pc.first + gl_WorkGroupID.x) * kRecQw;
+    uvec4 h = rin[ri], h2 = rin[ri + 1u];
+    base = h.y;
+    uint start = h.x, vbase = h.z, ntris = h.w;
+    for (uint i = lid; i < kImage + kConst; i += 64u) m[i] = rin[ri + 2u + i];
+    if (lid == 0u) s_flag = 0u;
+    barrier();
+
+    // the program's steps (tfrag_expand)
+    uint ncommon = hdr(0u, 0u), lod01 = hdr(0u, 2u), lod0 = hdr(1u, 0u), recs = hdr(1u, 2u);
+    bool far = start == 0x006u || start == 0x00cu || start == 0x014u;
+    if (start == 0x008u) {
+        transform(recs, ncommon);
+        step(2u, hdr(2u, 1u), hdr(3u, 2u), lod01, 0x29au, 0u);
+        step(3u, hdr(2u, 2u), hdr(3u, 3u), hdr(0u, 3u), 0u, m[kImage + 0xau].w);
+    } else if (start == 0x00au) {
+        transform(recs, ncommon);
+        step(1u, hdr(2u, 1u), hdr(3u, 2u), lod01, 0x29au, 0u);
+    } else if (start == 0x00eu) {
+        transform(recs, ncommon);
+        step(1u, hdr(2u, 1u), hdr(3u, 2u), lod01, 0x29au, 0u);
+        step(2u, hdr(2u, 3u), hdr(4u, 0u), lod0, 0x29bu, 0u);
+        step(3u, hdr(3u, 0u), hdr(4u, 1u), hdr(1u, 1u), 0u, m[kImage + 0xbu].w);
+    } else if (start == 0x010u) {
+        transform(recs, ncommon + lod01);
+        step(1u, hdr(2u, 3u), hdr(4u, 0u), lod0, 0x29bu, 0u);
+    }
+
+    // the strips (tf_emit's walk): their first vertex and triangle
+    uint tex = base + hdr(4u, 3u), strips = base + hdr(4u, 2u), index = base + hdr(3u, 1u);
+    if (lid == 0u) {
+        uint si = strips;
+        int n = i16(si, 0u) + 0x80;
+        ++si;
+        uint ns = 0u, ix = 0u, tri = 0u;
+        bool ok = false;
+        for (int guard = 0; guard < 4096 && ns < kImage; ++guard) {
+            if (n <= 0 || n >= 0x8000 || ix + uint(n) > kMaxVerts) break;
+            sx[ns] = ix;
+            stri[ns] = tri;
+            ++ns;
+            ix += uint(n);
+            tri += n >= 3 ? uint(n) - 2u : 0u;
+            if (si >= base + kImage) break;
+            int nx = i16(si, 0u);
+            ++si;
+            if (nx > 0) {
+                n = nx;
+                continue;
+            }
+            if (nx == 0) {
+                ok = true;
+                break;
+            }
+            n = nx + 0x80;
+        }
+        sx[ns] = ix;
+        s_ns = ns;
+        if (!ok || tri != ntris) s_flag |= 4u;
+    }
+    barrier();
+    uint ns = s_ns, nv = sx[ns];
+    for (uint s = lid; s < ns; s += 64u)
+        for (uint k = sx[s]; k < sx[s + 1u]; ++k) vs[k] = s | (k - sx[s]) << 12;
+    barrier();
+
+    uvec4 c0 = m[kImage + 0u], c4 = m[kImage + 8u], c5 = m[kImage + 5u], c6 = m[kImage + 6u];
+    uint stoff = m[kImage + 1u].z;
+    uint one_plus = fadd(fadd(0u, kOne), stoff);  // (ADDw.z vf0, vf0w; ADDz.z +vf2z)
+    // the far form: each vertex's own CLIP first (its ADC: the last three of its strip's, the one after a strip change not
+    // counting its own -- its CLIP ran before the change cleared the flag -- but on the first strip)
+    if (far)
+        for (uint k = lid; k < nv; k += 64u) {
+            uint via = base + (ld(index + k / 4u)[k % 4u] & 0xffffu);
+            uvec4 P = xform(base + 5u, itof4(ld(base + u16(via, 3u))));
+            uint g[4];
+            for (int l = 0; l < 4; ++l) g[l] = fmul(P[l], c6[l]);
+            int v = (g[3] & 0x7f800000u) != 0u ? int(g[3] & 0x7fffffffu) : 0x007fffff;
+            uint c = 0u;
+            for (int q = 0; q < 3; ++q) {
+                if (int(g[q]) > v) c |= 1u << (2 * q);
+                if (int(g[q] ^ 0x80000000u) > v) c |= 2u << (2 * q);
+            }
+            vclip[k] = c;
+        }
+    barrier();
+    float ox = float(h2.x), oy = float(h2.y);
+    for (uint k = lid; k < nv; k += 64u) {
+        uint s = vs[k] & 0xfffu, p = (vs[k] >> 12) & 0x7ffffu;
+        uint via = base + (ld(index + k / 4u)[k % 4u] & 0xffffu);
+        uint rec = base + u16(via, 3u);
+        uvec4 P, C;
+        bool adc = false;
+        if (!far) {
+            P = ld(rec);
+            C = ld(rec + 1u);
+        } else {
+            P = xform(base + 5u, itof4(ld(rec)));
+            C = ld(rec + 1u);
+            bool first = s == 0u;
+            uint c = !first && p == 0u ? 0u : vclip[k];
+            if (p >= 2u || (first && p >= 1u)) c |= vclip[k - 1u];
+            if (p >= 3u || (first && p >= 2u)) c |= vclip[k - 2u];
+            adc = c != 0u;
+        }
+        uvec4 vi = ld(via);
+        uint stq[3] = uint[3](fsub(vi.x, stoff), fsub(vi.y, stoff), fsub(one_plus, stoff));
+        // Q = C0.x / w (DIV), xyz times Q, plus the screen offset (w: plus its w), the fog clamped, FTOI4
+        uint q;
+        if ((fin(P.w) & 0x7fffffffu) == 0u) q = ((P.w ^ c0.x) & 0x80000000u) != 0u ? 0xff7fffffu : 0x7f7fffffu;
+        else q = fin(floatBitsToUint(quot(cop(c0.x), cop(P.w))));
+        q = fin(q);
+        uvec4 X;
+        for (int l = 0; l < 3; ++l) {
+            X[l] = fadd(fmul(P[l], q), c5[l]);
+            stq[l] = fmul(stq[l], q);
+        }
+        X.w = fadd(P.w, c5.w);
+        if (far) {
+            X.w = fmin_u(X.w, c0.z);
+            X.w = fmax_u(X.w, c0.y);
+            if (adc) X.w = fadd(X.w, c0.w);
+        } else {
+            X.w = fmax_u(X.w, c0.y);
+            X.w = fmin_u(X.w, c0.z);
+        }
+        uint rgba;
+        if (!far) {
+            uint cc[4];
+            for (int l = 0; l < 4; ++l) cc[l] = ftoi(fmul(C[l], c4[l]), 1.0) & 0xffu;
+            rgba = cc[0] | cc[1] << 8 | cc[2] << 16 | cc[3] << 24;
+        } else {
+            rgba = (C.x & 0xffu) | (C.y & 0xffu) << 8 | (C.z & 0xffu) << 16 | (C.w & 0xffu) << 24;
+        }
+        uint fx = ftoi(X.x, 16.0), fy = ftoi(X.y, 16.0), fz = ftoi(X.z, 16.0), fw = ftoi(X.w, 16.0);
+        // as the GS reads XYZF2: X / Y 16 bits less XYOFFSET, Z bits 4.., the fog's byte, ADC
+        float x = (float(fx & 0xffffu) - ox) / 16.0, y = (float(fy & 0xffffu) - oy) / 16.0;
+        uvec4 a = uvec4(floatBitsToUint(x), floatBitsToUint(y), (fz >> 4) & 0xffffffu, rgba);
+        uvec4 b = uvec4(stq[0], stq[1], stq[2], floatBitsToUint(float((fw >> 4) & 0xffu)));
+        if (((fw >> 15) & 1u) != 0u) vs[k] |= 0x80000000u;
+        // into the triangles it is in: those its strip's vertices p, p + 1, p + 2 close
+        uint n = sx[s + 1u] - sx[s];
+        for (uint cl = p; cl < p + 3u && cl < n; ++cl) {
+            if (cl < 2u) continue;
+            uint t = stri[s] + cl - 2u;
+            if (t < ntris) put(vbase + 3u * t + 2u - (cl - p), a, b);
+        }
+    }
+    memoryBarrierBuffer();
+    barrier();
+    // a triangle whose last vertex has ADC: degenerate (its last vertex thrice); flat: the last vertex's colour. (A record the
+    // program would not walk so: every triangle a point, s_flag's reason readable by the check.)
+    bool flatc = h2.z != 0u;
+    if (s_flag != 0u) {
+        for (uint t = lid; t < 3u * ntris; t += 64u) put(vbase + t, uvec4(0u, 0u, 0u, s_flag), uvec4(0u));
+        return;
+    }
+    for (uint k = lid; k < nv; k += 64u) {
+        uint s = vs[k] & 0xfffu, p = (vs[k] >> 12) & 0x7ffffu;
+        if (p < 2u) continue;
+        uint t = stri[s] + p - 2u;
+        if (t >= ntris) continue;
+        uint at = vbase + 3u * t;
+        uvec4 a = vout[(at + 2u) * 2u], b = vout[(at + 2u) * 2u + 1u];
+        if ((vs[k] & 0x80000000u) != 0u) {
+            put(at, a, b);
+            put(at + 1u, a, b);
+        } else if (flatc) {
+            vout[at * 2u].w = a.w;
+            vout[(at + 1u) * 2u].w = a.w;
+        }
+    }
+}

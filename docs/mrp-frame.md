@@ -150,6 +150,60 @@ with `RAC2_SAMPLE_PROF`, docs/profiler.md):
 Seen on levels 1 and 4 (`RAC2_DUMP_PICTURE`): the menus, the space flight, the levels with the hero, the enemies,
 the swamp, the walls and fences in front of the hero and behind him, the HUD on top.
 
+## The tfrags on the GPU
+
+In MRP mode the terrain's records (docs/mrp-roadmap.md phase 1, `runtime/mrp/tfrag_mrp.h`; `RAC2_MRP_TFRAG=1`, now the default
+there) are worked out by a compute shader on VkGs's device, as rac1-native's `mrp_tfrag_gpu` (its docs/rendering.md, "tfrag on a
+compute shader"): the GS replica no longer reads their packets, and VkGs no longer draws their triangles one run at a time.
+
+- **The GS stage** (`rc_gpu.cpp`, `Gs::tfrag_draw`): from a record only what is no arithmetic -- the strip list, the texture table,
+  the two GIF tags (`mrp::tfrag_layout`): the texture switches' A+D writes and the strips' PRIM go to the GS's registers as the
+  packets would write them, and each group of strips (from one texture switch to the next) is a primitive of type 10 with the
+  drawing state, the texture and the record. The mip levels a group may pick come from its record's bounds of w (its records'
+  positions through the view's w row: `mrp::tfrag_w_bounds`), as a tie group's.
+- **VkGs** (`src/render/vk/vk_tfrag.{h,cpp}`, a narrow hook in `vk_gs.cpp`): each record once per command buffer slot (its image
+  and constants in the slot's host buffer), its triangles' room in the slot's output; one dispatch per slot, a workgroup a record,
+  in the upload command buffer that the queue runs before the drawing. A group is one draw of its triangles from that output, with
+  the drawing state worked out as for any primitive (`mrp_gs.vert`, `gs.frag`: the depth from Q, the texture function, fog,
+  alpha test). A group's full texture is tried first, its level from the screen (a group spans a whole record's levels, where the
+  replica's triangles each took one; the atlas when the texture is not exported).
+- **The shader** (`shaders/mrp_tfrag.comp`): the image in shared memory; the program's steps for its start (T, M / MS, F, as
+  `tfrag_expand`), each step's iterations in parallel unless one of them reads or writes a quadword another one writes (checked in
+  the shader: then in order, on one thread); then the strips: per sent vertex its position, colour, s t q, fog and ADC (the far
+  starts' clip flags: the last three tests of its strip, the first vertex after a strip change not counting its own), written into
+  the triangles it belongs to as `GsVertex`. A triangle whose last vertex has ADC is degenerate (its last vertex thrice); flat
+  shading takes the last vertex's colour. The arithmetic is the VU's as `tie_main.glsl`'s: IEEE single, no fused multiply-add
+  (`precise`), operands and results clamped, Q's division correctly rounded (the estimate's neighbours, the least `fma` residual).
+- **Where it is not used**: a group whose texture lies in a 32-bit or 16-bit target the GPU drew (its texels decide the copy: the
+  replica's triangles needed), a group drawn outside the MRP's 3D with AFAIL or reading its target (the coverage check), a record
+  without room: its triangles made on the CPU from `tfrag_expand` (`tfrag_triangles`), drawn as before. On levels 1, 4 and 9 none.
+  The 8H textures inside the 24-bit frame (the levels' terrain) are the replica's decodes, as before.
+- **The fit** of the EE's Z against q (the MRP's depth for the EE's 3D) takes its samples from each record's first records, as the
+  replica's tfrag triangles gave them (level 1: still Z = -480 + 1.677·10⁷ q).
+
+`RAC2_MRP_TFRAG_GPU=0`: the records' packets made on the GS stage's thread and read by the replica, as before (`RAC2_MRP_TFRAG=0`:
+the generated port's kicks, as `mrp/frame` was). `RAC2_MRP_TFRAG_GPU_VERIFY=1`: the output read back once the slot's fence passed
+and compared, vertex by vertex and bit for bit, with the CPU reference's triangles (`tfrag_expand`'s packets as the GS reads them;
+an ADC triangle as the shader makes it); each Q checked against its record's bounds too. Scripted runs of 4,800 vsyncs: level 1
+5,449,440 vertices, level 4 3,408,264, level 9 15,085,866, 0 differing, 0 outside the bounds. `RAC2_MRP_STATS=1` adds a line every 300
+vsyncs: the records, the triangles, the groups made on the CPU and why.
+
+The pictures: the same frames as `RAC2_MRP_TFRAG=0`'s (levels 1, 4, 9, `RAC2_DUMP_PICTURE`), as far as two runs agree (they
+diverge before the levels start: the rain, the enemies, the camera).
+
+**Performance** (headless at 3360 x 1440, `RAC2_PROFILER_DUMP`, host frames 4201..4500, ms a vsync, `RAC2_MRP_TFRAG=0` -> now):
+
+| level | vsyncs a second | VU1 stage | GS replica | drawing | GPU (the GS) |
+|---|---|---|---|---|---|
+| 1 | 68.4 -> 85.8 | 8.35 -> 6.39 | 11.85 -> 8.76 | 11.96 -> 9.00 | 12.07 -> 9.78 |
+| 4 | 82.1 -> 100.2 | 5.92 -> 5.17 | 5.14 -> 4.78 | 8.75 -> 8.85 | 9.12 -> 8.57 |
+
+(The two runs of a level are not the same frames: level 4's camera looked elsewhere.) The tfrags are gone from the GS replica's
+and the drawing thread's samples (`RAC2_SAMPLE_PROF`); on the VU1 stage the program still runs (its generated port: VU1's state
+stays the original's), 5.6 % of that thread on level 1. The busiest is now the GPU (89 % on level 1); the drawing thread's largest
+part is the ties made on the CPU (`draw_tie_cpu`, 30 % on level 4: a texture inside a target, the 8H textures of the 24-bit frame
+among them, sends a tie group to the CPU even when the replica's decode is the texture).
+
 What is left:
 - **The camera, the widescreen** (A4).
 - **The assets:** the geometry is still the records', and the textures the replica's decodes. The switch to

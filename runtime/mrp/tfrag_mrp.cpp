@@ -8,10 +8,12 @@
 //   S  0x332 / 0x5fd  the strip change: the next strip's tag, a texture's A+D, a kick at the end of a packet
 #include <runtime/mrp/tfrag_mrp.h>
 
+#include <runtime/gs/gs_emu.h>
 #include <runtime/vu/vu_native.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,9 +23,11 @@ namespace rac2::mrp {
 
 TfragSink g_tfrag_sink = nullptr;
 TfragRecordHook g_tfrag_record_hook = nullptr;
+bool g_tfrag_gpu = false;
 
 int tfrag_mode() {
-    static const int mode = std::getenv("RAC2_MRP_TFRAG") != nullptr ? std::atoi(std::getenv("RAC2_MRP_TFRAG")) : 0;
+    static const int mode = std::getenv("RAC2_MRP_TFRAG") != nullptr ? std::atoi(std::getenv("RAC2_MRP_TFRAG"))
+                            : (std::getenv("RAC2_RENDERER") != nullptr && std::strcmp(std::getenv("RAC2_RENDERER"), "mrp") == 0) ? 1 : 0;
     return mode;
 }
 
@@ -316,6 +320,151 @@ bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out) {
         return tf_emit(m, b, false, out);
     default: return false;
     }
+}
+
+// ---- The layout: tf_emit's walk without its arithmetic ----
+
+bool tfrag_layout(const TfragRecord& r, TfragLayout& out) {
+    out.groups.clear();
+    out.nverts = out.ntris = 0;
+    if (!tfrag_start_known(r.start) || (r.base != 0 && r.base != kTfragImageQw)) return false;
+    const uint32_t* img = r.image;
+    auto u16 = [&](uint32_t q, int l) { return static_cast<uint32_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff); };
+    auto i16 = [&](uint32_t q, int l) { return static_cast<int32_t>(static_cast<int16_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff)); };
+    // the tags as the GS reads them: the strips' PACKED ST RGBAQ XYZF2 with PRIM; the texture's five A+D
+    const uint32_t* st = &r.consts[(0x292 - 0x290) * 4];
+    const uint32_t* tt = &r.consts[(0x294 - 0x290) * 4];
+    auto field = [](const uint32_t* t, int lo, int n) { return static_cast<uint32_t>(((static_cast<uint64_t>(t[1]) << 32 | t[0]) >> lo) & ((1ull << n) - 1)); };
+    if (field(st, 46, 1) == 0 || field(st, 58, 2) != 0 || field(st, 60, 4) != 3 || (st[2] & 0xfff) != 0x412) return false;
+    if (field(tt, 58, 2) != 0 || field(tt, 60, 4) != 1 || (tt[2] & 0xf) != 0xe || field(tt, 0, 15) != 5) return false;
+    out.strip_prim = field(st, 47, 11);
+    out.tex_pre = field(tt, 46, 1) != 0;
+    out.tex_prim = field(tt, 47, 11);
+    const uint32_t tex = u16(4, 3), strips = u16(4, 2);
+    uint32_t si = strips;
+    int32_t n = i16(si, 0) + 0x80;
+    auto group = [&](int32_t tz) {
+        TfragGroup g;
+        g.tex = tex + static_cast<uint32_t>(tz);
+        g.first_tri = out.ntris;
+        if (g.tex + 5 > kTfragImageQw) return false;
+        out.groups.push_back(g);
+        return true;
+    };
+    if (si >= kTfragImageQw || !group(i16(si, 2))) return false;
+    ++si;
+    for (int guard = 0; guard < 4096; ++guard) {
+        // (the GS's NLOOP: the count's 15 bits; the program's loop: the count)
+        if (n <= 0 || n >= 0x8000) return false;
+        out.nverts += static_cast<uint32_t>(n);
+        if ((out.nverts - 1) / 4 >= kTfragImageQw) return false;
+        const uint32_t t = n >= 3 ? static_cast<uint32_t>(n) - 2 : 0;
+        out.ntris += t;
+        out.groups.back().ntri += t;
+        if (si >= kTfragImageQw) return false;
+        const int32_t nx = i16(si, 0);
+        if (nx > 0) {
+            ++si;
+            n = nx;
+            continue;
+        }
+        const int32_t eop = i16(si, 1), tz = i16(si, 2);
+        ++si;
+        if (nx == 0) return true;
+        n = nx + 0x80;
+        if ((eop >= 0 || tz >= 0) && !group(tz)) return false;
+    }
+    return false;
+}
+
+bool tfrag_w_bounds(const TfragRecord& r, double& lo, double& hi) {
+    using vun::f_of;
+    const uint32_t* img = r.image;
+    auto u16 = [&](uint32_t q, int l) { return static_cast<uint32_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff); };
+    const uint32_t common = u16(0, 0), lod01 = u16(0, 2), lod0 = u16(1, 0), recs = u16(1, 2);
+    // the view's w lane (rows R0 R1 R2 T at +5..+8)
+    const double R0 = f_of(img[5 * 4 + 3]), R1 = f_of(img[6 * 4 + 3]), R2 = f_of(img[7 * 4 + 3]), T = f_of(img[8 * 4 + 3]);
+    bool any = false;
+    for (uint32_t k = 0; k < common + lod01 + lod0; ++k) {
+        const uint32_t a = recs + 2 * k;
+        if (a >= kTfragImageQw) break;
+        const double w = T + R0 * static_cast<int32_t>(img[a * 4]) + R1 * static_cast<int32_t>(img[a * 4 + 1]) + R2 * static_cast<int32_t>(img[a * 4 + 2]);
+        lo = any ? std::min(lo, w) : w;
+        hi = any ? std::max(hi, w) : w;
+        any = true;
+    }
+    if (!any || !std::isfinite(lo) || !std::isfinite(hi)) return false;
+    const double m = (std::fabs(lo) + std::fabs(hi)) * 1e-4 + 1e-30;
+    lo -= m;
+    hi += m;
+    return lo > 0.0 || hi < 0.0;
+}
+
+bool tfrag_triangles(const TfragDraw& d, uint32_t group, uint64_t xyoff, bool flat, std::vector<gs::Vertex>& out, std::vector<uint8_t>* adc) {
+    out.clear();
+    if (adc != nullptr) adc->clear();
+    thread_local std::vector<TfragPacket> pk;
+    if (!tfrag_expand(d.r, pk)) return false;
+    const float ox = static_cast<float>(xyoff & 0xffff), oy = static_cast<float>((xyoff >> 32) & 0xffff);
+    int g = -1;
+    gs::Vertex c;
+    std::vector<gs::Vertex> sv;
+    std::vector<uint8_t> sa;
+    auto strip_end = [&] {
+        if (g == static_cast<int>(group))
+            for (size_t i = 0; i + 2 < sv.size(); ++i) {
+                const size_t at = out.size();
+                out.insert(out.end(), sv.begin() + static_cast<std::ptrdiff_t>(i), sv.begin() + static_cast<std::ptrdiff_t>(i) + 3);
+                if (flat)
+                    for (size_t k = at; k < at + 3; ++k) {
+                        out[k].r = sv[i + 2].r;
+                        out[k].g = sv[i + 2].g;
+                        out[k].b = sv[i + 2].b;
+                        out[k].a = sv[i + 2].a;
+                    }
+                if (adc != nullptr) adc->push_back(sa[i + 2]);
+            }
+        sv.clear();
+        sa.clear();
+    };
+    for (const TfragPacket& p : pk) {
+        for (size_t i = 0; i < p.part.size(); ++i) {
+            const uint32_t* q = &p.q[i * 4];
+            switch (p.part[i]) {
+            case 0:  // a tag: the texture's (A+D) starts a group, a strip's starts a strip
+                strip_end();
+                if ((q[2] & 0xfff) != 0x412) ++g;
+                break;
+            case 2: {
+                float f[3];
+                std::memcpy(f, q, 12);
+                c.s = f[0];
+                c.t = f[1];
+                c.q = f[2];
+                break;
+            }
+            case 3:
+                c.r = static_cast<uint8_t>(q[0]);
+                c.g = static_cast<uint8_t>(q[1]);
+                c.b = static_cast<uint8_t>(q[2]);
+                c.a = static_cast<uint8_t>(q[3]);
+                break;
+            case 4: {
+                gs::Vertex v = c;
+                v.x = (static_cast<float>(q[0] & 0xffff) - ox) / 16.0f;
+                v.y = (static_cast<float>(q[1] & 0xffff) - oy) / 16.0f;
+                v.z = (q[2] >> 4) & 0xffffff;
+                v.fog = static_cast<uint8_t>((q[3] >> 4) & 0xff);
+                sv.push_back(v);
+                sa.push_back(static_cast<uint8_t>((q[3] >> 15) & 1));
+                break;
+            }
+            default: break;
+            }
+        }
+    }
+    strip_end();
+    return true;
 }
 
 // ---- The check (mode 2) ----

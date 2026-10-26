@@ -3,6 +3,7 @@
 // Copyright (c) the OpenGOAL team, ISC license, third_party/989snd/LICENSE).
 #include <runtime/vu/vu1.h>
 #include <runtime/gs/gs_emu.h>
+#include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/kernel/ee_memory.h>
@@ -644,7 +645,7 @@ float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 // last frame (the fog: the world's effects the EE draws in pieces).
 void Gs::squeeze_2d(Primitive& p) {
     const float k = g_hud_squeeze.load(std::memory_order_relaxed);
-    if (k <= 1.0001f || (p.v.empty() && p.type != 9)) return;
+    if (k <= 1.0001f || (p.v.empty() && p.type != 9 && p.type != 10)) return;
     const DrawState& s = p.st;
     const uint32_t fbw = static_cast<uint32_t>((s.frame >> 16) & 0x3f);
     if (fbw != 8 && fbw != 10) return;  // not the screen (512 wide in the levels, 640 in the front end)
@@ -1035,6 +1036,76 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         squeeze_2d(p);
         sink_prim(p);
         p.tie.reset();
+    }
+    queue_.clear();
+    flush_run();
+    vu_kick_ = false;
+}
+
+void Gs::tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& dp, uint32_t start) {
+    const mrp::TfragDraw& d = *dp;
+    const mrp::TfragLayout& l = d.l;
+    if (mirror_ != nullptr) {  // (testing, RAC2_DUAL: the copy reads the packets)
+        thread_local std::vector<mrp::TfragPacket> pk;
+        if (mrp::tfrag_expand(d.r, pk))
+            for (const mrp::TfragPacket& q : pk) mirror_->gif(reinterpret_cast<const uint8_t*>(q.q.data()), static_cast<uint32_t>(q.q.size() / 4));
+    }
+    vu_kick_ = true;
+    vu_start_ = start;
+    // (the levels its vertices' Q may pick: Q = C0.x / w, s t q's z 1)
+    double wlo = 0, whi = 0;
+    const bool wb = mrp::tfrag_w_bounds(d.r, wlo, whi);
+    float c0x;
+    std::memcpy(&c0x, &d.r.consts[0], 4);
+    for (uint32_t gi = 0; gi < l.groups.size(); ++gi) {
+        const mrp::TfragGroup& g = l.groups[gi];
+        if (l.tex_pre) write_reg(0x00, l.tex_prim);
+        for (uint32_t k = 0; k < 5; ++k) {
+            const uint8_t* q = reinterpret_cast<const uint8_t*>(&d.r.image[(g.tex + k) * 4]);
+            write_reg(q[8], r64(q));
+        }
+        write_reg(0x00, l.strip_prim);
+        if (g.ntri == 0) continue;
+        const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+        const int ctx = bits(prim, 9, 1);
+        Primitive& p = kick_;
+        fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
+        p.type = 10;
+        p.v.clear();
+        p.tex.reset();
+        p.mip_lo = p.mip_n = 0;
+        for (int k = 0; k < 3; ++k) {
+            p.mip_tex0[k] = 0;
+            p.mip_tex[k].reset();
+        }
+        if (bits(prim, 4, 1) != 0) {
+            if (mipmapped(p.st)) {
+                const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
+                int lo = 0, hi = mxl;
+                if (wb) {
+                    const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;  // (|w|)
+                    const float qmin = static_cast<float>(std::fabs(c0x) / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(std::fabs(c0x) / alo * (1.0 + 1e-4));
+                    lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
+                    hi = mip_level(p.st.tex1, qmin);
+                    if (mip_two(p.st.tex1)) ++hi;
+                }
+                mip_textures(p, lo, hi);
+            }
+            p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+        }
+        p.vu = true;
+        p.vu_start = start;
+        p.moby = false;
+        p.sub = sub_wide_ ? 1 : sub_drop_ ? 2 : 0;
+        p.wide = sub_wide_;
+        if (sub_drop_) ++sub_dropped_;
+        p.fx = fx_now_;
+        p.fx_id = fx_id_;
+        p.tfrag = dp;
+        p.tie_group = gi;
+        squeeze_2d(p);
+        sink_prim(p);
+        p.tfrag.reset();
     }
     queue_.clear();
     flush_run();

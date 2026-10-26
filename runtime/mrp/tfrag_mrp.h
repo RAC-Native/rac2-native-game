@@ -16,6 +16,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace rac2::gs {
+struct Vertex;
+}
+
 namespace rac2::mrp {
 
 constexpr uint32_t kTfragImageQw = 0x148;  // an input buffer (the double buffer's halves: 0x000, 0x148)
@@ -41,14 +45,49 @@ bool tfrag_start_known(uint32_t start);
 // it can walk (a list past the buffer: the generated port then).
 bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out);
 
+// What the GS reads of a record's packets that is not the program's arithmetic (the strip list, the texture table, the two GIF
+// tags), for the record drawn without its packets (the MRP's tfrags on the GPU, src/render/vk/vk_tfrag.cpp): the texture
+// switches and the strips' triangles. A group: the strips after a texture switch (its five A+D quadwords), up to the next one.
+struct TfragGroup {
+    uint32_t tex = 0;                  // the switch's A+D quadwords (image-relative, five)
+    uint32_t first_tri = 0, ntri = 0;  // its strips' triangles: a strip of n vertices n - 2 of them, in the emission's order
+};
+struct TfragLayout {
+    std::vector<TfragGroup> groups;
+    uint32_t nverts = 0, ntris = 0;  // (the vertices sent, the triangles: those whose last vertex has ADC included)
+    uint64_t strip_prim = 0;         // the strips' tag's PRIM (its PRE)
+    bool tex_pre = false;            // (the texture switches' tag writes PRIM too: tex_prim)
+    uint64_t tex_prim = 0;
+};
+// false: a start or an image it does not stand for (tfrag_expand's), or tags the GS would read otherwise (the packets then)
+bool tfrag_layout(const TfragRecord& r, TfragLayout& out);
+
+// A record as the GS draws it (a primitive of type 10 per group, gs_emu.h)
+struct TfragDraw {
+    TfragRecord r;
+    TfragLayout l;
+    uint64_t serial = 0;  // (unique per record)
+};
+// The triangles of group `group` as the GS makes them from the record's packets (tfrag_expand): per triangle its three vertices
+// (x / y with XYOFFSET `xyoff` removed; flat: the colour of the last), `adc` per triangle whether its last vertex has ADC (the
+// GS draws it not). False: the record not expanded.
+bool tfrag_triangles(const TfragDraw& d, uint32_t group, uint64_t xyoff, bool flat, std::vector<gs::Vertex>& out, std::vector<uint8_t>* adc);
+
+// The bounds of the clip w of the record's vertices (from its records' positions through the view, a margin added; the morphed
+// ones lie between their own and their parents'): false when they reach 0 or are not finite
+bool tfrag_w_bounds(const TfragRecord& r, double& lo, double& hi);
+
 // (the GS threads, rc_gpu.cpp) where the program's starts hand their records instead of kicking their packets; null: the
 // packets kicked
 using TfragSink = void (*)(const TfragRecord& r);
 extern TfragSink g_tfrag_sink;
 
-// RAC2_MRP_TFRAG: 0 off (the default for now), 1 on (the records drawn), 2 check: every start's packets expanded from its
-// record and compared with the program's (testing; the program's packets drawn)
+// RAC2_MRP_TFRAG: 0 off (the default with the GS replica), 1 on (the records drawn; the default in the MRP's frame,
+// RAC2_RENDERER=mrp), 2 check: every start's packets expanded from its record and compared with the program's (testing; the
+// program's packets drawn)
 int tfrag_mode();
+// (set by the renderer: the MRP's frame draws the records' groups -- primitives of type 10 -- on the GPU, vk_tfrag.cpp)
+extern bool g_tfrag_gpu;
 // (testing) each record a start makes, the MRP's asset check's (runtime/mrp/asset_check.cpp)
 using TfragRecordHook = void (*)(const TfragRecord& r);
 extern TfragRecordHook g_tfrag_record_hook;

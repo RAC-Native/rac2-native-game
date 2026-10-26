@@ -20,6 +20,7 @@
 
 namespace rac2::mrp {
 struct TieDraw;
+struct TfragDraw;
 }
 
 namespace rac2::gs {
@@ -58,6 +59,8 @@ struct Primitive {
     // (host) 8: the host's 3D drawn here (a skip range's host_3d in fx_id), no vertices;
     // (host) 9: a tie instance's group of strips (the MRP, Gs::tie_draw): `tie`, group `tie_group`, no vertices (its
     // textures' mip levels those its vertices may pick)
+    // (host) 10: a tfrag record's group of strips (the MRP, Gs::tfrag_draw): `tfrag`, group `tie_group`, no vertices (its
+    // vertices worked out on the GPU)
     int type = 0;
     DrawState st;
     std::vector<Vertex> v;  // 2 (line, sprite) or 3 (triangle)
@@ -79,7 +82,8 @@ struct Primitive {
     uint8_t fx = 0;
     uint32_t fx_id = 0;
     std::shared_ptr<const mrp::TieDraw> tie;  // (type 9)
-    uint32_t tie_group = 0;
+    uint32_t tie_group = 0;                   // (type 9, 10)
+    std::shared_ptr<const mrp::TfragDraw> tfrag;  // (type 10)
 };
 
 // (testing) log the GS transfers (TRXDIR writes)
@@ -196,6 +200,9 @@ public:
     // type 9 per group of strips. Only with the runs to a sink (set_batch_runs, set_primitive_sink): tie_ok().
     void tie_draw(const std::shared_ptr<const mrp::TieDraw>& d, uint32_t start);
     bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && tag_left_ == 0; }
+    // (host, the MRP) a tfrag record's packets read as its layout says (mrp::TfragLayout): the texture switches' A+D writes and
+    // the strips' PRIM, a primitive of type 10 per group (with tie_ok() only)
+    void tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& d, uint32_t start);
     void gif_kicked(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
         vu_kick_ = vu;
         vu_start_ = start;
