@@ -189,34 +189,102 @@ void dma_start(int ch) {
     if (reg(kDStat) & (1u << (16 + ch))) kernel_dmac(ch);
 }
 
-// --- timers: counting on the host's clock -----------------------------------------------------------------------
+// --- timers: counting on the EE's time --------------------------------------------------------------------------------
+// The game measures time with T1 (BUSCLK / 256, 576 kHz): its clock (the VBLANK handler 0x1339b0: a 64-bit count, the
+// ticks summed at each frame's start, 0x1a7200, plus T1) and each frame's length (the main loop 0x26ede8: T1 read at the
+// frame's end, set to 0 at the next one's start; its ticks / 9600 the frames it took, the step its world moves by).
+// On the host's clock those followed the host - a vsync late by a few ms, a slow GS stage: a longer frame, the world
+// moved further, then less - so the game's speed swayed while the pictures came evenly, and headless (150 .. 400
+// vsyncs a second) each vsync was a third of a frame. They count on the kernel's time instead, which moves only at
+// the vsyncs (rc_kernel.h): a vsync is 9609.6 ticks of T1, exactly, whatever the host does, as on the PS2. Inside a
+// vsync each read moves on a tick (up to 256: a loop waiting for the count to move still sees it move; the next
+// half lines' time is more). RAC2_TIMER_HOST=1: the host's clock, as before.
 struct Timer {
-    uint32_t base = 0;  // the count at t0
-    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    uint64_t base = 0;  // the count at the restart
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();  // (RAC2_TIMER_HOST)
+    uint64_t k0 = 0;      // the kernel's time at the restart (half lines)
+    uint64_t k_seen = 0;  // the kernel's time at the last read
+    uint32_t spin = 0;    // the reads since the kernel's time last moved (or the restart)
+    uint64_t last = 0;    // the count last read (unwrapped)
 };
 Timer g_timer[4];
+const bool g_timer_host = std::getenv("RAC2_TIMER_HOST") != nullptr && std::atoi(std::getenv("RAC2_TIMER_HOST")) != 0;
 
 int timer_of(uint32_t a) {
     if (a < 0x10000000u || a >= 0x10002000u) return -1;
     return static_cast<int>((a - 0x10000000u) >> 11);
 }
 
+// (testing, RAC2_TIMER_STATS=1) the timers' reads: every 60 vsyncs, how many a timer had and its mode
+void timer_stats(int t, uint32_t mode, uint32_t count) {
+    static const bool on = std::getenv("RAC2_TIMER_STATS") != nullptr;
+    if (!on) return;
+    static uint64_t reads[4] = {}, last_vs = 0;
+    static uint32_t modes[4] = {}, counts[4] = {};
+    ++reads[t];
+    modes[t] = mode;
+    counts[t] = count;
+    if (const uint64_t vs = kernel_vsyncs(); vs / 60 != last_vs / 60) {
+        std::fprintf(stderr, "[timer] vsync %llu:", static_cast<unsigned long long>(vs));
+        for (int i = 0; i < 4; ++i) std::fprintf(stderr, " T%d %llu reads (mode %03x, count %u)", i, static_cast<unsigned long long>(reads[i]), modes[i], counts[i]);
+        std::fprintf(stderr, "\n");
+        std::fill(std::begin(reads), std::end(reads), 0);
+        last_vs = vs;
+    }
+}
+
 uint32_t timer_count(int t) {
     const uint32_t mode = reg(0x10000000u + t * 0x800u + 0x10);
-    if ((mode & 0x80u) == 0) return g_timer[t].base;  // CUE: stopped
+    Timer& tm = g_timer[t];
+    if ((mode & 0x80u) == 0) return static_cast<uint32_t>(tm.base);  // CUE: stopped
     static constexpr double kHz[4] = {147456000.0, 147456000.0 / 16, 147456000.0 / 256, 15734.0};
-    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_timer[t].t0).count();
-    return (g_timer[t].base + static_cast<uint32_t>(s * kHz[mode & 3])) & 0xffffu;
+    if (g_timer_host) {
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - tm.t0).count();
+        return static_cast<uint32_t>(tm.base + static_cast<uint64_t>(s * kHz[mode & 3])) & 0xffffu;
+    }
+    // (HBLNK, mode 3: one a line, two half lines)
+    static constexpr double kPerHalfLine[4] = {147456000.0 / (59.94 * 525), 147456000.0 / 16 / (59.94 * 525), 147456000.0 / 256 / (59.94 * 525), 0.5};
+    const uint64_t now = kernel_time();
+    if (now != tm.k_seen) {
+        tm.k_seen = now;
+        tm.spin = 0;
+    }
+    const uint32_t spin = tm.spin < 256 ? tm.spin++ : tm.spin;
+    // (never back: a step of the kernel's time smaller than the reads' ticks)
+    tm.last = std::max(tm.last, tm.base + static_cast<uint64_t>(static_cast<double>(now - tm.k0) * kPerHalfLine[mode & 3]) + spin);
+    return static_cast<uint32_t>(tm.last) & 0xffffu;
+}
+
+// (testing, RAC2_TIMER_LOG=<file>) each restart of a timer: the vsync, the host's ms, the timer, the count it was
+// last read at (the game's frame time: T1 read at the frame's end, set to 0 at the next one's start)
+uint32_t g_last_read[4] = {};
+void timer_log(int t, uint32_t count) {
+    static std::FILE* const f = std::getenv("RAC2_TIMER_LOG") != nullptr ? std::fopen(std::getenv("RAC2_TIMER_LOG"), "w") : nullptr;
+    if (f == nullptr) return;
+    static const auto t0 = std::chrono::steady_clock::now();
+    std::fprintf(f, "%llu %.3f %d %u %u\n", static_cast<unsigned long long>(kernel_vsyncs()),
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), t, g_last_read[t], count);
+    std::fflush(f);  // (the window's exit does not close it)
 }
 
 void timer_restart(int t, uint32_t count) {
-    g_timer[t].base = count & 0xffffu;
-    g_timer[t].t0 = std::chrono::steady_clock::now();
+    timer_log(t, count);
+    Timer& tm = g_timer[t];
+    tm.base = count & 0xffffu;
+    tm.t0 = std::chrono::steady_clock::now();
+    tm.k0 = tm.k_seen = kernel_time();
+    tm.spin = 0;
+    tm.last = tm.base;
 }
 
 // --- the registers ---------------------------------------------------------------------------------------------------
 uint32_t hw_read32(uint32_t a) {
-    if (const int t = timer_of(a); t >= 0 && (a & 0x7ffu) == 0) return timer_count(t);
+    if (const int t = timer_of(a); t >= 0 && (a & 0x7ffu) == 0) {
+        const uint32_t n = timer_count(t);
+        g_last_read[t] = n;
+        timer_stats(t, reg(a + 0x10), n);
+        return n;
+    }
     if (a == 0x12001000u) {  // GS CSR: FIELD follows the vsyncs; FINISH set by the FINISH register; VSINT as the kernel left it
         if (g_gs.finish_count != nullptr) {
             const uint64_t n = g_gs.finish_count();

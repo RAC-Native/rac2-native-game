@@ -8,10 +8,10 @@ come from a pipeline and the window has to meet them.
 
 ## The game's vsyncs
 
-- **The game's own clock** (`GameThread::run`): a vsync every 1/59.94 s, slept to 0.5 ms before its slot, then yielded
+- **Its own clock** (`GameThread::run`): a vsync every 1/59.94 s, slept to 0.5 ms before its slot, then yielded
   to. Late by more than half a vsync, the slots start again from now: no catching up, the game slows as the console's
-  does. The game's speed is its vsyncs: it reads neither the COP0 Count nor (in play) the EE timers, so a slow host
-  slows the game and never speeds it up.
+  does. The game's speed is its vsyncs: it never reads the COP0 Count, and its timer counts the vsyncs (below), so a
+  slow host slows the game and never speeds it up.
 - **On the display's refresh** (`DisplayPace`, main.cpp): with V-Sync on, when the display's refresh (SDL's display
   mode) is 59.94 Hz times 1, 2, 3 or 4 (60, 120, 180, 240 Hz, within 0.6 %) and the window keeps up with it (its frames
   a refresh apart, measured: the median of 32, then a slow average), each vsync starts at a tick of the window every
@@ -23,6 +23,39 @@ come from a pipeline and the window has to meet them.
 - **Never faster**: in either way a vsync starts no sooner than 97 % of a vsync after the one before (a tick held while
   a vsync ran starts the next at once, but no burst of window frames, no wrong refresh, can speed the game up).
   At 60.00 Hz the game runs 0.1 % fast, on the display's refresh.
+
+## The game's own clock: the EE timers
+
+The world moves by the time the game measures, not by its vsyncs. The game runs the EE's timer 1 on BUSCLK / 256
+(T1_MODE 0x82, 576 kHz: 9609.6 counts a vsync) and reads it 3 times a vsync (`RAC2_TIMER_STATS=1`):
+- the main loop (0x26ede8) sets T1_COUNT to 0 at a frame's start (adding what it counted to a 64-bit sum at 0x1a7200)
+  and reads it at the frame's end, after the vsync's wait: its ticks / 9600 (/ 11520 in PAL) are the frames the
+  frame took, a float the world steps by;
+- the VBLANK handler (0x1339b0) counts the vsyncs (0x1a7208) and keeps the game's clock, the sum plus T1_COUNT.
+
+rac2-native's timers counted the host's time (`rc_hw.cpp`). In the window a frame's step followed the host's vsync
+to vsync time - a vsync started late or a heavy GS frame: a longer step, then a shorter one - so the game's speed
+swayed while the pictures came evenly; when the host could not keep up the steps grew past the vsyncs it lost, and
+the game ran fast. Headless (150 .. 400 vsyncs a second) each vsync stepped a third of a frame. The timers now count
+the kernel's time, which moves only at the vsyncs, VBLANK's end and the alarms (`kernel_time`, half lines: 525 a
+vsync): a vsync is 9609.6 counts, as on an NTSC PS2, whatever the host does. Inside a vsync no time passes; each read
+moves the count on by one (up to 256, and never back), so a loop waiting for it to move still ends, and a frame's
+work reads close to 0 (an unloaded console). rac1-native's T1 (`runtime/ee/ee_timer.cpp` there, 0x2580 a vsync) does
+the same; rac2's copy of that file is not used. `RAC2_TIMER_HOST=1`: the host's clock, as before;
+`RAC2_TIMER_LOG=<file>`: a line at each timer restart (the vsync, the host's ms, the timer, the count it was last read
+at - for T1 the frame's step x 9609.6).
+
+The game's step a vsync (T1 at the frame's end / 9609.6), level 1, the scripted run, vsyncs 200 .. 2700:
+
+| run | before (the host's clock) | after (the kernel's time) |
+|---|---|---|
+| headless (`rac2-boot`) | mean 0.326, sd 0.100, 0.01 .. 1.51 | mean 1.000, sd 0.035 |
+| the window, V-Sync off, cap 60 | mean 1.006, sd 0.175, 0.19 .. 3.08 | mean 1.000, sd 0.032 |
+| the window, the drawing 30 / 5 ms a vsync | mean 1.631, sd 0.785, 0.28 .. 3.11 | mean 1.000, sd 0.032 |
+
+After, the steps are the same in every run (the few off 1.0, 0.18 and 2.0, are the game's own: a load's frames).
+Headless runs now step the world a frame a vsync: what a scripted run shows at a given vsync changed (level 22's
+pictures are still the same from run to run up to vsync 3000, not after: another cause than the timers).
 
 ## The window's frames
 
