@@ -10,6 +10,7 @@ namespace rac2::game {
 namespace {
 
 std::vector<MobySceneEntry> g_scene, g_building;
+size_t g_next_pose = 0;  // (the skinning walks the ring in the draw loop's order: the entry expected next)
 bool g_stats = false;
 uint64_t g_frames = 0, g_mobys = 0, g_far = 0, g_deferred = 0, g_record_qw = 0;
 
@@ -40,19 +41,74 @@ void on_draw(const MobyDraw& d) {
     g_record_qw += d.qwords;
 }
 
+// the entry of the record at `rec` in the frame being built, or null
+MobySceneEntry* entry_of(uint32_t rec) {
+    if (g_next_pose < g_building.size() && g_building[g_next_pose].draw.ring == rec) return &g_building[g_next_pose];
+    for (size_t i = g_building.size(); i-- > 0;)
+        if (g_building[i].draw.ring == rec) {
+            g_next_pose = i;
+            return &g_building[i];
+        }
+    return nullptr;
+}
+
+void on_pose(uint32_t rec) {
+    MobySceneEntry* e = entry_of(rec);
+    if (e == nullptr) return;
+    ++g_next_pose;
+    const int16_t n = rc::rd<int16_t>(rec + 0x10);
+    const uint32_t count = n <= 0 ? 1u : static_cast<uint32_t>(n);  // (none: one identity matrix)
+    e->joints.resize(size_t{count} * 16);
+    for (uint32_t i = 0; i < count * 16; ++i) {
+        const uint32_t u = rc::rd<uint32_t>(0x70000000u + 4 * i);
+        std::memcpy(&e->joints[i], &u, 4);
+    }
+}
+
 }  // namespace
+
+uint32_t MobySkip::next(uint32_t rec) {
+    // (the entry the pose observer just found: the draw loop's record is `qwords` quadwords and the next follows it)
+    for (size_t i = g_next_pose; i-- > 0 && i + 2 >= g_next_pose;)
+        if (g_building[i].draw.ring == rec) return rec + g_building[i].draw.qwords * 16;
+    ++unknown;
+    return 0;
+}
+
+void MobySkip::checked(uint32_t predicted, uint32_t actual) {
+    if (predicted == actual) ++ok;
+    else if (bad++ < 5) std::fprintf(stderr, "[moby-skip] the next record: predicted %08x, the skinning's %08x\n", predicted, actual);
+}
 
 void moby_scene_init() {
     const char* v = std::getenv("RAC2_MOBY_SCENE");
-    if (v == nullptr || *v == 0) return;
-    g_stats = std::strcmp(v, "stats") == 0;
+    const char* skip = std::getenv("RAC2_MOBY_SKIP");
+    if (skip != nullptr && *skip != 0 && std::strcmp(skip, "0") != 0) {
+        const char* parts = std::getenv("RAC2_MOBY_SKIP_PARTS");
+        const unsigned p = parts != nullptr ? static_cast<unsigned>(std::strtoul(parts, nullptr, 16)) : 3u;
+        g_moby_skip.skinning = (p & 1) != 0;
+        g_moby_skip.slots = (p & 2) != 0;
+        g_moby_skip.verify = std::strcmp(skip, "verify") == 0;
+        std::fprintf(stderr, "[moby-skip] the skinning %s, the texture slots %s%s\n", g_moby_skip.skinning ? "skipped" : "kept",
+                     g_moby_skip.slots && !g_moby_skip.verify ? "skipped" : "kept", g_moby_skip.verify ? " (verify: the skinning runs, its next record checked)" : "");
+        if (g_moby_skip.verify) g_moby_skip.slots = false;
+        std::atexit([] {
+            std::fprintf(stderr, "[moby-skip] next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n", static_cast<unsigned long long>(g_moby_skip.ok),
+                         static_cast<unsigned long long>(g_moby_skip.bad), static_cast<unsigned long long>(g_moby_skip.unknown));
+        });
+    } else if (v == nullptr || *v == 0) {
+        return;
+    }
+    g_stats = v != nullptr && std::strcmp(v, "stats") == 0;
     g_moby_draw_observer = on_draw;
+    g_moby_pose_observer = on_pose;
 }
 
 void moby_scene_begin_frame() {
     if (g_moby_draw_observer != on_draw) return;
     g_scene.swap(g_building);
     g_building.clear();
+    g_next_pose = 0;
     if (g_stats && ++g_frames % 300 == 0) {
         std::fprintf(stderr, "[moby-scene] %llu frames: %llu mobys drawn (%llu far, %llu deferred), %.1f per frame, records %.1f qw each; last frame %zu\n",
                      static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(g_mobys), static_cast<unsigned long long>(g_far),

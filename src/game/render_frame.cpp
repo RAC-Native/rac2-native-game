@@ -128,7 +128,6 @@ void render_frame(Ctx& c) {
     const ImageTable::Globals& g = t.g;
     const ImageTable::Functions& f = t.f;
     const Frame fr{c, t};
-    moby_scene_begin_frame();  // (host: the moby scene's frame, moby_draw.h)
     rc::view_window_open(c);  // (fixes.py _render_window: the widened projection while the frame is drawn)
     const uint32_t sp = c.r32(29) - 0x70u;
     c.set32(29, static_cast<int32_t>(sp));
@@ -257,7 +256,7 @@ void render_frame(Ctx& c) {
         fr.call(0x6b8, f.world_shrub_end);
     }
     fr.call(0x6c0, f.dma_wait, 0x10);
-    if ((fr.flags() & 0x10) != 0) fr.call(0x6dc, f.moby_texture_slots);
+    if ((fr.flags() & 0x10) != 0 && !g_moby_skip.slots) fr.call(0x6dc, f.moby_texture_slots);  // (host: RAC2_MOBY_SKIP, moby_draw.h)
     fr.call(0x6e4, f.fog_setup);
 
     for (int r = 16; r <= 19; ++r) c.gpr[r].lo = s_saved[r - 16];

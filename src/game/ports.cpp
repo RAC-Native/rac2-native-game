@@ -21,6 +21,7 @@ void ports_register() {
     render_view_register();
     moby_pass_register();
     moby_draw_loop_register();
+    moby_joints_register();
     moby_scene_init();
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)
     vu1::register_hand_port(0xe69a22593ba80e82ull, 0x000, 0x123, 754, 0xf5960e4b4a282ec6ull, 1u << 13, vu1_tie_instance, "tie instance");

@@ -266,6 +266,90 @@ level23 0x003219e8  # the moby draw loop (rac1 0x2559c0; its copies differ in th
 level24 0x00315ff0  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level25 0x0032a420  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level26 0x00317ea8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+front 0x002a0180  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level00 0x00311b10  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level01 0x00307920  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level02 0x00315ba8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level03 0x00312e28  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level04 0x00332eb8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level05 0x00329ef0  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level06 0x00351a58  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level07 0x00307ed0  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level08 0x0031ec10  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level09 0x0030de60  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level10 0x0032c5f8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level11 0x00323ee8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level12 0x003156d8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level13 0x0031bde8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level14 0x00319460  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level15 0x0032a718  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level16 0x0030b2d8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level17 0x00312598  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level18 0x0032cb70  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level19 0x0030f6f8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level20 0x00326ab8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level21 0x00318488  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level22 0x003170c0  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level23 0x0031b7d8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level24 0x0030fe18  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level25 0x00324248  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+level26 0x00311c98  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+front 0x002a4d88  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level00 0x00317c90  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level01 0x0030da50  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level02 0x0031bcd8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level03 0x00318f58  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level04 0x00338fe8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level05 0x00330020  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level06 0x00357b88  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level07 0x0030e000  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level08 0x00324d90  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level09 0x00313f90  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level10 0x00332728  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level11 0x0032a018  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level12 0x0031b808  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level13 0x00321f18  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level14 0x0031f590  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level15 0x00330848  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level16 0x00311408  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level17 0x003186c8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level18 0x00332ca0  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level19 0x00315878  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level20 0x0032cbe8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level21 0x0031e608  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level22 0x0031d1f0  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level23 0x00321908  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level24 0x00315f10  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level25 0x0032a340  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+level26 0x00317dc8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+front 0x002a1738  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level00 0x00313368  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level01 0x00309128  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level02 0x003173b0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level03 0x00314630  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level04 0x003346c0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level05 0x0032b6f8  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level06 0x00353260  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level07 0x003096d8  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level08 0x00320468  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level09 0x0030f668  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level10 0x0032de00  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level11 0x003256f0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level12 0x00316ee0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level13 0x0031d5f0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level14 0x0031ac68  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level15 0x0032bf20  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level16 0x0030cae0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level17 0x00313da0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level18 0x0032e378  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level19 0x00310f50  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level20 0x003282c0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level21 0x00319ce0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level22 0x003188c8  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level23 0x0031cfe0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level24 0x003115e8  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level25 0x00325a18  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+level26 0x003134a0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)
