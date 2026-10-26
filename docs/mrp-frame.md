@@ -120,8 +120,29 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - `RAC2_MRP_OUTPUT=<w>x<h>` (testing, no window) gives the box; `RAC2_SCALE` still fixes the replica's.
 - **A frame shown twice** (the game's 30 frames a second: a buffer shown 2 vsyncs): its MRP picture again, not the
   replica's (which has no 3D any more: the picture flickered between the two in the window).
-- **Unchanged:** the textures, blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
+- **The textures** (rac1-native's "full texture"): the 3D's T8 / 8H textures are the exported ones, every mip, in place
+  of what the GS holds (the PS2 streamed far objects' small mips only): `runtime/mrp/texture_assets` indexes every
+  `.mrpt` image by its content (a thread at the start: 16,420 distinct images), and VkGs swaps a decode that is an
+  exported texture's mip m for that texture's levels in one image (bilinear, two levels blended). The level is chosen
+  from the screen (`gs_main.glsl` flag 26: the texels a pixel covers), not by the GS's formula from Q. Level 1: about
+  84% of the 3D's textured primitives get the full texture (the rest: effects, the HUD's 3D, textures not exported).
+  `RAC2_MRP_MIP=faithful` keeps the GS's textures and its mip choice.
+- **Unchanged:** blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
   (proved against the assets: docs/formats/level-core.md).
+
+**Performance** (level 1, headless at 3360 x 1440, `RAC2_PROFILER_DUMP`; the drawing thread was the bottleneck, sampled
+with `RAC2_SAMPLE_PROF`, docs/profiler.md):
+- a texture the game reads from a frame buffer the MRP draws, in a format the MRP's target cannot give (a T8 inside the
+  24-bit frame: a colour effect), was downloaded from the replica's target, and each download waited for the whole GPU:
+  41% of the drawing thread. The replica's pixels there are not the picture any more (its 3D is the MRP's), so in MRP
+  mode they are read from the local memory as they are, without a download;
+- the ties with AFAIL (an alpha test whose failing pixels still write colour or depth) were made on the CPU, each pixel
+  checked against the batch's (`cover`), to draw the two halves in the GS's order: 51% of what was left. The MRP's 3D
+  has a depth buffer of its own: its batches draw the two halves one after the other, as rac1-native's;
+- from 45 to 60.5 vsyncs a second (the drawing thread 87% -> under 60% busy);
+- the game's thread: a quarter of it was the moby skinning on the emulated EE and VU0. In MRP mode the skinning is the
+  reference's by default (`RAC2_MRP_MOBY=1`, proved the same as the game's, docs/mrp-roadmap.md phase 2): the game's
+  code from about 18 to 14.5 ms a vsync on level 1. Level 4 at 2560 x 1080: 64 vsyncs a second headless.
 
 `RAC2_MRP_STATS=1` prints every 300 vsyncs the primitives that went to the MRP (3D, the EE's 3D, 2D) and the fit (level
 1: about 4 million primitives every 300 vsyncs, 200,000 of them the EE's 3D).

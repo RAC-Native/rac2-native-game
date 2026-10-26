@@ -14,6 +14,7 @@
 #include <map>
 #include <unordered_map>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -380,6 +381,13 @@ private:
         uint64_t last = 0;  // tex_uses_ when last taken
     };
     std::unordered_map<uint64_t, TexByContent> tex_content_;
+    // (texture_at_kick's caches: the GS stage's thread and the drawing one, a texture decoded again, both decode)
+    struct TexMutex : std::recursive_mutex {  // (a copy of the GS, RAC2_DUAL's: a mutex of its own)
+        TexMutex() = default;
+        TexMutex(const TexMutex&) : std::recursive_mutex() {}
+        TexMutex& operator=(const TexMutex&) { return *this; }
+    };
+    TexMutex tex_mu_;
     uint64_t tex_content_px_ = 0;  // texels held by tex_content_
     uint64_t content_key(uint64_t tex0, uint64_t texa, const uint32_t lo[2], const uint32_t hi[2]) const;  // 0: too wide to hash
     void content_put(uint64_t key, const std::shared_ptr<const TexImage>& img);

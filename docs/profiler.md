@@ -52,3 +52,17 @@ The profiler does not replace the per-subsystem reports, which measure what it d
 per VU1 program on each thread), `RAC2_THREAD_STATS` (the stages' load a second, the transfers that waited),
 `RAC2_GPU_STATS` (`VkGs`'s draws, uploads and batch breaks), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`, and the window's
 `[display]` line (the presents and the pictures shown twice or never: docs/pacing.md).
+
+## Sampling a thread
+
+`perf` needs `perf_event_paranoid` at 2 or less, and gdb cannot attach to a process it did not start (`ptrace_scope` 1).
+`src/profiler/sample_prof.cpp` (rac1-native's sample_prof) samples one thread's call stack from inside the process:
+
+| Variable | What |
+|---|---|
+| `RAC2_SAMPLE_PROF=<file>` | sample, every 0.5 ms of wall time (waits included), and write the stacks and `/proc/self/maps` to the file at exit |
+| `RAC2_SAMPLE_THREAD=<name>` | the thread, by its `prof::thread_name` ("drawing" by default; "game", "GS replica", "VU1 stage") |
+| `RAC2_SAMPLE_FROM=<vsync>` | only from that vsync on (in a level, not the boot) |
+
+`tools/profile/sample_report.py <file> [--under FUNC] [--stacks N]` adds the samples up by function (self, total);
+`tools/profile/sample_callers.py <file> <FUNC>` gives the source lines a function is called from.

@@ -517,6 +517,14 @@ struct Input {
 // The view's shape (Options > Graphics > Aspect Ratio): 4:3 (the PS2's), 16:9, or the window's (the display's, full
 // screen) between 4:3 and 21:9. Wider than 4:3, the game's view widens (Hor+) and its 2D keeps its shape
 // (rc::set_view_aspect).
+void setenv_portable(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 0);
+#endif
+}
+
 float window_aspect(SDL_Window* window, const Settings& settings) {
     if (settings.aspect == 0) return 4.0f / 3.0f;
     if (settings.aspect == 1) return 16.0f / 9.0f;
@@ -633,7 +641,9 @@ int run(const Options& opt) {
 
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
             int shown_monitor = settings.monitor, shown_size = settings.window_size;
-            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size] {
+            std::function<void(bool)> full_textures;  // (the game's GPU GS's Texture Detail, once it is made)
+            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures] {
+                if (full_textures) full_textures(settings.texture_detail == 0);
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
                 const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -685,11 +695,15 @@ int run(const Options& opt) {
                 audio.open();
                 game = std::make_unique<GameThread>();
                 std::string game_error;
+                // (Options > Graphics > Renderer, taken here: the runtime reads RAC2_RENDERER, which wins when set)
+                if (std::getenv("RAC2_RENDERER") == nullptr) setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
                     gpu_gs = render::create_vulkan_gs(*renderer, game_error);
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
+                    if (render::GsRenderer* const g = gpu_gs.get()) full_textures = [g](bool on) { g->set_full_textures(on); };
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
                         if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 4));
+                        gpu_gs->set_full_textures(settings.texture_detail == 0);
                     }
                     game->set_backend(gpu_gs.get());
                 }
