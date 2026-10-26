@@ -15,9 +15,11 @@
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
+#include "render/vk/vk_tfrag.h"
 
 #include <runtime/gs/gs_raster.h>
 #include <runtime/mrp/texture_assets.h>
+#include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu1.h>
 
@@ -323,6 +325,10 @@ private:
     // (the MRP's ties) a primitive of type 9 drawn from its triangles made here; the template's vertices in tie_tpl_ (its first
     // quadword, UINT32_MAX: no room); the instance's record in the slot's buffer (UINT32_MAX: no room)
     void draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p);
+    // (the MRP's tfrags, vk_tfrag.h) a primitive of type 10 drawn from its triangles made here (the CPU's reference)
+    void draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p);
+    VkTfrag tfrag_;
+    bool tfrag_gpu_ = false;
     std::uint32_t tie_base(const mrp::TieTemplate& t);
     std::uint32_t tie_record(const mrp::TieDraw& d, std::uint32_t base);
     void tie_check(Slot& s);
@@ -506,6 +512,7 @@ VkGs::~VkGs() {
         vkQueueWaitIdle(c_.queue);
     }
     timer_.destroy();
+    tfrag_.destroy();
     for (Slot& s : slots_) {
         destroy_buffer(s.tie_inst);
         destroy_buffer(s.tie_chk);
@@ -850,6 +857,13 @@ bool VkGs::init(std::string& error) {
         error = "GS: the MRP frame's pipeline";
         return false;
     }
+    // (the MRP's tfrags: their records worked out by a compute shader, vk_tfrag.h; RAC2_MRP_TFRAG_GPU=0 their packets on the CPU)
+    if (mrp_ && mrp::tfrag_mode() == 1 && (std::getenv("RAC2_MRP_TFRAG_GPU") == nullptr || std::atoi(std::getenv("RAC2_MRP_TFRAG_GPU")) != 0)) {
+        tfrag_gpu_ = tfrag_.init(c_.physical, dev_, kSlots);
+        mrp::g_tfrag_gpu = tfrag_gpu_;
+        std::fprintf(stderr, "[gs-vk] the tfrags' vertices: %s%s\n", tfrag_gpu_ ? "the GPU's (mrp_tfrag.comp)" : "made on the CPU (the compute pipeline failed)",
+                     tfrag_gpu_ && tfrag_.verify() ? ", checked" : "");
+    }
     if (!make_buffer(readback_, 2048ull * kRtRows * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
         error = "GS: the readback buffer";
         return false;
@@ -887,6 +901,7 @@ void VkGs::begin_slot() {
     for (Image& im : s.trash) destroy_image(im);
     s.trash.clear();
     if (tie_verify_) tie_check(s);
+    if (tfrag_gpu_) tfrag_.begin(slot_i_);
     s.tie_off = 0;
     s.tie_serial = 0;
     vkResetCommandPool(dev_, s.pool, 0);
@@ -917,6 +932,7 @@ void VkGs::submit_slot() {
     end_rendering();
     Slot& s = slots_[slot_i_];
     timer_.end(s.cmd, slot_i_);
+    if (tfrag_gpu_ && tfrag_.record(slot_i_, s.up)) s.up_used = true;  // (the tfrags' vertices, before the drawing)
     vkEndCommandBuffer(s.up);
     vkEndCommandBuffer(s.cmd);
     VkCommandBuffer cbs[2] = {s.up, s.cmd};
@@ -1907,6 +1923,36 @@ void VkGs::draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p) {
     for (auto& m : t.mip_tex) m.reset();
 }
 
+void VkGs::draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p) {
+    thread_local gs::Primitive t;
+    thread_local std::vector<gs::Vertex> tv;
+    thread_local std::vector<std::uint8_t> adc;
+    t.type = 3;
+    t.st = p.st;
+    t.tex = p.tex;
+    t.mip_lo = p.mip_lo;
+    t.mip_n = p.mip_n;
+    for (int l = 0; l < 3; ++l) {
+        t.mip_tex0[l] = p.mip_tex0[l];
+        t.mip_tex[l] = p.mip_tex[l];
+    }
+    t.vu = p.vu;
+    t.moby = p.moby;
+    t.wide = p.wide;
+    t.sub = p.sub;
+    t.vu_start = p.vu_start;
+    t.fx = p.fx;
+    t.fx_id = p.fx_id;
+    t.v.clear();
+    if (mrp::tfrag_triangles(*p.tfrag, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, tv, &adc))
+        for (std::size_t i = 0; i < adc.size(); ++i)
+            if (adc[i] == 0) t.v.insert(t.v.end(), tv.begin() + static_cast<std::ptrdiff_t>(3 * i), tv.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
+    ++tfrag_.st_cpu_;
+    if (!t.v.empty()) draw(gs, t);
+    t.tex.reset();
+    for (auto& m : t.mip_tex) m.reset();
+}
+
 std::uint32_t VkGs::tie_base(const mrp::TieTemplate& t) {
     if (t.moby) return 0;  // (a moby chunk's vertices: its record's)
     auto it = tie_bases_.find(&t);
@@ -2009,12 +2055,18 @@ void VkGs::tie_check(Slot& s) {
 }
 
 void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
-    const bool tie = p.type == 9;
+    const bool tie = p.type == 9, tfrag = p.type == 10;
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
         if (!tie_gpu_ || (bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr) || tie_base(*p.tie->t) == UINT32_MAX) {
             ++st_tie_cpu_why_[0];
             draw_tie_cpu(gs, p);
+            return;
+        }
+    } else if (tfrag) {  // (a tfrag record's strips, the MRP: mrp_tfrag.comp works their vertices out; or their triangles made here)
+        if (p.tfrag == nullptr) return;
+        if (!tfrag_gpu_) {
+            draw_tfrag_cpu(gs, p);
             return;
         }
     } else if (p.type > 6 || p.v.empty()) {
@@ -2027,7 +2079,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool tme_reg = bits(s.prim, 4, 1) != 0;
     if (tme_reg && p.tex == nullptr) return;
     const std::size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
-    if (p.v.size() < need && !tie) return;
+    if (p.v.size() < need && !tie && !tfrag) return;
     // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
     // vertices sample decide the copy) -- one by one
     const bool run = p.type == 3 && p.v.size() > 3;
@@ -2046,7 +2098,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         return true;
     };
     float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
-    if (tie) {  // (anywhere inside the scissor)
+    if (tie || tfrag) {  // (anywhere inside the scissor)
         minx = static_cast<float>(sx0), maxx = static_cast<float>(sx1), miny = static_cast<float>(sy0), maxy = static_cast<float>(sy1);
     }
     for (std::size_t t = 0; t + need <= p.v.size(); t += need) {
@@ -2133,6 +2185,11 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                                  (tbp - src->fbp) / 32 % std::max(1u, src->fbw) * 64 + static_cast<std::uint32_t>(tw) <= std::max(1u, src->fbw) * 64 &&
                                  (tbp - src->fbp) / 32 / std::max(1u, src->fbw) * 64 + static_cast<std::uint32_t>(th) <= src->rows;
             if (sixteen || (is32(tpsm) && is32(src->psm) && (tbw == src->fbw || one_page) && (tbp - src->fbp) % 32 == 0)) {
+                if (tfrag) {  // (a tfrag group: no vertices here to bound the texels it samples -- its triangles made here)
+                    ++tfrag_.st_cpu_why_[0];
+                    draw_tfrag_cpu(gs, p);
+                    return;
+                }
                 from_rt = true;
                 const std::uint32_t page = (tbp - src->fbp) / 32;
                 const std::uint32_t page_h = sixteen ? 64 : 32;
@@ -2347,7 +2404,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         int full_tex_mip = 0;
         if (!from_rt) {
             Image* ti = nullptr;
-            if (mipped && p.mip_n > 0) {
+            // (a tfrag group: the levels a whole record's vertices may pick -- its full texture first, the level from the screen)
+            const bool full_first = tfrag && mrp_3d && mrp_full();
+            if (mipped && p.mip_n > 0 && !full_first) {
                 std::uint32_t aw, ah;
                 ti = mip_atlas(p, aw, ah);
                 atlas = ti != nullptr;
@@ -2361,6 +2420,11 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip);
                 if (ti != nullptr) ++st_mrp_full_;
                 else ++st_mrp_gs_tex_;
+            }
+            if (ti == nullptr && full_first && mipped && p.mip_n > 0) {
+                std::uint32_t aw, ah;
+                ti = mip_atlas(p, aw, ah);
+                atlas = ti != nullptr;
             }
             if (ti == nullptr && img != nullptr) ti = texture(*img);
             if (ti == nullptr) return;
@@ -2571,6 +2635,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 vlo = std::min(vlo, c >> 24);
                 vhi = std::max(vhi, c >> 24);
             }
+        if (tfrag) vlo = 0, vhi = 255;  // (the GPU's colours: any)
         std::uint32_t lo = vlo, hi = vhi;
         const std::uint32_t tfx = bits(s.tex0, 35, 2);
         if (tme_reg && bits(s.tex0, 34, 1) != 0) {
@@ -2668,6 +2733,26 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         }
         o.fog = static_cast<float>(v.fog);
     };
+    if (tfrag) {  // (mrp_tfrag.comp: the record's triangles, the group's in order; GsVertex as gs.vert / mrp_gs.vert read them)
+        const mrp::TfragDraw& d = *p.tfrag;
+        const mrp::TfragGroup& g = d.l.groups[p.tie_group];
+        const bool reads = (k.pad & 1u) != 0;
+        bool fresh = false;
+        const std::uint32_t vb = ((two_cover || reads) && !two_exact_ && !no_cover) ? UINT32_MAX : tfrag_.add(slot_i_, d, s.xyoffset, flat, fresh);
+        if (vb == UINT32_MAX) {
+            ++tfrag_.st_cpu_why_[two_cover ? 1 : reads ? 2 : 3];
+            draw_tfrag_cpu(gs, p);
+            return;
+        }
+        // (the fit's samples, as the replica's tfrag vertices gave them: Z = a + b q)
+        if (fresh && mrp_3d && zte && !fst) tfrag_.fit(d, mrp_fit_);
+        const std::uint32_t first = vb + 3 * g.first_tri;
+        if (tfrag_.verify()) tfrag_.expect(slot_i_, d, p.tie_group, first, s.xyoffset, flat);
+        flush_batch();
+        record(k, tfrag_.out(slot_i_), first, 3 * g.ntri);
+        if (two) record(k2, tfrag_.out(slot_i_), first, 3 * g.ntri);
+        return;
+    }
     if (tie) {  // (tie.vert: per vertex its instance's record and its template's vertex)
         const mrp::TieDraw& d = *p.tie;
         const mrp::TiePlan& pl = d.t->plan;
@@ -3049,6 +3134,7 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                                          static_cast<unsigned long long>(st_tie_cpu_why_[1]), static_cast<unsigned long long>(st_tie_cpu_why_[2]),
                                          static_cast<unsigned long long>(st_tie_cpu_why_[3]));
                         }
+                        if (mrp_stats && tfrag_gpu_) tfrag_.report(vsyncs_);
                         std::fill(std::begin(st_tie_cpu_why_), std::end(st_tie_cpu_why_), 0);
                         st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = st_mrp_full_ = st_mrp_gs_tex_ = 0;
                     }

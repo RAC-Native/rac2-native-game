@@ -427,6 +427,7 @@ void DrawStage::run() {
                 p.tex.reset();
                 for (auto& m : p.mip_tex) m.reset();
                 p.tie.reset();
+                p.tfrag.reset();
                 break;
             }
             case kUpload: {
@@ -653,7 +654,7 @@ void note_target(const gs::Primitive& p) {
     if (fbw == 0 || !(b16 || psm == 0x00 || psm == 0x01)) return;
     const size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
     float miny, maxy;
-    if (p.type == 9) {  // (a tie's strips: anywhere inside the scissor)
+    if (p.type == 9 || p.type == 10) {  // (a tie's or a tfrag record's strips: anywhere inside the scissor)
         miny = static_cast<float>((s.scissor >> 32) & 0x7ff);
         maxy = static_cast<float>((s.scissor >> 48) & 0x7ff);
     } else {
@@ -716,7 +717,7 @@ void race_tex_check(uint64_t tex0) {
 // a T8's CLUT from the memory (kept); inside rows the GPU drew (not a 24-bit frame's upper byte, which it never draws),
 // it may download the target and decode them again (kept, with their CLUTs): true.
 bool note_reread(const gs::Primitive& p) {
-    if ((p.type > 6 && p.type != 9) || (p.tex == nullptr && p.mip_n == 0)) return false;
+    if ((p.type > 6 && p.type != 9 && p.type != 10) || (p.tex == nullptr && p.mip_n == 0)) return false;
     // (the same textures as the last primitive's, nothing changed since: the same answer, its marks already made)
     // (its marks made again, with this item's number)
     struct Mark {
@@ -959,6 +960,30 @@ void tfrag_put(const mrp::TfragRecord& r) {
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
     if (k == Stage::kTfrag) {  // (its packets made from the record, then as the VU1's kicks)
+        if (mrp::g_tfrag_gpu && gs.tie_ok()) {  // (the MRP's frame: its groups as primitives of type 10, their vertices the GPU's)
+            static uint64_t serial = 0;
+            auto in = std::make_shared<mrp::TfragDraw>();
+            uint32_t head[4];
+            std::memcpy(head, d, 16);
+            in->r.start = head[0];
+            in->r.base = head[1];
+            std::memcpy(in->r.image, d + 16, sizeof in->r.image);
+            std::memcpy(in->r.consts, d + 16 + sizeof in->r.image, sizeof in->r.consts);
+            in->serial = ++serial;
+            if (mrp::tfrag_layout(in->r, in->l)) {
+                std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+                if (g_gs_thread.split()) {
+                    lock.lock();
+                    g_gs_lock = &lock;
+                }
+                const bool pass = g_pass_on.load(std::memory_order_relaxed);
+                const uint64_t t = pass ? pass_now() : 0;
+                gs.tfrag_draw(in, start);
+                if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+                g_gs_lock = nullptr;
+                return;
+            }
+        }
         thread_local mrp::TfragRecord r;
         thread_local std::vector<mrp::TfragPacket> packets;
         uint32_t head[4];
@@ -1314,7 +1339,7 @@ void gpu_install() {
             g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kPrim;
             it.writes = g_backend->memory_writes();
-            if (p.type <= 6 || p.type == 9) note_target(p);
+            if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
             it.reread = note_reread(p);
             // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
             std::vector<gs::Vertex> spare = std::move(it.p.v);
