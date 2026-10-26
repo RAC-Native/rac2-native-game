@@ -64,6 +64,7 @@ uint ipix32(uint w) { return (bit(w, 0u) | bit(w, 2u) << 1 | bit(w, 3u) << 2) | 
 
 
 // flags: bit 0 TME, 1 FST, 2-3 TFX, 4 TCC, 5 FGE, 6 ATE, 7-9 ATST, 10-17 AREF, 18 the failing pixels' pass, 19 FBA,
+// 26 the MRP's mip (the level from the screen, as a modern GPU: texels a pixel; two levels blended),
 // 20 the texture is a frame (RGB24: alpha from TEXA), 21 the texture is a T8 one inside a 32-bit frame (t8, pal),
 // 22 DATE (gs_fetch.frag: the target's pixel read), 23 DATM, 25 (with 21) the frame is CT16, 24 the texture is a 16-bit frame (texa: TA0 | AEM << 8 | TA1 << 16)
 // blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad of a 24-bit frame: 1.0, 3 Ad read: gs_fetch / gs_dst.frag); 3 A is Cs, 4 B is Cs, 5 D is Cs;
@@ -185,15 +186,21 @@ vec4 texel(vec2 uv, float q) {
     bool mip = (pc.mip & 128u) != 0u;
     bool lin = false;
     float lod = 0.0;
+    bool screen = (pc.flags & (1u << 26)) != 0u;
     if ((f & 1u) != 0u || mip) {
         float k = float(int(f << 12) >> 20) / 16.0;  // K: signed, 4 fraction bits
-        lod = (f & 8u) != 0u ? k : log2(1.0 / max(abs(q), 1e-20)) * float(1u << ((f >> 4) & 3u)) + k;
+        if (screen) {  // (the MRP: the texels a pixel covers, at the frame's own resolution)
+            vec2 dx = dFdx(uv), dy = dFdy(uv);
+            lod = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-20));
+        } else {
+            lod = (f & 8u) != 0u ? k : log2(1.0 / max(abs(q), 1e-20)) * float(1u << ((f >> 4) & 3u)) + k;
+        }
         if (isnan(lod)) lod = 0.0;
         lin = (f & 1u) != 0u && (lod <= 0.0 ? (f & 2u) != 0u : (f & 4u) != 0u);
     }
     if (!mip || lod <= 0.0) return sample_level(uv, lin, 0);
     lod = min(lod, float((pc.mip >> 5) & 3u));
-    if ((pc.mip & 16u) == 0u) return sample_mip(uv, lin, int(floor(lod + 0.5)));
+    if ((pc.mip & 16u) == 0u && !screen) return sample_mip(uv, lin, int(floor(lod + 0.5)));
     int l0 = int(floor(lod));
     float fr = floor(fract(lod) * 16.0) / 16.0;
     vec4 a = sample_mip(uv, lin, l0);

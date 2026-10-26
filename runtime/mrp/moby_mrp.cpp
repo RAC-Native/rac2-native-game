@@ -192,7 +192,10 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
 MobyPartHook g_moby_part_hook = nullptr;
 
 int moby_mode() {
-    static const int mode = std::getenv("RAC2_MRP_MOBY") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY")) : 0;
+    // (the MRP's frame, RAC2_RENDERER=mrp: 1 by default -- the reference's skinning, proved the same as the game's, cheaper
+    // than the EE and VU0's emulation: the game's code 18 -> 14.5 ms a vsync on level 1)
+    static const int mode = std::getenv("RAC2_MRP_MOBY") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY"))
+                            : (std::getenv("RAC2_RENDERER") != nullptr && std::strcmp(std::getenv("RAC2_RENDERER"), "mrp") == 0) ? 1 : 0;
     return mode;
 }
 

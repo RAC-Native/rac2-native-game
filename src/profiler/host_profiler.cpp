@@ -1,5 +1,6 @@
 // The host's profiler: see host_profiler.h.
 #include "profiler/host_profiler.h"
+#include "profiler/sample_prof.h"
 
 #include <platform/platform.h>
 
@@ -62,6 +63,7 @@ std::atomic<int64_t> g_stage_ns[kStageCount];
 std::atomic<int64_t> g_gpu_us[kGpuLaneCount];
 std::atomic<int> g_gpu_n[kGpuLaneCount];
 std::atomic<int> g_vsyncs{0};
+std::atomic<std::uint64_t> g_vsync_total{0};  // (every vsync since the start: vsyncs_total)
 
 // a thread's open zones
 struct Open {
@@ -278,12 +280,16 @@ const char* gpu_lane_name(int g) { return kGpuNames[std::clamp(g, 0, kGpuLaneCou
 
 void thread_name(const char* name) {
     platform::set_thread_name(name);
+    sample_thread_named(name);  // (RAC2_SAMPLE_PROF)
     std::lock_guard<std::mutex> lk(g_mu);
     g_thread_names[platform::thread_id()] = name;
 }
 
+std::uint64_t vsyncs_total() { return g_vsync_total.load(std::memory_order_relaxed); }
+
 void vsync_mark() {
     g_vsyncs.fetch_add(1, std::memory_order_relaxed);
+    g_vsync_total.fetch_add(1, std::memory_order_relaxed);
     if (g_trace_on.load(std::memory_order_relaxed)) {
         const double t = now_ms();
         std::lock_guard<std::mutex> lk(g_mu);

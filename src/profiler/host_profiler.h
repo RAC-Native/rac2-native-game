@@ -120,6 +120,8 @@ void thread_name(const char* name);
 void frame_mark();
 // The game's thread: one vsync done (counted in the host frame it ends in).
 void vsync_mark();
+// The game's vsyncs since the start (any thread).
+std::uint64_t vsyncs_total();
 
 // One command buffer's GPU time, read back after its fence: its first and last timestamps (ms, the GPU's clock) and
 // when the CPU submitted it (ms, the steady clock: the trace's calibration).
