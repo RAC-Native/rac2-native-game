@@ -427,6 +427,9 @@ private:
 // by 1 / k about the screen's centre (its frame: 512 wide in the levels, 640 in the front end), so that it keeps its
 // shape once the picture is stretched. Left alone: the screen's effects (Gs::squeeze_2d). 1: none.
 void set_hud_squeeze(float k);
+// Host: the pictures' narrowing (the movies, the front end's pages: Gs::squeeze_2d's pictures): to their own shape, the
+// view's aspect over 4:3, or over 16:9 with the game's own 16:9 option (rc). 1: none.
+void set_picture_squeeze(float k);
 float hud_squeeze();
 // Host: the HUD's side elements in the wide picture (rc::set_hud_aspect): the box they are anchored to, its width over
 // the 4:3 frame's (1: the frame, the original). Their primitives (Gs::set_hud_side) are moved by the frame's half width
