@@ -562,7 +562,7 @@ int run(const Options& opt) {
                 if (game) {
                     rc::PadState pad = input.state(!ImGui::GetIO().WantCaptureKeyboard);
 #ifdef RAC2_DEVTOOLS
-                    if (devtools::pad_owned(pad.buttons)) {  // (R3 opens the debug tools; while open the pad drives them)
+                    if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};
                         pad.connected = true;
                     }
