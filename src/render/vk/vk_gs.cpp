@@ -3134,8 +3134,8 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 }
                 if ((out & 0xffffffff) != 0 && out != mrp_out_ && (mrp_out_ == 0 || vsyncs_ - mrp_out_since_ >= 15)) {
                     mrp_out_ = out;
-                    mrp_sx_ = std::clamp(static_cast<float>(out & 0xffff) / static_cast<float>(w), 0.25f, 8.0f);
-                    mrp_sy_ = std::clamp(static_cast<float>(out >> 16 & 0xffff) / static_cast<float>(h), 0.25f, 8.0f);
+                    mrp_sx_ = std::clamp(static_cast<float>(out & 0xffff) / static_cast<float>(w), 0.25f, 16.0f);
+                    mrp_sy_ = std::clamp(static_cast<float>(out >> 16 & 0xffff) / static_cast<float>(h), 0.25f, 16.0f);
                     std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f)\n", static_cast<unsigned>(out & 0xffff),
                                  static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_);
                 }
