@@ -16,6 +16,7 @@ void ports_register() {
     rc::register_port("level01", 0x003712d8u, vif0_send, "vif0_send", Ret::None);
     dma_send_selftest_register();
     moby_skin_register();
+    render_frame_register();
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)
     vu1::register_hand_port(0xe69a22593ba80e82ull, 0x000, 0x123, 754, 0xf5960e4b4a282ec6ull, 1u << 13, vu1_tie_instance, "tie instance");
     // (the shrub draw keeps vi11 / vi12, the class; vf17 / vf28, the buffers; vf18..vf22 as its pipeline leaves them)
