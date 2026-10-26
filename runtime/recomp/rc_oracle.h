@@ -7,6 +7,8 @@
 
 #include <runtime/recomp/rc_runtime.h>
 
+#include <vector>
+
 namespace rac2::rc {
 
 // What the caller reads back besides the memory: nothing, $v0 (64 bits), or $f0.
@@ -16,6 +18,9 @@ enum class Ret { None, Int, Float };
 // direct calls to it must go through the dispatch (tools/recomp/overrides.txt). `name` is the oracle's: RAC2_ORACLE=
 // <name>[,<name>...] or "all".
 void register_port(const char* image, uint32_t addr, Fn port, const char* name, Ret ret);
+// The same for a function whose copies in the images differ (their globals at other addresses: no `same` line), the
+// copies given (src/game/image_table.h); the first names it in the reports.
+void register_port_copies(const std::vector<Site>& sites, Fn port, const char* name, Ret ret);
 
 }  // namespace rac2::rc
 

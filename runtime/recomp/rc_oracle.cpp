@@ -169,6 +169,10 @@ constexpr auto kTrampolines = trampolines(std::make_integer_sequence<int, kMaxPo
 
 }  // namespace
 
+namespace {
+void register_sites(const char* image, uint32_t addr, std::vector<Site> sites, Fn port, const char* name, Ret ret);
+}  // namespace
+
 void register_port(const char* image, uint32_t addr, Fn port, const char* name, Ret ret) {
     if (generated(image, addr) == nullptr) {
         std::fprintf(stderr, "[oracle] %s: no generated function at %s 0x%08x (the port's address?)\n", name, image, addr);
@@ -177,6 +181,19 @@ void register_port(const char* image, uint32_t addr, Fn port, const char* name, 
     // (its copies in the other images, overrides.txt `same`: the recompiler found them; or this one alone)
     std::vector<Site> sites = same_sites(image, addr);
     if (sites.empty()) sites.push_back({image, addr});
+    register_sites(image, addr, std::move(sites), port, name, ret);
+}
+
+void register_port_copies(const std::vector<Site>& copies, Fn port, const char* name, Ret ret) {
+    std::vector<Site> sites;
+    for (const Site& s : copies)
+        if (generated(s.image, s.addr) != nullptr) sites.push_back(s);
+        else std::fprintf(stderr, "[oracle] %s: no generated function at %s 0x%08x (the port's address?)\n", name, s.image, s.addr);
+    if (!sites.empty()) register_sites(sites[0].image, sites[0].addr, std::move(sites), port, name, ret);
+}
+
+namespace {
+void register_sites(const char* image, uint32_t addr, std::vector<Site> sites, Fn port, const char* name, Ret ret) {
     if (port_check_wanted(name)) {  // (the port checker instead: rc_port_check.h)
         if (wanted(name)) std::fprintf(stderr, "[oracle] %s: RAC2_PORT_CHECK names it too: the port checker checks it\n", name);
         port_check_add(image, addr, sites, port, name, ret);
@@ -204,5 +221,6 @@ void register_port(const char* image, uint32_t addr, Fn port, const char* name, 
     std::fprintf(stderr, "[oracle] checking %s (%s 0x%08x, %zu image%s): one call in %" PRIu64 ", %" PRIu64 " cases\n", name, image, addr,
                  sites.size(), sites.size() == 1 ? "" : "s", g_every, g_max_cases);
 }
+}  // namespace
 
 }  // namespace rac2::rc

@@ -70,6 +70,62 @@ level23 0x002f04f0  # the frame's drawing (rac1 0x1f85b8; its copies differ in t
 level24 0x002e4bd8  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level25 0x002f8d60  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level26 0x002e6258  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+front 0x00279d18  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level00 0x002e3f00  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level01 0x002d96d0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level02 0x002e7418  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level03 0x002e4a88  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level04 0x00304760  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level05 0x002fc6a0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level06 0x003235e8  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level07 0x002d9f60  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level08 0x002efd50  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level09 0x002e0010  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level10 0x002feba0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level11 0x002f5d68  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level12 0x002e7618  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level13 0x002ee9f0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level14 0x002eb800  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level15 0x002fcca0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level16 0x002dd1e0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level17 0x002e4fc0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level18 0x002fe7b0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level19 0x002e19a8  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level20 0x002f7f08  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level21 0x002eadb8  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level22 0x002ea158  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level23 0x002ee838  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level24 0x002e2f20  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level25 0x002f7020  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+level26 0x002e45a0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+front 0x0027ab40  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level00 0x002e4d28  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level01 0x002da4f8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level02 0x002e8240  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level03 0x002e58b0  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level04 0x00305588  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level05 0x002fd4c8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level06 0x00324410  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level07 0x002dad88  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level08 0x002f0b78  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level09 0x002e0e38  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level10 0x002ff9c8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level11 0x002f6b90  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level12 0x002e8440  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level13 0x002ef818  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level14 0x002ec628  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level15 0x002fdac8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level16 0x002de008  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level17 0x002e5de8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level18 0x002ff5d8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level19 0x002e27d0  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level20 0x002f8d30  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level21 0x002ebbe0  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level22 0x002eaf80  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level23 0x002ef660  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level24 0x002e3d48  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level25 0x002f7e48  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+level26 0x002e53c8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)

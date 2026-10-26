@@ -39,6 +39,10 @@ void moby_skin_register();
 // render_frame.cpp: the frame's drawing, every image's copy (image_table.h); RAC2_GENERATED=render_frame keeps them
 void render_frame(Ctx& c);
 void render_frame_register();
+// render_view.cpp: the view's set-up (the camera block's matrices), every image's copy
+void render_view_setup(Ctx& c);
+void projection_setup(Ctx& c);
+void render_view_register();
 
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();

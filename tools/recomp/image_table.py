@@ -68,6 +68,21 @@ GLOBALS = {
     0x001B210C: "frame_end",       # cleared at the end
     0x001BD9C0: "projection",      # (fog_setup) the projection block (rac1 0x16ca40)
     0x001B2CC8: "packet_cursor",   # (packet_mark) the packet cursor (rac1 0x1611c0); its limit +4
+    0x001B96F0: "camera_rows",     # (render_view_setup) the camera's rows: right, up, forward (rac1 0x166fd0)
+    0x001BDA80: "proj_mats",       # (render_view_setup) the projection / clip matrices (rac1 0x16cb00)
+    0x001A7BB1: "game_wide",       # (projection_setup) the game's own 16:9 option (a byte)
+    0x001BDC80: "proj_vu",         # (projection_setup) the projection's rows for VU0 / VU1 (+0xb0, +0x1d0, +0x1e0, +0x1f0)
+    0x001AC9E0: "proj_eps",        # (projection_setup) four floats: +-1/(1<<21)-ish epsilons, 0.5, a scale
+    0x001ACED0: "proj_depth",      # (projection_setup) the depth scale (projection +0x210) copied here and below:
+    0x0028FD90: "proj_depth2",
+    0x0028E9F0: "proj_depth3",
+    0x0028D2D0: "depth_range1",    # (projection_setup) the depth range's copies: +0x28 the scale, +0x2c 254.99, +0x30 / +0x34 far / near
+    0x0028D280: "depth_range2",
+    0x0028D080: "depth_range3",    # (+0x10 the scale, +0x14 / +0x18 far / near; +0xa0 / +0xa4 projection +0x1c0 / +0x1c4)
+    0x0028D020: "proj_rows1",      # (projection_setup) copies of the projection's rows +0x1a0 / +0x190 / +0x1c0 ...
+    0x0028D0E0: "proj_rows2",
+    0x0028D310: "proj_rows3",
+    0x001BDC40: "proj_view",       # (render_view_setup) the rotation's rows and the camera times 1024 (rac1 0x16ccc0)
 }
 
 # level01's callee -> its name (by position in render_frame's calls; docs/port-render-inventory.md)
@@ -89,9 +104,13 @@ FUNCTIONS = {
     0x0035F4B0: "world_tfrag_end", 0x00364060: "world_tie_lighting", 0x00360FD8: "world_tie_end",
     0x00352840: "world_shrub_lighting", 0x00350CC0: "world_shrub_end", 0x00307680: "moby_texture_slots",
     0x002D99A8: "fog_setup",
+    # (the callees' own: render_view_setup's libvu0 calls, fog_setup's projection)
+    0x002E4050: "mat4_mul", 0x002E3510: "vec4_scale", 0x002E34E0: "vec3_scale", 0x002DA4F8: "projection_setup",
+    # (projection_setup's: libvu0's atan2 (f12, f13) and tan (f12), a memcpy, the tfrag pass's view constants (guess))
+    0x002E3B10: "vu0_atan2", 0x002E3A48: "vu0_tan", 0x002E3248: "memcpy", 0x0035F170: "tfrag_view_update",
 }
 # the callees compared too (their globals in GLOBALS)
-CALLEES = ("fog_setup", "packet_mark")
+CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup")
 
 
 def words_of(seg):
@@ -142,47 +161,59 @@ def writes(i):
 
 def refs(ins):
     """The addresses a function uses: [(index, kind, value)], kind 'abs' (a lui's address, completed by the
-    instruction at index), 'gp' (an offset from gp), 'call' (a jal's target); and the indices of the luis consumed.
-    The luis are followed along the forward branches (a lui in a branch's delay slot reaches its target)."""
+    instruction at index), 'gp' (an offset from gp), 'call' (a jal's target), 'der' (an address derived from one of
+    those by an addiu / a move / a load's offset: compared as it is, but read back, so that what it reaches is checked
+    against the table's other uses of that address); and the indices of the luis consumed.
+    The registers are followed along the forward branches (a lui in a branch's delay slot reaches its target)."""
     out, used = [], set()
-    lui = {}  # register -> (indices of the luis that may have set it, hi)
+    known = {}  # register -> (indices of the luis that may have set it, value, a lui's high half)
     pending = {}  # index -> the states branched there
     reachable = True
     start = ins[0].pc
 
     def merge(a, b):
-        return {r: (a[r][0] | b[r][0], a[r][1]) for r in a if r in b and a[r][1] == b[r][1]}
+        return {r: (a[r][0] | b[r][0], a[r][1], a[r][2]) for r in a if r in b and a[r][1:] == b[r][1:]}
 
     for k, i in enumerate(ins):
         ins_states = pending.pop(k, [])
-        states = ([lui] if reachable else []) + ins_states
-        lui = states[0] if states else {}
+        states = ([known] if reachable else []) + ins_states
+        known = states[0] if states else {}
         for st in states[1:]:
-            lui = merge(lui, st)
+            known = merge(known, st)
         reachable = True
+        val = None  # (a register written with an address)
         if i.name == "JAL":
             out.append((k, "call", i.jump_target))
         elif i.op in MEM_OPS or i.name in ("ADDIU", "ORI"):
             base = i.rs
             if base == GP:
                 out.append((k, "gp", i.simm))
-            elif base in lui:
-                js, hi = lui[base]
-                out.append((k, "abs", (hi + (i.imm if i.name == "ORI" else i.simm)) & 0xFFFFFFFF))
+            elif base in known:
+                js, v, is_lui = known[base]
+                a = (v + (i.imm if i.name == "ORI" else i.simm)) & 0xFFFFFFFF
+                out.append((k, "abs" if is_lui else "der", a))
                 used |= js
+                if i.name in ("ADDIU", "ORI"):
+                    val = a
+        elif i.name in ("DADDU", "ADDU", "OR") and i.rt == 0 and i.rs in known:  # (move: a lui's high half moves as one)
+            val = known[i.rs]
         r = writes(i)
-        lui = dict(lui)
+        known = dict(known)
         if i.name == "LUI":
-            lui[i.rt] = (frozenset([k]), i.imm << 16)
+            known[i.rt] = (frozenset([k]), i.imm << 16, True)
         elif r:
-            lui.pop(r, None)
+            known.pop(r, None)
+            if isinstance(val, tuple):
+                known[r] = val
+            elif val is not None:
+                known[r] = (frozenset(), val, False)
         if k > 0 and ins[k - 1].name in ("JAL", "JALR"):  # (after a call's delay slot: the callee's registers)
-            lui = {r: v for r, v in lui.items() if r in (16, 17, 18, 19, 20, 21, 22, 23, 30)}
+            known = {r: v for r, v in known.items() if r in (16, 17, 18, 19, 20, 21, 22, 23, 30)}
         if k > 0 and ins[k - 1].is_branch:  # (the delay slot done: the branch's target gets this state)
             b = ins[k - 1]
             t = (b.branch_target - start) // 4
             if t > k:
-                pending.setdefault(t, []).append(lui)
+                pending.setdefault(t, []).append(known)
             if b.always:
                 reachable = False
             # (a likely branch's delay slot runs only when taken: the fall-through keeps the state before it; the
@@ -208,7 +239,7 @@ def compare(name, a, b, a_im, b_im):
         raise SystemExit("image_table: %s: %d instructions in %s, %d in %s" % (name, len(a), a_im, len(b), b_im))
     if [(k, kind) for k, kind, _ in ra] != [(k, kind) for k, kind, _ in rb] or ua != ub:
         raise SystemExit("image_table: %s: its addresses used differently in %s" % (name, b_im))
-    kinds = {k for k, _, _ in ra}
+    kinds = {k for k, kind, _ in ra if kind != "der"}
     for k, (x, y) in enumerate(zip(a, b)):
         if masked(x, k in kinds, k in ua) != masked(y, k in kinds, k in ub):
             raise SystemExit("image_table: %s +0x%x: %08x in %s, %08x in %s" % (name, 4 * k, x.w, a_im, y.w, b_im))
@@ -235,28 +266,38 @@ def derive(iso):
         for (k, kind, va), (_, _, vb) in zip(ra, rb):
             if kind == "call":
                 calls.append((va, vb))
-            elif kind == "abs":
+            elif kind == "abs" and va >= 0x02000000 and va >> 28 != 1 and vb != va:  # (a constant, not an address)
+                raise SystemExit("image_table: %s: level01's constant %08x is %08x" % (n, va, vb))
+            elif kind in ("abs", "der"):
                 if addr.setdefault(va, vb) != vb:
                     raise SystemExit("image_table: %s: level01's %08x is %08x and %08x" % (n, va, addr[va], vb))
             else:
                 gp_pairs.append((va, vb))
         fns = {}
-        for va, vb in calls:
+
+        def callee(va, vb):
             if FUNCTIONS.get(va) is None:
                 raise SystemExit("image_table: level01's callee %08x has no name" % va)
             if fns.setdefault(va, vb) != vb:
                 raise SystemExit("image_table: %s: level01's callee %08x is %08x and %08x" % (n, va, fns[va], vb))
             if va < 0x200000 and vb != va:  # (the resident code: the same in every image)
                 raise SystemExit("image_table: %s: the resident callee %08x at %08x" % (n, va, vb))
-        # the callees compared too
+
+        for va, vb in calls:
+            callee(va, vb)
+        # the callees compared too (in order: one is found among the calls of those before it)
         for cname in CALLEES:
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
             ca, cb = compare(cname, function(ims[REF], la), function(ims[n], fns[la]), REF, n)
             for (k, kind, va), (_, _, vb) in zip(ca, cb):
-                if kind == "abs" and addr.setdefault(va, vb) != vb:
+                if kind == "abs" and va >= 0x02000000 and va >> 28 != 1 and vb != va:  # (a constant, not an address)
+                    raise SystemExit("image_table: %s: %s: level01's constant %08x is %08x" % (n, cname, va, vb))
+                if kind in ("abs", "der") and addr.setdefault(va, vb) != vb:
                     raise SystemExit("image_table: %s: level01's %08x is %08x and %08x" % (n, va, addr[va], vb))
                 if kind == "gp":
                     gp_pairs.append((va, vb))
+                if kind == "call":
+                    callee(va, vb)
         table[n] = (starts[n], addr, gp_pairs, fns, calls)
     # gp: level01's (0x1aeff0, the resident code's) and each image's, from the places that use one address both ways
     gp_ref = 0x1AEFF0

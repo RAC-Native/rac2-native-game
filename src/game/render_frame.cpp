@@ -9,15 +9,18 @@
 // It keeps the original's stack frame and the values it leaves in the saved registers and in $ra for its callees (their
 // own frames save them), so that EE memory is the generated function's byte for byte. RAC2_GENERATED=render_frame keeps
 // the generated copies instead (for comparison).
+#include "game/fpu.h"
 #include "game/image_table.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
+#include <runtime/recomp/rc_oracle.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace rac2::game {
 
@@ -26,6 +29,8 @@ namespace {
 using rc::rd;
 using rc::wr;
 using rc::I_MUL_S;
+using fpu::lwc1;
+using fpu::swc1;
 
 // A call at level01's offset `ret` (the call's return address from render_frame's start: the copies' code has the same
 // layout, image_table.py checks it).
@@ -42,18 +47,6 @@ struct Frame {
     }
     uint32_t flags() const { return rd<uint32_t>(t.g.flags); }
 };
-
-float lwc1(uint32_t a) {
-    const uint32_t u = rd<uint32_t>(a);
-    float f;
-    std::memcpy(&f, &u, 4);
-    return f;
-}
-void swc1(uint32_t a, float f) {
-    uint32_t u;
-    std::memcpy(&u, &f, 4);
-    wr<uint32_t>(a, u);
-}
 
 // The black / white fade: `fade` (0..1) clamped to 1, then a full-screen tint of alpha fade * 128.
 void fade(const Frame& fr, uint32_t at, uint32_t ret_int, uint32_t ret_tint, int32_t rgb) {
@@ -278,14 +271,13 @@ void render_frame_register() {
         std::fprintf(stderr, "[port] render_frame: the generated copies (RAC2_GENERATED)\n");
         return;
     }
-    int n = 0, k = 0;
+    int n = 0;
     const ImageTable* rows = image_tables(&n);
-    for (int i = 0; i < n; ++i)
-        if (rc::generated(rows[i].image, rows[i].render_frame) != nullptr) {
-            rc::register_override(rows[i].image, rows[i].render_frame, render_frame);
-            ++k;
-        }
-    std::fprintf(stderr, "[port] render_frame: %d of %d images' copies replaced\n", k, n);
+    std::vector<rc::Site> sites;
+    for (int i = 0; i < n; ++i) sites.push_back({rows[i].image, rows[i].render_frame});
+    // (the oracle's name; RAC2_PORT_CHECK=render_frame checks it: it starts DMA, docs/oracle.md)
+    rc::register_port_copies(sites, render_frame, "render_frame", rc::Ret::None);
+    std::fprintf(stderr, "[port] render_frame: %d images' copies\n", n);
 }
 
 }  // namespace rac2::game
