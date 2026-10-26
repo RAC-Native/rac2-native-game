@@ -99,7 +99,12 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - The mobys: their Q is num / w (num is negative and small: -0.0156, -0.0120), so their depth is divided by the
     record's num. The ones from the moby's VU1 program instead of a record (the clipping program's) take their depth
     from their GS Z through the frame's fit, as the EE's 3D: with the last record's num (each moby has its own), crates
-    showed through the wall in front of them (`RAC2_MRP_MOBY_Q=1`: as before). In MRP mode the moby records are on by default
+    showed through the wall in front of them (`RAC2_MRP_MOBY_Q=1`: as before). `RAC2_MRP_PROGS=1` showed why: the moby
+    program's primitives already have the world's 1 / w as Q (their Q over the Q their Z gives: 0.999), so dividing it
+    by num put them 64 times nearer.
+  - Any VU1 primitive whose Q is not the world's (that ratio outside 0.8 .. 1.25) takes its depth from its GS Z too:
+    program fe3067f86e1fab03's Q is 270 to 840 times the world's (the sky's shells and their mountains: they were drawn
+    in front of the ship's inside on Aranos). In MRP mode the moby records are on by default
     (`RAC2_MRP_MOBY_DRAW`).
 - **The EE's 3D** (water, the swamp's liquid, some effects, and the Z clears), drawn with GS Z by the EE: its Z goes
   to the MRP's depth through the last frame's fit of Z against q over the tfrags' vertices (`mrp_gsz.vert`).

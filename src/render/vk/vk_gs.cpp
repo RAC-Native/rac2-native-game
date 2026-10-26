@@ -299,6 +299,11 @@ private:
     std::uint64_t st_mrp_full_ = 0, st_mrp_gs_tex_ = 0;
     bool mrp_assets_ = false;                // (the full textures' index: the assets there)
     std::atomic<bool> mrp_full_tex_{true};  // (Texture Detail; RAC2_MRP_MIP=faithful: the GS's textures and mip choice)
+    struct ProgStat {
+        std::uint64_t prims = 0, zte = 0, zwrite = 0, verts = 0;
+        double ratio = 0;  // (the sum of Q over the Q its Z gives)
+    };
+    std::map<std::uint64_t, ProgStat> prog_stats_;  // (RAC2_MRP_PROGS)
     std::uint64_t st_tie_cpu_why_[4] = {};  // (RAC2_MRP_STATS: ties made on the CPU: a texture from a target or no room, AFAIL, reads, no record room)
     Image* new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h, const std::uint32_t* px);
     VkPipeline pipeline(std::uint32_t key);
@@ -2584,6 +2589,22 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         k.cmp = VK_COMPARE_OP_ALWAYS;
         k.dwrite = 0u;
     }
+    // (testing, RAC2_MRP_PROGS=1: every 600 vsyncs, per VU1 program and records, the 3D's primitives, their depth test and write,
+    // and how far their Q is from what their GS Z says through the tfrags' fit -- a program with another projection stands out)
+    static const bool progs_stats = std::getenv("RAC2_MRP_PROGS") != nullptr;
+    if (progs_stats && mrp_3d && mrp_zfit_ && !p.v.empty()) {
+        const std::uint64_t key = tie ? (p.tie->t->moby ? 2 : 1) : vu1::program_hash(p.vu_start >> 12);
+        ProgStat& ps = prog_stats_[key];
+        ++ps.prims;
+        ps.zte += zte;
+        ps.zwrite += k.dwrite;
+        for (const gs::Vertex& v : p.v) {
+            if (!(v.q > 0.0f) || !std::isfinite(v.q)) continue;
+            const double qz = (static_cast<double>(v.z) - mrp_za_) / mrp_zb_;  // (the Q the world's projection gives that Z)
+            ps.ratio += qz > 0 ? static_cast<double>(v.q) / qz : 0.0;
+            ++ps.verts;
+        }
+    }
     // (the fit's samples: the tfrags' vertices -- the terrain, the world's projection; Q = 1 / w)
     if (mrp_3d && !tie && p.type == 3 && bits(s.prim, 8, 1) == 0 && zte && vu1::program_hash(p.vu_start >> 12) == kTfragProgram)
         for (const gs::Vertex& v : p.v)
@@ -2662,7 +2683,22 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // moby's, not the last record's, so their depth from their GS Z through the frame's fit, as the EE's 3D: the GS's Z is
     // the world's and the mobys' alike. With the last record's numerator, crates showed through the walls in front of them)
     static const bool moby_q = std::getenv("RAC2_MRP_MOBY_Q") != nullptr;  // (testing: the last record's numerator, as before)
-    const bool moby_z = mrp_3d && mrp_moby && !tie && mrp_zfit_ && zte && !moby_q;
+    // (and any VU1 primitive whose Q is not the world's 1 / w -- its Q over the Q its GS Z gives through the fit outside 0.8 ..
+    // 1.25: another projection, the sky's shells and their mountains (Q 270 to 840 times the world's: drawn in front of
+    // everything) --: the GS's Z is what the PS2 compared them by)
+    bool q_foreign = false;
+    if (mrp_3d && !tie && mrp_zfit_ && zte && !p.v.empty()) {
+        double r = 0;
+        int n = 0;
+        for (const gs::Vertex& v : p.v) {
+            const double qz = (static_cast<double>(v.z) - mrp_za_) / mrp_zb_;
+            if (!(v.q > 0.0f) || !std::isfinite(v.q) || !(qz > 0)) continue;
+            r += static_cast<double>(v.q) / qz;
+            ++n;
+        }
+        q_foreign = n == 0 || r < 0.8 * n || r > 1.25 * n;
+    }
+    const bool moby_z = mrp_3d && !tie && mrp_zfit_ && zte && !moby_q && (mrp_moby || q_foreign);
     if (mrp_3d && !moby_z) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;
@@ -3204,6 +3240,14 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                         if (mrp_stats && tfrag_gpu_) tfrag_.report(vsyncs_);
                         std::fill(std::begin(st_tie_cpu_why_), std::end(st_tie_cpu_why_), 0);
                         st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = st_mrp_full_ = st_mrp_gs_tex_ = 0;
+                    }
+                    if (mrp_ && !prog_stats_.empty() && vsyncs_ % 600 == 0) {
+                        for (const auto& [h, ps] : prog_stats_)
+                            std::fprintf(stderr, "[mrp] program %016llx: %llu primitives (%llu Z tested, %llu Z written); Q / Q(Z) %.4f over %llu vertices\n",
+                                         static_cast<unsigned long long>(h), static_cast<unsigned long long>(ps.prims), static_cast<unsigned long long>(ps.zte),
+                                         static_cast<unsigned long long>(ps.zwrite), ps.verts != 0 ? ps.ratio / static_cast<double>(ps.verts) : 0.0,
+                                         static_cast<unsigned long long>(ps.verts));
+                        prog_stats_.clear();
                     }
                     if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)
                     // (testing, RAC2_DUMP_PICTURE=<dir>: the published picture every RAC2_DUMP_EVERY-th vsync, as a PPM)
