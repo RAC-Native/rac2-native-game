@@ -624,10 +624,12 @@ std::atomic<float> g_hud_squeeze{1.0f};
 
 namespace {
 std::atomic<bool> g_movie_fill{false};
+std::atomic<bool> g_movie_on{false};  // a movie playing (set_movie_fill's call, whatever RAC2_MOVIE_FILL)
 }  // namespace
 void set_movie_fill(bool on) {
-    static const bool off = std::getenv("RAC2_MOVIE_FILL") != nullptr && std::atoi(std::getenv("RAC2_MOVIE_FILL")) == 0;
-    g_movie_fill.store(on && !off, std::memory_order_relaxed);
+    g_movie_on.store(on, std::memory_order_relaxed);
+    static const bool fill = std::getenv("RAC2_MOVIE_FILL") != nullptr && std::atoi(std::getenv("RAC2_MOVIE_FILL")) != 0;
+    g_movie_fill.store(on && fill, std::memory_order_relaxed);
 }
 
 namespace {
@@ -640,7 +642,8 @@ float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 
 // (set_hud_squeeze) a 2D primitive narrowed about the screen's centre. Left alone, besides what is not drawn into a
 // screen: what is textured from one or from its depth buffer (the frame's copies, the post effects, the
-// depth fog), what spans the screen's width or height (fades, fills in columns), a line down a side, what is fogged or
+// depth fog), what spans the screen's width or height (fades, fills in columns; not a picture a transfer loaded, the
+// movies' and the front end's pages: those keep their shape), a line down a side, what is fogged or
 // depth tested at the world's depths (its particles: the HUD's boxes are tested at the front; not the HUD's own
 // elements, rc::hud_side_at), and the draw states whose primitives together reached past both of the screen's sides
 // last frame (the fog: the world's effects the EE draws in pieces).
@@ -650,6 +653,12 @@ void Gs::squeeze_2d(Primitive& p) {
     const DrawState& s = p.st;
     const uint32_t fbw = static_cast<uint32_t>((s.frame >> 16) & 0x3f);
     if (fbw != 8 && fbw != 10) return;  // not the screen (512 wide in the levels, 640 in the front end)
+    if (vu_kick_) {  // a picture loaded into this buffer and the 3D drawn into it since: a frame now (sq_uploads_)
+        const uint32_t at = static_cast<uint32_t>(s.frame & 0x1ff) * 32u, end = at + fbw * 32u * 14u;
+        for (auto* list : {&sq_uploads_, &sq_uploads_last_})
+            for (SqUpload& u : *list)
+                if (u.first < end && at < u.end) u.drawn = true;
+    }
     // A screen: drawn into with a full-height scissor (not a picture made off screen, the save's preview). Its blocks:
     // fbw pages across (64 x 32 pixels, 64 x 64 for a 16-bit format) by the scissor's height; its depth buffer's too
     // (read as a texture by the depth fog).
@@ -675,6 +684,15 @@ void Gs::squeeze_2d(Primitive& p) {
         top = std::min(top, v.y);
         bottom = std::max(bottom, v.y);
     }
+    // textured from a picture a host -> local transfer loaded this frame or the last (sq_uploads_)
+    bool picture = false;
+    if (bits(s.prim, 4, 1) != 0) {
+        const uint32_t tbp = static_cast<uint32_t>(s.tex0 & 0x3fff), tbw = bits(s.tex0, 14, 6);
+        for (const auto* list : {&sq_uploads_, &sq_uploads_last_})  // (loaded as the texture reads it: the same width)
+            for (const SqUpload& u : *list)
+                if (u.area >= 512u * 448u / 4u && !u.drawn && u.dbw == tbw && tbp >= u.first && tbp < u.end) picture = true;
+
+    }
     // clipped to a scissor narrower than the screen: a panel's (the map's sprite, wider than the screen, cut to its
     // panel), not a screen's effect whatever its extent
     const float x0 = static_cast<float>(bits(p.st.scissor, 0, 11)), x1 = static_cast<float>(bits(p.st.scissor, 16, 11)) + 1.0f;
@@ -684,9 +702,11 @@ void Gs::squeeze_2d(Primitive& p) {
         auto it = std::find_if(sq_now_.begin(), sq_now_.end(), [&](const SqState& q) { return q.key == key; });
         if (it == sq_now_.end()) sq_now_.push_back({key, lo, hi - w});
         else it->lo = std::min(it->lo, lo), it->hi = std::max(it->hi, hi - w);
-        if (std::find(sq_across_.begin(), sq_across_.end(), key) != sq_across_.end()) return;
-        if (lo <= 1.0f && hi >= w - 1.0f) return;                              // across the whole width
-        if (top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;  // or height (a fill in columns)
+        // (a picture keeps its shape: narrowed whatever its extent, the movies' strips, the front end's pages)
+        const bool spread = !picture;
+        if (spread && std::find(sq_across_.begin(), sq_across_.end(), key) != sq_across_.end()) return;
+        if (spread && lo <= 1.0f && hi >= w - 1.0f) return;                              // across the whole width
+        if (spread && top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;  // or height (a fill in columns)
     }
     if (hi - lo < 1.0f && (hi <= 1.0f || lo >= w - 1.0f)) return;              // a line down a side
     if (bits(s.prim, 5, 1) != 0 && hud_side_ == 0) return;  // fogged: the world's (the 2D has no fog; Feltzin's ship's shield)
@@ -699,9 +719,10 @@ void Gs::squeeze_2d(Primitive& p) {
     }
     if (bits(s.prim, 4, 1) != 0) {
         const uint32_t tbp = static_cast<uint32_t>(s.tex0 & 0x3fff);
-        for (const auto* list : {&sq_screens_, &sq_screens_last_})
-            for (const auto& [first, end] : *list)
-                if (tbp >= first && tbp < end) return;
+        if (!picture)  // (a picture loaded into a screen's memory: narrowed as the 2D)
+            for (const auto* list : {&sq_screens_, &sq_screens_last_})
+                for (const auto& [first, end] : *list)
+                    if (tbp >= first && tbp < end) return;
     }
     const float c = w * 0.5f, inv = 1.0f / k;
     if (g_movie_fill.load(std::memory_order_relaxed) && bits(s.prim, 0, 3) == 6 && bits(s.prim, 4, 1) != 0 &&
@@ -732,6 +753,8 @@ void Gs::squeeze_frame() {
     sq_now_.clear();
     sq_screens_last_.swap(sq_screens_);
     sq_screens_.clear();
+    sq_uploads_last_.swap(sq_uploads_);
+    sq_uploads_.clear();
 }
 
 
@@ -1309,6 +1332,22 @@ void Gs::write_reg(uint32_t reg, uint64_t v) {
             }
             ++gen_;
             if (scr_bw_ != 0) screen_transfer(bits(regs_[0x50], 32, 14));
+            {  // (squeeze_2d) a picture's blocks: the rows of pages (32 blocks each) its rectangle's rows are in
+                const uint64_t bb = regs_[0x50];
+                const uint32_t dbp = bits(bb, 32, 14), dbw = std::max(1u, bits(bb, 48, 6)), psm = bits(bb, 56, 6) & 0xf;
+                const uint32_t page_w = psm == 3 || psm == 4 ? 128 : 64, page_h = psm == 4 ? 128 : psm == 0 || psm == 1 ? 32 : 64;
+                const uint32_t y0 = bits(regs_[0x51], 48, 11), y1 = y0 + bits(regs_[0x52], 32, 12);
+                const uint32_t per_row = (dbw * 64u + page_w - 1) / page_w * 32u;
+                // the transfers into one buffer this frame together (the same DBW, blocks that meet: a movie's
+                // macroblocks, a row at a time), in a frame's format (32 or 24 bits): a picture's when they cover at
+                // least a quarter of a 512 x 448 screen, not a texture's or a font's (an 8-bit sky's: Oozla's stars)
+                const uint32_t area = bits(regs_[0x52], 0, 12) * (y1 - y0);
+                const uint32_t first = dbp + y0 / page_h * per_row, end = dbp + (y1 + page_h - 1) / page_h * per_row;
+                auto it = std::find_if(sq_uploads_.begin(), sq_uploads_.end(),
+                                       [&](const SqUpload& u) { return psm <= 1 && u.dbw == dbw && first <= u.end && end >= u.first; });
+                if (it != sq_uploads_.end()) it->first = std::min(it->first, first), it->end = std::max(it->end, end), it->area += area;
+                else if (y1 > y0 && psm <= 1 && sq_uploads_.size() < 256) sq_uploads_.push_back({dbp, dbw, first, end, area});
+            }
         }
         else {
             xfer_ = false;
@@ -1889,6 +1928,13 @@ void Gs::screen_transfer(uint32_t dbp) {
     p.v.resize(2);
     p.v[1].x = static_cast<float>(scr_bw_ * 64);
     p.v[1].y = static_cast<float>(scr_h_);
+    // a movie's picture loaded into the frame (the first movie's): in the wide picture it keeps its shape, narrowed as
+    // the 2D about the frame's centre (set_hud_squeeze; the frame holds nothing else then)
+    if (const float k = g_hud_squeeze.load(std::memory_order_relaxed); k > 1.0001f && g_movie_on.load(std::memory_order_relaxed)) {
+        const float c = p.v[1].x * 0.5f;
+        p.v[0].x = c - c / k;
+        p.v[1].x = c + c / k;
+    }
     p.st.frame = (scr_bp_ / 32) | (static_cast<uint64_t>(scr_bw_) << 16);
     scr_prim_ = static_cast<long>(prims_.size());
     prims_.push_back(std::move(p));
