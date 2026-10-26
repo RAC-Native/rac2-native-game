@@ -55,6 +55,8 @@ extern MobyPoseObserver g_moby_pose_observer;
 // RAC2_MOBY_SKIP=1 skips the skinning (its output is the moby chains' vertices) and the texture slots (the class
 // packets' TEX0); =verify runs the skinning and checks the next record the skip would have taken. RAC2_MOBY_SKIP_PARTS
 // (hex: 1 the skinning, 2 the texture slots; default 3). It needs the moby scene (the draw loop's records): on with it.
+// The skinning's part only with the GS path not running the moby chains (the MRP drawing them): the replica's VU1 moby
+// program reads the vertices the skinning did not write, and the run stops (docs/image-table.md).
 struct MobySkip {
     bool skinning = false, slots = false, verify = false;
     uint64_t ok = 0, bad = 0, unknown = 0;  // (verify: the next records right, wrong; records the scene did not know)

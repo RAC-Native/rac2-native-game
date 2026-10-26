@@ -161,7 +161,19 @@ from the draw loop's, `rec + qwords * 16`) and the texture slots (bit 2, render_
 packets' TEX0). RC2's pass has no sub-mesh colour fill (rac1's third part). `RAC2_MOBY_SKIP=verify` runs the skinning
 and checks each next record the skip would have taken. The moby scene is on with it (the skip reads its records).
 
-SKIP_RESULTS
+How it was proved (level 1, the scripted run, `RAC2_VCLOCK=1`):
+
+- `RAC2_MOBY_SKIP=verify`, levels 1 and 22 to vsync 5000: every next record right (24,784 and 23,262, none unknown),
+  and the RAM at 3600 .. 5000 the generated code's, byte for byte.
+- `RAC2_MOBY_SKIP=1` against the generated code: the game's course the same (all 188,342 `rand` calls to vsync 4000,
+  with their callers), and every byte of RAM that differs at vsync 4000 (320,750 in 370 ranges) is GS-only output: the
+  moby chains in the two packet buffers (L1 0x46a5a0 .. 0x49xxxx and 0x5e0000 .. 0x61xxxx), the skinning's work buffer
+  and the ring in the two halves (0x54c000 .. 0x54e4ef, 0x6cc000 .. 0x6ccffb), and a class packet's MIPTBP1 (2 bytes at
+  0x130d620: the texture slots).
+- **Not usable alone yet:** with the skinning skipped, the run stops at vsync 4034, twice (the GS path, the VU1 moby
+  program on the replica, reads the chains the skinning did not fill). rac1 skipped the GS replica's processing of the
+  moby chain with it (its fourth part); here that belongs with the MRP's moby renderer, which draws them instead. The
+  texture slots' part alone (`RAC2_MOBY_SKIP_PARTS=2`) only leaves the class packets' mip addresses stale.
 
 ## How they were proved
 
