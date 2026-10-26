@@ -37,6 +37,8 @@ void Settings::load() {
         else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(std::atoi(value), 0, 2);
         else if (std::strcmp(line, "fit") == 0) fit = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
+        else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "renderer") == 0) renderer = std::strcmp(value, "replica") == 0 ? 0 : 1;
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = std::atoi(value);
             for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)
@@ -67,6 +69,7 @@ bool Settings::save() const {
                  vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
+    std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     std::fclose(f);
     return true;

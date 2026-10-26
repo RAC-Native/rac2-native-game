@@ -214,6 +214,7 @@ public:
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
     void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
+    void set_full_textures(bool on) override { mrp_full_tex_.store(on, std::memory_order_relaxed); }
     void set_output_size(int w, int h) override {
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
     }
@@ -290,8 +291,9 @@ private:
     };
     std::unordered_map<std::uint64_t, MrpTexHit> mrp_tex_hits_;  // a decode's id -> its texture
     std::uint64_t st_mrp_full_ = 0, st_mrp_gs_tex_ = 0;
-    bool mrp_full_tex_ = false;
-    std::uint64_t st_tie_cpu_why_[4] = {};  // (RAC2_MRP_STATS: ties made on the CPU: a texture from a target or no room, AFAIL, reads, no record room)  // (RAC2_MRP_MIP=faithful: the GS's textures and mip choice)
+    bool mrp_assets_ = false;                // (the full textures' index: the assets there)
+    std::atomic<bool> mrp_full_tex_{true};  // (Texture Detail; RAC2_MRP_MIP=faithful: the GS's textures and mip choice)
+    std::uint64_t st_tie_cpu_why_[4] = {};  // (RAC2_MRP_STATS: ties made on the CPU: a texture from a target or no room, AFAIL, reads, no record room)
     Image* new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h, const std::uint32_t* px);
     VkPipeline pipeline(std::uint32_t key);
 
@@ -363,6 +365,11 @@ private:
     Present* mrp_last_ = nullptr;
     std::uint32_t mrp_last_fbp_ = 0, mrp_last_w_ = 0, mrp_last_h_ = 0;
     std::uint64_t st_mrp_again_ = 0, st_mrp_replica_ = 0;
+    // (the MRP's full textures and its mip from the screen: Texture Detail, unless RAC2_MRP_MIP=faithful)
+    bool mrp_full() const {
+        static const bool faithful = std::getenv("RAC2_MRP_MIP") != nullptr && std::strcmp(std::getenv("RAC2_MRP_MIP"), "faithful") == 0;
+        return !faithful && mrp_full_tex_.load(std::memory_order_relaxed);
+    }
     float rt_sx(const Rt& r) const { return r.sx > 0 ? r.sx : static_cast<float>(scale_); }
     float rt_sy(const Rt& r) const { return r.sy > 0 ? r.sy : static_cast<float>(scale_); }
     bool tie_gpu_ = false;
@@ -1069,8 +1076,7 @@ bool VkGs::mrp_init() {
     sm.pCode = kMrpGszVert;
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gsz_vert_) != VK_SUCCESS) return false;
     std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n");
-    const char* mip = std::getenv("RAC2_MRP_MIP");
-    mrp_full_tex_ = (mip == nullptr || std::strcmp(mip, "faithful") != 0) && mrp::texture_assets_start();
+    mrp_assets_ = mrp::texture_assets_start();
     return true;
 }
 
@@ -2342,7 +2348,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             // its content; not with REGION_REPEAT's masks, nor with UV coordinates)
             std::uint32_t full_w = 0, full_h = 0, full_more = 0;
             int full_mip = 0;
-            if (ti == nullptr && img != nullptr && mrp_3d && mrp_full_tex_ && (tpsm == 0x13 || tpsm == 0x1b) &&
+            if (ti == nullptr && img != nullptr && mrp_3d && mrp_assets_ && mrp_full() && (tpsm == 0x13 || tpsm == 0x1b) &&
                 bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
                 ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip);
                 if (ti != nullptr) ++st_mrp_full_;
@@ -2516,8 +2522,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         pu.xyoff = bits(s.xyoffset, 0, 16) | bits(s.xyoffset, 32, 16) << 16;
     }
     // (the MRP's textures: the mip from the screen, RAC2_MRP_MIP=faithful the GS's)
-    static const bool mrp_mip_gs = std::getenv("RAC2_MRP_MIP") != nullptr && std::strcmp(std::getenv("RAC2_MRP_MIP"), "faithful") == 0;
-    if ((mrp_3d || mrp_eez) && !mrp_mip_gs) pu.flags |= 1u << 26;
+    if ((mrp_3d || mrp_eez) && mrp_full()) pu.flags |= 1u << 26;
     if (mrp_3d) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;

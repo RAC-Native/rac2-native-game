@@ -20,6 +20,9 @@ public:
     virtual void set_scale(int n) { (void)n; }
     // The window's picture box in pixels, from any thread (the MRP's frame, RAC2_RENDERER=mrp, is drawn at that size).
     virtual void set_output_size(int w, int h) { (void)w, (void)h; }
+    // The MRP's textures (Options > Graphics > Texture Detail), from any thread: true the full ones (every exported mip, the
+    // level from the screen), false the GS's (RAC2_MRP_MIP=faithful wins).
+    virtual void set_full_textures(bool on) { (void)on; }
 };
 
 // The Vulkan GS, on the device of `renderer` (a Vulkan renderer). RAC2_SCALE=<n> draws at n times the GS's

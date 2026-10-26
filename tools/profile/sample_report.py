@@ -66,7 +66,7 @@ def main():
     for s in samples:
         # (the handler's own frames: backtrace, the signal trampoline)
         frames = [name(x) for x in s]
-        while frames and ("on_signal" in frames[0] or "backtrace" in frames[0] or "__restore_rt" in frames[0] or frames[0].startswith("libc.so")):
+        while frames and ("on_signal" in frames[0] or "backtrace" in frames[0] or "__restore_rt" in frames[0] or "sigaction" in frames[0] or frames[0].startswith("libc.so")):
             frames.pop(0)
         if not frames:
             continue

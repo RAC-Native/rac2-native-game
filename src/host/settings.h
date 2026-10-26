@@ -28,6 +28,11 @@ struct Settings {
     // the 3D's resolution, the window's picture times kRenderScales[render_scale] percent (the MRP's frame; the replica's
     // the nearest whole multiple of the GS's)
     int render_scale = 2;
+    // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
+    // (the GS's: what the PS2 had in memory, its mip choice)
+    int texture_detail = 0;
+    // the renderer (taken at the next start; RAC2_RENDERER wins): 0 the GS replica (the PS2's way), 1 the MRP
+    int renderer = 1;
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
