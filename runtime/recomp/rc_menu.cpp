@@ -1,0 +1,223 @@
+// Options > Graphics: see rc_menu.h.
+#include <runtime/recomp/rc_menu.h>
+#include <runtime/recomp/rc_runtime.h>
+
+#include <algorithm>
+#include <cstring>
+
+namespace rac2::rc {
+
+namespace {
+
+// the EE RAM block (rc_menu.h): our page, then our strings
+constexpr uint32_t kPage = 0x000f0000u;
+constexpr uint32_t kStrings = 0x000f0100u;
+constexpr uint32_t kStringSize = 0x40;
+enum Slot : uint32_t { kSlotEntry, kSlotHelp, kSlotName, kSlotValue, kSlots };
+constexpr uint32_t kPageSize = 0x100;
+
+// our texts' ids (after every id of the game's table, which end at 0x32c8)
+constexpr uint32_t kTextEntry = 0x7e00, kTextHelp = 0x7e01;
+
+constexpr uint32_t kOne = 0x3f800000u;  // 1.0f, an entry's alpha
+constexpr uint32_t kEntrySize = 0x14;
+// the Options list's entries' texts, in order (rc_menu.h); Camera's is the 6th
+constexpr uint32_t kOptionIds[8] = {0x2d93, 0x2d94, 0x2d95, 0x2d61, 0x2d97, 0x2d98, 0x2d99, 0x2d9b};
+constexpr int kCamera = 5;
+constexpr int kShown = 8;                 // the list's rows (its frame's bars)
+constexpr int kEntries = kShown + 1;      // with Graphics, after Camera
+constexpr uint32_t kOptionsList = 1;      // the list widget's lists: the Options list is the second (+0x2fc)
+constexpr uint32_t kTableSize = 0x20;     // the help and icon tables: one per list
+// the Camera widget's rows' texts (its draw looks each up, then its value)
+constexpr uint32_t kCameraRows[4] = {0x2de2, 0x2de1, 0x2f18, 0x31e4};
+constexpr int kPageRows = 4;
+// the pad's new presses (the menu's word)
+constexpr uint32_t kUp = 0x1000, kRight = 0x2000, kDown = 0x4000, kLeft = 0x8000, kCross = 0x40;
+
+const MenuPage* g_page = nullptr;
+
+// the Options list's window over its entries (the level's tables, rewritten in place)
+struct Window {
+    uint32_t items = 0, help = 0, icons = 0;  // the list's entries, the help texts' ids, the icons' indices
+    uint32_t entry[kEntries][5] = {};
+    uint32_t entry_help[kEntries] = {}, entry_icon[kEntries] = {};
+    int top = 0;
+} g_list;
+
+// our page: the selected row and the first shown; the widget's hooks running the original
+int g_sel = 0, g_top = 0;
+bool g_in_update = false, g_in_draw = false;
+int g_draw_row = -1;  // (the draw) the row whose name was looked up last: the next lookup is its value
+
+uint32_t r32(uint32_t a) { return rd<uint32_t>(a); }
+void w32(uint32_t a, uint32_t v) { wr<uint32_t>(a, v); }
+uint32_t arg(const Ctx& c, int r) { return c.r32(r); }
+
+// a string into its slot (the game's font: ASCII, no more than the slot holds)
+uint32_t put(Slot s, const std::string& text) {
+    const uint32_t at = kStrings + s * kStringSize;
+    uint32_t n = 0;
+    for (; n < text.size() && n < kStringSize - 1; ++n) {
+        const unsigned char ch = static_cast<unsigned char>(text[n]);
+        wr<uint8_t>(at + n, ch >= 0x20 && ch < 0x7f ? ch : '?');
+    }
+    wr<uint8_t>(at + n, 0);
+    return at;
+}
+
+bool is_options(uint32_t list) {
+    if (list < 0x100000u || list >= 0x2000000u - kEntries * kEntrySize) return false;
+    for (int i = 0; i < 8; ++i)
+        if (r32(list + i * kEntrySize) != kOne || r32(list + i * kEntrySize + 4) != kOptionIds[i]) return false;
+    return r32(list + 8 * kEntrySize) == 0 && r32(list + kCamera * kEntrySize + 8) == 3;  // (the end; Camera's: a page)
+}
+
+// the window's entries written over the list's own
+void window_write() {
+    for (int i = 0; i < kShown; ++i) {
+        const int e = g_list.top + i;
+        for (int k = 0; k < 5; ++k) w32(g_list.items + i * kEntrySize + k * 4, g_list.entry[e][k]);
+        w32(g_list.help + i * 4, g_list.entry_help[e]);
+        w32(g_list.icons + i * 4, g_list.entry_icon[e]);
+    }
+}
+bool window_there() {
+    for (int i = 0; i < kShown; ++i)
+        if (r32(g_list.items + i * kEntrySize + 4) != g_list.entry[g_list.top + i][1]) return false;
+    return true;
+}
+
+// the current page is ours (the menu's state at `state`)
+bool ours(uint32_t state) { return g_page != nullptr && g_list.items != 0 && r32(state + 0x14) == kPage; }
+
+void sound(Ctx& c, uint32_t snd, uint32_t which) {
+    c.set32(4, static_cast<int32_t>(which));
+    c.set32(5, 0);
+    c.set32(6, 0);
+    call(c, snd);
+}
+
+}  // namespace
+
+void menu_set_page(const MenuPage* page) { g_page = page; }
+
+bool menu_text(Ctx& c) {
+    if (g_page == nullptr) return false;
+    const uint32_t id = arg(c, 4);
+    uint32_t at = 0;
+    if (g_in_draw) {
+        const uint32_t* row = std::find(std::begin(kCameraRows), std::end(kCameraRows), id);
+        std::string name, value;
+        if (row != std::end(kCameraRows)) {  // a Camera row's name: our row's
+            g_draw_row = g_top + static_cast<int>(row - kCameraRows);
+            g_page->row(g_page->user, g_draw_row, name, value);
+            at = put(kSlotName, name);
+        } else if (g_draw_row >= 0) {  // the next lookup: its value
+            g_page->row(g_page->user, g_draw_row, name, value);
+            at = put(kSlotValue, value);
+            g_draw_row = -1;
+        }
+    }
+    if (id == kTextEntry) at = put(kSlotEntry, g_page->entry);
+    if (id == kTextHelp) at = put(kSlotHelp, g_page->help);
+    if (at == 0) return false;
+    c.set32(2, static_cast<int32_t>(at));
+    return true;
+}
+
+void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
+    const uint32_t list = arg(c, 6);
+    if (g_page == nullptr || list == 0) return;
+    if (list == g_list.items && window_there()) return;  // (the Options page opened again)
+    if (!is_options(list)) return;
+    Window& w = g_list;
+    w = Window{};
+    w.items = list;
+    w.help = help_tables + kOptionsList * kTableSize;
+    w.icons = icon_tables + kOptionsList * kTableSize;
+    for (int i = 0, e = 0; i < 8; ++i, ++e) {
+        for (int k = 0; k < 5; ++k) w.entry[e][k] = r32(list + i * kEntrySize + k * 4);
+        w.entry_help[e] = r32(w.help + i * 4);
+        w.entry_icon[e] = r32(w.icons + i * 4);
+        if (i != kCamera) continue;
+        // Graphics, after Camera: its action (open a page) and icon; our page
+        ++e;
+        w.entry[e][0] = kOne;
+        w.entry[e][1] = kTextEntry;
+        w.entry[e][2] = w.entry[e - 1][2];
+        w.entry[e][3] = kPage;
+        w.entry[e][4] = 0;
+        w.entry_help[e] = kTextHelp;
+        w.entry_icon[e] = w.entry_icon[e - 1];
+    }
+    // our page: Camera's (its frame, its handlers: its widget), the same parent
+    const uint32_t camera = w.entry[kCamera][3];
+    for (uint32_t i = 0; i < kPageSize; i += 4) w32(kPage + i, r32(camera + i));
+    window_write();
+}
+
+void menu_list_update(Ctx& c) {
+    const uint32_t widget = arg(c, 4), pad = arg(c, 5);
+    if (g_list.items == 0 || r32(widget + 0x2fc) != kOptionsList) return;
+    const uint32_t names = widget + 0x228;  // the names' list: its entries at +0x58, the selected at +0x50
+    if (r32(names + 0x58) != g_list.items) return;
+    // the window moved before the list moves its selection: past the last row (or back up past the first) the window
+    // moves and the selection is put one row back, so that the list's own move (and sound) lands on the next entry;
+    // round from the last entry to the first (and back), the list's own wrap
+    constexpr int kLast = kEntries - kShown;
+    const int sel = static_cast<int>(r32(names + 0x50));
+    int put_sel = -1;
+    if ((pad & kUp) != 0 && sel == 0) {
+        if (g_list.top > 0) put_sel = 1;
+        g_list.top = g_list.top > 0 ? g_list.top - 1 : kLast;
+    } else if ((pad & kUp) == 0 && (pad & kDown) != 0 && sel == kShown - 1) {
+        if (g_list.top < kLast) put_sel = kShown - 2;
+        g_list.top = g_list.top < kLast ? g_list.top + 1 : 0;
+    } else {
+        return;
+    }
+    window_write();
+    if (put_sel >= 0) {
+        w32(names + 0x50, static_cast<uint32_t>(put_sel));
+        w32(widget + 0x1b8 + kOptionsList * 4, static_cast<uint32_t>(put_sel));
+    }
+}
+
+bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
+    if (g_in_update || !ours(state)) return false;
+    const uint32_t pad = arg(c, 5);
+    // the widget's own update with no presses (its frame's animation), then ours
+    c.set32(5, 0);
+    g_in_update = true;
+    call(c, self);
+    g_in_update = false;
+    const int n = g_page->rows;
+    if ((pad & (kUp | kDown)) != 0) {
+        g_sel = (pad & kUp) != 0 ? (g_sel + n - 1) % n : (g_sel + 1) % n;
+        g_top = std::clamp(g_top, g_sel - kPageRows + 1, g_sel);
+        sound(c, snd, 3);
+    } else if ((pad & (kCross | kLeft | kRight)) != 0) {
+        g_page->step(g_page->user, g_sel, (pad & kCross) != 0 ? 0 : (pad & kRight) != 0 ? 1 : -1);
+        sound(c, snd, 4);
+    }
+    c.set32(2, static_cast<int32_t>((pad >> 6) & 1));  // (the widget's: cross pressed)
+    return true;
+}
+
+bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
+    if (g_in_draw || !ours(state)) return false;
+    const uint32_t widget = arg(c, 4);
+    // the widget's draw with our title, our selection among the rows shown, our rows' texts (menu_text)
+    const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0);
+    w32(widget + 0x2a8, static_cast<uint32_t>(g_sel - g_top));
+    w32(widget + 0x1e0, put(kSlotEntry, g_page->entry));
+    g_in_draw = true;
+    g_draw_row = -1;
+    call(c, self);
+    g_in_draw = false;
+    w32(widget + 0x2a8, sel);
+    w32(widget + 0x1e0, title);
+    return true;
+}
+
+}  // namespace rac2::rc

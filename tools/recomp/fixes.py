@@ -197,6 +197,122 @@ def _hud_sides(image, seg_words, log):
         log("wide HUD: %d hook pair(s) (the slots, the widgets), the packet cursor %08x" % (n, cur))
 
 
+# Options > Graphics (runtime/recomp/rc_menu.cpp; level13's addresses below): the pause menu's Options list gets a Graphics
+# entry and its page, a copy of the Camera page. Every level's code holds the pause menu (one object, its widgets at the
+# same offsets); the front end's too. Host calls at the starts of:
+#  - the text lookup (0x2fecb8: id -> string), which may answer itself (our texts);
+#  - the list widget's set-lists (0x44af68: its three lists, a1..a3; the Options list's is a2), given the tables the list
+#    widget reads per list (0x20 bytes each): the help texts' ids (from the help lookup 0x44af80) and the icons' indices
+#    (from the list select 0x44b038);
+#  - the list widget's update (0x44b2e8: a0 the widget, a1 the pad's new presses; reached through the menu object's thunks,
+#    `lui a0,3; ori a0,a0,0xbe08`: the list widget's place in it);
+#  - the Camera widget's update (0x445fb8, a1 the presses) and draw (0x446160), which may run our page instead: found by
+#    the draw's four rows' texts (0x2de2, 0x2de1, 0x2f18, 0x31e4), the update through the menu object's thunk to the same
+#    widget; given themselves (the hooks run the original too), the menu's state (the current page at +0x14: from the
+#    Camera page's update, which calls the widget's through that thunk) and the menu's sound (the update's `jal` between
+#    `move a1,zero` and `move a2,zero`).
+# Host calls only: the game's code is not changed.
+_TEXT = (0x27BDFFF0, 0xFFB00000, 0xFFBF0008, -1, 0x0080802D, 0x0040182D, 0x04600005, ~0x8F82, 0x00031900, 0x00621821,
+         0x10000008, 0x8C620000, 0x34029C40)  # ...; ori v0,zero,0x9c40 (-1: any word, ~X: any low half after the high X)
+_SET_LISTS = (0xAC8702F8, 0xAC8502F0, 0x03E00008, 0xAC8602F4)  # sw a3,0x2f8(a0); sw a1,0x2f0(a0); jr ra; sw a2,0x2f4(a0)
+_HELP_LOOKUP = (0x0080402D, 0x24070002, 0x8D0502FC, ~0x3C04, ~0x2484)  # move t0,a0; li a3,2; lw a1,0x2fc(t0); lui a0; addiu a0
+_LIST_SELECT = (0x27BDFFD0, 0xFFB10008, 0xFFB00000, 0x00A0882D, 0xFFB20010, 0x0080802D, 0xFFBF0018, 0x2E220003, ~0x1040,
+                0xE7B40020, 0x00111080, ~0x2784, 0x0040282D, ~0x3C03, 0x00441021, ~0x2463)  # ...; lui v1; addu; addiu v1
+# the menu object's thunks: `lw v0,<the object>; a0 = v0 + <offset>; jal <method>`, passing a0 on as a1 (_THUNK_A1) or not
+_THUNK_A1 = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0xFFBF0000, 0x14400003, 0x0080282D, 0x10000005, 0x0000102D, ~0x3C04, ~0x3484, -1,
+             0x00442021)
+_THUNK = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0x10400005, 0xFFBF0000, ~0x3C04, ~0x3484, -1, 0x00442021)
+_LIST_WIDGET = 0x3BE08
+_CAMERA_ROWS = (0x24042DE2, 0x24042DE1, 0x24042F18, 0x240431E4)  # li a0,<the rows' texts>
+
+
+def _match(words, k, pat):
+    for i, p in enumerate(pat):
+        w = words[k + i]
+        if p == -1:
+            continue
+        if p < 0:
+            if w >> 16 != ~p:
+                return False
+        elif w != p:
+            return False
+    return True
+
+
+def _options_menu(image, seg_words, log):
+    word = {}
+    for seg, words in seg_words:
+        for k, w in enumerate(words):
+            word[seg.addr + k * 4] = w
+
+    def find(pat):
+        out = []
+        for seg, words in seg_words:
+            first = pat[0]
+            for k in range(len(words) - len(pat)):
+                if words[k] == first and _match(words, k, pat):
+                    out.append((seg.addr + k * 4, words[k:k + len(pat)]))
+        return out
+
+    def hi_lo(hi, lo):  # lui's half and a sign-extended low half
+        return ((hi & 0xFFFF) << 16) + ((lo & 0xFFFF) ^ 0x8000) - 0x8000 & 0xFFFFFFFF
+
+    def target(w):  # a jal's
+        return (w & 0x03FFFFFF) << 2
+
+    text = find(_TEXT)
+    lists = find(_SET_LISTS)
+    help_lookup = find(_HELP_LOOKUP)
+    select = find(_LIST_SELECT)
+    if not (text or lists or help_lookup or select):
+        return  # (no pause menu in this image)
+    thunks_a1 = [(a, (w[8] & 0xFFFF) << 16 | (w[9] & 0xFFFF), target(w[10])) for a, w in find(_THUNK_A1)]
+    thunks = [(a, (w[5] & 0xFFFF) << 16 | (w[6] & 0xFFFF), target(w[7])) for a, w in find(_THUNK)]
+    list_updates = {t for _, off, t in thunks_a1 if off == _LIST_WIDGET}
+    draws = sorted({(off, t) for _, off, t in thunks
+                    if all(any(word.get(t + i) == r for i in range(0, 0x400, 4)) for r in _CAMERA_ROWS)})
+    missing = [name for name, found in (("the text lookup", len(text) == 1), ("the set-lists", len(lists) == 1),
+                                       ("the help lookup", len(help_lookup) == 1), ("the list select", len(select) == 1),
+                                       ("the list update", len(list_updates) == 1), ("the Camera draw", len(draws) == 1))
+               if not found]
+    if not missing:
+        cam, draw = draws[0]
+        updates = {(a, t) for a, off, t in thunks_a1 if off == cam}
+        if len({t for _, t in updates}) != 1:
+            missing.append("the Camera update")
+    if not missing:
+        update = next(iter(updates))[1]
+        jals = {0x0C000000 | (a >> 2) for a, _ in updates}
+        state = snd = None
+        for a, w in word.items():  # the Camera page's update: `lui a0; addiu a0,a0; lw v0,0x14(a0)` before its call
+            if w not in jals:
+                continue
+            for i in range(a - 4, a - 0x140, -4):
+                if word.get(i) == 0x8C820014 and word.get(i - 4, 0) >> 16 == 0x2484:
+                    lui = next((word[j] for j in range(i - 8, i - 0x28, -4) if word.get(j, 0) >> 16 == 0x3C04), None)
+                    if lui is not None:
+                        state = hi_lo(lui, word[i - 4])
+                    break
+        for i in range(update, update + 0x100, 4):  # the menu's sound: jal between move a1,zero and move a2,zero
+            if word.get(i, 0) >> 26 == 0x03 and word.get(i - 4) == 0x0000282D and word.get(i + 4) == 0x0000302D:
+                snd = target(word[i])
+                break
+        if state is None:
+            missing.append("the menu's state")
+        if snd is None:
+            missing.append("the menu's sound")
+    if missing:
+        raise SystemExit("fixes: Options > Graphics: %s not found" % ", ".join(missing))
+    h, s = help_lookup[0][1], select[0][1]
+    image.hooks[text[0][0]] = "if (rc::menu_text(c)) return;"
+    image.hooks[lists[0][0]] = "rc::menu_lists(c, 0x%08xu, 0x%08xu);" % (hi_lo(h[3], h[4]), hi_lo(s[13], s[15]))
+    image.hooks[next(iter(list_updates))] = "rc::menu_list_update(c);"
+    image.hooks[update] = "if (rc::menu_page_update(c, 0x%08xu, 0x%08xu, 0x%08xu)) return;" % (update, state, snd)
+    image.hooks[draw] = "if (rc::menu_page_draw(c, 0x%08xu, 0x%08xu)) return;" % (draw, state)
+    log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x)" %
+        (update, draw, state))
+
+
 # (testing) RAC2_RECOMP_TRACE=<image>:<addr>,...: a host call at those functions' starts that prints the call
 # (rc::trace_call: its arguments and return address). Only for a run made for it: regenerate without it after.
 # The MRP's mobys (docs/mrp-roadmap.md, phase 2; runtime/recomp/rc_mrp.cpp): the moby skinning's loop (rac1-native's
@@ -238,6 +354,7 @@ def apply(image, log=print):
     _wide_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     for s, words in seg_words:
         s.orig = s.data  # the disc's bytes: the image's hash (the run time checks it against memory) is of them

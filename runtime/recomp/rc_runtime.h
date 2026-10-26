@@ -161,6 +161,13 @@ void hud_slot_in(Ctx& c, uint32_t cursor);
 void hud_slot_out(Ctx& c, uint32_t cursor);
 void hud_widget_in(Ctx& c, uint32_t cursor);
 void hud_widget_out(Ctx& c, uint32_t cursor);
+// (fixes.py _options_menu, rc_menu.cpp) Options > Graphics: the text lookup (true: answered, v0 set), the list widget's
+// set-lists and update, the Camera widget's update and draw (true: our page's, done)
+bool menu_text(Ctx& c);
+void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables);
+void menu_list_update(Ctx& c);
+bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd);
+bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state);
 void trace_call(Ctx& c, uint32_t addr);  // (testing, fixes.py RAC2_RECOMP_TRACE)
 u128 sqc2(int vf);
 
