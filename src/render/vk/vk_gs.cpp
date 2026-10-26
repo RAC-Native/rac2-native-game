@@ -293,6 +293,7 @@ private:
         const formats::Texture* tex = nullptr;  // (nullptr: the decode is no exported texture)
         std::uint64_t id = 0;
         int mip = 0;
+        int first = 0;  // (the first level drawn: 0, or the decode's own when the levels above it do not look like it)
     };
     std::unordered_map<std::uint64_t, MrpTexHit> mrp_tex_hits_;  // a decode's id -> its texture
     std::uint64_t st_mrp_full_ = 0, st_mrp_gs_tex_ = 0;
@@ -1461,6 +1462,40 @@ Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uin
         if (t.w > 0 && t.h > 0 && t.px.size() >= static_cast<std::size_t>(t.w) * t.h) {
             const std::uint64_t k = mrp::image_hash(t.w, t.h, t.px.data(), static_cast<std::size_t>(t.w) * t.h);
             h.tex = mrp::texture_asset(k, h.mip, h.id);
+            // the levels above the decode's (what the PS2 did not have in memory) checked: level 0 scaled down to the decode's
+            // size must look like it (some exported levels 0 are not the texture's: a moby's crates came out as noise)
+            if (h.tex != nullptr && h.mip > 0 && static_cast<std::size_t>(h.mip) < h.tex->mips.size()) {
+                const formats::Texture& a = *h.tex;
+                const int f = 1 << h.mip, w0 = a.width, h0 = a.height;
+                std::uint64_t diff = 0, n = 0;
+                for (int y = 0; y < t.h && y * f < h0; ++y)
+                    for (int x = 0; x < t.w && x * f < w0; ++x) {
+                        std::uint32_t sum[4] = {};
+                        int m = 0;
+                        for (int yy = 0; yy < f && y * f + yy < h0; ++yy)
+                            for (int xx = 0; xx < f && x * f + xx < w0; ++xx) {
+                                const std::size_t i = static_cast<std::size_t>(y * f + yy) * w0 + x * f + xx;
+                                if (i >= a.mips[0].size()) continue;
+                                const std::uint32_t c = a.palette[a.mips[0][i]];
+                                for (int ch = 0; ch < 4; ++ch) sum[ch] += (c >> (8 * ch)) & 0xff;
+                                ++m;
+                            }
+                        if (m == 0) continue;
+                        const std::uint32_t g = t.px[static_cast<std::size_t>(y) * t.w + x];
+                        for (int ch = 0; ch < 3; ++ch) {
+                            const int d = static_cast<int>(sum[ch] / m) - static_cast<int>((g >> (8 * ch)) & 0xff);
+                            diff += static_cast<std::uint64_t>(d < 0 ? -d : d);
+                        }
+                        ++n;
+                    }
+                if (n == 0 || diff > n * 3 * 20) h.first = h.mip;  // (more than 20 a channel on average: not the texture)
+                static std::uint64_t checked = 0, refused = 0;
+                ++checked;
+                if (h.first != 0 && ++refused <= 8)
+                    std::fprintf(stderr, "[mrp] a full texture's upper levels refused (%dx%d, the decode its mip %d: %.1f a channel; %llu of %llu)\n", w0, h0,
+                                 h.mip, n != 0 ? static_cast<double>(diff) / static_cast<double>(n * 3) : 0.0, static_cast<unsigned long long>(refused),
+                                 static_cast<unsigned long long>(checked));
+            }
         }
         if (h.tex == nullptr && !mrp::texture_assets_ready()) return nullptr;  // (the index not built yet: asked again later)
         if (mrp_tex_hits_.size() > 200000) mrp_tex_hits_.clear();
@@ -1469,16 +1504,18 @@ Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uin
     const MrpTexHit& h = hit->second;
     if (h.tex == nullptr || h.tex->mips.empty()) return nullptr;
     const formats::Texture& a = *h.tex;
-    mip = h.mip;
-    w0 = a.width;
-    h0 = a.height;
-    more = static_cast<std::uint32_t>(std::min<std::size_t>(a.mips.size() - 1, 3));
-    const std::uint64_t key = h.id | 3ull << 62;
+    const int b = h.first;  // (the first level drawn)
+    mip = h.mip - b;
+    w0 = std::max(a.width >> b, 1);
+    h0 = std::max(a.height >> b, 1);
+    more = std::min<std::uint32_t>(3, static_cast<std::uint32_t>(std::max(0, static_cast<int>(std::bit_width(std::min(w0, h0))) - 1)));
+    const std::uint64_t key = h.id | static_cast<std::uint64_t>(b) << 56 | 3ull << 62;
     if (auto it = texs_.find(key); it != texs_.end()) {
         it->second.last = serial_;
         return &it->second.img;
     }
-    // level 0 at the left, the next ones to its right, stacked (gs_main.glsl's texel_mip), through the palette
+    // level 0 at the left, the next ones to its right, stacked (gs_main.glsl's texel_mip): level 0 through the palette, the
+    // next ones made from it (each texel the average of its four: the exported smaller levels are not always the texture's)
     std::uint32_t right = 0, col = 0;
     for (std::uint32_t i = 1; i <= more; ++i) {
         right = std::max(right, std::max(w0 >> i, 1u));
@@ -1486,15 +1523,33 @@ Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uin
     }
     const std::uint32_t w = w0 + right, hh = std::max(h0, col);
     std::vector<std::uint32_t> px(static_cast<std::size_t>(w) * hh, 0);
-    std::uint32_t y = 0;
+    std::vector<std::uint32_t> lev(static_cast<std::size_t>(w0) * h0, 0), next;
+    {
+        const std::vector<std::uint8_t>& idx = a.mips[static_cast<std::size_t>(b)];
+        for (std::size_t i = 0; i < lev.size() && i < idx.size(); ++i) lev[i] = a.palette[idx[i]];
+    }
+    std::uint32_t lw = w0, lh = h0, y = 0;
     for (std::uint32_t i = 0; i <= more; ++i) {
-        const std::uint32_t lw = std::max(w0 >> i, 1u), lh = std::max(h0 >> i, 1u);
         const std::uint32_t x0 = i == 0 ? 0 : w0, y0 = i == 0 ? 0 : y;
-        const std::vector<std::uint8_t>& idx = a.mips[i];
         for (std::uint32_t r = 0; r < lh; ++r)
-            for (std::uint32_t c = 0; c < lw && static_cast<std::size_t>(r) * lw + c < idx.size(); ++c)
-                px[static_cast<std::size_t>(y0 + r) * w + x0 + c] = a.palette[idx[static_cast<std::size_t>(r) * lw + c]];
+            std::memcpy(&px[static_cast<std::size_t>(y0 + r) * w + x0], &lev[static_cast<std::size_t>(r) * lw], lw * 4);
         if (i > 0) y += lh;
+        if (i == more) break;
+        const std::uint32_t nw = std::max(lw >> 1, 1u), nh = std::max(lh >> 1, 1u);
+        next.assign(static_cast<std::size_t>(nw) * nh, 0);
+        for (std::uint32_t r = 0; r < nh; ++r)
+            for (std::uint32_t c = 0; c < nw; ++c) {
+                std::uint32_t sum[4] = {};
+                for (std::uint32_t k = 0; k < 4; ++k) {
+                    const std::uint32_t sx = std::min(lw - 1, 2 * c + (k & 1)), sy = std::min(lh - 1, 2 * r + (k >> 1));
+                    const std::uint32_t v = lev[static_cast<std::size_t>(sy) * lw + sx];
+                    for (int ch = 0; ch < 4; ++ch) sum[ch] += (v >> (8 * ch)) & 0xff;
+                }
+                next[static_cast<std::size_t>(r) * nw + c] = ((sum[0] + 2) / 4) | ((sum[1] + 2) / 4) << 8 | ((sum[2] + 2) / 4) << 16 | ((sum[3] + 2) / 4) << 24;
+            }
+        lev.swap(next);
+        lw = nw;
+        lh = nh;
     }
     return new_texture(key, w, hh, px.data());
 }
@@ -2056,6 +2111,7 @@ void VkGs::tie_check(Slot& s) {
 
 void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool tie = p.type == 9, tfrag = p.type == 10;
+    bool full_tex_drawn = false;  // (the MRP's full texture: its levels the MRP's, the level chosen from the screen)
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
         if (!tie_gpu_ || (bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr) || tie_base(*p.tie->t) == UINT32_MAX) {
@@ -2415,7 +2471,8 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             // its content; not with REGION_REPEAT's masks, nor with UV coordinates)
             std::uint32_t full_w = 0, full_h = 0, full_more = 0;
             int full_mip = 0;
-            if (ti == nullptr && img != nullptr && mrp_3d && mrp_assets_ && mrp_full() && (tpsm == 0x13 || tpsm == 0x1b) &&
+            static const bool no_full = std::getenv("RAC2_MRP_NO_FULL") != nullptr;  // (testing: the screen's mip without the exported textures)
+            if (ti == nullptr && img != nullptr && mrp_3d && mrp_assets_ && mrp_full() && !no_full && (tpsm == 0x13 || tpsm == 0x1b) &&
                 bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
                 ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip);
                 if (ti != nullptr) ++st_mrp_full_;
@@ -2438,6 +2495,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 pu.tsize[0] = static_cast<std::int32_t>(full_w);
                 pu.tsize[1] = static_cast<std::int32_t>(full_h);
                 full_tex = true;
+                full_tex_drawn = true;
                 full_tex_more = full_more;
                 full_tex_mip = full_mip;
             }
@@ -2595,7 +2653,11 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         pu.xyoff = bits(s.xyoffset, 0, 16) | bits(s.xyoffset, 32, 16) << 16;
     }
     // (the MRP's textures: the mip from the screen, RAC2_MRP_MIP=faithful the GS's)
-    if ((mrp_3d || mrp_eez) && mrp_full()) pu.flags |= 1u << 26;
+    if ((mrp_3d || mrp_eez) && mrp_full()) {
+        static const bool no_screen = std::getenv("RAC2_MRP_NO_SCREEN_MIP") != nullptr, no_smooth = std::getenv("RAC2_MRP_NO_SMOOTH") != nullptr;  // (testing)
+        if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
+        if (!no_smooth) pu.flags |= 1u << 27;
+    }
     if (mrp_3d) {
         pkey |= kPipeMrp;
         pu.target[3] = mrp_moby ? kMrpDepth / std::fabs(mrp_num_) : kMrpDepth;

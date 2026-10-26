@@ -105,8 +105,8 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - Any primitive that tests Z (GEQUAL / GREATER) or writes it goes this way.
 - **The 2D** (no Z) is drawn over the 3D, depth test off, in the frame's order.
 - **The resolution:** the window's, times Options > Graphics > Render Resolution (50% .. 200%, rac1-native's). The
-  window gives VkGs its picture box in pixels times that (`set_output_size`, every frame); the replica draws at 1x in
-  MRP mode (its frames are no longer the picture), else at the whole multiple of the GS's 448 lines nearest the box;
+  window gives VkGs its picture box in pixels times that (`set_output_size`, every frame); the replica draws at the
+  whole multiple of the GS's 448 lines nearest the box;
   the MRP's targets take their own scale from it, the box over the display's size (x and y apart, not whole numbers:
   on a 1920 x 1080 window in 4:3, 1440 x 1080 over the levels' 512 x 448, 2.81 x 2.41), whatever `RAC2_SCALE` the
   replica has.
@@ -127,6 +127,16 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   from the screen (`gs_main.glsl` flag 26: the texels a pixel covers), not by the GS's formula from Q. Level 1: about
   84% of the 3D's textured primitives get the full texture (the rest: effects, the HUD's 3D, textures not exported).
   `RAC2_MRP_MIP=faithful` keeps the GS's textures and its mip choice.
+  - The levels below level 0 are made from it (each texel the average of four), not taken from the export (a
+    texture's exported smaller levels are not always its own); a decode that is a smaller level of an export takes the
+    levels above it only when level 0, scaled down, looks like it.
+  - The level from the screen only for the full textures: the GS's own mipmapped textures (their levels from MIPTBP,
+    not always a chain) keep the GS's LOD (the crates of level 4 came out as noise).
+  - No integer steps in the 3D's fragment shader (flag 27: the GS's bilinear with 4 fraction bits, its colours rounded
+    at each step): at a high resolution they showed as a faint pattern of blocks.
+  - The replica draws at the whole multiple of the GS's resolution nearest the window's in MRP mode too: what it
+    draws into textures (the menus' pictures) and the frames the MRP does not draw (the main menu) were pixelated at
+    1x.
 - **Unchanged:** blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
   (proved against the assets: docs/formats/level-core.md).
 

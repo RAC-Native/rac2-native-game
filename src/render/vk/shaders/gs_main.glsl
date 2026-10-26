@@ -64,7 +64,8 @@ uint ipix32(uint w) { return (bit(w, 0u) | bit(w, 2u) << 1 | bit(w, 3u) << 2) | 
 
 
 // flags: bit 0 TME, 1 FST, 2-3 TFX, 4 TCC, 5 FGE, 6 ATE, 7-9 ATST, 10-17 AREF, 18 the failing pixels' pass, 19 FBA,
-// 26 the MRP's mip (the level from the screen, as a modern GPU: texels a pixel; two levels blended),
+// 26 the MRP's mip (the level from the screen, as a modern GPU: texels a pixel; two levels blended), 27 the MRP's precision (no
+// integer steps: smooth_mrp),
 // 20 the texture is a frame (RGB24: alpha from TEXA), 21 the texture is a T8 one inside a 32-bit frame (t8, pal),
 // 22 DATE (gs_fetch.frag: the target's pixel read), 23 DATM, 25 (with 21) the frame is CT16, 24 the texture is a 16-bit frame (texa: TA0 | AEM << 8 | TA1 << 16)
 // blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad of a 24-bit frame: 1.0, 3 Ad read: gs_fetch / gs_dst.frag); 3 A is Cs, 4 B is Cs, 5 D is Cs;
@@ -76,6 +77,15 @@ int wrap(int c, int size, int mode, int mn, int mx) {
     if (mode == 2) return clamp(c, mn, mx);
     return ((c & mn) | mx) & (size - 1);
 }
+
+// (the MRP's 3D, flag 27: none of the GS's integer steps -- its bilinear's 4 fraction bits, its colours rounded at each
+// step --, which at a high resolution show as a faint pattern of blocks: the GPU's precision)
+bool smooth_mrp() { return (pc.flags & (1u << 27)) != 0u; }
+vec4 qfloor(vec4 v) { return smooth_mrp() ? v : floor(v); }
+vec3 qfloor(vec3 v) { return smooth_mrp() ? v : floor(v); }
+float qfloor(float v) { return smooth_mrp() ? v : floor(v); }
+vec2 qfrac(vec2 f) { return smooth_mrp() ? f : floor(f * 16.0) / 16.0; }
+float qfrac(float f) { return smooth_mrp() ? f : floor(f * 16.0) / 16.0; }
 
 #ifndef FETCH
 // the texel at (cx, cy) (before the wrap modes); `sub`: the position inside it (an upscaled frame's pixels)
@@ -152,21 +162,21 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         // (a frame copied with the filter on keeps its resolution)
         vec2 hp = uv * fs - 0.5;
         ivec2 hi = ivec2(floor(hp));
-        vec2 hfr = floor(fract(hp) * 16.0) / 16.0;
+        vec2 hfr = qfrac(fract(hp));
         vec4 q[4];
         for (int k = 0; k < 4; ++k) {
             ivec2 h = hi + ivec2(k & 1, k >> 1);
             ivec2 t = ivec2(floor(vec2(h) / fs));
             q[k] = texel_at(t, (vec2(h) + 0.5) / fs - vec2(t));
         }
-        return floor(mix(mix(q[0], q[1], hfr.x), mix(q[2], q[3], hfr.x), hfr.y));
+        return qfloor(mix(mix(q[0], q[1], hfr.x), mix(q[2], q[3], hfr.x), hfr.y));
     }
     vec2 p = uv - 0.5;
     ivec2 i = ivec2(floor(p));
-    vec2 fr = floor(fract(p) * 16.0) / 16.0;  // (the GS's 4 fraction bits)
+    vec2 fr = qfrac(fract(p));  // (the GS's 4 fraction bits)
     vec4 a = texel_mip(i, rel), b = texel_mip(i + ivec2(1, 0), rel);
     vec4 c = texel_mip(i + ivec2(0, 1), rel), d = texel_mip(i + ivec2(1, 1), rel);
-    return floor(mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y));
+    return qfloor(mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y));
 }
 
 // level `level` (MXL's numbering) at (u, v) (the first level's texels)
@@ -202,10 +212,10 @@ vec4 texel(vec2 uv, float q) {
     lod = min(lod, float((pc.mip >> 5) & 3u));
     if ((pc.mip & 16u) == 0u && !screen) return sample_mip(uv, lin, int(floor(lod + 0.5)));
     int l0 = int(floor(lod));
-    float fr = floor(fract(lod) * 16.0) / 16.0;
+    float fr = qfrac(fract(lod));
     vec4 a = sample_mip(uv, lin, l0);
     if (fr == 0.0 || l0 >= int((pc.mip >> 5) & 3u)) return a;
-    return floor(mix(a, sample_mip(uv, lin, l0 + 1), fr));
+    return qfloor(mix(a, sample_mip(uv, lin, l0 + 1), fr));
 #endif
 }
 
@@ -216,7 +226,7 @@ void main() {
         if (hi != ((pc.flags & (1u << 23)) != 0u)) discard;
     }
 #endif
-    vec4 c = clamp(floor(v_color + 0.5), 0.0, 255.0);  // (the GS's colours are integers)
+    vec4 c = clamp(smooth_mrp() ? v_color : floor(v_color + 0.5), 0.0, 255.0);  // (the GS's colours are integers)
     if ((pc.flags & 1u) != 0u) {
         vec2 uv;
         float q = 1.0;
@@ -230,21 +240,21 @@ void main() {
         uint tfx = (pc.flags >> 2) & 3u;
         bool tcc = (pc.flags & 16u) != 0u;
         if (tfx == 0u) {
-            c.rgb = min(floor(c.rgb * t.rgb / 128.0), 255.0);
-            if (tcc) c.a = min(floor(c.a * t.a / 128.0), 255.0);
+            c.rgb = min(qfloor(c.rgb * t.rgb / 128.0), 255.0);
+            if (tcc) c.a = min(qfloor(c.a * t.a / 128.0), 255.0);
         } else if (tfx == 1u) {
             c.rgb = t.rgb;
             if (tcc) c.a = t.a;
         } else {
             float af = c.a;
-            c.rgb = min(floor(c.rgb * t.rgb / 128.0) + af, 255.0);
+            c.rgb = min(qfloor(c.rgb * t.rgb / 128.0) + af, 255.0);
             if (tcc) c.a = tfx == 2u ? min(t.a + af, 255.0) : t.a;
         }
     }
     if ((pc.flags & 32u) != 0u) {
-        float f = clamp(floor(v_fog + 0.5), 0.0, 255.0);
+        float f = clamp(smooth_mrp() ? v_fog : floor(v_fog + 0.5), 0.0, 255.0);
         vec3 fc = vec3(float(pc.fogcol & 0xffu), float((pc.fogcol >> 8) & 0xffu), float((pc.fogcol >> 16) & 0xffu));
-        c.rgb = floor((f * c.rgb + (255.0 - f) * fc) / 256.0);
+        c.rgb = qfloor((f * c.rgb + (255.0 - f) * fc) / 256.0);
     }
     if ((pc.flags & 64u) != 0u) {
         uint a = uint(c.a), aref = (pc.flags >> 10) & 0xffu;

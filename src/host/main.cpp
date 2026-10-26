@@ -872,10 +872,10 @@ int run(const Options& opt) {
                             const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
                             const float pc = static_cast<float>(Settings::kRenderScales[std::clamp(settings.render_scale, 0, 6)]) / 100.0f;
                             gpu_gs->set_output_size(static_cast<int>(bw * pc + 0.5f), static_cast<int>(bh * pc + 0.5f));
-                            // the replica's: the nearest whole multiple of the GS's 448 lines (1 with the MRP: its frame is the picture)
+                            // the replica's: the nearest whole multiple of the GS's 448 lines (with the MRP too: what it draws into
+                            // textures and the frames the MRP does not draw -- the menus' pictures, the main menu -- are its)
                             static const bool fixed = std::getenv("RAC2_SCALE") != nullptr;
-                            static const bool mrp = std::getenv("RAC2_RENDERER") != nullptr && std::strcmp(std::getenv("RAC2_RENDERER"), "mrp") == 0;
-                            if (!fixed) gpu_gs->set_scale(mrp ? 1 : std::clamp(static_cast<int>(std::lround(bh * pc / 448.0f)), 1, 4));
+                            if (!fixed) gpu_gs->set_scale(std::clamp(static_cast<int>(std::lround(bh * pc / 448.0f)), 1, 4));
                         }
                     }
                     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
