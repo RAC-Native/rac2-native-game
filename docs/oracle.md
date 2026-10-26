@@ -55,5 +55,103 @@ checks one call in `RAC2_ORACLE_EVERY` (97 by default), up to `RAC2_ORACLE_CASES
 unchecked).
 
 Limits, for now: the interpreter runs the original's callees too, so a function that reaches the hardware, the kernel
-or the IOP (DMA, syscalls, SIF) cannot be checked yet. VU0 micro programs on the interpreter use its own micro memory.
+or the IOP (DMA, syscalls, SIF) cannot be checked by it: a function that starts DMA is checked by the port
+checker (below). VU0 micro programs on the interpreter use its own micro memory.
 A difference written by another thread in the meantime (the GS, the IOP) would show up as a false one.
+
+## Ports that start DMA: the port checker
+
+`runtime/recomp/rc_port_check.cpp`. The oracle cannot run a function that starts DMA on the interpreter; the port
+checker runs both functions natively instead, one after the other from the same state, on the game's own calls. The
+render path's ports (`render_frame`, the passes, the moby loop: docs/port-render-inventory.md) are proved with it.
+
+```sh
+RAC2_PORT_CHECK=dma_send,vif0_send RAC2_WARP=1 RAC2_NO_AUDIO=1 build/rac2-boot <iso> --frames 5000
+```
+
+```
+[port-check] dma_send (core 0x00127220, 1 image): 200/200 calls match; DMA transfers compared: VIF1 200 (200 end interrupts held to the replay); the port's results kept
+[port-check] vif0_send (level01 0x003712d8, 1 image): 200/200 calls match; DMA transfers compared: VIF0 200; the port's results kept
+```
+
+A port is checked by its name in `src/game/ports.cpp` (`rc::register_port`, as for the oracle): nothing else to add.
+
+The switches:
+
+| | |
+|---|---|
+| `RAC2_PORT_CHECK=<name>[,<name>...]` or `all` | the ports checked (their names in `src/game/ports.cpp`; a port named here is not the oracle's) |
+| `RAC2_PORT_CHECK_EVERY=<n>` | one call in n checked (default 1) |
+| `RAC2_PORT_CHECK_VSYNCS=<a>-<b>` | only the calls in vsyncs a..b (default all) |
+| `RAC2_PORT_CHECK_CASES=<n>` | the calls checked per port (default 200); then the port just runs |
+| `RAC2_PORT_CHECK_KEEP=original` | the game goes on from the original's results (default: the port's) |
+| `RAC2_PORT_CHECK_SHOW=<n>` | the differing calls printed per port (default 3) |
+
+A checked call:
+
+1. **The state before** is kept: EE RAM and the scratchpad (a 32 MB copy), VU0 (registers, data and micro memory, a
+   running micro program) with VIF0's registers, and the hardware registers `rc_hw` keeps (the DMAC's, the timers', the
+   GS's privileged ones).
+2. **The generated function** runs with the DMA captured (`rc_hw.h` `hw_capture`): each transfer it starts is kept as the
+   DMAC walks it (channel, CHCR / MADR / QWC / TADR as started, then each tag's VIF codes and each data block with its
+   address and its tag's). VIF1's and GIF's data are not handed to their sinks (the GS replica, the VU1 stage); VIF0's
+   (VU0: the code waits for it, `vif0_send`) and the scratchpad's (memory copies the code reads back) run as always.
+   The transfers' end interrupts are held. The registers, the memory pages it changed, the hardware registers and VU0
+   are kept, then the state before is put back.
+3. **The port** runs from that state, captured the same way.
+4. **Compared**: `$v0` / `$f0` (as registered), `$s0`..`$s7`, `$gp`, `$sp`, `$fp`, `$ra`; RAM and the scratchpad (not the
+   64 KB below the caller's `$sp`, the original's frame, as the oracle); the transfers, in order: each one's channel and
+   registers, its pieces, their bytes (the first difference: the transfer, the piece, the address, both words); the
+   hardware registers; VU0's data and micro memory (not its registers, as the oracle).
+5. **The kept run** (the port's, or the original's with `RAC2_PORT_CHECK_KEEP=original`: its memory, registers and VU0 put
+   back) has its VIF1 / GIF transfers handed on to the sinks, in order, from memory where it still holds their bytes, and
+   its held interrupts raised (`hw_replay`).
+
+A differing call is printed as the oracle's are: the call (its number among the port's calls), the image and address,
+the vsync, the caller and the arguments, then each difference with both values:
+
+```
+[port-check] dma_send_broken: call 1 (core 0x00127220, vsync 8, ra 002fc378, a0 10009000 a1 00354000 a2 00000730 a3 00008001) differs:
+  DMA transfer 0 (VIF1, tadr 00354000), piece 0 (tag codes at 00354008, tag 00354000): [0035400c]: original 50000006, port 50010006
+[port-check] vif0_send_broken: call 1 (level01 0x003712d8, vsync 3943, ra 002f6418, a0 00100ae0 a1 800c1006 a2 000c0000 a3 000003c0) differs:
+  DMA transfer 0: original VIF0 chcr 00000145 madr 00100ae0 qwc 0 tadr 00100ae0 (2 pieces), port VIF0 chcr 00000105 madr 00100ae0 qwc 0 tadr 00100ae0 (1 pieces)
+  [hw 10008000]: original 70000045, port 70000005
+  VU0 micro memory differs
+```
+
+A memory difference reads `[001b2cc8]: original ..., port ...` (up to 8 words, then a count), a register one `v0: original
+..., port ...`. Only the first DMA difference is printed: the transfers after it mostly follow from it.
+
+**The checker's own proof** (`src/game/dma_send.cpp`, three small ports that start DMA, and copies of them broken on
+purpose; level 1, `RAC2_VCLOCK=1`):
+
+- The real ports match on every call: `dma_send` (libdma's chain send, the frame's VIF1 chain) 4332 / 4332, `vif0_send`
+  1061 / 1061, `gif_send` 1 / 1; the EE's RAM at vsync 4400 is the same, byte for byte, as a run without the checker.
+- `RAC2_PORT_CHECK_SELFTEST=1` puts the broken copies the switches name in place of the real ones: `dma_send_broken` (a VIF
+  code in the chain's first tag changed while the DMA walks the chain, then put back: the memory each leaves is the same,
+  only the transfer differs), `gif_send_broken` (the same with a byte of the GIF packet), `vif0_send_broken` (the chain
+  sent without TTE). Every call of each is caught. With `RAC2_PORT_CHECK_KEEP=original` and every call checked
+  (`RAC2_PORT_CHECK_CASES=1000000`: a broken port left to run unchecked breaks the game), the RAM at vsync 4400 is again
+  the same as a run without the checker: the state put back and the transfers replayed are exact.
+- `rand_broken` (no DMA: rand's result off by one when its low byte is 0), with `EVERY=1` and 5000 cases: the oracle and
+  the checker find the same 20 calls (64, 320, ...) with the same values; the real `rand` matches 5000 / 5000 in both.
+
+```sh
+RAC2_PORT_CHECK_SELFTEST=1 RAC2_PORT_CHECK=dma_send_broken,vif0_send_broken RAC2_PORT_CHECK_KEEP=original \
+  RAC2_PORT_CHECK_CASES=1000000 RAC2_WARP=1 RAC2_NO_AUDIO=1 build/rac2-boot <iso> --frames 4500
+```
+
+Limits:
+
+- A call that lets another thread run (a semaphore wait, the kernel's spin wait) cannot be put back: when the original's
+  does, the call is the original's, counted as not checked; when only the port's does, it is a difference.
+- The held interrupts change the timing: a DMA end handler runs after the call, not inside it. A function that waits
+  for its own VIF1 / GIF transfer's effect (a GS FINISH, a readback) would wait for ever: those are not captured yet.
+- Host hooks inside the call (`tools/recomp/fixes.py`'s: the widened view, the HUD's sides, the MRP's moby records) run in
+  both runs; one that adds up (the moby skinning's records) sees the call twice. IOP calls (`sceSifCallRpc`) run twice.
+- The COP0 count (`mfc0 $9`) moves on at each read (the host's clock, or `RAC2_VCLOCK=1`'s): a function that reads it
+  sees other values in the port's run.
+- Each checked call copies and compares 32 MB (a few ms): fine for a frame's functions; for a function called
+  thousands of times a frame, sample it (`RAC2_PORT_CHECK_EVERY`). The time it takes moves the GS threads against the
+  game's: a frame dumped (`RAC2_DUMP_FRAMES`) just after checked calls can differ by a few pixels from a run without
+  them, as it does with any port checked (`rand` too); the EE's memory does not.

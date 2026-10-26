@@ -34,6 +34,8 @@ void kernel_intc(int cause);
 void kernel_dmac(int channel);
 // The id of the running thread (0: none, the host).
 int kernel_current_thread();
+// The switches from one thread (or the host) to another so far (the port checker: a call that let another thread run).
+uint64_t kernel_switches();
 // SignalSema(id) from the host (an IOP reply): a waiting thread runs at the next scheduling point. False: no
 // such semaphore.
 bool kernel_signal_sema(int id);

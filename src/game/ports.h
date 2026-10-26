@@ -18,6 +18,12 @@ void rand_(Ctx& c);
 // vec_math.cpp: the engine's vector math
 void vec3_set_length(Ctx& c);
 
+// dma_send.cpp: the engine's DMA kicks (proved by the port checker, RAC2_PORT_CHECK)
+void dma_send(Ctx& c);
+void gif_send(Ctx& c);
+void vif0_send(Ctx& c);
+void dma_send_selftest_register();  // (testing, RAC2_PORT_CHECK_SELFTEST=1: these and rand broken on purpose, in their place)
+
 // vu1_tie.cpp: the tie program's instance draw (VU1)
 bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick);
 

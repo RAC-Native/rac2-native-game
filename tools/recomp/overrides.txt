@@ -10,6 +10,9 @@ core 0x0011d620  # sceSifCallRpc: the host server runs at once, then the end fun
 core 0x0011b500  # InvalidDCache: no cache on the host (and 989snd's read status polls, rc_libkernel)
 core 0x0011d810  # sceSifCheckStatRpc: never a call in flight
 core 0x001163b0  # rand: src/game/libc.cpp
+core 0x00127220  # dma_send, libdma's chain send (the frame's VIF1 chain): src/game/dma_send.cpp
+core 0x00126108  # gif_send, libgraph's GIF packet send by DMA: src/game/dma_send.cpp
+level01 0x003712d8  # vif0_send, the frame's VIF0 chain (its copies differ in their calls): src/game/dma_send.cpp
 same level22 0x002f3d60  # vec3_set_length, in every level and the front end: src/game/vec_math.cpp
 front 0x00274d90  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level00 0x002dd048  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)

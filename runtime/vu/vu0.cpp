@@ -764,4 +764,27 @@ void vif0_packet_fresh(const uint8_t* p, uint32_t n) {
     }
 }
 
+struct Saved {
+    Vu0 vu;
+    vu1::Vu1 vif0;
+    std::vector<uint8_t> vif0_pending;
+};
+
+std::shared_ptr<Saved> save() {
+    auto s = std::make_shared<Saved>();
+    s->vu = global();
+    s->vif0 = vif0_regs();
+    s->vif0_pending = g_vif0_pending;
+    return s;
+}
+
+void restore(const Saved& s) {
+    global() = s.vu;  // (a running program's registers are the global ones: its run's pointer to them stays right)
+    vif0_regs() = s.vif0;
+    g_vif0_pending = s.vif0_pending;
+    ++g_micro_gen;  // (the micro memory may have changed: port_for's memo)
+}
+
+const Vu0& saved_vu(const Saved& s) { return s.vu; }
+
 }  // namespace rac2::vu0

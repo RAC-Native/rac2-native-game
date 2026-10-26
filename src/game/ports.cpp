@@ -11,6 +11,10 @@ void ports_register() {
     using rc::Ret;
     rc::register_port("core", 0x001163b0u, rand_, "rand", Ret::Int);
     rc::register_port("level22", 0x002f3d60u, vec3_set_length, "vec3_set_length", Ret::None);
+    rc::register_port("core", 0x00127220u, dma_send, "dma_send", Ret::Int);
+    rc::register_port("core", 0x00126108u, gif_send, "gif_send", Ret::Int);
+    rc::register_port("level01", 0x003712d8u, vif0_send, "vif0_send", Ret::None);
+    dma_send_selftest_register();
     moby_skin_register();
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)
     vu1::register_hand_port(0xe69a22593ba80e82ull, 0x000, 0x123, 754, 0xf5960e4b4a282ec6ull, 1u << 13, vu1_tie_instance, "tie instance");

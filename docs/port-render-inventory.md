@@ -199,7 +199,7 @@ Confirmed in the code (L1 unless said; gp is 0x1aeff0 in front, L1 and L22):
 - **The sky**: one dispatcher per level as rac1's, or one function? front's has one more call.
 - **Proof of ports that touch the hardware**: the oracle runs the original on the EE interpreter and cannot check
   functions that reach DMA (docs/oracle.md). `render_frame` (`dma_wait`, `vif0_send`), the moby loop (D_SPR registers)
-  and the world culls (scratchpad DMA) do. Either the oracle learns those, or the ports leave them to callees run as
-  they are.
+  and the world culls (scratchpad DMA) do. They are proved by the port checker (docs/oracle.md, "Ports that start
+  DMA", `RAC2_PORT_CHECK`), which runs both natively from the same state and compares the DMA chains too.
 - **25 more levels**: the columns give L1, L22 and front; the others are by the same method, not yet listed. The
   per-image table of step 1 would generate them.

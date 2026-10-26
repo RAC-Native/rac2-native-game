@@ -31,6 +31,17 @@ DmaSink g_sink[3];  // VIF0, VIF1, GIF
 uint32_t g_chain_tag = 0;  // (hw_dma_tag) the tag of the chain's data being handed to a sink
 HwGsLink g_gs;
 uint64_t g_finish_seen = 0;  // the FINISH writes CSR.FINISH has shown
+DmaCapture* g_cap = nullptr;  // (hw_capture)
+
+// (a capture) the data a sink would be handed, kept; VIF0's handed on too
+void capture_piece(int ch, const uint8_t* data, uint32_t addr, uint32_t qwc, bool tag) {
+    DmaCapture& cap = *g_cap;
+    const size_t n = tag ? 8 : qwc * 16u;
+    cap.pieces.push_back({g_chain_tag, addr, tag ? 0 : qwc, tag, cap.bytes.size()});
+    cap.bytes.insert(cap.bytes.end(), data, data + n);
+    ++cap.transfers.back().n;
+    if (ch == 0 && g_sink[0]) g_sink[0](data, qwc, tag);
+}
 
 constexpr uint32_t kDStat = 0x1000e010u, kIStat = 0x1000f000u;
 // The channels' register blocks, by channel number.
@@ -134,7 +145,12 @@ void dma_chain(int ch) {
         case 7: end = true; break;  // end
         }
         chcr = (chcr & ~0x30u) | (asp << 4);
-        if (sink) {
+        if (g_cap != nullptr) {
+            g_chain_tag = tadr;
+            if (tte) capture_piece(ch, reinterpret_cast<const uint8_t*>(&tag[1]), tadr + 8, 0, true);
+            capture_piece(ch, dma_ptr(madr), madr, qwc, false);
+            g_chain_tag = 0;
+        } else if (sink) {
             g_chain_tag = tadr;
             if (tte) sink(reinterpret_cast<const uint8_t*>(&tag[1]), 0, true);
             sink(dma_ptr(madr), qwc, false);
@@ -155,6 +171,8 @@ void dma_start(int ch) {
         std::fprintf(stderr, "[hw] DMA %s chcr %08x madr %08x qwc %u tadr %08x\n", kChannelName[ch], reg(base), reg(base + 0x10),
                      reg(base + 0x20) & 0xffff, reg(base + 0x30));
     const uint32_t mode = (reg(base) >> 2) & 3;
+    if (g_cap != nullptr)
+        g_cap->transfers.push_back({ch, reg(base), reg(base + 0x10), reg(base + 0x20) & 0xffff, reg(base + 0x30), false, g_cap->pieces.size(), 0});
     if (ch == 8 || ch == 9) {
         dma_spr(ch);
     } else if (ch == 1 && (reg(base) & 1u) == 0) {  // VIF1 towards memory: the GS's local -> host transfer
@@ -180,7 +198,8 @@ void dma_start(int ch) {
             dma_chain(ch);
         } else {  // normal (or interleave: as normal)
             const uint32_t qwc = reg(base + 0x20) & 0xffff;
-            if (g_sink[ch]) g_sink[ch](dma_ptr(reg(base + 0x10)), qwc, false);
+            if (g_cap != nullptr) capture_piece(ch, dma_ptr(reg(base + 0x10)), reg(base + 0x10), qwc, false);
+            else if (g_sink[ch]) g_sink[ch](dma_ptr(reg(base + 0x10)), qwc, false);
             reg(base + 0x10) += qwc * 16;
             reg(base + 0x20) = 0;
         }
@@ -189,7 +208,10 @@ void dma_start(int ch) {
     }
     reg(base) &= ~0x100u;  // STR: done
     reg(kDStat) |= 1u << ch;
-    if (reg(kDStat) & (1u << (16 + ch))) kernel_dmac(ch);
+    if (reg(kDStat) & (1u << (16 + ch))) {
+        if (g_cap != nullptr) g_cap->transfers.back().irq = true;
+        else kernel_dmac(ch);
+    }
 }
 
 // --- timers: counting on the EE's time --------------------------------------------------------------------------------
@@ -368,6 +390,47 @@ u128 hw_read128(uint32_t a) {
 }  // namespace
 
 void hw_trace_dma(bool on) { g_trace = on; }
+
+void hw_capture(DmaCapture* cap) { g_cap = cap; }
+
+void hw_replay(const DmaCapture& cap) {
+    for (const DmaCapture::Transfer& t : cap.transfers) {
+        if ((t.ch == 1 || t.ch == 2) && g_sink[t.ch]) {
+            for (size_t i = t.first; i < t.first + t.n; ++i) {
+                const DmaCapture::Piece& p = cap.pieces[i];
+                const uint8_t* kept = cap.bytes.data() + p.off;
+                const size_t n = cap.piece_bytes(p);
+                // (from the memory when it still holds them: a sink may tell the data by their address, rc_gpu's hud_mark)
+                const uint8_t* at = p.is_tag ? kept : dma_ptr(p.addr);
+                if (!p.is_tag && ((p.addr & 0x80000000u) != 0 || (p.addr & 0x01fffff0u) + n > 0x02000000u || std::memcmp(at, kept, n) != 0))
+                    at = kept;
+                g_chain_tag = p.tag;
+                g_sink[t.ch](at, p.qwc, p.is_tag);
+                g_chain_tag = 0;
+            }
+        }
+        if (t.irq) kernel_dmac(t.ch);
+    }
+}
+
+const char* hw_channel_name(int ch) { return ch >= 0 && ch < 10 ? kChannelName[ch] : "?"; }
+
+void hw_save(HwState& s) {
+    s.ee.assign(std::begin(g_ee_regs), std::end(g_ee_regs));
+    s.gs.assign(std::begin(g_gs_regs), std::end(g_gs_regs));
+    s.other = g_other;
+    s.timers.resize(sizeof g_timer);
+    std::memcpy(s.timers.data(), g_timer, sizeof g_timer);
+    s.finish_seen = g_finish_seen;
+}
+
+void hw_restore(const HwState& s) {
+    std::copy(s.ee.begin(), s.ee.end(), g_ee_regs);
+    std::copy(s.gs.begin(), s.gs.end(), g_gs_regs);
+    g_other = s.other;
+    std::memcpy(g_timer, s.timers.data(), sizeof g_timer);
+    g_finish_seen = s.finish_seen;
+}
 
 void hw_set_gs_link(const HwGsLink& link) { g_gs = link; }
 

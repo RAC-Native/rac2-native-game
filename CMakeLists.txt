@@ -205,6 +205,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_gpu.cpp
     runtime/recomp/rc_pad.cpp
     runtime/recomp/rc_oracle.cpp
+    runtime/recomp/rc_port_check.cpp
 )
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats)
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
@@ -225,7 +226,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp src/game/vu1_tfrag.cpp src/game/moby_skin.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp src/game/vu1_tfrag.cpp src/game/moby_skin.cpp src/game/dma_send.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
     add_executable(rac2-boot src/host/boot_main.cpp)

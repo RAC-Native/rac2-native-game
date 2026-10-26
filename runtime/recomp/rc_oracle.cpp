@@ -3,6 +3,7 @@
 //   RAC2_ORACLE_EVERY=<n>                 one call in n checked (default 97: the cases spread over the run)
 //   RAC2_ORACLE_CASES=<n>                 the cases checked per port (default 1000), then the port just runs
 #include "rc_oracle.h"
+#include "rc_port_check.h"
 
 #include <runtime/ee/ee_interpreter.h>
 
@@ -176,6 +177,11 @@ void register_port(const char* image, uint32_t addr, Fn port, const char* name, 
     // (its copies in the other images, overrides.txt `same`: the recompiler found them; or this one alone)
     std::vector<Site> sites = same_sites(image, addr);
     if (sites.empty()) sites.push_back({image, addr});
+    if (port_check_wanted(name)) {  // (the port checker instead: rc_port_check.h)
+        if (wanted(name)) std::fprintf(stderr, "[oracle] %s: RAC2_PORT_CHECK names it too: the port checker checks it\n", name);
+        port_check_add(image, addr, sites, port, name, ret);
+        return;
+    }
     const bool check_it = wanted(name);
     if (!check_it) {
         for (const Site& s : sites) register_override(s.image, s.addr, port);

@@ -114,6 +114,7 @@ Thread* best() {
     return b;
 }
 // Runs `to` (nullptr: the host) in place of the running fiber.
+uint64_t g_switches = 0;
 void switch_to(Thread* to) {
     Kernel& k = K();
     Thread* from = k.cur;
@@ -123,6 +124,7 @@ void switch_to(Thread* to) {
     }
     k.cur = to;
     if (from == to) return;
+    ++g_switches;
     platform::fiber_switch(from ? from->fiber : platform::fiber_host(), to ? to->fiber : platform::fiber_host());
 }
 // The running thread stops (it waits, or exited): the best ready one runs, or the host.
@@ -706,6 +708,8 @@ void kernel_intc(int cause) { interrupt(false, cause); }
 void kernel_dmac(int channel) { interrupt(true, channel); }
 
 int kernel_current_thread() { return K().cur ? K().cur->id : 0; }
+
+uint64_t kernel_switches() { return g_switches; }
 
 bool kernel_signal_sema(int id) { return sema_signal_id(id); }
 

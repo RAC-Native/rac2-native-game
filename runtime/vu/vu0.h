@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
 namespace rac2::vu0 {
 
@@ -47,6 +48,12 @@ bool running();
 uint64_t chain_hash();
 // Testing (RAC2_VU_FALLBACK=1): the programs that ran on the interpreter (no port for their code), per start and micro image (stderr).
 void fallback_report();
+// (testing, the port checker: runtime/recomp/rc_port_check.cpp) VU0 and VIF0 as they are -- the registers, both
+// memories, a running program, VIF0's registers and a code's pending data --, to be put back
+struct Saved;
+std::shared_ptr<Saved> save();
+void restore(const Saved& s);
+const Vu0& saved_vu(const Saved& s);  // (its VU0)
 // Registers the port of the micro program whose n instructions at micro address addr hash
 // (fnv1a64 of their little-endian words) to hash: a program started inside that range while the
 // code there matches runs as the port (runtime/vu/vu_native.h), else on the interpreter.
