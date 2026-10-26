@@ -1,0 +1,45 @@
+// Options > Graphics: a page of the host's settings inside the game's own pause menu, drawn and navigated by the game
+// (rc_menu.cpp; the hooks: tools/recomp/fixes.py _options_menu). The host gives the page's rows; the game thread asks
+// for their texts and steps them.
+//
+// The method (rac1-native's src/game/enhance/graphics.cpp, on rac2's menu; level 13's addresses):
+//  - The pause menu is one object (its pointer at 0x1a904c) holding a widget per page kind at fixed offsets; a page
+//    (0x100 bytes: its frame's boxes, +0xe0 its parent, +0xe8 its handlers' record) is static data of the level. The
+//    menu's state (0x1ff740) holds the current page at +0x14, the next at +0x18.
+//  - The Options list (8 entries of 0x14 bytes {alpha 1.0, text id, action, page, 0}: HelpDesk 0x2d93, Save, Load,
+//    Controls, Sound, Camera 0x2d98, Subtitles, Quit Game 0x2d9b) is shown by the menu's list widget (+0x3be08), with a
+//    help text and an icon per entry from tables of the level (0x2999d0, 0x299a30). Its frame is a model with 8 bars and
+//    no more, so the list stays 8 long: a window over the 9 entries (Graphics after Camera) that scrolls past either end,
+//    the level's own tables rewritten in place with the window's entries (rc::menu_lists, rc::menu_list_update).
+//  - The Graphics entry opens our page: a copy of the Camera page (action 3, our page; its parent the Options page). The
+//    Camera page's widget (+0x3d060) draws 4 rows "name: value" (texts 0x2de2, 0x2de1, 0x2f18, 0x31e4, the selected one
+//    lit by +0x2a8) under the title at +0x1e0; its update moves the selection and toggles the camera's settings. When the
+//    current page is ours, the widget's update runs with no presses (its frame's animation) and ours moves the selection
+//    over our rows (4 shown at a time) and steps them; its draw runs with our title, our selection, and the rows' texts
+//    answered by the text lookup (a row's name for the Camera row's, the value for the next lookup).
+//  - Our texts: ids 0x7e00.. answered by the text lookup (0x2fecb8) before the game's table, the strings in a free
+//    block of EE RAM (0xf0000.., in the PS2 kernel's first megabyte: nothing of the game or of the run time is there).
+#ifndef RAC2_RUNTIME_RECOMP_RC_MENU_H
+#define RAC2_RUNTIME_RECOMP_RC_MENU_H
+
+#include <string>
+
+namespace rac2::rc {
+
+struct MenuPage {
+    const char* entry;  // the Options entry's name and the page's title
+    const char* help;   // the entry's help in the Options page
+    int rows;
+    // (the game thread) row i's name and value, in the game's font (ASCII)
+    void (*row)(void* user, int i, std::string& name, std::string& value);
+    // (the game thread) row i stepped: +1 / -1 (left / right: to the ends), 0 the next value round (cross)
+    void (*step)(void* user, int i, int dir);
+    void* user;
+};
+
+// The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
+void menu_set_page(const MenuPage* page);
+
+}  // namespace rac2::rc
+
+#endif

@@ -5,6 +5,7 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "host/graphics_menu.h"
 #include "host/progress.h"
 #include "host/progress.h"
 
@@ -80,6 +81,11 @@ int main(int argc, char** argv) {
 #endif
     if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
     if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
+    // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
+    rac2::host::Settings graphics_settings;
+    rac2::host::GraphicsMenu graphics_menu(graphics_settings);
+    const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
+    if (graphics_page) graphics_menu.attach();
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
         return 1;
@@ -91,6 +97,10 @@ int main(int argc, char** argv) {
         rac2::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"}))
+            std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d\n", f + 1,
+                         graphics_settings.render_scale, graphics_settings.aspect, graphics_settings.fit, graphics_settings.hud,
+                         graphics_settings.vsync, graphics_settings.fps_cap);
         rac2::prof::vsync_mark();
         // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin
         static const std::string ram_dump = std::getenv("RAC2_RAM_DUMP") != nullptr ? "," + std::string(std::getenv("RAC2_RAM_DUMP")) + "," : "";

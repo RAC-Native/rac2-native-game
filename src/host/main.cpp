@@ -681,7 +681,7 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
-            GraphicsMenu graphics_menu(settings);  // (the same: the game's thread filters its pad through it)
+            GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
@@ -713,6 +713,7 @@ int run(const Options& opt) {
                 } else if (const std::filesystem::path d = platform::data_dir(); !d.empty()) {
                     progress_enable((d / "progress.json").string());
                 }
+                graphics_menu.attach();  // (Options > Graphics in the game's pause menu)
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
                     status = 1;
@@ -720,11 +721,17 @@ int run(const Options& opt) {
                 }
                 input.open_first();
             }
-            if (game) {  // the graphics settings in the game's pause menu (Options, square)
-                GraphicsMenu::load_font();
-                rc::pad_set_filter(&GraphicsMenu::filter_fn, &graphics_menu);
-                overlay.add_draw_hook([&graphics_menu, &aspect, apply_settings] {
-                    if (graphics_menu.draw(aspect)) apply_settings();
+            if (game) {  // the player's changes in the game's Options > Graphics, once a frame
+                overlay.add_draw_hook([&graphics_menu, apply_settings] {
+                    std::vector<std::string> monitors;  // (the Monitor row's values)
+                    int n = 0;
+                    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+                    for (int i = 0; ids != nullptr && i < n; ++i) {
+                        const char* name = SDL_GetDisplayName(ids[i]);
+                        monitors.emplace_back(name != nullptr ? name : "?");
+                    }
+                    SDL_free(ids);
+                    if (graphics_menu.sync(std::move(monitors))) apply_settings();
                 });
             }
 #else
