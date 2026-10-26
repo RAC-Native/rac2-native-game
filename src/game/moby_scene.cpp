@@ -86,7 +86,14 @@ void moby_scene_init() {
     if (skip != nullptr && *skip != 0 && std::strcmp(skip, "0") != 0) {
         const char* parts = std::getenv("RAC2_MOBY_SKIP_PARTS");
         const unsigned p = parts != nullptr ? static_cast<unsigned>(std::strtoul(parts, nullptr, 16)) : 3u;
-        g_moby_skip.skinning = (p & 1) != 0;
+        // (the skinning's part only when the GS path does not draw the moby chains -- the MRP drawing the mobys,
+        // RAC2_MRP_MOBYS=native --: the replica's VU1 moby program otherwise reads vertices never written, and its
+        // primitives grew the process past 40 GB)
+        const char* native = std::getenv("RAC2_MRP_MOBYS");
+        const bool mobys_native = native != nullptr && std::strcmp(native, "native") == 0;
+        g_moby_skip.skinning = (p & 1) != 0 && mobys_native;
+        if ((p & 1) != 0 && !mobys_native)
+            std::fprintf(stderr, "[moby-skip] the skinning kept: the moby chains are the replica's (RAC2_MRP_MOBYS=native skips it)\n");
         g_moby_skip.slots = (p & 2) != 0;
         g_moby_skip.verify = std::strcmp(skip, "verify") == 0;
         std::fprintf(stderr, "[moby-skip] the skinning %s, the texture slots %s%s\n", g_moby_skip.skinning ? "skipped" : "kept",
