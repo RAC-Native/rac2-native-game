@@ -23,12 +23,24 @@ that off (the pad to the game, the mouse and the keyboard to the window). Its ta
   the CSV export and the Chrome trace. Its **Overlay** keeps a small view on screen with the window closed.
 - **Game** (`dev_menu.cpp`): the level and the overlay's code; the game's thread held between two vsyncs (Pause), one
   vsync at a time (Step), run as fast as it goes (No pacing) or at a speed (0.1x to 4x, on the game's clock); the game
-  held while the window is open; the stats overlay (fps, vsyncs a second, the level, the sounds). Host-side only:
-  nothing of the game's state is written.
-- **Rendering**: the MRP's paths in this run (docs/mrp.md: the ties, the shrubs, the mobys, the GS's runs), as their
-  `RAC2_*` variables set them at the start; the GS (Vulkan or software) and the primitives drawn.
-- **Display**: the window, its pixels, the picture's shape, the frame rate and the graphics settings (changed in the
-  game's Options > Graphics or the F1 overlay).
+  held while the window is open; the stats overlay (fps, vsyncs a second, the level, the sounds).
+- **Player** (`dev_game.cpp`): the bolts (set, +1000 / +100000, held), the nanotech (set, refill; **God mode** holds it at
+  its maximum), the hero's position (edited: a teleport; nudges; the facing), 8 saved positions (`devtools_positions.txt`
+  in the working directory, with their level).
+- **Mobys**: the level's mobys by class (alive / all, the update function) and the ones near the hero (class, state,
+  distance; Go to: the hero teleported there).
+- **Levels**: every level of the disc; Go to takes the game's own way there (the ship's travel's and the levels' exits'),
+  in a level.
+- **Unlocks**: the ten Nanotech Boosts, each level's byte on the ship's map, the items owned (by their number).
+- **Rendering**: the renderer (the GS replica or the MRP's frame, the software GS) and the MRP's paths (docs/mrp.md),
+  each with this run's value and the next start's (they are read once, when the game starts: kept in
+  `devtools_env.ini` beside `settings.ini` and set at the next start unless the environment has them); the **layers**,
+  live (each VU1 program the level runs, the ties, shrubs, mobys and tfrags by name, hidden: its starts are not run, in
+  the replica and the MRP alike), the **texture detail**, live (the GS's mip levels and filters, the base level only, or
+  nearest: the Vulkan GS's `RAC2_NO_MIP` / `RAC2_NEAREST`); the Vulkan GS's counts over 60 vsyncs (`RAC2_GPU_STATS`'s)
+  and the MRP frame's over 300 (`RAC2_MRP_STATS`'s), live without the variables.
+- **Display**: the window, its pixels, the picture's shape, the graphics settings (changed in the game's Options >
+  Graphics or the F1 overlay); the frame time and the game's vsyncs a second over the last 240 frames (graphs).
 - **Audio**: the game's sound gain and the movies' volume (live), the 989snd command trace, the sounds playing and the
   SPU2 voices, the IOP mirror's queue, the game's 52 sound slots (0x1886d0), the streams.
 - **Input**: the gamepads, the buttons the host has and what the game reads (port 1, after the game menus' filter), the
@@ -37,7 +49,51 @@ that off (the pad to the game, the mouse and the keyboard to the window). Its ta
   Profiler's.
 - **Environment**: the `RAC2_*` variables this run was started with.
 
-rac1-native's tools that write the game's state (the player's health and bolts, items, unlocks, the mobys, the free
-camera and moving the hero, teleports, the levels' warp, the state snapshot, killing the hero) need Going Commando's
-addresses, found as the ports go; they come one at a time. Its Lights and Sun tabs are rac1-native's own modern
-lighting, which rac2-native does not have.
+## Going Commando's memory (dev_game.cpp)
+
+The game's state is the recompiled game's own, at the PS2's addresses. Found in the recompiled code (`build/gen`, the
+generated C++ keeps each instruction as a comment) and checked in RAM dumps of a scripted run (`RAC2_RAM_DUMP`):
+
+| What | Where | How it was found |
+|---|---|---|
+| the current level | 0x1a79f0 (core) | the LEVEL header reader's argument (rc_iop.cpp's warp) |
+| the bolts | 0x1a79f8 | what the bolt pickups add to (1, 5, 20, 50, 100, 500, 1000; level 0's 0x3818cc) |
+| the nanotech's maximum | 0x1a7a00 | the game's own sum: 4, the experience's levels, one per Nanotech Boost (level 0's 0x2d5eb8) |
+| the Nanotech Boosts | 0x1a7a28, 10 bytes | the bytes that sum counts |
+| the items owned | 0x1a7af8, a byte by the item's number | the quick select's and the vendor's checks; a new game owns 0x06, 0x1e, 0x2a, 0x2f |
+| a second byte per item | 0x1a7b30 | 1 for the same four at a new game |
+| the levels on the ship's map | 0x1a7be8 + the level | the level load writes 2 there |
+| the hero (rac1's player block, another layout) | 0x189e20 | every level's code reaches it as 0x190000 - 0x61e0 |
+| the hero's position, angles | +0x80, +0x90 (+0x98 the facing) | the hero's moby's position, the same |
+| two points above him, the velocities | +0xd0, +0xe0; +0xf0 .. +0x140 | moving between two dumps |
+| the last 32 positions | +0x1d90 | rac1's stuck check's ring (0x13f350 + 0x1b00 there) |
+| the hero's moby | +0x2290 | a pointer to the level's first moby, class 0 |
+| the nanotech | +0x24cc | what a hit takes from (level 0's 0x2a4fb4), at 0 the death (0x360d30) |
+
+Each level's code links the engine again: its own globals are at other addresses in each level.
+`tools/devtools/addresses.py build/gen > src/_devtools/rc2_addresses.inc` finds them by the code that uses them, for all
+27 levels: the projection's view (fixes.py's wide view), the next level (the level load copies it to the current one),
+the level exit's flag (where the game leaves for another level, the ship's travel and the levels' exits, it writes the
+next level and sets a word of the level's small data: gp - 0x611c, level 1's gp - 0x60dc; the main loop leaves the
+level when it finds it set), the mobys (the loops over them read the last moby's address: the first one's is the word
+before; rac1's moby layout, 0x100 bytes, the class at +0xaa, docs/mrp-roadmap.md). What the tabs write is written on the
+game's thread (`rc::pad_set_game_hook`: at the game's pad poll, once a frame, with the game's context, its gp for the
+exit's flag), or at once while the game is held.
+
+`RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,..."` (testing) runs the tabs' actions at those vsyncs, each said on stderr:
+`warp <level>`, `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>`, `boosts`, `hide <0..4>` (the layers: none, the
+ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab, from 0), `say`.
+
+## What rac1-native's tools have that rac2-native's do not (yet)
+
+- **Not found in Going Commando's memory yet**: the items' names (the game's text), their ammo and the item in hand; the
+  game camera's position (the free camera, moving the hero with the camera's heading); the language; the skill points,
+  the gold / platinum bolts and the cheats (rac1's Goodies). They come as the ports find them.
+- **Freezing and retiring mobys**: rac1-native's are hooks in its ported moby update loop; rac2-native runs the
+  recompiled loop (a hook there is a fix in tools/recomp/fixes.py).
+- **The state snapshot** and **killing the hero**: not ported.
+- **Wireframe, the shading views, level of detail, field of view, the MRP's fog and projection choices**: the MRP draws
+  Going Commando's world through the GS replica's primitives for now (docs/mrp-parity.md: the MRP core's steps); they
+  come with its own pipelines. The layers here are the VU1 programs' (the ties, shrubs, mobys and tfrags by name, the
+  others by their code's hash); the 2D is the EE's own packets.
+- **Lights, Sun**: rac1-native's own modern lighting, which rac2-native does not have.

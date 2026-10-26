@@ -1,6 +1,7 @@
 // The debug tools' window (openly invented, src/_devtools/README.md).
 #include "dev_menu.h"
 
+#include "dev_game.h"
 #include "dev_profiler.h"
 
 #include "host/settings.h"
@@ -13,6 +14,8 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_runtime.h>
+#include <runtime/vu/vu1.h>
+#include "render/gs_renderer.h"
 #endif
 #include <platform/platform.h>
 #include <profiler/host_profiler.h>
@@ -22,6 +25,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -29,6 +33,14 @@
 #include <vector>
 
 namespace rac2::devtools {
+
+#ifndef RAC2_HAVE_GAME
+// (built without the game: dev_game.cpp left out)
+void tab_player(host::GameThread*) { ImGui::TextDisabled("Built without the game."); }
+void tab_mobys(host::GameThread*) { ImGui::TextDisabled("Built without the game."); }
+void tab_levels(host::GameThread*) { ImGui::TextDisabled("Built without the game."); }
+void tab_unlocks(host::GameThread*) { ImGui::TextDisabled("Built without the game."); }
+#endif
 
 namespace {
 
@@ -46,7 +58,7 @@ bool g_held = false;  // R3 still held from opening or closing the window: the g
 int g_tab_step = 0;   // L1 / R1 pressed: the tab before / after
 
 // The tabs in the order shown (L1 / R1 go through them).
-constexpr const char* kTabs[] = {"Profiler", "Game", "Rendering", "Display", "Audio", "Input", "Engine", "Environment"};
+constexpr const char* kTabs[] = {"Profiler", "Game", "Player", "Mobys", "Levels", "Unlocks", "Rendering", "Display", "Audio", "Input", "Engine", "Environment"};
 
 // The disc's level numbers (core 0x1a79f0, the current level: rc_iop.cpp's warp), as host/progress.cpp names them.
 constexpr const char* kLevels[27] = {
@@ -87,6 +99,19 @@ struct VsyncRate {
         t0 = now;
     }
 } g_rate;
+
+// The last frames' times (the Display tab's graphs), taken at each draw.
+struct FrameHistory {
+    static constexpr int kN = 240;
+    float ms[kN] = {};
+    float vps[kN] = {};
+    int at = 0;
+    void add(float frame_ms, float vsyncs_a_second) {
+        ms[at] = frame_ms;
+        vps[at] = vsyncs_a_second;
+        at = (at + 1) % kN;
+    }
+} g_frames;
 
 void tab_game(host::GameThread* game) {
     ImGui::Checkbox("Pad drives the window while it is open (the game gets no buttons)", &g_pad_drives);
@@ -132,65 +157,259 @@ void tab_game(host::GameThread* game) {
 #endif
 }
 
-// The MRP's paths (docs/mrp.md) as this run has them: each is read once, when the game starts, from its RAC2_* variable
-// (shown, not changed here: the paths are switched at the start, as rac2-native's own code reads them).
+// --- the switches read at the start ---
+// The MRP's paths and the renderer are chosen when the game starts, from their RAC2_* variables (rac2-native's own code
+// reads them once). The tab keeps the ones picked for the next start in devtools_env.ini (beside settings.ini), set
+// at the start (start_env) unless the environment already has them.
+struct StartSwitch {
+    const char* what;
+    const char* var;
+    int dflt;                      // its value when the variable is not set
+    const char* const* names;      // by value
+    int count;
+};
+const char* const kOnOff[] = {"off", "on"};
+const char* const kTie[] = {"off (the generated port)", "on", "on, each packet checked against the program's"};
+const char* const kMoby[] = {"off (the game's skinning)", "on", "off, checked against it", "off, checked (every record)"};
+const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
+const StartSwitch kStartSwitches[] = {
+    {"Ties: drawn from templates and records", "RAC2_MRP_TIE", 1, kTie, 3},
+    {"Ties: the vertices worked out on the GPU", "RAC2_MRP_TIE_GPU", 1, kOnOff, 2},
+    {"Shrubs: drawn by the ties' path", "RAC2_MRP_SHRUB", 1, kTie, 3},
+    {"Tfrags: drawn from records", "RAC2_MRP_TFRAG", 0, kTie, 3},
+    {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", 1, kOnOff, 2},
+    {"Mobys: drawn from records, the vertices on the GPU", "RAC2_MRP_MOBY_DRAW", -1, kMobyDraw, 3},
+    {"Mobys: the skinning by the MRP's reference", "RAC2_MRP_MOBY", 0, kMoby, 4},
+    {"VU1 hand ports (all)", "RAC2_VU1_HAND", 1, kOnOff, 2},
+    {"GS: triangles of one state as one run", "RAC2_GS_RUNS", 1, kOnOff, 2},
+    {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", 1, kOnOff, 2},
+};
+// what this run started with (read once: the variables may be changed for the next start)
+struct StartState {
+    std::string renderer;  // RAC2_RENDERER
+    bool soft_gs = false;
+    std::vector<int> values;
+};
+const StartState& started() {
+    static const StartState s = [] {
+        StartState st;
+        if (const char* r = std::getenv("RAC2_RENDERER")) st.renderer = r;
+        st.soft_gs = std::getenv("RAC2_SOFT_GS") != nullptr;
+        for (const StartSwitch& w : kStartSwitches) {
+            const char* v = std::getenv(w.var);
+            int d = w.dflt;
+            if (d < 0) d = st.renderer == "mrp" ? 1 : 0;  // (RAC2_MRP_MOBY_DRAW: on with the MRP's frame)
+            st.values.push_back(v != nullptr && *v != 0 ? std::atoi(v) : d);
+        }
+        return st;
+    }();
+    return s;
+}
+// the next start's: name -> value ("" removed)
+std::vector<std::pair<std::string, std::string>> g_next_env;
+bool g_next_env_loaded = false;
+
+std::string next_env_path() {
+    char* dir = SDL_GetPrefPath(nullptr, "rac2-native");
+    if (dir == nullptr) return {};
+    std::string p = std::string(dir) + "devtools_env.ini";
+    SDL_free(dir);
+    return p;
+}
+void next_env_load() {
+    g_next_env_loaded = true;
+    g_next_env.clear();
+    const std::string p = next_env_path();
+    std::FILE* f = p.empty() ? nullptr : std::fopen(p.c_str(), "r");
+    if (f == nullptr) return;
+    char line[512];
+    while (std::fgets(line, sizeof line, f) != nullptr) {
+        std::string l(line);
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
+        const std::size_t eq = l.find('=');
+        if (l.empty() || l[0] == '#' || eq == std::string::npos || l.compare(0, 5, "RAC2_") != 0) continue;
+        g_next_env.emplace_back(l.substr(0, eq), l.substr(eq + 1));
+    }
+    std::fclose(f);
+}
+void next_env_save() {
+    const std::string p = next_env_path();
+    std::FILE* f = p.empty() ? nullptr : std::fopen(p.c_str(), "w");
+    if (f == nullptr) return;
+    std::fprintf(f, "# the debug tools' switches for the next start (the Rendering tab); the environment's own win\n");
+    for (const auto& [k, v] : g_next_env) std::fprintf(f, "%s=%s\n", k.c_str(), v.c_str());
+    std::fclose(f);
+}
+const std::string* next_env(const char* var) {
+    if (!g_next_env_loaded) next_env_load();
+    for (const auto& kv : g_next_env)
+        if (kv.first == var) return &kv.second;
+    return nullptr;
+}
+void next_env_set(const char* var, const std::string& value) {  // ("": the default, removed)
+    if (!g_next_env_loaded) next_env_load();
+    g_next_env.erase(std::remove_if(g_next_env.begin(), g_next_env.end(), [var](const auto& kv) { return kv.first == var; }), g_next_env.end());
+    if (!value.empty()) g_next_env.emplace_back(var, value);
+    next_env_save();
+}
+
+// The VU1 programs Going Commando loads (docs/mrp.md), by their code's hash: what each draws.
+const char* layer_name(std::uint64_t hash) {
+    switch (hash) {
+    case 0xe69a22593ba80e82ull: return "Ties (the level's static models)";
+    case 0x617e427100e072d3ull: return "Shrubs (small static models)";
+    case 0x7cd6461a1108d0efull: return "Mobys (the moving models: the hero, enemies, crates)";
+    case 0xf42c16b8b9f7e9f8ull: return "Tfrags (the terrain)";
+    default: return nullptr;
+    }
+}
+
 void tab_rendering() {
-    auto env_int = [](const char* name, int dflt) {
-        const char* v = std::getenv(name);
-        return v != nullptr && *v != 0 ? std::atoi(v) : dflt;
-    };
-    struct Path {
-        const char* what;
-        const char* var;
-        int value;
-        const char* const* names;  // by value (0, 1, 2)
-    };
-    static const char* const kTie[] = {"off (the generated port)", "on", "on, each packet checked against the program's"};
-    static const char* const kOnOff[] = {"off", "on", "on"};
-    static const char* const kMoby[] = {"off (the game's skinning)", "on", "off, checked against it (2, 3)"};
-    static const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
-    static const char* const kRenderer[] = {"GS replica", "MRP frame (the shown frames: 3D with its own depth, 2D on top)", "MRP frame"};
-    const char* const ren = std::getenv("RAC2_RENDERER");
-    const int ren_v = ren != nullptr && std::string(ren) == "mrp" ? 1 : 0;
-    const Path paths[] = {
-        {"Renderer (docs/mrp-frame.md)", "RAC2_RENDERER=mrp", ren_v, kRenderer},
-        {"Ties: drawn from templates and records", "RAC2_MRP_TIE", env_int("RAC2_MRP_TIE", 1), kTie},
-        {"Ties: the vertices worked out on the GPU", "RAC2_MRP_TIE_GPU", env_int("RAC2_MRP_TIE_GPU", 1), kOnOff},
-        {"Shrubs: drawn by the ties' path", "RAC2_MRP_SHRUB", env_int("RAC2_MRP_SHRUB", 1), kTie},
-        {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", env_int("RAC2_VU1_MOBY", 1), kOnOff},
-        {"Mobys: drawn from records, the vertices on the GPU", "RAC2_MRP_MOBY_DRAW", env_int("RAC2_MRP_MOBY_DRAW", 0), kMobyDraw},
-        {"Tfrags: drawn from records (MRP phase 1)", "RAC2_MRP_TFRAG", env_int("RAC2_MRP_TFRAG", 0), kTie},
-        {"Mobys: the skinning by the MRP's reference, not the EE / VU0", "RAC2_MRP_MOBY", env_int("RAC2_MRP_MOBY", 0), kMoby},
-        {"VU1 hand ports (all)", "RAC2_VU1_HAND", env_int("RAC2_VU1_HAND", 1), kOnOff},
-        {"GS: triangles of one state as one run", "RAC2_GS_RUNS", env_int("RAC2_GS_RUNS", 1), kOnOff},
-        {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", env_int("RAC2_PACKED_TRIS", 1), kOnOff},
-    };
-    ImGui::TextDisabled("The MRP's paths in this run (docs/mrp.md). Each is set at the start by its variable:");
-    if (ImGui::BeginTable("mrp", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch, 1.6f);
-        ImGui::TableSetupColumn("Variable", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+    const StartState& st = started();
+    ImGui::SeparatorText("Renderer (at the next start)");
+    const bool mrp_now = st.renderer == "mrp";
+    ImGui::Text("This run: %s%s", mrp_now ? "the MRP's frame (RAC2_RENDERER=mrp)" : "the GS replica",
+                st.soft_gs ? ", the software GS (RAC2_SOFT_GS)" : ", the Vulkan GS");
+    {
+        const std::string* n = next_env("RAC2_RENDERER");
+        int next = n != nullptr ? (*n == "mrp" ? 1 : 0) : (mrp_now ? 1 : 0);
+        bool changed = ImGui::RadioButton("GS replica (the faithful reference)", &next, 0);
+        ImGui::SameLine();
+        changed |= ImGui::RadioButton("MRP frame (docs/mrp-frame.md)", &next, 1);
+        if (changed) next_env_set("RAC2_RENDERER", next == 1 ? "mrp" : "replica");
+        const std::string* sg = next_env("RAC2_SOFT_GS");
+        bool soft = sg != nullptr ? *sg == "1" : st.soft_gs;
+        if (ImGui::Checkbox("Software GS (the CPU's, the reference; slow)", &soft)) next_env_set("RAC2_SOFT_GS", soft ? "1" : "");
+        if (sg == nullptr && n == nullptr) ImGui::TextDisabled("The renderer is chosen when the game starts: a change here applies at the next start.");
+        else ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Kept for the next start (devtools_env.ini).");
+    }
+
+#ifdef RAC2_HAVE_GAME
+    ImGui::SeparatorText("Layers (live)");
+    {
+        // (vu1::g_layers_hidden: a hidden program's starts are not run, in the replica and in the MRP alike)
+        static std::uint64_t prev_starts[vu1::kLayerProgs] = {};
+        static double rate[vu1::kLayerProgs] = {};
+        static auto t0 = std::chrono::steady_clock::now();
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (secs >= 1.0) {
+            for (std::uint32_t i = 0; i < vu1::kLayerProgs; ++i) {
+                const std::uint64_t n = vu1::g_layer_starts[i].load(std::memory_order_relaxed);
+                rate[i] = static_cast<double>(n - prev_starts[i]) / secs;
+                prev_starts[i] = n;
+            }
+            t0 = std::chrono::steady_clock::now();
+        }
+        const std::uint32_t n = std::min(vu1::program_count(), vu1::kLayerProgs - 1);
+        std::uint64_t hidden = vu1::g_layers_hidden.load(std::memory_order_relaxed);
+        std::vector<std::uint32_t> named, others;  // (the others: the ones this level starts, or hidden)
+        for (std::uint32_t p = 1; p <= n; ++p) {
+            if (layer_name(vu1::program_hash(p)) != nullptr) named.push_back(p);
+            else if (rate[p] > 0.0 || (hidden >> p & 1) != 0) others.push_back(p);
+        }
+        auto row = [&](std::uint32_t p) {
+            const char* name = layer_name(vu1::program_hash(p));
+            bool shown = (hidden >> p & 1) == 0;
+            ImGui::PushID(static_cast<int>(p));
+            if (ImGui::Checkbox(name != nullptr ? name : vu1::program_name(p), &shown)) {
+                hidden = shown ? hidden & ~(1ull << p) : hidden | (1ull << p);
+                vu1::g_layers_hidden.store(hidden, std::memory_order_relaxed);
+            }
+            ImGui::SameLine(460.0f);
+            ImGui::TextDisabled("%.0f starts/s", rate[p]);
+            ImGui::PopID();
+        };
+        for (std::uint32_t p : named) row(p);
+        if (!others.empty() && ImGui::TreeNode("The other VU1 programs (by their code's hash)")) {
+            for (std::uint32_t p : others) row(p);
+            ImGui::TreePop();
+        }
+        if (hidden != 0 && ImGui::Button("Show all")) vu1::g_layers_hidden.store(0, std::memory_order_relaxed);
+        ImGui::TextDisabled("The level's other VU1 programs (the sky's, the effects'...) are listed by their code's hash, not named\n"
+                            "yet. The HUD and the text are the EE's own packets (GIF paths 2 / 3): they have no switch here.");
+    }
+
+    ImGui::SeparatorText("Textures (live)");
+    {
+        static const char* const kDetail[] = {"As the GS has them (TEX1's mip levels and filters)", "The base level only (RAC2_NO_MIP)",
+                                              "The base level, nearest (RAC2_NEAREST)"};
+        int d = render::g_tex_detail.load(std::memory_order_relaxed);
+        ImGui::SetNextItemWidth(380.0f);
+        if (ImGui::Combo("Texture detail", &d, kDetail, 3)) render::g_tex_detail.store(d, std::memory_order_relaxed);
+        ImGui::TextDisabled("The Vulkan GS's; the software GS reads RAC2_NO_MIP / RAC2_NEAREST at the start. Going Commando's own\n"
+                            "textures are what the GS has (the MRP's texture arrays with every mip: the MRP core, to come).");
+    }
+
+#endif
+
+    ImGui::SeparatorText("The MRP's paths (at the next start)");
+    ImGui::TextDisabled("docs/mrp.md. Each is set when the game starts, by its variable: a change here applies at the next start.");
+    if (ImGui::BeginTable("mrp", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch, 2.2f);
+        ImGui::TableSetupColumn("This run", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("Next start", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("Variable", ImGuiTableColumnFlags_WidthStretch, 1.1f);
         ImGui::TableHeadersRow();
-        for (const Path& p : paths) {
+        for (std::size_t i = 0; i < std::size(kStartSwitches); ++i) {
+            const StartSwitch& w = kStartSwitches[i];
+            ImGui::PushID(static_cast<int>(i));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(p.what);
+            ImGui::TextUnformatted(w.what);
             ImGui::TableNextColumn();
-            const int v = std::clamp(p.value, 0, 2);  // (RAC2_MRP_MOBY's 3 shown as its check, 2)
-            if (v == 0) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%s", p.names[v]);
-            else ImGui::TextUnformatted(p.names[v]);
+            const int v = std::clamp(st.values[i], 0, w.count - 1);
+            if (v == 0) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%s", w.names[v]);
+            else ImGui::TextUnformatted(w.names[v]);
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", p.var);
+            const std::string* n = next_env(w.var);
+            int next = n != nullptr ? std::clamp(std::atoi(n->c_str()), 0, w.count - 1) : -1;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##next", next < 0 ? "(the default)" : w.names[next])) {
+                if (ImGui::Selectable("(the default)", next < 0)) next_env_set(w.var, "");
+                for (int k = 0; k < w.count; ++k)
+                    if (ImGui::Selectable(w.names[k], k == next)) next_env_set(w.var, std::to_string(k));
+                ImGui::EndCombo();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", w.var);
+            ImGui::PopID();
         }
         ImGui::EndTable();
     }
-    ImGui::TextDisabled("The sky and the effects still go through the GS replica (docs/mrp-roadmap.md).");
-    ImGui::SeparatorText("The GS");
-    ImGui::Text("%s", std::getenv("RAC2_SOFT_GS") != nullptr ? "The software GS (RAC2_SOFT_GS=1, the reference)"
-                                                              : "The Vulkan GS (the GPU; RAC2_SOFT_GS=1: the software GS)");
+
 #ifdef RAC2_HAVE_GAME
+    ImGui::SeparatorText("Statistics (live)");
     ImGui::Text("Primitives drawn since the start: %llu", static_cast<unsigned long long>(rc::gpu_primitives()));
+    const render::GsStats& g = render::g_gs_stats;
+    if (g.vsync.load() == 0) {
+        ImGui::TextDisabled("The Vulkan GS's counts: none yet (the software GS, or no game).");
+    } else {
+        ImGui::Text("The Vulkan GS over 60 vsyncs (at vsync %llu, as RAC2_GPU_STATS prints them):", static_cast<unsigned long long>(g.vsync.load()));
+        ImGui::Text("  %llu primitives in %llu draws (%.0f a draw), %llu texture uploads, %llu copies, %llu in-place reads, %llu downloads",
+                    static_cast<unsigned long long>(g.prims.load()), static_cast<unsigned long long>(g.draws.load()),
+                    g.draws.load() != 0 ? static_cast<double>(g.prims.load()) / static_cast<double>(g.draws.load()) : 0.0,
+                    static_cast<unsigned long long>(g.tex_up.load()), static_cast<unsigned long long>(g.copies.load()),
+                    static_cast<unsigned long long>(g.fetches.load()), static_cast<unsigned long long>(g.downloads.load()));
+        ImGui::Text("  %llu textures, %llu targets; the game thread waited %.1f ms on the GPU's fences, %.1f ms on the queue's lock",
+                    static_cast<unsigned long long>(g.textures.load()), static_cast<unsigned long long>(g.targets.load()),
+                    static_cast<double>(g.fence_us.load()) / 1000.0, static_cast<double>(g.lock_us.load()) / 1000.0);
+    }
+    if (g.mrp_vsync.load() != 0) {
+        ImGui::Text("The MRP's frame over 300 vsyncs (at vsync %llu, as RAC2_MRP_STATS prints them):", static_cast<unsigned long long>(g.mrp_vsync.load()));
+        ImGui::Text("  %llu primitives into its targets: %llu 3D, %llu the EE's 3D, the rest 2D; pictures shown again %llu, the replica's %llu",
+                    static_cast<unsigned long long>(g.mrp_draws.load()), static_cast<unsigned long long>(g.mrp_3d.load()),
+                    static_cast<unsigned long long>(g.mrp_eez.load()), static_cast<unsigned long long>(g.mrp_again.load()),
+                    static_cast<unsigned long long>(g.mrp_replica.load()));
+    } else if (mrp_now) {
+        ImGui::TextDisabled("The MRP's frame: no counts yet (every 300 vsyncs).");
+    }
+    ImGui::TextDisabled("The GPU's time per command buffer, the threads' stages: the Profiler tab.");
 #endif
+
+    ImGui::SeparatorText("Not in rac2-native yet");
+    ImGui::TextDisabled("rac1-native's wireframe and shading views, level of detail and field of view, the MRP's fog and\n"
+                        "projection choices: the MRP draws Going Commando's world through the GS replica's primitives for now\n"
+                        "(docs/mrp-parity.md, the MRP core's steps 2-7); they come with the MRP's own pipelines.");
 }
 
 // (rac1-native's Display tab) the window and the picture; the settings are the game's Options > Graphics.
@@ -206,14 +425,31 @@ void tab_display() {
     if (g_host.aspect != nullptr) ImGui::Text("The picture %.3f:1", static_cast<double>(*g_host.aspect));
     const ImGuiIO& io = ImGui::GetIO();
     ImGui::Text("%.1f frames a second (%.2f ms)", static_cast<double>(io.Framerate), io.Framerate > 0 ? 1000.0 / static_cast<double>(io.Framerate) : 0.0);
+    {  // (rac1-native's frame time graph) the window's frames and the game's vsyncs a second, the last 240 frames
+        const FrameHistory& h = g_frames;
+        float worst = 0.0f;
+        for (float v : h.ms) worst = std::max(worst, v);
+        char over[64];
+        std::snprintf(over, sizeof over, "frame time (ms), worst %.1f", static_cast<double>(worst));
+        ImGui::PlotLines("##ft", h.ms, FrameHistory::kN, h.at, over, 0.0f, std::max(33.4f, worst), ImVec2(-1.0f, 80.0f));
+        std::snprintf(over, sizeof over, "the game's vsyncs a second (59.94 on the console)");
+        ImGui::PlotLines("##vs", h.vps, FrameHistory::kN, h.at, over, 0.0f, 75.0f, ImVec2(-1.0f, 60.0f));
+        ImGui::TextDisabled("Each thread's stages, the GPU's time, the bottleneck: the Profiler tab.");
+    }
     if (const host::Settings* s = g_host.settings; s != nullptr) {
         ImGui::SeparatorText("Settings (Options > Graphics, F1's overlay)");
         static const char* const kAa[] = {"off", "FXAA"};
-        static const char* const kScreens[] = {"the window's", "4:3"};
+        static const char* const kAspects[] = {"4:3 (the original)", "16:9", "Fill Screen"};
+        static const char* const kFits[] = {"black bars", "stretched"};
         static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
-        ImGui::Text("Resolution %dx (%dx%d)", s->scale, 640 * s->scale, 448 * s->scale);
-        ImGui::Text("Anti-aliasing %s", kAa[std::clamp(s->aa, 0, 1)]);
-        ImGui::Text("Screen %s   HUD %s", kScreens[std::clamp(s->screen, 0, 1)], kHuds[std::clamp(s->hud, 0, 3)]);
+        const int rs = host::Settings::kRenderScales[std::clamp(s->render_scale, 0, 6)];
+        ImGui::Text("%s   window size %s   render resolution %d%%", s->fullscreen != 0 ? "Full screen" : "A window",
+                    s->window_size < 0 || s->window_size >= host::Settings::kSizeCount
+                        ? "the display's shape"
+                        : (std::to_string(host::Settings::kSizes[s->window_size].w) + "x" + std::to_string(host::Settings::kSizes[s->window_size].h)).c_str(),
+                    rs);
+        ImGui::Text("Aspect ratio %s (%s)   HUD %s   anti-aliasing %s", kAspects[std::clamp(s->aspect, 0, 2)], kFits[std::clamp(s->fit, 0, 1)],
+                    kHuds[std::clamp(s->hud, 0, 3)], kAa[std::clamp(s->aa, 0, 1)]);
         const int cap = s->fps_cap_value(), applied = s->fps_cap_applied();
         ImGui::Text("V-Sync %s   frame cap %s (applied: %s)", s->vsync != 0 ? "on" : "off", cap == 0 ? "none" : std::to_string(cap).c_str(),
                     applied == 0 ? "none" : std::to_string(applied).c_str());
@@ -384,7 +620,22 @@ bool tab(const char* name) {
 
 }  // namespace
 
-void set_host(const HostView& view) { g_host = view; }
+void set_host(const HostView& view) {
+    g_host = view;
+#ifdef RAC2_HAVE_GAME
+    game_tools_install();
+#endif
+}
+
+void start_env() {
+    next_env_load();
+    for (const auto& [k, v] : g_next_env) {
+        if (std::getenv(k.c_str()) != nullptr) continue;  // (the environment's own wins)
+        if (v == "replica" || v.empty()) continue;           // (the default: left unset)
+        platform::set_environment(k.c_str(), v.c_str());
+        std::fprintf(stderr, "rac2-native: %s=%s (the debug tools' Rendering tab, devtools_env.ini)\n", k.c_str(), v.c_str());
+    }
+}
 
 void toggle() {
     g_open = !g_open;
@@ -437,6 +688,7 @@ void draw(host::GameThread* game) {
         was_open = g_open;
     }
 #endif
+    g_frames.add(ImGui::GetIO().DeltaTime * 1000.0f, static_cast<float>(g_rate.rate));
     // the pad's navigation (ImGui's SDL3 backend reads the gamepad) only while the window has the pad: else the game's
     ImGuiIO& io = ImGui::GetIO();
     if (g_open && g_pad_drives) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
@@ -447,6 +699,9 @@ void draw(host::GameThread* game) {
         g_tab_step = 0;
         return;
     }
+#ifdef RAC2_HAVE_GAME
+    if (const int t = script_tab_take(); t >= 0 && t < static_cast<int>(std::size(kTabs))) g_tab = kTabs[t];  // (testing)
+#endif
     if (g_tab_step != 0) {  // L1 / R1: the tab before / after the one shown
         const int n = static_cast<int>(std::size(kTabs));
         int i = 0;
@@ -469,6 +724,22 @@ void draw(host::GameThread* game) {
             }
             if (tab("Game")) {
                 tab_game(game);
+                ImGui::EndTabItem();
+            }
+            if (tab("Player")) {
+                tab_player(game);
+                ImGui::EndTabItem();
+            }
+            if (tab("Mobys")) {
+                tab_mobys(game);
+                ImGui::EndTabItem();
+            }
+            if (tab("Levels")) {
+                tab_levels(game);
+                ImGui::EndTabItem();
+            }
+            if (tab("Unlocks")) {
+                tab_unlocks(game);
                 ImGui::EndTabItem();
             }
             if (tab("Rendering")) {

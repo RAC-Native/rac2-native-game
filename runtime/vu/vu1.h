@@ -13,6 +13,7 @@
 #include <runtime/vu/vu_interpreter.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 
@@ -48,6 +49,13 @@ uint64_t program_hash(uint32_t prog);
 // (testing, RAC2_PASS_STATS) the VU1 time per program (ns), indexed as g_last_prog; at most kStatProgs
 constexpr uint32_t kStatProgs = 512;
 extern uint64_t g_prog_ns[kStatProgs], g_prog_runs[kStatProgs];
+// (the debug tools, src/_devtools: the Rendering tab's layers) the registered programs (program_name / program_hash take
+// 1 .. program_count); bit n of g_layers_hidden: program n's starts are not run (what it draws is not drawn), n < 64;
+// g_layer_starts[n]: its starts so far
+constexpr uint32_t kLayerProgs = 64;
+uint32_t program_count();
+extern std::atomic<uint64_t> g_layers_hidden;
+extern std::atomic<uint64_t> g_layer_starts[kLayerProgs];
 extern KickSink g_kick_tap;
 using StartHook = std::function<bool(Vu1& vu, uint32_t start, uint64_t hash, ProgramFn fn, const std::function<void(uint32_t)>& kick)>;
 extern StartHook g_start_hook;

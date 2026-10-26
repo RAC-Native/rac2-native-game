@@ -282,6 +282,9 @@ bool g_interpreter_fallback = false;
 thread_local uint32_t g_last_start = 0;
 thread_local uint32_t g_last_prog = 0;
 uint64_t g_prog_ns[kStatProgs], g_prog_runs[kStatProgs];
+std::atomic<uint64_t> g_layers_hidden{0};
+std::atomic<uint64_t> g_layer_starts[kLayerProgs];
+uint32_t program_count() { return static_cast<uint32_t>(registry().size()); }
 KickSink g_kick_tap;
 StartHook g_start_hook;
 
@@ -751,6 +754,11 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
         const Registered* found = port_at(vu, start);
         if (found != nullptr) {
             g_last_prog = std::min<uint32_t>(static_cast<uint32_t>(found - registry().data()) + 1, kStatProgs - 2);
+            // (the debug tools' layers) the starts counted; a hidden program not run: nothing it draws is drawn
+            if (g_last_prog < kLayerProgs) {
+                g_layer_starts[g_last_prog].fetch_add(1, std::memory_order_relaxed);
+                if ((g_layers_hidden.load(std::memory_order_relaxed) >> g_last_prog & 1) != 0) return;
+            }
             if (g_start_hook && g_start_hook(vu, start, found->hash, found->fn, kick_at)) return;
             // (testing, RAC2_VU1_CAPTURE_PROG=<dir>:<name text>:<n>) the starting states of the programs whose name holds the text,
             // n of them spread over the run (every 7th start), as <dir>/vu1p_<start>_<k>.bin

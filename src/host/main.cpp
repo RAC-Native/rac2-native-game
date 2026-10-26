@@ -721,10 +721,13 @@ int main(int argc, char** argv) {
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
                              "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
-                             "  --debug-tools[=<tab>]  the debug tools (F2, R3) open at the start: Profiler (the default), Game, Rendering,\n"
-                             "                         Display, Audio, Input, Engine, Environment\n");
+                             "  --debug-tools[=<tab>]  the debug tools (F2, R3) open at the start: Profiler (the default), Game, Player,\n"
+                             "                         Mobys, Levels, Unlocks, Rendering, Display, Audio, Input, Engine, Environment\n");
         return 2;
     }
+#ifdef RAC2_DEVTOOLS
+    rac2::devtools::start_env();  // (the debug tools' switches for this start: the renderer, the MRP's paths)
+#endif
     if (opt.iso.empty()) {
         opt.iso = rac2::host::default_iso();
         if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: the disc image %s\n", opt.iso.c_str());

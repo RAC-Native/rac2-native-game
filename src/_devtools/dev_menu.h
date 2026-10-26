@@ -19,6 +19,9 @@ struct HostView {
     const float* aspect = nullptr;  // the picture's shape this frame (main.cpp window_aspect)
 };
 void set_host(const HostView& view);
+// The switches the Rendering tab keeps for the next start (devtools_env.ini beside settings.ini: the renderer, the MRP's
+// paths), set in the environment unless it has them already: first thing at the start, before anything reads them.
+void start_env();
 
 // The window opened or closed (F2, R3).
 void toggle();

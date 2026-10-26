@@ -13,6 +13,10 @@
 
 #include <cstdint>
 
+namespace rac2 {
+struct EeCpu;
+}
+
 namespace rac2::rc {
 
 // The game's button bits (libpad's, as the game reads them: 1 = pressed)
@@ -44,6 +48,11 @@ struct PadMotors {
     uint8_t big = 0;
 };
 PadMotors pad_motors(int port);
+// (the debug tools, src/_devtools) called on the game's thread at each Read the game makes (its pad poll, once a frame
+// while it runs), with the game's context: where the host may call the game's own functions (on a copy of it) and write
+// its memory between two of its reads. Null: none.
+using GameHook = void (*)(EeCpu& c);
+void pad_set_game_hook(GameHook hook);
 
 }  // namespace rac2::rc
 
