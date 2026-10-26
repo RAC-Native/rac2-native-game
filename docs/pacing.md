@@ -95,6 +95,11 @@ average, 10 .. 37 ms at its worst; the GPU 0.8 .. 2.5 ms a vsync at the window's
 runs unpaced, at 1 / the GS replica's time; the window is paced to 59.94 and has about 3x that in hand here (its
 threads waited 15 ms of each 16.7).
 
+After d8c233e / f4a80a0 (`mrp/frame`): the window (V-Sync off, cap 60, 3440 x 1440) 59.9 vsyncs a second with either
+renderer, presents 16.48 .. 16.89 ms apart, no picture shown twice or never, the GPU the busiest at 10 .. 11 %; headless
+with the window's wide view (`RAC2_ASPECT=2.37`), vsyncs 1000 .. 2000: the MRP at 3413 x 1440 404 a second, the
+replica at 3x 356 (the GS replica 99 % busy in both).
+
 **The 25.8 vsyncs a second the user saw** (5120 x 1440 full screen, native Wayland, the display on, the profiler's
 bars long for the drawing, the GS replica and the GPU) did not show here at the same picture size: 60 vsyncs a second
 with the GPU 14 % busy. Left to tell apart on that machine: (1) the present waiting for the compositor while it holds
