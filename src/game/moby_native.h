@@ -11,8 +11,6 @@ namespace rac2::game {
 void moby_native_init();
 // (moby_scene_begin_frame) a frame's drawing starts
 void moby_native_begin_frame();
-// (moby_skin.cpp) the skinning of ring record `rec` starts: its pose on the scratchpad
-void moby_native_skin(uint32_t rec);
 
 }  // namespace rac2::game
 

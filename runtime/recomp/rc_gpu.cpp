@@ -1150,6 +1150,13 @@ void moby_mark(const uint8_t* data) {
     mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x2000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
     if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
     if (m == nullptr) return;
+    if (g_tag_pending)  // (the tag's two VIF codes go ahead of the data: an MSCAL there is the moby before's last start)
+        for (int w = 0; w < 2; ++w) {
+            uint32_t code;
+            std::memcpy(&code, g_tag + 8 + 4 * w, 4);
+            const uint32_t cmd = (code >> 24) & 0x7f;
+            if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17) ++m->starts_before;
+        }
     if (g_gs_thread.vu()) {
         alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(m), 0};
         g_gs_thread.put(Stage::kMobyMark, q, 1, 0);

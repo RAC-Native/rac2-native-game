@@ -233,13 +233,22 @@ void main() {
         uint oc = vid & 0x7fffu;
         uvec4 pi = inst[ib + 7u + 2u * oc], si = inst[ib + 8u + 2u * oc];
         if ((h.z & 0x40000000u) != 0u) {  // (natively: the slot skinned here, runtime/mrp/moby_native.h)
+            // (an occurrence its part did not send: VU1's memory's position and colour, the record's -- kFromMemory)
             uvec4 h2 = inst[ib + 6u];
             ivec3 sq;
             uint sc;
-            nat_slot(h2.y, inst[h2.z + 2u * oc], inst[h2.z + 2u * oc + 1u], sq, sc);
-            pi.xyz = uvec3(sq);
-            ncol = sc;
-            if (cid != (vid & 0x7fffu)) nat_slot(h2.y, inst[h2.z + 2u * cid], inst[h2.z + 2u * cid + 1u], sq, ncol);  // (flat: another's colour)
+            uvec4 g0 = inst[h2.z + 2u * oc];
+            if ((g0.w & 0x1000000u) == 0u) {
+                nat_slot(h2.y, g0, inst[h2.z + 2u * oc + 1u], sq, sc);
+                pi.xyz = uvec3(sq);
+            }
+            uvec4 c0 = inst[h2.z + 2u * cid];
+            if ((c0.w & 0x1000000u) == 0u) {
+                if (cid != oc || (g0.w & 0x1000000u) != 0u) nat_slot(h2.y, c0, inst[h2.z + 2u * cid + 1u], sq, sc);  // (flat: another's colour)
+                ncol = sc;
+            } else {
+                ncol = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
+            }
             nat = true;
             nclip = (h2.w & 1u) != 0u;
         }

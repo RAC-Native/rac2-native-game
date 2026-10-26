@@ -43,6 +43,7 @@ struct MobyNativeSlot {
     uint8_t n = 0;  // (0: not resolved)
     uint8_t tail = 0;
     uint8_t joint[3] = {}, weight[3] = {};
+    static constexpr uint32_t kFromMemory = 1u << 24;  // (out[3]: the occurrence's position and colour VU1's memory's, the record's)
     void geom(uint32_t out[8]) const {
         out[0] = static_cast<uint32_t>(static_cast<int32_t>(pos[0]));
         out[1] = static_cast<uint32_t>(static_cast<int32_t>(pos[1]));
@@ -63,8 +64,14 @@ struct MobyNativePart {
 // A moby drawn this frame, as its mark carries it to the VU1 stage
 struct MobyNativeMoby {
     uint64_t serial = 0;
+    // the program starts in the codes of the DMA tag its mark came with (the moby before's last MSCAL, sent ahead of this moby's
+    // chain): they are still the moby before's parts
+    uint32_t starts_before = 0;
     std::shared_ptr<const MobyNativeSkin> skin;
     std::vector<std::shared_ptr<const MobyNativePart>> parts;  // (null: the part not drawn natively)
+    // per part the slots its chain sends to VU1 (the positions' UNPACK): a chunk's vertex past them is what VU1's memory held
+    // (a chunk before's), drawn so by the game -- natively too, from the record's (geometry flag kFromMemory)
+    std::vector<uint16_t> sent;
 };
 
 // A chunk's native data, with its record (TieDraw::native): the moby's pose, and per occurrence its slot's geometry (8 words)
@@ -93,7 +100,7 @@ extern MobyNativeAt g_moby_native_at;
 
 // (testing) the counts: chunks native, left to the records, and why (RAC2_MRP_STATS / at exit)
 struct MobyNativeCounts {
-    std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, unresolved{0}, no_template{0};
+    std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, from_memory{0}, unresolved{0}, no_template{0};
 };
 MobyNativeCounts& moby_native_counts();
 void moby_native_report();

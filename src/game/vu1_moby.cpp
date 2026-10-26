@@ -601,6 +601,10 @@ bool native(mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMoby* m, ui
             return false;
         }
         p->slots[s].geom(&c->geom[i * 8]);
+        if (part >= m->sent.size() || s >= m->sent[part]) {  // (not sent: VU1's memory as it was, the record's)
+            c->geom[i * 8 + 3] |= mrp::MobyNativeSlot::kFromMemory;
+            ++n.from_memory;
+        }
     }
     d.native = std::move(c);
     ++n.native;
