@@ -42,3 +42,17 @@ mobys' GPU skinning; (6) effects in world space; (7) level of detail, field of v
 - A scripted run gets a fresh copy of the saves (`RAC2_SAVE_DIR`), never the repo's `saves/`.
 - The GS replica stays the reference: what the MRP draws is checked against it where they should agree.
 - Docs next to the code (docs/), in the project's style.
+
+## Done so far (the MRP core, on `mrp/frame`)
+
+- Full textures: every exported mip in place of the GS's decode, the mip chosen from the screen (Texture Detail: Full /
+  Original, live).
+- Renderer (GS replica / MRP) as a setting, taken at the next start; MRP by default.
+- The drawing thread's waits on the GPU (downloads of a frame buffer the MRP draws) and its CPU-made AFAIL ties gone in
+  MRP mode; the moby skinning by the reference instead of the emulated EE and VU0: headless at 3360 x 1440, level 1 from
+  45 to 60 vsyncs a second, level 4 64 (docs/mrp-frame.md, Performance).
+- A crash fixed (the GS's texture caches raced between the GS stage and the drawing thread).
+- A sampling profiler for any thread (`RAC2_SAMPLE_PROF`, docs/profiler.md), as perf is not usable here.
+
+Next: tfrag on a compute shader (proposed as a session of its own), the mobys skinned on the GPU from `mobys.mrpm`, the
+effects in world space, Level of Detail (after the widescreen's culling, which it shares).
