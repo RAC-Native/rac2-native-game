@@ -130,6 +130,17 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
 - **Unchanged:** blending, alpha test and fog are VkGs's (`gs.frag`); the geometry is the records'
   (proved against the assets: docs/formats/level-core.md).
 
+**Performance** (level 1, headless at 3360 x 1440, `RAC2_PROFILER_DUMP`; the drawing thread was the bottleneck, sampled
+with `RAC2_SAMPLE_PROF`, docs/profiler.md):
+- a texture the game reads from a frame buffer the MRP draws, in a format the MRP's target cannot give (a T8 inside the
+  24-bit frame: a colour effect), was downloaded from the replica's target, and each download waited for the whole GPU:
+  41% of the drawing thread. The replica's pixels there are not the picture any more (its 3D is the MRP's), so in MRP
+  mode they are read from the local memory as they are, without a download;
+- the ties with AFAIL (an alpha test whose failing pixels still write colour or depth) were made on the CPU, each pixel
+  checked against the batch's (`cover`), to draw the two halves in the GS's order: 51% of what was left. The MRP's 3D
+  has a depth buffer of its own: its batches draw the two halves one after the other, as rac1-native's;
+- from 45 to 60.5 vsyncs a second (the drawing thread 87% -> under 60% busy).
+
 `RAC2_MRP_STATS=1` prints every 300 vsyncs the primitives that went to the MRP (3D, the EE's 3D, 2D) and the fit (level
 1: about 4 million primitives every 300 vsyncs, 200,000 of them the EE's 3D).
 

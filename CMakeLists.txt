@@ -53,7 +53,7 @@ endif()
 target_include_directories(rac2_platform PUBLIC src)
 
 # ---- src/profiler/: the host's profiler (docs/profiler.md); its view is the debug tools' (src/_devtools) ----
-add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp)
+add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp src/profiler/sample_prof.cpp)
 target_include_directories(rac2_profiler PUBLIC src)
 target_link_libraries(rac2_profiler PUBLIC rac2_platform)
 
