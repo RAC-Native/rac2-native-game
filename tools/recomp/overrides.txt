@@ -238,6 +238,34 @@ level23 0x0031b958  # a moby list drawn (rac1 0x24ff08; its copies differ in the
 level24 0x0030ff98  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level25 0x003243c8  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311e18  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+front 0x002a4e68  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level00 0x00317d70  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level01 0x0030db30  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level02 0x0031bdb8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level03 0x00319038  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level04 0x003390c8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level05 0x00330100  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level06 0x00357c68  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level07 0x0030e0e0  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level08 0x00324e70  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level09 0x00314070  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level10 0x00332808  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level11 0x0032a0f8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level12 0x0031b8e8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level13 0x00321ff8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level14 0x0031f670  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level15 0x00330928  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level16 0x003114e8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level17 0x003187a8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level18 0x00332d80  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level19 0x00315958  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level20 0x0032ccc8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level21 0x0031e6e8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level22 0x0031d2d0  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level23 0x003219e8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level24 0x00315ff0  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level25 0x0032a420  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+level26 0x00317ea8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)

@@ -11,6 +11,7 @@
 // the generated copies instead (for comparison).
 #include "game/fpu.h"
 #include "game/image_table.h"
+#include "game/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_kernel.h>
@@ -127,6 +128,7 @@ void render_frame(Ctx& c) {
     const ImageTable::Globals& g = t.g;
     const ImageTable::Functions& f = t.f;
     const Frame fr{c, t};
+    moby_scene_begin_frame();  // (host: the moby scene's frame, moby_draw.h)
     rc::view_window_open(c);  // (fixes.py _render_window: the widened projection while the frame is drawn)
     const uint32_t sp = c.r32(29) - 0x70u;
     c.set32(29, static_cast<int32_t>(sp));

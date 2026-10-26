@@ -93,6 +93,19 @@ GLOBALS = {
     0x001B20B0: "moby_records",    # (moby_pass_start) the draw loop's output buffer
     0x001A72D4: "moby_word_src",   # (moby_pass_start) a word copied at the pass's start (users not identified)
     0x001A72D0: "moby_word",
+    0x001B2394: "moby_spr_src",    # (moby_draw_loop) the first toSPR's source and size: words read from these two
+    0x001B2398: "moby_spr_src2",
+    0x001BF740: "zone_masks",      # (moby_draw_loop) the visible zones' masks, 0x80 bytes (rac1 0x173d00)
+    0x001B2590: "shadow_table",    # (moby_draw_loop) the shadow table, 0x40 bytes (rac1 0x1aeb80)
+    0x001C7240: "light_block",     # (moby_draw_loop) the light block, 0x50 quadwords by toSPR (rac1 0x17fec0)
+    0x001ACA60: "moby_tmpl",       # (moby_draw_loop) the chain head's template quadword (rac1 0x160810)
+    0x001AA0B8: "moby_lod_bias",   # (moby_draw_loop) a word shifted by 10 into s7's high half (rac1: none)
+    0x001B2574: "moby_lod_max",    # (moby_draw_loop) s7's low half (rac1 0x15fff0)
+    0x0028D540: "moby_gs_tmpl",    # (moby_draw_loop) the colour fade's GS templates, 0x50 bytes (rac1 0x1c2ec0)
+    0x001ACA70: "moby_chain_tmpl", # (moby_draw_loop) the chain templates, 0x70 bytes (rac1 0x160870)
+    0x001AC740: "moby_vu1_setup",  # (moby_draw_loop) the VU1 set-up the chain's head refers to (rac1 0x1c2480)
+    0x001FBBE0: "moby_end_word",   # (moby_draw_loop) read at the loop's end
+    0x001B257C: "moby_last",       # (moby_draw_loop) written at the loop's end
     0x001B2580: "moby_shadows_on", # (moby_pass_start clears it; moby_pass_end draws the shadows when set) (rac1 0x160000)       # (render_view_setup) the rotation's rows and the camera times 1024 (rac1 0x16ccc0)
 }
 
@@ -130,7 +143,7 @@ FUNCTIONS = {
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
-           "moby_pass_mode2", "moby_draw_list")
+           "moby_pass_mode2", "moby_draw_list", "moby_draw_loop")
 
 
 _WORDS = {}
@@ -153,11 +166,15 @@ def find_render(im):
     return found
 
 
-def function(im, start):
-    """The instructions from start to its first `jr ra` and its delay slot."""
+# a function whose code runs past its first `jr ra` (out-of-line blocks after it): its length in level01, in bytes
+EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30}
+
+
+def function(im, start, size=None):
+    """The instructions from start to its first `jr ra` and its delay slot (or `size` bytes)."""
     out = []
     a = start
-    while True:
+    while size is None or a < start + size:
         w = im.word(a)
         if w is None:
             raise SystemExit("image_table: %s %08x: past the code" % (im.name, a))
@@ -165,13 +182,14 @@ def function(im, start):
         w = words_of(seg)[(a - seg.addr) // 4]
         i = mips.Insn(a, w)
         out.append(i)
-        if i.name == "JR" and i.rs == 31:
+        if size is None and i.name == "JR" and i.rs == 31:
             seg_w = words_of(seg)
             out.append(mips.Insn(a + 4, seg_w[(a + 4 - seg.addr) // 4]))
             return out
         a += 4
         if len(out) > 4000:
             raise SystemExit("image_table: %s %08x: no return" % (im.name, start))
+    return out
 
 
 def writes(i):
@@ -209,6 +227,8 @@ def refs(ins):
         val = None  # (a register written with an address)
         if i.name == "JAL":
             out.append((k, "call", i.jump_target))
+        elif i.name == "J":  # (a jump inside the function: its offset from the start, the same in every image)
+            out.append((k, "jrel", (i.jump_target - start) & 0xFFFFFFFF))
         elif i.op in MEM_OPS or i.name in ("ADDIU", "ORI"):
             base = i.rs
             if base == GP:
@@ -247,7 +267,7 @@ def refs(ins):
 
 
 def masked(i, ref_kinds, used):
-    if i.name == "JAL":
+    if i.name in ("JAL", "J"):
         return i.w & 0xFC000000
     if i.name == "LUI" and used:
         return i.w & 0xFFFF0000
@@ -264,6 +284,9 @@ def compare(name, a, b, a_im, b_im):
         raise SystemExit("image_table: %s: %d instructions in %s, %d in %s" % (name, len(a), a_im, len(b), b_im))
     if [(k, kind) for k, kind, _ in ra] != [(k, kind) for k, kind, _ in rb] or ua != ub:
         raise SystemExit("image_table: %s: its addresses used differently in %s" % (name, b_im))
+    for (k, kind, va), (_, _, vb) in zip(ra, rb):
+        if kind == "jrel" and va != vb:
+            raise SystemExit("image_table: %s +0x%x: a jump to +0x%x in %s, +0x%x in %s" % (name, 4 * k, va, a_im, vb, b_im))
     kinds = {k for k, kind, _ in ra if kind != "der"}
     for k, (x, y) in enumerate(zip(a, b)):
         if masked(x, k in kinds, k in ua) != masked(y, k in kinds, k in ub):
@@ -313,7 +336,8 @@ def derive(iso):
         # the callees compared too (in order: one is found among the calls of those before it)
         for cname in CALLEES:
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
-            ca, cb = compare(cname, function(ims[REF], la), function(ims[n], fns[la]), REF, n)
+            size = EXTENT.get(cname)
+            ca, cb = compare(cname, function(ims[REF], la, size), function(ims[n], fns[la], size), REF, n)
             for (k, kind, va), (_, _, vb) in zip(ca, cb):
                 if kind == "abs" and va >= 0x02000000 and va >> 28 != 1 and vb != va:  # (a constant, not an address)
                     raise SystemExit("image_table: %s: %s: level01's constant %08x is %08x" % (n, cname, va, vb))
@@ -364,9 +388,23 @@ def emit(out):
     return "\n".join(lines) + "\n\n// (the end of RAC2_IMAGE_ROWS)\n"
 
 
+def dump(iso, name):
+    """(--dump <callee>) level01's addresses a callee uses, with their places: for naming them in GLOBALS"""
+    im = images.load(iso, ["core", REF])[1]
+    la = next(a for a, nm in FUNCTIONS.items() if nm == name)
+    ins = function(im, la, EXTENT.get(name))
+    r, _ = refs(ins)
+    for k, kind, v in r:
+        if kind != "der":
+            print("%08x %-4s %08x %s%s" % (ins[k].pc, kind, v if kind != "gp" else (0x1AEFF0 + v) & 0xFFFFFFFF,
+                                          "(gp%+#x) " % v if kind == "gp" else "", GLOBALS.get(v if kind != "gp" else (0x1AEFF0 + v) & 0xFFFFFFFF, "")))
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
+    if len(argv) > 3 and argv[2] == "--dump":
+        return dump(argv[1], argv[3])
     iso = argv[1]
     write = argv[3] if len(argv) > 3 and argv[2] == "--write" else None
     out, jals, start = derive(iso)

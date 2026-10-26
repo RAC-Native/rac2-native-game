@@ -113,9 +113,29 @@ whole run's memory showed it (a temporary left unset changed 4 bytes of a later 
 
 `src/game/moby_pass.cpp`: `moby_pass` (L1 0x307b60), `moby_pass_start` (0x3079f0: the moby VU1 programs, the VU0 chain,
 the packet limit 64 KB below the buffer's end), `moby_pass_end` (0x307b20: the textures' chain, the joints, the
-shadows when `moby_shadows_on`), `moby_draw_list` (0x307aa0: a list drawn outside the pass). The draw loop (L1
-0x30db30, rac1's moby_draw_loop) is still the generated one: a draw observer (rac1's `g_moby_draw_observer`: class,
-LOD, rows, lights, tint per moby) belongs in it, the next step.
+shadows when `moby_shadows_on`), `moby_draw_list` (0x307aa0: a list drawn outside the pass). The draw loop
+is ported too (below).
+
+## The moby draw loop and its observer
+
+`src/game/moby_draw.cpp`: `moby_draw_loop` (L1 0x30db30 .. its out-of-line blocks to 0x30f304, about 1400
+instructions; rac1's moby_draw_loop 0x2559c0). It culls the mobys against the view and the visible zones, picks the
+level of detail, lights them and writes per moby the VU1 chain and a skinning record (scratchpad 0x2800 / 0x2c00, sent
+by fromSPR to the ring the joints' pass reads). It is software-pipelined hand-written assembly (VU0 macro code woven into
+the EE's, values parked in 128-bit registers' high halves, the scratchpad's DMA started by its registers), so the port
+keeps it instruction for instruction, from RC2's generated code: the recompiler had split it into 25 functions at its
+jump targets; the port is one body with its labels by address, each line's MIPS as its comment, the same context
+registers and VU0 operations (bit for bit, flags included), and its 37 addresses from the images' table. The table's
+tool compares the whole extent across the images (`EXTENT`; a `j` inside it must go to the same offset everywhere).
+
+What it adds is the **draw observer** (`moby_draw.h`, rac1's `g_moby_draw_observer` at the same place, the record's
+send): per moby drawn, the moby, its chain parts [begin, end), its record's place in the ring and on the scratchpad
+and its size, the far mesh (s4's high half, taken where the two LOD paths join, L1 0x30e230), the deferred pass
+(ra < 0), and the model-to-view rows (VU0's vf15 .. vf18 as the loop computed them, at 0x30e6d8). `moby_scene.cpp`
+gathers them per frame (`RAC2_MOBY_SCENE=1`; `=stats` prints a summary) with what the MRP needs of the moby itself: its
+class (+0x24), flags, state, alpha (+0x23), light sets and blend (+0x38 .. +0x3a), tint (+0x3c), position, scale, and a
+copy of the record (the lights' colours and directions, the tint with the fade). The joints come with the pose (the
+next step). Levels 1 / 4 / 22: 16 to 30 mobys a frame, records of 17 to 21 quadwords.
 
 ## How they were proved
 
@@ -131,8 +151,9 @@ runs of their own):
 | projection_setup | 6202 / 6202 | 6202 / 6202 | 7462 / 7462 |
 | moby_pass | 612 / 612 (with render_frame checked: the front end's) | 612 / 612 | 1629 / 1629 (alone) |
 | moby_pass_start, moby_pass_end (alone) | 1642 / 1642 each | | 1629 / 1629 each |
+| moby_draw_loop (alone) | 1642 / 1642 | 1642 / 1642 | 1629 / 1629 |
 
-render_view_setup, projection_setup and moby_pass are called by the front end's menus too (807, about 5200 and 612
+render_view_setup, projection_setup, moby_pass and the draw loop are called by the front end's menus too (807, about 5200 and 612
 calls before the level, vsync 3971): their front copies are checked. render_frame's DMA: VIF0 2060, the scratchpad's
 to / from about 650,000 transfers on L1.
 
@@ -146,6 +167,7 @@ in the same binary (an older binary's runs differ in a few bytes: compare a buil
 | L1, L4, L22, 4:3 | the same, byte for byte, at every vsync | 50 of 50 the same (L1: picture_4000 differs in a 25 x 14 corner, as two generated runs do) |
 | L1, 32:9, field of view 120 % (`RAC2_ASPECT=2.3703704 RAC2_FOV=120`) | the same | 50 of 50 the same |
 | L1, the game's own 16:9 (`RAC2_GAME_WIDE=1`) | the same (4500, 5000) | |
+| L1, L4, L22 4:3 and L1 32:9, all eight ports, the moby scene recorded (`RAC2_MOBY_SCENE=1`) | the same at every vsync | the same (L1: picture_4000 as above) |
 | L1, render_frame with its last write broken (a test build, the first proof) | 4000 and 4500: 1 byte differs | |
 
 With the widened view (32:9, or the game's 16:9), the checker finds render_frame's first call (vsync 3971) different
@@ -163,7 +185,8 @@ not run.
 
 ## Not done
 
-- The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48), the passes and the moby draw loop are still generated.
+- The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48) and the world passes are still generated.
+- The draw loop's port is its assembly kept: readable names for its registers and blocks, as rac1's, are still to do.
 - A run that reaches the front end's modes 4 / 6 and the mode-2 moby path.
 - The widened view as rac1's `render_view_projection` (the projection run twice by the port itself) instead of the
   hooks: now possible in `projection_setup`'s port.
