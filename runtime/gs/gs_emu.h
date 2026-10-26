@@ -288,6 +288,13 @@ private:
     // (squeeze_2d) the screen-sized buffers drawn into this frame and the last (their blocks [first, end)); the 2D's draw
     // states this frame with their extent across, and those whose primitives reached past both sides last frame
     std::vector<std::pair<uint32_t, uint32_t>> sq_screens_, sq_screens_last_;
+    // (squeeze_2d) the blocks host -> local transfers wrote this frame and the last: a picture loaded there and no 3D drawn
+    // into since (a movie's, the front end's pages) is not a copy of a drawn frame, though in a screen's memory
+    struct SqUpload {
+        uint32_t dbp, dbw, first, end, area;  // the buffer (its first), the blocks its rows of pages span, the pixels written
+        bool drawn = false;  // the 3D drawn into it since (a frame then: a copy of it is a frame copy)
+    };
+    std::vector<SqUpload> sq_uploads_, sq_uploads_last_;
     struct SqState { uint64_t key; float lo, hi; };  // (hi: past the right side)
     std::vector<SqState> sq_now_;
     std::vector<uint64_t> sq_across_;
@@ -425,9 +432,9 @@ float hud_squeeze();
 // the 4:3 frame's (1: the frame, the original). Their primitives (Gs::set_hud_side) are moved by the frame's half width
 // times (widen - 1), narrowed as the rest of the 2D: to the box's left or right edge.
 void set_hud_widen(float widen);
-// Host: a movie's pictures on screen (rc play_movie). In the wide picture they fill it: zoomed by k about the centre
-// (the movies are letterboxed, about 1.87:1: the bars go, the sides lose a little), not narrowed to 4:3. Their text
-// (the subtitles, "Press START") stays the HUD's. RAC2_MOVIE_FILL=0: narrowed as the rest.
+// Host: a movie's pictures on screen (rc play_movie). In the wide picture they keep their 4:3 shape, narrowed as the
+// rest of the 2D, black at the sides (rc's blank_sides). RAC2_MOVIE_FILL=1: they fill it instead, zoomed by k about the
+// centre (the movies are letterboxed, about 1.87:1: the bars go, more is cut the wider the picture).
 void set_movie_fill(bool on);
 
 // The one GS the game's packets and uploads (libgraph's image loads, the frame's chain) go to.

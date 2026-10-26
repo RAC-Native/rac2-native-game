@@ -13,6 +13,16 @@ draws (the HUD, the menus, the text) is narrowed about the frame's centre by the
 shape once the picture is widened (`gs::set_hud_squeeze`, `Gs::squeeze_2d`). Full-screen 2D (fades, fills, the frame's
 copies and post effects) is left as it is: it reaches the picture's edges.
 
+Pictures keep their 4:3 shape, black at the sides, as rac1-native's: the movies, the front end's pages (the legal
+screen, the intro's text), what the game loads as a picture. A picture is told from a copy of a drawn frame (both are
+textured from a screen's memory) by how it got there: host -> local transfers this frame or the last, in a frame's
+format (32 or 24 bits), loaded as the texture reads it (the same width), covering together at least a quarter of a
+512 x 448 screen (the first movie arrives in 16 x 16 macroblocks, a row of them per transfer), with no 3D drawn into
+that memory since (`Gs::sq_uploads_`). The first movie's pictures loaded straight into the frame (the host's type-7
+primitive) are narrowed while a movie plays; the game's own player's strips are narrowed as the 2D. Before this the
+movies were zoomed by the view's widening (2.67 at 32:9: cut and blurred; `RAC2_MOVIE_FILL=1` still does that), the
+front end's pages were stretched. The main menu (its 3D behind the boxes) and the space flight to a planet stay wide.
+
 The HUD's 3D models (the health frame's icon, the weapon's icon, the pause menu's buttons) have a projection of their
 own, drawn by the EE as 2D, depth tested at depths the world's effects use too. Their horizontal scale is the game's
 own (`rc::wide_hud_scale`), and their primitives are narrowed with the 2D: what the model draw appends to the HUD's
