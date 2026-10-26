@@ -77,9 +77,20 @@ def _wide_view(image, seg_words, log):
             start = next((i for i in range(k, max(k - 64, -1), -1) if words[i] >> 16 == 0x27BD and words[i] & 0x8000), None)
             if start is None:
                 raise SystemExit("fixes: wide view at %08x: the projection's start not found" % (seg.addr + k * 4))
+            # the derivation of +0xb8 from +0xb0 that follows (the side planes' scale, which the moby pass culls with):
+            # jal <a> with f12 1, f13 +0xb0; jal <b> with f12 its result (in the delay slot, mov.s f12,f0); 1 / that
+            jals = [i for i in range(k + 3, min(k + 48, len(words))) if words[i] >> 26 == 0x03][:2]
+            if len(jals) != 2 or words[jals[1] + 1] != 0x46000306:
+                raise SystemExit("fixes: wide view at %08x: the side scale's derivation not found" % (seg.addr + k * 4))
+            a, b = ((seg.addr & 0xF0000000) | ((words[i] & 0x03FFFFFF) << 2) for i in jals)
+            # its return (the first `jr ra` after the derivation): the widened copy is run from there
+            ret = next((i for i in range(k + 3, min(k + 1000, len(words))) if words[i] == 0x03E00008), None)
+            if ret is None:
+                raise SystemExit("fixes: wide view at %08x: the projection's return not found" % (seg.addr + k * 4))
+            image.hooks[seg.addr + ret * 4] = "rc::wide_view_end(c);"
             image.hooks[seg.addr + k * 4] = "rc::wide_view_in(c);"
             # (its start: the host derives the projection again when the setting changes, rc::wide_hud_scale)
-            image.hooks[seg.addr + (k + 3) * 4] = "rc::wide_view_out(c, 0x%08xu);" % (seg.addr + start * 4)
+            image.hooks[seg.addr + (k + 3) * 4] = "rc::wide_view_out(c, 0x%08xu, 0x%08xu, 0x%08xu);" % (seg.addr + start * 4, a, b)
             n += 1
             jal = (0x03 << 26) | (((seg.addr + start * 4) >> 2) & 0x03FFFFFF)
             for s2, w2 in seg_words:
@@ -95,8 +106,58 @@ def _wide_view(image, seg_words, log):
         log("wide view: %d projection(s) hooked, %d scale read(s) restored first" % (n, reads))
 
 
+# The moby pass (rac1-native's 0x255d18 loop, every level and front) culls each moby against the view's sides with
+# the camera's widened scales (vf20.x = +0xb0, vf22.x = +0x1e0 = +0xb8) and notes the result in the moby (+0x31: drawn
+# this frame), which the mobys' updates read the next frame (their effects, sounds, random numbers): a moby seen only
+# in a wide view's side bands would update as no 4:3 frame lets it. On the path that draws it (`bne t0,zero,+3` before
+# `sb at,0x31(s8)`, t0 the old +0x31) a host call before the branch does the side test again with the 4:3 scales
+# (rc::moby_side_in); one where the two paths join (after the store) leaves +0x31 as the 4:3 pass would (cleared) for
+# a moby in the bands only (rc::moby_side_out). The moby is still drawn.
+_SB_DRAWN, _BNE_T0 = 0xA3C10031, 0x15000003  # sb at,0x31(s8); bne t0,zero,+3
+
+
+def _moby_side(image, seg_words, log):
+    n = 0
+    for seg, words in seg_words:
+        for k in range(3, len(words)):
+            if words[k] != _SB_DRAWN or words[k - 1] != 0x20010001:  # addi at,zero,1
+                continue
+            b = next((i for i in (k - 2, k - 3) if words[i] == _BNE_T0), None)
+            if b is None:
+                continue
+            image.hooks[seg.addr + b * 4] = "rc::moby_side_in(c);"
+            image.hooks[seg.addr + (b + 4) * 4] = "rc::moby_side_out(c);"
+            n += 1
+    if n:
+        log("wide view: %d moby side test(s) hooked" % n)
+
+
+# The frame's drawing (every level and front: the function that draws the world, the mobys and the HUD and moves the
+# camera between them, rac1-native's render pass): while it runs, the projection is the widened one (rc::view_window_*);
+# before and after it, the game's own. Found by its start, the same in every image; a host call there and at its return.
+_RENDER = (0x27BDFF90, 0x3C02001B, None, 0xFFB00040, 0xFFB10048, 0xFFB20050, 0xFFB30058, 0x10400008, 0xFFBF0060, 0x84420004,
+           0x14400005)  # addiu sp,sp,-0x70; lui v0,0x1b; lw v0,X(v0); sd s0..s3; beq v0,zero; sd ra; lh v0,4(v0); bne
+
+
+def _render_window(image, seg_words, log):
+    n = 0
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_RENDER)):
+            if not all(p is None or words[k + i] == p for i, p in enumerate(_RENDER)):
+                continue
+            ret = next((i for i in range(k, min(k + 0x400, len(words))) if words[i] == 0x03E00008), None)  # jr ra
+            if ret is None:
+                raise SystemExit("fixes: the frame's drawing at %08x: no return" % (seg.addr + k * 4))
+            image.hooks[seg.addr + k * 4] = "rc::view_window_open(c);"
+            image.hooks[seg.addr + ret * 4] = "rc::view_window_close(c);"
+            n += 1
+    if n != 1 and image.name != "core":
+        log("wide view: the frame's drawing found %d times" % n)
+
+
 # The HUD's 3D models (the health frame, the icons, the pause menu's buttons) have their own projection, drawn by the
-# EE as 2D: the GS narrows them with the rest of the 2D (gs::set_hud_squeeze). Its horizontal scale (cam+0x200 /
+# EE as 2D: the GS narrows them with the rest of the 2D (gs::set_hud_squeeze), all of what the model draw appends to the
+# HUD's packets (its cursor before and after: rc::hud_model_in / out), depth tested as they are. Its horizontal scale (cam+0x200 /
 # cam+0xb0, kept at a gp word) is put back to the 4:3 one when it read the camera's widened +0xb0
 # (rc::wide_hud_scale, before it is stored).
 _HUD = (0xC4410204, 0xC4420200, 0, 0, 0x46030843, 0xC44000B0, 0, 0x46001083, 0x46000847)  # ... div.s f2,f2,f0; neg.s f1,f1
@@ -108,6 +169,16 @@ def _wide_hud(image, seg_words, log):
         for k in range(len(words) - len(_HUD)):
             if tuple(words[k:k + len(_HUD)]) == _HUD and words[k + len(_HUD)] >> 16 == 0xE782:  # swc1 f2,X(gp)
                 image.hooks[seg.addr + (k + len(_HUD)) * 4] = "rc::wide_hud_scale(c);"
+                # the model draw it is in (its start, its return): what it sends the GS meanwhile is the HUD's
+                start = next((i for i in range(k, max(k - 200, -1), -1) if words[i] >> 16 == 0x27BD and words[i] & 0x8000), None)
+                ret = next((i for i in range(k, min(k + 400, len(words))) if words[i] == 0x03E00008), None)
+                if start is None or ret is None:
+                    raise SystemExit("fixes: the HUD's model draw at %08x: its start or return not found" % (seg.addr + k * 4))
+                cur = _hud_cursor(seg_words)
+                if cur is None:
+                    raise SystemExit("fixes: the HUD's model draw at %08x: the packet cursor not found" % (seg.addr + k * 4))
+                image.hooks[seg.addr + start * 4] = "rc::hud_model_in(c, 0x%08xu);" % cur
+                image.hooks[seg.addr + ret * 4] = "rc::hud_model_out(c, 0x%08xu);" % cur
                 n += 1
     if n:
         log("wide view: %d HUD projection(s) hooked" % n)
@@ -236,6 +307,8 @@ def apply(image, log=print):
         image.hooks = {}
     _wide_view(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _wide_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _moby_side(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _render_window(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))

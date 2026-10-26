@@ -192,7 +192,7 @@ void dma_start(int ch) {
 // --- timers: counting on the host's clock -----------------------------------------------------------------------
 struct Timer {
     uint32_t base = 0;  // the count at t0
-    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    uint64_t t0 = 0;    // (clock_ns)
 };
 Timer g_timer[4];
 
@@ -205,13 +205,13 @@ uint32_t timer_count(int t) {
     const uint32_t mode = reg(0x10000000u + t * 0x800u + 0x10);
     if ((mode & 0x80u) == 0) return g_timer[t].base;  // CUE: stopped
     static constexpr double kHz[4] = {147456000.0, 147456000.0 / 16, 147456000.0 / 256, 15734.0};
-    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_timer[t].t0).count();
+    const double s = static_cast<double>(clock_ns() - g_timer[t].t0) * 1e-9;
     return (g_timer[t].base + static_cast<uint32_t>(s * kHz[mode & 3])) & 0xffffu;
 }
 
 void timer_restart(int t, uint32_t count) {
     g_timer[t].base = count & 0xffffu;
-    g_timer[t].t0 = std::chrono::steady_clock::now();
+    g_timer[t].t0 = clock_ns();
 }
 
 // --- the registers ---------------------------------------------------------------------------------------------------

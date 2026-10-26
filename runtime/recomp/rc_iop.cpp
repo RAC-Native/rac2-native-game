@@ -122,7 +122,8 @@ void cd_disk_ready(uint32_t, uint32_t, uint32_t, uint32_t recv, uint32_t rsize) 
 void cd_s(uint32_t fno, uint32_t, uint32_t, uint32_t recv, uint32_t rsize) {
     switch (fno) {
     case 0x01: {
-        const std::time_t now = std::time(nullptr);
+        // (RAC2_VCLOCK: a fixed date, 2026-01-01 00:00:00, plus the virtual clock's seconds)
+        const std::time_t now = std::getenv("RAC2_VCLOCK") != nullptr ? 1767225600 + static_cast<std::time_t>(clock_ns() / 1000000000ull) : std::time(nullptr);
         std::tm t{};
         platform::local_time(now, &t);
         reply(recv, rsize, {1});

@@ -686,7 +686,8 @@ void Gs::squeeze_2d(Primitive& p) {
         if (top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;  // or height (a fill in columns)
     }
     if (hi - lo < 1.0f && (hi <= 1.0f || lo >= w - 1.0f)) return;              // a line down a side
-    if (bits(s.test, 16, 1) && bits(s.test, 17, 2) >= 2) {  // depth tested: the world's, unless put in front of it
+    if (bits(s.test, 16, 1) && bits(s.test, 17, 2) >= 2 && hud_side_ == 0) {  // depth tested: the world's, unless put in front of it
+        // (or the HUD's: its 3D models, rc::hud_side_at)
         const uint32_t zpsm = bits(s.zbuf, 24, 4);
         const uint32_t zmax = zpsm == 0 ? 0xffffffffu : zpsm == 1 ? 0xffffffu : 0xffffu;
         for (const Vertex& v : p.v)
@@ -707,7 +708,7 @@ void Gs::squeeze_2d(Primitive& p) {
     }
     // a HUD element anchored to a side: moved toward it, by whole pixels of the frame (as sharp)
     float dx = 0.0f;
-    if (hud_side_ != 0) {
+    if (hud_side_ == 1 || hud_side_ == 2) {
         const float widen = std::min(g_hud_widen.load(std::memory_order_relaxed), k);
         dx = std::round(c * (widen - 1.0f) * inv) * (hud_side_ == 1 ? -1.0f : 1.0f);
     }

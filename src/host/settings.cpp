@@ -36,6 +36,11 @@ void Settings::load() {
         else if (std::strcmp(line, "screen") == 0) aspect = std::atoi(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
         else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(std::atoi(value), 0, 2);
         else if (std::strcmp(line, "fit") == 0) fit = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "fov") == 0) {  // (percent: the nearest of kFovs)
+            const int pc = std::atoi(value);
+            for (int i = 0; i < kFovCount; ++i)
+                if (std::abs(kFovs[i] - pc) < std::abs(kFovs[fov] - pc)) fov = i;
+        }
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = std::atoi(value);
@@ -65,6 +70,7 @@ bool Settings::save() const {
     }
     std::fprintf(f, "aa=%d\nvibration=%d\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
                  vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
+    std::fprintf(f, "fov=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)]);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
