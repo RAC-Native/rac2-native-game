@@ -1795,12 +1795,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         // from the target being drawn each triangle sees what the ones before it drew: those made here, one by one)
         bool cpu = !tie_gpu_ || tie_base(*p.tie->t) == UINT32_MAX;
         if (!cpu && bits(p.st.prim, 4, 1) != 0) {
-            const std::uint64_t tex0 = p.st.tex0;
-            const std::uint32_t tbp = bits(tex0, 0, 14);
-            Rt* src = rt_at(tbp * 256);
-            if (src != nullptr && tex_drawn(gs, *src, tbp, bits(tex0, 14, 6), bits(tex0, 20, 6), 1 << std::min(10u, bits(tex0, 26, 4)),
-                                            1 << std::min(10u, bits(tex0, 30, 4))))
-                cpu = src == rt_at(bits(p.st.frame, 0, 9) * 32 * 256);
+            // (the target being drawn: one by one even while the texels are still clean -- the first triangles dirty them; any
+            // other target's texels are copied whole further on)
+            const Rt* src = rt_at(bits(p.st.tex0, 0, 14) * 256);
+            cpu = src != nullptr && src == rt_at(bits(p.st.frame, 0, 9) * 32 * 256);
         }
         if (cpu) {
             draw_tie_cpu(gs, p);
