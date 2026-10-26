@@ -33,6 +33,10 @@ bool decode_packet(const std::vector<std::uint8_t>& b, std::size_t table, std::s
     }
     // the unpack header (0x20): +3 the strips, +4..7 the lists' end markers (0: no such list)
     const std::uint8_t nstrips = b[d + 0x23];
+    if (d + 0x2c + 4u * nstrips > b.size()) {  // (the strips' table: 4 bytes a strip)
+        error = "a tie packet's strips past the data";
+        return false;
+    }
     const std::uint8_t marker[4] = {b[d + 0x24], b[d + 0x25], b[d + 0x26], b[d + 0x27]};
     // the vertices: singles and duals two quadwords (s16 x y z slot, s t q slot2), morphing ones three (x y z slot, the delta,
     // s t q slot2); each list up to the vertex whose slot is its marker, plus those the program's pipelined loop has loaded
