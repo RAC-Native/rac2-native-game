@@ -610,11 +610,11 @@ def run_logged(cmd, log):
 
 
 MRP_ASSETS = ROOT / "assets" / "generated" / "mrp"  # (docs/formats/level-core.md: the MRP's assets, from the disc)
-MRP_ASSETS_VERSION = "2"  # (bumped when the export changes: the assets are written again)
+MRP_ASSETS_VERSION = "3"  # (bumped when the export changes: the assets are written again)
 
 
 def export_assets(iso, force):
-    """The MRP's assets (each level's textures and world: ties, shrubs, tfrags) written from the disc by rac2-extract."""
+    """The MRP's assets (each level's textures, world -- ties, shrubs, tfrags -- and mobys) written from the disc by rac2-extract."""
     stamp = MRP_ASSETS / "version.txt"
     extract = BUILD_DIR / ("rac2-extract.exe" if WINDOWS else "rac2-extract")
     if not force and stamp.exists() and stamp.read_text().strip() == MRP_ASSETS_VERSION:

@@ -244,6 +244,7 @@ void make_moby_plan(TieTemplate& t) {
 TieSink g_tie_sink = nullptr;
 TieInternHook g_tie_intern_hook = nullptr;
 MobySink g_moby_sink = nullptr;
+MobyChunkHook g_moby_chunk_hook = nullptr;
 
 int moby_draw_mode() {
     static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW")) : 0;

@@ -68,9 +68,10 @@ Each phase is a branch and a pull request, checked against the GS replica before
    - *3.2 The world's classes* (done): tie and shrub classes decoded from the disc as their programs have them in VU1
      memory (their lists, strips and textures), the tfrags as rac1-native's block (their images from their VIF lists),
      in each level's `world.mrpw`, proved against the hand ports' templates and the tfrag records.
-   - *3.3 The mobys' classes*: the vertex data for the GPU skinning, the joints, the packets traced through the moby
-     program, every LOD.
-   - *3.4 The rest*: the sky, the hero's textures (another WAD), the particles' and effects' textures.
+   - *3.3 The mobys' classes* (done): each level's moby classes (every LOD's packets: the VIF list of the chunk, the
+     skinning's vertex data), proved against the skinning's parts and the hand port's chunks.
+   - *3.4 The rest*: the hero and its gadgets (`ARMOR.WAD`, `GADGET.WAD`: their classes and textures), the sky, the
+     particles' and effects' textures, the joints' bind data if the renderer needs it.
 4. **The MRP's own frame**, in two steps (agreed: B, then A).
 
    **B: the records drawn inside the GS replica's drawing (VkGs), as the ties are.**
