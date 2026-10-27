@@ -108,8 +108,13 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   57 % of the GS stage's time; `RAC2_XFER_WAIT_LOG=<n>` prints the first n that wait and why): every frame two 64 x 64 CT24
   uploads, at blocks 0x2b40 and 0x1e80 (from the front end on), into memory inside a render target, whose rows an earlier
   upload marked (`Pending`) and a draw still queued samples ("hot"): the replica's memory is overwritten at once, so the
-  transfer waits until that draw has decoded its texture. The fix to come: the queued reader's texture taken before the
-  upload overwrites it (a copy of the hot rows for it, or its decode on the GS thread), so the transfer needs no wait.
+  transfer waits until that draw has decoded its texture. Tried (2026-10-27, not kept): a copy of the memory for the queued
+  readers of hot pending rows (VkGs::apply_pending reading it), so those transfers go on at once. The pictures were the same
+  (levels 1, 4, 22, 17 of 17) and those waits gone, but in the level they are not the ones that cost: there the waits are
+  0.71 a vsync (37 % of the GS stage's time) either way, T8 textures uploaded at block 0x3147 (256 x 256, 256 x 128) inside a
+  target, whose readers are textures decoded again at their draw (`g_reread`) and the target's rows downloaded for a texture
+  (`g_dl_rows`): a write after a write the drawing makes, which a copy does not answer. The fix there is the
+  render-to-texture's own: the target's rows sampled from its image (no download), the upload applied to the image.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

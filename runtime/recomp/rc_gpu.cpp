@@ -1502,7 +1502,8 @@ void gpu_install() {
                 uint64_t pend = 0;
                 for (const Pending& q : g_pending)
                     if (q.hlo < m.hi && q.hhi > m.lo) pend = std::max(pend, q.hitem);
-                std::fprintf(stderr, "[xfer-wait]   download %d (item %llu), dl rows item %llu, pending item %llu\n", g_download ? 1 : 0,
+                std::fprintf(stderr, "[xfer-wait]   reread item %llu, download %d (item %llu), dl rows item %llu, pending item %llu\n",
+                             static_cast<unsigned long long>(hazard_item(g_reread, m.lo, m.hi)), g_download ? 1 : 0,
                              static_cast<unsigned long long>(g_download_item), static_cast<unsigned long long>(hazard_item(g_dl_rows, m.lo, m.hi)),
                              static_cast<unsigned long long>(pend));
             }
