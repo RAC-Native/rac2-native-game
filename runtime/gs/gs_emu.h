@@ -65,6 +65,9 @@ struct Primitive {
     DrawState st;
     std::vector<Vertex> v;  // 2 (line, sprite) or 3 (triangle)
     std::shared_ptr<const TexImage> tex;  // textured: its texture at the kick (mipmapped: level mip_lo)
+    // (host) textured, `tex` not decoded: the backend reads the texture from a frame it holds (set_tex_frame_hook) -- the
+    // game's copies of its frame
+    bool tex_frame = false;
     // mipmapped (TEX1 MXL > 0): the levels mip_lo + 1 .. mip_lo + mip_n its pixels may sample (the
     // GS picks the level per pixel from Q), their TEX0 (base / width / size of the level)
     int mip_lo = 0, mip_n = 0;
@@ -473,6 +476,10 @@ void set_upload_hook(UploadHook hook);
 // bytes are all in the local memory now, before any later primitive. nullptr: none.
 using UploadDoneHook = void (*)();
 void set_upload_done_hook(UploadDoneHook hook);
+// Host: whether a GPU backend reads the texture TEX0 `tex0` of a primitive kicked now from a frame it holds, so that the
+// replica need not decode it (a 32-bit texture from a 32-bit frame's page: the game's copies of its frame). nullptr: none.
+using TexFrameHook = bool (*)(uint64_t tex0);
+void set_tex_frame_hook(TexFrameHook hook);
 // (testing) each texture the replica decodes anew (its TEX0, the image)
 using DecodeHook = void (*)(uint64_t tex0, const TexImage& img);
 void set_decode_hook(DecodeHook hook);

@@ -540,6 +540,7 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
 
 namespace {
 DecodeHook g_decode_hook = nullptr;  // (testing: set_decode_hook)
+TexFrameHook g_tex_frame_hook = nullptr;
 }  // namespace
 
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
@@ -968,6 +969,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
             continue;
         }
         Primitive& p = kick_;
+        p.tex_frame = false;
         p.st = st;
         p.tex.reset();
         p.mip_lo = p.mip_n = 0;
@@ -1036,6 +1038,7 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
+        p.tex_frame = false;
         fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
         p.type = 9;
         p.v.clear();
@@ -1108,6 +1111,7 @@ void Gs::tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& dp, uint32_t st
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
+        p.tex_frame = false;
         fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
         p.type = 10;
         p.v.clear();
@@ -1249,6 +1253,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
         Primitive local;
         Primitive& p = prim_sink_ ? kick_ : local;
+        p.tex_frame = false;
         if (prim_sink_) {
             p.st = DrawState{};
             p.tex.reset();
@@ -1274,7 +1279,10 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 }
                 mip_textures(p, lo, hi);
             }
-            p.tex = texture_at_kick(s.tex0, s.texa);
+            // (a texture the backend reads from a frame it holds: not decoded -- a frame's 512 x 448 pixels, again whenever an
+            // upload changed the memory)
+            if (g_tex_frame_hook != nullptr && !mipmapped(s) && g_tex_frame_hook(s.tex0)) p.tex_frame = true;
+            else p.tex = texture_at_kick(s.tex0, s.texa);
         }
         if (!bits(prim, 3, 1))  // flat: the last vertex's colour
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
@@ -2072,6 +2080,7 @@ StoreImageHook g_store_image_hook = nullptr;
 }  // namespace
 void set_upload_hook(UploadHook hook) { g_upload_hook = hook; }
 void set_upload_done_hook(UploadDoneHook hook) { g_upload_done_hook = hook; }
+void set_tex_frame_hook(TexFrameHook hook) { g_tex_frame_hook = hook; }
 
 void Gs::end_upload() {
     xfer_ = false;

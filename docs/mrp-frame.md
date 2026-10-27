@@ -91,7 +91,8 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   buffering keeps its pictures). At the vsync that shows a buffer, its MRP target is the picture.
 - **The game's copies:** the game draws its 3D into a back buffer, then copies it to the shown one with 2D sprites (its
   effects on the way). A texture read from a buffer the MRP draws is read from that buffer's MRP target
-  (`mrp_source`), so the copies carry the MRP's 3D.
+  (`mrp_source`), so the copies carry the MRP's 3D; the replica no longer decodes those textures at all (below, "The game's
+  copies of its frame").
 - **The world's EE side:** the three world passes are hand ports now (docs/image-table.md, "The world passes"), proved
   equal to the generated code; the MRP still takes the world from the VU1 stage (the tie / shrub hand ports' records,
   the tfrag records), not from the passes. The passes are where the MRP's own world decisions (rac1's `world_pass`,
@@ -128,6 +129,16 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   second; the GS stage 99 % -> 50 % busy, the drawing 92 % -> 99 % (now the bottleneck); transfers waiting 1.0 -> 0 a vsync; the
   uploads' GS time 4.2 -> 0.27 ms a vsync. Pictures (every 100 vsyncs from 3,300, levels 1, 4, 22 and level 4 at 32:9) 17 of
   17 the same each; `RAC2_RACE_CHECK=1` on levels 1 and 22: nothing.
+  **The game's copies of its frame** (the sprites above: the frame's 512 x 448 read as a CT32 texture) cost the GS stage, not the
+  drawing: the replica decoded the frame's texels at each copy's kick (`texture_at_kick`, 32 % of its thread's samples on level
+  1), again whenever an upload had changed the memory -- and VkGs then read the copy from the target's image (`mrp_source`),
+  never from that decode. Now the GS stage asks first (`gs::set_tex_frame_hook`, rc_gpu.cpp's `tex_frame`): a 32-bit texture
+  from a 32-bit target's page, as wide as it or inside one page, not mipmapped, is left undecoded (`Primitive::tex_frame`), and
+  VkGs reads it from the target's image (the MRP's for a frame it draws) whether the GPU drew its rows or not -- rows it did
+  not draw hold the memory's bytes (VkGs's own copy of them, above). A texture so left that VkGs holds no such target for is
+  decoded at the draw (said on stderr; not seen). Level 1, vsyncs 4,200 .. 4,900, two runs each: the sprites' GS time 2.1 ..
+  2.5 -> 0.11 .. 0.15 ms a vsync, the GS replica's 4.2 .. 5.0 -> 2.3 .. 3.3; pictures (levels 1, 4, 22, 4 at 32:9) 17 of 17
+  the same each; `RAC2_RACE_CHECK=1` on levels 1 and 22: nothing.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

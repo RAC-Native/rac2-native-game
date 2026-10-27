@@ -704,6 +704,24 @@ void note_target(const gs::Primitive& p) {
     }
 }
 
+// (the replica's thread, gs::set_tex_frame_hook) a 32-bit texture from a 32-bit target's page, as wide as it or inside one page
+// (note_reread's first case, every target there so): VkGs reads it from the target's image -- the MRP's, for a frame it draws
+// (mrp_source) -- whether the GPU drew its rows or not, so the replica does not decode it. The game's copies of its frame:
+// on level 1 a frame's 512 x 448 texels decoded again for each copy whenever an upload had changed the memory.
+bool tex_frame(uint64_t tex0) {
+    if (!g_gs_thread.split()) return false;
+    const uint32_t tbp = static_cast<uint32_t>(tex0 & 0x3fff), tbw = static_cast<uint32_t>((tex0 >> 14) & 0x3f), tpsm = static_cast<uint32_t>((tex0 >> 20) & 0x3f);
+    const bool one_page = ((tex0 >> 26) & 0xf) <= 6 && ((tex0 >> 30) & 0xf) <= 5;
+    if (tpsm > 0x01) return false;
+    bool any = false;
+    for (const Target& t : g_targets) {
+        if (tbp * 256 < t.lo || tbp * 256 >= t.hi) continue;
+        if (t.psm > 0x01 || !(tbw == t.fbw || one_page) || (tbp * 256 - t.lo) % 8192 != 0 || !g_backend->frame_texture(tpsm, t.psm)) return false;
+        any = true;
+    }
+    return any;
+}
+
 MemRange tex_range(uint64_t tex0) {
     // (its rows from TBP, one page more: a texture wider than TBW, or starting inside a page)
     const uint32_t th = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 30) & 0xf));
@@ -1554,6 +1572,7 @@ void gpu_install() {
             if (target) g_upload_open = {true, {bp, bw, psm, x, y, w, h}, mlo, mhi};
         });
         gs::set_upload_done_hook([] { upload_bytes_handed(); });
+        gs::set_tex_frame_hook(tex_frame);
     }
     HwGsLink link;
     link.finish_count = [] {

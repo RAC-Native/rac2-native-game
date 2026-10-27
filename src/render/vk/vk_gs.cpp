@@ -522,6 +522,7 @@ private:
     bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr;
     bool no_rt16_ = std::getenv("RAC2_NO_RT16_TEX") != nullptr;  // (testing) 16-bit textures inside 16-bit frames downloaded
     std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
+    std::uint64_t st_frame_decodes_ = 0;  // the textures left to a frame (p.tex_frame) decoded at the draw all the same
     std::uint64_t st_break_[9] = {};
     std::uint64_t st_prims_ = 0, st_draws_ = 0, st_tex_up_ = 0, st_copies_ = 0, st_fetches_ = 0, st_t8_ = 0, st_downloads_ = 0, st_rows_up_ = 0;
     std::uint64_t vsyncs_ = 0;
@@ -2226,7 +2227,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const std::uint32_t fbmsk = bits(s.frame, 32, 32);
     if (fbw == 0 || !(is32(fpsm) || is16(fpsm))) return;
     const bool tme_reg = bits(s.prim, 4, 1) != 0;
-    if (tme_reg && p.tex == nullptr) return;
+    if (tme_reg && p.tex == nullptr && !p.tex_frame) return;
     const std::size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
     if (p.v.size() < need && !tie && !tfrag) return;
     // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
@@ -2304,7 +2305,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), tpsm = bits(tex0, 20, 6);
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
         Rt* src = mrp_source(rt_at(tbp * 256));
-        if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th)) src = nullptr;
+        // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
+        // the GPU did not draw, which hold the memory's bytes, mem_)
+        if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
         if (src != nullptr) {
@@ -2466,6 +2469,16 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 }
                 img = redecoded.get();
             }
+        }
+        if (p.tex_frame && !from_rt && redecoded == nullptr) {
+            // (left to a frame this side does not hold as such -- a target its GS stage knew of and this one never made, or made in
+            // another format: decoded here, a read of the memory the GS stage did not keep for it)
+            if (st_frame_decodes_++ < 4)
+                std::fprintf(stderr, "[gs-vk] a texture left to the frame decoded at the draw (tex0 %llx, target %s)\n", static_cast<unsigned long long>(tex0),
+                             src != nullptr ? "of another layout" : "none");
+            MemLock lock(mem_mu_);
+            redecoded = gs.texture_at_kick(tex0, s.texa);
+            img = redecoded.get();
         }
         if (!from_rt && redecoded == nullptr) {
             // a texture that starts outside the targets but runs into one the GPU drew (a T8 texture over a 16-bit render:
@@ -3093,6 +3106,7 @@ void VkGs::draw_split(gs::Gs& gs, const gs::Primitive& p) {
     o.type = 3;
     o.st = p.st;
     o.tex = p.tex;
+    o.tex_frame = p.tex_frame;
     o.mip_lo = p.mip_lo;
     o.mip_n = p.mip_n;
     for (int l = 0; l < 3; ++l) {
