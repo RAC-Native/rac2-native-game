@@ -2,9 +2,11 @@
 """The report of a RAC2_SAMPLE_PROF file (src/profiler/sample_prof.cpp): the functions by their own samples (self) and by
 the samples they are on the stack of (total), symbolised with addr2line from the run's /proc/self/maps.
 
-    tools/profile/sample_report.py <file> [--top N] [--under FUNC]
+    tools/profile/sample_report.py <file> [--top N] [--under FUNC] [--children FUNC]
 
---under FUNC: only the samples whose stack holds a function containing FUNC (its callees' report)."""
+--under FUNC: only the samples whose stack holds a function containing FUNC (its callees' report).
+--children FUNC: the samples under FUNC (its outermost frame) split by the function it called (the dispatch's own frames,
+rc::call and the ports' trampolines, skipped), and FUNC's own."""
 import argparse
 import collections
 import subprocess
@@ -17,6 +19,7 @@ def main():
     ap.add_argument("--top", type=int, default=40)
     ap.add_argument("--under", default=None)
     ap.add_argument("--stacks", type=int, default=0, help="print that many of the counted samples' stacks")
+    ap.add_argument("--children", default=None)
     a = ap.parse_args()
     maps, samples, header = [], [], ""
     with open(a.file) as f:
@@ -61,7 +64,8 @@ def main():
     def name(addr):
         path, off = where(addr - 1)
         return names.get((path, off), hex(addr))
-    selfc, totalc = collections.Counter(), collections.Counter()
+    selfc, totalc, childc = collections.Counter(), collections.Counter(), collections.Counter()
+    hop = ("rac2::rc::call(", "rac2_ctx_trampoline", "site<", "rc::lookup", "port_trampoline", "check_trampoline")
     n = 0
     for s in samples:
         # (the handler's own frames: backtrace, the signal trampoline)
@@ -78,12 +82,24 @@ def main():
             for f in frames[:24]:
                 print("    " + f[:150])
         selfc[frames[0]] += 1
+        if a.children:
+            at = [i for i, f in enumerate(frames) if a.children in f]
+            if at:
+                i = at[-1] - 1
+                while i >= 0 and any(h in frames[i] for h in hop):
+                    i -= 1
+                childc[frames[i] if i >= 0 else "(itself)"] += 1
         for f in set(frames):
             totalc[f] += 1
     print(header, "-", n, "samples counted" + (" under " + a.under if a.under else ""))
     print("\n== self")
     for f, c in selfc.most_common(a.top):
         print("%6.1f%%  %s" % (100.0 * c / max(n, 1), f[:160]))
+    if a.children:
+        m = sum(childc.values())
+        print("\n== under %s (%d samples, %.1f%%), by its callee" % (a.children, m, 100.0 * m / max(n, 1)))
+        for f, c in childc.most_common(a.top):
+            print("%6.1f%%  %s" % (100.0 * c / max(n, 1), f[:160]))
     print("\n== total")
     for f, c in totalc.most_common(a.top):
         print("%6.1f%%  %s" % (100.0 * c / max(n, 1), f[:160]))

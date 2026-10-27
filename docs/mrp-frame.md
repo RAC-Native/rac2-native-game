@@ -95,7 +95,10 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
 - **The world's EE side:** the three world passes are hand ports now (docs/image-table.md, "The world passes"), proved
   equal to the generated code; the MRP still takes the world from the VU1 stage (the tie / shrub hand ports' records,
   the tfrag records), not from the passes. The passes are where the MRP's own world decisions (rac1's `world_pass`,
-  `WorldVisible`: LOD, draw distance, the instances drawn without their chains) can go next.
+  `WorldVisible`: LOD, draw distance, the instances drawn without their chains) can go next. What that would save now
+  (`RAC2_PASS_STATS`, `RAC2_GPU_GS=1`, vsyncs 4,200 .. 4,900, ms a vsync): the world's three programs take 1.06 of the VU1
+  stage's 4.4 and 0.50 of the replica's 5.2 on level 1, 1.01 and 0.96 (of 3.7 and 7.5) on level 22; their drawing (1.75,
+  2.34) stays. The replica's heaviest is the EE's GIF path (3.5 / 5.8 ms: the 2D, the effects, the textures' uploads).
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

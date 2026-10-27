@@ -64,5 +64,29 @@ per VU1 program on each thread), `RAC2_THREAD_STATS` (the stages' load a second,
 | `RAC2_SAMPLE_THREAD=<name>` | the thread, by its `prof::thread_name` ("drawing" by default; "game", "GS replica", "VU1 stage") |
 | `RAC2_SAMPLE_FROM=<vsync>` | only from that vsync on (in a level, not the boot) |
 
-`tools/profile/sample_report.py <file> [--under FUNC] [--stacks N]` adds the samples up by function (self, total);
+`tools/profile/sample_report.py <file> [--under FUNC] [--children FUNC] [--stacks N]` adds the samples up by function (self,
+total; `--children`: the samples under a function by the function it called, the dispatch's frames skipped);
 `tools/profile/sample_callers.py <file> <FUNC>` gives the source lines a function is called from.
+
+In `rac2-boot` the game's thread is named `game (rac2-boot)` (`RAC2_SAMPLE_THREAD="game (rac2-boot)"`), and only with
+`RAC2_GPU_GS=1` do the GS threads run apart from it: without it the replica draws on the game's thread and its "Game code"
+holds the drawing too.
+
+### Aranos's game thread (2026-10-27)
+
+Level 0 (Aranos), the scripted pad without a warp, `RAC2_GPU_GS=1 RAC2_RENDERER=mrp`, unpaced; samples of the game's thread
+from vsync 6,000 to 9,000 (32,134, 95 % in the overlay's main loop; the profiler's game code 4.6 .. 5.2 ms a vsync, at most
+9 .. 21 ms; the 17 ms of the window's runs were not seen here). Functions named by their level01 copy (found by their code,
+the addresses masked), the rac1 names where the code is rac1's:
+
+| share of the game thread | level00 / level01 | what |
+|---|---|---|
+| 53 % | 0x2e6348 / 0x2dba90 | the frame gate: render_frame |
+| 20 % (in render_frame) | 0x2dd048 / 0x2d2818 | the moby skinning (VU0's skinning program on the micro interpreter: 11 %) |
+| 6 % (in render_frame) | | the MRP's skinning records (`moby_skin_record`, the native mobys' reference) |
+| 5 % (in render_frame) | 0x3119d8 / 0x3077e8 | moby_shadows |
+| 37 % | 0x36f488 / 0x3656a8 | the update driver; under it 0x2a6dd0 (15.6 %) and 0x2d9b70 -> 0x2d8250 / 0x2cf340 -> 0x2cda20 (12.7 %, not identified) |
+| 12 % | 0x2de4b0 / 0x2d3c80 | rac1's `segment_collide_v` (0x1efc70): the collision segment test, from the hero's and the mobys' updates |
+| 6 % | 0x2df510 / 0x2d4ce0 | rac1's `sphere_collide_v` (0x1f0d60), mostly from Aranos's own module (0x4240d8) |
+| 4 % | dma_send | the frame's chain handed to the VU1 stage |
+| about 3 % | the world passes' culls | |
