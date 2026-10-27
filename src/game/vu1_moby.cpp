@@ -29,6 +29,7 @@
 // The VU's arithmetic exactly (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results clamped.
 #include "game/vu1_moby.h"
 
+#include <runtime/mrp/moby_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu_native_fast.h>
 
@@ -533,6 +534,24 @@ const mrp::TieDraw& record(const VUState& s, uint32_t b, const Template& t, cons
     const size_t n = t.occ.size();
     d.mv.resize(n * 8);
     d.col.resize(n);
+    d.lit = nullptr;
+    // (the lighting left to the GPU) the light rows of the job the first normal names; per vertex an entry: its normal, or (a
+    // colour, or another job's normal) its colour
+    const float(*light)[4] = nullptr;
+    uint32_t tag = 0;
+    int16_t entry[kVerts];
+    for (size_t i = 0; i < n && light == nullptr; ++i) {
+        const uint32_t* c = qw(s, b + kCol + t.occ[i].vert);
+        if (mrp::moby_lit(c) && (light = mrp::moby_lit_job(c[3])) != nullptr) tag = c[3];
+    }
+    uint8_t alpha = 0;
+    if (light != nullptr && mrp::light_alpha(light, alpha)) {
+        d.lit = std::make_shared<mrp::MobyLight>();
+        std::memcpy(d.lit->light, light, sizeof d.lit->light);
+        std::fill(entry, entry + kVerts, -1);
+    } else {
+        light = nullptr;
+    }
     for (size_t i = 0; i < n; ++i) {
         const Occ& o = t.occ[i];
         uint32_t* v = &d.mv[i * 8];
@@ -540,10 +559,35 @@ const mrp::TieDraw& record(const VUState& s, uint32_t b, const Template& t, cons
         v[3] = o.flags;
         std::memcpy(v + 4, qw(s, b + kStq + o.vert), 12);
         v[7] = 0;
-        const uint32_t* c = qw(s, b + kCol + o.vert);
-        d.col[i] = (c[0] & 0xff) | (c[1] & 0xff) << 8 | (c[2] & 0xff) << 16 | (c[3] & 0xff) << 24;
+        uint32_t c[4];
+        std::memcpy(c, qw(s, b + kCol + o.vert), 16);
+        if (light == nullptr) {
+            if (mrp::moby_lit(c)) mrp::moby_lit_resolve(c);
+            d.col[i] = (c[0] & 0xff) | (c[1] & 0xff) << 8 | (c[2] & 0xff) << 16 | (c[3] & 0xff) << 24;
+            continue;
+        }
+        std::vector<uint32_t>& nrm = d.lit->nrm;
+        if (entry[o.vert] < 0) {
+            entry[o.vert] = static_cast<int16_t>(nrm.size() / 4);
+            if (mrp::moby_lit(c) && c[3] == tag) {
+                nrm.insert(nrm.end(), {c[0], c[1], c[2], 0});
+            } else {
+                if (mrp::moby_lit(c)) mrp::moby_lit_resolve(c);
+                nrm.insert(nrm.end(), {mrp::kMobyLitColour, (c[0] & 0xff) | (c[1] & 0xff) << 8 | (c[2] & 0xff) << 16 | (c[3] & 0xff) << 24, 0, 0});
+            }
+        }
+        const uint32_t* e = &nrm[static_cast<size_t>(entry[o.vert]) * 4];
+        const uint32_t a = e[0] == mrp::kMobyLitColour ? e[1] >> 24 : alpha;
+        d.col[i] = a << 24 | static_cast<uint32_t>(entry[o.vert]);
     }
     return d;
+}
+// (the lighting left to the GPU) the chunk's colours that hold normals made the colours, where the program reads them
+void resolve_lit(VUState& s, uint32_t b) {
+    for (uint32_t i = 1; i < kVerts; ++i) {
+        uint32_t* c = qw(s, b + kCol + i);
+        if (mrp::moby_lit(c)) mrp::moby_lit_resolve(c);
+    }
 }
 // (RAC2_MRP_MOBY_DRAW=2) a kicked packet against the one the record makes: the words the GS reads
 void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const uint8_t* made, size_t q0) {
@@ -573,10 +617,17 @@ Counts counts() { return {g_built.load(), g_drawn.load(), g_refused.load()}; }
 // orig: (vu1) program 7cd6461a1108d0ef / 3da36d8b839afe72, start 0x00e (0x25c .. 0x399, 0x0e5 .. 0x0ed)
 bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     static const bool off = std::getenv("RAC2_VU1_MOBY") != nullptr && std::atoi(std::getenv("RAC2_VU1_MOBY")) == 0;
-    if (off) return false;
     const uint32_t b = (s.xtop - 0x164) & 0xffff;
+    const bool lit = mrp::moby_light_deferred();
+    if (off) {
+        if (lit) resolve_lit(s, b);
+        return false;
+    }
     Walk w;
-    if (!walk(s, b, w)) return false;
+    if (!walk(s, b, w)) {
+        if (lit) resolve_lit(s, b);
+        return false;
+    }
     if (mrp::g_moby_chunk_hook != nullptr) mrp::g_moby_chunk_hook(s.mem.data(), b);
     const Key k = key_of(s, b, w);
     Cache& c = cache();
@@ -589,7 +640,10 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
         it = c.emplace(k, std::move(t)).first;
     }
     const Template& t = *it->second;
-    if (!t.ok) return false;
+    if (!t.ok) {
+        if (lit) resolve_lit(s, b);
+        return false;
+    }
     g_drawn.fetch_add(1, std::memory_order_relaxed);
     const Consts cs = consts(s, b);
     // (the MRP: the chunk handed on as its record; the vertices' words left as they were in VU memory -- the GS reads them from
@@ -603,7 +657,8 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
                          static_cast<unsigned long long>(g_planned.load()), static_cast<unsigned long long>(g_built.load()),
                          static_cast<unsigned long long>(g_refused.load()));
     }
-    const bool sink = mrp_mode == 1 && mrp::g_moby_sink != nullptr;
+    const bool sink = (mrp_mode == 1 || mrp_mode == 3) && mrp::g_moby_sink != nullptr;
+    if (lit && !sink) resolve_lit(s, b);
     if (sink) {
         mrp::g_moby_sink(record(s, b, t, cs));
         g_records.fetch_add(1, std::memory_order_relaxed);
@@ -617,13 +672,23 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     ent.resize(t.entry.size());
     for (size_t i = 0; i < t.entry.size(); ++i) ent[i] = qw(s, t.entry[i].first)[t.entry[i].second];
     const uint32_t vf12w = s.vf[12].u[3];
+    bool exact = true;  // (false: the kicked packets' words, which the record replaces)
     auto value = [&](const Word& w, uint32_t keep) -> uint32_t {
         switch (w.kind) {
         case kConst: return w.value;
         case kEntry: return ent[w.occ];
         case kVf12w: return vf12w;
         case kSt: return sink ? keep : outs[w.occ].st[w.lane];
-        case kColour: return qw(s, b + kCol + t.occ[w.occ].vert)[w.lane];
+        case kColour: {
+            // (the record's: the packets' words left as they are, as the positions'; a register's or the rest's the colour)
+            const uint32_t* c = qw(s, b + kCol + t.occ[w.occ].vert);
+            if (!mrp::moby_lit(c)) return c[w.lane];
+            if (!exact) return keep;
+            uint32_t r[4];
+            std::memcpy(r, c, 16);
+            mrp::moby_lit_resolve(r);
+            return r[w.lane];
+        }
         case kXyz: return sink ? keep : outs[w.occ].xyz[w.lane];
         case kFog: return cs.fog;
         case kFogAdc: return cs.fog_adc;
@@ -643,7 +708,9 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     }
     size_t q0 = 0;
     for (const Kicked& kd : t.kicks) {
+        exact = !sink;
         put(kd.quads);
+        exact = true;
         if (mrp_mode == 2) check(s, kd, *t.mt, made.data(), q0);
         q0 += kd.quads.size();
         if (!sink) kick(kd.addr);

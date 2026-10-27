@@ -11,7 +11,7 @@
 
 namespace rac2::render {
 
-std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs.cpp)
+std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs_device.cpp)
 
 namespace {
 
@@ -36,7 +36,7 @@ public:
         vkEnumerateInstanceExtensionProperties(nullptr, &n, avail.data());
         std::vector<const char*> exts;
         VkInstanceCreateFlags flags = 0;
-        if (has_ext(avail, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {  // (MoltenVK: a portability driver)
+        if (has_ext(avail, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {  // (a portability driver: not fully conformant)
             exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
             flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
         }

@@ -185,7 +185,7 @@ private:
 
 // --- the draw stage -------------------------------------------------------------------------------------------------
 // The GS stage split in two: the GS replica (GIF data -> primitives, their textures decoded at the kick) on the GS stage's
-// thread, the backend's drawing (VkGs::draw, the uploads' and the stores' bookkeeping, the vsync's present) on this one,
+// thread, the backend's drawing (GsCore::draw, the uploads' and the stores' bookkeeping, the vsync's present) on this one,
 // fed copies of the primitives in batches. They share the local memory:
 //  - the replica writes it (an IMAGE transfer, host -> local) only with this stage idle: the upload hook hands the
 //    upload on and waits; a local -> host transfer (the store hook) the same, then reads it;
@@ -623,7 +623,7 @@ MemRange mem_range(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t y, uint32_t 
 }
 
 // (the sink) the buffer a primitive draws into, as the backend's target holds it: from FBP, its rows down to the
-// primitive's lowest inside the scissor (`VkGs::draw`, `VkGs::target`)
+// primitive's lowest inside the scissor (`GsCore::draw`, `GsCore::target`)
 void note_target(const gs::Primitive& p) {
     const gs::DrawState& s = p.st;
     const uint32_t fbw = static_cast<uint32_t>((s.frame >> 16) & 0x3f), psm = static_cast<uint32_t>((s.frame >> 24) & 0x3f);
@@ -746,7 +746,7 @@ bool note_reread(const gs::Primitive& p) {
             }
         // (starting outside every target, or in rows of one the GPU did not draw: the backend downloads, and decodes again,
         // only when its blocks -- and its CLUT's -- lie in drawn rows; then the rows of pages they lie in)
-        // (VkGs::tex_drawn's span, a page more)
+        // (GsCore::tex_drawn's span, a page more)
         const uint32_t tpw = tpsm <= 0x02 || tpsm == 0x0a || upper || tpsm >= 0x30 ? 64 : 128;
         const uint32_t tph = tpsm <= 0x01 || upper ? 32 : tpsm == 0x02 || tpsm == 0x0a || tpsm >= 0x30 ? 64 : tpsm == 0x14 ? 128 : 64;
         const uint32_t tppr = std::max(1u, tbw * 64 / tpw), twid = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 26) & 0xf));
@@ -806,7 +806,7 @@ bool note_reread(const gs::Primitive& p) {
             keep(r);
             if (clut) keep(c);
             touch = true;
-            // the rows a download for it rewrites: the targets' whole rows of pages over its pages (VkGs::draw_split's
+            // the rows a download for it rewrites: the targets' whole rows of pages over its pages (GsCore::draw_split's
             // spans, a page row more), and over its CLUT
             const bool t32 = tpsm <= 0x01 || upper, t16 = tpsm == 0x02 || tpsm == 0x0a || tpsm == 0x30 || tpsm == 0x31 || tpsm == 0x32 || tpsm == 0x3a;
             const uint32_t pw = t32 || t16 ? 64 : 128, ph = t32 ? 32 : t16 ? 64 : tpsm == 0x14 ? 128 : 64;
@@ -876,9 +876,10 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
 }
 
 // (the MRP, mrp::g_moby_sink: the VU1 stage's thread) a moby chunk handed on as its record: its template, numerator, fogs, serial and
-// occurrences' count, rows and offset (seven quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword)
+// occurrences' count, rows and offset, the lighting's entries (eight quadwords), its occurrences (two quadwords each), its colours
+// (RGBA, four to a quadword); with its lighting left to the GPU (TieDraw::lit) then the light rows and the entries
 void moby_put(const mrp::TieDraw& d) {
-    alignas(16) uint32_t head[28] = {};
+    alignas(16) uint32_t head[32] = {};
     const uint64_t t = reinterpret_cast<uintptr_t>(d.t);
     head[0] = static_cast<uint32_t>(t);
     head[1] = static_cast<uint32_t>(t >> 32);
@@ -893,17 +894,25 @@ void moby_put(const mrp::TieDraw& d) {
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), d.m.r2);
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[20]), d.m.r3c);
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[24]), d.off);
+    const size_t ne = d.lit != nullptr ? d.lit->nrm.size() / 4 : 0;
+    head[28] = static_cast<uint32_t>(ne);
+    head[29] = d.lit != nullptr ? 1 : 0;
     const size_t n = d.t->nocc;
+    const size_t cq = (n + 3) / 4 * 4;
     thread_local std::vector<uint32_t> body;
-    body.assign(n * 8 + (n + 3) / 4 * 4, 0);
+    body.assign(n * 8 + cq + (d.lit != nullptr ? 32 + ne * 4 : 0), 0);
     std::memcpy(body.data(), d.mv.data(), n * 32);
     std::memcpy(body.data() + n * 8, d.col.data(), n * 4);
-    g_gs_thread.gs_.put(Stage::kMoby, head, 7, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+    if (d.lit != nullptr) {
+        std::memcpy(body.data() + n * 8 + cq, d.lit->light, 128);
+        std::memcpy(body.data() + n * 8 + cq + 32, d.lit->nrm.data(), ne * 16);
+    }
+    g_gs_thread.gs_.put(Stage::kMoby, head, 8, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
 }
 // (the GS stage's thread) a record of moby_put back as a chunk
 std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
     auto in = std::make_shared<mrp::TieDraw>();
-    uint32_t head[28];
+    uint32_t head[32];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
     in->num = head[2];
@@ -917,9 +926,16 @@ std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
     in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[20]));
     in->off = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[24]));
     in->mv.resize(n * 8);
-    std::memcpy(in->mv.data(), d + 7 * 16, n * 32);
+    std::memcpy(in->mv.data(), d + 8 * 16, n * 32);
     in->col.resize(n);
-    std::memcpy(in->col.data(), d + 7 * 16 + n * 32, n * 4);
+    std::memcpy(in->col.data(), d + 8 * 16 + n * 32, n * 4);
+    if (head[29] != 0) {
+        const uint8_t* l = d + 8 * 16 + n * 32 + (n + 3) / 4 * 16;
+        in->lit = std::make_shared<mrp::MobyLight>();
+        std::memcpy(in->lit->light, l, 128);
+        in->lit->nrm.resize(static_cast<size_t>(head[28]) * 4);
+        std::memcpy(in->lit->nrm.data(), l + 128, static_cast<size_t>(head[28]) * 16);
+    }
     return in;
 }
 
@@ -1252,7 +1268,7 @@ void xfer_wait_item(uint64_t n) {
 void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
-    // (consecutive triangles of one state as one primitive: VkGs::draw takes them; RAC2_GS_RUNS=0 one at a time)
+    // (consecutive triangles of one state as one primitive: GsCore::draw takes them; RAC2_GS_RUNS=0 one at a time)
     if (std::getenv("RAC2_RACE_CHECK") != nullptr) gs::g_race_check = race_check;
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
@@ -1417,7 +1433,7 @@ void gpu_install() {
         // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
-        if (mrp::moby_draw_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
+        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);

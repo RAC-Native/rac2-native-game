@@ -32,14 +32,6 @@
 #include <vector>
 
 int main(int argc, char** argv) {
-#if defined(__APPLE__)
-    // (MoltenVK, read when it loads) fast math only for the shaders that allow it: the ties' vertex shader works the VU's
-    // arithmetic out exactly
-    setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
-    // submits encoded on MoltenVK's own thread, as the game's (main.cpp): else the drawing stage encodes every command buffer
-    // into Metal itself (a quarter of its time on level 18)
-    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
-#endif
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
@@ -65,10 +57,17 @@ int main(int argc, char** argv) {
     }
     std::string error;
 #if RAC2_HAVE_GPU_GS
-    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one
+    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one, on the window's API (Metal on macOS, else
+    // Vulkan); =metal / =vulkan: on that one (if the build has it)
     std::unique_ptr<rac2::render::GsRenderer> gpu_gs;
-    if (const char* e = std::getenv("RAC2_GPU_GS"); e != nullptr && std::atoi(e) != 0) {
-        gpu_gs = rac2::render::create_headless_vulkan_gs(error);
+    const char* gpu_e = std::getenv("RAC2_GPU_GS");
+    const bool gpu_metal = gpu_e != nullptr && std::strcmp(gpu_e, "metal") == 0;
+    const bool gpu_vulkan = gpu_e != nullptr && std::strcmp(gpu_e, "vulkan") == 0;
+    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal || gpu_vulkan)) {
+        const rac2::render::Api api = gpu_metal    ? rac2::render::Api::Metal
+                                      : gpu_vulkan ? rac2::render::Api::Vulkan
+                                                   : rac2::render::default_api();
+        gpu_gs = rac2::render::create_headless_gs(api, error);
         if (gpu_gs == nullptr) {
             std::fprintf(stderr, "rac2-boot: the GPU GS: %s\n", error.c_str());
             return 1;

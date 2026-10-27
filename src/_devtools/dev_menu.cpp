@@ -151,18 +151,20 @@ void tab_rendering() {
         const char* what;
         const char* var;
         int value;
-        const char* const* names;  // by value (0, 1, 2)
+        const char* const* names;  // by value (0 .. top)
+        int top = 2;
     };
     static const char* const kTie[] = {"off (the generated port)", "on", "on, each packet checked against the program's"};
     static const char* const kOnOff[] = {"off", "on", "on"};
     static const char* const kMoby[] = {"off (the game's skinning)", "on", "off, checked against it (2, 3)"};
-    static const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
+    static const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's",
+                                               "on, each chunk's primitives checked against its packets'"};
     const Path paths[] = {
         {"Ties: drawn from templates and records", "RAC2_MRP_TIE", env_int("RAC2_MRP_TIE", 1), kTie},
         {"Ties: the vertices worked out on the GPU", "RAC2_MRP_TIE_GPU", env_int("RAC2_MRP_TIE_GPU", 1), kOnOff},
         {"Shrubs: drawn by the ties' path", "RAC2_MRP_SHRUB", env_int("RAC2_MRP_SHRUB", 1), kTie},
         {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", env_int("RAC2_VU1_MOBY", 1), kOnOff},
-        {"Mobys: drawn from records, the vertices on the GPU", "RAC2_MRP_MOBY_DRAW", env_int("RAC2_MRP_MOBY_DRAW", 0), kMobyDraw},
+        {"Mobys: drawn from records, the vertices on the GPU", "RAC2_MRP_MOBY_DRAW", env_int("RAC2_MRP_MOBY_DRAW", 1), kMobyDraw, 3},
         {"Tfrags: drawn from records (MRP phase 1)", "RAC2_MRP_TFRAG", env_int("RAC2_MRP_TFRAG", 0), kTie},
         {"Mobys: the skinning by the MRP's reference, not the EE / VU0", "RAC2_MRP_MOBY", env_int("RAC2_MRP_MOBY", 0), kMoby},
         {"VU1 hand ports (all)", "RAC2_VU1_HAND", env_int("RAC2_VU1_HAND", 1), kOnOff},
@@ -180,7 +182,7 @@ void tab_rendering() {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(p.what);
             ImGui::TableNextColumn();
-            const int v = std::clamp(p.value, 0, 2);  // (RAC2_MRP_MOBY's 3 shown as its check, 2)
+            const int v = std::clamp(p.value, 0, p.top);  // (RAC2_MRP_MOBY's 3 shown as its check, 2)
             if (v == 0) ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.25f, 1.0f), "%s", p.names[v]);
             else ImGui::TextUnformatted(p.names[v]);
             ImGui::TableNextColumn();

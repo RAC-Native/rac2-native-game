@@ -10,7 +10,7 @@ runs the game and draws on one thread, rac2-native on six.
 | game | the game's code (the EE's vsync: the recompiled code, the kernel, the IOP's replies), its sound (the IOP, 989snd), the waits for the GS threads (the vsync before; a drain), the pacing to 59.94 Hz |
 | VU1 stage | the VIF1 and the VU1 programs (the generated ports, the hand ports, the MRP's records) |
 | GS replica | the replica (GIF data into primitives, the textures), an image transfer's wait for the drawing |
-| drawing | `VkGs`: the primitives, the image transfers, the vsync's present and submit, the wait for a command buffer slot (the GPU behind) |
+| drawing | `GsCore`: the primitives, the image transfers, the vsync's present and submit, the wait for a command buffer slot (the GPU behind) |
 | sound | the mixing onto the device |
 
 A stage's time is its own (its *self* time: a zone inside another counts in its own stage only), so a thread's stages add
@@ -19,14 +19,15 @@ thread's loop); the game's vsyncs that ended in it are counted beside it. The **
 game's pipeline (game, VU1 stage, GS replica, drawing) or the GPU, as a share of the wall time; when the game runs below
 59.94 vsyncs a second, that is what holds it back.
 
-**The GPU.** A timestamp at the start and at the end of each command buffer, the GS's (`VkGs`, one per vsync and per
-flush) and the window's (the picture and the UI), read back when the command buffer's fence has signalled (the results
-are there: the profiler never waits for the GPU). The GS's upload command buffer is not timed. Where the kernel accounts
+**The GPU.** A timestamp at the start and at the end of each command buffer, the GS's (`GsCore`, one per vsync and per
+flush) and the window's (the picture and the UI), read back when the command buffer's fence has signalled (Vulkan) or in
+its completed handler (Metal: the command buffer's GPU start and end times); the profiler never waits for the GPU. The GS's upload command buffer is not timed. Where the kernel accounts
 the GPU (Linux DRM: amdgpu, i915, xe), its figure is shown beside it as the check.
 
 **The resources.** Every thread's CPU time (the system's account, twice a second: also the threads that are not ours),
-the process's memory, the GPU's name and driver, its memory by `VK_EXT_memory_budget` (the device-local heaps, this
-process's use and budget) and, on Linux, the kernel's (VRAM, GTT).
+the process's memory, the GPU's name and driver, its memory by `VK_EXT_memory_budget` (Vulkan: the device-local heaps, this
+process's use and budget) or by the Metal device (what it has allocated, its recommended working set) and, on Linux,
+the kernel's (VRAM, GTT).
 
 Off (the tab closed, no overlay, no `RAC2_PROFILER_*`), each zone costs one relaxed atomic load and no timestamp is
 written.
@@ -50,4 +51,5 @@ buffer cannot start before it was submitted): exact for those, a lower bound for
 
 The profiler does not replace the per-subsystem reports, which measure what it does not: `RAC2_PASS_STATS` (the time
 per VU1 program on each thread), `RAC2_THREAD_STATS` (the stages' load a second, the transfers that waited),
-`RAC2_GPU_STATS` (`VkGs`'s draws, uploads and batch breaks), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`.
+`RAC2_GPU_STATS` (`GsCore`'s draws, uploads and batch breaks; it turns the GS stages' threads off: `RAC2_CORE_STATS`
+the same lines with them on), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`.

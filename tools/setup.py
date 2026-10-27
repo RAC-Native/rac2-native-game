@@ -224,8 +224,8 @@ DEPENDENCIES = [
 INSTALL = {"debian": "sudo apt install", "fedora": "sudo dnf install", "arch": "sudo pacman -S --needed"}
 DISTRO_NAME = {"debian": "Debian / Ubuntu", "fedora": "Fedora", "arch": "Arch"}
 
-# macOS: Homebrew's formulae (README.md); Vulkan through MoltenVK
-MACOS_FORMULAE = ["cmake", "ninja", "molten-vk", "vulkan-loader", "vulkan-headers", "glslang", "shaderc", "sdl3"]
+# macOS: Homebrew's formulae (README.md); Metal draws (the system's), its shaders compiled when the game starts
+MACOS_FORMULAE = ["cmake", "ninja", "sdl3"]
 MACOS_OPTIONAL = ["ffmpeg"]  # (the movies)
 
 # Windows: the MSYS2 CLANG64 environment's packages (tools/windows/toolchain.ps1 installs them for setup.cmd). The
