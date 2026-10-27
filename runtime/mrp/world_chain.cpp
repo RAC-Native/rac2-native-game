@@ -36,7 +36,7 @@ bool world_chain_at(uint32_t addr) {
 }
 
 int world_chain_mode() {
-    static const int mode = !world_native_on() ? 0 : std::getenv("RAC2_MRP_WORLD_CHAIN") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_CHAIN")) : 0;
+    static const int mode = !world_native_on() ? 0 : std::getenv("RAC2_MRP_WORLD_CHAIN") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_CHAIN")) : 1;
     return mode;
 }
 

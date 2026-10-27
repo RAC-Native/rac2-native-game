@@ -1170,10 +1170,16 @@ void world_vu_chain(bool begin) {
             g_world_vu = vu;
             g_world_vu_made = true;
         }
+        // the data memory as VU1's: the tfrag program reads memory its records' unpacks leave as it was -- on VU1, what the
+        // programs after the world in the frame before wrote (docs/mrp-world.md); its micro memory and registers the world's own
+        std::memcpy(g_world_vu.st.mem.data(), vu.st.mem.data(), g_world_vu.st.mem.size());
         g_world_vu.st.data_gen = vu.st.data_gen + 1;
         vu1::set_vu1_instead(&g_world_vu);
     } else {
         vu1::set_vu1_instead(nullptr);
+        // (and back: the world's next run in the frame reads what its runs before wrote -- the tie and shrub passes come after
+        // other chains; what follows the world does not read it, docs/mrp-world.md)
+        std::memcpy(vu1::vu1_global().st.mem.data(), g_world_vu.st.mem.data(), g_world_vu.st.mem.size());
         vu1::vu1_global().st.data_gen = g_world_vu.st.data_gen + 1;
     }
 }

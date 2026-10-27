@@ -126,7 +126,7 @@ So the world's chain cannot simply be left out: the GS registers it leaves (ALPH
 reach what follows. Only level 4 was checked so far.
 
 
-### The world's chain on a VU1 of its own (`RAC2_MRP_WORLD_CHAIN=1`, testing, off by default)
+### The world's chain on a VU1 of its own (`RAC2_MRP_WORLD_CHAIN=1`, the default since the data memory is VU1's)
 
 The world's VIF1 data (the noted ranges) run on a VU1 of the world's own (`vu1::set_vu1_instead` on the VU1 stage's thread: it
 starts as VU1 was at the first world's chain, then keeps what the world leaves; `data_gen` rises across both), every other VIF1
@@ -140,3 +140,15 @@ Checked against `RAC2_MRP_WORLD_CHAIN=0` with `RAC2_MRP_WORLD_STATE_CHECK=1`, le
 texture drawn differently. The tfrag program reads memory its record's unpacks leave as it was; on VU1 itself that is what the
 programs run after the world in the frame before (the mobys, the effects) wrote there. Running the sky's chain on the world's VU1
 too (`RAC2_MRP_WORLD_SKY=1`, testing, as rac1-native's walk takes it) changes nothing. Level 4 only.
+
+**The data memory as VU1's.** At each run of the world's chain the world's VU1 gets VU1's data memory (16 KB), and VU1 gets the
+world's back at its end: the world reads what it read before (what the programs after it in the frame before wrote, and what its
+own runs before in the frame wrote: the tfrag, tie and shrub chains come between other chains), and what follows it does not read
+what it leaves (above). Its micro memory, its registers and the VIF's state stay its own. (A copy in at the start alone was not
+enough: the world's runs of a frame then lost what the runs before wrote, level 4 different from the first world frame.)
+
+`RAC2_MRP_WORLD_STATE_CHECK=1`, `RAC2_MRP_WORLD_CHAIN=1` against `=0`, every primitive and record per vsync: levels 1, 4 and 22 to
+vsync 4,500, Aranos to 7,000 -- **the same, every vsync** (the world's chain's runs 1,542 .. 9,051). So the default now: the
+world's VIF1 data no longer touch VU1's micro memory or registers. The GS registers the world changed are written after it as
+their last values (`world_gs_chain`); while the world's GS work is the replica's on the same register file that element writes
+what is already there -- it is the place the world's own drawing state will be handed on from.
