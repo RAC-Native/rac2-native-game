@@ -1491,6 +1491,21 @@ void gpu_install() {
                     if (q.hlo < m.hi && q.hhi > m.lo) need = std::max(need, q.hitem);
             }
             const bool wait = wait_idle || need > ds.done();
+            // (testing, RAC2_XFER_WAIT_LOG=<n>) the first n transfers that wait: what they write and why
+            static long wait_log = std::getenv("RAC2_XFER_WAIT_LOG") != nullptr ? std::atol(std::getenv("RAC2_XFER_WAIT_LOG")) : 0;
+            if (wait && wait_log > 0) {
+                --wait_log;
+                std::fprintf(stderr, "[xfer-wait] bp %x bw %u psm %x at %u,%u %ux%u (bytes %x..%x)%s; item %llu (done %llu, made %llu), reread %d\n", bp, bw,
+                             psm, x, y, w, h, m.lo, m.hi, target ? " into a target" : "", static_cast<unsigned long long>(need),
+                             static_cast<unsigned long long>(ds.done()), static_cast<unsigned long long>(ds.made()),
+                             hazard_item(g_reread, m.lo, m.hi) == need ? 1 : 0);
+                uint64_t pend = 0;
+                for (const Pending& q : g_pending)
+                    if (q.hlo < m.hi && q.hhi > m.lo) pend = std::max(pend, q.hitem);
+                std::fprintf(stderr, "[xfer-wait]   download %d (item %llu), dl rows item %llu, pending item %llu\n", g_download ? 1 : 0,
+                             static_cast<unsigned long long>(g_download_item), static_cast<unsigned long long>(hazard_item(g_dl_rows, m.lo, m.hi)),
+                             static_cast<unsigned long long>(pend));
+            }
             if (!target && !wait) return;  // (nothing the drawing reads or writes)
             if (!wait_idle && wait && !target) {
                 xfer_wait_item(need);

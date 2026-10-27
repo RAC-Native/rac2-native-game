@@ -104,6 +104,12 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   the profiler's): level 1, uploads 0.27 ms (166 packets, 6,700 quadwords a vsync), sprites 5.20 ms (11 packets: the frame's
   copies and full-screen 2D), the rest 2.24 ms (475 packets, 48,800 quadwords); level 22, uploads 11.60 ms (113 packets,
   11,900 quadwords), sprites 0.73 ms, the rest 2.46 ms. The HUD's elements marked 0 here.
+  **Level 22's uploads are a stall, not work** (`RAC2_THREAD_STATS`: about one transfer a vsync waits for the drawing, 54 ..
+  57 % of the GS stage's time; `RAC2_XFER_WAIT_LOG=<n>` prints the first n that wait and why): every frame two 64 x 64 CT24
+  uploads, at blocks 0x2b40 and 0x1e80 (from the front end on), into memory inside a render target, whose rows an earlier
+  upload marked (`Pending`) and a draw still queued samples ("hot"): the replica's memory is overwritten at once, so the
+  transfer waits until that draw has decoded its texture. The fix to come: the queued reader's texture taken before the
+  upload overwrites it (a copy of the hot rows for it, or its decode on the GS thread), so the transfer needs no wait.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
