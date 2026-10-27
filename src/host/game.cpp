@@ -240,7 +240,8 @@ void GameThread::run() {
         // wakes late by up to a timer tick, more on Windows); late by more than half a vsync, the slots start again from
         // now - no catching up (a burst of fast vsyncs after a stall: the game's speed spikes), the game slows as the
         // console's does
-        next += period;
+        const float speed = speed_.load();
+        next += speed == 1.0f ? period : std::chrono::duration_cast<clock::duration>(period / static_cast<double>(speed));
         auto now = clock::now();
         if (unpaced_) {  // (the debug tools: no pacing)
             next = now;
@@ -253,7 +254,7 @@ void GameThread::run() {
             st_n = st_late = st_resync = st_ticks = st_untimed = 0;
             st_t0 = now;
         }
-        if (ticking_.load()) {  // the window's refresh paces the vsyncs (display_tick)
+        if (ticking_.load() && speed == 1.0f) {  // the window's refresh paces the vsyncs (display_tick)
             RAC2_PROF_ZONE(kGamePacing);
             std::unique_lock<std::mutex> lock(tick_m_);
             if (!tick_cv_.wait_for(lock, period * 2, [this] { return tick_ || !ticking_.load() || stop_.load(); })) {
