@@ -576,7 +576,7 @@ void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const
 // resolved, no pose), drawn from the record -- or, with the skinning skipped (RAC2_MOBY_SKIP), not at all: its vertices were
 // never written
 enum NativeResult { kDrawn, kNotMoby, kNotDrawn };
-NativeResult native(mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMoby* m, uint32_t part, bool clip) {
+NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMoby* m, uint32_t part, bool clip) {
     mrp::MobyNativeCounts& n = mrp::moby_native_counts();
     if (m == nullptr) {
         ++n.no_moby;
@@ -591,6 +591,14 @@ NativeResult native(mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMob
         return kNotMoby;
     }
     const mrp::MobyNativePart* p = m->parts[part].get();
+    // (the chunk is this part's when its index block is: a shadow mesh's chunk between the parts is not)
+    uint32_t hw[12];
+    for (uint32_t q = 0; q < 3; ++q) std::memcpy(&hw[4 * q], qw(vs, vb + kHead + q), 16);
+    if (p != nullptr && p->head != 0 && p->head != mrp::MobyNativePart::head_hash(hw)) {
+        ++n.no_part;
+        return kNotMoby;
+    }
+    mrp::moby_native_matched();
     if (p == nullptr || !p->ok) {
         ++n.unresolved;
         return kNotDrawn;
@@ -598,6 +606,9 @@ NativeResult native(mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMob
     auto c = std::make_shared<mrp::MobyNativeChunk>();
     c->skin = m->skin;
     c->skin_serial = m->serial;
+    c->part = part;
+    c->skipped = m->skipped;
+    c->parts = static_cast<uint32_t>(m->parts.size());
     c->clip = clip;
     c->geom.resize(t.occ.size() * 8);
     for (size_t i = 0; i < t.occ.size(); ++i) {
@@ -626,7 +637,7 @@ Counts counts() { return {g_built.load(), g_drawn.load(), g_refused.load()}; }
 // templates' marked runs then refused them), and nothing drawn reads them -- the GPU skins the part. A fixed pattern in their
 // place (positions, colours), so that the chunk's template is made as with written ones
 static void fill_unwritten(VUState& s, uint32_t b, const mrp::MobyNativeMoby* m, uint32_t part) {
-    if (!g_moby_skip.skinning || m == nullptr || part >= m->parts.size()) return;
+    if (m == nullptr || !m->skipped || part >= m->parts.size()) return;
     for (uint32_t i = 1; i < kVerts; ++i) {
         uint32_t* p = qw(s, b + kPos + i);
         p[0] = i * 16, p[1] = i * 48, p[2] = 1000 + i * 8, p[3] = 0;
@@ -711,8 +722,8 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     const bool sink = mrp_mode == 1 && mrp::g_moby_sink != nullptr;
     if (sink) {
         mrp::TieDraw& d = const_cast<mrp::TieDraw&>(record(s, b, t, cs));
-        const NativeResult r = mrp::moby_native_on() ? native(d, t, nm, part, false) : kNotMoby;
-        if (r == kNotDrawn && g_moby_skip.skinning) {
+        const NativeResult r = mrp::moby_native_on() ? native(s, b, d, t, nm, part, false) : kNotMoby;
+        if (r == kNotDrawn && nm != nullptr && nm->skipped) {
             ++mrp::moby_native_counts().dropped;
         } else {
             mrp::g_moby_sink(d);
@@ -809,8 +820,8 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
         return false;
     }
     mrp::TieDraw& d = const_cast<mrp::TieDraw&>(record(s, b, t, consts(s, b)));
-    const NativeResult r = native(d, t, nm, part, true);
-    if (r == kNotDrawn && g_moby_skip.skinning) {  // (its vertices never written: not drawn)
+    const NativeResult r = native(s, b, d, t, nm, part, true);
+    if (r == kNotDrawn && nm->skipped) {  // (its vertices never written: not drawn)
         ++n.dropped;
         apply_state(s, b, t, consts(s, b));
         return true;
@@ -819,10 +830,7 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
     std::memcpy(const_cast<uint32_t*>(d.native->clip_scale), qw(s, b + 650), 16);
     mrp::g_moby_sink(d);
     g_records.fetch_add(1, std::memory_order_relaxed);
-    // (VU1's state: the generated 0x00a's, its kicks dropped; RAC2_MOBY_SKIP_STATE=template, testing: 0x00e's template's)
-    static const bool tmpl = std::getenv("RAC2_MOBY_SKIP_STATE") != nullptr;
-    if (tmpl && g_moby_skip.skinning) apply_state(s, b, t, consts(s, b));
-    else original(s, [](uint32_t) {});
+    original(s, [](uint32_t) {});  // (VU1's state: the generated 0x00a's, its kicks dropped)
     return true;
 }
 

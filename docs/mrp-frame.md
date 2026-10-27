@@ -319,24 +319,49 @@ Levels 1, 4 and 22, the scripted run to vsync 4,900, 4:3 (1280 x 960), 16:9 (192
 0 different, the clipping starts' too), and the pictures every 200 vsyncs from 4,000 seen next to the replica's (the same scenes; the
 differences are the runs' own). Before the fix above, level 4 at 32:9 was a flat brown screen from vsync 4,200.
 
-### The skinning skipped (`RAC2_MOBY_SKIP=1`, work in progress)
+### The skinning skipped (`RAC2_MOBY_SKIP=1 RAC2_MOBY_SKIP_PARTS=1`)
 
-With the mobys native, nothing drawn reads the skinned chain data, so the skinning can be skipped (rac1-native's
-`g_moby_mrp_skip`; `RAC2_MOBY_SKIP` turns it on only with them). What it took so far:
+With the mobys native, nothing drawn reads the skinned chain data, so the EE's skinning can be skipped (rac1-native's
+`g_moby_mrp_skip`; `RAC2_MOBY_SKIP` turns it on only with them; off by default). What it took:
 - **The chain's NOPs**: the skinning writes, after each part's positions and colours, the rest of their quadword (`moby_mrp`
   `pad_after`), which the VIF reads as its codes. Skipped, those bytes were the last frame's data, read as VIF commands: render
   targets out of nowhere, the process past 4 GB. `mrp::moby_skin_pads` writes them for each skipped record.
-- **The shadow meshes**: a record with a shadow mesh (+0x14) is skinned (the skinning writes that mesh into the chain too; the MRP's
-  reference never wrote it either). Skipped, the same garbage.
-- **VU1's memory**: a marked moby's part has its vertices filled with a fixed pattern before its chunk's template is looked up
+- **What is still skinned** (`MobySkip::next`, `moby_native_record_drawable`): a record with a shadow mesh (+0x14: the skinning
+  writes that mesh into the chain too); a record with a part not resolved (it reads a VU0 matrix or a vertex the record before
+  wrote: level 4's crates' pieces), and the record before it; every record until the assets' index is read.
+- **The shadow meshes' chunks**: they come between their record's parts. A chunk is a part's when its index block (the VIF list's
+  V4-8 UNPACK at kHead, the asset's) is the part's (`MobyNativePart::head`); otherwise it is drawn from its record, without moving
+  on to the next part. (Without this, the hero's parts after its shadow's chunks were drawn with the parts before them: the
+  shadow chunks shifted the count. They show in the groups made on the CPU: below.)
+- **The groups VkGs makes on the CPU** (a texture inside a target: `draw_tie_cpu`): a skipped moby's vertices skinned there by
+  `mrp::moby_native_cpu`, the shader's arithmetic with the EE's rounding set for it (MXCSR toward zero, FTZ, DAZ). Without it,
+  level 22's giant robot was not drawn with the skip. `RAC2_MRP_TIE_VERIFY=1` compares them with the record's when not skipped:
+  levels 4 and 22, 14.9 and 22.0 million, 0 different; level 1, 6,947 of 17.3 million different, all the hero's in a few frames (a
+  record with a shadow mesh, which is never skipped: its groups made on the CPU take the record's vertices).
+- **VU1's memory**: a skipped moby's part has its vertices filled with a fixed pattern before its chunk's template is looked up
   (stale, often degenerate vertices made the templates' marked runs refuse 22 structures on level 1, and the generated port kicked
   their packets); the clipping start's generated 0x00a then runs on those (its kicks dropped).
+- **A moby marked again each vsync**: a frame the game does not draw (a pause) sends the chain before again; its mobys stay native.
 - **The texture slots** (`RAC2_MOBY_SKIP_PARTS` bit 2) must stay: the native chunks' textures are the class packets' TEX0, which they
   patch.
 
-Proof so far (`RAC2_VCLOCK=1`, the scripted run, `RAC2_MOBY_SKIP=1 RAC2_MOBY_SKIP_PARTS=1` against no skip): levels 1, 4 and 22 run to
-vsync 5,000 (resident memory under 700 MB); the RAM at 3,600, 4,000, 4,500 and 5,000 differs only in the two packet buffers' moby
-chains on levels 1 and 4 (on level 22 also the ring and three bytes at 0x1b264c, not explained yet); two runs with the skip are the
-same byte for byte. **Not done**: the pictures. 5 of 17 are the same; level 22's giant robot is not drawn with the skip (its chunks
-counted as drawn natively in both runs), and the ship's landing frames differ. Something the native draw reads from the chain or
-VU1 is the skinning's for some mobys; to be found before the skip is usable.
+**Proof** (`RAC2_VCLOCK=1`, the scripted run to vsync 5,000, 1280 x 960; native against native with the skip; a run with the skip
+is the same byte for byte run to run):
+
+| level | RAM at 3,600 / 4,000 / 4,500 / 5,000 | pictures every 100 vsyncs from 3,300 |
+|---|---|---|
+| 1 | different only in the two packet buffers' moby chains | 17 of 17 the same |
+| 4 | the same | 17 of 17 the same |
+| 22 | the chains; at 4,000 and 4,500 also 0x5aa000 / 0x76a000 (skinned positions and colours: the work of the 67-part boss's records) and 0x5ac130 (floats), and two halfwords 0x0080 at 0x1b264c; at 5,000 the chains only | 16 of 17 the same; at 4,100, 18 pixels in a 5 x 5 square, by at most 10 of 255 |
+
+**What it saves** on the game's thread (`RAC2_PROFILER_DUMP=600`, the same frames, ms a vsync, native -> native with the skip):
+
+| level | host frames 3,601..4,200 | 4,201..4,800 |
+|---|---|---|
+| 1 | 2.89 -> 2.75 | 6.00 -> 5.99 |
+| 4 | 3.42 -> 3.32 | 6.68 -> 6.54 |
+| 22 | 2.19 -> 1.68 | 2.96 -> 2.47 |
+
+Level 1 saves little: its biggest moby, the hero, has a shadow mesh and is skinned by the game's code (not the MRP's reference, which
+does not do those records) every frame. Modelling the shadow mesh (what it stores into VU0 between the parts) would let the hero be
+skipped too.

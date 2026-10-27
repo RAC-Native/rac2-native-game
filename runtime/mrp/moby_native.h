@@ -58,6 +58,12 @@ struct MobyNativeSlot {
 // cache); `ok` false when a slot reads what this record did not write (the part left to the CPU reference's record)
 struct MobyNativePart {
     bool ok = false;
+    uint64_t head = 0;  // its chunk's index block as VU1 holds it (the VIF list's V4-8 UNPACK at kHead), its first 3 quadwords' hash
+    static uint64_t head_hash(const uint32_t* words12) {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (int i = 0; i < 12; ++i) h = (h ^ words12[i]) * 0x100000001b3ull;
+        return h;
+    }
     std::vector<MobyNativeSlot> slots;
 };
 
@@ -67,6 +73,8 @@ struct MobyNativeMoby {
     // the program starts in the codes of the DMA tag its mark came with (the moby before's last MSCAL, sent ahead of this moby's
     // chain): they are still the moby before's parts
     uint32_t starts_before = 0;
+    uint32_t shadow = 0;  // (testing: the record's +0x14 | +0x16 << 16)
+    bool skipped = false;  // its record's skinning skipped (RAC2_MOBY_SKIP): its vertices in the chain never written
     std::shared_ptr<const MobyNativeSkin> skin;
     std::vector<std::shared_ptr<const MobyNativePart>> parts;  // (null: the part not drawn natively)
     // per part the slots its chain sends to VU1 (the positions' UNPACK): a chunk's vertex past them is what VU1's memory held
@@ -78,10 +86,18 @@ struct MobyNativeMoby {
 struct MobyNativeChunk {
     std::shared_ptr<const MobyNativeSkin> skin;
     uint64_t skin_serial = 0;
+    uint32_t part = 0, parts = 0;  // (its part, of the moby's: testing)
+    bool skipped = false;          // (its record's skinning skipped: the record's vertices never written)
     bool clip = false;  // (the clipping start 0x00a's chunk: its vertices may lie behind the camera, clipped by the GPU)
     uint32_t clip_scale[4] = {};  // (a clipping chunk's: B+650, the clip vector's scale -- 0x00a clips |x k.x|, |y k.y|, |z k.z| to |w k.w|)
     std::vector<uint32_t> geom;
 };
+
+struct TieDraw;
+// (the drawing thread: a group drawn from triangles made on the CPU -- VkGs's draw_tie_cpu) a native chunk's occurrences skinned and lit
+// here as the vertex shader does it, with the EE's rounding: their positions' integers into `mv` (TieDraw::mv's layout) and their
+// colours into `col`. With the skinning skipped the record's own are not written
+void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<uint32_t>& col);
 
 // RAC2_MRP_MOBYS: native (the default in the MRP's frame, RAC2_RENDERER=mrp) or replica (the chunks' records with the CPU
 // reference's vertices, as before)
@@ -92,8 +108,11 @@ bool moby_native_on();
 MobyNativeMoby* moby_native_at(uint32_t a);
 // (the VU1 stage's thread) a moby's mark arrived: the moby program's next starts are its parts
 void moby_native_mark(MobyNativeMoby* m);
-// (the VU1 stage's thread) a moby program start (0x00a / 0x00e): the current moby and the part it draws (null: none)
+// (the VU1 stage's thread) a moby program start (0x00a / 0x00e): the current moby and its next part (null: none); the start is that
+// part's when its chunk's index block is the part's (MobyNativePart::head), then moby_native_matched moves on to the next. A start
+// that is not (a shadow mesh's chunk, between the parts) is drawn from its record
 const MobyNativeMoby* moby_native_start(uint32_t& part);
+void moby_native_matched();
 
 // The game's side's entry points (src/game/moby_native.cpp sets them)
 using MobyNativeAt = MobyNativeMoby* (*)(uint32_t a);

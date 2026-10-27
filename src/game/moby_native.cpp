@@ -84,18 +84,47 @@ struct AddrEntry {
     uint32_t qwc = 0;
     uint8_t head[64] = {}, tail[16] = {};
     std::shared_ptr<const mrp::SkinPacket> pk;
+    uint64_t index_head = 0;
 };
+std::unordered_map<uint64_t, uint64_t> g_index_head;  // a decoded part (its content's hash) -> its chunk's index block's hash
+// the index block's first three quadwords as VU1 holds them (the VIF list's V4-8 UNPACK, each byte a lane, sign-extended unless
+// USN; asset_check.cpp's add_moby_packet), hashed (MobyNativePart::head_hash); 0: none
+uint64_t index_head(const std::vector<uint8_t>& vif) {
+    for (size_t i = 0; i + 4 <= vif.size();) {
+        uint32_t code;
+        std::memcpy(&code, vif.data() + i, 4);
+        i += 4;
+        const uint32_t cmd = (code >> 24) & 0x7f;
+        if (cmd < 0x60) continue;
+        static const uint8_t kSize[16] = {4, 2, 1, 0, 8, 4, 2, 0, 12, 6, 3, 0, 16, 8, 4, 2};
+        const uint32_t num = ((code >> 16) & 0xff) == 0 ? 256 : (code >> 16) & 0xff;
+        const size_t nb = (kSize[cmd & 0xf] * num + 3) / 4 * 4;
+        if ((cmd & 0x6f) == 0x6e && i + nb <= vif.size() && num >= 3) {
+            const bool usn = ((code >> 14) & 1) != 0;
+            uint32_t q[12];
+            for (int k = 0; k < 12; ++k) {
+                const uint8_t v = vif[i + static_cast<size_t>(k)];
+                q[k] = usn ? v : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(v)));
+            }
+            return mrp::MobyNativePart::head_hash(q);
+        }
+        i += nb;
+    }
+    return 0;
+}
 std::unordered_map<uint32_t, AddrEntry> g_by_addr;
 uint64_t g_no_asset = 0;
 
-std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc) {
+std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64_t* head = nullptr) {
     if (qwc == 0 || !g_ready.load(std::memory_order_acquire)) return nullptr;
     const uint8_t* b = ram(vd);
     const size_t n = size_t{qwc} * 16;
     const size_t nh = std::min<size_t>(64, n);
     auto it = g_by_addr.find(vd);
-    if (it != g_by_addr.end() && it->second.qwc == qwc && std::memcmp(it->second.head, b, nh) == 0 && std::memcmp(it->second.tail, b + n - 16, 16) == 0)
+    if (it != g_by_addr.end() && it->second.qwc == qwc && std::memcmp(it->second.head, b, nh) == 0 && std::memcmp(it->second.tail, b + n - 16, 16) == 0) {
+        if (head != nullptr) *head = it->second.index_head;
         return it->second.pk;
+    }
     if (g_by_addr.size() > 65536) g_by_addr.clear();
     AddrEntry& e = g_by_addr[vd];
     e.qwc = qwc;
@@ -104,7 +133,11 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc) {
     e.pk.reset();
     const uint64_t h = fnv(b, n);
     auto d = g_decoded.find(h);
-    if (d != g_decoded.end()) return e.pk = d->second;
+    if (d != g_decoded.end()) {
+        e.index_head = g_index_head[h];
+        if (head != nullptr) *head = e.index_head;
+        return e.pk = d->second;
+    }
     const auto r = g_index.find(h);
     if (r == g_index.end()) {
         ++g_no_asset;
@@ -121,6 +154,8 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc) {
     auto pk = std::make_shared<mrp::SkinPacket>();
     if (!mrp::skin_decode(v.data(), qwc, *pk)) return nullptr;
     g_decoded.emplace(h, pk);
+    e.index_head = g_index_head[h] = index_head(cs[r->second.cls].packets[r->second.packet].vif);
+    if (head != nullptr) *head = e.index_head;
     return e.pk = pk;
 }
 
@@ -363,6 +398,40 @@ void moby_native_init() {
     mrp::g_moby_native_at = at;
 }
 
+bool moby_native_record_drawable(uint32_t rec) {
+    if (mrp::g_moby_native_at != at || !g_ready.load(std::memory_order_acquire)) return false;
+    const uint32_t count = rd_<uint16_t>(rec);
+    if (count == 0 || count > 255) return false;
+    RecordKey key;
+    std::vector<std::shared_ptr<const mrp::SkinPacket>> pks;
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t w0 = rd_<uint32_t>(rec + 0xc0 + 8 * k);
+        pks.push_back(part_of((w0 & ~0xffu) >> 4, w0 & 0xff));
+        if (pks.back() == nullptr) return false;
+        key.pks.push_back(pks.back().get());
+    }
+    auto r = g_records.find(key);
+    if (r == g_records.end()) {
+        Parts parts;
+        resolve(pks, parts);
+        r = g_records.emplace(std::move(key), std::move(parts)).first;
+    }
+    for (const auto& p : r->second)
+        if (p == nullptr || !p->ok) return false;
+    return true;
+}
+
+void moby_native_skipped(uint32_t rec) {
+    const auto range = g_by_ring.equal_range(rec);
+    for (auto it = range.first; it != range.second; ++it) {
+        auto e = g_entries.find(it->second);
+        if (e == g_entries.end() || e->second.ring != rec || e->second.m == nullptr) continue;
+        auto m = std::make_shared<mrp::MobyNativeMoby>(*e->second.m);
+        m->skipped = true;
+        e->second.m = std::move(m);
+    }
+}
+
 void moby_native_begin_frame() {
     if (mrp::g_moby_native_at != at) return;
     ++g_frame;
@@ -380,7 +449,11 @@ void on_pose(uint32_t rec) {
     if (range.first == range.second) return;
     auto m = std::make_shared<mrp::MobyNativeMoby>();
     const uint32_t count = rd_<uint16_t>(rec);
-    if (count != 0 && count <= 255) {  // (the reference stops at 64: level 22's boss has 67, skinned by the game's code)
+    m->shadow = rd_<uint16_t>(rec + 0x14) | static_cast<uint32_t>(rd_<uint16_t>(rec + 0x16)) << 16;
+    // (a record with a shadow mesh, +0x14: its shadow's chunks come between its parts' -- told apart by their index blocks,
+    // MobyNativePart::head -- and are drawn from the records, the game's skinning running for those records with the skip too)
+    // (the reference stops at 64 parts: level 22's boss has 67, skinned by the game's code)
+    if (count != 0 && count <= 255) {
         auto skin = std::make_shared<mrp::MobyNativeSkin>();
         const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd_<uint16_t>(rec + 0x10)), 0x3800 / 0x40);
         skin->joints.resize(size_t{joints} * 16);
@@ -396,12 +469,15 @@ void on_pose(uint32_t rec) {
         m->skin = skin;
         RecordKey key;
         std::vector<std::shared_ptr<const mrp::SkinPacket>> pks;
+        std::vector<uint64_t> heads;
         for (uint32_t k = 0; k < count; ++k) {
             const uint32_t w0 = rd_<uint32_t>(rec + 0xc0 + 8 * k);
             // (the chain: the positions' REF tag with its UNPACK V3-16 two quadwords before the colours)
             const uint32_t vp = rd_<uint32_t>(rd_<uint32_t>(rec + 0xc4 + 8 * k) - 0x20 + 12);
             m->sent.push_back(static_cast<uint16_t>(((vp >> 24) & 0x6f) == 0x69 ? (((vp >> 16) & 0xff) != 0 ? (vp >> 16) & 0xff : 256) : 0));
-            pks.push_back(part_of((w0 & ~0xffu) >> 4, w0 & 0xff));
+            uint64_t hd = 0;
+            pks.push_back(part_of((w0 & ~0xffu) >> 4, w0 & 0xff, &hd));
+            heads.push_back(hd);
             key.pks.push_back(pks.back().get());
         }
         auto r = g_records.find(key);
@@ -409,6 +485,8 @@ void on_pose(uint32_t rec) {
             if (g_records.size() > 8192) g_records.clear();
             Parts parts;
             resolve(pks, parts);
+            for (size_t k = 0; k < parts.size() && k < heads.size(); ++k)
+                if (parts[k] != nullptr) const_cast<mrp::MobyNativePart*>(parts[k].get())->head = heads[k];
             r = g_records.emplace(std::move(key), std::move(parts)).first;
         }
         m->parts = r->second;

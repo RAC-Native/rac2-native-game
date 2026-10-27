@@ -402,6 +402,7 @@ private:
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
     std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
     std::uint64_t st_moby_native_ = 0;  // (the MRP's native mobys: chunks drawn so)
+    std::uint64_t st_moby_cpu_checked_ = 0, st_moby_cpu_bad_ = 0;  // (RAC2_MRP_TIE_VERIFY: their vertices made on the CPU, checked)
     gs::Primitive one_;  // (draw_split: one triangle of a run)
     // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
     struct CovSpan {
@@ -1987,7 +1988,30 @@ void VkGs::draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p) {
     t.vu_start = p.vu_start;
     t.fx = p.fx;
     t.fx_id = p.fx_id;
-    mrp::tie_triangles(*p.tie, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
+    const bool nat_cpu = p.tie->native != nullptr && p.tie->native->skipped;
+    if (p.tie->native != nullptr && (nat_cpu || tie_verify_)) {  // (a native moby's chunk with the skinning skipped: its vertices
+        // skinned here, as the shader does -- the record's were not written. Otherwise the record's, the reference's: RAC2_MRP_TIE_VERIFY
+        // compares the two)
+        thread_local mrp::TieDraw nd;
+        nd = *p.tie;
+        mrp::moby_native_cpu(*p.tie, nd.mv, nd.col);
+        if (tie_verify_ && !nat_cpu) {  // (RAC2_MRP_TIE_VERIFY: against the record's, the CPU reference's)
+            const std::size_t n = std::min(nd.col.size(), p.tie->col.size());
+            for (std::size_t i = 0; i < n; ++i) {
+                ++st_moby_cpu_checked_;
+                const bool same = nd.col[i] == p.tie->col[i] && std::memcmp(&nd.mv[i * 8], &p.tie->mv[i * 8], 12) == 0;
+                if (!same && st_moby_cpu_bad_++ < 40)
+                    std::fprintf(stderr, "[mrp-mobys] a CPU vertex differs (moby %llu part %u of %u, occurrence %zu of %zu%s, start %03x): %d %d %d %08x, the record's %d %d %d %08x\n",
+                                 static_cast<unsigned long long>(p.tie->native->skin_serial), p.tie->native->part, p.tie->native->parts, i, n,
+                                 p.tie->native->clip ? ", clipping" : "", p.vu_start & 0xfff, static_cast<int>(nd.mv[i * 8]),
+                                 static_cast<int>(nd.mv[i * 8 + 1]), static_cast<int>(nd.mv[i * 8 + 2]), nd.col[i], static_cast<int>(p.tie->mv[i * 8]),
+                                 static_cast<int>(p.tie->mv[i * 8 + 1]), static_cast<int>(p.tie->mv[i * 8 + 2]), p.tie->col[i]);
+            }
+        }
+        mrp::tie_triangles(nat_cpu ? nd : *p.tie, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
+    } else {
+        mrp::tie_triangles(*p.tie, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t.v);
+    }
     ++st_tie_cpu_;
     if (!t.v.empty()) draw(gs, t);
     t.tex.reset();
@@ -2158,8 +2182,9 @@ void VkGs::tie_check(Slot& s) {
     if (!s.tie_expect.empty()) {
         static std::uint64_t next = 1;
         if (st_tie_checked_ >= next) {
-            std::fprintf(stderr, "[mrp-tie] %llu vertices checked, %llu different\n", static_cast<unsigned long long>(st_tie_checked_),
-                         static_cast<unsigned long long>(st_tie_bad_));
+            std::fprintf(stderr, "[mrp-tie] %llu vertices checked, %llu different; native mobys' made on the CPU: %llu checked, %llu different\n",
+                         static_cast<unsigned long long>(st_tie_checked_), static_cast<unsigned long long>(st_tie_bad_),
+                         static_cast<unsigned long long>(st_moby_cpu_checked_), static_cast<unsigned long long>(st_moby_cpu_bad_));
             next = st_tie_checked_ * 2;
         }
     }

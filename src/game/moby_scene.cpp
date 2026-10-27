@@ -73,7 +73,14 @@ void on_pose(uint32_t rec) {
 uint32_t MobySkip::next(uint32_t rec) {
     // (the entry the pose observer just found: the draw loop's record is `qwords` quadwords and the next follows it)
     for (size_t i = g_next_pose; i-- > 0 && i + 2 >= g_next_pose;)
-        if (g_building[i].draw.ring == rec) return rec + g_building[i].draw.qwords * 16;
+        if (g_building[i].draw.ring == rec) {
+            // (a record the MRP cannot draw without its skinning is skinned, and so is the one before a record it cannot draw: such
+            // a record reads VU0 matrices or vertices the one before wrote -- level 4's crates' pieces)
+            const uint32_t next = rec + g_building[i].draw.qwords * 16;
+            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) return 0;
+            if (!verify) moby_native_skipped(rec);
+            return next;
+        }
     ++unknown;
     return 0;
 }

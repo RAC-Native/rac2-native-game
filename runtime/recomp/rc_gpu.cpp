@@ -1144,19 +1144,28 @@ void hud_mark(const uint8_t* data) {
 
 // (the MRP's native mobys, runtime/mrp/moby_native.h) the data of a moby's chain, the first sent: its mark ahead of it, to the VU1
 // stage (or VU1 itself, on this thread)
-void moby_mark(const uint8_t* data) {
+void moby_mark(const uint8_t* data, uint32_t qwc) {
     if (mrp::g_moby_native_at == nullptr) return;
     const uint8_t* ram = ee_detail::g_ram;
     mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x2000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
     if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
     if (m == nullptr) return;
-    if (g_tag_pending)  // (the tag's two VIF codes go ahead of the data: an MSCAL there is the moby before's last start)
-        for (int w = 0; w < 2; ++w) {
-            uint32_t code;
-            std::memcpy(&code, g_tag + 8 + 4 * w, 4);
-            const uint32_t cmd = (code >> 24) & 0x7f;
+    // (the VIF codes ahead of the moby's first data -- the tag's two, then the data's own up to the first that carries data --: an
+    // MSCAL there is the moby before's last start)
+    if (g_tag_pending) {
+        const uint32_t nw = 2 + qwc * 4;
+        auto word = [&](uint32_t i) {
+            uint32_t w;
+            std::memcpy(&w, i < 2 ? g_tag + 8 + 4 * i : data + 4 * (i - 2), 4);
+            return w;
+        };
+        for (uint32_t i = 0; i < nw;) {
+            const uint32_t code = word(i), cmd = (code >> 24) & 0x7f;
             if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17) ++m->starts_before;
+            if (cmd >= 0x60 || cmd == 0x50 || cmd == 0x51 || cmd == 0x4a) break;  // (UNPACK, DIRECT, MPG: data follows)
+            i += cmd == 0x20 ? 2 : (cmd == 0x30 || cmd == 0x31) ? 5 : 1;
         }
+    }
     if (g_gs_thread.vu()) {
         alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(m), 0};
         g_gs_thread.put(Stage::kMobyMark, q, 1, 0);
@@ -1179,7 +1188,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         return;
     }
     hud_mark(data);
-    moby_mark(data);
+    moby_mark(data, qwc);
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
