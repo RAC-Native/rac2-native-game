@@ -60,6 +60,15 @@ target_link_libraries(rac2_profiler PUBLIC rac2_platform)
 # ---- src/formats/: the game's file formats (our own decoders) ----
 add_library(rac2_formats STATIC
     src/formats/iso9660.cpp
+    src/formats/level_core.cpp
+    src/formats/mrp_textures.cpp
+    src/formats/tie_class.cpp
+    src/formats/mrp_world.cpp
+    src/formats/shrub_class.cpp
+    src/formats/tfrag.cpp
+    src/formats/moby_class.cpp
+    src/formats/mrp_mobys.cpp
+    src/formats/sky.cpp
     src/formats/ratchet_exe.cpp
     src/formats/wad_lz.cpp
 )
@@ -84,6 +93,8 @@ add_library(rac2_runtime STATIC
     runtime/gs/gs_state.cpp
     runtime/gs/gs_emu.cpp
     runtime/mrp/tie_mrp.cpp
+    runtime/mrp/asset_check.cpp
+    runtime/mrp/tfrag_assets.cpp
     runtime/mrp/tfrag_mrp.cpp
     runtime/mrp/moby_mrp.cpp
     runtime/gs/gs_raster.cpp

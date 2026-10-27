@@ -250,6 +250,8 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
 
 // ---- The check (RAC2_MRP_MOBY=2) ----
 
+MobyPartHook g_moby_part_hook = nullptr;
+
 int moby_mode() {
     static const int mode = std::getenv("RAC2_MRP_MOBY") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY")) : 0;
     return mode;
@@ -397,6 +399,7 @@ bool skin_record(uint32_t rec, RecordResult& out) {
         const uint32_t vp = rd<uint32_t>(tag_pos, 12), vc = rd<uint32_t>(tag_col, 12);
         if ((vp >> 24 & 0x6f) != 0x69 || (vc >> 24 & 0x6f) != 0x6e || !skin_decode(ram((w0 & ~0xffu) >> 4), w0 & 0xff, packets[k])) return false;
         if (((vp >> 16) & 0xff) != packets[k].n_slots || ((vc >> 16) & 0xff) != packets[k].n_slots) return false;
+        if (g_moby_part_hook != nullptr && ((w0 & ~0xffu) >> 4) + 16u * (w0 & 0xff) <= 0x2000000u) g_moby_part_hook(ram((w0 & ~0xffu) >> 4), w0 & 0xff);
         out.pos_at.push_back(rd<uint32_t>(tag_pos, 4));
         out.col_at.push_back(w1);
     }

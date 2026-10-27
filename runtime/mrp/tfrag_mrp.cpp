@@ -20,6 +20,7 @@
 namespace rac2::mrp {
 
 TfragSink g_tfrag_sink = nullptr;
+TfragRecordHook g_tfrag_record_hook = nullptr;
 
 int tfrag_mode() {
     static const int mode = std::getenv("RAC2_MRP_TFRAG") != nullptr ? std::atoi(std::getenv("RAC2_MRP_TFRAG")) : 0;

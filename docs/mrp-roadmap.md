@@ -62,6 +62,20 @@ Each phase is a branch and a pull request, checked against the GS replica before
    come with the MRP's own frame (phase 4), which draws the mobys.
 3. **The level's data.** Going Commando's formats decoded (tfrag, tie, shrub, moby, sky, textures; src/formats/),
    and a setup step that writes each level's MRP assets, as rac1-native's export. Textures: every mip, by class.
+   Agreed: this first, then the MRP's own frame (phase 4 A) on these assets, as rac1-native's.
+   - *3.1 The textures* (done): the level's index, `gs_ram` and `core_data` decoded (docs/formats/level-core.md), each
+     level's tfrag, moby, tie and shrub textures exported by the setup, and proved against the GS replica's decodes.
+   - *3.2 The world's classes* (done): tie and shrub classes decoded from the disc as their programs have them in VU1
+     memory (their lists, strips and textures), the tfrags as rac1-native's block (their images from their VIF lists),
+     in each level's `world.mrpw`, proved against the hand ports' templates and the tfrag records.
+   - *3.3 The mobys' classes* (done): each level's moby classes (every LOD's packets: the VIF list of the chunk, the
+     skinning's vertex data), proved against the skinning's parts and the hand port's chunks.
+   - *3.4a The hero and its gadgets* (done): `ARMOR.WAD`'s 15 armors (meshes, PIF2 textures) and `GADGET.WAD`'s 48
+     classes, proved by the skinning's parts (every one now exported) and the armors' textures (decoded as 8H).
+   - *3.4b The sky* (done): each level's sky (textures, shells, clusters) in `sky.mrps`; its textures proved against
+     the replica's decodes, its geometry to be proved when the MRP draws it.
+   - *3.4c The particles' and effects' textures* (done): from their banks, in each level's `textures_particle.mrpt` /
+     `textures_effect.mrpt` (the effects: the fonts, the HUD's buttons too), proved against the replica's decodes.
 4. **The MRP's own frame**, in two steps (agreed: B, then A).
 
    **B: the records drawn inside the GS replica's drawing (GsCore), as the ties are.**

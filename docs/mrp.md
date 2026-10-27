@@ -64,7 +64,8 @@ before writing them).
 Instances whose alpha is not 0x80 are left to the generated port (the program rewrites their colours first).
 
 A type 9 primitive goes back to triangles made on the CPU (`draw_tie_cpu`, those off the screen dropped there) only
-where its vertices decide something: a texture inside the target it draws into, in rows the GPU drew; a texture the
+where its vertices decide something: a texture inside the target it draws into (each triangle sees what the ones before
+it drew, even while those rows are still clean: the first triangles dirty them); a texture the
 drawing would download from a target (the download waits for the GPU). A texture inside another target the GPU drew
 is read as a run's is, the copy taking all of it (T8H inside a 24-bit frame, a T8 found in the frame's copy, the same
 format). Where the pixels are checked against the batch's (cover: AFAIL's two halves, a fragment reading its target),

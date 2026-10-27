@@ -210,6 +210,10 @@ void tie_expand(const TieDraw& d, uint8_t* out);
 // a moby chunk's template (its skel, slot, gv, packets and nocc filled; its plan made here), kept as tie_intern keeps them
 const TieTemplate* moby_intern(TieTemplate&& t);
 
+// (testing) each template interned anew, its plan made (runtime/mrp/asset_check.cpp)
+using TieInternHook = void (*)(const TieTemplate& t);
+extern TieInternHook g_tie_intern_hook;
+
 // the template with `t`'s contents, kept (one per contents, never freed: their pointers stay valid)
 const TieTemplate* tie_intern(TieTemplate&& t);
 // the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0
@@ -233,6 +237,9 @@ extern TieSink g_tie_sink;
 // template, rows, offset, numerator, fogs, occurrences, colours), instead of kicking its packets; null: the packets kicked
 using MobySink = void (*)(const TieDraw& d);
 extern MobySink g_moby_sink;
+// (testing) each chunk the moby hand port draws: VU1 memory (16 KB) and the chunk's base B (xtop - 0x164), the MRP's asset check's
+using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
+extern MobyChunkHook g_moby_chunk_hook;
 // RAC2_MRP_MOBY_DRAW: 0 off, 1 (the default) the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
 // out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, every chunk's
 // primitives checked against those its packets make (testing: Gs::moby_check)

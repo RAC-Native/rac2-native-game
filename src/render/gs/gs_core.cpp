@@ -379,7 +379,9 @@ bool GsCore::init(std::string& error) {
         if (tie_gpu_ && (!caps_.tie || (tie_tpl_ = dev_->make_buffer(GsBufferKind::Storage, 32ull << 20)) == nullptr)) tie_gpu_ = false;
         for (int i = 0; i < kSlots && tie_gpu_; ++i) {
             Slot& s = slots_[i];
-            s.tie_inst = dev_->make_buffer(GsBufferKind::Storage, 24ull << 20);
+            // (the moby chunks' records, RAC2_MRP_MOBY_DRAW=1 or 3: room for them too)
+            s.tie_inst = dev_->make_buffer(GsBufferKind::Storage,
+                                         (mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3 ? 24ull : 8ull) << 20);
             s.tie_chk = dev_->make_buffer(GsBufferKind::Storage, tie_verify_ ? (64ull << 20) : 256);
             if (s.tie_inst == nullptr || s.tie_chk == nullptr || !dev_->set_tie_buffers(i, tie_tpl_, s.tie_inst, s.tie_chk)) tie_gpu_ = false;
         }
@@ -1174,17 +1176,13 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool tie = p.type == 9;
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
-        // (a texture inside the target it draws into, in rows the GPU drew: its triangles made here -- each sees what the ones
-        // before it drew, and the texels its vertices sample decide the copy. Inside another target: as a run's, the copy all of
+        // (a texture inside the target it draws into: its triangles made here -- each sees what the ones before it drew, even
+        // while the texels are still clean: the first triangles dirty them. Inside another target: as a run's, the copy all of
         // the texture -- its vertices not known here --, or found by the shader in the frame's copy, or decoded again: exact)
         bool from_rt = false;
         if (tie_gpu_ && bits(p.st.prim, 4, 1) != 0) {
-            const std::uint64_t tex0 = p.st.tex0;
-            const std::uint32_t tbp = bits(tex0, 0, 14);
-            Rt* src = rt_at(tbp * 256);
-            if (src != nullptr && src->fbp == bits(p.st.frame, 0, 9) * 32)
-                from_rt = tex_drawn(gs, *src, tbp, bits(tex0, 14, 6), bits(tex0, 20, 6), 1 << std::min(10u, bits(tex0, 26, 4)),
-                                    1 << std::min(10u, bits(tex0, 30, 4)));
+            const Rt* src = rt_at(bits(p.st.tex0, 0, 14) * 256);
+            from_rt = src != nullptr && src->fbp == bits(p.st.frame, 0, 9) * 32;
         }
         if (!tie_gpu_ || from_rt || tie_base(*p.tie->t) == UINT32_MAX) {
             ++st_tie_why_[tie_gpu_ && !from_rt ? 1 : 0];
