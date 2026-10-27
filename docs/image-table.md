@@ -224,9 +224,94 @@ attract movies skipped) do not enter; the mode stays 3 (the main menu). `moby_dr
 0x3440e8): no call in these runs. Both are in the table (the same code as the copies proved, by the table's check) but
 not run.
 
+## The world passes
+
+docs/port-render-inventory.md's port order, step 5: the three world passes of render_frame (flags 2, 4, 8) and their
+parts, each one port for the 28 images' copies (`register_copies`, `overrides.txt`, the table's addresses), from RC2's
+generated code and rac1-native's ports (its ovl/world_cull.cpp and generated world_cull.cpp).
+
+| pass | file | ported by hand | kept instruction for instruction |
+|---|---|---|---|
+| shrub (flag 8, L1 0x350dc8) | `src/game/world_shrub.cpp` | the pass, its packet part | the cull (0x350e30), the textures' packets, the lighting, the end |
+| tfrag (flag 2, L1 0x35f550) | `src/game/world_tfrag.cpp` | the pass (the view to VU1 at 5 and 0x14d), its packet part | the cull (0x35f620), the visible textures, the textures' packets, the lighting, the end |
+| tie (flag 4, L1 0x361098) | `src/game/world_tie.cpp` | the pass, its packet part | the cull (0x3611f8), the textures' packets, RC2's three stages (0x363798, 0x362070, 0x362c20) and chain_a's three subroutines, the lighting, the end |
+
+The packet parts of the shrub and tfrag passes are one helper (`src/game/world_pass.h`, rac1's `world_pass_packets`);
+the tie's is smaller (the inventory's "The tie pass's stages"). The leaves are hand-written assembly (VU0 macro code woven
+into the EE's, the scratchpad double buffered by its DMA registers, sp and ra used as scratchpad pointers), kept as the
+moby draw loop is, but no longer pasted by hand: **`tools/recomp/port_body.py <iso> <name>`** writes a function's body
+from level01's copy through the recompiler's own Emitter (the same statements as the generated code, so the same results
+bit for bit), with:
+
+- the addresses from the table: a `lui` + offset that builds a named global becomes `hi(G.<name>)` / `lo(G.<name>)`
+  (a second global off the same `lui`, its distance from that high half), a gp offset `G.<name> - t.gp`, an address in a
+  block (`BLOCKS` in image_table.py: templates read at offsets) `G.<base> + offset`; an address not named stops it;
+- the calls: `rc::call(c, t.f.<name>)`, the return address `F + offset` (F: this image's copy);
+- a code address the function stores (the shrub cull's return addresses at the scratchpad's 0x3fa0) `F + offset`, and
+  its `jr` a switch on the offset;
+- its own subroutines (a `jal` inside the function: the tie stages' DMA waits and helpers, placed after their first
+  `jr ra`; `EXTENT` gives such a function's length): a goto, and each `jr ra` a switch on the return addresses.
+
+The table (`image_table.py`) compares each of these functions in the 28 images (their extents, `EXTENT`), checks that a
+code address or a subroutine is at the same offset in every image, that every address in a block is at the same offset
+from the block's start, and that the constants a `lui` + `ori` builds (`CONSTANTS`) are the same. Result: 105 functions,
+160 globals, all found in every image, one address each. Names corrected on the way: `spr_to_ram` (L1 0x2e3340, rac1's
+0x1ff180: the fromSPR DMA, not a memcpy), `tex_base` / `tex_base_start` (rac1's 0x15ee74 / 0x15ee78, the textures'
+first free GS word each pass resets; the moby pass's "word").
+
+### How they were proved
+
+The port checker, every call to vsync 5000, the scripted pad, `RAC2_VCLOCK=1`, in three runs per level (a port called
+inside a checked call runs unchecked: the passes, lighting and ends; the culls, packet parts and stages; the textures'
+packets and the subroutines):
+
+| port | L1 | L4 | L22 |
+|---|---|---|---|
+| world_shrub_pass, world_shrub_end, world_shrub_cull, world_shrub_packets, world_shrub_texture_packets | 1030 / 1030 each | 1030 / 1030 each | 1017 / 1017 each |
+| world_shrub_lighting | 1031 / 1031 | 1031 / 1031 | 1018 / 1018 |
+| world_tfrag_pass, world_tfrag_end, world_tfrag_cull, world_tfrag_packets, world_tfrag_visible_textures, world_tfrag_texture_packets | 1030 / 1030 each | 1030 / 1030 each | 1017 / 1017 each |
+| world_tfrag_lighting | 1031 / 1031 | 1031 / 1031 | 1018 / 1018 |
+| world_tie_pass, world_tie_cull, world_tie_packets, world_tie_texture_packets, world_tie_stage_spr, world_tie_chain_a, world_tie_chain_b, world_tie_lighting, world_tie_end | 1030 / 1030 each | 1030 / 1030 each | 1017 / 1017 each |
+| tie_chain_sub2 | not called | not called | 2536 / 2536 |
+| tie_chain_sub1, tie_wait_from_spr | not called | not called | not called |
+
+The scratchpad's DMA compared, L1: the shrub pass fromSPR 34,557 / toSPR 40,170, the tfrag pass 5,858 / 13,390, the tie
+pass 26,586 / 5,571, the tie lighting 5,125 / 9,789 (L4, L22 alike).
+
+`tie_chain_sub1`, `tie_chain_sub2` and `tie_wait_from_spr` are reached from world_tie_chain_a by gotos; as functions
+they are called only by world_tie_chain_b, only on its path for instances that need it (L1 0x363074): taken on L22 for tie_chain_sub2, never on these levels
+for the other two. Their code also runs inside world_tie_chain_a (proved on every call there).
+
+**The checker's `ra`.** tie_chain_sub2 first differed in `ra` on every call: the checker compared the port's `ra` with
+the one at the call, as a compiled function leaves it; these subroutines put the scratchpad's base back in it
+(`jr ra` / `lui ra,0x7000`), the original as the port. The checker now compares it with the original's
+(`rc_port_check.cpp`, docs/oracle.md).
+
+**Whole runs** against the generated code (`RAC2_GENERATED` naming the 25 ports, the same binary), as above: the scripted
+pad, `RAC2_VCLOCK=1`, fresh saves, `RAC2_RAM_DUMP` at vsyncs 3600, 4000, 4500, 5000, the pictures every 100 vsyncs:
+
+| run | RAM | pictures |
+|---|---|---|
+| L1, L4, L22, 4:3 | the same, byte for byte, at every vsync | 49 of 49 the same |
+
+**Their time** (a timer around render_frame's three calls, a test build; `rac2-boot`, `RAC2_VCLOCK=1`, the scripted run,
+the average of 300 frames, the last 900 frames to vsync 4900; the lighting and end routines not counted), ms a frame:
+
+| | tfrag | tie | shrub | the three |
+|---|---|---|---|---|
+| L1 generated | 0.088 .. 0.097 | 0.256 .. 0.350 | 0.384 .. 0.402 | about 0.78 |
+| L1 ported | 0.077 .. 0.085 | 0.225 .. 0.298 | 0.362 .. 0.383 | about 0.71 |
+| L22 generated | 0.079 .. 0.090 | 0.215 .. 0.279 | 0.059 .. 0.075 | about 0.41 |
+| L22 ported | 0.073 .. 0.084 | 0.198 .. 0.264 | 0.059 .. 0.073 | about 0.39 |
+
+The same code, a few per cent faster (one body instead of the recompiler's split functions and their tail calls). The
+world passes are under a millisecond of the game thread's frame: not where a heavy scene's time goes.
+
 ## Not done
 
-- The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48) and the world passes are still generated.
+- The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48) are still generated.
+- The world passes' leaves are their assembly kept; the MRP still takes the world from the VU1 hand ports, not from the
+  passes (rac1's `world_pass` / `WorldVisible`: the passes' decisions noted for the MRP is the next step).
 - The draw loop's port is its assembly kept: readable names for its registers and blocks, as rac1's, are still to do.
 - A run that reaches the front end's modes 4 / 6 and the mode-2 moby path.
 - The widened view as rac1's `render_view_projection` (the projection run twice by the port itself) instead of the

@@ -92,6 +92,10 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
 - **The game's copies:** the game draws its 3D into a back buffer, then copies it to the shown one with 2D sprites (its
   effects on the way). A texture read from a buffer the MRP draws is read from that buffer's MRP target
   (`mrp_source`), so the copies carry the MRP's 3D.
+- **The world's EE side:** the three world passes are hand ports now (docs/image-table.md, "The world passes"), proved
+  equal to the generated code; the MRP still takes the world from the VU1 stage (the tie / shrub hand ports' records,
+  the tfrag records), not from the passes. The passes are where the MRP's own world decisions (rac1's `world_pass`,
+  `WorldVisible`: LOD, draw distance, the instances drawn without their chains) can go next.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

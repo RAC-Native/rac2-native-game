@@ -101,7 +101,8 @@ A checked call:
    The transfers' end interrupts are held. The registers, the memory pages it changed, the hardware registers and VU0
    are kept, then the state before is put back.
 3. **The port** runs from that state, captured the same way.
-4. **Compared**: `$v0` / `$f0` (as registered), `$s0`..`$s7`, `$gp`, `$sp`, `$fp`, `$ra`; RAM and the scratchpad (not the
+4. **Compared**: `$v0` / `$f0` (as registered), `$s0`..`$s7`, `$gp`, `$sp`, `$fp`, `$ra` (the original's as it returned:
+   hand-written assembly may leave another than the caller's, the tie stages' subroutines); RAM and the scratchpad (not the
    64 KB below the caller's `$sp`, the original's frame, as the oracle); the transfers, in order: each one's channel and
    registers, its pieces, their bytes (the first difference: the transfer, the piece, the address, both words); the
    hardware registers; VU0's data and micro memory (not its registers, as the oracle).

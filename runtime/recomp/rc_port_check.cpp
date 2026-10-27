@@ -253,7 +253,7 @@ void check(const Port& port, Ctx& c) {
     reg("gp", out.gpr[28], c.gpr[28]);
     reg("sp", out.gpr[29], c.gpr[29]);
     reg("fp", out.gpr[30], c.gpr[30]);
-    reg("ra", in.gpr[31], c.gpr[31]);
+    reg("ra", out.gpr[31], c.gpr[31]);  // (the original's: hand-written assembly may leave another, the tie stages' subroutines)
     const uint32_t sp = static_cast<uint32_t>(in.gpr[29].lo);
     const uint32_t skip_lo = sp < kRam && sp > kStackSkip ? sp - kStackSkip : 0, skip_hi = sp < kRam ? sp : 0;
     int shown = 0;
