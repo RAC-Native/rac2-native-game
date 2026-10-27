@@ -28,7 +28,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -203,6 +202,7 @@ private:
     GsBuffer* tie_tpl_ = nullptr;
     std::uint64_t tie_tpl_off_ = 0;
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
+    std::uint64_t st_tie_why_[4] = {};  // (the type 9 primitives made triangles here: texture from a target, no room, cover, no record)
     std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
     gs::Primitive one_;  // (draw_split: one triangle of a run)
     // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
@@ -287,8 +287,8 @@ private:
     std::mutex pic_m_;
     GpuPicture latest_{};
 
-    // stats (RAC2_GPU_STATS)
-    bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr;
+    // stats (RAC2_GPU_STATS; RAC2_CORE_STATS: these only, the GS stages' threads kept)
+    bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr || std::getenv("RAC2_CORE_STATS") != nullptr;
     bool no_rt16_ = std::getenv("RAC2_NO_RT16_TEX") != nullptr;  // (testing) 16-bit textures inside 16-bit frames downloaded
     std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
     std::uint64_t st_break_[9] = {};
@@ -1173,7 +1173,20 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool tie = p.type == 9;
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
-        if (!tie_gpu_ || (bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr) || tie_base(*p.tie->t) == UINT32_MAX) {
+        // (a texture inside the target it draws into, in rows the GPU drew: its triangles made here -- each sees what the ones
+        // before it drew, and the texels its vertices sample decide the copy. Inside another target: as a run's, the copy all of
+        // the texture -- its vertices not known here --, or found by the shader in the frame's copy, or decoded again: exact)
+        bool from_rt = false;
+        if (tie_gpu_ && bits(p.st.prim, 4, 1) != 0) {
+            const std::uint64_t tex0 = p.st.tex0;
+            const std::uint32_t tbp = bits(tex0, 0, 14);
+            Rt* src = rt_at(tbp * 256);
+            if (src != nullptr && src->fbp == bits(p.st.frame, 0, 9) * 32)
+                from_rt = tex_drawn(gs, *src, tbp, bits(tex0, 14, 6), bits(tex0, 20, 6), 1 << std::min(10u, bits(tex0, 26, 4)),
+                                    1 << std::min(10u, bits(tex0, 30, 4)));
+        }
+        if (!tie_gpu_ || from_rt || tie_base(*p.tie->t) == UINT32_MAX) {
+            ++st_tie_why_[tie_gpu_ && !from_rt ? 1 : 0];
             draw_tie_cpu(gs, p);
             return;
         }
@@ -1284,7 +1297,7 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
                     // the texels the primitive may sample (all of the texture when they leave it: a wrap mode then decides)
                     const bool fst_t = bits(s.prim, 8, 1) != 0;
                     float u0 = 1e30f, v0 = 1e30f, u1 = -1e30f, v1 = -1e30f;
-                    bool whole = false;
+                    bool whole = tie;  // (a tie's vertices: tie.vert's)
                     for (std::size_t i = 0; i < p.v.size() && i < 3; ++i) {
                         float u, v;
                         if (fst_t) {
@@ -1374,7 +1387,12 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
             } else if (src->gpu_dirty && !(src->psm == CT24 && (tpsm == 0x1b || tpsm == 0x24 || tpsm == 0x2c))) {
                 // another format: the replica decodes it from the target's pixels (not the 8H / 4HL / 4HH textures inside a 24-bit frame: they
                 // live in its upper byte, which the GPU never writes, so the replica's copy is already right)
-                if (std::getenv("RAC2_GPU_STATS") != nullptr) {
+                if (tie) {  // (a download waits for the GPU: a tie's triangles made here, those off the screen dropped before it)
+                    ++st_tie_why_[0];
+                    draw_tie_cpu(gs, p);
+                    return;
+                }
+                if (stats_) {
                     static std::set<std::uint64_t> seen;
                     const std::uint64_t key = (static_cast<std::uint64_t>(tbp) << 32) | (tpsm << 24) | (tbw << 16) | (src->psm << 8) | src->fbw;
                     if (seen.insert(key).second)
@@ -1462,6 +1480,11 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
                     if (n++ % 50 == 0)
                         std::fprintf(stderr, "[%s] texture at block %x (psm %x, %u wide, %dx%d, clut %x) runs into the target at block %x (psm %x): rows %u..%u downloaded\n", tag_, tbp, tpsm, tbw * 64, tw, th,
                                      bits(tex0, 37, 14), rt2.fbp, rt2.psm, y0, y1);
+                }
+                if (tie) {  // (as above)
+                    ++st_tie_why_[0];
+                    draw_tie_cpu(gs, p);
+                    return;
                 }
                 download(gs, rt2, y0, y1);
                 any = true;
@@ -1711,6 +1734,7 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
     // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here)
     if (tie && ((two || (k.pad & 1u) != 0) && !two_exact_ && !no_cover)) {
+        ++st_tie_why_[2];
         draw_tie_cpu(gs, p);
         return;
     }
@@ -1754,6 +1778,7 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
         const mrp::TieGroup& g = pl.groups[p.tie_group];
         const std::uint32_t ib = tie_record(d, tie_base(*d.t));
         if (ib == UINT32_MAX) {
+            ++st_tie_why_[3];
             draw_tie_cpu(gs, p);
             return;
         }
@@ -2056,9 +2081,12 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                      (unsigned long long)st_break_[0], (unsigned long long)st_break_[1], (unsigned long long)st_break_[2], (unsigned long long)st_break_[3],
                      (unsigned long long)st_break_[4], (unsigned long long)st_break_[5], (unsigned long long)st_break_[6], (unsigned long long)st_break_[7],
                      (unsigned long long)st_break_[8], (unsigned long long)st_two_breaks_, (unsigned long long)st_two_one_);
-        std::fprintf(stderr, "[%s]   type 9 (ties, moby chunks): %llu by tie.vert, %llu triangles made here\n", tag_, (unsigned long long)st_tie_gpu_,
-                     (unsigned long long)st_tie_cpu_);
+        std::fprintf(stderr, "[%s]   type 9 (ties, moby chunks): %llu by tie.vert, %llu triangles made here (texture from a target %llu, no room %llu, "
+                     "cover %llu, no record %llu)\n", tag_, (unsigned long long)st_tie_gpu_, (unsigned long long)st_tie_cpu_,
+                     (unsigned long long)st_tie_why_[0], (unsigned long long)st_tie_why_[1], (unsigned long long)st_tie_why_[2],
+                     (unsigned long long)st_tie_why_[3]);
         st_tie_gpu_ = st_tie_cpu_ = 0;
+        for (auto& w : st_tie_why_) w = 0;
         for (auto& b : st_break_) b = 0;
         st_two_breaks_ = st_two_one_ = 0;
         st_prims_ = st_draws_ = st_tex_up_ = st_copies_ = st_fetches_ = st_t8_ = st_downloads_ = st_rows_up_ = 0;

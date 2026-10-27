@@ -51,4 +51,5 @@ buffer cannot start before it was submitted): exact for those, a lower bound for
 
 The profiler does not replace the per-subsystem reports, which measure what it does not: `RAC2_PASS_STATS` (the time
 per VU1 program on each thread), `RAC2_THREAD_STATS` (the stages' load a second, the transfers that waited),
-`RAC2_GPU_STATS` (`GsCore`'s draws, uploads and batch breaks), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`.
+`RAC2_GPU_STATS` (`GsCore`'s draws, uploads and batch breaks; it turns the GS stages' threads off: `RAC2_CORE_STATS`
+the same lines with them on), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`.
