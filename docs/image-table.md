@@ -325,7 +325,8 @@ called from about 220 places in each image (the hero, the mobys, the camera, the
 
 **Whole runs** against the generated code (`RAC2_GENERATED=coll_tree_walk,segment_collide_v,sphere_collide_v`, the same binary,
 `RAC2_VCLOCK=1`, the scripted pad, fresh saves): L1 to vsync 5,000, the RAM at 3,600, 4,000, 4,500, 5,000 the same byte for
-byte, 49 of 49 pictures the same.
+byte, 49 of 49 pictures the same; L0 (Aranos, no warp) to vsync 8,000, the RAM at 6,000, 7,000, 8,000 the same, 79 of 79
+pictures the same.
 
 **Their time** (Aranos, `RAC2_GPU_GS=1 RAC2_RENDERER=mrp RAC2_VCLOCK=1`, the game thread sampled from vsync 6,000 to 7,500,
 0.5 ms a sample, ms a vsync): segment_collide_v 0.654 -> 0.173, sphere_collide_v 0.346 -> 0.093. The same instructions, about
