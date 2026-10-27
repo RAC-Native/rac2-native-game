@@ -181,6 +181,10 @@ void tie_expand(const TieDraw& d, uint8_t* out);
 // a moby chunk's template (its skel, slot, gv, packets and nocc filled; its plan made here), kept as tie_intern keeps them
 const TieTemplate* moby_intern(TieTemplate&& t);
 
+// (testing) each template interned anew, its plan made (runtime/mrp/asset_check.cpp)
+using TieInternHook = void (*)(const TieTemplate& t);
+extern TieInternHook g_tie_intern_hook;
+
 // the template with `t`'s contents, kept (one per contents, never freed: their pointers stay valid)
 const TieTemplate* tie_intern(TieTemplate&& t);
 // the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0

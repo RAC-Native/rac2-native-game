@@ -49,6 +49,9 @@ extern TfragSink g_tfrag_sink;
 // RAC2_MRP_TFRAG: 0 off (the default for now), 1 on (the records drawn), 2 check: every start's packets expanded from its
 // record and compared with the program's (testing; the program's packets drawn)
 int tfrag_mode();
+// (testing) each record a start makes, the MRP's asset check's (runtime/mrp/asset_check.cpp)
+using TfragRecordHook = void (*)(const TfragRecord& r);
+extern TfragRecordHook g_tfrag_record_hook;
 // (testing, mode 2) a comparison: `program` the kicks the generated port made; counted, the first differences printed
 void tfrag_check(const TfragRecord& r, const std::vector<std::vector<uint32_t>>& program);
 // (testing) the comparisons' counts on stderr (at exit)

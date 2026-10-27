@@ -70,3 +70,98 @@ small mips (e.g. 32×32 for a 128×128 texture) alternate.
 that the GS replica decodes among the exported images, by content (each mip through its palette).
 - On level 22 (scripted run, 4,400 vsyncs): 128 distinct textures, 107 of them exported ones.
 - The 15 of an exported size that were not found are all decoded before the level loads: the boot's and the menus', from other WADs.
+
+## Tie classes
+
+The class header (Going Commando's; Wrench's `GcUyaDlTieClassHeader` is the same layout, cross-checked on level 22):
+- **+0x00:** the three LODs' packet tables (offsets from the class).
+- **+0x0c:** their packet counts, then the texture count.
+- **+0x10..0x18:** the near / mid / far distances.
+- **+0x1c:** the ad-gif table (0x50 bytes a texture).
+- **+0x40:** the scale.
+- **+0x50:** the bounding sphere.
+
+A packet table entry (16 bytes): the data's offset (from the table), the shader count, then `control_count`,
+`control_size`, `vert_ofs`, `vert_size` (quadwords) and more.
+
+The packet as the tie program (micro image 884397c4944830c3) finds it in VU1 memory before start 6 (a capture of
+level 22, class 8, LOD 1, packet 0):
+- **qw 0:** the packet's first 16 bytes, as they are.
+- **qw 1 onward:** the ad-gifs of its textures. The EE copies them from the class's table with the textures' VRAM
+  addresses, so they are runtime values.
+- **qw 0xb..0x13:** packet bytes 0x20..0x44 (the unpack header, then the strips at 0x2c: vertex count, GIF tag
+  offset, ...), V4-8 unsigned, one quadword each.
+- **qw 0x30 onward:** the vertices (`vert_ofs * 16`, `vert_size` quadwords), V4-16 signed, two quadwords each.
+
+Start 6 turns them into floats in place: the position by ITOF0 (its w the GS packet slot), s t q by ITOF12 (their w,
+a dual's second slot, by ITOF0).
+
+So the exporter decodes the packet directly (`src/formats/tie_class`), as the program's lists have it:
+- **The lists:** singles and duals are two quadwords each (s16 x y z slot; s t q slot2), morphing singles and duals
+  three (x y z slot; the delta; s t q slot2). Each list runs up to the vertex whose slot is its end marker (unpack
+  header +4..+7, 0 for no such list), plus the vertices the program's pipelined loop has already loaded then
+  (3 singles, 2 duals).
+- **The strips:** at +0x2c, four bytes each: the vertex count, 0, the GIF tag's quadword in the GS packet, flags. A
+  strip's vertex i is the vertex whose slot (or dual slot) is tag + 1 + 3i.
+- **The textures:** the first ad-gif at the GS packet's start uses source +0x10 (/0x50: the class's local texture);
+  each destination at +0x00 starts the next source's.
+
+`world.mrpw` (`src/formats/mrp_world.h`) holds them. `RAC2_MRP_ASSET_CHECK` matches every tie template the hand
+port interns (`mrp::g_tie_intern_hook`) against the exported packets, by vertices and strips (with
+`RAC2_MRP_SHRUB=0`, so that the shrubs' templates do not count): levels 22, 1, 4 and 13, 128 to 1024+ templates
+each, all exported. The T8 textures not found on levels 1 and 4 are decodes of VRAM that holds no texture then
+(loading), and the menus'.
+
+## Shrub classes
+
+The class header (0x40 bytes):
+- **+0x00:** the bounding sphere.
+- **+0x10:** the mip distance.
+- **+0x20:** the scale.
+- **+0x24:** the o_class.
+- **+0x28:** the packet count.
+
+The packets' (offset, size) pairs follow at +0x40; a packet is at class + 0x10 + its offset:
+- **+0x00:** its header: the texture prims, the GIF tags, the vertices n, and the vertices' quadword.
+- **+0x10:** the GIF tags, 16 bytes each (the tag's 12 bytes, then the GS packet quadword it goes to).
+- **After the tags:** the texture prims, 0x40 each (+0x0c their GS packet quadword, +0x30 TEX0).
+- **At the vertices' quadword:** the packet carries its own VIF codes: STMOD and an UNPACK V4-16 of n quadwords, then
+  array A (s16 x y z slot); the next pair, then array B (s16 s t q, the colour's index; bit 15: a strip's end).
+
+The shrub program (micro image 0a0a7b2a73fe6325) has them after start 0x011 / 0x015 as A = ITOF0, B = ITOF12 with
+its w the integer. As with the ties, a slot several vertices write is the last's.
+
+## Tfrags
+
+`core_data` + index +0x08: the block.
+- **+0:** the table's offset from the block.
+- **+4:** the count.
+- **Each entry (0x40 bytes):** the bounding sphere; +0x10 its data's offset from the table; +0x14 lod 2's list,
+  +0x16 the shared list, +0x1a lod 0's, +0x1c the texture prims (0x50 each), +0x1e the colours; +0x20..0x23 the
+  lists' sizes; +0x24..0x26 the colours per LOD; +0x28 the textures; +0x2a where the colours go.
+
+It is Ratchet & Clank 1's block, and the program (c7b7978a49046dbd) is RC1's: `src/formats/tfrag` is
+rac1-native's `decode_tfrag_block`. `runtime/mrp/tfrag_assets` derives an entry's three images (far: lod 2's list;
+mid: the shared list to lod 1's end; near: the shared list's common part, then lod 0's) by running the lists on a VU1's
+memory, as rac1-native's `tfrag_image`.
+
+## The world's check
+
+`RAC2_MRP_ASSET_CHECK` also matches:
+- every tie and shrub template the hand ports intern, against the exported packets (vertices and strips);
+- with `RAC2_MRP_TFRAG=2` (the records made), every tfrag record's image, against the exported images. Left out of
+  the comparison are the frame's quadwords (the view matrix at +5..+8, the lit colours) and the texture prims'
+  quadwords, into which the game writes the textures' VRAM addresses.
+
+Results:
+
+| Level | Tie and shrub templates | Tfrag images |
+|---|---|---|
+| 1 | 1,024, all exported | |
+| 4 | 1,024, all exported | 16,384, all exported |
+| 13 | 1,024, all exported | |
+| 20 | 512, all exported | |
+| 22 | 256, all exported | 2,048, all exported |
+
+On level 4, before the "last writer" rule for slots (a small packet's padding repeats a vertex), 13 templates had a
+strip differing in that vertex.

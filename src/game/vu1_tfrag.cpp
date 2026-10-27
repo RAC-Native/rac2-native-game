@@ -50,6 +50,7 @@ bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick) {
     rec.base = base;
     std::memcpy(rec.image, &s.mem[base * 16], sizeof rec.image);
     std::memcpy(rec.consts, &s.mem[0x290 * 16], sizeof rec.consts);
+    if (mrp::g_tfrag_record_hook != nullptr) mrp::g_tfrag_record_hook(rec);
     const bool sink = mode == 1 && mrp::g_tfrag_sink != nullptr;
     thread_local std::vector<std::vector<uint32_t>> kicked;
     kicked.clear();

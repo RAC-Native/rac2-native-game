@@ -65,8 +65,9 @@ Each phase is a branch and a pull request, checked against the GS replica before
    Agreed: this first, then the MRP's own frame (phase 4 A) on these assets, as rac1-native's.
    - *3.1 The textures* (done): the level's index, `gs_ram` and `core_data` decoded (docs/formats/level-core.md), each
      level's tfrag, moby, tie and shrub textures exported by the setup, and proved against the GS replica's decodes.
-   - *3.2 The world's classes*: tie and shrub classes traced through their VU1 programs on marked inputs (as
-     rac1-native's kick programs), the tfrags from their records' reference (phase 1).
+   - *3.2 The world's classes* (done): tie and shrub classes decoded from the disc as their programs have them in VU1
+     memory (their lists, strips and textures), the tfrags as rac1-native's block (their images from their VIF lists),
+     in each level's `world.mrpw`, proved against the hand ports' templates and the tfrag records.
    - *3.3 The mobys' classes*: the vertex data for the GPU skinning, the joints, the packets traced through the moby
      program, every LOD.
    - *3.4 The rest*: the sky, the hero's textures (another WAD), the particles' and effects' textures.

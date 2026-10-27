@@ -242,6 +242,7 @@ void make_moby_plan(TieTemplate& t) {
 }  // namespace
 
 TieSink g_tie_sink = nullptr;
+TieInternHook g_tie_intern_hook = nullptr;
 MobySink g_moby_sink = nullptr;
 
 int moby_draw_mode() {
@@ -276,6 +277,7 @@ const TieTemplate* tie_intern(TieTemplate&& t) {
     t.id = ++g_ids;
     make_plan(t);
     list.push_back(std::make_unique<TieTemplate>(std::move(t)));
+    if (g_tie_intern_hook != nullptr) g_tie_intern_hook(*list.back());
     return list.back().get();
 }
 
