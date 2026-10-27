@@ -191,7 +191,30 @@ For the mobys (with `RAC2_MRP_MOBY=1`, the skinning by the reference), the check
 - every chunk the moby hand port draws (its index block, at kHead).
 
 Level 22: 193 of 256 distinct parts exported; the 63 others are all the hero's (`ARMOR.WAD`). Level 4: 96 of 176;
-of the 80 others, 63 are the hero's and 17 its gadgets' (`GADGET.WAD`). The hero and the gadgets are phase 3.4.
+of the 80 others, 63 are the hero's and 17 its gadgets' (`GADGET.WAD`). With the hero and the gadgets (below): all,
+256 of 256 and 176 of 176, and every chunk.
+
+## The hero and its gadgets
+
+**`ARMOR.WAD`** (Wrench's `GcArmorWadHeader`):
+- **The header:** its size (0xf8), its sector, then 15 armors, each two sector ranges: the mesh, then the textures.
+- **The mesh:** a 16-byte header (high / low / metal counts, the packet table's offset), then packets of the level
+  classes' layout.
+- **The textures:** a count, the offsets, then PIF2 images: "PIF2", a hash, width, height, PSM (0x13), 0, 0, the
+  mips (1); the palette (256 CT32 colours in CSM1's order), the texels.
+- **The level's side:** its moby class 0 (the hero) holds the skeleton only, and its six moby texture records with no
+  mips ("elsewhere") are the armor's. The game puts them in VRAM as 8H (T8 in the upper byte of 32-bit words).
+
+**`GADGET.WAD`** (not in Wrench; read here):
+- **The header:** its size (0x3c8), its sector, then 5-word records: the moby class id, the mesh's sectors (first,
+  count), and another range (animation data: "SBlk").
+- **The mesh:** 16 bytes, then a WAD LZ stream: a moby class of the level's layout.
+- **The textures:** the level's moby textures, by the level's record of the gadget's class (offset 0, its texture
+  remap).
+
+The export writes `armor/armor<k>.mrpm`, `armor/textures_armor<k>.mrpt` and `gadgets/gadgets.mrpm`: 15 armors (855
+packets), 48 gadget classes (797 packets). The check finds the armors' textures among the replica's decodes as 8H
+(level 4: 3 of them drawn).
 
 On level 4, before the "last writer" rule for slots (a small packet's padding repeats a vertex), 13 templates had a
 strip differing in that vertex.

@@ -125,6 +125,35 @@ int export_assets(const Iso& iso, int argc, char** argv) {
         std::printf("; %zu moby, %zu tie, %zu shrub classes (%.1f s)\n", core.moby_classes.size(), core.tie_classes.size(), core.shrub_classes.size(),
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
+    // the hero's armors (armor/armor<k>.mrpm, textures_armor<k>.mrpt) and gadgets (gadgets/gadgets.mrpm), the levels' all
+    {
+        std::string error;
+        std::vector<Armor> armors;
+        std::vector<MobyClass> gadgets;
+        if (!read_armors(iso, armors, error) || !read_gadgets(iso, gadgets, error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        const std::filesystem::path ad = std::filesystem::path(out) / "armor", gd = std::filesystem::path(out) / "gadgets";
+        std::filesystem::create_directories(ad);
+        std::filesystem::create_directories(gd);
+        std::size_t packets = 0;
+        for (std::size_t k = 0; k < armors.size(); ++k) {
+            packets += armors[k].mesh.packets.size();
+            if (!write_mobys((ad / ("armor" + std::to_string(k) + ".mrpm")).string(), {armors[k].mesh}, error) ||
+                !write_textures((ad / ("textures_armor" + std::to_string(k) + ".mrpt")).string(), armors[k].textures, error)) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                ++failed;
+            }
+        }
+        std::size_t gpackets = 0;
+        for (const MobyClass& m : gadgets) gpackets += m.packets.size();
+        if (!write_mobys((gd / "gadgets.mrpm").string(), gadgets, error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            ++failed;
+        }
+        std::printf("armors: %zu (%zu packets); gadgets: %zu classes (%zu packets)\n", armors.size(), packets, gadgets.size(), gpackets);
+    }
     return failed != 0 ? 1 : 0;
 }
 
