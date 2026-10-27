@@ -2,7 +2,7 @@
 // the recompiled game on its own thread (host/game.h): its picture drawn each frame, the keyboard and the first
 // gamepad as the DualShock 2 in port 1.
 //
-// usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]
+// usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]   (--frames: N of the game's vsyncs, then exit)
 //   without <iso>: RAC2_ISO, else the disc image the setup was given (assets/iso-path.txt); none: the host shell alone
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
 //             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
@@ -53,7 +53,7 @@ namespace rac2::host {
 namespace {
 
 struct Options {
-    long frames = -1;  // --frames N: render N frames, then exit 0 (non-interactive checks); -1 runs until quit
+    long frames = -1;  // --frames N: exit 0 after N of the game's vsyncs (no game: N frames; non-interactive checks); -1 runs until quit
     std::string iso;   // the player's disc: the game runs
     std::string debug_tools;  // --debug-tools[=<tab>]: the debug tools open at the start (on that tab)
 };
@@ -513,7 +513,14 @@ int run(const Options& opt) {
             long frames = 0;
             bool running = status == 0;
             FrameCap cap;
-            while (running && (opt.frames < 0 || frames < opt.frames)) {
+            // (--frames: the game's vsyncs, as rac2-boot's, whatever the window's refresh; no game, the window's frames)
+            auto counted = [&]() -> long {
+#ifdef RAC2_HAVE_GAME
+                if (game) return static_cast<long>(game->vsyncs());
+#endif
+                return frames;
+            };
+            while (running && (opt.frames < 0 || counted() < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
                 phase.to(prof::kFrameCap);
@@ -617,6 +624,7 @@ int main(int argc, char** argv) {
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
                              "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
+                             "  --frames N  quit after N of the game's vsyncs (without a game: N frames of the window)\n"
                              "  --debug-tools[=<tab>]  the debug tools (F2) open at the start: Profiler (the default), Game, Environment\n");
         return 2;
     }
