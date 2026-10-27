@@ -609,6 +609,29 @@ def run_logged(cmd, log):
     return False
 
 
+MRP_ASSETS = ROOT / "assets" / "generated" / "mrp"  # (docs/formats/level-core.md: the MRP's assets, from the disc)
+MRP_ASSETS_VERSION = "1"  # (bumped when the export changes: the assets are written again)
+
+
+def export_assets(iso, force):
+    """The MRP's assets (each level's textures) written from the disc by rac2-extract."""
+    stamp = MRP_ASSETS / "version.txt"
+    extract = BUILD_DIR / ("rac2-extract.exe" if WINDOWS else "rac2-extract")
+    if not force and stamp.exists() and stamp.read_text().strip() == MRP_ASSETS_VERSION:
+        ok("Up to date")
+        return
+    if not extract.exists():
+        fail(f"{extract.relative_to(ROOT)} was not built.")
+    MRP_ASSETS.mkdir(parents=True, exist_ok=True)
+    stamp.unlink(missing_ok=True)  # (an export that fails half way leaves no stamp over its files)
+    r = subprocess.run([str(extract), str(iso), "export", str(MRP_ASSETS)], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        fail("The MRP's assets could not be written from your disc.")
+    stamp.write_text(MRP_ASSETS_VERSION + "\n")
+    ok(f"Written to {MRP_ASSETS.relative_to(ROOT)}")
+
+
 def build(jobs):
     BUILD_DIR.mkdir(exist_ok=True)
     BUILD_LOG.write_text("")
@@ -1137,19 +1160,21 @@ def main():
     jobs = args.jobs or default_jobs()
 
     print(color("1", "\nRatchet & Clank: Going Commando (rac2-native) setup"))
-    step(1, 4, "Checking your system")
+    step(1, 5, "Checking your system")
     check_system()
-    step(2, 4, "Checking your disc image")
+    step(2, 5, "Checking your disc image")
     iso = check_disc(args.iso)
-    step(3, 4, "Translating the game's code from your disc")
+    step(3, 5, "Translating the game's code from your disc")
     prepare_code(iso, args.force, jobs)
-    step(4, 4, "Building the game")
+    step(4, 5, "Building the game")
     if args.no_build:
         if not EXE.exists():
             fail(f"--no-build, but {EXE.relative_to(ROOT)} does not exist yet.")
         ok("Skipped (--no-build)")
     else:
         build(jobs)
+    step(5, 5, "Writing the new renderer's assets from your disc")
+    export_assets(iso, args.force)
 
     print(color("1;32", "\nAll done: Ratchet & Clank: Going Commando is ready."))
     if WINDOWS:

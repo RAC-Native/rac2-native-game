@@ -438,6 +438,9 @@ using UploadHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, 
 using RaceCheck = void (*)(uint32_t lo, uint32_t hi, bool write, const char* what);
 extern RaceCheck g_race_check;
 void set_upload_hook(UploadHook hook);
+// (testing) each texture the replica decodes anew (its TEX0, the image)
+using DecodeHook = void (*)(uint64_t tex0, const TexImage& img);
+void set_decode_hook(DecodeHook hook);
 
 }  // namespace rac2::gs
 
