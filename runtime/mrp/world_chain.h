@@ -14,6 +14,11 @@ void world_chain_note(uint32_t first, uint32_t end);
 // whether a chain tag at `addr` is a world pass's (the last two frames' ranges)
 bool world_chain_at(uint32_t addr);
 
+// RAC2_MRP_WORLD_CHAIN (testing, with the world drawn natively, world_native_on): 1 the world's chain run on a VU1 of its own
+// (rc_gpu.cpp), the GS registers it changed written after it as its last values; 0 (the default) on VU1 itself, as before. Not the
+// default: the tfrag program reads VU1 memory the world's chain does not write (docs/mrp-world.md)
+int world_chain_mode();
+
 // RAC2_MRP_WORLD_STATE_CHECK (testing): 1 every primitive and record the GS stage makes hashed, a line per vsync; 2 the same, and the
 // VU1's and the GS's state put back at the end of each run of the world's chain as it was at its start -- as if the world had not
 // been sent. Two runs, 1 and 2, the same lines: nothing after the world reads what it leaves in VU1 or the GS.

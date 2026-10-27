@@ -10,6 +10,7 @@
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
+#include <runtime/vu/vu1_instead.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
@@ -1090,6 +1091,20 @@ void world_check_prim(const gs::Primitive& p) {
                      static_cast<unsigned long long>(p.st.texa), static_cast<unsigned long long>(p.st.fba), static_cast<unsigned long long>(p.st.colclamp),
                      static_cast<unsigned long long>(p.st.pabe), static_cast<unsigned long long>(p.st.fogcol), static_cast<unsigned long long>(p.st.dthe),
                      static_cast<unsigned long long>(p.st.miptbp1), static_cast<unsigned long long>(p.st.xyoffset));
+        if (p.type == 10 && p.tfrag != nullptr) {  // (the record's quadwords, each its own hash's low 32 bits)
+            const mrp::TfragRecord& r = p.tfrag->r;
+            std::fprintf(stderr, "[world-dump]   tfrag start %x base %x image", r.start, r.base);
+            const auto* q = reinterpret_cast<const uint8_t*>(r.image);
+            for (size_t k = 0; k < sizeof r.image / 16; ++k) {
+                uint32_t h = 2166136261u;
+                for (int b = 0; b < 16; ++b) h = (h ^ q[k * 16 + b]) * 16777619u;
+                std::fprintf(stderr, " %zx:%08x", k, h);
+            }
+            const auto* cq = reinterpret_cast<const uint32_t*>(r.consts);
+            std::fprintf(stderr, " consts");
+            for (size_t k = 0; k < sizeof r.consts / 4; ++k) std::fprintf(stderr, " %08x", cq[k]);
+            std::fprintf(stderr, "\n");
+        }
         if (p.type == 9 && p.tie != nullptr) {
             const mrp::TieDraw& d = *p.tie;
             auto hh = [](const void* q, size_t n) {
@@ -1108,7 +1123,30 @@ void world_check_prim(const gs::Primitive& p) {
 }
 uint64_t g_wcheck_regs_out[gs::Gs::kRegs], g_wcheck_regs_world[gs::Gs::kRegs];
 bool g_wcheck_regs_have = false;
+// (RAC2_MRP_WORLD_CHAIN=1) the GS registers the world's chain changed, written after it as its last values: the GS's state after
+// the world as the world left it, so that the world's GS work can be moved off the replica (the mobys read ALPHA_1, TEX1_1,
+// CLAMP_1, MIPTBP1_1 the shrubs leave: docs/mrp-world.md)
+uint64_t g_wchain_start[gs::Gs::kRegs], g_wchain_end[gs::Gs::kRegs];
+uint64_t g_wchain_forwarded = 0, g_wchain_ends = 0;  // (RAC2_MRP_STATS)
+uint64_t g_wchain_regs_seen[2] = {};                  // (the registers ever forwarded, a bit each)
+void world_gs_chain(gs::Gs& gs, bool begin) {
+    if (begin) {
+        gs.regs_get(g_wchain_start);
+        return;
+    }
+    gs.regs_get(g_wchain_end);
+    gs.regs_set(g_wchain_start);  // (the replica's register file as before the world)
+    ++g_wchain_ends;
+    for (uint32_t r = 0; r < gs::Gs::kRegs; ++r)  // (the element: the world's last values of what it changed)
+        if (g_wchain_end[r] != g_wchain_start[r]) {
+            g_wchain_start[r] = g_wchain_end[r];
+            g_wchain_regs_seen[r >> 6] |= 1ull << (r & 63);
+            ++g_wchain_forwarded;
+        }
+    gs.regs_set(g_wchain_start);
+}
 void world_gs_mark(gs::Gs& gs, bool begin) {
+    if (mrp::world_chain_mode() == 1) world_gs_chain(gs, begin);
     if (mrp::world_state_check() != 2) return;
     if (begin) {
         gs.regs_get(g_wcheck_regs_out);
@@ -1121,7 +1159,29 @@ void world_gs_mark(gs::Gs& gs, bool begin) {
 }
 vu1::Vu1 g_wcheck_vu_out, g_wcheck_vu_world;
 bool g_wcheck_vu_have = false;
+// (RAC2_MRP_WORLD_CHAIN=1) the world's VU1: the VIF1 data of the world's chain on it, and nothing else (as rac1-native's private
+// VU1); it starts as VU1 was at the first world's chain. data_gen goes on rising across the two (the MRP's caches by it).
+vu1::Vu1 g_world_vu;
+bool g_world_vu_made = false;
+void world_vu_chain(bool begin) {
+    vu1::Vu1& vu = vu1::vu1_global();
+    if (begin) {
+        if (!g_world_vu_made) {
+            g_world_vu = vu;
+            g_world_vu_made = true;
+        }
+        g_world_vu.st.data_gen = vu.st.data_gen + 1;
+        vu1::set_vu1_instead(&g_world_vu);
+    } else {
+        vu1::set_vu1_instead(nullptr);
+        vu1::vu1_global().st.data_gen = g_world_vu.st.data_gen + 1;
+    }
+}
 void world_vu_mark(bool begin) {
+    if (mrp::world_chain_mode() == 1) {
+        world_vu_chain(begin);
+        return;  // (the state check's =2 is the same thing done the other way: not both)
+    }
     if (mrp::world_state_check() != 2) return;
     vu1::Vu1& vu = vu1::vu1_global();
     const uint32_t gen = vu.st.data_gen;
@@ -1378,7 +1438,7 @@ bool g_in_world = false;
 void world_mark(bool world) {
     if (world == g_in_world) return;
     g_in_world = world;
-    if (mrp::world_state_check() == 0) return;
+    if (mrp::world_state_check() == 0 && mrp::world_chain_mode() == 0) return;
     if (world) ++g_wcheck_runs;
     if (g_gs_thread.vu()) {
         g_gs_thread.put(Stage::kWorld, nullptr, 0, world ? 1 : 0);

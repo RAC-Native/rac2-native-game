@@ -125,3 +125,18 @@ deterministic); `=1` against `=2` differ from vsync 3,973, the first frame with 
 So the world's chain cannot simply be left out: the GS registers it leaves (ALPHA_1, TEX1_1, CLAMP_1, MIPTBP1_1, at least) must
 reach what follows. Only level 4 was checked so far.
 
+
+### The world's chain on a VU1 of its own (`RAC2_MRP_WORLD_CHAIN=1`, testing, off by default)
+
+The world's VIF1 data (the noted ranges) run on a VU1 of the world's own (`vu1::set_vu1_instead` on the VU1 stage's thread: it
+starts as VU1 was at the first world's chain, then keeps what the world leaves; `data_gen` rises across both), every other VIF1
+datum on VU1 itself; at the world's end the GS registers it changed written as their last values (an element on the GS stage;
+while the world's GS work is still the replica's that is the same register file).
+
+Checked against `RAC2_MRP_WORLD_CHAIN=0` with `RAC2_MRP_WORLD_STATE_CHECK=1`, level 4 to vsync 4,500: different from vsync 3,974
+(the second frame with the world) on. **The world reads VU1 memory it does not write**: the tfrag records (the program's image,
+0x148 quadwords from XTOP) differ, 123 of them in that vsync. Most only in their last quadwords (0x13e .. 0x147), some from
+0x5f .. 0xd1 on; in two of those the first group's TEX0 is another (TBP 0x6ce0 on VU1 itself, 0x4000 on the world's own) -- a
+texture drawn differently. The tfrag program reads memory its record's unpacks leave as it was; on VU1 itself that is what the
+programs run after the world in the frame before (the mobys, the effects) wrote there. Running the sky's chain on the world's VU1
+too (`RAC2_MRP_WORLD_SKY=1`, testing, as rac1-native's walk takes it) changes nothing. Level 4 only.

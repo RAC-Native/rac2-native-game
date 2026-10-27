@@ -1,6 +1,7 @@
 // VU1 behind VIF1 (see vu1.h). Hardware layer: no game logic; the programs are the game's own
 // (uploaded by MPG from its packets) or their registered ports.
 #include <runtime/vu/vu1.h>
+#include <runtime/vu/vu1_instead.h>
 
 #include <algorithm>
 #include <atomic>
@@ -315,7 +316,13 @@ void fallback_report() {
     if (vu1_fallbacks().empty()) std::fprintf(stderr, "[vu-fallback] vu1: every program ran as a port\n");
 }
 
+namespace {
+thread_local Vu1* g_vu1_instead = nullptr;  // (vu1_instead.h)
+}
+void set_vu1_instead(Vu1* vu) { g_vu1_instead = vu; }
+
 Vu1& vu1_global() {
+    if (g_vu1_instead != nullptr) return *g_vu1_instead;
     static Vu1 vu = [] {
         Vu1 v;
         v.st.vf[0].f[3] = 1.0f;  // vf0 = (0, 0, 0, 1)

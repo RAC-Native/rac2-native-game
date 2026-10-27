@@ -1,5 +1,7 @@
 #include <runtime/mrp/world_chain.h>
 
+#include <runtime/mrp/tie_mrp.h>
+
 #include <cstdlib>
 #include <mutex>
 #include <utility>
@@ -31,6 +33,11 @@ bool world_chain_at(uint32_t addr) {
         for (const auto& [a, b] : *v)
             if (addr >= a && addr < b) return true;
     return false;
+}
+
+int world_chain_mode() {
+    static const int mode = !world_native_on() ? 0 : std::getenv("RAC2_MRP_WORLD_CHAIN") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_CHAIN")) : 0;
+    return mode;
 }
 
 int world_state_check() {

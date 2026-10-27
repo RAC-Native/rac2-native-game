@@ -144,9 +144,15 @@ void render_frame(Ctx& c) {
     fr.call(0x60, f.zones_update);
     fr.call(0x68, f.render_static_packets);
     wr<uint32_t>(g.vu1_program, 0xffffffffu);
-    if (rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0) fr.call(0x98, f.sky_render);
-    // (the MRP's native world: where the world passes write their chain, runtime/mrp/world_chain.h)
+    // (the MRP's native world: where the world passes write their chain, runtime/mrp/world_chain.h; RAC2_MRP_WORLD_SKY=1, testing:
+    // the sky's too, as rac1-native's world walk takes it)
     mrp::world_chain_frame();
+    static const bool sky_world = std::getenv("RAC2_MRP_WORLD_SKY") != nullptr;
+    if (rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0) {
+        const uint32_t first = rd<uint32_t>(g.packet_cursor);
+        fr.call(0x98, f.sky_render);
+        if (sky_world) mrp::world_chain_note(first, rd<uint32_t>(g.packet_cursor));
+    }
     auto world_pass = [&](uint32_t ret, uint32_t fn) {
         const uint32_t first = rd<uint32_t>(g.packet_cursor);
         fr.call(ret, fn);
