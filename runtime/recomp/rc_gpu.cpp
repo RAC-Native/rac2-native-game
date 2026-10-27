@@ -1413,7 +1413,7 @@ void gpu_install() {
         // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
-        if (mrp::moby_draw_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
+        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
         std::atexit(gpu_stop);

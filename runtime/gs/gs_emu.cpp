@@ -982,6 +982,15 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
     vu_kick_ = true;
     vu_start_ = start;
     const bool adc = ((d.fog >> 15) & 1) != 0;  // (every vertex's XYZF2: no triangle drawn)
+    // (testing, RAC2_MRP_MOBY_DRAW=3) a moby chunk's primitives against those its packets make
+    const bool check = d.t->moby && !adc && mrp::moby_draw_mode() == 3;
+    thread_local std::vector<Primitive> made;
+    if (check) {
+        flush_run();
+        moby_kicks(d, made);
+    }
+    thread_local std::vector<Primitive> drawn;
+    drawn.clear();
     for (uint32_t gi = 0; gi < pl.groups.size(); ++gi) {
         const mrp::TieGroup& g = pl.groups[gi];
         for (uint32_t k = g.ad_first; k < g.ad_first + g.ad_n; ++k) write_reg(pl.ad[k].first, pl.ad[k].second);
@@ -1001,11 +1010,25 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         }
         if (bits(prim, 4, 1) != 0) {
             if (mipmapped(p.st)) {
-                // the levels its vertices' Q may pick: Q = (s t q's z) / w, the level falling as |Q| grows
                 const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
                 int lo = 0, hi = mxl;
                 double wlo, whi;
-                if (mrp::tie_w_bounds(d, g, wlo, whi)) {
+                if (d.t->moby) {
+                    // (a moby chunk's) the levels its vertices' Q pick, as the packets' triangles do: a level no pixel picks is
+                    // never read (the game uploads only the levels it draws with: a far moby's base level is someone else's)
+                    thread_local std::vector<float> qs;
+                    mrp::moby_group_q(d, gi, qs);
+                    if (!qs.empty()) {
+                        const bool two = mip_two(p.st.tex1);
+                        lo = 3, hi = 0;
+                        for (const float q : qs) {
+                            const int l = mip_level(p.st.tex1, q);
+                            lo = std::min(lo, l);
+                            hi = std::max(hi, two ? l + 1 : l);
+                        }
+                    }
+                } else if (mrp::tie_w_bounds(d, g, wlo, whi)) {
+                    // the levels its vertices' Q may pick: Q = (s t q's z) / w, the level falling as |Q| grows
                     const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;  // (|w|)
                     const float qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
                     lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
@@ -1027,12 +1050,101 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         p.tie = dp;
         p.tie_group = gi;
         squeeze_2d(p);
+        if (check) drawn.push_back(p);
         sink_prim(p);
         p.tie.reset();
     }
     queue_.clear();
     flush_run();
     vu_kick_ = false;
+    if (check) moby_check(d, drawn, made);
+}
+
+// (testing, RAC2_MRP_MOBY_DRAW=3) the primitives a moby chunk's packets make, kicked here (the registers, the queue, the
+// counters and the sink put back after)
+void Gs::moby_kicks(const mrp::TieDraw& d, std::vector<Primitive>& out) {
+    out.clear();
+    thread_local std::vector<uint8_t> pkt;
+    pkt.resize(d.t->skel.size());
+    mrp::tie_expand(d, pkt.data());
+    uint64_t regs0[0x80];
+    std::memcpy(regs0, regs_, sizeof regs0);
+    const Vertex cur0 = cur_;
+    const std::vector<Vertex> queue0 = queue_;
+    const uint64_t tex_uses0 = tex_uses_, draw_uses0 = draw_uses_, sub_dropped0 = sub_dropped_;
+    Gs* const mirror = mirror_;
+    mirror_ = nullptr;
+    PrimitiveSink sink = std::move(prim_sink_);
+    prim_sink_ = [&out](const Primitive& p) { out.push_back(p); };
+    uint32_t q = 0;
+    for (const uint32_t n : d.t->packets) {
+        gif(pkt.data() + q * 16, n);
+        q += n;
+    }
+    flush_run();
+    prim_sink_ = std::move(sink);
+    std::memcpy(regs_, regs0, sizeof regs0);
+    cur_ = cur0;
+    queue_ = queue0;
+    tex_uses_ = tex_uses0, draw_uses_ = draw_uses0, sub_dropped_ = sub_dropped0;
+    mirror_ = mirror;
+}
+
+// (testing, RAC2_MRP_MOBY_DRAW=3) a moby chunk's type 9 primitives (their triangles as the drawing makes them) against those
+// its packets make, triangle by triangle: the state, the textures, the vertices (not UV: ST's); a group's mip levels those of its
+// triangles' runs, together (TEX0 and the textures then those of its lowest level)
+void Gs::moby_check(const mrp::TieDraw& d, const std::vector<Primitive>& drawn, const std::vector<Primitive>& made) {
+    struct Tri {
+        const Primitive* p;
+        const Vertex* v;
+    };
+    thread_local std::vector<Vertex> tv;
+    thread_local std::vector<Tri> a, b;
+    thread_local std::vector<size_t> at;
+    tv.clear();
+    at.clear();
+    for (const Primitive& p : drawn) {
+        thread_local std::vector<Vertex> t;
+        mrp::tie_triangles(d, p.tie_group, p.st.xyoffset, bits(p.st.prim, 3, 1) == 0, t);
+        at.push_back(tv.size());
+        tv.insert(tv.end(), t.begin(), t.end());
+    }
+    a.clear();
+    for (size_t i = 0; i < drawn.size(); ++i)
+        for (size_t k = at[i]; k + 3 <= (i + 1 < drawn.size() ? at[i + 1] : tv.size()); k += 3) a.push_back(Tri{&drawn[i], &tv[k]});
+    b.clear();
+    for (const Primitive& p : made)
+        for (size_t k = 0; p.type == 3 && k + 3 <= p.v.size(); k += 3) b.push_back(Tri{&p, &p.v[k]});
+    auto same_v = [](const Vertex& u, const Vertex& v) {
+        return std::memcmp(&u.x, &v.x, 8) == 0 && u.z == v.z && u.r == v.r && u.g == v.g && u.b == v.b && u.a == v.a &&
+               std::memcmp(&u.q, &v.q, 12) == 0 && u.fog == v.fog;
+    };
+    const bool all_tris = std::all_of(made.begin(), made.end(), [](const Primitive& p) { return p.type == 3; });
+    const char* bad = a.size() != b.size() || !all_tris ? "count" : nullptr;
+    size_t i = 0;
+    for (; bad == nullptr && i < a.size(); ++i) {
+        const Primitive &x = *a[i].p, &y = *b[i].p;
+        const bool same_mip = x.mip_lo == y.mip_lo && x.mip_n == y.mip_n;
+        DrawState xs = x.st;
+        if (!same_mip) xs.tex0 = y.st.tex0;
+        if (std::memcmp(&xs, &y.st, sizeof(DrawState)) != 0) bad = "state";
+        else if (x.mip_lo > y.mip_lo || x.mip_lo + x.mip_n < y.mip_lo + y.mip_n) bad = "mip levels";
+        else if (same_mip && (x.tex != y.tex || std::memcmp(x.mip_tex0, y.mip_tex0, sizeof x.mip_tex0) != 0 || x.mip_tex[0] != y.mip_tex[0] ||
+                              x.mip_tex[1] != y.mip_tex[1] || x.mip_tex[2] != y.mip_tex[2]))
+            bad = "texture";
+        else if (x.vu != y.vu || x.moby != y.moby || x.sub != y.sub || x.wide != y.wide || x.fx != y.fx || x.fx_id != y.fx_id || x.vu_start != y.vu_start)
+            bad = "flags";
+        else if (!same_v(a[i].v[0], b[i].v[0]) || !same_v(a[i].v[1], b[i].v[1]) || !same_v(a[i].v[2], b[i].v[2]))
+            bad = "vertices";
+    }
+    static std::atomic<uint64_t> checked{0}, nbad{0};
+    const uint64_t n = ++checked;
+    if (bad != nullptr && ++nbad <= 16)
+        std::fprintf(stderr, "[mrp-moby] chunk (template %u) differs (%s): %zu triangles drawn, %zu from its packets; triangle %zu\n", d.t->id, bad,
+                     a.size(), b.size(), i > 0 ? i - 1 : 0);
+    if ((n & (n - 1)) == 0 && n >= 1024)
+        std::fprintf(stderr, "[mrp-moby] %llu chunks checked against their packets' primitives, %llu different\n", static_cast<unsigned long long>(n),
+                     static_cast<unsigned long long>(nbad.load()));
 }
 
 // (testing: RAC2_PACKED_TRIS=2) packed_tris against the quadword loop: the primitives each hands over, the run left open,

@@ -183,6 +183,10 @@ const TieTemplate* tie_intern(TieTemplate&& t);
 // the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0
 void tie_expand(const TieInstance& in, uint8_t* out);
 
+// (a moby chunk's) the Q of each vertex group `group` of `d` draws (its triangles' vertices, as many times as its strips use them),
+// into `out`: the mip levels its pixels may pick
+void moby_group_q(const TieDraw& d, uint32_t group, std::vector<float>& out);
+
 // group `group` of `d`'s triangles as the GS makes them from its packet (three vertices each; flat: the third's colour),
 // XYOFFSET `xyoffset` taken off, into `out`
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out);
@@ -196,8 +200,9 @@ extern TieSink g_tie_sink;
 // template, rows, offset, numerator, fogs, occurrences, colours), instead of kicking its packets; null: the packets kicked
 using MobySink = void (*)(const TieDraw& d);
 extern MobySink g_moby_sink;
-// RAC2_MRP_MOBY_DRAW: 0 off (the default), 1 the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
-// out), 2 check: every chunk's packets made from its record and compared with the program's (testing)
+// RAC2_MRP_MOBY_DRAW: 0 off, 1 (the default) the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
+// out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, every chunk's
+// primitives checked against those its packets make (testing: Gs::moby_check)
 int moby_draw_mode();
 
 // RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the

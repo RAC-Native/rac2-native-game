@@ -308,6 +308,8 @@ private:
     void sink_prim(Primitive& p);
     void packed_tris(const uint8_t* q, uint32_t nloop);
     void packed_tris_check(const uint8_t* q, uint32_t nloop);
+    void moby_kicks(const mrp::TieDraw& d, std::vector<Primitive>& out);
+    void moby_check(const mrp::TieDraw& d, const std::vector<Primitive>& drawn, const std::vector<Primitive>& made);
     static constexpr size_t kRunMax = 3 * 256;  // (a run's vertices at most)
     std::vector<Vertex> fv_;
     std::vector<uint8_t> fadc_;

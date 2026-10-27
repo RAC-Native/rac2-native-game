@@ -74,8 +74,9 @@ Each phase is a branch and a pull request, checked against the GS replica before
      game's, byte for byte, where headless runs are deterministic. On level 22 (rac2-boot unpaced) the game's code
      went from 1.72 to 1.41 ms a vsync (the game's thread 68 % to 56 % busy): the EE's and VU0's emulation gone, the
      skinning itself still on the CPU.
-   - *The mobys' vertices on the GPU* (next): the skinning, the lighting and the VU1 transform in GsCore's vertex
-     shader from the records, the chain's positions and colours no longer written.
+   - *The mobys' vertices on the GPU*: the VU1 transform done (`RAC2_MRP_MOBY_DRAW=1`, the default: the chunks drawn
+     from records, their vertices worked out by tie.vert, docs/mrp.md); next the skinning and the lighting in GsCore's
+     vertex shader from the records, the chain's positions and colours no longer written.
    - *The tfrags on the GPU*: the records' vertices worked out by GsCore.
 
    **A: the MRP's own frame.** A Vulkan scene renderer next to GsCore: the world (ties, shrubs, tfrags), the sky and the

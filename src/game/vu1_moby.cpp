@@ -602,7 +602,7 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
                          static_cast<unsigned long long>(g_planned.load()), static_cast<unsigned long long>(g_built.load()),
                          static_cast<unsigned long long>(g_refused.load()));
     }
-    const bool sink = mrp_mode == 1 && mrp::g_moby_sink != nullptr;
+    const bool sink = (mrp_mode == 1 || mrp_mode == 3) && mrp::g_moby_sink != nullptr;
     if (sink) {
         mrp::g_moby_sink(record(s, b, t, cs));
         g_records.fetch_add(1, std::memory_order_relaxed);

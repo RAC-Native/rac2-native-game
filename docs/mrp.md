@@ -105,10 +105,20 @@ indices and the A+D list) and works the vertices out per call:
 `RAC2_VU1_MOBY=0` turns it off. On the 27 levels (12M calls, `RAC2_VU1_HAND_VERIFY=1`) it differs nowhere from the
 generated port and leaves nothing to it. On level 22 the moby program's VU1 time went from 1.24 to 0.96 ms per vsync.
 
-The mobys are not drawn from records on the GPU yet. Since each call's vertices are new, a record would carry the
-whole chunk (about 2.7 KB), and the GS replica and the drawing would save some 0.6 and 0.9 ms per vsync on level 22.
-With the ties and shrubs done, no thread is saturated there any more (`RAC2_THREAD_STATS=1`: VU stage ~50%, GS stage
-~65%, drawing ~60%), so it would not change the frame rate on the Mac: it is left for slower machines.
+The chunks whose template has a plan (`mrp::moby_intern`, `make_moby_plan`: the packets' A+D writes and strips read as
+the GS reads them, a triangle whose third vertex has ADC left out) are drawn from records, as the ties: the record
+carries the template, the constants, each occurrence's integers and colour (`moby_put`, about 2.7 KB a chunk), and the
+GS replica hands each group of strips on as a primitive of type 9, whose vertices tie.vert's moby branch works out
+(`mrp::moby_vertex`'s arithmetic). A mipmapped group's levels are those its vertices' Q pick, as the packets' triangles
+do: the game uploads only the levels it draws with, and a far moby's base level holds another texture.
+
+| env | |
+|---|---|
+| `RAC2_MRP_MOBY_DRAW=0` / `1` / `2` / `3` | the packets kicked / drawn from records (the default) / the packets kicked, each checked against the one its record makes / drawn from records, each chunk's primitives checked against those its packets make (`Gs::moby_check`) |
+
+`RAC2_MRP_TIE_PRIMS`, `RAC2_MRP_TIE_GPU` and `RAC2_MRP_TIE_VERIFY` apply to them as to the ties. On 10 levels and
+scales 1 to 3 (over 4.4M chunks), `=3` finds no chunk whose triangles, drawing state, textures or mip levels differ from
+its packets'; `RAC2_MRP_TIE_VERIFY=1` on level 22, 130M vertices, none different.
 
 ## The GS replica's side
 
@@ -125,6 +135,7 @@ The MRP's paths are exact, so the checks are in-process comparisons, not image c
 deterministic past ~1400 vsync):
 
 * VU1 hand ports: `RAC2_VU1_HAND_VERIFY=1` on every level (`[vu1-hand]` at exit).
-* Templates against packets: `RAC2_MRP_TIE=2`, `RAC2_MRP_SHRUB=2`.
+* Templates against packets: `RAC2_MRP_TIE=2`, `RAC2_MRP_SHRUB=2`, `RAC2_MRP_MOBY_DRAW=2`.
+* The type 9 primitives against the packets': `RAC2_MRP_MOBY_DRAW=3`.
 * The vertex shader against the CPU: `RAC2_MRP_TIE_VERIFY=1`.
 * The pictures: `RAC2_DUAL` (the GPU against the software raster on the same frames) stays within the usual ≤0.8%.

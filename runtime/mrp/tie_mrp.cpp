@@ -245,7 +245,7 @@ TieSink g_tie_sink = nullptr;
 MobySink g_moby_sink = nullptr;
 
 int moby_draw_mode() {
-    static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW")) : 0;
+    static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW")) : 1;
     return mode;
 }
 
@@ -412,6 +412,28 @@ bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi) {
     lo -= m;
     hi += m;
     return lo > 0.0 || hi < 0.0;
+}
+
+void moby_group_q(const TieDraw& d, uint32_t group, std::vector<float>& out) {
+    const TieTemplate& t = *d.t;
+    const TiePlan& pl = t.plan;
+    out.clear();
+    if (!t.moby || group >= pl.groups.size()) return;
+    // (the occurrences, once per chunk)
+    thread_local uint64_t last = 0;
+    thread_local std::vector<uint32_t> oc;
+    if (last != d.serial || oc.size() != t.nocc * 6) {
+        last = d.serial;
+        moby_occs(d, oc);
+    }
+    const TieGroup& g = pl.groups[group];
+    for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s) {
+        const TieStrip& sp = pl.strips[s];
+        for (uint32_t k = sp.first; k < sp.first + sp.n; ++k) {
+            const uint32_t o = pl.vidx[k] & 0x7fffu;
+            if (o < t.nocc) out.push_back(vun::f_of(oc[o * 6 + 2]));
+        }
+    }
 }
 
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
