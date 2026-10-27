@@ -152,3 +152,25 @@ vsync 4,500, Aranos to 7,000 -- **the same, every vsync** (the world's chain's r
 world's VIF1 data no longer touch VU1's micro memory or registers. The GS registers the world changed are written after it as
 their last values (`world_gs_chain`); while the world's GS work is the replica's on the same register file that element writes
 what is already there -- it is the place the world's own drawing state will be handed on from.
+
+## The world's own drawing state (`runtime/mrp/world_state.h`)
+
+The world's groups are drawn with a GS state the MRP makes: a register file of the world's own, the GS's at the start of each
+run of the world's chain, then every register write the world's GIF data make (read by the MRP's own parser: the tags' PRE,
+PACKED's PRIM, TEX0 / CLAMP and A+D, REGLIST; IMAGE skipped) and each group's A+D writes and PRIM from its record (a tie's or
+shrub's plan, a tfrag's layout). A group's drawing state is taken from it as the GS takes it at a kick (the PRIM in force,
+PRMODECONT, its context's registers) and replaces the replica's for the group (`Gs::set_world_hooks`, before its texture is read).
+At the world's end the element after it writes into the GS's register file the last values of what the world changed: the world's
+own registers for the drawing state and the context, the replica's for the vertices' (RGBAQ, ST, UV, XYZ*, FOG, which the world's
+file does not follow). The registers so forwarded on the four levels: PRIM, RGBAQ, TEX0_1, CLAMP_1, TEX1_1, MIPTBP1_1, ALPHA_1,
+TEST_1, BITBLTBUF, TRXREG.
+
+`RAC2_MRP_WORLD_STATE_CHECK=3` compares every group's state field by field with the replica's, and the register file at each
+world's end:
+
+| level | vsyncs | groups | fields different | registers different at the ends | primitives and records per vsync against `RAC2_MRP_WORLD_CHAIN=0` |
+|---|---|---|---|---|---|
+| 1 | 4,500 | 848,008 | 0 | 0 (1,584 ends) | the same |
+| 4 | 4,500 | 1,078,870 | 0 | 0 (1,584 ends) | the same |
+| 22 | 4,500 | 833,908 | 0 | 0 (1,542 ends) | the same |
+| Aranos | 7,000 | 2,474,792 | 0 | 0 (8,748 ends) | the same |

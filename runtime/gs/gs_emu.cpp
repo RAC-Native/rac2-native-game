@@ -1034,12 +1034,18 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         const mrp::TieGroup& g = pl.groups[gi];
         for (uint32_t k = g.ad_first; k < g.ad_first + g.ad_n; ++k) write_reg(pl.ad[k].first, pl.ad[k].second);
         write_reg(0x00, g.prim);
+        DrawState ws;  // (the MRP's native world: the group's state from the world's own registers)
+        if (world_group_ != nullptr) world_group_(&d, nullptr, gi, ws);
         if (adc) continue;
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
         p.tex_frame = false;
         fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
+        if (world_group_ != nullptr) {
+            if (world_check_ != nullptr) world_check_(p.st, ws, 9);
+            p.st = ws;
+        }
         p.type = 9;
         p.v.clear();
         p.tex.reset();
@@ -1107,12 +1113,18 @@ void Gs::tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& dp, uint32_t st
             write_reg(q[8], r64(q));
         }
         write_reg(0x00, l.strip_prim);
+        DrawState ws;  // (the MRP's native world: the group's state from the world's own registers)
+        if (world_group_ != nullptr) world_group_(nullptr, &d, gi, ws);
         if (g.ntri == 0) continue;
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
         p.tex_frame = false;
         fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
+        if (world_group_ != nullptr) {
+            if (world_check_ != nullptr) world_check_(p.st, ws, 10);
+            p.st = ws;
+        }
         p.type = 10;
         p.v.clear();
         p.tex.reset();
@@ -1626,6 +1638,7 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
 // IMAGE tag in a CNT, its pixels in the next REF), so the tag in progress is kept.
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
     if (mirror_ != nullptr) mirror_->gif(p, qwc);
+    if (world_gif_ != nullptr) world_gif_(p, qwc);
     for (uint32_t i = 0; i < qwc; ++i) {
         const uint8_t* q = p + i * 16;
         if (tag_left_ == 0) {

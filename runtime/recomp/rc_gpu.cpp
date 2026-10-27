@@ -10,6 +10,7 @@
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_state.h>
 #include <runtime/vu/vu1_instead.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/gs/gs_raster.h>
@@ -1129,20 +1130,46 @@ bool g_wcheck_regs_have = false;
 uint64_t g_wchain_start[gs::Gs::kRegs], g_wchain_end[gs::Gs::kRegs];
 uint64_t g_wchain_forwarded = 0, g_wchain_ends = 0;  // (RAC2_MRP_STATS)
 uint64_t g_wchain_regs_seen[2] = {};                  // (the registers ever forwarded, a bit each)
+// (RAC2_MRP_WORLD_STATE_CHECK=3) the groups' drawing state the GS's against the world's own, field by field; the registers at the end
+uint64_t g_wstate_groups = 0, g_wstate_bad = 0, g_wstate_regs_bad = 0;
+void world_state_cmp(const gs::DrawState& a, const gs::DrawState& b, uint32_t type) {
+    ++g_wstate_groups;
+    const uint64_t x[17] = {a.prim, a.tex0, a.tex1, a.clamp, a.alpha, a.test, a.scissor, a.texa, a.fba, a.frame, a.zbuf, a.colclamp, a.pabe, a.fogcol, a.dthe, a.miptbp1, a.xyoffset};
+    const uint64_t y[17] = {b.prim, b.tex0, b.tex1, b.clamp, b.alpha, b.test, b.scissor, b.texa, b.fba, b.frame, b.zbuf, b.colclamp, b.pabe, b.fogcol, b.dthe, b.miptbp1, b.xyoffset};
+    static const char* const names[17] = {"prim", "tex0", "tex1", "clamp", "alpha", "test", "scissor", "texa", "fba", "frame", "zbuf", "colclamp", "pabe", "fogcol", "dthe", "miptbp1", "xyoffset"};
+    for (int i = 0; i < 17; ++i)
+        if (x[i] != y[i] && ++g_wstate_bad <= 16)
+            std::fprintf(stderr, "[world-state] a group of type %u: %s %llx by the GS, %llx by the world's own registers\n", type, names[i],
+                         static_cast<unsigned long long>(x[i]), static_cast<unsigned long long>(y[i]));
+}
+void world_state_group_hook(const mrp::TieDraw* tie, const mrp::TfragDraw* tfrag, uint32_t group, gs::DrawState& st) {
+    mrp::world_state_group(tie, tfrag, group, st);
+}
 void world_gs_chain(gs::Gs& gs, bool begin) {
     if (begin) {
         gs.regs_get(g_wchain_start);
+        mrp::world_state_begin(g_wchain_start);
+        gs.set_world_hooks(mrp::world_state_gif, world_state_group_hook, mrp::world_state_check() == 3 ? world_state_cmp : nullptr);
         return;
     }
+    gs.set_world_hooks(nullptr, nullptr, nullptr);
     gs.regs_get(g_wchain_end);
-    gs.regs_set(g_wchain_start);  // (the replica's register file as before the world)
+    gs.regs_set(g_wchain_start);  // (the GS's register file as before the world)
     ++g_wchain_ends;
-    for (uint32_t r = 0; r < gs::Gs::kRegs; ++r)  // (the element: the world's last values of what it changed)
-        if (g_wchain_end[r] != g_wchain_start[r]) {
-            g_wchain_start[r] = g_wchain_end[r];
+    // the element after the world: the last values of what it changed -- the world's own registers' for the drawing state and the
+    // context, the GS's for the vertices' (RGBAQ, ST, UV, XYZ*, FOG: the world's register file does not follow them)
+    const uint64_t* w = mrp::world_state_regs();
+    for (uint32_t r = 0; r < gs::Gs::kRegs; ++r) {
+        const uint64_t v = mrp::world_state_follows(r) ? w[r] : g_wchain_end[r];
+        if (mrp::world_state_check() == 3 && v != g_wchain_end[r] && ++g_wstate_regs_bad <= 16)
+            std::fprintf(stderr, "[world-state] register %02x at the world's end: %llx by the GS, %llx by the world's own\n", r,
+                         static_cast<unsigned long long>(g_wchain_end[r]), static_cast<unsigned long long>(v));
+        if (v != g_wchain_start[r]) {
+            g_wchain_start[r] = v;
             g_wchain_regs_seen[r >> 6] |= 1ull << (r & 63);
             ++g_wchain_forwarded;
         }
+    }
     gs.regs_set(g_wchain_start);
 }
 void world_gs_mark(gs::Gs& gs, bool begin) {
@@ -1310,6 +1337,13 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
                          static_cast<unsigned long long>(g_wcheck_runs.load()));
             g_wcheck_hash = 0xcbf29ce484222325ull;
             g_wcheck_prims = 0;
+            if (mrp::world_state_check() == 3 && g_wcheck_vsync % 300 == 0)
+                std::fprintf(stderr, "[world-state] vsync %llu: %llu groups, %llu fields different; registers different at the world's ends %llu; "
+                             "forwarded %llu over %llu ends, registers %016llx %016llx\n", static_cast<unsigned long long>(g_wcheck_vsync),
+                             static_cast<unsigned long long>(g_wstate_groups), static_cast<unsigned long long>(g_wstate_bad),
+                             static_cast<unsigned long long>(g_wstate_regs_bad), static_cast<unsigned long long>(g_wchain_forwarded),
+                             static_cast<unsigned long long>(g_wchain_ends), static_cast<unsigned long long>(g_wchain_regs_seen[1]),
+                             static_cast<unsigned long long>(g_wchain_regs_seen[0]));
         }
         gs.squeeze_frame();
         gs::Pcrtc c;

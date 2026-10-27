@@ -188,6 +188,17 @@ public:
     // (testing) another GS replica fed the same GIF data (RAC2_DUAL: the software raster beside the GPU's); a copy of
     // this one drops its texture snapshots (the memory it was copied from may have changed under them)
     void set_mirror(Gs* m) { mirror_ = m; }
+    // (host, the MRP's native world: runtime/mrp/world_state.h) while set, the GIF data read are handed to `gif` first, and each
+    // group of a record (tie_draw / tfrag_draw) to `group`, which applies its writes to the world's own register file and gives
+    // the drawing state from it: the group is drawn with that state (`check`, testing: given the GS's first)
+    using WorldGifHook = void (*)(const uint8_t* p, uint32_t qwc);
+    using WorldGroupHook = void (*)(const mrp::TieDraw* tie, const mrp::TfragDraw* tfrag, uint32_t group, DrawState& st);
+    using WorldCheckHook = void (*)(const DrawState& gs_state, const DrawState& world_state, uint32_t type);
+    void set_world_hooks(WorldGifHook gif, WorldGroupHook group, WorldCheckHook check) {
+        world_gif_ = gif;
+        world_group_ = group;
+        world_check_ = check;
+    }
     void drop_snapshots() {
         tex_snaps_.clear();
         last_snap_ = nullptr;
@@ -289,6 +300,9 @@ private:
     std::vector<Primitive> prims_;
     PrimitiveSink prim_sink_;
     Gs* mirror_ = nullptr;
+    WorldGifHook world_gif_ = nullptr;
+    WorldGroupHook world_group_ = nullptr;
+    WorldCheckHook world_check_ = nullptr;
     uint64_t tex_uses_ = 0, draw_uses_ = 0;  // (note_drawn: a texture read since the last drawing starts a new log entry)
     bool draw_open_ = false;
     // the GIF tag in progress (its data left: quadwords, or REGLIST double words)
