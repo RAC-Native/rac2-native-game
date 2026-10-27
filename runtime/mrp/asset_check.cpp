@@ -261,7 +261,7 @@ std::uint64_t image_hash(int w, int h, const std::uint32_t* px, std::size_t n) {
 void load(const std::string& dir) {
     std::size_t n = 0;
     for (int l = 0; l <= 26; ++l)
-        for (const char* kind : {"tfrag", "moby", "tie", "shrub"}) {
+        for (const char* kind : {"tfrag", "moby", "tie", "shrub", "particle", "effect"}) {
             std::vector<formats::Texture> tex;
             std::string error;
             const auto path = std::filesystem::path(dir) / ("level" + std::to_string(l)) / (std::string("textures_") + kind + ".mrpt");

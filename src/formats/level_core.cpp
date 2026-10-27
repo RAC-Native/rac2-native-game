@@ -122,6 +122,8 @@ bool read_level_core(const Iso& iso, int level, LevelCore& out, std::string& err
         }
     }
     out.texel_base = u32(ix, 0x60);
+    out.particle_bank = u32(ix, 0x64);
+    out.effect_bank = u32(ix, 0x68);
     return true;
 }
 
@@ -170,6 +172,34 @@ bool decode_texture(const LevelCore& core, const TextureRecord& t, Texture& out,
         }
         (void)found;  // (none of a quarter size there -- level 11's moby texture 118, 64x64, has an 8x8 one --: mips 0 and 1 only)
     }
+    return true;
+}
+
+bool decode_bank_texture(const LevelCore& core, TextureKind kind, std::size_t index, Texture& out, std::string& error) {
+    out = Texture{};
+    const bool particle = kind == TextureKind::Particle;
+    const std::size_t field = particle ? 0x50 : 0x58;
+    const std::uint32_t n = u32(core.index, field), at = u32(core.index, field + 4);
+    if (index >= n) {
+        error = "no such texture";
+        return false;
+    }
+    const std::size_t e = at + 16 * index;
+    const std::size_t bank = particle ? core.particle_bank : core.effect_bank;
+    const std::size_t pal = bank + u32(core.index, e), tx = bank + u32(core.index, e + (particle ? 8 : 4));
+    const std::int32_t w = static_cast<std::int32_t>(u32(core.index, e + (particle ? 12 : 8)));
+    const std::int32_t h = particle ? w : static_cast<std::int32_t>(u32(core.index, e + 12));
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || pal + 1024 > core.data.size() || tx + static_cast<std::size_t>(w * h) > core.data.size()) {
+        error = "a particle's or effect's texture is odd";
+        return false;
+    }
+    out.width = static_cast<std::uint16_t>(w);
+    out.height = static_cast<std::uint16_t>(h);
+    for (std::uint32_t i = 0; i < 256; ++i) {
+        const std::uint32_t j = (i & 0xe7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1);
+        std::memcpy(&out.palette[i], core.data.data() + pal + 4 * j, 4);
+    }
+    out.mips.emplace_back(core.data.begin() + static_cast<std::ptrdiff_t>(tx), core.data.begin() + static_cast<std::ptrdiff_t>(tx + static_cast<std::size_t>(w * h)));
     return true;
 }
 
