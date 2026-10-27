@@ -42,6 +42,16 @@ frame is drawn), and the depth already 1 / w (docs/mrp-frame.md).
   (a 32-bit or 16-bit texture inside a 32-bit or 16-bit frame: the copy's coverage needs their triangles), as the tfrags'
   since the tfrag work (docs/mrp-frame.md, "Where it is not used").
 
+- **The groups' textures from their class** (`world_group_texture`): a group's first strip's local texture (a shrub's: the
+  texture prim it follows, whose TEX0 on the disc holds the local texture in its TBP0 field) through the class's remap into the
+  level's `textures_tie.mrpt` / `textures_shrub.mrpt`, the mip the one of the GS decode's size. Checked texel by texel against the
+  decode at its first sight: a group the game draws with another texture than its class's keeps the one found by the decode's
+  content (levels 1, 4, 22, Aranos: 0 / 7 / 6 / 3 decodes of 183 .. 2,375, Aranos's glass floor among them). The class's
+  texture ids carry bit 40, apart from `texture_assets.h`'s (file << 16 | index) in VkGs's image cache: without it a class's
+  texture took another's cached image (Aranos at 16:9: the floor drawn with the wrong texture, 26 % of the pixels).
+  `RAC2_MRP_WORLD_TEX_CHECK=1` prints the misses. `RAC2_MRP_STATS` splits the groups of type 9 made on the CPU: on the four
+  levels the world's are 0; all of them are moby chunks' (31,000 .. 182,000 every 300 vsyncs).
+
 ## What is not the MRP's yet
 
 - **The instances still come from the VU1 stage's records**: the passes' chains (`world_tie_chain_a / b`, the shrub and
@@ -51,7 +61,13 @@ frame is drawn), and the depth already 1 / w (docs/mrp-frame.md).
   chains carry them. Taking them from the lists themselves (rac1-native's `WorldVisible`) and leaving the chains out needs
   the GS state each group draws with -- the textures' TEX0 (VRAM addresses the game writes into the classes' ad-gifs at
   run time), CLAMP, ALPHA, TEST, fog -- made by the MRP from the class (its `textures` remap and the `.mrpt` files) instead
-  of by the GS replica's state machine from the chain. That is the next piece.
+  of by the GS replica's state machine from the chain. The textures are now the class's; what is left of that state is the
+  context's registers and the class packet's A+D writes (`TiePlan::ad`), which the GS stage applies (`Gs::tie_draw`), and the
+  decode it makes (`texture_at_kick`), now only the class texture's check. The way there, as rac1-native's: the world passes'
+  chain ranges noted at the passes' end, that part of the chain not sent to VU1 (`vif1_sink`) but walked on a private VU1
+  (`vu1::Vu1`, `vif1_command`) that only the world's programs run on, its records drawn with the class's state. What must be
+  shown first: that VU1's and the GS's state after the world (micro memory, the program word gp+0x30ac, the GS's registers) is
+  not read by what follows.
 - **The groups made on the CPU** (a texture copied from a target, AFAIL with coverage, no room): still the GS's positions.
 - **The moby chunks** keep their own path (docs/mrp-frame.md, "The mobys drawn natively").
 

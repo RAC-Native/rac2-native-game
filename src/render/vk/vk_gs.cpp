@@ -1529,19 +1529,22 @@ Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uin
         MrpTexHit h;
         if (t.w > 0 && t.h > 0 && t.px.size() >= static_cast<std::size_t>(t.w) * t.h) {
             const std::uint64_t k = mrp::image_hash(t.w, t.h, t.px.data(), static_cast<std::size_t>(t.w) * t.h);
+            bool same = false;
             if (cls != nullptr) {
-                // (RAC2_MRP_WORLD_TEX_CHECK=1: the class's mip against the decode, texel by texel -- the content's index finds the
-                // first level's copy of an image, so the two are compared by their pixels, not by their files)
-                static const bool check = std::getenv("RAC2_MRP_WORLD_TEX_CHECK") != nullptr;
-                if (check) {
-                    bool same = cls->mips[static_cast<std::size_t>(cls_mip)].size() == static_cast<std::size_t>(t.w) * t.h;
-                    for (std::size_t i = 0; same && i < static_cast<std::size_t>(t.w) * t.h; ++i)
-                        same = cls->palette[cls->mips[static_cast<std::size_t>(cls_mip)][i]] == t.px[i];
-                    ++st_cls_tex_[same ? 2 : 3];
-                    if (!same) ++st_cls_kind_[kind][2];
-                    if (!same && st_cls_tex_[3] <= 8)
+                // the class's mip against the decode, texel by texel, at its first sight: a group the game draws with another texture
+                // than its class's (Aranos's glass floor) keeps the one found by the decode's content
+                same = cls->mips[static_cast<std::size_t>(cls_mip)].size() == static_cast<std::size_t>(t.w) * t.h;
+                for (std::size_t i = 0; same && i < static_cast<std::size_t>(t.w) * t.h; ++i)
+                    same = cls->palette[cls->mips[static_cast<std::size_t>(cls_mip)][i]] == t.px[i];
+                if (!same) {
+                    ++st_cls_tex_[3];
+                    ++st_cls_kind_[kind][2];
+                    static const bool check = std::getenv("RAC2_MRP_WORLD_TEX_CHECK") != nullptr;
+                    if (check && st_cls_tex_[3] <= 8)
                         std::fprintf(stderr, "[mrp-world] a group's class texture (%dx%d, its mip %d) is not the GS's decode\n", cls->width, cls->height, cls_mip);
                 }
+            }
+            if (same) {
                 h.tex = cls;
                 h.mip = cls_mip;
                 h.id = cls_id;
