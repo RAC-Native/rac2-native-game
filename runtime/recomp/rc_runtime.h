@@ -157,6 +157,7 @@ void wide_view_in(Ctx& c);
 // (the MRP, tools/recomp/fixes.py _moby_skin; rc_mrp.cpp) the moby skinning's loop: a record's pose done, its skinning done
 void moby_pose(Ctx& c);
 void moby_skinned(Ctx& c);
+void shadow_probe(Ctx& c);  // (testing, RAC2_SHADOW_PROBE) level01's skinning at its shadow mesh phase
 // (the function it is in; the two its side scale +0xb8 is derived through, from +0xb0)
 void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b);
 void wide_view_end(Ctx& c);  // (its return)

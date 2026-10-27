@@ -503,3 +503,195 @@ void moby_check_report() {
 }
 
 }  // namespace rac2::mrp
+
+// ---- The shadow mesh (a record's +0x14 / +0x16): the skinning's second phase ----
+//
+// The game's skinning (L1 0x2d3870 .., after the parts): the shadow's header, +0x16 quadwords right after the record (at its
+// `next`), to the scratchpad's 0x1c00 -- its first three quadwords the rows VU0 takes as vf22..vf24 --, then from its +0x40 a list
+// of entries (8 bytes: (data >> 4) << 8 | quadwords, the chain address the result goes to; a zero data word ends it). Each
+// entry's data: +0 the vertex count n, +4 / +8 the positions' and the colours' offsets in the output (from the scratchpad's
+// 0x3000), +0xc its size (bytes); from +0x10 the vertices, 16 bytes each: x y z (s16), the two normal angle bytes (+6, +7: the
+// normal table at 0x3800, as the parts'), the joints (+8 .. +0xa; +0xb: 0 / 1 one joint, 2 two, more three), the weights
+// (+0xc ..). Per vertex VU0's program (micro 0x121 two joints, 0x12d one, 0x111 three: never met) blends the joints' matrices
+// (the scratchpad's 0x40 each), transforms the position (truncated to integers) and the normal, lights it by the record's
+// rows (+0x40 .. +0x60 as vf25..vf27, +0x70 .. +0x90 times 0.25 as vf28..vf30, vf31 = 65536.875 x 3, w 65536.0078) and
+// takes the header's rows by the normal (vf3.xy + 1, FTOI12). Written: the position (3 x s16), the colour (the low bytes of
+// the light's floats; alpha the record's +0x14 low byte), a word of vf3's x y halved (s16 each, from the output's start).
+// Each entry's output then goes to the chain by fromSPR (its size, from 0x3000).
+namespace rac2::mrp {
+
+namespace {
+
+struct ShadowEntry {
+    uint32_t dest = 0, bytes = 0;
+    std::vector<uint8_t> out;    // the output as the game's skinning leaves it on the scratchpad
+    std::vector<uint8_t> known;  // (per byte) written by it: 1; else the scratchpad's stale bytes there
+};
+
+inline float f_at(const uint8_t* p) {
+    float f;
+    std::memcpy(&f, p, 4);
+    return f;
+}
+inline uint32_t u_of_f(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, 4);
+    return u;
+}
+
+// one vertex by VU0's program: false for three joints (0x111, never met)
+bool shadow_vertex(const uint8_t* v, const float lr[3][4], const float lc[3][4], const float l31[4], const float hdr[3][4], uint8_t alpha,
+                   int16_t pos[3], uint8_t rgba[4], uint32_t& third) {
+    const uint8_t* spr = ee_detail::g_spr;
+    const uint8_t b3 = v[0xb];
+    float m[4][4];  // vf18..vf21
+    auto joint = [&](uint8_t j, int r, int l) { return f_at(spr + 64u * j + 16u * static_cast<uint32_t>(r) + 4u * static_cast<uint32_t>(l)); };
+    if (b3 < 2) {
+        for (int r = 0; r < 4; ++r)
+            for (int l = 0; l < 4; ++l) m[r][l] = joint(v[8], r, l);
+    } else if (b3 == 2) {
+        const float w0 = static_cast<float>(static_cast<int32_t>(static_cast<uint32_t>(v[0xc]) << 4)) * (1.0f / 4096.0f);
+        const float w1 = static_cast<float>(static_cast<int32_t>(static_cast<uint32_t>(v[0xd]) << 4)) * (1.0f / 4096.0f);
+        for (int r = 0; r < 4; ++r)
+            for (int l = 0; l < 4; ++l) m[r][l] = joint(v[8], r, l) * w0 + joint(v[9], r, l) * w1;
+    } else {
+        return false;
+    }
+    // the normal: the table's two entries (x0 y0, x1 y1): (x0 x1, y0 x1, y1)
+    const float* ta = reinterpret_cast<const float*>(spr + 0x3800 + 8u * v[6]);
+    const float* te = reinterpret_cast<const float*>(spr + 0x3800 + 8u * v[7]);
+    const float n0 = ta[0] * te[0], n1 = ta[1] * te[0], n2 = 0.0f + te[1];
+    float n[4], p[4];
+    const float x = static_cast<float>(static_cast<int16_t>(v[0] | v[1] << 8)), y = static_cast<float>(static_cast<int16_t>(v[2] | v[3] << 8));
+    const float z = static_cast<float>(static_cast<int16_t>(v[4] | v[5] << 8));
+    for (int l = 0; l < 4; ++l) {
+        n[l] = (m[0][l] * n0 + m[1][l] * n1) + m[2][l] * n2;
+        p[l] = ((m[0][l] * x + m[1][l] * y) + m[2][l] * z) + m[3][l] * 1.0f;
+    }
+    float c[4], h[4];
+    for (int l = 0; l < 3; ++l) c[l] = std::max((lr[0][l] * n[0] + lr[1][l] * n[1]) + lr[2][l] * n[2], 0.0f);
+    for (int l = 0; l < 4; ++l) h[l] = (hdr[0][l] * n[0] + hdr[1][l] * n[1]) + hdr[2][l] * n[2];
+    for (int l = 0; l < 3; ++l) {  // (w: the record's alpha)
+        const float a = ((l31[l] * 1.0f + lc[0][l] * c[0]) + lc[1][l] * c[1]) + lc[2][l] * c[2];
+        rgba[l] = static_cast<uint8_t>(u_of_f(a) & 0xff);
+    }
+    rgba[3] = alpha;
+    for (int l = 0; l < 3; ++l) pos[l] = static_cast<int16_t>(static_cast<int32_t>(p[l]));
+    int32_t t[2];
+    for (int l = 0; l < 2; ++l) t[l] = static_cast<int32_t>((h[l] + 1.0f) * 4096.0f);
+    third = (static_cast<uint32_t>(t[0] >> 1) & 0xffff) | (static_cast<uint32_t>(t[1] >> 1) & 0xffff) << 16;
+    return true;
+}
+
+// a record's shadow mesh by the reference: its entries' outputs, the record after it; false: not one it does
+bool shadow_record(uint32_t rec, uint32_t at, std::vector<ShadowEntry>& out, uint32_t& next) {
+    const uint8_t* r = ram(rec);
+    const uint32_t w14 = rd<uint32_t>(r, 0x14);
+    const uint32_t hq = w14 >> 16;
+    if (hq < 5 || hq > 0x80) return false;
+    const uint8_t* h = ram(at);
+    float hdr[3][4], lr[3][4], lc[3][4], l31[4];
+    for (int i = 0; i < 3; ++i)
+        for (int l = 0; l < 4; ++l) {
+            hdr[i][l] = f_at(h + 16 * i + 4 * l);
+            lr[i][l] = f_at(r + 0x40 + 16 * i + 4 * l);
+            lc[i][l] = l < 3 ? f_at(r + 0x70 + 16 * i + 4 * l) * 0.25f : f_at(r + 0x70 + 16 * i + 4 * l);  // (MULx.xyz)
+        }
+    {
+        const float k = f_at(reinterpret_cast<const uint8_t*>("\x70\x00\x80\x47"));  // 0x47800070
+        l31[0] = l31[1] = l31[2] = 0.0f + k;
+        l31[3] = f_at(reinterpret_cast<const uint8_t*>("\x80\x00\x80\x47"));  // 0x47800080
+    }
+    out.clear();
+    for (uint32_t e = 0; 0x40 + 8 * e + 8 <= hq * 16; ++e) {
+        const uint32_t w0 = rd<uint32_t>(h, 0x40 + 8 * e), dest = rd<uint32_t>(h, 0x44 + 8 * e);
+        if (w0 == 0) break;
+        const uint8_t* d = ram((w0 >> 8) << 4);
+        const uint32_t n = rd<uint32_t>(d, 0), po = rd<uint32_t>(d, 4), co = rd<uint32_t>(d, 8), size = rd<uint32_t>(d, 12);
+        if (size == 0 || size > 0x800 || (size & 15) != 0 || n > 0x100 || 16 * (n + 1) > 16 * (w0 & 0xff) || po < 16 || co < 16 || po + 6 * n > size || co + 4 * n > size || 4 * n > size)
+            return false;
+        ShadowEntry se;
+        se.dest = dest, se.bytes = size;
+        se.out.assign(size, 0), se.known.assign(size, 0);
+        auto zero_qw = [&](uint32_t o) {
+            for (uint32_t k = 0; k < 16 && o + k < size; ++k) se.out[o + k] = 0, se.known[o + k] = 1;
+        };
+        zero_qw(po - 16), zero_qw(co - 16), zero_qw(size - 16);
+        for (uint32_t i = 0; i < n; ++i) {
+            int16_t p[3];
+            uint8_t c[4];
+            uint32_t t;
+            if (!shadow_vertex(d + 0x10 + 16 * i, lr, lc, l31, hdr, static_cast<uint8_t>(w14 & 0xff), p, c, t)) return false;
+            std::memcpy(&se.out[po + 6 * i], p, 6);
+            std::memcpy(&se.out[co + 4 * i], c, 4);
+            std::memcpy(&se.out[4 * i], &t, 4);
+            for (uint32_t k = 0; k < 6; ++k) se.known[po + 6 * i + k] = 1;
+            for (uint32_t k = 0; k < 4; ++k) se.known[co + 4 * i + k] = 1, se.known[4 * i + k] = 1;
+        }
+        out.push_back(std::move(se));
+        if (rd<uint32_t>(h, 0x48 + 8 * e) == 0) break;
+    }
+    next = at + 16 * hq;
+    return !out.empty();
+}
+
+struct ShadowCheck {
+    uint64_t records = 0, refused = 0, same = 0, bytes = 0, bytes_diff = 0, unknown = 0, unknown_zero = 0, next_diff = 0;
+} g_sc;
+std::vector<ShadowEntry> g_sc_entries;
+uint32_t g_sc_next = 0;
+bool g_sc_on = false;
+
+}  // namespace
+
+uint32_t moby_record_parts_end(uint32_t rec) { return rec + 0x40 + 16 * ((rd<uint16_t>(ram(rec), 0) >> 1) + 9); }
+
+void moby_shadow_verify_begin(uint32_t rec, uint32_t at) {
+    g_sc_on = rd<uint16_t>(ram(rec), 0x14) != 0 || rd<uint16_t>(ram(rec), 0x16) != 0;
+    if (!g_sc_on) return;
+    ++g_sc.records;
+    if (!shadow_record(rec, at, g_sc_entries, g_sc_next)) {
+        ++g_sc.refused;
+        g_sc_on = false;
+    }
+}
+
+void moby_shadow_verify_end(uint32_t next) {
+    if (!g_sc_on) return;
+    g_sc_on = false;
+    bool same = true;
+    for (const ShadowEntry& se : g_sc_entries) {
+        const uint8_t* c = ram(se.dest);
+        for (uint32_t k = 0; k < se.bytes; ++k) {
+            if (se.known[k] == 0) {
+                ++g_sc.unknown;
+                if (c[k] == 0) ++g_sc.unknown_zero;
+                continue;
+            }
+            ++g_sc.bytes;
+            if (c[k] != se.out[k]) {
+                same = false;
+                if (g_sc.bytes_diff++ < 12)
+                    std::fprintf(stderr, "[mrp-shadow] chain %08x +%x: game %02x, reference %02x\n", se.dest, k, c[k], se.out[k]);
+            }
+        }
+    }
+    if (next != g_sc_next) {
+        same = false;
+        if (g_sc.next_diff++ < 5) std::fprintf(stderr, "[mrp-shadow] next: game %08x, reference %08x\n", next, g_sc_next);
+    }
+    if (same) ++g_sc.same;
+    static bool once = [] {
+        std::atexit([] {
+            std::fprintf(stderr, "[mrp-shadow] check: %llu records with a shadow mesh, %llu refused, %llu the same; bytes %llu, differing %llu; not "
+                         "written %llu (zero in the chain %llu); next differing %llu\n",
+                         (unsigned long long)g_sc.records, (unsigned long long)g_sc.refused, (unsigned long long)g_sc.same, (unsigned long long)g_sc.bytes,
+                         (unsigned long long)g_sc.bytes_diff, (unsigned long long)g_sc.unknown, (unsigned long long)g_sc.unknown_zero,
+                         (unsigned long long)g_sc.next_diff);
+        });
+        return true;
+    }();
+    (void)once;
+}
+
+}  // namespace rac2::mrp

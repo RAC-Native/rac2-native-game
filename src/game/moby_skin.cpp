@@ -8,6 +8,7 @@
 #include <runtime/recomp/rc_runtime.h>
 
 #include <array>
+#include <cstdlib>
 #include <cstdio>
 #include <vector>
 #include <utility>
@@ -28,7 +29,10 @@ void skin(Ctx& c, rc::Fn original) {
         return;
     }
     if (mode == 3) mrp::moby_skin_verify_begin(rec);
+    static const bool shadow_check = std::getenv("RAC2_MRP_SHADOW_CHECK") != nullptr;
+    if (shadow_check) mrp::moby_shadow_verify_begin(rec, mrp::moby_record_parts_end(rec));
     original(c);
+    if (shadow_check) mrp::moby_shadow_verify_end(static_cast<uint32_t>(c.gpr[2].lo));
     if (mode == 3) mrp::moby_skin_verify_end(static_cast<uint32_t>(c.gpr[2].lo));
 }
 

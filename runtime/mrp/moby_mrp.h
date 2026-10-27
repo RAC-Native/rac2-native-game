@@ -78,6 +78,12 @@ void moby_skin_pads(uint32_t rec);
 // (mode 3) the reference's result for `rec` worked out (nothing written); after the game's skinning ran, compare()
 void moby_skin_verify_begin(uint32_t rec);
 void moby_skin_verify_end(uint32_t next);
+// (RAC2_MRP_SHADOW_CHECK=1) a record's shadow mesh by the reference before the game's skinning (`at`: where its header is, the
+// record's next), then compared with the chain data the game's skinning wrote and the record it returned
+void moby_shadow_verify_begin(uint32_t rec, uint32_t at);
+void moby_shadow_verify_end(uint32_t next);
+// the record after `rec`'s parts (its shadow mesh's header, when it has one)
+uint32_t moby_record_parts_end(uint32_t rec);
 // (the game's thread, the hooks of tools/recomp/fixes.py _moby_skin) a record's pose done (its joints on the scratchpad),
 // then its skinning done
 void moby_pose(uint32_t rec);

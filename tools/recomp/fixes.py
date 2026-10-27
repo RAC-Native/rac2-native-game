@@ -435,6 +435,8 @@ def apply(image, log=print):
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
+    if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)
+        image.hooks[0x2D3870] = "rc::shadow_probe(c);"
     for s, words in seg_words:
         s.orig = s.data  # the disc's bytes: the image's hash (the run time checks it against memory) is of them
         s.data = struct.pack("<%dI" % len(words), *words) + s.data[len(words) * 4:]
