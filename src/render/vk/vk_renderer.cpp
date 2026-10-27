@@ -104,6 +104,7 @@ public:
     void imgui_new_frame() override;
 
     std::string_view device_name() const override { return device_name_; }
+    Api api() const override { return Api::Vulkan; }
 
     VkContext context() {
         VkContext c;

@@ -20,6 +20,10 @@ public:
     virtual void set_scale(int n) { (void)n; }
 };
 
+// The GS on the GPU of `renderer`, whichever its API: null when that API has none yet (Metal: the software GS draws), with
+// the reason in `error` (src/render/gs_factory.cpp).
+std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error);
+
 // The Vulkan GS, on the device of `renderer` (a Vulkan renderer). RAC2_SCALE=<n> draws at n times the GS's
 // resolution (set_scale changes it later). Null on failure, with the reason in `error`.
 std::unique_ptr<GsRenderer> create_vulkan_gs(Renderer& renderer, std::string& error);

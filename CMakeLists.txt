@@ -138,6 +138,12 @@ add_library(imgui STATIC
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC SDL3::SDL3 Vulkan::Vulkan)
 target_compile_options(imgui PRIVATE -w)
+if(APPLE)  # (the native Metal backend's: Objective-C++ with ARC)
+    enable_language(OBJCXX)
+    target_sources(imgui PRIVATE ${imgui_SOURCE_DIR}/backends/imgui_impl_metal.mm)
+    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(imgui PUBLIC "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+endif()
 
 # ---- src/render/: the renderer interface and its Vulkan backend ----
 rac2_add_spirv(rac2_render_shaders SOURCES
@@ -152,9 +158,22 @@ rac2_add_spirv(rac2_render_shaders SOURCES
     src/render/vk/shaders/tie.vert
     src/render/vk/shaders/tie_check.vert
 )
-add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
+add_library(rac2_render STATIC src/render/backend.cpp src/render/vk/vk_renderer.cpp)
 target_include_directories(rac2_render PUBLIC src)
 target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE Vulkan::Vulkan imgui rac2_render_shaders)
+# the native Metal backend (macOS, src/render/metal/): the same shaders, translated to Metal's language (cmake/msl.cmake)
+if(APPLE)
+    include(cmake/msl.cmake)
+    rac2_add_msl(rac2_render_msl SOURCES
+        src/render/vk/shaders/triangle.vert
+        src/render/vk/shaders/triangle.frag
+        src/render/vk/shaders/picture.vert
+        src/render/vk/shaders/picture.frag
+    )
+    target_sources(rac2_render PRIVATE src/render/metal/metal_renderer.mm)
+    set_source_files_properties(src/render/metal/metal_renderer.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(rac2_render PRIVATE rac2_render_msl "-framework Metal" "-framework QuartzCore" "-framework CoreGraphics" "-framework Foundation")
+endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
@@ -215,7 +234,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2-boot PRIVATE rac2_game)
     # the windowed game
     # the GS on the GPU (src/render/gs_renderer.h)
-    add_library(rac2_render_gs STATIC src/render/vk/vk_gs.cpp src/render/vk/vk_headless.cpp)
+    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/vk/vk_gs.cpp src/render/vk/vk_headless.cpp)
     target_include_directories(rac2_render_gs PUBLIC src)
     target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler PRIVATE Vulkan::Vulkan rac2_render_shaders)
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)

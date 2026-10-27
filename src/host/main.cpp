@@ -13,7 +13,7 @@
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_menu.h"
 #endif
-#include "render/vk/vk_renderer.h"
+#include "render/backend.h"
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
 #include "host/game.h"
@@ -399,8 +399,9 @@ int run(const Options& opt) {
             }
         }
     }
+    const render::Api api = render::choose_api();  // (RAC2_RENDERER=vulkan / metal)
     SDL_Window* window = SDL_CreateWindow("Ratchet & Clank: Going Commando — rac2-native", win_w, win_h,
-                                          SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                                          render::window_flags(api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
         std::fprintf(stderr, "rac2-native: SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
@@ -410,13 +411,13 @@ int run(const Options& opt) {
     int status = 0;
     {
         std::string error;
-        std::unique_ptr<render::Renderer> renderer = render::create_vulkan_renderer(window, error);
+        std::unique_ptr<render::Renderer> renderer = render::create_renderer(api, window, error);
         if (!renderer) {
-            std::fprintf(stderr, "rac2-native: Vulkan: %s\n", error.c_str());
+            std::fprintf(stderr, "rac2-native: %s: %s\n", render::api_name(api), error.c_str());
             status = 1;
         } else {
-            std::fprintf(stderr, "rac2-native: GPU %.*s\n", static_cast<int>(renderer->device_name().size()),
-                         renderer->device_name().data());
+            std::fprintf(stderr, "rac2-native: GPU %.*s (%s)\n", static_cast<int>(renderer->device_name().size()),
+                         renderer->device_name().data(), render::api_name(api));
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
             Settings settings;
@@ -468,7 +469,7 @@ int run(const Options& opt) {
                 game = std::make_unique<GameThread>();
                 std::string game_error;
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
-                    gpu_gs = render::create_vulkan_gs(*renderer, game_error);
+                    gpu_gs = render::create_gpu_gs(*renderer, game_error);
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
                     if (gpu_gs) {
                         // the saved resolution (RAC2_SCALE, when set, wins for this run)

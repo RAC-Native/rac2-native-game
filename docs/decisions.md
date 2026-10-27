@@ -36,6 +36,15 @@ The renderer is a single Vulkan backend: MoltenVK on macOS, native Vulkan on Lin
 input come from SDL3. `src/render/renderer.h` is the only interface the rest of the program sees, so a native
 Metal backend can be added later without changing anything else.
 
+*Update (the Metal backend):* macOS gains a native Metal renderer (`src/render/metal/`), chosen with
+`RAC2_RENDERER=metal`; Vulkan stays the default until the GS draws on Metal too. `src/render/backend.h` picks the
+API, the window's flags and the renderer; `create_gpu_gs` (`src/render/gs_factory.cpp`) makes the GPU GS for it,
+and on Metal falls back to the software GS for now. The shaders keep one source: glslc makes the SPIR-V for
+Vulkan, and at build time SPIRV-Cross turns it into MSL (`cmake/msl.cmake`), embedded in the binary and compiled
+by the Metal device at start. The plan: the Metal renderer (window, picture, FXAA, overlay, vsync); then VkGs
+split into a GS core and a Vulkan device, proved by identical frame dumps; then a Metal device for the core; then
+Metal as the default on macOS and MoltenVK dropped from the setup.
+
 ## ADR 3: macOS arm64 is the first target
 
 The macOS arm64 build differs from rac1-native's x86-64 Linux build in these places:

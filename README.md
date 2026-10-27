@@ -50,6 +50,9 @@ compiles only the files that changed. To build only the game, use `cmake --build
 FFmpeg's libavcodec decodes the FMV movies. Configure with `-DRAC2_MOVIES=OFF` to build without it; the movies are
 then skipped. In the game, START skips a movie.
 
+On macOS, `RAC2_RENDERER=metal` draws through Metal instead of Vulkan (MoltenVK). It is a first step: the GS does
+not run on the GPU on Metal yet, so the software GS draws the frames (slower).
+
 F1 shows the overlay (the frame rate, the settings), F2 the debug tools: the profiler, where each thread's and the GPU's
 time goes ([Profiler](docs/profiler.md)), and the game held or stepped vsync by vsync ([src/_devtools](src/_devtools/README.md)).
 

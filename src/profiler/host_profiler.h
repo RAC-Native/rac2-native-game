@@ -186,11 +186,13 @@ struct Resources {
     std::string gpu_name, gpu_driver;
     bool vk_budget = false;           // VK_EXT_memory_budget: the device-local heaps, the driver's budget for this process, its use
     uint64_t vk_heap_size = 0, vk_heap_budget = 0, vk_heap_usage = 0;
+    bool mtl_mem = false;             // Metal: what the device has allocated for this process, its recommended working set
+    uint64_t mtl_allocated = 0, mtl_working_set = 0;
     std::string gpu_note;             // (why there are no GPU timings)
 };
 const Resources& resources();
 
-// The renderer's side of the resources (src/render/vk sets it): the device's names and memory, read on the window's
+// The renderer's side of the resources (src/render/vk, src/render/metal set it): the device's names and memory, read on the window's
 // thread when the resources are sampled.
 using GpuInfoFn = void (*)(Resources* r, void* user);
 void set_gpu_info(GpuInfoFn fn, void* user);
