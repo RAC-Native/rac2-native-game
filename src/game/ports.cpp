@@ -26,6 +26,7 @@ void ports_register() {
     world_shrub_register();
     world_tfrag_register();
     world_tie_register();
+    collision_register();
     moby_scene_init();
     moby_native_init();  // (after the scene: its observer chained after the scene's)
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)

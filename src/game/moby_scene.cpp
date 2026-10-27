@@ -93,9 +93,13 @@ void MobySkip::checked(uint32_t predicted, uint32_t actual) {
 void moby_scene_init() {
     const char* v = std::getenv("RAC2_MOBY_SCENE");
     const char* skip = std::getenv("RAC2_MOBY_SKIP");
+    // (the default: the skinning skipped when the MRP draws the mobys natively, RAC2_MOBY_SKIP=0 keeps it; the texture slots stay,
+    // the native chunks' textures are the class packets' TEX0)
+    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on();
+    if (by_default) skip = "1";
     if (skip != nullptr && *skip != 0 && std::strcmp(skip, "0") != 0) {
         const char* parts = std::getenv("RAC2_MOBY_SKIP_PARTS");
-        const unsigned p = parts != nullptr ? static_cast<unsigned>(std::strtoul(parts, nullptr, 16)) : 3u;
+        const unsigned p = parts != nullptr ? static_cast<unsigned>(std::strtoul(parts, nullptr, 16)) : by_default ? 1u : 3u;
         // (the skinning's part only when the GS path does not draw the moby chains -- the MRP drawing the mobys,
         // RAC2_MRP_MOBYS=native --: the replica's VU1 moby program otherwise reads vertices never written, and its
         // primitives grew the process past 40 GB)

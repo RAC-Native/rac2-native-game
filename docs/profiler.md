@@ -85,8 +85,12 @@ the addresses masked), the rac1 names where the code is rac1's:
 | 20 % (in render_frame) | 0x2dd048 / 0x2d2818 | the moby skinning (VU0's skinning program on the micro interpreter: 11 %) |
 | 6 % (in render_frame) | | the MRP's skinning records (`moby_skin_record`, the native mobys' reference) |
 | 5 % (in render_frame) | 0x3119d8 / 0x3077e8 | moby_shadows |
-| 37 % | 0x36f488 / 0x3656a8 | the update driver; under it 0x2a6dd0 (15.6 %) and 0x2d9b70 -> 0x2d8250 / 0x2cf340 -> 0x2cda20 (12.7 %, not identified) |
+| 37 % | 0x36f488 / 0x3656a8 | the update driver; under it 0x2a6dd0 (15.6 %) and 0x2d9b70 -> 0x2d8250 / 0x2cf340 -> 0x2cda20 (12.7 %: the camera's update, guess from its code: the active one of 48 cameras of 0xa0 bytes at 0x1b98d0, flags at 0x1bc030, its mode's function from the table at 0x2a5e00 + 0x14 a mode, then its position copied, +0x30 to +0x64) |
 | 12 % | 0x2de4b0 / 0x2d3c80 | rac1's `segment_collide_v` (0x1efc70): the collision segment test, from the hero's and the mobys' updates |
 | 6 % | 0x2df510 / 0x2d4ce0 | rac1's `sphere_collide_v` (0x1f0d60), mostly from Aranos's own module (0x4240d8) |
 | 4 % | dma_send | the frame's chain handed to the VU1 stage |
 | about 3 % | the world passes' culls | |
+
+After (2026-10-27, the same run, sampled from vsync 6,000 to 7,500, ms a vsync): the collision tests ported (collision.cpp)
+0.654 + 0.346 -> 0.173 + 0.093; the skinning skip by default, the MRP's reference 0.39 -> 0.23 (the game's own skinning, the
+shadow meshes' records, unchanged: 1.1 .. 1.3); the camera's update 0.67 .. 0.76.

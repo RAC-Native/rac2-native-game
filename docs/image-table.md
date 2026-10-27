@@ -307,6 +307,31 @@ the average of 300 frames, the last 900 frames to vsync 4900; the lighting and e
 The same code, a few per cent faster (one body instead of the recompiler's split functions and their tail calls). The
 world passes are under a millisecond of the game thread's frame: not where a heavy scene's time goes.
 
+## The collision tests
+
+`src/game/collision.cpp`: rac1's `segment_collide_v` (L1 0x2d3c80), `sphere_collide_v` (0x2d4ce0) and the grid walk they share
+(0x2d3be0, rac1's 0x1efbd0). render_frame does not reach them, so the table finds them at their offset from the moby skinning,
+which it does (`AT_OFFSET` in image_table.py; the same in all 28 images, their code compared as the callees'). Hand-written VU0
+code kept instruction for instruction by `port_body.py`, with their extents past their first `jr ra` (`EXTENT`). They are
+called from about 220 places in each image (the hero, the mobys, the camera, the levels' own code), through the dispatch.
+
+**Proof** (the port checker, one call in 20 or 200, the scripted run; `RAC2_PORT_CHECK_EVERY`):
+
+| port | L1 | L4 | L22 | L0 (Aranos, to vsync 9,000) |
+|---|---|---|---|---|
+| segment_collide_v | 633 / 633 | 2919 / 2919 | 286 / 286 | 3333 / 3333 |
+| sphere_collide_v | 197 / 197 | 754 / 754 | 127 / 127 | 1486 / 1486 |
+| coll_tree_walk | 414 / 414 | | | 1227 / 1227 |
+
+**Whole runs** against the generated code (`RAC2_GENERATED=coll_tree_walk,segment_collide_v,sphere_collide_v`, the same binary,
+`RAC2_VCLOCK=1`, the scripted pad, fresh saves): L1 to vsync 5,000, the RAM at 3,600, 4,000, 4,500, 5,000 the same byte for
+byte, 49 of 49 pictures the same.
+
+**Their time** (Aranos, `RAC2_GPU_GS=1 RAC2_RENDERER=mrp RAC2_VCLOCK=1`, the game thread sampled from vsync 6,000 to 7,500,
+0.5 ms a sample, ms a vsync): segment_collide_v 0.654 -> 0.173, sphere_collide_v 0.346 -> 0.093. The same instructions, about
+four times faster: the generated code's split into many functions (a tail call through the dispatch at each of their blocks)
+cost more than the work.
+
 ## Not done
 
 - The gates (L1 0x2dba90, 0x2dbab8, 0x2dbae0, 0x2dbb48) are still generated.

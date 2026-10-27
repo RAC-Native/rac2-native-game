@@ -326,10 +326,12 @@ Levels 1, 4 and 22, the scripted run to vsync 4,900, 4:3 (1280 x 960), 16:9 (192
 0 different, the clipping starts' too), and the pictures every 200 vsyncs from 4,000 seen next to the replica's (the same scenes; the
 differences are the runs' own). Before the fix above, level 4 at 32:9 was a flat brown screen from vsync 4,200.
 
-### The skinning skipped (`RAC2_MOBY_SKIP=1 RAC2_MOBY_SKIP_PARTS=1`)
+### The skinning skipped (the default with the native mobys; `RAC2_MOBY_SKIP=0` keeps it)
 
-With the mobys native, nothing drawn reads the skinned chain data, so the EE's skinning can be skipped (rac1-native's
-`g_moby_mrp_skip`; `RAC2_MOBY_SKIP` turns it on only with them; off by default). What it took:
+With the mobys native, nothing drawn reads the skinned chain data, so the EE's skinning is skipped (rac1-native's
+`g_moby_mrp_skip`): by default when `RAC2_RENDERER=mrp` with `RAC2_MRP_MOBYS=native`, the skinning's part only (the texture
+slots stay, below); `RAC2_MOBY_SKIP=0` keeps it; with the replica drawing the mobys it is never skipped (its VU1 moby program
+would read vertices never written: the 40 GB runs). What it took:
 - **The chain's NOPs**: the skinning writes, after each part's positions and colours, the rest of their quadword (`moby_mrp`
   `pad_after`), which the VIF reads as its codes. Skipped, those bytes were the last frame's data, read as VIF commands: render
   targets out of nowhere, the process past 4 GB. `mrp::moby_skin_pads` writes them for each skipped record.
@@ -368,6 +370,14 @@ is the same byte for byte run to run):
 | 1 | 2.89 -> 2.75 | 6.00 -> 5.99 |
 | 4 | 3.42 -> 3.32 | 6.68 -> 6.54 |
 | 22 | 2.19 -> 1.68 | 2.96 -> 2.47 |
+
+**As the default** (2026-10-27; `RAC2_GPU_GS=1 RAC2_RENDERER=mrp RAC2_SCALE=2`, `RAC2_VCLOCK=1`, the scripted run, the MRP's
+published picture every 100 vsyncs from 3,300, `RAC2_DUMP_PICTURE`; skipped against `RAC2_MOBY_SKIP=0`): levels 1 and 4, 18 of
+18 the same; level 22, 16 of 18 the same, 12 pixels by at most 16 at vsync 4,100 (the robot's records, as above); level 4 at
+32:9 (`RAC2_ASPECT=3.5556 RAC2_MRP_OUTPUT=2560x720`, the picture 2560 x 720), 17 of 18 the same, 92 pixels by at most 3 at 4,000.
+
+On Aranos (level 0, the game thread sampled from vsync 6,000 to 7,500): the MRP's reference skinning 0.39 -> 0.23 ms a vsync; the
+game's own skinning 1.11 .. 1.27 either way: it is the records with a shadow mesh (`rec + 0x14`), the hero's among them.
 
 Level 1 saves little: its biggest moby, the hero, has a shadow mesh and is skinned by the game's code (not the MRP's reference, which
 does not do those records) every frame. Modelling the shadow mesh (what it stores into VU0 between the parts) would let the hero be

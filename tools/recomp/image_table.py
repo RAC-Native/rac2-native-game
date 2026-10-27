@@ -194,11 +194,16 @@ GLOBALS = {
     0x0022E100: "tie_class_dist",  # (world_tie_texture_packets) as shrub_class_dist
     0x0022E300: "tie_end_classes", # (world_tie_texture_packets, world_tie_end)
     0x0022E500: "tie_class_tex",   # (world_tie_texture_packets) as shrub_class_tex
+    # (the collision tests: rac1's ovl_1e_1f.cpp names)
+    0x001BF900: "coll_out",        # (segment_collide_v, sphere_collide_v) the result block (rac1 OUTB 0x173e40)
+    0x001DEF60: "coll_grid",       # (the collision tests) the level's collision grid (rac1 GRID 0x19b7e0)
+    0x001C3B80: "coll_hits",       # (segment_collide_v) the hits' list (rac1 HITS 0x177f00)
+    0x001C4B80: "coll_sphere_buf", # (sphere_collide_v) its buffer
 }
 
 # a `lui` + `ori` that builds a constant below 0x2000000 rather than an address (port_body.py keeps it as it is): the same
 # in every image, checked
-CONSTANTS = {0x003FF000}
+CONSTANTS = {0x003FF000, 0x00010101, 0x000FFC00, 0x00020202, 0x00808080}
 
 # the blocks a port reads at offsets from a named global (port_body.py writes `G.<name> + offset`): level01's address and
 # size. Every address the table finds inside one must be at the same offset from the block's start in every image.
@@ -249,6 +254,9 @@ FUNCTIONS = {
     # (the tie pass's: its cull and packet part, then RC2's three stages (docs/port-render-inventory.md))
     0x003611F8: "world_tie_cull", 0x00360FA8: "world_tie_packets", 0x003634E8: "world_tie_texture_packets",
     0x00363798: "world_tie_stage_spr", 0x00362070: "world_tie_chain_a", 0x00362C20: "world_tie_chain_b",
+    # (the collision tests, rac1's segment_collide_v 0x1efc70 / sphere_collide_v 0x1f0d60 and their tree walk 0x1efbd0: found after
+    # the moby skinning, AT_OFFSET; the mobys' own test they call, guess)
+    0x002D3BE0: "coll_tree_walk", 0x002D3C80: "segment_collide_v", 0x002D4CE0: "sphere_collide_v", 0x0030B358: "coll_moby_test",
     0x003627F8: "tie_chain_sub1", 0x00362940: "tie_chain_sub2", 0x00362BF4: "tie_wait_from_spr",  # (world_tie_chain_a's
     # subroutines, which world_tie_chain_b calls too)
 }
@@ -259,7 +267,8 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "world_shrub_end", "world_tfrag_pass", "world_tfrag_cull", "world_tfrag_packets", "world_tfrag_visible_textures",
            "world_tfrag_texture_packets", "world_tfrag_lighting", "world_tfrag_end", "world_tie_pass", "world_tie_cull",
            "world_tie_packets", "world_tie_texture_packets", "world_tie_stage_spr", "world_tie_chain_a", "world_tie_chain_b",
-           "tie_chain_sub1", "tie_chain_sub2", "tie_wait_from_spr", "world_tie_lighting", "world_tie_end")
+           "tie_chain_sub1", "tie_chain_sub2", "tie_wait_from_spr", "world_tie_lighting", "world_tie_end", "coll_tree_walk",
+           "segment_collide_v", "sphere_collide_v")
 
 
 _WORDS = {}
@@ -287,7 +296,13 @@ EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x30912
           "world_tfrag_texture_packets": 0x360608 - 0x3603B8,
           # (the tie pass's: hand-written stages with their own subroutines after their returns)
           "world_tie_cull": 0x362070 - 0x3611F8, "world_tie_chain_a": 0x362C20 - 0x362070, "world_tie_chain_b": 0x3634E8 - 0x362C20,
-          "world_tie_stage_spr": 0x364060 - 0x363798, "world_tie_lighting": 0x365188 - 0x364060}
+          "world_tie_stage_spr": 0x364060 - 0x363798, "world_tie_lighting": 0x365188 - 0x364060,
+          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0}
+
+# functions no call of the table's reaches, found at their offset from one that is (level01's: anchor, offset; the same in
+# every image, checked by their code compared as the callees')
+AT_OFFSET = {"coll_tree_walk": ("moby_skin", 0x2D3BE0 - 0x2D2818), "segment_collide_v": ("moby_skin", 0x2D3C80 - 0x2D2818),
+             "sphere_collide_v": ("moby_skin", 0x2D4CE0 - 0x2D2818)}
 
 
 def function(im, start, size=None):
@@ -458,6 +473,10 @@ def derive(iso):
             callee(va, vb)
         # the callees compared too (in order: one is found among the calls of those before it)
         for cname in CALLEES:
+            if cname in AT_OFFSET:
+                anchor, off = AT_OFFSET[cname]
+                la_ = next(a for a, nm in FUNCTIONS.items() if nm == cname)
+                fns[la_] = fns[next(a for a, nm in FUNCTIONS.items() if nm == anchor)] + off
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
             size = EXTENT.get(cname)
             fa = function(ims[REF], la, size)

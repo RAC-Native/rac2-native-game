@@ -52,7 +52,8 @@ using MobyPoseObserver = void (*)(uint32_t rec);
 extern MobyPoseObserver g_moby_pose_observer;
 
 // The skip of the EE's work only the GS path reads (rac1-native's g_moby_mrp_skip), for when the MRP draws the mobys:
-// RAC2_MOBY_SKIP=1 skips the skinning (its output is the moby chains' vertices) and the texture slots (the class
+// On by default with the MRP's native mobys (RAC2_RENDERER=mrp, RAC2_MRP_MOBYS=native: the skinning only; RAC2_MOBY_SKIP=0 keeps
+// it); off with the replica drawing the mobys. RAC2_MOBY_SKIP=1 skips the skinning (its output is the moby chains' vertices) and the texture slots (the class
 // packets' TEX0); =verify runs the skinning and checks the next record the skip would have taken. RAC2_MOBY_SKIP_PARTS
 // (hex: 1 the skinning, 2 the texture slots; default 3). It needs the moby scene (the draw loop's records): on with it.
 // The skinning's part only with the GS path not running the moby chains (the MRP drawing them): the replica's VU1 moby
