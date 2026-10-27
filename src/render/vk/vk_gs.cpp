@@ -355,7 +355,15 @@ private:
         Image depth;
         bool shown = true;  // (shown since its last clear: the next draw clears it)
         bool drawn = false;
+        // (the game's copy of this buffer onto another MRP target stretches it down by 1 / ky -- the 3D drawn on 416 rows and
+        // copied onto the display's 448 --: drawn ky times taller, so that the copy is pixel for pixel)
+        float ky = 1.0f;
     };
+    // (the MRP's 2D: an in-place pass -- a frame read and written back by sprites in strips -- reads the frame as it was when
+    // the pass began, not as its strips have left it: the last such pass's state and target, 0 / null after any other draw)
+    std::uint64_t mrp_pass_key_ = 0;
+    const Rt* mrp_pass_rt_ = nullptr;
+    bool mrp_pass_kept_ = false;  // (the last draw was such a strip)
     const bool mrp_ = [] {
         const char* r = std::getenv("RAC2_RENDERER");
         return r != nullptr && std::string(r) == "mrp";
@@ -1137,7 +1145,7 @@ Rt* VkGs::mrp_target(const Rt& like) {
     // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
     const std::uint32_t gw = std::max(1u, like.fbw) * 64;
     const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_)) : like.color.w;
-    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_)) : like.color.h;
+    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * t.ky)) : like.color.h;
     if (t.rt == nullptr || t.rt->color.w != w || t.rt->color.h != h) {
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
@@ -2204,6 +2212,8 @@ void VkGs::tie_check(Slot& s) {
 }
 
 void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
+    if (!mrp_pass_kept_) mrp_pass_rt_ = nullptr;  // (an in-place pass ends at any other draw)
+    mrp_pass_kept_ = false;
     const bool tie = p.type == 9, tfrag = p.type == 10;
     bool full_tex_drawn = false;  // (the MRP's full texture: its levels the MRP's, the level chosen from the screen)
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
@@ -2274,6 +2284,22 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool mrp_draw = mrp_ && (mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
     const bool mrp_moby = tie ? p.tie->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
     const bool mrp_3d = mrp_draw && (tie || p.vu);
+    // (testing, RAC2_MRP_SKIP2D=<prim>/<fbp>,...: the EE's sprites of that PRIM into that frame buffer (hex) not drawn -- the game's
+    // full-screen passes one at a time)
+    static const std::vector<std::pair<std::uint32_t, std::uint32_t>> skip2d = [] {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> v;
+        const char* e = std::getenv("RAC2_MRP_SKIP2D");
+        for (const char* q = e; q != nullptr && *q != 0;) {
+            unsigned a = 0, b = 0;
+            if (std::sscanf(q, "%x/%x", &a, &b) == 2) v.emplace_back(a, b);
+            q = std::strchr(q, ',');
+            if (q != nullptr) ++q;
+        }
+        return v;
+    }();
+    if (mrp_draw && !mrp_3d && p.type == 6)
+        for (const auto& [sp, sf] : skip2d)
+            if (bits(s.prim, 0, 11) == sp && fbp == sf) return;
     if (mrp_draw) {
         rt = mrp_target(*rt);
         if (rt == nullptr) return;
@@ -2384,7 +2410,33 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                         fetch = same;
                     }
                     if (fetch) ++st_fetches_;
-                    if (!fetch) refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                    // (the MRP's 2D: an in-place pass's strips after the first read the copy made for the first -- on the GS each strip's
+                    // edge reads a texel the strip before rewrote: at the window's resolution, seams every strip)
+                    const std::uint64_t pass_key = s.tex0 ^ (s.alpha * 0x9e3779b97f4a7c15ull) ^ (s.tex1 << 7) ^ (static_cast<std::uint64_t>(bits(s.prim, 0, 11)) << 52);
+                    const bool pass_on = mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6 && mrp_pass_rt_ == rt && mrp_pass_key_ == pass_key;
+                    if (!fetch && !pass_on) refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                    if (mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6) {
+                        mrp_pass_key_ = pass_key;
+                        mrp_pass_rt_ = rt;
+                        mrp_pass_kept_ = true;
+                    }
+                    // (the MRP's 2D: a sprite copying one MRP target onto another, a texel a pixel across and a stretch down -- the
+                    // 3D's rows onto the display's --: the source drawn that much taller from its next frame on, the copy 1:1)
+                    if (mrp_draw && !mrp_3d && src != rt && src->sx > 0 && p.type == 6 && fst_t && p.v.size() >= 2) {
+                        const float dx = p.v[1].x - p.v[0].x, dy = p.v[1].y - p.v[0].y;
+                        const float rx = dx != 0.0f ? (p.v[1].u - p.v[0].u) / dx : 0.0f, ry = dy != 0.0f ? (p.v[1].v - p.v[0].v) / dy : 0.0f;
+                        auto ms = mrp_targets_.find(src->fbp);
+                        auto md = mrp_targets_.find(rt->fbp);
+                        if (ms != mrp_targets_.end() && md != mrp_targets_.end() && std::fabs(rx - 1.0f) < 0.01f && ry > 0.75f && ry < 0.99f &&
+                            std::fabs(dy) >= 128.0f) {
+                            const float ky = std::round(md->second.ky / ry * 1000.0f) / 1000.0f;
+                            if (ky != ms->second.ky) {
+                                std::fprintf(stderr, "[mrp] the buffer at block %x copied onto %x stretched by %.4f: drawn %.3f times taller\n", src->fbp, rt->fbp,
+                                             1.0f / ry, ky);
+                                ms->second.ky = ky;
+                            }
+                        }
+                    }
                 }
                 k.set = fetch ? src->color.set : src->copy.set;
                 k.pad = fetch ? 1u : 0u;

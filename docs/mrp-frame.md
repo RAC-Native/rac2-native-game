@@ -155,6 +155,25 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   | EE GIF: the rest | 1.00 .. 1.19 -> 1.09 .. 1.54 | 0.82 .. 1.14 -> 1.04 .. 1.15 | 0.80 .. 1.10 -> 0.87 .. 1.27 |
 
   Level 22's GS stage is no longer its bottleneck: the drawing is (99 %), as on level 1 (with the VU1 stage close behind).
+- **The faint grid over the picture** (2026-10-27, seen at 32:9 in the window, with the replica too). Measured on the pictures
+  (the second derivative across rows and across columns, strong edges clipped, averaged, its autocorrelation), at 5120 x 1440
+  on level 4: rows repeating every 14 pixels (0.24 at 14, 28, 56) and columns every 320 (0.06 at 320, 640); the replica's
+  picture, 3x, the same rows (0.40). `RAC2_MRP_SKIP2D=<prim>/<fbp>,...` (testing: the EE's sprites of that PRIM into that frame
+  buffer not drawn) found each:
+  - **the rows:** the game draws its 3D on 416 rows (0x1e80) and copies it onto the display's 448 (block 0, sprites 32 wide,
+    bilinear): at the window's scale 1,337 rows resampled onto 1,440, 13 onto 14 -- a beat of the GS's 4-bit bilinear fraction
+    every 14 rows. Now the MRP learns the stretch from that copy (a sprite from an MRP target onto another, a texel a pixel
+    across, 0.75 .. 0.99 down, 128 rows or more: `MrpTarget::ky`) and draws the source that much taller from the next frame on
+    ("[mrp] the buffer at block 1e80 copied onto 0 stretched by 1.0769"), so the copy is pixel for pixel: the 3D on 1,440 real
+    rows, not 1,337 stretched;
+  - **the columns:** an in-place pass on level 4 (PRIM 0x116 into 0x1e80: the frame blended with itself half a texel over, in
+    strips 32 wide) read each strip's edge from what the strip before had already rewritten -- as the GS does, a column at every
+    strip, 10 pixels wide at the window's scale. Now the MRP's in-place strips read the frame as the pass found it (the copy made
+    for its first strip: `mrp_pass_key_`, until any other draw).
+  After (the same frames): the rows' 0.24 -> -0.05 .. 0.05, the columns' 0.06 -> 0.00 .. 0.01 (levels 1, 4; level 22 at 32:9
+  had neither); the pictures otherwise the same within the resampling (mean difference under 1.3 of 255, no row moved), the
+  last rows' dark edge gone. Still the replica's own way: that in-place pass's half-texel offset, 5 pixels at the window's
+  scale, draws a faint double edge where the GS's 1-pixel blur was meant.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
