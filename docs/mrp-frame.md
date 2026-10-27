@@ -266,7 +266,11 @@ blending), and the draws are VkGs's type-9 batches (the ties' path): consecutive
     sum is the round-to-nearest result stepped toward zero by its exact error (`fma`, the two-sum), the division and the square root
     the largest value whose product does not pass the operand;
   - then the moby program's transform as for the records (the products' order, `Q = num / w`, the fog), the depth from 1 / w;
-  - a clipping chunk's vertex in homogeneous coordinates (`w' = w / num`), so that the GPU clips what 0x00a clips.
+  - a clipping chunk's vertex in homogeneous coordinates (`w' = w / num`), its x y from FTOI4's 32 bits (not the GS's 16: a vertex
+    far past the screen's side wraps there -- in a 32:9 view a moby near the camera covered the whole screen), and 0x00a's clip
+    planes as GPU clip distances: 0x00a clips with CLIP the clip vector times the chunk's B+650, `|x k.x|`, `|y k.y|`, `|z k.z|`
+    against `|w k.w|`; for a vertex in front w's sign is num's, so each plane is linear (`sign(num k.w) w k.w -+ x k.x`).
+    (`RAC2_MRP_MOBYS_CLIP=0`, testing: the clipping starts the generated port's.)
 
 **Proof** (scripted runs of 5,000 vsyncs, `RAC2_MRP_TIE_VERIFY=1`: every vertex the shader made read back and compared with the
 CPU's, x y z fog s t q and colour, bit for bit; `mrp_tie_check.vert` in the MRP's frame; the native chunks' CPU vertices are the
@@ -301,7 +305,38 @@ drawn reads the skinned chain data. The resident memory: 516..596 MB.
 
 What is left:
 - **The skinning's skip** with the native mobys, proved by EE memory hashes as rac1-native's `g_moby_mrp_skip`.
-- **Back faces**: 0x00a culls them, the native clipping chunks draw them (hidden by the depth; seen only through a translucent moby).
+- **Back faces**: 0x00a culls them, the native clipping chunks draw them. Seen in a 32:9 view on level 4: a slab at the screen's
+  corner shows its inside where the replica shows what is behind it. The winding is not a strip's plain parity (tried: per GIF
+  strip, per index strip from its ADC vertex, carried across the buffers' kicks; each culled faces the replica draws).
 - **Batching**: VkGs's batches, not one multi-draw-indirect per frame with the textures in arrays (rac1-native's); the textures are
   VkGs's decodes with the full `.mrpt` textures in their place.
 - **The parts not resolved** (level 4: 261 chunks, a slot reading a matrix or a cache entry of another record): the records' path.
+
+### The views and the field of view
+
+Levels 1, 4 and 22, the scripted run to vsync 4,900, 4:3 (1280 x 960), 16:9 (1920 x 1080, `RAC2_ASPECT=1.7778`), 32:9 (2560 x 720,
+`RAC2_ASPECT=3.5556`) and 16:9 with `RAC2_FOV=130`: every native vertex the CPU's (`RAC2_MRP_TIE_VERIFY=1`: 58 to 244 million a run,
+0 different, the clipping starts' too), and the pictures every 200 vsyncs from 4,000 seen next to the replica's (the same scenes; the
+differences are the runs' own). Before the fix above, level 4 at 32:9 was a flat brown screen from vsync 4,200.
+
+### The skinning skipped (`RAC2_MOBY_SKIP=1`, work in progress)
+
+With the mobys native, nothing drawn reads the skinned chain data, so the skinning can be skipped (rac1-native's
+`g_moby_mrp_skip`; `RAC2_MOBY_SKIP` turns it on only with them). What it took so far:
+- **The chain's NOPs**: the skinning writes, after each part's positions and colours, the rest of their quadword (`moby_mrp`
+  `pad_after`), which the VIF reads as its codes. Skipped, those bytes were the last frame's data, read as VIF commands: render
+  targets out of nowhere, the process past 4 GB. `mrp::moby_skin_pads` writes them for each skipped record.
+- **The shadow meshes**: a record with a shadow mesh (+0x14) is skinned (the skinning writes that mesh into the chain too; the MRP's
+  reference never wrote it either). Skipped, the same garbage.
+- **VU1's memory**: a marked moby's part has its vertices filled with a fixed pattern before its chunk's template is looked up
+  (stale, often degenerate vertices made the templates' marked runs refuse 22 structures on level 1, and the generated port kicked
+  their packets); the clipping start's generated 0x00a then runs on those (its kicks dropped).
+- **The texture slots** (`RAC2_MOBY_SKIP_PARTS` bit 2) must stay: the native chunks' textures are the class packets' TEX0, which they
+  patch.
+
+Proof so far (`RAC2_VCLOCK=1`, the scripted run, `RAC2_MOBY_SKIP=1 RAC2_MOBY_SKIP_PARTS=1` against no skip): levels 1, 4 and 22 run to
+vsync 5,000 (resident memory under 700 MB); the RAM at 3,600, 4,000, 4,500 and 5,000 differs only in the two packet buffers' moby
+chains on levels 1 and 4 (on level 22 also the ring and three bytes at 0x1b264c, not explained yet); two runs with the skip are the
+same byte for byte. **Not done**: the pictures. 5 of 17 are the same; level 22's giant robot is not drawn with the skip (its chunks
+counted as drawn natively in both runs), and the ship's landing frames differ. Something the native draw reads from the chain or
+VU1 is the skinning's for some mobys; to be found before the skip is usable.

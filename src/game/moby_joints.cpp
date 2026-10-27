@@ -79,7 +79,9 @@ void moby_skin_all(Ctx& c) {
         if (g_moby_pose_observer != nullptr) g_moby_pose_observer(rec);  // (host: the joints on the scratchpad)
         c.set32(5, static_cast<int32_t>(work));
         c.set32(31, static_cast<int32_t>(start + 0x68));
-        const uint32_t next = g_moby_skip.skinning ? g_moby_skip.next(rec) : 0;
+        // (a record with a shadow mesh -- its +0x14 -- is skinned: the skinning writes that mesh into the chain too, which the
+        // MRP's reference never wrote either)
+        const uint32_t next = g_moby_skip.skinning && rd<uint16_t>(rec + 0x14) == 0 ? g_moby_skip.next(rec) : 0;
         if (next != 0 && !g_moby_skip.verify) {
             c.set32(2, static_cast<int32_t>(next));  // (host: the skinning skipped, the next record from the draw loop's)
             mrp::moby_skin_pads(rec);  // (host: but the chain's NOPs after the vertices written, as the skinning writes them)

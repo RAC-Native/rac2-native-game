@@ -9,6 +9,7 @@
 #include "game/moby_native.h"
 
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/recomp/rc_kernel.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/vu/vu0.h>
@@ -304,7 +305,8 @@ void check_record(const mrp::MobyNativeSkin& k, const std::vector<std::shared_pt
 struct Entry {
     uint32_t end = 0, ring = 0;
     uint64_t frame = 0;
-    bool marked = false;
+    uint64_t marked = 0;  // (the vsync its chain was last sent: a frame the game does not draw sends the one before again -- a
+                          // pause's -- and the host's DMA sends a chain at once, within one vsync)
     std::shared_ptr<const mrp::MobyNativeMoby> m;  // (from its skinning; null: none yet)
 };
 std::map<uint32_t, Entry> g_entries;  // by the chain's first address
@@ -336,8 +338,9 @@ mrp::MobyNativeMoby* at(uint32_t a) {
     if (it == g_entries.begin()) return nullptr;
     --it;
     Entry& e = it->second;
-    if (a >= e.end || e.marked) return nullptr;
-    e.marked = true;
+    const uint64_t vs = rc::kernel_vsyncs() + 1;
+    if (a >= e.end || e.marked == vs) return nullptr;
+    e.marked = vs;
     auto* m = e.m != nullptr ? new mrp::MobyNativeMoby(*e.m) : new mrp::MobyNativeMoby();
     m->serial = ++g_serial;
     return m;

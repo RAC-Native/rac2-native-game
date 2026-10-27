@@ -819,8 +819,9 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
     std::memcpy(const_cast<uint32_t*>(d.native->clip_scale), qw(s, b + 650), 16);
     mrp::g_moby_sink(d);
     g_records.fetch_add(1, std::memory_order_relaxed);
-    // (VU1's state: the generated 0x00a's, its kicks dropped; with the skinning skipped, 0x00e's template's -- apply_state)
-    if (g_moby_skip.skinning) apply_state(s, b, t, consts(s, b));
+    // (VU1's state: the generated 0x00a's, its kicks dropped; RAC2_MOBY_SKIP_STATE=template, testing: 0x00e's template's)
+    static const bool tmpl = std::getenv("RAC2_MOBY_SKIP_STATE") != nullptr;
+    if (tmpl && g_moby_skip.skinning) apply_state(s, b, t, consts(s, b));
     else original(s, [](uint32_t) {});
     return true;
 }
