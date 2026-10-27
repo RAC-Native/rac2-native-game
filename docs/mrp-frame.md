@@ -399,6 +399,24 @@ published picture every 100 vsyncs from 3,300, `RAC2_DUMP_PICTURE`; skipped agai
 On Aranos (level 0, the game thread sampled from vsync 6,000 to 7,500): the MRP's reference skinning 0.39 -> 0.23 ms a vsync; the
 game's own skinning 1.11 .. 1.27 either way: it is the records with a shadow mesh (`rec + 0x14`), the hero's among them.
 
+**The shadow meshes by the reference** (2026-10-27). The game's skinning has a second phase for a record with a shadow mesh
+(`+0x14` the colours' alpha, `+0x16` its header's quadwords, right after the parts: `moby_mrp.cpp`, "The shadow mesh"): per entry of
+its header's list a block of vertices skinned by one or two joints by VU0 (micro 0x12d / 0x121; three, 0x111, never met), lit by
+the record's light rows and the header's, written as positions, colours and a word of the header's rows by the normal, then sent
+by fromSPR into the moby's chain. Its VU0 light rows vf25 .. vf27 are the record's at that point (checked with `RAC2_SHADOW_PROBE`,
+a probe in level01's skinning: 1,294 of 1,294). The reference does both phases now (`RAC2_MRP_SHADOW=0`: the game's, as before):
+- `RAC2_MRP_SHADOW_CHECK=1` (the reference before the game's skinning, compared after): levels 1, 4, 22, 1,369 / 1,721 / 207
+  records, every byte of their chain data (3.06 / 3.94 / 0.55 million) and their next record the same, and the VU0 registers the
+  phase leaves (the last vertex's, a vertex of zeros after each entry's): 1,721 of 1,721 on level 4. `RAC2_MRP_MOBY=3` now checks
+  those records' parts too: every one the same on the three levels.
+- The registers matter: without them the hero's colours were off at 32:9 on level 4 (the next frame's code reads some).
+- Pictures (`RAC2_DUMP_PICTURE`, against `RAC2_MRP_SHADOW=0`): levels 1, 4, 22 and level 4 at 32:9, 18 of 18 the same each.
+- Aranos's game thread: the game's skinning (with VU0's program on the interpreter: 0.94 ms) 1.76 ms a vsync -> 0; the reference
+  0.28 -> 0.30; the overlay's main loop 8.07 -> 6.48.
+- **The skip** of those records (their parts not skinned, the shadow's chain data and the next record from the reference) is behind
+  `RAC2_MOBY_SKIP_SHADOW=1`: at 4:3 the pictures were the same (levels 1, 4, 22), but at 32:9 on level 4 the skipped hero broke from
+  vsync 4,500 (the screen covered by stretched polygons). Not found yet; with the reference doing the records it saves little more.
+
 Level 1 saves little: its biggest moby, the hero, has a shadow mesh and is skinned by the game's code (not the MRP's reference, which
 does not do those records) every frame. Modelling the shadow mesh (what it stores into VU0 between the parts) would let the hero be
 skipped too.
