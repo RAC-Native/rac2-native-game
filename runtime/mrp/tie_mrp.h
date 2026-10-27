@@ -170,6 +170,9 @@ inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t fla
     }
 }
 
+// (a moby chunk's) |Q| as the GS reads it (ST's q: s t q's z times Q, or Q twice) bounded over group `g`'s vertices (widened a little);
+// false: their w may be 0
+bool moby_q_bounds(const TieDraw& d, const TieGroup& g, float& qmin, float& qmax);
 // clip w's bounds over group `g`'s vertices (widened a little); false: they may hold 0
 bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi);
 // the bytes tie_expand makes, from a TieDraw
