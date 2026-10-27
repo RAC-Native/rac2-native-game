@@ -8,6 +8,7 @@
 
 namespace rac2::formats {
 struct TieClassPacket;
+struct Texture;
 }
 
 namespace rac2::mrp {
@@ -28,6 +29,10 @@ struct WorldAssetRef {
 // the exported packet whose vertices and strips are `t`'s (the plan's), its geometry put into `t` (the vertices' x y z, deltas,
 // s t q and morph flags: the asset's bits; their w, the VU's slots, kept). Waits for the index. false: none (t as it was)
 bool world_asset_geometry(TieTemplate& t, WorldAssetRef& ref);
+
+// the exported texture a template's group `group` draws with (TieTemplate::group_tex: its class's), `id` its own for a cache's
+// key; null: none known
+const formats::Texture* world_group_texture(const TieTemplate& t, uint32_t group, uint64_t& id);
 
 // (RAC2_MRP_STATS) the templates so far: from the assets, not found
 void world_asset_counts(uint64_t& found, uint64_t& missed);

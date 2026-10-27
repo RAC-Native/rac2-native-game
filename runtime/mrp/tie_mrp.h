@@ -114,6 +114,8 @@ struct TieTemplate {
     TiePlan plan;
     // (the world drawn natively, world_assets.h: the class whose exported packet the vertices are; -1 the VU1 memory's)
     int32_t asset_class = -1;
+    // (and per plan group its texture, the class's: (kind << 24 | level << 16 | the level's tie / shrub texture) + 1; 0 none)
+    std::vector<uint32_t> group_tex;
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)

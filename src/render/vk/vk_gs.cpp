@@ -297,7 +297,10 @@ private:
     Image* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h);
     // (the MRP's full textures, runtime/mrp/texture_assets.h) the exported texture whose mip `mip` the decode `t` is: its
     // levels in one image (mip_atlas's layout), level 0's size, the levels after the first; nullptr: none
-    Image* mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uint32_t& h0, std::uint32_t& more, int& mip);
+    // (`cls`: the world drawn natively, the group's class's texture, world_assets.h -- in place of the one found by the decode's content)
+    Image* mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uint32_t& h0, std::uint32_t& more, int& mip,
+                            const formats::Texture* cls = nullptr, std::uint64_t cls_id = 0);
+    std::uint64_t st_cls_tex_[4] = {}, st_cls_kind_[2][3] = {};  // (st_cls_kind_: ties / shrubs: given, not of its sizes, different)  // (RAC2_MRP_STATS: world groups' textures: the class's, the class's not the decode's size, checked same, checked different)
     struct MrpTexHit {
         const formats::Texture* tex = nullptr;  // (nullptr: the decode is no exported texture)
         std::uint64_t id = 0;
@@ -313,7 +316,7 @@ private:
         double ratio = 0;  // (the sum of Q over the Q its Z gives)
     };
     std::map<std::uint64_t, ProgStat> prog_stats_;  // (RAC2_MRP_PROGS)
-    std::uint64_t st_tie_cpu_why_[4] = {};  // (RAC2_MRP_STATS: ties made on the CPU: a texture from a target or no room, AFAIL, reads, no record room)
+    std::uint64_t st_tie_cpu_why_[2][4] = {};  // (RAC2_MRP_STATS: groups of type 9 made on the CPU, [0] the world's (ties, shrubs), [1] the moby chunks': a texture from a target or no room, AFAIL, reads, no record room)
     Image* new_texture(std::uint64_t key, std::uint32_t w, std::uint32_t h, const std::uint32_t* px);
     VkPipeline pipeline(std::uint32_t key);
 
@@ -1494,13 +1497,59 @@ Image* VkGs::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& 
     return new_texture(key, w, h, px.data());
 }
 
-Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uint32_t& h0, std::uint32_t& more, int& mip) {
-    auto hit = mrp_tex_hits_.find(t.id);
+Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uint32_t& h0, std::uint32_t& more, int& mip,
+                               const formats::Texture* cls, std::uint64_t cls_id) {
+    // (the class's texture: the decode is its mip m, the one of the decode's size -- what the PS2 had in memory)
+    int cls_mip = -1;
+    if (cls != nullptr)
+        for (int m = 0; m < static_cast<int>(cls->mips.size()); ++m)
+            if (std::max(cls->width >> m, 1) == t.w && std::max(cls->height >> m, 1) == t.h) {
+                cls_mip = m;
+                break;
+            }
+    const int kind = static_cast<int>((cls_id >> 24) & 1);
+    if (cls != nullptr && cls_mip < 0) {
+        ++st_cls_tex_[1];
+        ++st_cls_kind_[kind][1];
+        static const bool check = std::getenv("RAC2_MRP_WORLD_TEX_CHECK") != nullptr;
+        if (check && st_cls_tex_[1] <= 12) {
+            int cm = 0;
+            std::uint64_t cid = 0;
+            const formats::Texture* c = t.px.size() >= static_cast<std::size_t>(t.w) * t.h
+                                            ? mrp::texture_asset(mrp::image_hash(t.w, t.h, t.px.data(), static_cast<std::size_t>(t.w) * t.h), cm, cid) : nullptr;
+            std::fprintf(stderr, "[mrp-world] a group's class texture %dx%d (id %llx) is no mip of the decode's %dx%d; by content: %s %dx%d mip %d (file %llu, %llu)\n",
+                         cls->width, cls->height, static_cast<unsigned long long>(cls_id), t.w, t.h, c != nullptr ? "found" : "none", c != nullptr ? c->width : 0,
+                         c != nullptr ? c->height : 0, cm, static_cast<unsigned long long>(cid >> 16), static_cast<unsigned long long>(cid & 0xffff));
+        }
+    }
+    if (cls_mip < 0) cls = nullptr;
+    const std::uint64_t hkey = cls != nullptr ? (t.id * 0x9e3779b97f4a7c15ull) ^ cls_id : t.id;
+    auto hit = mrp_tex_hits_.find(hkey);
     if (hit == mrp_tex_hits_.end()) {
         MrpTexHit h;
         if (t.w > 0 && t.h > 0 && t.px.size() >= static_cast<std::size_t>(t.w) * t.h) {
             const std::uint64_t k = mrp::image_hash(t.w, t.h, t.px.data(), static_cast<std::size_t>(t.w) * t.h);
-            h.tex = mrp::texture_asset(k, h.mip, h.id);
+            if (cls != nullptr) {
+                // (RAC2_MRP_WORLD_TEX_CHECK=1: the class's mip against the decode, texel by texel -- the content's index finds the
+                // first level's copy of an image, so the two are compared by their pixels, not by their files)
+                static const bool check = std::getenv("RAC2_MRP_WORLD_TEX_CHECK") != nullptr;
+                if (check) {
+                    bool same = cls->mips[static_cast<std::size_t>(cls_mip)].size() == static_cast<std::size_t>(t.w) * t.h;
+                    for (std::size_t i = 0; same && i < static_cast<std::size_t>(t.w) * t.h; ++i)
+                        same = cls->palette[cls->mips[static_cast<std::size_t>(cls_mip)][i]] == t.px[i];
+                    ++st_cls_tex_[same ? 2 : 3];
+                    if (!same) ++st_cls_kind_[kind][2];
+                    if (!same && st_cls_tex_[3] <= 8)
+                        std::fprintf(stderr, "[mrp-world] a group's class texture (%dx%d, its mip %d) is not the GS's decode\n", cls->width, cls->height, cls_mip);
+                }
+                h.tex = cls;
+                h.mip = cls_mip;
+                h.id = cls_id;
+                ++st_cls_tex_[0];
+                ++st_cls_kind_[kind][0];
+            } else {
+                h.tex = mrp::texture_asset(k, h.mip, h.id);
+            }
             // the levels above the decode's (what the PS2 did not have in memory) checked: level 0 scaled down to the decode's
             // size must look like it (some exported levels 0 are not the texture's: a moby's crates came out as noise)
             if (h.tex != nullptr && h.mip > 0 && static_cast<std::size_t>(h.mip) < h.tex->mips.size()) {
@@ -1538,7 +1587,7 @@ Image* VkGs::mrp_full_texture(const gs::TexImage& t, std::uint32_t& w0, std::uin
         }
         if (h.tex == nullptr && !mrp::texture_assets_ready()) return nullptr;  // (the index not built yet: asked again later)
         if (mrp_tex_hits_.size() > 200000) mrp_tex_hits_.clear();
-        hit = mrp_tex_hits_.emplace(t.id, h).first;
+        hit = mrp_tex_hits_.emplace(hkey, h).first;
     }
     const MrpTexHit& h = hit->second;
     if (h.tex == nullptr || h.tex->mips.empty()) return nullptr;
@@ -2225,7 +2274,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const bool in_rt = bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr &&
                            (p.tie->t->moby || !mrp::world_native_on());
         if (!tie_gpu_ || in_rt || tie_base(*p.tie->t) == UINT32_MAX) {
-            ++st_tie_cpu_why_[0];
+            ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][0];
             draw_tie_cpu(gs, p);
             return;
         }
@@ -2375,7 +2424,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                     return;
                 }
                 if (tie) {  // (a tie group, the world drawn natively: the same)
-                    ++st_tie_cpu_why_[0];
+                    ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][0];
                     draw_tie_cpu(gs, p);
                     return;
                 }
@@ -2643,7 +2692,11 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
             static const bool no_full = std::getenv("RAC2_MRP_NO_FULL") != nullptr;  // (testing: the screen's mip without the exported textures)
             if (ti == nullptr && img != nullptr && mrp_3d && mrp_assets_ && mrp_full() && !no_full && (tpsm == 0x13 || tpsm == 0x1b) &&
                 bits(tex0, 51, 4) == 0 && bits(tex0, 55, 1) == 0 && bits(s.prim, 8, 1) == 0 && bits(s.clamp, 0, 2) != 3 && bits(s.clamp, 2, 2) != 3) {
-                ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip);
+                // (the world drawn natively: a tie's or shrub's group's texture its class's, world_assets.h)
+                std::uint64_t cls_id = 0;
+                const formats::Texture* cls = tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on() && img == p.tex.get()
+                                                  ? mrp::world_group_texture(*p.tie->t, p.tie_group, cls_id) : nullptr;
+                ti = mrp_full_texture(*img, full_w, full_h, full_more, full_mip, cls, cls_id);
                 if (ti != nullptr) ++st_mrp_full_;
                 else ++st_mrp_gs_tex_;
             }
@@ -2966,7 +3019,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // halves in the MRP's 3D, which has a depth buffer of its own: the batch's halves drawn one after the other, as rac1-native's)
     const bool two_cover = two && !mrp_3d;
     if (tie && ((two_cover || (k.pad & 1u) != 0) && !two_exact_ && !no_cover)) {
-        ++st_tie_cpu_why_[two_cover ? 1 : 2];
+        ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][two_cover ? 1 : 2];
         draw_tie_cpu(gs, p);
         return;
     }
@@ -3030,7 +3083,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const mrp::TieGroup& g = pl.groups[p.tie_group];
         const std::uint32_t ib = tie_record(d, tie_base(*d.t));
         if (ib == UINT32_MAX) {
-            ++st_tie_cpu_why_[3];
+            ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][3];
             draw_tie_cpu(gs, p);
             return;
         }
@@ -3397,17 +3450,29 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                         g_gs_stats.mrp_again = st_mrp_again_, g_gs_stats.mrp_replica = st_mrp_replica_, g_gs_stats.mrp_vsync = vsyncs_;
                         if (mrp_stats) {
                             std::fprintf(stderr, "[mrp] vsync %llu: %llu primitives into its targets (%llu 3D, %llu the EE's 3D, the rest 2D); Z = %.6g + %.6g q%s; "
-                                         "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's; ties on the CPU %llu %llu %llu %llu\n",
+                                         "pictures shown again %llu, the replica's %llu; 3D textures: %llu full, %llu the GS's; groups of type 9 on the CPU: the world's %llu %llu %llu %llu, the mobys' %llu %llu %llu %llu\n",
                                          static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_mrp_draws_),
                                          static_cast<unsigned long long>(st_mrp_3d_), static_cast<unsigned long long>(st_mrp_eez_), mrp_za_, mrp_zb_,
                                          mrp_zfit_ ? "" : " (no fit yet)", static_cast<unsigned long long>(st_mrp_again_),
                                          static_cast<unsigned long long>(st_mrp_replica_), static_cast<unsigned long long>(st_mrp_full_),
-                                         static_cast<unsigned long long>(st_mrp_gs_tex_), static_cast<unsigned long long>(st_tie_cpu_why_[0]),
-                                         static_cast<unsigned long long>(st_tie_cpu_why_[1]), static_cast<unsigned long long>(st_tie_cpu_why_[2]),
-                                         static_cast<unsigned long long>(st_tie_cpu_why_[3]));
+                                         static_cast<unsigned long long>(st_mrp_gs_tex_), static_cast<unsigned long long>(st_tie_cpu_why_[0][0]),
+                                         static_cast<unsigned long long>(st_tie_cpu_why_[0][1]), static_cast<unsigned long long>(st_tie_cpu_why_[0][2]),
+                                         static_cast<unsigned long long>(st_tie_cpu_why_[0][3]), static_cast<unsigned long long>(st_tie_cpu_why_[1][0]),
+                                         static_cast<unsigned long long>(st_tie_cpu_why_[1][1]), static_cast<unsigned long long>(st_tie_cpu_why_[1][2]),
+                                         static_cast<unsigned long long>(st_tie_cpu_why_[1][3]));
                         }
+                        if (mrp_stats && mrp::world_native_on())
+                            std::fprintf(stderr, "[mrp-world] vsync %llu: world groups' textures: %llu decodes given their class's, %llu not of its sizes; checked: %llu the same, %llu different\n",
+                                         static_cast<unsigned long long>(vsyncs_), static_cast<unsigned long long>(st_cls_tex_[0]),
+                                         static_cast<unsigned long long>(st_cls_tex_[1]), static_cast<unsigned long long>(st_cls_tex_[2]),
+                                         static_cast<unsigned long long>(st_cls_tex_[3]));
+                        if (mrp_stats && mrp::world_native_on())
+                            std::fprintf(stderr, "[mrp-world]   ties: %llu given, %llu not of its sizes, %llu different; shrubs: %llu, %llu, %llu\n",
+                                         static_cast<unsigned long long>(st_cls_kind_[0][0]), static_cast<unsigned long long>(st_cls_kind_[0][1]),
+                                         static_cast<unsigned long long>(st_cls_kind_[0][2]), static_cast<unsigned long long>(st_cls_kind_[1][0]),
+                                         static_cast<unsigned long long>(st_cls_kind_[1][1]), static_cast<unsigned long long>(st_cls_kind_[1][2]));
                         if (mrp_stats && tfrag_gpu_) tfrag_.report(vsyncs_);
-                        std::fill(std::begin(st_tie_cpu_why_), std::end(st_tie_cpu_why_), 0);
+                        std::fill(&st_tie_cpu_why_[0][0], &st_tie_cpu_why_[0][0] + 8, 0);
                         st_mrp_draws_ = st_mrp_3d_ = st_mrp_eez_ = st_mrp_again_ = st_mrp_replica_ = st_mrp_full_ = st_mrp_gs_tex_ = 0;
                     }
                     if (mrp_ && !prog_stats_.empty() && vsyncs_ % 600 == 0) {

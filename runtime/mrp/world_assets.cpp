@@ -1,9 +1,11 @@
 #include <runtime/mrp/world_assets.h>
 
+#include <formats/mrp_textures.h>
 #include <formats/mrp_world.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tie_mrp.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -27,6 +29,7 @@ std::atomic<bool> g_ready{false};
 std::mutex g_mu;  // (the loaded levels; the counts)
 std::map<uint8_t, std::unique_ptr<formats::World>> g_loaded;
 std::atomic<uint64_t> g_found{0}, g_missed{0}, g_differ{0};
+std::map<uint16_t, std::unique_ptr<std::vector<formats::Texture>>> g_textures;  // (kind << 8 | level: the level's tie / shrub textures)
 
 std::filesystem::path level_file(int l) { return g_dir / ("level" + std::to_string(l)) / "world.mrpw"; }
 
@@ -138,12 +141,45 @@ bool world_asset_geometry(TieTemplate& t, WorldAssetRef& ref) {
         std::memcpy(v.stq, a.stq, 12);
         v.morph = a.morph;
     }
+    // the groups' textures: a group's first strip's, through the class's remap (the class's local texture -> the level's)
+    const std::array<uint8_t, 16>& remap = ref.kind == 0 ? w->ties[ref.cls].textures : w->shrubs[ref.cls].textures;
+    t.group_tex.assign(t.plan.groups.size(), 0);
+    for (size_t g = 0; g < t.plan.groups.size(); ++g) {
+        const TieGroup& gr = t.plan.groups[g];
+        if (gr.strip_n == 0 || gr.strip_first >= p.strips.size()) continue;
+        uint32_t local = p.strips[gr.strip_first].texture;
+        if (ref.kind == 1) {  // (a shrub's strip: the packet's texture prim it follows, whose TEX0 on the disc holds the class's local texture)
+            const auto& t0 = w->shrubs[ref.cls].tex0;
+            if (ref.packet >= t0.size() || local >= t0[ref.packet].size()) continue;
+            local = static_cast<uint32_t>(t0[ref.packet][local] & 0x3fff);
+        }
+        if (local >= remap.size() || remap[local] == 0xff) continue;
+        t.group_tex[g] = (static_cast<uint32_t>(ref.kind) << 24 | static_cast<uint32_t>(ref.level) << 16 | remap[local]) + 1;
+    }
     if (differ && ++g_differ <= 8) std::fprintf(stderr, "[mrp-world] a template's exported vertices differ from its VU1 memory's (level %u class %u)\n", ref.level, ref.cls);
     const uint64_t n = ++g_found;
     if ((n & (n - 1)) == 0 && n >= 64)
         std::fprintf(stderr, "[mrp-world] %llu templates from the assets, %llu not found, %llu whose vertices differed\n", static_cast<unsigned long long>(n),
                      static_cast<unsigned long long>(g_missed.load()), static_cast<unsigned long long>(g_differ.load()));
     return true;
+}
+
+const formats::Texture* world_group_texture(const TieTemplate& t, uint32_t group, uint64_t& id) {
+    if (group >= t.group_tex.size() || t.group_tex[group] == 0) return nullptr;
+    const uint32_t k = t.group_tex[group] - 1;
+    const uint16_t file = static_cast<uint16_t>(k >> 16);  // (kind << 8 | level)
+    const uint32_t index = k & 0xffff;
+    std::lock_guard<std::mutex> lock(g_mu);
+    auto& tex = g_textures[file];
+    if (tex == nullptr) {
+        tex = std::make_unique<std::vector<formats::Texture>>();
+        std::string error;
+        const auto path = g_dir / ("level" + std::to_string(file & 0xff)) / ((file >> 8) == 0 ? "textures_tie.mrpt" : "textures_shrub.mrpt");
+        if (!formats::read_textures(path.string(), *tex, error)) std::fprintf(stderr, "[mrp-world] %s\n", error.c_str());
+    }
+    if (index >= tex->size()) return nullptr;
+    id = 1ull << 63 | static_cast<uint64_t>(file) << 16 | index;
+    return &(*tex)[index];
 }
 
 void world_asset_counts(uint64_t& found, uint64_t& missed) {
