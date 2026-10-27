@@ -65,10 +65,12 @@ Instances whose alpha is not 0x80 are left to the generated port (the program re
 
 A type 9 primitive goes back to triangles made on the CPU (`draw_tie_cpu`, those off the screen dropped there) only
 where its vertices decide something: a texture inside the target it draws into, in rows the GPU drew; a texture the
-drawing would download from a target (the download waits for the GPU); the pixels checked against the batch's
-(cover: AFAIL's two halves, a fragment reading its target). A texture inside another target the GPU drew is read as
-a run's is, the copy taking all of it (T8H inside a 24-bit frame, a T8 found in the frame's copy, the same format).
-On level 22 that took the drawing thread from 61 % to 45 % busy (`RAC2_CORE_STATS=1`: the type 9 primitives by path).
+drawing would download from a target (the download waits for the GPU). A texture inside another target the GPU drew
+is read as a run's is, the copy taking all of it (T8H inside a 24-bit frame, a T8 found in the frame's copy, the same
+format). Where the pixels are checked against the batch's (cover: AFAIL's two halves, a fragment reading its target),
+the triangles are made on the CPU for the coverage only, as a run's are checked, and tie.vert draws them: the
+triangles between two batch breaks handed on together. On level 22 that took the drawing thread from 61 % to 39 %
+busy (`RAC2_CORE_STATS=1`: the type 9 primitives by path).
 
 | env | |
 |---|---|

@@ -203,6 +203,7 @@ private:
     std::uint64_t tie_tpl_off_ = 0;
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
     std::uint64_t st_tie_why_[4] = {};  // (the type 9 primitives made triangles here: texture from a target, no room, cover, no record)
+    std::uint64_t st_tie_cov_ = 0;  // (of those by tie.vert: with the coverage)
     std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
     gs::Primitive one_;  // (draw_split: one triangle of a run)
     // (the last check's row spans, when it found no pixel covered: the mark that follows it in draw takes them)
@@ -1732,12 +1733,9 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     }
 
     static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
-    // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here)
-    if (tie && ((two || (k.pad & 1u) != 0) && !two_exact_ && !no_cover)) {
-        ++st_tie_why_[2];
-        draw_tie_cpu(gs, p);
-        return;
-    }
+    // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here for the coverage, drawn
+    // by tie.vert)
+    const bool tie_cov = tie && (two || (k.pad & 1u) != 0) && !two_exact_ && !no_cover;
     GsImage* depth = depth_for(zbp, rt->color->w, rt->color->h);
     if (depth == nullptr) return;
     if (rt->pend_hi > rt->pend_lo && cur_rt_ == rt) {  // (an upload since: drawn before this primitive)
@@ -1786,11 +1784,13 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
         std::uint32_t n = 0;
         for (std::uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) n += strip ? pl.strips[si].n - 2 : pl.strips[si].n / 3 * 3 / 3;
         const std::uint32_t unit = tie_unit();
-        auto* ob = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, 3 * n, unit));
-        if (ob == nullptr) return;
         Slot& sl = slots_[slot_i_];
         const std::size_t chk0 = sl.tie_expect.size();
         const bool chk = tie_verify_ && chk0 + 3 * n <= sl.tie_chk->size / 32;
+        // the references: per vertex its instance's record and its vertex (a moby chunk's: its occurrence | ADC << 15) | its colour's << 16
+        thread_local std::vector<std::uint32_t> refs;
+        refs.resize(6 * static_cast<std::size_t>(n));
+        std::uint32_t* rp = refs.data();
         for (std::uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) {
             const mrp::TieStrip& sp = pl.strips[si];
             const std::uint16_t* ix = &pl.vidx[sp.first];
@@ -1798,20 +1798,56 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
             for (std::uint32_t t = 0; t < ntri; ++t) {
                 const std::uint32_t i = strip ? t : 3 * t;
                 const std::uint32_t c = flat ? ix[i + 2] : 0xffffffffu;
-                for (std::uint32_t j = 0; j < 3; ++j, ob += unit) {
-                    // (a moby chunk's vertex: its occurrence | ADC << 15)
-                    const std::uint32_t r[3] = {ib, ix[i + j] | ((c == 0xffffffffu ? ix[i + j] : c) & 0x7fffu) << 16, 0};
-                    std::memcpy(ob, r, unit);
+                for (std::uint32_t j = 0; j < 3; ++j, rp += 2) {
+                    rp[0] = ib;
+                    rp[1] = ix[i + j] | ((c == 0xffffffffu ? ix[i + j] : c) & 0x7fffu) << 16;
                 }
             }
         }
-        if (chk) {
-            thread_local std::vector<gs::Vertex> ev;
-            mrp::tie_triangles(d, p.tie_group, s.xyoffset, flat, ev);
-            auto* o = reinterpret_cast<GsTieRef*>(ob) - 3 * n;  // (checked: 12 bytes each)
-            for (std::uint32_t i = 0; i < 3 * n && i < ev.size(); ++i) o[i].chk = static_cast<std::uint32_t>(chk0 + i + 1);
-            sl.tie_expect.insert(sl.tie_expect.end(), ev.begin(), ev.end());
+        thread_local std::vector<gs::Vertex> ev;
+        if (chk || tie_cov) mrp::tie_triangles(d, p.tie_group, s.xyoffset, flat, ev);
+        if (tie_cov && ev.size() != 3 * static_cast<std::size_t>(n)) {
+            ++st_tie_why_[2];
+            draw_tie_cpu(gs, p);
+            return;
         }
+        // vertices [v0, v1) handed on (false: no room)
+        auto emit = [&](std::uint32_t v0, std::uint32_t v1) {
+            if (v1 <= v0) return true;
+            auto* ob = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, v1 - v0, unit));
+            if (ob == nullptr) return false;
+            if (unit == 8) {
+                std::memcpy(ob, &refs[2 * static_cast<std::size_t>(v0)], 8 * static_cast<std::size_t>(v1 - v0));
+            } else {  // (checked: 12 bytes each, the check's index third)
+                for (std::uint32_t v = v0; v < v1; ++v, ob += 12) {
+                    const std::uint32_t r[3] = {refs[2 * v], refs[2 * v + 1], chk ? static_cast<std::uint32_t>(chk0 + v + 1) : 0u};
+                    std::memcpy(ob, r, 12);
+                }
+            }
+            return true;
+        };
+        if (!tie_cov) {
+            if (!emit(0, 3 * n)) return;
+        } else {
+            // as a run's triangles: each checked against the batch's pixels (those with finite coordinates), the batch drawn first where
+            // one is covered already; the triangles in between handed on together
+            const int zmode = !zte || ztst == 1 || (k.pad & 1u) != 0 ? 0 : ztst == 2 ? 1 : 2;
+            std::uint32_t pend = 0;
+            for (std::uint32_t t = 0; t < n; ++t) {
+                const gs::Vertex* v = &ev[3 * static_cast<std::size_t>(t)];
+                const bool fin = finite(v, 3);
+                if (fin && cover(3, v, 3, sx0, sy0, sx1, sy1, zmode, false)) {
+                    if (!emit(pend, 3 * t)) return;
+                    pend = 3 * t;
+                    flush_batch();
+                    ++st_two_breaks_;
+                }
+                if (fin) cover(3, v, 3, sx0, sy0, sx1, sy1, zmode, true);
+            }
+            if (!emit(pend, 3 * n)) return;
+            ++st_tie_cov_;
+        }
+        if (chk) sl.tie_expect.insert(sl.tie_expect.end(), ev.begin(), ev.begin() + std::min<std::size_t>(ev.size(), 3 * static_cast<std::size_t>(n)));
         ++st_tie_gpu_;
         return;
     }
@@ -2081,11 +2117,12 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                      (unsigned long long)st_break_[0], (unsigned long long)st_break_[1], (unsigned long long)st_break_[2], (unsigned long long)st_break_[3],
                      (unsigned long long)st_break_[4], (unsigned long long)st_break_[5], (unsigned long long)st_break_[6], (unsigned long long)st_break_[7],
                      (unsigned long long)st_break_[8], (unsigned long long)st_two_breaks_, (unsigned long long)st_two_one_);
-        std::fprintf(stderr, "[%s]   type 9 (ties, moby chunks): %llu by tie.vert, %llu triangles made here (texture from a target %llu, no room %llu, "
-                     "cover %llu, no record %llu)\n", tag_, (unsigned long long)st_tie_gpu_, (unsigned long long)st_tie_cpu_,
+        std::fprintf(stderr, "[%s]   type 9 (ties, moby chunks): %llu by tie.vert (%llu with the coverage), %llu triangles made here (texture from a target "
+                     "%llu, no room %llu, cover %llu, no record %llu)\n", tag_, (unsigned long long)st_tie_gpu_, (unsigned long long)st_tie_cov_,
+                     (unsigned long long)st_tie_cpu_,
                      (unsigned long long)st_tie_why_[0], (unsigned long long)st_tie_why_[1], (unsigned long long)st_tie_why_[2],
                      (unsigned long long)st_tie_why_[3]);
-        st_tie_gpu_ = st_tie_cpu_ = 0;
+        st_tie_gpu_ = st_tie_cpu_ = st_tie_cov_ = 0;
         for (auto& w : st_tie_why_) w = 0;
         for (auto& b : st_break_) b = 0;
         st_two_breaks_ = st_two_one_ = 0;
