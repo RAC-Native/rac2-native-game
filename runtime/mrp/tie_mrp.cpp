@@ -1,6 +1,7 @@
 #include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/gs/gs_emu.h>
+#include <runtime/mrp/world_assets.h>
 
 #include <algorithm>
 #include <cmath>
@@ -289,6 +290,10 @@ const TieTemplate* tie_intern(TieTemplate&& t) {
         if (same(*k, t)) return k.get();
     t.id = ++g_ids;
     make_plan(t);
+    if (world_native_on()) {  // (the world drawn natively: the geometry the class's exported packet's)
+        WorldAssetRef r;
+        if (world_asset_geometry(t, r)) t.asset_class = static_cast<int32_t>(r.id);
+    }
     list.push_back(std::make_unique<TieTemplate>(std::move(t)));
     if (g_tie_intern_hook != nullptr) g_tie_intern_hook(*list.back());
     return list.back().get();

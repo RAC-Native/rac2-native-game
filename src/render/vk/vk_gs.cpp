@@ -21,6 +21,7 @@
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tfrag_mrp.h>
+#include <runtime/mrp/world_assets.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu1.h>
 
@@ -1136,6 +1137,7 @@ bool VkGs::mrp_init() {
     if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_gsz_vert_) != VK_SUCCESS) return false;
     std::fprintf(stderr, "[gs-vk] the MRP's frame (RAC2_RENDERER=mrp): the shown frame buffers' primitives drawn into its targets, the 3D with its depth\n");
     mrp_assets_ = mrp::texture_assets_start();
+    if (mrp::world_native_on()) mrp::world_assets_start();  // (the world's packets by content: the native world's templates)
     return true;
 }
 

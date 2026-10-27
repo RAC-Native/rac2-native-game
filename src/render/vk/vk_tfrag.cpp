@@ -3,6 +3,7 @@
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/mrp/tfrag_mrp.h>
+#include <runtime/mrp/tie_mrp.h>
 
 #include <algorithm>
 #include <cmath>
@@ -162,7 +163,9 @@ std::uint32_t VkTfrag::add(int slot, const mrp::TfragDraw& d, std::uint64_t xyof
     }
     auto* q = reinterpret_cast<std::uint32_t*>(s.in.ptr + static_cast<VkDeviceSize>(s.n) * kRecQw * 16);
     const std::uint32_t head[8] = {d.r.start, d.r.base, s.verts, d.l.ntris, static_cast<std::uint32_t>(xyoff & 0xffff),
-                                   static_cast<std::uint32_t>((xyoff >> 32) & 0xffff), flat ? 1u : 0u, 0};
+                                   static_cast<std::uint32_t>((xyoff >> 32) & 0xffff), flat ? 1u : 0u,
+                                   // (the world drawn natively: x y not FTOI4'd -- the checks compare the GS's)
+                                   mrp::world_native_on() && !verify() ? 1u : 0u};
     std::memcpy(q, head, sizeof head);
     std::memcpy(q + 8, d.r.image, sizeof d.r.image);
     std::memcpy(q + 8 + sizeof d.r.image / 4, d.r.consts, sizeof d.r.consts);

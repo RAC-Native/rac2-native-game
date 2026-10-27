@@ -421,6 +421,10 @@ void main() {
         uint fx = ftoi(X.x, 16.0), fy = ftoi(X.y, 16.0), fz = ftoi(X.z, 16.0), fw = ftoi(X.w, 16.0);
         // as the GS reads XYZF2: X / Y 16 bits less XYOFFSET, Z bits 4.., the fog's byte, ADC
         float x = (float(fx & 0xffffu) - ox) / 16.0, y = (float(fy & 0xffffu) - oy) / 16.0;
+        if (h2.w != 0u) {  // (the world drawn natively, docs/mrp-world.md: the position as the program has it before FTOI4, as the ties')
+            x = uintBitsToFloat(X.x) - ox / 16.0;
+            y = uintBitsToFloat(X.y) - oy / 16.0;
+        }
         uvec4 a = uvec4(floatBitsToUint(x), floatBitsToUint(y), (fz >> 4) & 0xffffffu, rgba);
         uvec4 b = uvec4(stq[0], stq[1], stq[2], floatBitsToUint(float((fw >> 4) & 0xffu)));
         if (((fw >> 15) & 1u) != 0u) vs[k] |= 0x80000000u;

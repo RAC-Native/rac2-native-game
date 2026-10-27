@@ -99,6 +99,7 @@ add_library(rac2_runtime STATIC
     runtime/mrp/moby_mrp.cpp
     runtime/mrp/moby_native.cpp
     runtime/mrp/texture_assets.cpp
+    runtime/mrp/world_assets.cpp
     runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp

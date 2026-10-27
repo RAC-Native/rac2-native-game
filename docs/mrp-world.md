@@ -1,0 +1,81 @@
+# The world drawn natively by the MRP
+
+Step 2 of docs/mrp-parity.md's order from 2026-10-27: the world (tfrags, ties, shrubs) drawn by the MRP from its own data,
+in its own projection, as rac1-native's world renderer (its docs/rendering.md, "The world on the GPU").
+`RAC2_MRP_WORLD=native` (the default with `RAC2_RENDERER=mrp`; the debug menu's Rendering tab, "World: drawn natively by the
+MRP"); `RAC2_MRP_WORLD=replica` (or 0) keeps the records drawn at the GS's positions, as before: the reference.
+
+## Where the world came from before
+
+Measured on level 4 at 32:9 (`RAC2_PASS_STATS=4200`, vsyncs 4,200 .. 4,500): the world's three VU1 programs already reached
+the MRP only as records (the tie program 3,293 primitives a vsync, 4,148 pixels of them the replica's: none of its
+triangles; the shrubs' 607 / 607, the tfrags' 296 / 296 -- one "pixel" a record). What was still the replica's way:
+- **the positions**: each vertex divided by w, FTOI4'd (1/16 of a GS pixel) and read as the GS reads XYZF2, 16 bits less
+  XYOFFSET, then drawn at that pixel with w = 1. A vertex behind the camera or far past the screen's side has no such
+  position (it wraps at 16 bits); nothing clipped the ties' and shrubs' triangles but the game's culling, as on the PS2;
+- **the templates**: the vertices from VU1's memory, where the class's packet had been unpacked by the program;
+- **the ties whose texture lies in a target** (the 8H textures inside the 24-bit frame, the levels' terrain textures): their
+  triangles made on the CPU (`draw_tie_cpu`) and drawn as the replica's, at their GS positions.
+
+The game's culling is already the widened view's (docs/widescreen.md: the passes run on the widened projection while the
+frame is drawn), and the depth already 1 / w (docs/mrp-frame.md).
+
+## What the native world does
+
+- **The clip space** (`tie_main.glsl`, push flag 28): a tie's or shrub's record's rows give the vertex's clip vector, which
+  goes to the GPU as it is, homogeneous: x and y mapped from the GS's screen to the target (`(x + (0.5 - XYOFFSET) w) * 2 /
+  size - w`), z the MRP's depth constant (0.125, so that the depth is 0.125 / w), w the vertex's. The GPU clips each
+  triangle at the MRP's near plane (w = 0.125: depth 1) and at the view's sides and top and bottom -- the widened view's,
+  since the rows are the widened projection's. Texture coordinates stay the GS's (s / w, t / w, 1 / w, interpolated
+  linearly on the screen and divided per pixel): the same perspective, now also for the clipped parts.
+- **The tfrags** (`mrp_tfrag.comp`, the record header's fourth word): the position as the program has it before FTOI4
+  (not snapped to 1/16 of a GS pixel), as the ties', so that terrain and ties meet without a crack. Their triangles keep
+  the program's own clipping (the far form's ADC: a triangle with a vertex past the guard band is not drawn), and every
+  vertex of a drawn triangle is in front of the camera; `RAC2_MRP_TFRAG_GPU_VERIFY=1` turns this off (it compares the GS's
+  positions bit for bit).
+- **The templates from `world.mrpw`** (`runtime/mrp/world_assets.{h,cpp}`): every level's tie and shrub packets indexed by
+  their content at the start (`formats::tie_packet_key`: the vertices and the strips, on a thread of its own: 42,479
+  packets, 38,889 distinct, from the 27 levels); a template the VU1 stage meets is matched by its vertices and its plan's strips and drawn with the
+  exported packet's geometry (`TieTemplate::asset_class`, the class's id). `RAC2_MRP_STATS=1` prints the counts: levels
+  1, 4, 22 and Aranos, every template found, none whose exported vertices differ from VU1's memory's.
+- **The ties whose texture lies in a target**: drawn on the GPU as the rest unless their texels are a copy of the target's
+  (a 32-bit or 16-bit texture inside a 32-bit or 16-bit frame: the copy's coverage needs their triangles), as the tfrags'
+  since the tfrag work (docs/mrp-frame.md, "Where it is not used").
+
+## What is not the MRP's yet
+
+- **The instances still come from the VU1 stage's records**: the passes' chains (`world_tie_chain_a / b`, the shrub and
+  tfrag passes) are still sent to VU1, whose class unpacks (the tie program's starts 6 / 8, the shrubs' 0x11 / 0x15) run as
+  the generated ports, and the hand ports of the instance starts hand their records on. The records are the passes' visible
+  lists exactly (the chains are built from them), with the instances' rows, morph factors, fogs and lit colours as the
+  chains carry them. Taking them from the lists themselves (rac1-native's `WorldVisible`) and leaving the chains out needs
+  the GS state each group draws with -- the textures' TEX0 (VRAM addresses the game writes into the classes' ad-gifs at
+  run time), CLAMP, ALPHA, TEST, fog -- made by the MRP from the class (its `textures` remap and the `.mrpt` files) instead
+  of by the GS replica's state machine from the chain. That is the next piece.
+- **The groups made on the CPU** (a texture copied from a target, AFAIL with coverage, no room): still the GS's positions.
+- **The moby chunks** keep their own path (docs/mrp-frame.md, "The mobys drawn natively").
+
+## How it was checked
+
+The scripted run (`tools/test/pad_scripted_run.txt`, `RAC2_VCLOCK=1`, a fresh copy of the saves), `RAC2_MRP_WORLD=native`
+against `replica`, the MRP's published picture (`RAC2_DUMP_PICTURE`) at 16:9 (1920 x 1080) and 32:9 (2560 x 720), levels 1, 4,
+22 and Aranos (level 0, no warp): levels 1, 4, 22 to vsync 4,500 (pictures every 150 from 3,900), Aranos to 7,000 (from 6,150).
+
+| | templates from `world.mrpw` | not found | vertices differing | pixels off by more than 8, 32:9 / 16:9 |
+|---|---|---|---|---|
+| level 1 | 2,048 | 0 | 0 | 0.19 .. 0.36 % / 0.21 .. 0.32 % |
+| level 4 | 8,192 | 0 | 0 | 0.45 .. 1.69 % / 0.37 .. 1.34 % |
+| level 22 | 256 | 0 | 0 | 0.08 .. 0.45 % / 0.10 .. 0.40 % |
+| Aranos | 256 | 0 | 0 | 0.04 .. 0.20 % / 0.03 .. 0.18 % |
+
+(The first pictures, before the levels' 3D, are the same.) The differences, seen in crops of each frame's worst 40 x 40 tile:
+- **the edges of ties and tfrags**: no longer snapped to 1/16 of a GS pixel (at 32:9, 5 window pixels a GS pixel: about a third
+  of a window pixel), so they move by a fraction of a pixel and are straighter: a thin line of differences along every
+  edge, nothing else on the world's surfaces;
+- **the run's own**: rain, fire and smoke, a spinning dish and its reflection (level 4), a robot's arm (level 22): the two runs
+  of a pair diverge there as any two scripted runs do after vsync ~3,300 (docs/mrp-frame.md);
+- nothing missing at the sides of a 32:9 view, no geometry through walls, nothing in front of the ship's inside on Aranos
+  (its mountains beyond the windows, as the replica's).
+
+Also level 1 at 32:9 with `RAC2_FOV=150` and level 4 at 32:9 (vsyncs 3,800 .. 4,600): the same kinds of difference only (at
+most 0.27 % / 1.32 % of the pixels).

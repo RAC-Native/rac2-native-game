@@ -112,6 +112,8 @@ struct TieTemplate {
     std::vector<int32_t> slot;     // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2); (a moby chunk's)
                                    // -2: its w not known, 0 in skel (A+D data's: the GS does not read it)
     TiePlan plan;
+    // (the world drawn natively, world_assets.h: the class whose exported packet the vertices are; -1 the VU1 memory's)
+    int32_t asset_class = -1;
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
