@@ -6,6 +6,7 @@
 # holds, for each shader, <file>.msl.inc: its MSL as a C++ raw string literal, compiled by the Metal device when the
 # program starts (no Metal compiler needed to build: the Command Line Tools have none). The entry point is `main0`;
 # a push-constant block is [[buffer(0)]], a combined image sampler at binding n is [[texture(n)]] / [[sampler(n)]].
+# The vertex shaders' Y is flipped (Vulkan's clip space points down, Metal's up), as MoltenVK does.
 
 set(RAC2_EMBED_TEXT_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/embed_text.cmake)
 
@@ -23,7 +24,7 @@ function(rac2_add_msl target)
         add_custom_command(
             OUTPUT  ${out}
             COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -MD -MF ${spv}.d ${abs} -o ${spv}
-            COMMAND $<TARGET_FILE:spirv-cross> ${spv} --msl --msl-version 20100 --output ${metal}
+            COMMAND $<TARGET_FILE:spirv-cross> ${spv} --msl --msl-version 20100 --flip-vert-y --output ${metal}
             COMMAND ${CMAKE_COMMAND} -DIN=${metal} -DOUT=${out} -P ${RAC2_EMBED_TEXT_SCRIPT}
             DEPENDS ${abs} spirv-cross ${RAC2_EMBED_TEXT_SCRIPT}
             DEPFILE ${spv}.d
