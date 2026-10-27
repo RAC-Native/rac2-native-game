@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -715,10 +716,15 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
 bool draw_a(VUState& s, const Kick& kick, const Original& original, const OriginalAt& original_at) {
     (void)kick;
     if (!mrp::moby_native_on()) return false;
+    // (RAC2_MRP_MOBYS_CLIP=1, testing: the clipping starts drawn natively too. Off by default: 0x00a clips against its own clip
+    // vector -- CLIP of a scaled position, not the GPU's planes -- and culls back faces, neither reproduced yet: in a 32:9 view a
+    // moby's near side covered the screen. The parts still counted)
+    static const bool clip_off = std::getenv("RAC2_MRP_MOBYS_CLIP") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBYS_CLIP")) == 0;
     uint32_t part = 0;
     const mrp::MobyNativeMoby* nm = mrp::moby_native_start(part);
     mrp::MobyNativeCounts& n = mrp::moby_native_counts();
     ++n.chunks;
+    if (clip_off) return false;
     if (mrp::g_moby_sink == nullptr || nm == nullptr) {
         ++n.no_moby;
         return false;

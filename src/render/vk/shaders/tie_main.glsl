@@ -317,7 +317,9 @@ void main() {
         float wq = ww / num;
         vec4 off = f4(inst[ib + 5u]);
         vec2 xo = vec2(float(pc.xyoff & 0xffffu), float(pc.xyoff >> 16)) / 16.0;
-        vec2 ph = wq > 0.0 ? (p + 0.5) * wq : nclipv.xy + (off.xy - xo + 0.5) * wq;
+        // (in front: FTOI4's 32 bits, not the GS's 16 -- a vertex far past the screen's side, which 0x00a clips, wraps there)
+        vec2 pw = vec2(float(int(fx)), float(int(fy))) / 16.0 - xo;
+        vec2 ph = wq > 0.0 ? (pw + 0.5) * wq : nclipv.xy + (off.xy - xo + 0.5) * wq;
         gl_Position = vec4(ph * pc.target.xy - wq, pc.target.w / max(abs(num), 1e-30), wq);
     }
 #else
