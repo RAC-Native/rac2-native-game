@@ -229,14 +229,14 @@ public:
     }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
-    void pending_uploads(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const override {
-        out.clear();
-        for (const auto& r : rts_) {
-            const std::uint32_t y1 = std::min(r->pend_hi, r->rows);
-            if (y1 <= r->pend_lo) continue;
-            const std::uint32_t row_bytes = std::max(1u, r->fbw) * 8192, pr = r->page_rows();
-            out.emplace_back(r->lo() + r->pend_lo / pr * row_bytes, r->lo() + (y1 + pr - 1) / pr * row_bytes);
-        }
+    void upload_bytes(gs::Gs&, std::uint32_t lo, const std::uint8_t* p, std::uint32_t n) override {
+        if (lo < mem_.size() && n != 0) std::memcpy(mem_.data() + lo, p, std::min<std::size_t>(n, mem_.size() - lo));
+    }
+    // (draw's paths for a texture from a target: the same layout, 32 or 16 bits; a T8 inside a 32-bit or CT16 frame)
+    bool frame_texture(std::uint32_t tpsm, std::uint32_t fpsm) const override {
+        if ((tpsm == CT32 || tpsm == CT24) && (fpsm == CT32 || fpsm == CT24)) return true;
+        if (tpsm == CT16 || tpsm == CT16S) return tpsm == fpsm && !no_rt16_;
+        return tpsm == 0x13 && pal_ok_ && (fpsm == CT32 || fpsm == CT24 || (fpsm == CT16 && !no_rt16_));
     }
 
 private:
@@ -462,6 +462,14 @@ private:
     std::uint64_t serial_ = 0, completed_ = 0;
 
     std::vector<std::unique_ptr<Rt>> rts_;
+    // the drawing's own copy of the local memory, where its targets are: their bytes when made or grown, each upload's
+    // (upload_bytes, in the GS's order), each download's -- the marked rows reloaded from it (apply_pending), not from the
+    // replica's memory, which a later transfer may already have rewritten
+    std::vector<std::uint8_t> mem_ = std::vector<std::uint8_t>(4u << 20);
+    void mem_from_local(gs::Gs& gs, std::uint32_t lo, std::uint32_t hi) {
+        hi = std::min<std::uint32_t>(hi, static_cast<std::uint32_t>(mem_.size()));
+        if (lo < hi) std::memcpy(mem_.data() + lo, gs.vram() + lo, hi - lo);
+    }
     std::map<std::uint32_t, Image> depths_;
     std::unordered_map<std::uint64_t, TexEntry> texs_;
     std::vector<std::uint64_t> dead_;                               // texs_ entries replaced, not yet freed
@@ -1100,6 +1108,7 @@ Rt* VkGs::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t
         rt->rows = rows;
         rt->pend_lo = rt->pend_hi > rt->pend_lo ? std::min(rt->pend_lo, old) : old;
         rt->pend_hi = rows;
+        mem_from_local(gs, lo, hi);
     }
     return rt;
 }
@@ -1204,7 +1213,7 @@ Image* VkGs::depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h) {
 }
 
 // The rows the local memory holds newer drawn into the target's image (outside a rendering).
-void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
+void VkGs::apply_pending(gs::Gs&, Rt& rt) {
     if (rt.pend_hi <= rt.pend_lo) return;
     const std::uint32_t y0 = rt.pend_lo, y1 = std::min(rt.pend_hi, rt.rows);
     rt.pend_lo = rt.pend_hi = 0;
@@ -1216,22 +1225,20 @@ void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
         else if (y1 >= rt.gd_hi) rt.gd_hi = y0;
     }
     const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
-    if (gs::g_race_check != nullptr) race_rows(rt, y0, y1, false, "apply_pending");
     VkBuffer buf;
     VkDeviceSize off;
     auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<VkDeviceSize>(w) * h * 4, buf, off));
     if (px == nullptr) return;
-    // (no lock: the local memory changes with the drawing idle, by the drawing itself, or by a transfer into a target's
-    // rows, which marks them pending again behind this: rc_gpu.cpp, the upload hook)
+    // (from the drawing's copy of the memory, mem_: the replica's may hold a later transfer's bytes already)
     std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
     for (std::uint32_t y = 0; y < h; ++y) {
         // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
         std::uint32_t* row = px + static_cast<std::size_t>(y) * w;
         if (!is16(rt.psm)) {
-            gs.read_row(rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
+            gs::Gs::read_row_in(mem_.data(), rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
             continue;
         }
-        gs.read_row(rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, half.data());
+        gs::Gs::read_row_in(mem_.data(), rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, half.data());
         for (std::uint32_t x = 0; x < w; ++x) {
             const std::uint32_t v = half[x];
             row[x] = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | ((v & 0x8000) ? 0x80000000u : 0u);
@@ -1359,6 +1366,10 @@ void VkGs::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
                                         ((c & 0x80000000u) ? 0x8000u : 0u);
                 gs.write_pixel(rt.psm, rt.fbp, rt.fbw, x, y0 + y, v);
             }
+    }
+    {
+        const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
+        mem_from_local(gs, rt.lo() + y0 / pr * row_bytes, rt.lo() + (y1 + pr - 1) / pr * row_bytes);
     }
     if (whole) rt.gpu_dirty = false;
     else if (y0 <= rt.gd_lo) rt.gd_lo = y1;  // (the drawn rows left: still one range)

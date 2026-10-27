@@ -104,21 +104,30 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   the profiler's): level 1, uploads 0.27 ms (166 packets, 6,700 quadwords a vsync), sprites 5.20 ms (11 packets: the frame's
   copies and full-screen 2D), the rest 2.24 ms (475 packets, 48,800 quadwords); level 22, uploads 11.60 ms (113 packets,
   11,900 quadwords), sprites 0.73 ms, the rest 2.46 ms. The HUD's elements marked 0 here.
-  **Level 22's uploads are a stall, not work** (`RAC2_THREAD_STATS`: about one transfer a vsync waits for the drawing, 54 ..
-  57 % of the GS stage's time; `RAC2_XFER_WAIT_LOG=<n>` prints the first n that wait and why): every frame two 64 x 64 CT24
-  uploads, at blocks 0x2b40 and 0x1e80 (from the front end on), into memory inside a render target, whose rows an earlier
-  upload marked (`Pending`) and a draw still queued samples ("hot"): the replica's memory is overwritten at once, so the
-  transfer waits until that draw has decoded its texture. Tried (2026-10-27, not kept): a copy of the memory for the queued
-  readers of hot pending rows (VkGs::apply_pending reading it), so those transfers go on at once. The pictures were the same
-  (levels 1, 4, 22, 17 of 17) and those waits gone, but in the level they are not the ones that cost: there the waits are
-  0.71 a vsync (37 % of the GS stage's time) either way, T8 textures uploaded at block 0x3147 (256 x 256, 256 x 128) inside a
-  target, whose readers are textures decoded again at their draw (`g_reread`) and the target's rows downloaded for a texture
-  (`g_dl_rows`): a write after a write the drawing makes, which a copy does not answer. The wait log now names the target:
-  0x316000 .. 0x336000, 256 wide, CT16, drawn from 0x31c700 or 0x324700 on -- just where the T8 upload (0x314700 ..
-  0x31c700) ends. The game uploads half of a 256 x 256 T8 texture and draws (CT16) into the other half, then samples the
-  whole as T8: the GPU's CT16 pixels read as 8-bit indices. Doing it without the download means reading a CT16 target as
-  a T8 texture on the GPU (the swizzles reinterpreted in a shader), and applying the T8 upload to the CT16 image the same
-  way: VkGs's targets' own work, not started.
+  **Level 22's uploads were a stall, not work** (`RAC2_THREAD_STATS`: about one transfer a vsync waited for the drawing, 50 % of
+  the GS stage's time; `RAC2_XFER_WAIT_LOG=<n>` prints the first n that wait and why, `RAC2_REREAD_LOG=<n>` the first n textures
+  kept for a download and decode again). What the level does each frame (seen with a probe in `VkGs::draw`): its T8 textures
+  (256 x 256 at block 0x3147, 128 x 128 at 0x324b and 0x328f, 512 x 256 at 0x32d3, ...) are uploaded whole and sampled, and then
+  16 sprites draw a reduced copy of the frame (512 x 416 at 0x1e80, CT32) as CT16, 256 x 256, at 0x3160 -- over that texture
+  memory; the next frame reads the copy back (a CT16 texture at 0x3160) and uploads the textures again. No T8 texture ever held
+  the GPU's pixels, and VkGs downloaded nothing; the waits were the GS stage's guess of what the drawing would read (rc_gpu.cpp,
+  `note_reread`), three ways wrong:
+  - an upload's rows carved out of a target's drawn bytes exactly, where VkGs reloads whole rows of pages: the textures ending at
+    0x324700, inside a row the copy had been drawn into, were taken as running into drawn rows (a download, a decode again);
+  - a texture inside a target in a layout VkGs samples from the target's image -- the copy read back (CT16 in CT16, VkGs's
+    `sixteen`), a T8 at 0x31f7 inside the CT16 target (the T8 inside a frame, its CLUT from the memory) -- was taken as
+    downloaded; now the backend says which it samples so (`Backend::frame_texture`), and only a T8's CLUT is kept;
+  - a target's rows an upload marked were reloaded from the replica's memory when the drawing next read the target, so the next
+    frame's upload of the same textures (already in the replica's memory while the drawing was a frame behind) had to wait for
+    that read ("hot" rows). Now an upload into a target reaches the drawing as an item after its data, with its bytes
+    (`gs::set_upload_done_hook`, `Backend::upload_bytes`): VkGs keeps its own copy of the memory where its targets are (the
+    bytes when a target is made or grown, each upload's, each download's) and reloads the marked rows from it. No transfer waits
+    for those rows any more. (The copy of the memory for the queued readers of hot rows tried before, alone, did not answer the
+    other two.)
+  Level 22, the same frames (vsyncs 4,200 .. 4,900, `RAC2_PASS_STATS`, two runs each, before / after): 137 -> 163 vsyncs a
+  second; the GS stage 99 % -> 50 % busy, the drawing 92 % -> 99 % (now the bottleneck); transfers waiting 1.0 -> 0 a vsync; the
+  uploads' GS time 4.2 -> 0.27 ms a vsync. Pictures (every 100 vsyncs from 3,300, levels 1, 4, 22 and level 4 at 32:9) 17 of
+  17 the same each; `RAC2_RACE_CHECK=1` on levels 1 and 22: nothing.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

@@ -232,6 +232,9 @@ public:
     // n pixels of row y from x0 on, as read_pixel_untracked would read them (CT32 / CT24 words, CT16 / CT16S halves), the
     // swizzle worked out once a block's row (8 or 16 pixels), not once a pixel.
     void read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out) const;
+    // read_row's CT32 / CT24 / CT16 / CT16S rows from another copy of the local memory, `mem` (4 MiB: a GPU backend's own,
+    // VkGs's); the other formats as a word by addr32, as read_pixel_untracked reads them
+    static void read_row_in(const uint8_t* mem, uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out);
     void write_pixel(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);
     void write_pixel_raw(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y, uint32_t v);
     // (host) a w x h CT32 picture written at block bp (bw x 64 wide) at once: the memory's change noted once (a store
@@ -267,6 +270,7 @@ private:
     std::vector<Vertex> queue_;
     // the host -> local transfer in progress
     bool xfer_ = false;
+    void end_upload();  // (a transfer's last pixel written: the upload done hook)
     uint32_t xx_ = 0, xy_ = 0;
     std::vector<uint8_t> xpend_;  // partial pixels between packets (24 / 4 bit)
     // the local -> host transfer in progress: its pixels packed, the bytes not yet read
@@ -465,6 +469,10 @@ using UploadHook = void (*)(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, 
 using RaceCheck = void (*)(uint32_t lo, uint32_t hi, bool write, const char* what);
 extern RaceCheck g_race_check;
 void set_upload_hook(UploadHook hook);
+// Host: called when a host -> local transfer's last pixel is written (the one set_upload_hook's call announced): its
+// bytes are all in the local memory now, before any later primitive. nullptr: none.
+using UploadDoneHook = void (*)();
+void set_upload_done_hook(UploadDoneHook hook);
 // (testing) each texture the replica decodes anew (its TEX0, the image)
 using DecodeHook = void (*)(uint64_t tex0, const TexImage& img);
 void set_decode_hook(DecodeHook hook);
