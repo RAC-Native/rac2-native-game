@@ -392,7 +392,11 @@ void moby_skin_pads(uint32_t rec) {
 
 bool moby_skin_record(uint32_t rec, uint32_t* next) {
     thread_local RecordResult res;
-    if (!skin_record(rec, res) || res.shadow) return false;
+    if (!skin_record(rec, res)) return false;
+    uint32_t shadow_next = 0;
+    // (RAC2_MRP_SHADOW=0, testing: the records with a shadow mesh left to the game's skinning, as before)
+    static const bool shadows = std::getenv("RAC2_MRP_SHADOW") == nullptr || std::atoi(std::getenv("RAC2_MRP_SHADOW")) != 0;
+    if (res.shadow && (!shadows || !moby_shadow_prepare(rec, res.next, &shadow_next))) return false;
     for (size_t k = 0; k < res.pos.size(); ++k) {
         std::memcpy(ram_w(res.pos_at[k]), res.pos[k].data(), res.pos[k].size() * 6);
         pad_after(res.pos_at[k], res.pos[k].size() * 6, true);
@@ -400,7 +404,8 @@ bool moby_skin_record(uint32_t rec, uint32_t* next) {
         pad_after(res.col_at[k], res.rgba[k].size() * 4, false);
     }
     std::memcpy(vu0::global().st.mem.data(), res.vu0.data(), sizeof res.vu0);
-    *next = res.next;
+    if (res.shadow) moby_shadow_commit();
+    *next = res.shadow ? shadow_next : res.next;
     return true;
 }
 
@@ -421,7 +426,7 @@ void around(std::vector<std::vector<uint8_t>>& out) {
 }
 
 void moby_skin_verify_begin(uint32_t rec) {
-    g_v_on = skin_record(rec, g_v_res) && !g_v_res.shadow;
+    g_v_on = skin_record(rec, g_v_res);  // (a shadow mesh's record too: its parts; its second phase RAC2_MRP_SHADOW_CHECK's)
     ++g_v.records;
     if (!g_v_on) ++g_v.refused;
     else around(g_v_before);
@@ -443,7 +448,7 @@ void moby_skin_verify_end(uint32_t next) {
         if (g_v_res.written[static_cast<size_t>(q)]) vu0 = vu0 && eq;
         else if (!eq) ++g_v.scratch_qw;
     }
-    const bool nx = next == g_v_res.next;
+    const bool nx = g_v_res.shadow || next == g_v_res.next;
     if (chain && vu0 && nx) ++g_v.same;
     if (!chain) ++g_v.chain_diff;
     if (!vu0) ++g_v.vu0_diff;
@@ -540,8 +545,15 @@ inline uint32_t u_of_f(float f) {
 }
 
 // one vertex by VU0's program: false for three joints (0x111, never met)
+// VU0's registers the phase leaves (after its last vertex: each entry ends with a vertex of zeros)
+struct ShadowRegs {
+    float vf1[4], vf2[4], vf3[4], vf4[4], vf5z, vf7[4], vf8[4], vf9[4], vf10[4][4], vf14[4][4], vf18[4][4], acc[4];
+    bool two = false;  // (vf9, vf14..17: a vertex of two joints met)
+    int16_t vi11 = 0;
+};
+
 bool shadow_vertex(const uint8_t* v, const float lr[3][4], const float lc[3][4], const float l31[4], const float hdr[3][4], uint8_t alpha,
-                   int16_t pos[3], uint8_t rgba[4], uint32_t& third) {
+                   int16_t pos[3], uint8_t rgba[4], uint32_t& third, ShadowRegs* regs = nullptr) {
     const uint8_t* spr = ee_detail::g_spr;
     const uint8_t b3 = v[0xb];
     float m[4][4];  // vf18..vf21
@@ -549,14 +561,25 @@ bool shadow_vertex(const uint8_t* v, const float lr[3][4], const float lc[3][4],
     if (b3 < 2) {
         for (int r = 0; r < 4; ++r)
             for (int l = 0; l < 4; ++l) m[r][l] = joint(v[8], r, l);
+        if (regs != nullptr) regs->vi11 = 0x12d;
     } else if (b3 == 2) {
-        const float w0 = static_cast<float>(static_cast<int32_t>(static_cast<uint32_t>(v[0xc]) << 4)) * (1.0f / 4096.0f);
-        const float w1 = static_cast<float>(static_cast<int32_t>(static_cast<uint32_t>(v[0xd]) << 4)) * (1.0f / 4096.0f);
+        float w[4];
+        for (int l = 0; l < 4; ++l) w[l] = static_cast<float>(static_cast<int32_t>(static_cast<uint32_t>(v[0xc + l]) << 4)) * (1.0f / 4096.0f);
+        const float w0 = w[0], w1 = w[1];
         for (int r = 0; r < 4; ++r)
             for (int l = 0; l < 4; ++l) m[r][l] = joint(v[8], r, l) * w0 + joint(v[9], r, l) * w1;
+        if (regs != nullptr) {
+            regs->two = true, regs->vi11 = 0x121;
+            std::memcpy(regs->vf9, w, sizeof w);
+            for (int r = 0; r < 4; ++r)
+                for (int l = 0; l < 4; ++l) regs->vf14[r][l] = joint(v[9], r, l);
+        }
     } else {
         return false;
     }
+    if (regs != nullptr)
+        for (int r = 0; r < 4; ++r)
+            for (int l = 0; l < 4; ++l) regs->vf10[r][l] = joint(v[8], r, l), regs->vf18[r][l] = m[r][l];
     // the normal: the table's two entries (x0 y0, x1 y1): (x0 x1, y0 x1, y1)
     const float* ta = reinterpret_cast<const float*>(spr + 0x3800 + 8u * v[6]);
     const float* te = reinterpret_cast<const float*>(spr + 0x3800 + 8u * v[7]);
@@ -571,9 +594,28 @@ bool shadow_vertex(const uint8_t* v, const float lr[3][4], const float lc[3][4],
     float c[4], h[4];
     for (int l = 0; l < 3; ++l) c[l] = std::max((lr[0][l] * n[0] + lr[1][l] * n[1]) + lr[2][l] * n[2], 0.0f);
     for (int l = 0; l < 4; ++l) h[l] = (hdr[0][l] * n[0] + hdr[1][l] * n[1]) + hdr[2][l] * n[2];
-    for (int l = 0; l < 3; ++l) {  // (w: the record's alpha)
-        const float a = ((l31[l] * 1.0f + lc[0][l] * c[0]) + lc[1][l] * c[1]) + lc[2][l] * c[2];
-        rgba[l] = static_cast<uint8_t>(u_of_f(a) & 0xff);
+    for (int l = 0; l < 4; ++l) {  // (w: the record's alpha in the output)
+        const float acc = (l31[l] * 1.0f + lc[0][l] * c[0]) + lc[1][l] * c[1];
+        const float a = acc + lc[2][l] * c[2];
+        if (l < 3) rgba[l] = static_cast<uint8_t>(u_of_f(a) & 0xff);
+        if (regs != nullptr) regs->acc[l] = acc, regs->vf2[l] = a;
+    }
+    if (regs != nullptr) {
+        regs->vf5z = n2;
+        for (int l = 0; l < 4; ++l) {
+            regs->vf4[l] = n[l];
+            regs->vf8[l] = l == 0 ? ta[0] : l == 1 ? ta[1] : l == 2 ? te[0] : te[1];
+            int32_t pi = static_cast<int32_t>(p[l]);
+            std::memcpy(&regs->vf1[l], &pi, 4);
+            const int32_t vi = static_cast<int16_t>(v[2 * l] | v[2 * l + 1] << 8);
+            std::memcpy(&regs->vf7[l], &vi, 4);
+            float h3 = h[l];
+            if (l < 2) {
+                const int32_t ti = static_cast<int32_t>((h[l] + 1.0f) * 4096.0f);
+                std::memcpy(&h3, &ti, 4);
+            }
+            regs->vf3[l] = h3;
+        }
     }
     rgba[3] = alpha;
     for (int l = 0; l < 3; ++l) pos[l] = static_cast<int16_t>(static_cast<int32_t>(p[l]));
@@ -584,7 +626,7 @@ bool shadow_vertex(const uint8_t* v, const float lr[3][4], const float lc[3][4],
 }
 
 // a record's shadow mesh by the reference: its entries' outputs, the record after it; false: not one it does
-bool shadow_record(uint32_t rec, uint32_t at, std::vector<ShadowEntry>& out, uint32_t& next) {
+bool shadow_record(uint32_t rec, uint32_t at, std::vector<ShadowEntry>& out, uint32_t& next, ShadowRegs* regs = nullptr) {
     const uint8_t* r = ram(rec);
     const uint32_t w14 = rd<uint32_t>(r, 0x14);
     const uint32_t hq = w14 >> 16;
@@ -621,12 +663,19 @@ bool shadow_record(uint32_t rec, uint32_t at, std::vector<ShadowEntry>& out, uin
             int16_t p[3];
             uint8_t c[4];
             uint32_t t;
-            if (!shadow_vertex(d + 0x10 + 16 * i, lr, lc, l31, hdr, static_cast<uint8_t>(w14 & 0xff), p, c, t)) return false;
+            if (!shadow_vertex(d + 0x10 + 16 * i, lr, lc, l31, hdr, static_cast<uint8_t>(w14 & 0xff), p, c, t, regs)) return false;
             std::memcpy(&se.out[po + 6 * i], p, 6);
             std::memcpy(&se.out[co + 4 * i], c, 4);
             std::memcpy(&se.out[4 * i], &t, 4);
             for (uint32_t k = 0; k < 6; ++k) se.known[po + 6 * i + k] = 1;
             for (uint32_t k = 0; k < 4; ++k) se.known[co + 4 * i + k] = 1, se.known[4 * i + k] = 1;
+        }
+        if (regs != nullptr) {  // (the vertex of zeros after the entry's: VU0's registers as it leaves them)
+            static const uint8_t zeros[16] = {};
+            int16_t p[3];
+            uint8_t c[4];
+            uint32_t t;
+            shadow_vertex(zeros, lr, lc, l31, hdr, 0, p, c, t, regs);
         }
         out.push_back(std::move(se));
         if (rd<uint32_t>(h, 0x48 + 8 * e) == 0) break;
@@ -639,10 +688,33 @@ struct ShadowCheck {
     uint64_t records = 0, refused = 0, same = 0, bytes = 0, bytes_diff = 0, unknown = 0, unknown_zero = 0, next_diff = 0;
 } g_sc;
 std::vector<ShadowEntry> g_sc_entries;
+ShadowRegs g_sc_regs;
 uint32_t g_sc_next = 0;
+uint64_t g_sc_regs_same = 0, g_sc_regs_diff = 0;
 bool g_sc_on = false;
 
 }  // namespace
+
+namespace {
+std::vector<ShadowEntry> g_prepared;
+ShadowRegs g_prepared_regs;
+int shadow_regs(const ShadowRegs& r, bool apply);
+}  // namespace
+
+bool moby_shadow_prepare(uint32_t rec, uint32_t at, uint32_t* next) {
+    g_prepared_regs.two = false;
+    return shadow_record(rec, at, g_prepared, *next, &g_prepared_regs);
+}
+
+void moby_shadow_commit() {
+    for (const ShadowEntry& se : g_prepared) {
+        uint8_t* c = ram_w(se.dest);
+        for (uint32_t k = 0; k < se.bytes; ++k)
+            if (se.known[k] != 0) c[k] = se.out[k];
+    }
+    g_prepared.clear();
+    shadow_regs(g_prepared_regs, true);  // (VU0's registers as the game's skinning leaves them: the next frame's code reads some)
+}
 
 uint32_t moby_record_parts_end(uint32_t rec) { return rec + 0x40 + 16 * ((rd<uint16_t>(ram(rec), 0) >> 1) + 9); }
 
@@ -650,15 +722,52 @@ void moby_shadow_verify_begin(uint32_t rec, uint32_t at) {
     g_sc_on = rd<uint16_t>(ram(rec), 0x14) != 0 || rd<uint16_t>(ram(rec), 0x16) != 0;
     if (!g_sc_on) return;
     ++g_sc.records;
-    if (!shadow_record(rec, at, g_sc_entries, g_sc_next)) {
+    g_sc_regs.two = false;
+    if (!shadow_record(rec, at, g_sc_entries, g_sc_next, &g_sc_regs)) {
         ++g_sc.refused;
         g_sc_on = false;
     }
 }
 
+namespace {
+// VU0's registers the reference models (`apply`: written; else compared with the game's skinning's, the number differing)
+int shadow_regs(const ShadowRegs& r, bool apply) {
+    VUState& s = vu0::global().st;
+    int diff = 0;
+    auto lanes = [&](int vf, const float* f, int mask) {
+        for (int l = 0; l < 4; ++l) {
+            if (((mask >> l) & 1) == 0) continue;
+            const uint32_t u = u_of_f(f[l]);
+            if (apply) s.vf[static_cast<size_t>(vf)].u[l] = u;
+            else if (s.vf[static_cast<size_t>(vf)].u[l] != u) ++diff;
+        }
+    };
+    lanes(1, r.vf1, 15), lanes(2, r.vf2, 15), lanes(3, r.vf3, 15), lanes(4, r.vf4, 15), lanes(7, r.vf7, 15), lanes(8, r.vf8, 15);
+    lanes(5, &r.vf5z - 2, 4);
+    for (int k = 0; k < 4; ++k) lanes(10 + k, r.vf10[k], 15), lanes(18 + k, r.vf18[k], 15);
+    if (r.two) {
+        lanes(9, r.vf9, 15);
+        for (int k = 0; k < 4; ++k) lanes(14 + k, r.vf14[k], 15);
+    }
+    for (int l = 0; l < 4; ++l) {
+        const uint32_t u = u_of_f(r.acc[l]);
+        if (apply) s.acc.u[l] = u;
+        else if (s.acc.u[l] != u) ++diff;
+    }
+    return diff;
+}
+}  // namespace
+
 void moby_shadow_verify_end(uint32_t next) {
     if (!g_sc_on) return;
     g_sc_on = false;
+    if (const int d = shadow_regs(g_sc_regs, false); d == 0) ++g_sc_regs_same;
+    else if (g_sc_regs_diff++ < 8) {
+        const VUState& vs = vu0::global().st;
+        std::fprintf(stderr, "[mrp-shadow] VU0's registers: %d lanes differ (vf1 %08x/%08x vf2 %08x/%08x vf4 %08x/%08x acc %08x/%08x)\n", d,
+                     vs.vf[1].u[0], u_of_f(g_sc_regs.vf1[0]), vs.vf[2].u[0], u_of_f(g_sc_regs.vf2[0]), vs.vf[4].u[0], u_of_f(g_sc_regs.vf4[0]),
+                     vs.acc.u[0], u_of_f(g_sc_regs.acc[0]));
+    }
     bool same = true;
     for (const ShadowEntry& se : g_sc_entries) {
         const uint8_t* c = ram(se.dest);
@@ -684,10 +793,10 @@ void moby_shadow_verify_end(uint32_t next) {
     static bool once = [] {
         std::atexit([] {
             std::fprintf(stderr, "[mrp-shadow] check: %llu records with a shadow mesh, %llu refused, %llu the same; bytes %llu, differing %llu; not "
-                         "written %llu (zero in the chain %llu); next differing %llu\n",
+                         "written %llu (zero in the chain %llu); next differing %llu; VU0's registers as the game's %llu, other %llu\n",
                          (unsigned long long)g_sc.records, (unsigned long long)g_sc.refused, (unsigned long long)g_sc.same, (unsigned long long)g_sc.bytes,
                          (unsigned long long)g_sc.bytes_diff, (unsigned long long)g_sc.unknown, (unsigned long long)g_sc.unknown_zero,
-                         (unsigned long long)g_sc.next_diff);
+                         (unsigned long long)g_sc.next_diff, (unsigned long long)g_sc_regs_same, (unsigned long long)g_sc_regs_diff);
         });
         return true;
     }();

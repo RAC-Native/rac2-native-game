@@ -63,7 +63,7 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
                  std::vector<std::array<uint8_t, 4>>& rgba);
 
 // RAC2_MRP_MOBY: 0 off (the default); 1 the game's skinning (0x1ee858 in rac1, every level's copy) replaced by the
-// reference, which writes the same chain data (the records with a shadow mesh still the game's); 2 check: each record
+// reference, which writes the same chain data (the records with a shadow mesh too: their second phase); 2 check: each record
 // skinned by the reference and compared with what the game's skinning wrote into the moby's chain; 3 check of 1: the
 // reference's whole result (the chain data, VU0's matrices, the next record) compared with the game's skinning's (testing)
 int moby_mode();
@@ -84,6 +84,10 @@ void moby_shadow_verify_begin(uint32_t rec, uint32_t at);
 void moby_shadow_verify_end(uint32_t next);
 // the record after `rec`'s parts (its shadow mesh's header, when it has one)
 uint32_t moby_record_parts_end(uint32_t rec);
+// a record's shadow mesh (+0x14 / +0x16) by the reference (the game's thread, its joints on the scratchpad): worked out from its
+// header at `at` (false: not one it does, nothing kept), `next` the record after it; then commit() writes its chain data
+bool moby_shadow_prepare(uint32_t rec, uint32_t at, uint32_t* next);
+void moby_shadow_commit();
 // (the game's thread, the hooks of tools/recomp/fixes.py _moby_skin) a record's pose done (its joints on the scratchpad),
 // then its skinning done
 void moby_pose(uint32_t rec);
