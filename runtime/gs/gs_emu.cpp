@@ -1016,16 +1016,11 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
                 if (d.t->moby) {
                     // (a moby chunk's) the levels its vertices' Q pick, as the packets' triangles do: a level no pixel picks is
                     // never read (the game uploads only the levels it draws with: a far moby's base level is someone else's)
-                    thread_local std::vector<float> qs;
-                    mrp::moby_group_q(d, gi, qs);
-                    if (!qs.empty()) {
-                        const bool two = mip_two(p.st.tex1);
-                        lo = 3, hi = 0;
-                        for (const float q : qs) {
-                            const int l = mip_level(p.st.tex1, q);
-                            lo = std::min(lo, l);
-                            hi = std::max(hi, two ? l + 1 : l);
-                        }
+                    float qlo, qhi;
+                    if (mrp::moby_group_q(d, gi, qlo, qhi)) {
+                        lo = mip_level(p.st.tex1, qhi);
+                        hi = mip_level(p.st.tex1, qlo);
+                        if (mip_two(p.st.tex1)) ++hi;
                     }
                 } else if (mrp::tie_w_bounds(d, g, wlo, whi)) {
                     // the levels its vertices' Q may pick: Q = (s t q's z) / w, the level falling as |Q| grows
@@ -1398,13 +1393,6 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
     const uint32_t w = bits(rg, 0, 12), h = bits(rg, 32, 12);
     uint8_t* m = vram_.data();
     uint32_t lo = 0xffffffffu, hi = 0;
-    // the next pixel's address (false: the rectangle is done)
-    auto next = [&](auto addr, uint32_t& a) {
-        if (xy_ >= h) return false;
-        a = addr((sx + xx_) % 2048, (sy + xy_) % 2048);
-        if (++xx_ == w) { xx_ = 0; ++xy_; }
-        return true;
-    };
     auto byte = [&](uint32_t a, uint8_t v) {
         if (m[a] != v) {
             m[a] = v;
@@ -1412,7 +1400,6 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
             hi = std::max(hi, a + 1);
         }
     };
-    uint32_t a = 0;
     switch (dpsm) {
     case CT32: {
         // (in runs along a row within one block's 8-pixel column row: addr32's base once a run)
@@ -1437,15 +1424,26 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
     }
     case CT16:
     case CT16S: {
-        const bool s = dpsm == CT16S;
-        auto ad = [&](uint32_t x, uint32_t y) { return addr16(dbp, dbw, x, y, s); };
-        for (uint32_t i = 0; i + 2 <= n && next(ad, a); i += 2)
-            if (m[a] != p[i] || m[a + 1] != p[i + 1]) {
-                m[a] = p[i];
-                m[a + 1] = p[i + 1];
-                lo = std::min(lo, a);
-                hi = std::max(hi, a + 2);
+        // (in runs along a row within one block's 16 pixels)
+        const bool sw = dpsm == CT16S;
+        const uint32_t ppr = std::max(1u, dbw);
+        for (uint32_t i = 0; i + 2 <= n && xy_ < h;) {
+            const uint32_t x = (sx + xx_) % 2048, y = (sy + xy_) % 2048;
+            const uint32_t run = std::min({w - xx_, 16 - x % 16, (n - i) / 2});
+            const uint32_t px = x % 64, py = y % 64;
+            const uint32_t base = dbp * 128 + (x / 64 + (y / 64) * ppr) * 4096 + (sw ? BLOCK16S : BLOCK16)[py / 8][px / 16] * 128;
+            const uint8_t* pix = PIX16[py % 8] + px % 16;
+            for (uint32_t k = 0; k < run; ++k, i += 2) {
+                const uint32_t a = ((base + pix[k]) * 2) & (VRAM - 1);
+                if (m[a] != p[i] || m[a + 1] != p[i + 1]) {
+                    m[a] = p[i];
+                    m[a + 1] = p[i + 1];
+                    lo = std::min(lo, a);
+                    hi = std::max(hi, a + 2);
+                }
             }
+            if ((xx_ += run) == w) { xx_ = 0; ++xy_; }
+        }
         break;
     }
     case T8: {
@@ -1462,33 +1460,51 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
         }
         break;
     }
-    case T8H: {
-        auto ad = [&](uint32_t x, uint32_t y) { return addr32(dbp, dbw, x, y) + 3; };
-        for (uint32_t i = 0; i < n && next(ad, a); ++i) byte(a, p[i]);
-        break;
-    }
     case T4: {
-        auto ad = [&](uint32_t x, uint32_t y) { return addr4(dbp, dbw, x, y); };
-        auto nib = [&](uint32_t v) {
-            if (!next(ad, a)) return false;
-            const uint8_t b = m[a >> 1];
-            byte(a >> 1, (a & 1) ? static_cast<uint8_t>((b & 0x0f) | (v << 4)) : static_cast<uint8_t>((b & 0xf0) | v));
-            return true;
-        };
-        for (uint32_t i = 0; i < n && nib(p[i] & 0xf) && nib(p[i] >> 4); ++i) {}
+        // (in runs along a row within one block's 32 pixels; nibble j of the data: byte j / 2, the low half first)
+        const uint32_t ppr = std::max(1u, dbw / 2);
+        const uint32_t nn = 2 * n;
+        for (uint32_t j = 0; j < nn && xy_ < h;) {
+            const uint32_t x = (sx + xx_) % 2048, y = (sy + xy_) % 2048;
+            const uint32_t run = std::min({w - xx_, 32 - x % 32, nn - j});
+            const uint32_t px = x % 128, py = y % 128;
+            const uint32_t base = dbp * 512 + (x / 128 + (y / 128) * ppr) * 16384 + BLOCK16[py / 16][px / 32] * 512;
+            const uint16_t* pix = PIX4[py % 16] + px % 32;
+            for (uint32_t k = 0; k < run; ++k, ++j) {
+                const uint32_t v = (j & 1) ? p[j >> 1] >> 4 : p[j >> 1] & 0xfu;
+                const uint32_t a = (base + pix[k]) & (VRAM * 2 - 1);
+                const uint8_t b = m[a >> 1];
+                byte(a >> 1, (a & 1) ? static_cast<uint8_t>((b & 0x0f) | (v << 4)) : static_cast<uint8_t>((b & 0xf0) | v));
+            }
+            if ((xx_ += run) == w) { xx_ = 0; ++xy_; }
+        }
         break;
     }
+    case T8H:
     case T4HL:
     case T4HH: {
-        const bool high = dpsm == T4HH;
-        auto ad = [&](uint32_t x, uint32_t y) { return addr32(dbp, dbw, x, y) + 3; };
-        auto nib = [&](uint32_t v) {
-            if (!next(ad, a)) return false;
-            const uint8_t b = m[a];
-            byte(a, high ? static_cast<uint8_t>((b & 0x0f) | (v << 4)) : static_cast<uint8_t>((b & 0xf0) | v));
-            return true;
-        };
-        for (uint32_t i = 0; i < n && nib(p[i] & 0xf) && nib(p[i] >> 4); ++i) {}
+        // (CT32's layout, the pixel's top byte: in runs as CT32's; T4H*: nibble j of the data, byte j / 2, the low half first)
+        const uint32_t ppr = std::max(1u, dbw);
+        const bool four = dpsm != T8H, high = dpsm == T4HH;
+        const uint32_t nn = four ? 2 * n : n;
+        for (uint32_t j = 0; j < nn && xy_ < h;) {
+            const uint32_t x = (sx + xx_) % 2048, y = (sy + xy_) % 2048;
+            const uint32_t run = std::min({w - xx_, 8 - x % 8, nn - j});
+            const uint32_t px = x % 64, py = y % 32, by = py % 8;
+            const uint32_t base = dbp * 64 + (x / 64 + (y / 32) * ppr) * 2048 + BLOCK32[py / 8][px / 8] * 64 + (by / 2) * 16;
+            const uint8_t* col = COL32[by % 2] + px % 8;
+            for (uint32_t k = 0; k < run; ++k, ++j) {
+                const uint32_t a = (((base + col[k]) * 4) & (VRAM - 1)) + 3;
+                if (!four) {
+                    byte(a, p[j]);
+                } else {
+                    const uint32_t v = (j & 1) ? p[j >> 1] >> 4 : p[j >> 1] & 0xfu;
+                    const uint8_t b = m[a];
+                    byte(a, high ? static_cast<uint8_t>((b & 0x0f) | (v << 4)) : static_cast<uint8_t>((b & 0xf0) | v));
+                }
+            }
+            if ((xx_ += run) == w) { xx_ = 0; ++xy_; }
+        }
         break;
     }
     default: return false;  // (CT24: its pixels straddle the transfers)

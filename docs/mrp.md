@@ -110,7 +110,10 @@ the GS reads them, a triangle whose third vertex has ADC left out) are drawn fro
 carries the template, the constants, each occurrence's integers and colour (`moby_put`, about 2.7 KB a chunk), and the
 GS replica hands each group of strips on as a primitive of type 9, whose vertices tie.vert's moby branch works out
 (`mrp::moby_vertex`'s arithmetic). A mipmapped group's levels are those its vertices' Q pick, as the packets' triangles
-do: the game uploads only the levels it draws with, and a far moby's base level holds another texture.
+do: the game uploads only the levels it draws with, and a far moby's base level holds another texture. The level falls
+as |Q| grows and a pixel's Q lies between its triangle's vertices', so the GS replica works out only each occurrence's
+Q (`mrp::moby_group_q`, once a chunk) and the levels of the group's least and greatest |Q| (checked on frames.py's 14
+runs: 3.4M groups, the same levels as per vertex).
 
 | env | |
 |---|---|

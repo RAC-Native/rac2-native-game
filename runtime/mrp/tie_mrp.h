@@ -158,10 +158,10 @@ const std::vector<uint32_t>& tie_col(const TieDraw& d);
 // rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)
 // times Q -- twice when `flags` & 2. The rows as operands, row 3 clamped (TieRows), `off` an operand.
 enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2 };
-inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t flags, vun::I4 pos, vun::I4 stq, uint32_t st[3], uint32_t xyz[3]) {
+// (moby_vertex's first half: the position through the rows, Q = num / w)
+inline vun::I4 moby_through(const TieRows& m, uint32_t num, uint8_t flags, vun::I4 pos, float& q) {
     using namespace vun;
     const I4 p = cop4(tie_clampv(_mm_castps_si128(_mm_cvtepi32_ps(pos))));
-    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
     I4 acc = m.r3c, pp;
     if ((flags & kMobyXyzFirst) != 0) {
         acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
@@ -174,9 +174,24 @@ inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t fla
     }
     // DIV Q, num, w
     const uint32_t wu = tie_lane(pp, 3);
-    float q;
     if (cop(wu) == 0.0f) q = f_of(((wu ^ num) & 0x80000000u) != 0 ? 0xff7fffffu : 0x7f7fffffu);
     else q = copf(cop(num) / cop(wu));
+    return pp;
+}
+// (moby_vertex's s t q, Q's lane only: ST's q, the GS's Q)
+inline uint32_t moby_stq_q(vun::I4 stq, uint8_t flags, float q) {
+    using namespace vun;
+    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
+    const I4 qv = vq(q);
+    I4 t = tie_clampv(vmul(s, qv));
+    if ((flags & kMobyQTwice) != 0) t = tie_clampv(vmul(cop4(t), qv));
+    return tie_lane(t, 2);
+}
+inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t flags, vun::I4 pos, vun::I4 stq, uint32_t st[3], uint32_t xyz[3]) {
+    using namespace vun;
+    float q;
+    const I4 pp = moby_through(m, num, flags, pos, q);
+    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
     const I4 qv = vq(q);
     const I4 x = tie_clampv(vadd(cop4(tie_clampv(vmul(cop4(pp), qv))), off));
     I4 t = tie_clampv(vmul(s, qv));
@@ -200,9 +215,10 @@ const TieTemplate* tie_intern(TieTemplate&& t);
 // the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0
 void tie_expand(const TieInstance& in, uint8_t* out);
 
-// (a moby chunk's) the Q of each vertex group `group` of `d` draws (its triangles' vertices, as many times as its strips use them),
-// into `out`: the mip levels its pixels may pick
-void moby_group_q(const TieDraw& d, uint32_t group, std::vector<float>& out);
+// (a moby chunk's) the least and the greatest |Q| of the vertices group `group` of `d` draws (a NaN as infinity): the mip levels
+// its pixels may pick lie between those the two pick (a pixel's Q between its triangle's vertices'; the level falls as |Q| grows).
+// false: no vertices
+bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax);
 
 // group `group` of `d`'s triangles as the GS makes them from its packet (three vertices each; flat: the third's colour),
 // XYOFFSET `xyoffset` taken off, into `out`

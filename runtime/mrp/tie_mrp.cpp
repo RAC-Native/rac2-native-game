@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -415,26 +416,40 @@ bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi) {
     return lo > 0.0 || hi < 0.0;
 }
 
-void moby_group_q(const TieDraw& d, uint32_t group, std::vector<float>& out) {
+bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax) {
     const TieTemplate& t = *d.t;
     const TiePlan& pl = t.plan;
-    out.clear();
-    if (!t.moby || group >= pl.groups.size()) return;
-    // (the occurrences, once per chunk)
+    if (!t.moby || group >= pl.groups.size()) return false;
+    // (the occurrences' |Q|, once per chunk: ST's q only)
     thread_local uint64_t last = 0;
-    thread_local std::vector<uint32_t> oc;
-    if (last != d.serial || oc.size() != t.nocc * 6) {
+    thread_local std::vector<float> oq;
+    if (last != d.serial || oq.size() != t.nocc) {
         last = d.serial;
-        moby_occs(d, oc);
+        oq.assign(t.nocc, 0.0f);
+        for (size_t i = 0; i < t.nocc && i * 8 + 8 <= d.mv.size(); ++i) {
+            const uint32_t* v = &d.mv[i * 8];
+            const uint8_t fl = static_cast<uint8_t>(v[3]);
+            float q;
+            moby_through(d.m, d.num, fl, _mm_loadu_si128(reinterpret_cast<const __m128i*>(v)), q);
+            const float a = std::fabs(vun::f_of(moby_stq_q(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + 4)), fl, q)));
+            oq[i] = std::isnan(a) ? std::numeric_limits<float>::infinity() : a;
+        }
     }
     const TieGroup& g = pl.groups[group];
+    float lo = std::numeric_limits<float>::infinity(), hi = 0.0f;
+    bool any = false;
     for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s) {
         const TieStrip& sp = pl.strips[s];
         for (uint32_t k = sp.first; k < sp.first + sp.n; ++k) {
             const uint32_t o = pl.vidx[k] & 0x7fffu;
-            if (o < t.nocc) out.push_back(vun::f_of(oc[o * 6 + 2]));
+            if (o >= t.nocc) continue;
+            lo = std::min(lo, oq[o]);
+            hi = std::max(hi, oq[o]);
+            any = true;
         }
     }
+    amin = lo, amax = hi;
+    return any;
 }
 
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {

@@ -2056,6 +2056,9 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                      (unsigned long long)st_break_[0], (unsigned long long)st_break_[1], (unsigned long long)st_break_[2], (unsigned long long)st_break_[3],
                      (unsigned long long)st_break_[4], (unsigned long long)st_break_[5], (unsigned long long)st_break_[6], (unsigned long long)st_break_[7],
                      (unsigned long long)st_break_[8], (unsigned long long)st_two_breaks_, (unsigned long long)st_two_one_);
+        std::fprintf(stderr, "[%s]   type 9 (ties, moby chunks): %llu by tie.vert, %llu triangles made here\n", tag_, (unsigned long long)st_tie_gpu_,
+                     (unsigned long long)st_tie_cpu_);
+        st_tie_gpu_ = st_tie_cpu_ = 0;
         for (auto& b : st_break_) b = 0;
         st_two_breaks_ = st_two_one_ = 0;
         st_prims_ = st_draws_ = st_tex_up_ = st_copies_ = st_fetches_ = st_t8_ = st_downloads_ = st_rows_up_ = 0;
