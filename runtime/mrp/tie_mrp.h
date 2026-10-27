@@ -217,6 +217,9 @@ int moby_draw_mode();
 // RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the
 // program's (testing)
 int tie_mode();
+// RAC2_MRP_WORLD (with RAC2_RENDERER=mrp): native (the default) the world drawn by the MRP from its own data, in its own projection
+// (docs/mrp-world.md); replica (or 0) the records drawn at the GS's positions, as before -- the reference
+bool world_native_on();
 // RAC2_MRP_SHRUB: the same for the shrubs' instances (src/game/vu1_shrub.cpp; 1, the default, as RAC2_MRP_TIE)
 int shrub_mode();
 

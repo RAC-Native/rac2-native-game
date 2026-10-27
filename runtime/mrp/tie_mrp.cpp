@@ -258,6 +258,15 @@ int tie_mode() {
     static const int mode = std::getenv("RAC2_MRP_TIE") != nullptr ? std::atoi(std::getenv("RAC2_MRP_TIE")) : 1;
     return mode;
 }
+bool world_native_on() {
+    static const bool on = [] {
+        const char* r = std::getenv("RAC2_RENDERER");
+        if (r == nullptr || std::string(r) != "mrp") return false;
+        const char* e = std::getenv("RAC2_MRP_WORLD");
+        return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
+    }();
+    return on;
+}
 int shrub_mode() {
     static const int mode = std::getenv("RAC2_MRP_SHRUB") != nullptr ? std::atoi(std::getenv("RAC2_MRP_SHRUB")) : 1;
     return mode;

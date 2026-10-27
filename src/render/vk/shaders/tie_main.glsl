@@ -230,6 +230,8 @@ void main() {
     bool nat = false, nclip = false;  // (a native moby's vertex; a clipping chunk's)
     uint ncol = 0u;
     vec4 nclipv = vec4(0.0), nclipk = vec4(0.0);
+    vec4 wclip = vec4(0.0);  // (MRP: a tie's or shrub's clip vector, the world drawn natively)
+    bool world = false;
     if ((h.z & 0x80000000u) != 0u) {
         // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
         // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
@@ -298,6 +300,8 @@ void main() {
         else q = uintBitsToFloat(clamp1(floatBitsToUint(recip(clip.w))));
         qq = q;
         ww = clip.w;
+        wclip = clip;
+        world = true;
         xyz = clampv(u4(fmulv(clip, vec4(q))));
         st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
         fog = (h.y >> 4) & 0xffu;
@@ -335,6 +339,13 @@ void main() {
         }
     } else {
         for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
+    }
+    if (world && (pc.flags & (1u << 28)) != 0u) {
+        // (the world drawn natively, docs/mrp-world.md: the clip vector as it is, homogeneous -- the GPU clips it at the MRP's near
+        // plane, w = target.w, and at the view's sides, the widened view's -- in place of the divided, FTOI4'd and 16-bit-wrapped
+        // GS position: a vertex behind the camera or far past the screen's side is not one any more. The depth target.w / w.)
+        vec2 xo = vec2(float(pc.xyoff & 0xffffu), float(pc.xyoff >> 16)) / 16.0;
+        gl_Position = vec4((wclip.xy + (0.5 - xo) * wclip.w) * pc.target.xy - wclip.w, pc.target.w, wclip.w);
     }
 #else
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);
