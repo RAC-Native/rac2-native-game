@@ -139,6 +139,22 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   decoded at the draw (said on stderr; not seen). Level 1, vsyncs 4,200 .. 4,900, two runs each: the sprites' GS time 2.1 ..
   2.5 -> 0.11 .. 0.15 ms a vsync, the GS replica's 4.2 .. 5.0 -> 2.3 .. 3.3; pictures (levels 1, 4, 22, 4 at 32:9) 17 of 17
   the same each; `RAC2_RACE_CHECK=1` on levels 1 and 22: nothing.
+  **Both, before / after** (2026-10-27; rac2-boot, the scripted run, `RAC2_THREAD_STATS`, `RAC2_PASS_STATS`; levels 1 and 22
+  vsyncs 4,200 .. 4,900, Aranos (level 0, no warp) 6,000 .. 7,000; two runs each, before then after, the ranges of the two --
+  the machine's own spread between runs is as large as some of the gains, the stages' shares are steadier):
+
+  | | level 1 | level 22 | Aranos |
+  |---|---|---|---|
+  | vsyncs a second | 131 .. 170 -> 151 .. 181 | 126 .. 163 -> 157 .. 164 | 180 .. 236 -> 189 .. 246 |
+  | GS stage busy | 74 .. 80 % -> 51 .. 59 % | 98 .. 99 % -> 41 .. 52 % | 52 .. 56 % -> 49 .. 55 % |
+  | drawing busy | 86 .. 91 % -> 85 .. 91 % | 90 .. 92 % -> 99 % | 66 .. 71 % -> 70 .. 74 % |
+  | transfers waiting, a vsync | 0 -> 0 | 0.94 .. 1.03 -> 0 | 0 -> 0 |
+  | GS replica, ms a vsync | 4.15 .. 5.00 -> 2.29 .. 3.30 | 5.71 .. 6.96 -> 2.09 .. 2.39 | 2.05 .. 2.89 -> 1.81 .. 2.70 |
+  | EE GIF: uploads (IMAGE) | 0.12 .. 0.14 -> 0.13 .. 0.19 | 3.69 .. 4.25 -> 0.25 .. 0.28 | 0.26 .. 0.36 -> 0.29 .. 0.43 |
+  | EE GIF: sprites (copies, 2D) | 2.09 .. 2.51 -> 0.11 .. 0.15 | 0.26 .. 0.35 -> 0.06 .. 0.07 | 0.54 .. 0.82 -> 0.17 .. 0.26 |
+  | EE GIF: the rest | 1.00 .. 1.19 -> 1.09 .. 1.54 | 0.82 .. 1.14 -> 1.04 .. 1.15 | 0.80 .. 1.10 -> 0.87 .. 1.27 |
+
+  Level 22's GS stage is no longer its bottleneck: the drawing is (99 %), as on level 1 (with the VU1 stage close behind).
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
