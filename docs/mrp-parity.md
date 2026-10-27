@@ -61,5 +61,17 @@ mobys' GPU skinning; (6) effects in world space; (7) level of detail, field of v
   on the GPU, bit for bit the reference's; the GS replica and the drawing no longer handle their packets and triangles (level 1
   headless at 3360 x 1440: 68 -> 86 vsyncs a second unpaced, the GPU now the busiest).
 
-Next: the mobys skinned on the GPU from `mobys.mrpm`, the effects in world space, Level of Detail (after the widescreen's
-culling, which it shares).
+## The order from 2026-10-27: what is seen first
+
+The hand ports so far (render_frame, the moby pass, the world passes, the collision tests, the skinning by the reference) were
+proved by pictures the same as the GS replica's: right for a port, but the picture cannot change that way. In the window
+the user still sees the replica's faults (a faint grid over the screen, flicker, depth and culling faults), since only the
+mobys are drawn natively. The user's decision: the visual work first, the performance after. In order, one session at a
+time:
+
+1. The grid over the screen, and the game's full-screen passes and frame copies done by the MRP at the window's
+   resolution (not at the GS's, stretched). Judged by sharp, correct crops at 32:9, not by sameness with the replica.
+2. The world (tfrag, tie, shrub) drawn by the MRP from its own data, as rac1-native: `world.mrpw`'s templates and the
+   ported passes' visible lists, with the MRP's depth and culling (the widened view), not the replica's triangles.
+3. The sky, then the effects back in world space (rac1's `mrp_fx`), then the 2D and the HUD at the window's resolution.
+4. Then the performance: level 22's upload stall (a CT16 target read as T8 on the GPU, docs/mrp-frame.md), Level of Detail.
