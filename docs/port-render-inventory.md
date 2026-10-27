@@ -61,27 +61,48 @@ rac1's tfrag program). The passes' EE side is rac1's in shape; the tie pass is n
 
 | rac1 | RC2: L1 / L22 / front | conf. | differences | rac2 today |
 |---|---|---|---|---|
-| `world_tfrag_pass` 0x294240, assets/generated/…/world_cull.cpp | 0x35f550 / 0x36ca48 / 0x2ef3b0 | high | the same view (identity, camera × -1024, the product) unpacked to VU1 at 5 and 0x14d; the lighting list copied out with a memcpy (0x2e3340) to 0x226a00, not by SPR DMA to 0x1c5400; no enables test | VU1: `vu1_tfrag.cpp` records (phase 1), the MRP's tfrag compute shader |
-| `world_tfrag_cull` 0x294368 | 0x35f620 / 0x36cb18 / 0x2ef480 | high | camera +0x140, +0x0.. and the view at +0x100..+0x130 in vf28..31, vf12..15 | none |
-| `world_tfrag_packets` 0x294058 | 0x35f388 / 0x36c880 / 0x2ef1e8 | high | same callees | none |
-| `world_tfrag_visible_textures` 0x294f90 | 0x360248 / 0x36d740 / 0x2f00a8 | high | | none |
-| `world_tfrag_texture_packets` 0x295100 | 0x3603b8 / 0x36d8b0 / 0x2f0218 | high | | none |
-| `world_tfrag_lighting` 0x295350, assets/generated/…/world_lighting.cpp | 0x360608 / 0x36db00 / 0x2f0468 | high | list 0x226a00 (L1), 0x2271c0 (L22) | none |
-| `world_tfrag_end` 0x2941a0 | 0x35f4b0 / 0x36c9a8 / 0x2ef310 | medium | | none |
-| `world_tie_pass` 0x295c80 | 0x361098 / 0x36e590 / 0x2f0ef8 | high (the pass), see below | starts with a GS write (0x47); after the cull and the packet part, three more stages: 0x363798 (scratchpad DMA only), 0x362070 and 0x362c20 (both write MSCAL tags: they build the VU1 chain). rac1's cull 0x295fa0 builds the chain itself. The lighting list is not copied out here | VU1: `vu1_tie.cpp` (start 0), `tie_mrp` templates and records |
-| `world_tie_cull` 0x295fa0 | 0x3611f8 / 0x36e850 / 0x2f1010 | medium | camera +0x140, +0x0.., +0x80..+0xb0; ~900 instructions against rac1's ~1400 (guess: culling and LOD only, the chain left to the stages after) | none |
-| `world_tie_packets` 0x2959f8 | 0x360fa8 / 0x36e4a0 / 0x2f0e08 | high | | none |
-| `world_tie_texture_packets` 0x297478 | 0x3634e8 / 0x370b40 / 0x2f3300 | high | | none |
-| (none) | 0x363798, 0x362070, 0x362c20 / 0x370df0, 0x36f6c8, 0x370278 / 0x2f35b0, 0x2f1e88, 0x2f2a38 | guess | RC2 only: two chain builders (guess: one per VU1 start / clipping kind) and a scratchpad stage | none |
-| `world_tie_lighting` 0x297728 | 0x364060 / 0x3716b8 / 0x2f3e78 | medium | no list argument (rac1: 0x1c7300) | none |
-| `world_tie_end` 0x295b38 | 0x360fd8 / 0x36e4d0 / 0x2f0e38 | medium | | none |
-| `world_shrub_pass` 0x286e60 | 0x350dc8 / 0x35e380 / 0x2e11c0 | high | lighting list by memcpy to 0x220ca0 (rac1 SPR DMA to 0x1bcfb0), before the packet part | VU1: `vu1_shrub.cpp` (start 0x63) |
-| `world_shrub_cull` 0x286f10 | 0x350e30 / 0x35e3e8 / 0x2e1228 | high | the tie cull's camera loads | none |
-| `world_shrub_packets` 0x286c18 | 0x350ba0 / 0x35e158 / 0x2e0f98 | high | | none |
-| `world_shrub_texture_packets` 0x288658 | 0x352590 / 0x35fb48 / 0x2e2988 | high | | none |
-| `world_shrub_lighting` 0x288908 | 0x352840 / 0x35fdf8 / 0x2e2c38 | high | list 0x220ca0 (L1), 0x221460 (L22) | none |
-| `world_shrub_end` 0x286d58 | 0x350cc0 / 0x35e278 / 0x2e10b8 | medium | | none |
-| `world_pass` (host wrapper), `mrpw::scene_note_pass` | — | — | rac1's host wrapper around each pass: notes the chain range for the MRP's world walk. RC2 has no equivalent: its world records come from the VU1 hand ports | — |
+| `world_tfrag_pass` 0x294240, assets/generated/…/world_cull.cpp | 0x35f550 / 0x36ca48 / 0x2ef3b0 | high | the same view (identity, camera × -1024, the product) unpacked to VU1 at 5 and 0x14d; the lighting list copied out by the scratchpad's DMA (`spr_to_ram` 0x2e3340, rac1's 0x1ff180) to 0x226a00 (rac1 0x1c5400); no enables test | **ported** (`src/game/world_tfrag.cpp`, docs/image-table.md "The world passes"); VU1: `vu1_tfrag.cpp` records (phase 1), the MRP's tfrag compute shader |
+| `world_tfrag_cull` 0x294368 | 0x35f620 / 0x36cb18 / 0x2ef480 | high | camera +0x140, +0x0.. and the view at +0x100..+0x130 in vf28..31, vf12..15 | ported |
+| `world_tfrag_packets` 0x294058 | 0x35f388 / 0x36c880 / 0x2ef1e8 | high | same callees | ported |
+| `world_tfrag_visible_textures` 0x294f90 | 0x360248 / 0x36d740 / 0x2f00a8 | high | | ported |
+| `world_tfrag_texture_packets` 0x295100 | 0x3603b8 / 0x36d8b0 / 0x2f0218 | high | | ported |
+| `world_tfrag_lighting` 0x295350, assets/generated/…/world_lighting.cpp | 0x360608 / 0x36db00 / 0x2f0468 | high | list 0x226a00 (L1), 0x2271c0 (L22) | ported |
+| `world_tfrag_end` 0x2941a0 | 0x35f4b0 / 0x36c9a8 / 0x2ef310 | medium | | ported |
+| `world_tie_pass` 0x295c80 | 0x361098 / 0x36e590 / 0x2f0ef8 | high (the pass), see below | starts with a GS write (TEST_1, 0x47); after the cull and the packet part, three more stages (below, "The tie pass's stages"). rac1's cull 0x295fa0 builds the chain itself. The lighting list is not copied out here: the cull writes it to RAM itself (tie_list_light) | **ported** (`src/game/world_tie.cpp`); VU1: `vu1_tie.cpp` (start 0), `tie_mrp` templates and records |
+| `world_tie_cull` 0x295fa0 | 0x3611f8 / 0x36e850 / 0x2f1010 | medium | camera +0x140, +0x0.., +0x80..+0xb0; 916 instructions against rac1's ~1400: culling and LOD only, five lists written out by fromSPR at its end, the chain left to the stages after | ported |
+| `world_tie_packets` 0x2959f8 | 0x360fa8 / 0x36e4a0 / 0x2f0e08 | high | | ported |
+| `world_tie_texture_packets` 0x297478 | 0x3634e8 / 0x370b40 / 0x2f3300 | high | | ported |
+| (none) | 0x363798, 0x362070, 0x362c20 / 0x370df0, 0x36f6c8, 0x370278 / 0x2f35b0, 0x2f1e88, 0x2f2a38 | high | RC2 only: a stage that keeps the instances' state (no chain) and two chain builders, one per list ("The tie pass's stages") | ported |
+| `world_tie_lighting` 0x297728 | 0x364060 / 0x3716b8 / 0x2f3e78 | medium | no list argument (rac1: 0x1c7300) | ported |
+| `world_tie_end` 0x295b38 | 0x360fd8 / 0x36e4d0 / 0x2f0e38 | medium | | ported |
+| `world_shrub_pass` 0x286e60 | 0x350dc8 / 0x35e380 / 0x2e11c0 | high | lighting list by the scratchpad's DMA (`spr_to_ram`) to 0x220ca0 (rac1 0x1bcfb0), before the packet part, not after | **ported** (`src/game/world_shrub.cpp`); VU1: `vu1_shrub.cpp` (start 0x63) |
+| `world_shrub_cull` 0x286f10 | 0x350e30 / 0x35e3e8 / 0x2e1228 | high | the tie cull's camera loads | ported |
+| `world_shrub_packets` 0x286c18 | 0x350ba0 / 0x35e158 / 0x2e0f98 | high | | ported |
+| `world_shrub_texture_packets` 0x288658 | 0x352590 / 0x35fb48 / 0x2e2988 | high | | ported |
+| `world_shrub_lighting` 0x288908 | 0x352840 / 0x35fdf8 / 0x2e2c38 | high | list 0x220ca0 (L1), 0x221460 (L22) | ported |
+| `world_shrub_end` 0x286d58 | 0x350cc0 / 0x35e278 / 0x2e10b8 | medium | | ported |
+| `world_pass` (host wrapper), `mrpw::scene_note_pass` | — | — | rac1's host wrapper around each pass: notes the chain range for the MRP's world walk. RC2 has no equivalent yet: its world records come from the VU1 hand ports | — |
+
+### The tie pass's stages
+
+The open question of the inventory's first version, worked out from the code (L1 addresses; the names are the images'
+table's, `tools/recomp/image_table.py`):
+
+- **The cull** (0x3611f8) decides only: the visible instances go into five lists on the scratchpad, written out by
+  fromSPR at its end: `tie_list_a` (0x229100, from 0x2000), `tie_class_marks` (0x22a900, 0x800 bytes from 0x800: a mark
+  per class), `tie_list_b` (0x22b100, from 0x3800), `tie_list_c` (0x22a100, from 0x1800) and `tie_list_light` (0x22b500,
+  from 0x3400), their sizes in bytes at gp+0x3bfc, 0x3c08, 0x3c00, 0x3c0c.
+- **The packet part** (0x360fa8) comes next: the textures' uploads and the REF of 0x1c2f00 only (no tag reserved by the
+  pass, no highest offset kept).
+- **0x363798** (`world_tie_stage_spr`): lists a and c to the scratchpad, a byte per instance marked at 0x1000, then a
+  tree over the instances (`tie_tree`, 0x22b900, its offsets at gp+0x3c10 .. 0x3c18) walked to keep each instance's state
+  (the 0x20-byte instance's +0x14 halfword and +0x1f byte). No chain: scratchpad DMA only.
+- **0x362070** (`world_tie_chain_a`) and **0x362c20** (`world_tie_chain_b`): the VU1 chain, one per list (a, and b after
+  the second VU1 program's upload, 0x10aff0 / 0x10b000), per class: the class's packets, the instances' matrices
+  and colours, MSCAL 6 / 8. chain_b calls chain_a's subroutines (0x3627f8, 0x362940, 0x362bf4). Each of these
+  hand-written functions has its own subroutines (DMA waits, helpers) after its first `jr ra`.
+- **The lighting** (0x364060) reads lists c and light back; it has no list argument.
+- The pass ends with a fixed 0x20-byte tail (0x1acd60) at the packet cursor.
 
 ## The sky
 
@@ -155,8 +176,8 @@ What unblocks a native MRP (docs/mrp-frame.md A3 / A4) fastest, each step proved
    `_moby_skin` hooks already give, the mobys can be skinned on the GPU, and `g_moby_mrp_skip` (the skinning, the
    texture slots, the textures' uploads) follows. The draw loop is the largest single function here (~1000 instructions)
    and touches DMA registers.
-5. **The world passes**: shrub, then tfrag (rac1's shape: the generated rac1 code is a direct guide), then tie (the
-   most different). Until then the world's records keep coming from the VU1 hand ports.
+5. **The world passes** (done: docs/image-table.md "The world passes"): shrub, then tfrag (rac1's shape: the generated
+   rac1 code is a direct guide), then tie (the most different). The world's records still come from the VU1 hand ports.
 6. **Sky, effects, draw lists, HUD**: the GS replica keeps drawing them; port them when the effects are taken back into
    the 3D (rac1's mrp_fx) or for the options (LOD, widened view).
 
@@ -176,8 +197,8 @@ Confirmed in the code (L1 unless said; gp is 0x1aeff0 in front, L1 and L22):
   +0x1d0..+0x1f0 (the moby loop's vf21..23). rc_game's comments call it "the camera".
 - **Draw lists** (rac1 0x15f424.. counts, 0x16d880.. lists): counts L1 0x1b2008 / 0x1b200c / 0x1b2010 / 0x1b2014,
   lists 0x1be8c0 / 0x1beac0 / 0x1becc0 / 0x1beec0 (0x200 apart as rac1's; guess: functions then arguments, as rac1's); RC2's fifth: 0x1b2018 / 0x1b2028 / 0x1b2038.
-- **Lighting lists**: tfrag 0x226a00 (L22 0x2271c0), shrub 0x220ca0 (L22 0x221460), 0x40 bytes copied from the
-  scratchpad; tie: not found.
+- **Lighting lists**: tfrag 0x226a00 (L22 0x2271c0), shrub 0x220ca0 (L22 0x221460), 0x40 quadwords copied from the
+  scratchpad by `spr_to_ram`; tie: written by its cull (`tie_list_light`, 0x22b500, and `tie_list_c`, 0x22a100).
 - **Moby** (stride 0x100, as rac1's). The draw loop reads +0x0, +0x10 (position), +0x20, +0x22, +0x23, +0x24 (class
   pointer), +0x2c, +0x31 (drawn this frame), +0x34, +0x36, +0x37, +0x38, +0xc0..+0xe0 (rotation rows), +0x132: the
   same offsets as rac1's loop. rac1's +0x50 / +0x54 / +0x60..+0x6c / +0x72 / +0x73 are read at +0x40 / +0x44 /
@@ -189,8 +210,8 @@ Confirmed in the code (L1 unless said; gp is 0x1aeff0 in front, L1 and L22):
 
 ## Open questions
 
-- **The tie pass's split**: what 0x363798, 0x362070 and 0x362c20 do, and where the tie lighting list goes. The tie
-  pass is where rac1's generated code is the least direct guide.
+- **The tie pass's split**: answered ("The tie pass's stages"). Still open: the exact meaning of the instances' state
+  the first stage keeps (guess: a fade or LOD memory), and the two lists' split (a / b: guess, near and far).
 - **The baked shadow meshes**: rac1's `shadows_draw` (flag 0x20, VU1 program 7) has no call in RC2's frame. Gone, or
   drawn from a draw list?
 - **The mode-2 moby path** (0x2db080, gp-0x60b0 == 2) and the callback lists (0x2dc758, 0x302a10): what uses them.

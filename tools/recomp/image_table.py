@@ -91,8 +91,8 @@ GLOBALS = {
     0x001B2550: "moby_chain",      # (moby_pass_start) the packet cursor at the pass's start
     0x001B20B4: "packet_end",      # (moby_pass_start) the packet buffer's end: the limit is 64 KB below it
     0x001B20B0: "moby_records",    # (moby_pass_start) the draw loop's output buffer
-    0x001A72D4: "moby_word_src",   # (moby_pass_start) a word copied at the pass's start (users not identified)
-    0x001A72D0: "moby_word",
+    0x001A72D4: "tex_base_start",  # (moby_pass_start, the world passes) the first free GS word for the textures, copied to
+    0x001A72D0: "tex_base",        # tex_base by each pass (rac1 0x15ee78 / 0x15ee74)
     0x001B2394: "moby_spr_src",    # (moby_draw_loop) the first toSPR's source and size: words read from these two
     0x001B2398: "moby_spr_src2",
     0x001BF740: "zone_masks",      # (moby_draw_loop) the visible zones' masks, 0x80 bytes (rac1 0x173d00)
@@ -108,7 +108,103 @@ GLOBALS = {
     0x001B257C: "moby_last",       # (moby_draw_loop) written at the loop's end
     0x001DEF00: "skin_regs",       # (moby_skin_all) where it keeps s0 .. s8, gp, sp, ra (the skinning uses them all)
     0x0025F410: "joint_masks",     # (moby_joints) 0x800 bytes to the scratchpad's 0x3800 (rac1 0x166080)
-    0x001B2580: "moby_shadows_on", # (moby_pass_start clears it; moby_pass_end draws the shadows when set) (rac1 0x160000)       # (render_view_setup) the rotation's rows and the camera times 1024 (rac1 0x16ccc0)
+    0x001B2580: "moby_shadows_on", # (moby_pass_start clears it; moby_pass_end draws the shadows when set) (rac1 0x160000)
+    # (the shrub pass: rac1's world_shrub_* 0x286c18 .., its generated world_cull.cpp)
+    0x001B2AD4: "shrub_chain",     # (world_shrub_pass) the tag reserved at the pass's start (rac1 0x1604b0)
+    0x001B2ADC: "shrub_tex_max",   # (world_shrub_packets) the frame's highest GS word offset of the shrubs' textures (rac1 0x1604b8)
+    0x001AC090: "shrub_tex_msg",   # (world_shrub_packets) the message when the textures pass 0x400000
+    0x001B2AD0: "shrub_tex_n",     # (world_shrub_texture_packets) the shrubs' textures' count
+    0x001B1F98: "frame_counter",   # (rac1 0x15f3f8) the frame counter
+    0x001B2AB0: "shrub_class_n",   # (world_shrub_cull) the shrub classes' count (rac1 0x16048c)
+    0x001B2AB8: "shrub_bounds",    # (world_shrub_lighting) the instances' bounds (guess, rac1 0x160494)
+    0x001B2AC0: "shrub_inst",      # (world_shrub_cull) the instances, 0x40 bytes each (rac1 0x16049c)
+    0x001B2AC4: "shrub_colours",   # (world_shrub_cull) their colours (guess, rac1 0x1604a0)
+    0x001B2AC8: "shrub_inst_end",  # (world_shrub_cull) (rac1 0x1604a4; guess: the instances' end)
+    0x0021F120: "shrub_classes",   # (world_shrub_cull) the classes' table (rac1 0x1bc030)
+    0x0028E8C0: "world_spr_tab",   # (world_shrub_cull, world_tie_cull) 0x100 bytes to the scratchpad (rac1 0x1c3ef0)
+    0x001AD230: "world_spr_consts",  # (world_shrub_cull, world_tie_cull) 0x20 bytes to the scratchpad (rac1 0x1c3ff0)
+    0x001ACE00: "shrub_gs_tmpl",   # (world_shrub_cull) 0xa0 bytes: six quadwords to the scratchpad's 0x3f00, four more (BLOCKS)
+    0x00101850: "shrub_vu1_size",  # (world_shrub_cull) the shrub VU1 program's chain: its size (halfword) and its REF
+    0x00101860: "shrub_vu1",
+    0x001023D0: "shrub_vu1b_size", # (world_shrub_cull) a second VU1 chain, as the first
+    0x001023E0: "shrub_vu1b",
+    0x001AC880: "shrub_chain_tmpl",  # (world_shrub_cull) the chain's templates, 0x80 bytes (BLOCKS)
+    0x00220AA0: "shrub_class_dist",  # (world_shrub_texture_packets) a word per class, read with the scratchpad's 0x3100 (rac1 0x1bcdb0)
+    0x00220BA0: "shrub_end_queue", # (world_shrub_texture_packets, world_shrub_end) the classes whose records the end patches, -1 ended (rac1 0x1bceb0)
+    0x002210A0: "shrub_class_tex", # (world_shrub_texture_packets) per class 16 texture indices, 0xff ended (rac1 0x1bd3b0)
+    0x002206A0: "shrub_tex_table", # (world_shrub_texture_packets, world_shrub_end) two halfwords per texture (rac1 0x1bc9b0)
+    0x002202A0: "shrub_tex_info",  # (world_shrub_texture_packets) the textures' GS packets' data (rac1 0x1bc5b0, guess)
+    0x001ACA10: "tex_tmpl",        # (world_shrub_texture_packets, the tfrags') 0x50 bytes of GS packet templates (BLOCKS)
+    0x001C7640: "light_block2",    # (world_shrub_lighting, the tfrags') (guess: the light block's second part)
+    0x001A9480: "light_word",      # (world_shrub_lighting, the tfrags')
+    # (the tfrag pass: rac1's world_tfrag_* 0x294058 ..)
+    0x001B2BBC: "tfrag_chain",     # (world_tfrag_pass) the tag reserved at the pass's start (rac1 0x160f7c)
+    0x001B2BC4: "tfrag_tex_max",   # (world_tfrag_packets) the frame's highest GS word offset of the tfrags' textures (rac1 0x160f84)
+    0x001AD390: "tfrag_tex_msg",   # (world_tfrag_packets) the message when the textures pass 0x400000
+    0x001B2B98: "tfrag_tex_n",     # (world_tfrag_texture_packets) the tfrags' textures' count
+    0x00226000: "tfrag_tex_info",  # (world_tfrag_texture_packets) the textures' GS packets' data
+    0x00226300: "tfrag_tex_table", # (world_tfrag_texture_packets, world_tfrag_end) two halfwords per texture (rac1 0x1c4d00)
+    0x00226600: "tfrag_end_queue", # (world_tfrag_cull, world_tfrag_end) address, count pairs, a zero address ended (rac1 0x1c5000)
+    0x001B2B90: "tfrag_entries",   # (world_tfrag_cull, world_tfrag_lighting) the 0x40-byte entries (rac1 0x160f4c)
+    0x001B2B94: "tfrag_entry_n",   # (world_tfrag_cull) their count (rac1 0x160f50)
+    0x001AD380: "tfrag_lod_vec",   # (world_tfrag_cull) a vector to VU0's vf22 (rac1 0x160f20)
+    0x001B2BC0: "tfrag_word",      # (world_tfrag_cull) (rac1 0x160f80)
+    0x001B2BB0: "tfrag_qword",     # (world_tfrag_cull) (rac1 0x160f70)
+    0x001ACC80: "tfrag_tmpl",      # (world_tfrag_cull) 0x40 bytes of templates (BLOCKS; rac1 0x160a40)
+    0x00103660: "tfrag_vu1_size",  # (world_tfrag_cull) the tfrag VU1 programs' chains: size (halfword) and REF, two of them
+    0x00103670: "tfrag_vu1",
+    0x00107110: "tfrag_vu1b_size",
+    0x00107120: "tfrag_vu1b",
+    0x001AC840: "tfrag_chain_tmpl",  # (world_tfrag_cull) the chain's templates (BLOCKS)
+    # (the tie pass: its cull writes five lists, RC2's stages after it read them; docs/port-render-inventory.md)
+    0x001ACD60: "tie_tail",        # (world_tie_pass) 0x20 bytes written at the packet cursor at the pass's end (rac1 0x1c3130)
+    0x001B2BD0: "tie_class_n",     # (world_tie_cull, world_tie_texture_packets) the tie classes' count (rac1 0x160fbc)
+    0x001B2BD4: "tie_inst",        # (the stages) the instances, 0x20 bytes each (rac1 0x160fc0)
+    0x001B2BDC: "tie_inst_data",   # (world_tie_cull, world_tie_lighting) (guess: the instances' 0x40-byte data)
+    0x001B2BE4: "tie_classes_p",   # (the chain builders, world_tie_lighting) (guess: the classes' table)
+    0x001B2BE8: "tie_word_be8",    # (world_tie_cull, the chain builders)
+    0x001B2C1C: "tie_word_c1c",    # (world_tie_cull) shifted by 4 into s1
+    0x00226E00: "tie_end_queue",   # (world_tie_cull, world_tie_lighting, world_tie_end) the classes the end patches, -1 ended
+    0x00229100: "tie_list_a",      # (the cull's lists, out by fromSPR: from the scratchpad's 0x2000, their bytes in tie_list_*_n)
+    0x0022A100: "tie_list_c",      # (from 0x1800; read by world_tie_stage_spr and world_tie_lighting)
+    0x0022A900: "tie_class_marks", # (0x800 bytes from 0x800; read by world_tie_chain_a)
+    0x0022B100: "tie_list_b",      # (from 0x3800; read by world_tie_chain_b)
+    0x0022B500: "tie_list_light",  # (from 0x3400; read by world_tie_lighting)
+    0x001B2BEC: "tie_list_a_n",
+    0x001B2BF0: "tie_list_c_n",
+    0x001B2BF8: "tie_list_b_n",
+    0x001B2BFC: "tie_list_light_n",
+    0x00108F10: "tie_vu1_size",    # (world_tie_cull) the tie VU1 program's chain: its size (halfword) and its REF
+    0x00108F20: "tie_vu1",
+    0x0010AFF0: "tie_vu1b_size",   # (world_tie_chain_b) a second chain, as the first
+    0x0010B000: "tie_vu1b",
+    0x001AD3E0: "tie_cull_vec",    # (world_tie_cull) a vector to VU0
+    0x0028D190: "tie_depth",       # (world_tie_cull) (guess: a depth range's copy, as depth_range1 .. 3)
+    0x0028D1F0: "tie_depth_b",     # (world_tie_chain_b)
+    0x001ACCD0: "tie_tmpl",        # (the chain builders) 0x120 bytes of templates (BLOCKS)
+    0x001AD3D0: "tie_vec_a",       # (the chain builders) VU0's vectors
+    0x001AD3F0: "tie_vec_b",
+    0x001B2C00: "tie_tree_a",      # (world_tie_stage_spr) offsets into the tree it walks (tie_tree, 0x22b900)
+    0x001B2C04: "tie_tree_b",
+    0x001B2C08: "tie_tree_n",
+    0x0022B900: "tie_tree",        # (world_tie_stage_spr) a tree over the instances, to the scratchpad's 0x2000
+    0x001B2C10: "tie_tex_n",       # (world_tie_texture_packets) the ties' textures' count
+    0x0022D900: "tie_tex_info",    # (world_tie_texture_packets) as shrub_tex_info
+    0x0022DD00: "tie_tex_table",   # (world_tie_texture_packets, world_tie_end) as shrub_tex_table
+    0x0022E100: "tie_class_dist",  # (world_tie_texture_packets) as shrub_class_dist
+    0x0022E300: "tie_end_classes", # (world_tie_texture_packets, world_tie_end)
+    0x0022E500: "tie_class_tex",   # (world_tie_texture_packets) as shrub_class_tex
+}
+
+# a `lui` + `ori` that builds a constant below 0x2000000 rather than an address (port_body.py keeps it as it is): the same
+# in every image, checked
+CONSTANTS = {0x003FF000}
+
+# the blocks a port reads at offsets from a named global (port_body.py writes `G.<name> + offset`): level01's address and
+# size. Every address the table finds inside one must be at the same offset from the block's start in every image.
+BLOCKS = {
+    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x180, 0x001ACC80: 0x40,
+    0x001AC840: 0x40, 0x001ACCD0: 0x120,
 }
 
 # level01's callee -> its name (by position in render_frame's calls; docs/port-render-inventory.md)
@@ -144,10 +240,26 @@ FUNCTIONS = {
     0x00307EA8: "mode2_307ea8", 0x003719B0: "packet_ref_1c2f00",
     # (the joints' pass: the skinning loop, the pose, the skinning (src/game/moby_skin.cpp's sites))
     0x0030DA50: "moby_skin_all", 0x00309128: "moby_pose", 0x002D2818: "moby_skin",
+    # (the shrub pass's: its cull and packet part, the textures' packets, the lighting list's copy)
+    0x00350E30: "world_shrub_cull", 0x00350BA0: "world_shrub_packets", 0x00352590: "world_shrub_texture_packets",
+    0x002E3340: "spr_to_ram",
+    # (the tfrag pass's)
+    0x0035F620: "world_tfrag_cull", 0x0035F388: "world_tfrag_packets", 0x00360248: "world_tfrag_visible_textures",
+    0x003603B8: "world_tfrag_texture_packets", 0x002E3C50: "mat4_identity", 0x003716D0: "packet_vif_unpack",
+    # (the tie pass's: its cull and packet part, then RC2's three stages (docs/port-render-inventory.md))
+    0x003611F8: "world_tie_cull", 0x00360FA8: "world_tie_packets", 0x003634E8: "world_tie_texture_packets",
+    0x00363798: "world_tie_stage_spr", 0x00362070: "world_tie_chain_a", 0x00362C20: "world_tie_chain_b",
+    0x003627F8: "tie_chain_sub1", 0x00362940: "tie_chain_sub2", 0x00362BF4: "tie_wait_from_spr",  # (world_tie_chain_a's
+    # subroutines, which world_tie_chain_b calls too)
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
-           "moby_pass_mode2", "moby_draw_list", "moby_draw_loop", "moby_joints", "moby_skin_all", "moby_pose")
+           "moby_pass_mode2", "moby_draw_list", "moby_draw_loop", "moby_joints", "moby_skin_all", "moby_pose",
+           "world_shrub_pass", "world_shrub_cull", "world_shrub_packets", "world_shrub_texture_packets", "world_shrub_lighting",
+           "world_shrub_end", "world_tfrag_pass", "world_tfrag_cull", "world_tfrag_packets", "world_tfrag_visible_textures",
+           "world_tfrag_texture_packets", "world_tfrag_lighting", "world_tfrag_end", "world_tie_pass", "world_tie_cull",
+           "world_tie_packets", "world_tie_texture_packets", "world_tie_stage_spr", "world_tie_chain_a", "world_tie_chain_b",
+           "tie_chain_sub1", "tie_chain_sub2", "tie_wait_from_spr", "world_tie_lighting", "world_tie_end")
 
 
 _WORDS = {}
@@ -171,7 +283,11 @@ def find_render(im):
 
 
 # a function whose code runs past its first `jr ra` (out-of-line blocks after it): its length in level01, in bytes
-EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x309128}
+EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x309128,
+          "world_tfrag_texture_packets": 0x360608 - 0x3603B8,
+          # (the tie pass's: hand-written stages with their own subroutines after their returns)
+          "world_tie_cull": 0x362070 - 0x3611F8, "world_tie_chain_a": 0x362C20 - 0x362070, "world_tie_chain_b": 0x3634E8 - 0x362C20,
+          "world_tie_stage_spr": 0x364060 - 0x363798, "world_tie_lighting": 0x365188 - 0x364060}
 
 
 def function(im, start, size=None):
@@ -206,12 +322,13 @@ def writes(i):
     return 0
 
 
-def refs(ins):
+def refs(ins, lui_of=None):
     """The addresses a function uses: [(index, kind, value)], kind 'abs' (a lui's address, completed by the
     instruction at index), 'gp' (an offset from gp), 'call' (a jal's target), 'der' (an address derived from one of
     those by an addiu / a move / a load's offset: compared as it is, but read back, so that what it reaches is checked
     against the table's other uses of that address); and the indices of the luis consumed.
-    The registers are followed along the forward branches (a lui in a branch's delay slot reaches its target)."""
+    The registers are followed along the forward branches (a lui in a branch's delay slot reaches its target).
+    `lui_of` (a dict), when given, gets for each 'abs' place the indices of the luis that may have set its register."""
     out, used = [], set()
     known = {}  # register -> (indices of the luis that may have set it, value, a lui's high half)
     pending = {}  # index -> the states branched there
@@ -242,6 +359,8 @@ def refs(ins):
                 a = (v + (i.imm if i.name == "ORI" else i.simm)) & 0xFFFFFFFF
                 out.append((k, "abs" if is_lui else "der", a))
                 used |= js
+                if lui_of is not None and is_lui:
+                    lui_of[k] = js
                 if i.name in ("ADDIU", "ORI"):
                     val = a
         elif i.name in ("DADDU", "ADDU", "OR") and i.rt == 0 and i.rs in known:  # (move: a lui's high half moves as one)
@@ -341,15 +460,25 @@ def derive(iso):
         for cname in CALLEES:
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
             size = EXTENT.get(cname)
-            ca, cb = compare(cname, function(ims[REF], la, size), function(ims[n], fns[la], size), REF, n)
+            fa = function(ims[REF], la, size)
+            ca, cb = compare(cname, fa, function(ims[n], fns[la], size), REF, n)
             for (k, kind, va), (_, _, vb) in zip(ca, cb):
-                if kind == "abs" and va >= 0x02000000 and va >> 28 != 1 and vb != va:  # (a constant, not an address)
+                if kind == "abs" and la <= va < fa[-1].pc + 4:  # (a code address of its own: a return address it stores)
+                    if vb - fns[la] != va - la:
+                        raise SystemExit("image_table: %s: %s: its code address +0x%x is +0x%x" % (n, cname, va - la, vb - fns[la]))
+                    continue
+                if kind == "abs" and (va >= 0x02000000 and va >> 28 != 1 or va in CONSTANTS) and vb != va:  # (a constant)
                     raise SystemExit("image_table: %s: %s: level01's constant %08x is %08x" % (n, cname, va, vb))
+                if kind == "abs" and va in CONSTANTS:
+                    continue
                 if kind in ("abs", "der") and addr.setdefault(va, vb) != vb:
                     raise SystemExit("image_table: %s: level01's %08x is %08x and %08x" % (n, va, addr[va], vb))
                 if kind == "gp":
                     gp_pairs.append((va, vb))
-                if kind == "call":
+                if kind == "call" and la <= va < fa[-1].pc + 4:  # (its own subroutine: at the same offset)
+                    if vb - fns[la] != va - la:
+                        raise SystemExit("image_table: %s: %s: its subroutine +0x%x is +0x%x" % (n, cname, va - la, vb - fns[la]))
+                elif kind == "call":
                     callee(va, vb)
         table[n] = (starts[n], addr, gp_pairs, fns, calls)
     # gp: level01's (0x1aeff0, the resident code's) and each image's, from the places that use one address both ways
@@ -368,6 +497,10 @@ def derive(iso):
             a1 = (gp_ref + va) & 0xFFFFFFFF
             if addr.setdefault(a1, (gp + vb) & 0xFFFFFFFF) != (gp + vb) & 0xFFFFFFFF:
                 raise SystemExit("image_table: %s: level01's gp%+x is %08x and gp%+x" % (n, va, addr[a1], vb))
+        for va, vb in addr.items():  # (the blocks: each address in one at its offset)
+            for base, size in BLOCKS.items():
+                if base < va < base + size and (base not in addr or addr[base] + (va - base) != vb):
+                    raise SystemExit("image_table: %s: level01's %08x (block %08x +0x%x) is %08x" % (n, va, base, va - base, vb))
         missing = [hex(a) for a in GLOBALS if a not in addr]
         if missing:
             raise SystemExit("image_table: %s: not found: %s" % (n, missing))

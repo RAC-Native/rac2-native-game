@@ -49,6 +49,37 @@ void moby_pass_start(Ctx& c);
 void moby_pass_end(Ctx& c);
 void moby_draw_list(Ctx& c);
 void moby_pass_register();
+// world_shrub.cpp: the shrub pass (render_frame's flag 8), its cull, packets, lighting and end, every image's copy
+void world_shrub_pass(Ctx& c);
+void world_shrub_cull(Ctx& c);
+void world_shrub_packets(Ctx& c);
+void world_shrub_texture_packets(Ctx& c);
+void world_shrub_lighting(Ctx& c);
+void world_shrub_end(Ctx& c);
+void world_shrub_register();
+// world_tfrag.cpp: the tfrag pass (render_frame's flag 2) and its parts, every image's copy
+void world_tfrag_pass(Ctx& c);
+void world_tfrag_cull(Ctx& c);
+void world_tfrag_packets(Ctx& c);
+void world_tfrag_visible_textures(Ctx& c);
+void world_tfrag_texture_packets(Ctx& c);
+void world_tfrag_lighting(Ctx& c);
+void world_tfrag_end(Ctx& c);
+void world_tfrag_register();
+// world_tie.cpp: the tie pass (render_frame's flag 4), its parts and RC2's three stages, every image's copy
+void world_tie_pass(Ctx& c);
+void world_tie_cull(Ctx& c);
+void world_tie_packets(Ctx& c);
+void world_tie_texture_packets(Ctx& c);
+void world_tie_stage_spr(Ctx& c);
+void world_tie_chain_a(Ctx& c);
+void world_tie_chain_b(Ctx& c);
+void tie_chain_sub1(Ctx& c);
+void tie_chain_sub2(Ctx& c);
+void tie_wait_from_spr(Ctx& c);
+void world_tie_lighting(Ctx& c);
+void world_tie_end(Ctx& c);
+void world_tie_register();
 
 // All of them in place of the generated functions (after the images are registered).
 void ports_register();

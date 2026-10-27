@@ -66,9 +66,9 @@ void moby_pass_start(Ctx& c) {
     f.call(0x44, t.f.gs_write);
     const uint32_t cur = rd<uint32_t>(g.packet_cursor);
     const uint32_t limit = rd<uint32_t>(g.packet_end) + 0xffff0000u;
-    const uint32_t word = rd<uint32_t>(g.moby_word_src), out = rd<uint32_t>(g.moby_records);
+    const uint32_t word = rd<uint32_t>(g.tex_base_start), out = rd<uint32_t>(g.moby_records);
     wr<uint32_t>(g.moby_chain, cur);
-    wr<uint32_t>(g.moby_word, word);
+    wr<uint32_t>(g.tex_base, word);
     wr<uint32_t>(g.packet_cursor, cur + 0x10);
     wr<uint32_t>(g.packet_limit, limit);
     wr<uint32_t>(g.moby_out, out);
