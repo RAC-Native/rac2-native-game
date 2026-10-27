@@ -65,10 +65,16 @@ int main(int argc, char** argv) {
     }
     std::string error;
 #if RAC2_HAVE_GPU_GS
-    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one
+    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one; =metal: on Metal (macOS)
     std::unique_ptr<rac2::render::GsRenderer> gpu_gs;
-    if (const char* e = std::getenv("RAC2_GPU_GS"); e != nullptr && std::atoi(e) != 0) {
+    const char* gpu_e = std::getenv("RAC2_GPU_GS");
+    const bool gpu_metal = gpu_e != nullptr && std::strcmp(gpu_e, "metal") == 0;
+    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal)) {
+#ifdef __APPLE__
+        gpu_gs = gpu_metal ? rac2::render::create_headless_metal_gs(error) : rac2::render::create_headless_vulkan_gs(error);
+#else
         gpu_gs = rac2::render::create_headless_vulkan_gs(error);
+#endif
         if (gpu_gs == nullptr) {
             std::fprintf(stderr, "rac2-boot: the GPU GS: %s\n", error.c_str());
             return 1;

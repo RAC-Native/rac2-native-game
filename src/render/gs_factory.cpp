@@ -8,8 +8,12 @@ std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error
     case Api::Vulkan:
         return create_vulkan_gs(renderer, error);
     case Api::Metal:
-        error = "Metal has no GS on the GPU yet";
+#ifdef __APPLE__
+        return create_metal_gs(renderer, error);
+#else
+        error = "Metal is macOS's";
         return nullptr;
+#endif
     }
     error = "unknown graphics API";
     return nullptr;

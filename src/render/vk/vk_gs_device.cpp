@@ -377,9 +377,10 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     fdl.bindingCount = 1;
     fdl.pBindings = &fbb;
     // set 2: tie.vert's buffers (the templates' vertices, the slot's instances, the check buffer)
-    VkDescriptorSetLayoutBinding tb[3] = {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-                                          {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-                                          {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
+    // (bindings 1-3: Metal's buffers 1-3 too, after the push constants' 0 -- cmake/msl.cmake's --msl-decoration-binding)
+    VkDescriptorSetLayoutBinding tb[3] = {{1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+                                          {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+                                          {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
     auto tdl = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
     tdl.bindingCount = 3;
     tdl.pBindings = tb;
@@ -474,7 +475,7 @@ bool VkGsDevice::set_tie_buffers(int slot, GsBuffer* templates, GsBuffer* instan
     for (std::uint32_t i = 0; i < 3; ++i) {
         w[i] = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
         w[i].dstSet = s.tie_set;
-        w[i].dstBinding = i;
+        w[i].dstBinding = i + 1;
         w[i].descriptorCount = 1;
         w[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         w[i].pBufferInfo = &bi[i];

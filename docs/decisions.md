@@ -39,7 +39,7 @@ Metal backend can be added later without changing anything else.
 *Update (the Metal backend):* macOS gains a native Metal renderer (`src/render/metal/`), chosen with
 `RAC2_RENDERER=metal`; Vulkan stays the default until the GS draws on Metal too. `src/render/backend.h` picks the
 API, the window's flags and the renderer; `create_gpu_gs` (`src/render/gs_factory.cpp`) makes the GPU GS for it,
-and on Metal falls back to the software GS for now. The shaders keep one source: glslc makes the SPIR-V for
+and on Metal falls back to the software GS for now (until the update below). The shaders keep one source: glslc makes the SPIR-V for
 Vulkan, and at build time SPIRV-Cross turns it into MSL (`cmake/msl.cmake`), embedded in the binary and compiled
 by the Metal device at start. The plan: the Metal renderer (window, picture, FXAA, overlay, vsync); then VkGs
 split into a GS core and a Vulkan device, proved by identical frame dumps; then a Metal device for the core; then
@@ -53,6 +53,19 @@ commands. `src/render/vk/vk_gs_device.cpp` is the Vulkan one. The split was chec
 new GS side by side in one process on the same primitives (rac2-boot, twelve runs over ten levels at scales 1 to
 3, with and without local read and the ties' GPU vertices): the local memory after every read-back was the same
 byte for byte.
+
+*Update (the GS on Metal):* `src/render/metal/metal_gs_device.mm` is the core's Metal device, on the Metal renderer's
+queue (`RAC2_RENDERER=metal` now draws the GS on the GPU; rac2-boot takes `RAC2_GPU_GS=metal`). It runs the Vulkan
+device's shaders as SPIRV-Cross translates them (`--msl-decoration-binding`; the subpass inputs read by framebuffer
+fetch), compiled as MoltenVK compiles them: fast math, except the ties' vertex shaders, which declare
+SignedZeroInfNanPreserve. Its scaled copies (the frames between scales) are a small shader doing what
+`vkCmdBlitImage` with nearest filtering specifies. Checked as the split was, the Vulkan and the Metal GS side by side
+in one process (fourteen runs): at scale 1 the local memory after every read-back is the same byte for byte; at
+scales 2 and 3 a few pixels differ, all from primitives reading their target (gs_fetch / gs_dst.frag), and none once
+each such primitive is a draw of its own. The core keeps a batch's primitives from covering a pixel twice by the GS's
+pixel centres; at a higher scale two of them can still meet in a pixel between those centres, and there the Vulkan
+device's input attachment reads what was there before the draw, Metal's framebuffer fetch what the earlier primitive
+drew (the GS's order).
 
 ## ADR 3: macOS arm64 is the first target
 

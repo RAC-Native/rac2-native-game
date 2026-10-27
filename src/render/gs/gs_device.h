@@ -1,6 +1,6 @@
 // The GS on the GPU in two halves: the core (gs_core.cpp) holds the GS's semantics -- which frames of the local memory
 // the GPU holds, the memory kept in step with them, each primitive's state, the batches -- and a device, one per
-// graphics API (vk/vk_gs_device.cpp), owns the GPU's objects and records the few operations the core asks of it.
+// graphics API (vk/vk_gs_device.cpp, metal/metal_gs_device.mm), owns the GPU's objects and records the few operations the core asks of it.
 //
 // Everything here runs on the drawing's thread. The core decides what to draw and when; a device decides nothing:
 // it only turns each call into its API's commands, in the order the calls come.

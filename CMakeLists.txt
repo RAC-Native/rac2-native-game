@@ -239,6 +239,19 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_include_directories(rac2_render_gs PUBLIC src)
     target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler PRIVATE Vulkan::Vulkan rac2_render_shaders)
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
+    if(APPLE)  # (the GS's Metal device: the same shaders, their subpass inputs read by framebuffer fetch; bindings as numbered)
+        rac2_add_msl(rac2_gs_msl FLAGS --msl-version 20300 --msl-framebuffer-fetch --msl-decoration-binding SOURCES
+            src/render/vk/shaders/gs.vert
+            src/render/vk/shaders/gs.frag
+            src/render/vk/shaders/gs_fetch.frag
+            src/render/vk/shaders/gs_dst.frag
+            src/render/vk/shaders/tie.vert
+            src/render/vk/shaders/tie_check.vert
+        )
+        target_sources(rac2_render_gs PRIVATE src/render/metal/metal_gs_device.mm)
+        set_source_files_properties(src/render/metal/metal_gs_device.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-Wno-overlength-strings")
+        target_link_libraries(rac2_render_gs PRIVATE rac2_gs_msl rac2_render "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+    endif()
     # the graphics settings in the game's menu (src/host/graphics_menu.h), with their font
     include(cmake/embed.cmake)
     rac2_embed_file(${CMAKE_BINARY_DIR}/font_roboto.cpp rac2_font_roboto ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf)

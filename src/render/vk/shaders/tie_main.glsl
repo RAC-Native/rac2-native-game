@@ -13,12 +13,12 @@ layout(location = 0) in uvec2 in_ref;
 #endif
 
 // the templates' vertices: three quadwords each (the position, its w 1 when it morphs; the delta; s t q), the operands' bits
-layout(std430, set = 2, binding = 0) readonly buffer Templates { uvec4 tv[]; };
+layout(std430, set = 2, binding = 1) readonly buffer Templates { uvec4 tv[]; };
 // the instances: the rows (0..2 as operands, 3 clamped), then (the morph factor, the fog, the template's first quadword,
 // the colours' first word), then the colours (RGBA8) four to a quadword
-layout(std430, set = 2, binding = 1) readonly buffer Instances { uvec4 inst[]; };
+layout(std430, set = 2, binding = 2) readonly buffer Instances { uvec4 inst[]; };
 #ifdef CHECK
-layout(std430, set = 2, binding = 2) writeonly buffer Check { uvec4 chk[]; };
+layout(std430, set = 2, binding = 3) writeonly buffer Check { uvec4 chk[]; };
 #endif
 
 layout(push_constant) uniform Push {

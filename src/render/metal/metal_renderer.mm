@@ -80,6 +80,8 @@ public:
 
     std::string_view device_name() const override { return device_name_; }
     Api api() const override { return Api::Metal; }
+    id<MTLDevice> device() const { return device_; }
+    id<MTLCommandQueue> queue() const { return queue_; }
 
 private:
     // One frame slot: what frame N needs until the GPU has finished with it.
@@ -432,6 +434,14 @@ void MetalRenderer::imgui_new_frame() {
 }
 
 }  // namespace
+
+bool metal_context(Renderer& renderer, MtlContext& out) {
+    auto* m = dynamic_cast<MetalRenderer*>(&renderer);
+    if (m == nullptr) return false;
+    out.device = (__bridge void*)m->device();
+    out.queue = (__bridge void*)m->queue();
+    return true;
+}
 
 std::unique_ptr<Renderer> create_metal_renderer(SDL_Window* window, std::string& error) {
     auto r = std::make_unique<MetalRenderer>(window);

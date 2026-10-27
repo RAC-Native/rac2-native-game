@@ -31,4 +31,11 @@ std::unique_ptr<GsRenderer> create_vulkan_gs(Renderer& renderer, std::string& er
 // The Vulkan GS on a device of its own, without a window (src/render/vk/vk_headless.cpp: rac2-boot RAC2_GPU_GS=1).
 std::unique_ptr<GsRenderer> create_headless_vulkan_gs(std::string& error);
 
+#ifdef __APPLE__
+// The Metal GS (src/render/metal/metal_gs_device.mm), on the device and queue of `renderer` (a Metal renderer), or on a
+// device of its own without a window (rac2-boot RAC2_GPU_GS=metal).
+std::unique_ptr<GsRenderer> create_metal_gs(Renderer& renderer, std::string& error);
+std::unique_ptr<GsRenderer> create_headless_metal_gs(std::string& error);
+#endif
+
 }  // namespace rac2::render

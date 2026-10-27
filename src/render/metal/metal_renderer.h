@@ -20,4 +20,12 @@ struct MtlPicture {
     void* texture = nullptr;
 };
 
+// The device and the queue of a renderer made by create_metal_renderer (bridged, not retained); false for another renderer.
+// The GS on the GPU (metal_gs_device.mm) records on the same queue, so its pictures are drawn after it.
+struct MtlContext {
+    void* device = nullptr;
+    void* queue = nullptr;
+};
+bool metal_context(Renderer& renderer, MtlContext& out);
+
 }  // namespace rac2::render
