@@ -71,6 +71,10 @@ int moby_mode();
 // the moby's chain data written, VU0's matrices left as the game's skinning leaves them, `next` the record after it.
 // False (nothing written) when it is not one the reference does: a shadow mesh, a part it cannot decode.
 bool moby_skin_record(uint32_t rec, uint32_t* next);
+// (the skinning skipped, RAC2_MOBY_SKIP, src/game/moby_joints.cpp) what the skinning writes of ring record `rec`'s chain that is
+// not its vertices: the bytes after each part's positions and colours to their quadwords' ends, which the VIF reads as its codes
+// (NOPs: left as they were, they are the last frame's data and the VIF reads commands there)
+void moby_skin_pads(uint32_t rec);
 // (mode 3) the reference's result for `rec` worked out (nothing written); after the game's skinning ran, compare()
 void moby_skin_verify_begin(uint32_t rec);
 void moby_skin_verify_end(uint32_t next);

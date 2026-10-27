@@ -376,6 +376,20 @@ void pad_after(uint32_t at, size_t bytes, bool positions) {
     if (positions && pad >= 2) p[0] = 1;
 }
 
+void moby_skin_pads(uint32_t rec) {
+    const uint8_t* r = ram(rec);
+    const uint32_t count = rd<uint16_t>(r, 0);
+    for (uint32_t k = 0; k < count && k < 255; ++k) {
+        const uint32_t w1 = rd<uint32_t>(r, 0xc4 + 8 * k);
+        const uint8_t* tag_pos = ram(w1 - 0x20);
+        const uint32_t vp = rd<uint32_t>(tag_pos, 12), vc = rd<uint32_t>(ram(w1 - 0x10), 12);
+        if ((vp >> 24 & 0x6f) != 0x69 || (vc >> 24 & 0x6f) != 0x6e) continue;
+        const uint32_t np = ((vp >> 16) & 0xff) != 0 ? (vp >> 16) & 0xff : 256, nc = ((vc >> 16) & 0xff) != 0 ? (vc >> 16) & 0xff : 256;
+        pad_after(rd<uint32_t>(tag_pos, 4), size_t{np} * 6, true);
+        pad_after(w1, size_t{nc} * 4, false);
+    }
+}
+
 bool moby_skin_record(uint32_t rec, uint32_t* next) {
     thread_local RecordResult res;
     if (!skin_record(rec, res) || res.shadow) return false;

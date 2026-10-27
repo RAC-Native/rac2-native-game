@@ -2089,7 +2089,7 @@ std::uint32_t VkGs::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
                 skin_at = it->second;
             }
         }
-        const VkDeviceSize bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 2 * n : 0)) * 16;
+        const VkDeviceSize bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 1 + 2 * n : 0)) * 16;
         if (s.tie_off + bytes > s.tie_inst.size || d.mv.size() < n * 8 || d.col.size() < n) return UINT32_MAX;
         std::uint8_t* q = s.tie_inst.ptr + s.tie_off;
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q), d.m.r0);
@@ -2106,7 +2106,9 @@ std::uint32_t VkGs::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         std::memcpy(q + 112, d.mv.data(), n * 32);
         std::memcpy(q + 112 + n * 32, d.col.data(), n * 4);
         if (nat != nullptr) {
-            std::memcpy(s.tie_inst.ptr + std::size_t{geom_at} * 16, nat->geom.data(), n * 32);
+            // (the geometry's first quadword: a clipping chunk's clip scale; then two quadwords an occurrence)
+            std::memcpy(s.tie_inst.ptr + std::size_t{geom_at} * 16, nat->clip_scale, 16);
+            std::memcpy(s.tie_inst.ptr + std::size_t{geom_at} * 16 + 16, nat->geom.data(), n * 32);
             ++st_moby_native_;
         }
         s.tie_off += bytes;

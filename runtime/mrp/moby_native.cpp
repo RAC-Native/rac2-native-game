@@ -63,13 +63,13 @@ void moby_native_report() {
     std::fprintf(stderr,
                  "[mrp-mobys] %llu marks; %llu chunks: %llu drawn natively (%llu of them clipping starts), left to the records: %llu outside a "
                  "marked moby, %llu of a moby without its pose (a shadow mesh's record, or not skinned), %llu past its parts, %llu a part not resolved, %llu no template; "
-                 "%llu occurrences not sent by their part (VU1's memory's)\n",
+                 "%llu occurrences not sent by their part (VU1's memory's); %llu not drawn (the skinning skipped, not resolved)\n",
                  static_cast<unsigned long long>(c.marks.load()), static_cast<unsigned long long>(c.chunks.load()),
                  static_cast<unsigned long long>(c.native.load()), static_cast<unsigned long long>(c.clip.load()),
                  static_cast<unsigned long long>(c.no_moby.load()), static_cast<unsigned long long>(c.no_pose.load()),
                  static_cast<unsigned long long>(c.no_part.load()),
                  static_cast<unsigned long long>(c.unresolved.load()), static_cast<unsigned long long>(c.no_template.load()),
-                 static_cast<unsigned long long>(c.from_memory.load()));
+                 static_cast<unsigned long long>(c.from_memory.load()), static_cast<unsigned long long>(c.dropped.load()));
 }
 
 }  // namespace rac2::mrp

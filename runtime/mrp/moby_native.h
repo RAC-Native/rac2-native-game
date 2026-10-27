@@ -79,6 +79,7 @@ struct MobyNativeChunk {
     std::shared_ptr<const MobyNativeSkin> skin;
     uint64_t skin_serial = 0;
     bool clip = false;  // (the clipping start 0x00a's chunk: its vertices may lie behind the camera, clipped by the GPU)
+    uint32_t clip_scale[4] = {};  // (a clipping chunk's: B+650, the clip vector's scale -- 0x00a clips |x k.x|, |y k.y|, |z k.z| to |w k.w|)
     std::vector<uint32_t> geom;
 };
 
@@ -100,7 +101,7 @@ extern MobyNativeAt g_moby_native_at;
 
 // (testing) the counts: chunks native, left to the records, and why (RAC2_MRP_STATS / at exit)
 struct MobyNativeCounts {
-    std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, from_memory{0}, unresolved{0}, no_template{0};
+    std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, from_memory{0}, dropped{0}, unresolved{0}, no_template{0};
 };
 MobyNativeCounts& moby_native_counts();
 void moby_native_report();

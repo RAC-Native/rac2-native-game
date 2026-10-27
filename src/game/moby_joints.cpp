@@ -13,6 +13,8 @@
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 
+#include <runtime/mrp/moby_mrp.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -80,6 +82,7 @@ void moby_skin_all(Ctx& c) {
         const uint32_t next = g_moby_skip.skinning ? g_moby_skip.next(rec) : 0;
         if (next != 0 && !g_moby_skip.verify) {
             c.set32(2, static_cast<int32_t>(next));  // (host: the skinning skipped, the next record from the draw loop's)
+            mrp::moby_skin_pads(rec);  // (host: but the chain's NOPs after the vertices written, as the skinning writes them)
         } else {
             rc::call(c, t.f.moby_skin);
             if (next != 0) g_moby_skip.checked(next, c.r32(2));

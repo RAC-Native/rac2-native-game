@@ -427,6 +427,7 @@ bool VulkanRenderer::create_device(std::string& error) {
     VkPhysicalDeviceFeatures features{};
     features.dualSrcBlend = supported.dualSrcBlend;
     features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
+    features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)
 
     // local read (framebuffer fetch): the GS's primitives that sample their own target pixel by pixel (src/render/vk/vk_gs.cpp)
     auto lr = vk_struct<VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR);

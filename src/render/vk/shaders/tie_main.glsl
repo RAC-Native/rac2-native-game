@@ -32,6 +32,9 @@ layout(push_constant) uniform Push {
 layout(location = 0) noperspective out vec4 v_color;
 layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
+#ifdef MRP
+out float gl_ClipDistance[6];  // (a native moby's clipping chunk: 0x00a's planes)
+#endif
 
 // a result clamped
 uvec4 clampv(uvec4 v) {
@@ -226,7 +229,7 @@ void main() {
     float ww = 1.0;  // (MRP: the vertex's w, its depth's)
     bool nat = false, nclip = false;  // (a native moby's vertex; a clipping chunk's)
     uint ncol = 0u;
-    vec4 nclipv = vec4(0.0);
+    vec4 nclipv = vec4(0.0), nclipk = vec4(0.0);
     if ((h.z & 0x80000000u) != 0u) {
         // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
         // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
@@ -237,20 +240,21 @@ void main() {
             uvec4 h2 = inst[ib + 6u];
             ivec3 sq;
             uint sc;
-            uvec4 g0 = inst[h2.z + 2u * oc];
+            uvec4 g0 = inst[h2.z + 1u + 2u * oc];
             if ((g0.w & 0x1000000u) == 0u) {
-                nat_slot(h2.y, g0, inst[h2.z + 2u * oc + 1u], sq, sc);
+                nat_slot(h2.y, g0, inst[h2.z + 2u + 2u * oc], sq, sc);
                 pi.xyz = uvec3(sq);
             }
-            uvec4 c0 = inst[h2.z + 2u * cid];
+            uvec4 c0 = inst[h2.z + 1u + 2u * cid];
             if ((c0.w & 0x1000000u) == 0u) {
-                if (cid != oc || (g0.w & 0x1000000u) != 0u) nat_slot(h2.y, c0, inst[h2.z + 2u * cid + 1u], sq, sc);  // (flat: another's colour)
+                if (cid != oc || (g0.w & 0x1000000u) != 0u) nat_slot(h2.y, c0, inst[h2.z + 2u + 2u * cid], sq, sc);  // (flat: another's colour)
                 ncol = sc;
             } else {
                 ncol = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
             }
             nat = true;
             nclip = (h2.w & 1u) != 0u;
+            nclipk = uintBitsToFloat(inst[h2.z]);
         }
         vec4 pos = f4(cop4(u4(vec4(ivec4(pi)))));
         vec4 stq = f4(cop4(clampv(u4(fmulv(vec4(ivec4(si)), vec4(uintBitsToFloat(0x39800000u)))))));
@@ -321,6 +325,16 @@ void main() {
         vec2 pw = vec2(float(int(fx)), float(int(fy))) / 16.0 - xo;
         vec2 ph = wq > 0.0 ? (pw + 0.5) * wq : nclipv.xy + (off.xy - xo + 0.5) * wq;
         gl_Position = vec4(ph * pc.target.xy - wq, pc.target.w / max(abs(num), 1e-30), wq);
+        // 0x00a's clipping: CLIP of the clip vector times the scale, |x k.x|, |y k.y|, |z k.z| against |w k.w| -- for a vertex in
+        // front w's sign is num's, so the planes are linear: sign(num k.w) w k.w -+ x k.x
+        precise vec4 cv = nclipv * nclipk;
+        float aw = (num * nclipk.w < 0.0 ? -1.0 : 1.0) * cv.w;
+        for (int l = 0; l < 3; ++l) {
+            gl_ClipDistance[2 * l] = aw - cv[l];
+            gl_ClipDistance[2 * l + 1] = aw + cv[l];
+        }
+    } else {
+        for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
     }
 #else
     gl_Position = vec4((p + 0.5) * pc.target.xy - 1.0, min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);

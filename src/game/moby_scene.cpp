@@ -2,6 +2,8 @@
 #include "game/moby_draw.h"
 #include "game/moby_native.h"
 
+#include <runtime/mrp/moby_native.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -90,8 +92,7 @@ void moby_scene_init() {
         // (the skinning's part only when the GS path does not draw the moby chains -- the MRP drawing the mobys,
         // RAC2_MRP_MOBYS=native --: the replica's VU1 moby program otherwise reads vertices never written, and its
         // primitives grew the process past 40 GB)
-        const char* native = std::getenv("RAC2_MRP_MOBYS");
-        const bool mobys_native = native != nullptr && std::strcmp(native, "native") == 0;
+        const bool mobys_native = mrp::moby_native_on();
         g_moby_skip.skinning = (p & 1) != 0 && mobys_native;
         if ((p & 1) != 0 && !mobys_native)
             std::fprintf(stderr, "[moby-skip] the skinning kept: the moby chains are the replica's (RAC2_MRP_MOBYS=native skips it)\n");
