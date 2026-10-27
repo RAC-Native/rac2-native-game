@@ -32,7 +32,7 @@
 #include <vector>
 
 int main(int argc, char** argv) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) && RAC2_HAVE_VULKAN  // (RAC2_GPU_GS=vulkan on macOS)
     // (MoltenVK, read when it loads) fast math only for the shaders that allow it: the ties' vertex shader works the VU's
     // arithmetic out exactly
     setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
@@ -65,16 +65,17 @@ int main(int argc, char** argv) {
     }
     std::string error;
 #if RAC2_HAVE_GPU_GS
-    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one; =metal: on Metal (macOS)
+    // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one, on the window's API (Metal on macOS, else
+    // Vulkan); =metal / =vulkan: on that one (Vulkan on macOS: a build with MoltenVK)
     std::unique_ptr<rac2::render::GsRenderer> gpu_gs;
     const char* gpu_e = std::getenv("RAC2_GPU_GS");
     const bool gpu_metal = gpu_e != nullptr && std::strcmp(gpu_e, "metal") == 0;
-    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal)) {
-#ifdef __APPLE__
-        gpu_gs = gpu_metal ? rac2::render::create_headless_metal_gs(error) : rac2::render::create_headless_vulkan_gs(error);
-#else
-        gpu_gs = rac2::render::create_headless_vulkan_gs(error);
-#endif
+    const bool gpu_vulkan = gpu_e != nullptr && std::strcmp(gpu_e, "vulkan") == 0;
+    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal || gpu_vulkan)) {
+        const rac2::render::Api api = gpu_metal    ? rac2::render::Api::Metal
+                                      : gpu_vulkan ? rac2::render::Api::Vulkan
+                                                   : rac2::render::default_api();
+        gpu_gs = rac2::render::create_headless_gs(api, error);
         if (gpu_gs == nullptr) {
             std::fprintf(stderr, "rac2-boot: the GPU GS: %s\n", error.c_str());
             return 1;

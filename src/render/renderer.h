@@ -8,6 +8,8 @@ namespace rac2::render {
 
 // The graphics API behind a renderer (src/render/backend.h chooses it).
 enum class Api { Vulkan, Metal };
+// The API a run draws with by default: Metal on macOS, Vulkan elsewhere (src/render/backend.cpp).
+Api default_api();
 
 // A colour with linear components in [0, 1] (written to the swapchain as they are, no sRGB curve: the
 // PS2's output is already gamma-encoded).

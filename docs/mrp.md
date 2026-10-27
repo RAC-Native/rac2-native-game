@@ -58,7 +58,7 @@ before writing them).
    instance's record per frame, and one 8-byte reference per output vertex (instance, vertex | its colour's vertex
    << 16). The vertex shader works the vertex out as the VU does: IEEE single rounding, no fused multiply-add,
    operands without denormals or infinities, results clamped, 1/w correctly rounded (`SignedZeroInfNanPreserve`;
-   MoltenVK's fast math set to 2 in `main`).
+   on Metal compiled without fast math, on MoltenVK its fast math set to 2 in `main`).
 
 Instances whose alpha is not 0x80 are left to the generated port (the program rewrites their colours first).
 

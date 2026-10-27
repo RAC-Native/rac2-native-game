@@ -399,7 +399,7 @@ int run(const Options& opt) {
             }
         }
     }
-    const render::Api api = render::choose_api();  // (RAC2_RENDERER=vulkan / metal)
+    const render::Api api = render::choose_api();  // (RAC2_RENDERER=metal / vulkan; Metal on macOS, else Vulkan)
     SDL_Window* window = SDL_CreateWindow("Ratchet & Clank: Going Commando — rac2-native", win_w, win_h,
                                           render::window_flags(api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
@@ -616,7 +616,7 @@ int main(int argc, char** argv) {
     // MoltenVK: submits encoded on its own thread. Synchronous (its default), a submit or present under the shared
     // queue lock waits for a drawable, and the game thread's GS submits wait for the display (40 vsync/s, not 48).
     // MoltenVK reads it once, when it loads (SDL may load it early): first thing. A value already set wins.
-#if defined(__APPLE__)
+#if defined(__APPLE__) && RAC2_HAVE_VULKAN  // (RAC2_RENDERER=vulkan on macOS)
     setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
     // fast math only for the shaders that allow it: the ties' vertex shader works the VU's arithmetic out exactly
     setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);

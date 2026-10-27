@@ -25,9 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the build's dependencies
-        run: brew install cmake ninja molten-vk vulkan-loader vulkan-headers glslang shaderc sdl3 ffmpeg
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        run: brew install cmake ninja shaderc sdl3 ffmpeg
+      - name: Configure  # (Metal alone, as the setup builds it: no MoltenVK)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DRAC2_VULKAN=OFF
       - name: Build
         run: cmake --build build -j 4
       - name: Tests

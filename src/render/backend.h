@@ -10,7 +10,8 @@
 
 namespace rac2::render {
 
-// The API this run draws with: RAC2_RENDERER=vulkan or =metal (macOS) when set, else Vulkan (MoltenVK on macOS).
+// The API this run draws with: RAC2_RENDERER=metal (macOS) or =vulkan (a build with Vulkan: elsewhere always, on macOS
+// when MoltenVK was found, cmake's RAC2_VULKAN) when set, else default_api().
 Api choose_api();
 // Its name, for logs ("Vulkan", "Metal").
 const char* api_name(Api api);

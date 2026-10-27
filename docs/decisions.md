@@ -67,6 +67,11 @@ pixel centres; at a higher scale two of them can still meet in a pixel between t
 device's input attachment reads what was there before the draw, Metal's framebuffer fetch what the earlier primitive
 drew (the GS's order).
 
+*Update (Metal the default on macOS):* the Mac draws through Metal: the window, the GS on the GPU, rac2-boot's
+`RAC2_GPU_GS=1` (the window's API; `=metal`, `=vulkan` choose). MoltenVK left the setup and the macOS CI: the Vulkan
+backend is built on macOS only where MoltenVK's loader is found (cmake's `RAC2_VULKAN`, on by then; off, nothing of
+Vulkan is compiled), to compare the two (`RAC2_RENDERER=vulkan`). Linux and Windows draw through Vulkan as before.
+
 ## ADR 3: macOS arm64 is the first target
 
 The macOS arm64 build differs from rac1-native's x86-64 Linux build in these places:

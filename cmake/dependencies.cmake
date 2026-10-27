@@ -1,5 +1,5 @@
 # Third-party libraries downloaded at configure time, each pinned to a release and checked against
-# its SHA-256 (THIRD_PARTY_NOTICES.md). System libraries: Vulkan (MoltenVK on macOS), FFmpeg.
+# its SHA-256 (THIRD_PARTY_NOTICES.md). System libraries: Vulkan (Linux, Windows; on macOS optional, MoltenVK), FFmpeg.
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
 

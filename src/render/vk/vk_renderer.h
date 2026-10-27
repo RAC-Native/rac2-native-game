@@ -1,4 +1,4 @@
-// The Vulkan backend of the renderer (MoltenVK on macOS): only its factory is public.
+// The Vulkan backend of the renderer (on macOS optional, MoltenVK: cmake's RAC2_VULKAN): only its factory is public.
 #pragma once
 
 #include "render/renderer.h"

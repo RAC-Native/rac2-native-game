@@ -224,8 +224,10 @@ DEPENDENCIES = [
 INSTALL = {"debian": "sudo apt install", "fedora": "sudo dnf install", "arch": "sudo pacman -S --needed"}
 DISTRO_NAME = {"debian": "Debian / Ubuntu", "fedora": "Fedora", "arch": "Arch"}
 
-# macOS: Homebrew's formulae (README.md); Vulkan through MoltenVK
-MACOS_FORMULAE = ["cmake", "ninja", "molten-vk", "vulkan-loader", "vulkan-headers", "glslang", "shaderc", "sdl3"]
+# macOS: Homebrew's formulae (README.md); Metal draws (the system's), the shaders compiled by shaderc's glslc and
+# translated at build time (cmake/msl.cmake). (molten-vk + vulkan-loader + vulkan-headers, when installed, add the
+# Vulkan backend: cmake's RAC2_VULKAN)
+MACOS_FORMULAE = ["cmake", "ninja", "shaderc", "sdl3"]
 MACOS_OPTIONAL = ["ffmpeg"]  # (the movies)
 
 # Windows: the MSYS2 CLANG64 environment's packages (tools/windows/toolchain.ps1 installs them for setup.cmd). The

@@ -20,13 +20,14 @@ game's pipeline (game, VU1 stage, GS replica, drawing) or the GPU, as a share of
 59.94 vsyncs a second, that is what holds it back.
 
 **The GPU.** A timestamp at the start and at the end of each command buffer, the GS's (`GsCore`, one per vsync and per
-flush) and the window's (the picture and the UI), read back when the command buffer's fence has signalled (the results
-are there: the profiler never waits for the GPU). The GS's upload command buffer is not timed. Where the kernel accounts
+flush) and the window's (the picture and the UI), read back when the command buffer's fence has signalled (Vulkan) or in
+its completed handler (Metal: the command buffer's GPU start and end times); the profiler never waits for the GPU. The GS's upload command buffer is not timed. Where the kernel accounts
 the GPU (Linux DRM: amdgpu, i915, xe), its figure is shown beside it as the check.
 
 **The resources.** Every thread's CPU time (the system's account, twice a second: also the threads that are not ours),
-the process's memory, the GPU's name and driver, its memory by `VK_EXT_memory_budget` (the device-local heaps, this
-process's use and budget) and, on Linux, the kernel's (VRAM, GTT).
+the process's memory, the GPU's name and driver, its memory by `VK_EXT_memory_budget` (Vulkan: the device-local heaps, this
+process's use and budget) or by the Metal device (what it has allocated, its recommended working set) and, on Linux,
+the kernel's (VRAM, GTT).
 
 Off (the tab closed, no overlay, no `RAC2_PROFILER_*`), each zone costs one relaxed atomic load and no timestamp is
 written.
