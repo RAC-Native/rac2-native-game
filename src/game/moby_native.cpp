@@ -377,7 +377,7 @@ void on_pose(uint32_t rec) {
     if (range.first == range.second) return;
     auto m = std::make_shared<mrp::MobyNativeMoby>();
     const uint32_t count = rd_<uint16_t>(rec);
-    if (count != 0 && count <= 64) {
+    if (count != 0 && count <= 255) {  // (the reference stops at 64: level 22's boss has 67, skinned by the game's code)
         auto skin = std::make_shared<mrp::MobyNativeSkin>();
         const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd_<uint16_t>(rec + 0x10)), 0x3800 / 0x40);
         skin->joints.resize(size_t{joints} * 16);

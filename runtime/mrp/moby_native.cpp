@@ -16,7 +16,7 @@ bool moby_native_on() {
         const char* r = std::getenv("RAC2_RENDERER");
         if (r == nullptr || std::string(r) != "mrp" || moby_draw_mode() != 1 || moby_mode() != 1) return false;
         const char* e = std::getenv("RAC2_MRP_MOBYS");
-        return e == nullptr || std::string(e) != "replica";
+        return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
     }();
     return on;
 }

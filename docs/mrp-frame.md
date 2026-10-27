@@ -231,3 +231,77 @@ What is left:
 `RAC2_DUMP_PICTURE=<dir>` (every `RAC2_DUMP_EVERY` vsyncs) writes the published picture: the window's, the MRP's
 included. The scripted runs diverge between two runs after about vsync 3,300 (even with `RAC2_GS_THREAD=0`), so an
 MRP frame cannot yet be compared with the replica's frame of another run there.
+
+## The mobys drawn natively
+
+In MRP mode every moby the draw loop drew is skinned, lit and transformed on the GPU (`RAC2_MRP_MOBYS=native`, the default;
+`=replica` the chunks' records with the CPU reference's vertices, as before; the debug menu's Rendering tab). rac1-native's
+`mrp_moby_renderer` is the model: its vertex shader is the VU0 skinning plus the VU1 program, its fragment side the GS's. Here the
+fragment side is VkGs's own (`gs.frag`: the texture function, the mip from the screen with the `.mrpt` full textures, fog, alpha test,
+blending), and the draws are VkGs's type-9 batches (the ties' path): consecutive groups of one state are one draw.
+
+**What each thread does** (`runtime/mrp/moby_native.h`):
+- **The game's thread** (`src/game/moby_native.cpp`). The draw observer (chained after the moby scene's) gives each moby's chain
+  range and ring record. The pose observer (`moby_joints.cpp`) gives, per record, the joints on the scratchpad, the light rows
+  (+0x40..+0xbf), the flat colour (+0xac) and the normal table (the scratchpad's 0x3800). Each part's vertex data is matched by
+  content with its class's packet in `mobys.mrpm`, the armors' or the gadgets' (an index of the parts' hashes, the files read when a
+  part is first met) and resolved into slots: the bind position, the normal, the VU0 matrix the slot is skinned with as one joint or
+  a blend of two or three, through the stores of the record's parts before it (rac1-native's `resolve_lod`), the vertex cache's
+  duplicates, the tail's flat colour. A record's resolution is kept by its parts.
+- **The mark.** When the DMA sends a moby's chain to VIF1 (`rc_gpu.cpp` `vif1_sink`, by the data's address or its REF tag's), a mark
+  goes ahead of it to the VU1 stage. The moby program's starts after it (0x00e and 0x00a) are the moby's parts, in order. An MSCAL in
+  the DMA tag that carries the mark is the moby before's last start: the mark counts from the start after it. Without that, about
+  one moby in ten took its predecessor's last chunk.
+- **The VU1 stage** (`vu1_moby.cpp`). A chunk of a marked moby goes on as its record (`mrp::TieDraw`) with the moby's pose and, per
+  occurrence (a vertex as the program works it out), its slot's geometry (two quadwords). Start 0x00a (the clipping start) uses
+  0x00e's template for the same chunk (built by running the generated port from 0x00e, `vu1::run_original_at`): the chunk drawn
+  natively, its strips clipped by the GPU, then the generated 0x00a run on VU1's state with its kicks dropped. The chunks after a
+  moby's last part (the effects the draw lists send through the moby program) stay the replica's.
+- **The drawing thread** (`vk_gs.cpp` `tie_record`, `tie_main.glsl`). The pose is written once a slot per moby (the light rows, the
+  joints), the normal table once; a native record's header (bit 30) points at it and at the occurrences' geometry. The shader:
+  - the matrix (a joint, or `M[j0] w0 + M[j1] w1 (+ M[j2] w2)`), the position `((R0 x + R1 y) + R2 z) + R3` truncated to 16 bits;
+  - the lighting: the normal from the table through rows 0..2, per light `max(d, d -|row 6|)`, rows 3..5 over `|n'|`, plus the tint
+    row 7, the float's low halfword times 0x80;
+  - all of it with the CPU reference's arithmetic: the game's thread rounds toward zero and flushes denormals, so each product and
+    sum is the round-to-nearest result stepped toward zero by its exact error (`fma`, the two-sum), the division and the square root
+    the largest value whose product does not pass the operand;
+  - then the moby program's transform as for the records (the products' order, `Q = num / w`, the fog), the depth from 1 / w;
+  - a clipping chunk's vertex in homogeneous coordinates (`w' = w / num`), so that the GPU clips what 0x00a clips.
+
+**Proof** (scripted runs of 5,000 vsyncs, `RAC2_MRP_TIE_VERIFY=1`: every vertex the shader made read back and compared with the
+CPU's, x y z fog s t q and colour, bit for bit; `mrp_tie_check.vert` in the MRP's frame; the native chunks' CPU vertices are the
+reference's skinning in VU1's memory):
+
+| level | vertices checked | different | chunks | drawn natively | clipping starts | left to the records |
+|---|---|---|---|---|---|---|
+| 1 | 137,173,626 | 0 | 204,278 | 195,713 (95.8 %) | 2,568 | 8,565 after a moby's last part |
+| 4 | 103,928,586 | 0 | 255,595 | 245,130 (95.9 %) | 10,863 | 10,204 after the last part, 261 parts not resolved |
+| 22 | 58,640,337 | 0 | 305,505 | 304,646 (99.7 %) | 11,581 | 859 after the last part |
+
+`RAC2_MRP_MOBYS_CHECK=1` checks the resolution on the game's thread: the resolved slots skinned there (the EE's rounding) against
+`skin_packet` from VU0's memory as it is: levels 1, 4, 22, 10.9 / 10.4 / 16.8 million slots, 0 differing. The vertices a part does
+not send (its positions' UNPACK) would be VU1's memory's, taken from the record (`kFromMemory`): none met.
+
+**Pictures** (1280 x 960, every 100 vsyncs from 3,300, native against replica): the scripted runs diverge between two runs, so only
+frames whose scene agrees compare. Where they do (level 4 at vsync 4,300 and 4,700: 0.3 % and 0.2 % of the pixels off by more than
+8; level 22 at 4,300..4,700: 0.5 %), the differences are the run's own (a scrolling sign's text, rain, a spinning bolt, the saving
+icon); the mobys are the same.
+
+**Time** (`RAC2_PROFILER_DUMP=600`, host frames 4,201..4,800, ms a vsync, replica -> native; the runs' frames differ):
+
+| level | vsyncs a second | game code | VU1 stage | GS replica | drawing | GPU |
+|---|---|---|---|---|---|---|
+| 1 | 136.9 -> 144.1 | 5.67 -> 6.03 | 4.41 -> 4.35 | 5.22 -> 4.91 | 5.97 -> 5.29 | 5.07 -> 4.65 |
+| 4 | 148.5 -> 123.6 | 6.43 -> 7.05 | 4.38 -> 4.53 | 3.64 -> 3.90 | 5.26 -> 6.33 | 4.90 -> 5.75 |
+| 22 | 137.0 -> 141.5 | 2.78 -> 2.88 | 3.11 -> 3.34 | 7.25 -> 7.02 | 6.76 -> 6.41 | 4.97 -> 4.95 |
+
+About the same: the CPU reference's skinning still runs (its chain data is the checks' reference and VU1's state), and the game's
+thread adds the pose's capture. The gain is the skinning's skip (`RAC2_MOBY_SKIP=1`, the next step), now possible since nothing
+drawn reads the skinned chain data. The resident memory: 516..596 MB.
+
+What is left:
+- **The skinning's skip** with the native mobys, proved by EE memory hashes as rac1-native's `g_moby_mrp_skip`.
+- **Back faces**: 0x00a culls them, the native clipping chunks draw them (hidden by the depth; seen only through a translucent moby).
+- **Batching**: VkGs's batches, not one multi-draw-indirect per frame with the textures in arrays (rac1-native's); the textures are
+  VkGs's decodes with the full `.mrpt` textures in their place.
+- **The parts not resolved** (level 4: 261 chunks, a slot reading a matrix or a cache entry of another record): the records' path.

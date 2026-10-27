@@ -88,7 +88,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
      game's, byte for byte, where headless runs are deterministic. On level 22 (rac2-boot unpaced) the game's code
      went from 1.72 to 1.41 ms a vsync (the game's thread 68 % to 56 % busy): the EE's and VU0's emulation gone, the
      skinning itself still on the CPU.
-   - *The mobys' vertices on the GPU* (next): the skinning, the lighting and the VU1 transform in VkGs's vertex
+   - *The mobys' vertices on the GPU* (done: docs/mrp-frame.md, "The mobys drawn natively"; `RAC2_MRP_MOBYS`): the skinning, the lighting and the VU1 transform in VkGs's vertex
      shader from the records, the chain's positions and colours no longer written.
    - *The tfrags on the GPU* (done): in the MRP's frame the records' vertices worked out by a compute shader on VkGs's device
      (`src/render/vk/vk_tfrag.cpp`, `shaders/mrp_tfrag.comp`, rac1-native's mrp_tfrag_gpu), the GS replica's packets left out:

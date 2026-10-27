@@ -171,6 +171,7 @@ struct StartSwitch {
 const char* const kOnOff[] = {"off", "on"};
 const char* const kTie[] = {"off (the generated port)", "on", "on, each packet checked against the program's"};
 const char* const kMoby[] = {"off (the game's skinning)", "on", "off, checked against it", "off, checked (every record)"};
+const char* const kMobysNative[] = {"replica (the records' vertices, the CPU's)", "native (skinned and lit on the GPU)"};
 const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
 const StartSwitch kStartSwitches[] = {
     {"Ties: drawn from templates and records", "RAC2_MRP_TIE", 1, kTie, 3},
@@ -180,6 +181,7 @@ const StartSwitch kStartSwitches[] = {
     {"Mobys: the hand port (start 0x00e)", "RAC2_VU1_MOBY", 1, kOnOff, 2},
     {"Mobys: drawn from records, the vertices on the GPU", "RAC2_MRP_MOBY_DRAW", -1, kMobyDraw, 3},
     {"Mobys: the skinning by the MRP's reference", "RAC2_MRP_MOBY", 0, kMoby, 4},
+    {"Mobys: drawn natively by the MRP", "RAC2_MRP_MOBYS", -1, kMobysNative, 2},
     {"VU1 hand ports (all)", "RAC2_VU1_HAND", 1, kOnOff, 2},
     {"GS: triangles of one state as one run", "RAC2_GS_RUNS", 1, kOnOff, 2},
     {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", 1, kOnOff, 2},
@@ -198,8 +200,10 @@ const StartState& started() {
         for (const StartSwitch& w : kStartSwitches) {
             const char* v = std::getenv(w.var);
             int d = w.dflt;
-            if (d < 0) d = st.renderer == "mrp" ? 1 : 0;  // (RAC2_MRP_MOBY_DRAW: on with the MRP's frame)
-            st.values.push_back(v != nullptr && *v != 0 ? std::atoi(v) : d);
+            if (d < 0) d = st.renderer == "mrp" ? 1 : 0;  // (RAC2_MRP_MOBY_DRAW, RAC2_MRP_MOBYS: on with the MRP's frame)
+            // (RAC2_MRP_MOBYS: native / replica, or 1 / 0)
+            const int named = v == nullptr ? -1 : std::strcmp(v, "native") == 0 ? 1 : std::strcmp(v, "replica") == 0 ? 0 : -1;
+            st.values.push_back(named >= 0 ? named : v != nullptr && *v != 0 ? std::atoi(v) : d);
         }
         return st;
     }();
