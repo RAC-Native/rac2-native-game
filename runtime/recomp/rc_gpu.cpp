@@ -9,6 +9,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
@@ -87,7 +88,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1033,8 +1034,114 @@ void tfrag_put(const mrp::TfragRecord& r) {
     g_gs_thread.gs_.put(Stage::kTfrag, head, 1, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
 }
 
+// --- the world's chain (runtime/mrp/world_chain.h) ---------------------------------------------------------------------
+// RAC2_MRP_WORLD_STATE_CHECK: the primitives' and records' hash per vsync (the GS stage's thread); with 2 the world's chain run
+// as on a VU1 and a GS of its own: at its start the state outside it kept and the world's own (as its last run left it) put in, at
+// its end the other way round
+uint64_t g_wcheck_hash = 0xcbf29ce484222325ull, g_wcheck_prims = 0, g_wcheck_vsync = 0;
+std::atomic<uint64_t> g_wcheck_runs{0};  // (the world's chain's runs the DMA's sink saw)
+inline void wmix(const void* p, size_t n) {
+    const auto* b = static_cast<const uint8_t*>(p);
+    for (size_t i = 0; i < n; ++i) g_wcheck_hash = (g_wcheck_hash ^ b[i]) * 0x100000001b3ull;
+}
+void world_check_prim_body(const gs::Primitive& p) {
+    ++g_wcheck_prims;
+    wmix(&p.type, sizeof p.type);
+    const gs::DrawState& st = p.st;
+    // (RAC2_MRP_WORLD_STATE_ALPHA=1: ALPHA as the blend reads it -- its selectors, FIX only when C selects it)
+    static const bool alpha_eff = std::getenv("RAC2_MRP_WORLD_STATE_ALPHA") != nullptr;
+    const uint64_t alpha = alpha_eff ? (st.alpha & 0xff) | (((st.alpha >> 4) & 3) == 2 ? st.alpha & 0xff00000000ull : 0) : st.alpha;
+    for (const uint64_t r : {st.prim, st.tex0, st.tex1, st.clamp, alpha, st.test, st.scissor, st.texa, st.fba, st.frame, st.zbuf, st.colclamp,
+                             st.pabe, st.fogcol, st.dthe, st.miptbp1, st.xyoffset})
+        wmix(&r, 8);
+    for (const gs::Vertex& v : p.v) {
+        const uint32_t c = v.r | v.g << 8 | v.b << 16 | static_cast<uint32_t>(v.a) << 24;
+        const float f[7] = {v.x, v.y, v.q, v.s, v.t, v.u, v.v};
+        wmix(f, sizeof f), wmix(&v.z, 4), wmix(&c, 4), wmix(&v.fog, 1);
+    }
+    if (p.type == 9 && p.tie != nullptr) {
+        const mrp::TieDraw& d = *p.tie;
+        wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.tie_group, 4);
+        if (d.t != nullptr) wmix(&d.t->hash, 8);
+        if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
+        if (!d.mv.empty()) wmix(d.mv.data(), d.mv.size() * 4);
+        wmix(&d.num, 4), wmix(&d.fog_adc, 4), wmix(&d.off, 16);
+    }
+    if (p.type == 10 && p.tfrag != nullptr) {
+        wmix(&p.tfrag->r.start, 4), wmix(&p.tfrag->r.base, 4), wmix(p.tfrag->r.image, sizeof p.tfrag->r.image), wmix(p.tfrag->r.consts, sizeof p.tfrag->r.consts);
+        wmix(&p.tie_group, 4);
+    }
+}
+void world_check_prim(const gs::Primitive& p) {
+    // (RAC2_MRP_WORLD_STATE_DUMP=<vsync>: that vsync's primitives one by one, each with its own hash)
+    static const long dump = std::getenv("RAC2_MRP_WORLD_STATE_DUMP") != nullptr ? std::atol(std::getenv("RAC2_MRP_WORLD_STATE_DUMP")) : -1;
+    if (static_cast<long>(g_wcheck_vsync + 1) == dump) {
+        const uint64_t keep = g_wcheck_hash;
+        g_wcheck_hash = 0xcbf29ce484222325ull;
+        world_check_prim_body(p);
+        --g_wcheck_prims;
+        std::fprintf(stderr, "[world-dump] %llu type %d vu %d start %05x prog %s prim %llx tex0 %llx test %llx alpha %llx frame %llx zbuf %llx nv %zu hash %016llx\n",
+                     static_cast<unsigned long long>(g_wcheck_prims), p.type, p.vu ? 1 : 0, p.vu_start, vu1::program_name(p.vu_start >> 12),
+                     static_cast<unsigned long long>(p.st.prim), static_cast<unsigned long long>(p.st.tex0), static_cast<unsigned long long>(p.st.test),
+                     static_cast<unsigned long long>(p.st.alpha), static_cast<unsigned long long>(p.st.frame), static_cast<unsigned long long>(p.st.zbuf),
+                     p.v.size(), static_cast<unsigned long long>(g_wcheck_hash));
+        std::fprintf(stderr, "[world-dump]   tex1 %llx clamp %llx scissor %llx texa %llx fba %llx colclamp %llx pabe %llx fogcol %llx dthe %llx miptbp1 %llx xyoffset %llx\n",
+                     static_cast<unsigned long long>(p.st.tex1), static_cast<unsigned long long>(p.st.clamp), static_cast<unsigned long long>(p.st.scissor),
+                     static_cast<unsigned long long>(p.st.texa), static_cast<unsigned long long>(p.st.fba), static_cast<unsigned long long>(p.st.colclamp),
+                     static_cast<unsigned long long>(p.st.pabe), static_cast<unsigned long long>(p.st.fogcol), static_cast<unsigned long long>(p.st.dthe),
+                     static_cast<unsigned long long>(p.st.miptbp1), static_cast<unsigned long long>(p.st.xyoffset));
+        if (p.type == 9 && p.tie != nullptr) {
+            const mrp::TieDraw& d = *p.tie;
+            auto hh = [](const void* q, size_t n) {
+                uint64_t h = 0xcbf29ce484222325ull;
+                for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(q)[i]) * 0x100000001b3ull;
+                return h;
+            };
+            std::fprintf(stderr, "[world-dump]   rows %016llx factor %08x fog %08x tpl %016llx col %zu %016llx mv %zu %016llx num %08x fogadc %08x off %016llx\n",
+                         static_cast<unsigned long long>(hh(&d.m, sizeof d.m)), d.factor, d.fog, static_cast<unsigned long long>(d.t != nullptr ? d.t->hash : 0),
+                         d.col.size(), static_cast<unsigned long long>(hh(d.col.data(), d.col.size() * 4)), d.mv.size(),
+                         static_cast<unsigned long long>(hh(d.mv.data(), d.mv.size() * 4)), d.num, d.fog_adc, static_cast<unsigned long long>(hh(&d.off, 16)));
+        }
+        g_wcheck_hash = keep;
+    }
+    world_check_prim_body(p);
+}
+uint64_t g_wcheck_regs_out[gs::Gs::kRegs], g_wcheck_regs_world[gs::Gs::kRegs];
+bool g_wcheck_regs_have = false;
+void world_gs_mark(gs::Gs& gs, bool begin) {
+    if (mrp::world_state_check() != 2) return;
+    if (begin) {
+        gs.regs_get(g_wcheck_regs_out);
+        if (g_wcheck_regs_have) gs.regs_set(g_wcheck_regs_world);
+    } else {
+        gs.regs_get(g_wcheck_regs_world);
+        g_wcheck_regs_have = true;
+        gs.regs_set(g_wcheck_regs_out);
+    }
+}
+vu1::Vu1 g_wcheck_vu_out, g_wcheck_vu_world;
+bool g_wcheck_vu_have = false;
+void world_vu_mark(bool begin) {
+    if (mrp::world_state_check() != 2) return;
+    vu1::Vu1& vu = vu1::vu1_global();
+    const uint32_t gen = vu.st.data_gen;
+    if (begin) {
+        g_wcheck_vu_out = vu;
+        if (g_wcheck_vu_have) vu = g_wcheck_vu_world;
+    } else {
+        g_wcheck_vu_world = vu;
+        g_wcheck_vu_have = true;
+        vu = g_wcheck_vu_out;
+    }
+    vu.st.data_gen = gen + 1;  // (the MRP's caches of what VU1's memory holds: anew)
+}
+
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
+    if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
+        world_gs_mark(gs, start != 0);
+        return;
+    }
     if (k == Stage::kTfrag) {  // (its packets made from the record, then as the VU1's kicks)
         if (mrp::g_tfrag_gpu && gs.tie_ok()) {  // (the MRP's frame: its groups as primitives of type 10, their vertices the GPU's)
             static uint64_t serial = 0;
@@ -1131,6 +1238,13 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         k = Stage::kVuKick;
     }
     if (k == Stage::kVsync) {
+        if (mrp::world_state_check() != 0) {
+            std::fprintf(stderr, "[world-check] vsync %llu: %llu primitives, hash %016llx (world runs %llu)\n", static_cast<unsigned long long>(++g_wcheck_vsync),
+                         static_cast<unsigned long long>(g_wcheck_prims), static_cast<unsigned long long>(g_wcheck_hash),
+                         static_cast<unsigned long long>(g_wcheck_runs.load()));
+            g_wcheck_hash = 0xcbf29ce484222325ull;
+            g_wcheck_prims = 0;
+        }
         gs.squeeze_frame();
         gs::Pcrtc c;
         std::memcpy(&c, d, sizeof c);
@@ -1182,6 +1296,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     }
 }
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+    if (k == Stage::kWorld) world_vu_mark(start != 0);  // (and on to the GS stage, below)
     // (a HUD side marker goes on in its place: rc::hud_side_at)
     if (k == Stage::kMobyMark) {  // (the MRP's native mobys: the moby program's next starts are this moby's parts)
         uint64_t m;
@@ -1258,8 +1373,25 @@ void moby_mark(const uint8_t* data, uint32_t qwc) {
     }
 }
 
+// (the DMA's sink) the VIF1 data enters or leaves the world's chain: a mark through the stages, in the data's order
+bool g_in_world = false;
+void world_mark(bool world) {
+    if (world == g_in_world) return;
+    g_in_world = world;
+    if (mrp::world_state_check() == 0) return;
+    if (world) ++g_wcheck_runs;
+    if (g_gs_thread.vu()) {
+        g_gs_thread.put(Stage::kWorld, nullptr, 0, world ? 1 : 0);
+    } else {
+        world_vu_mark(world);
+        if (g_gs_thread.on()) g_gs_thread.put(Stage::kWorld, nullptr, 0, world ? 1 : 0);
+        else world_gs_mark(gs::gs_global(), world);
+    }
+}
+
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
+    world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x01ffffffu));
     if (gs::g_xfer_trace && !tag && qwc >= 64) {
         const uint8_t* ram = ee_detail::g_ram;
         std::fprintf(stderr, "[vif1] data ee %08llx qwc %u\n",
@@ -1441,6 +1573,7 @@ void gpu_install() {
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
     gs.set_primitive_sink([&gs](gs::Primitive& p) {
         g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
+        if (mrp::world_state_check() != 0) world_check_prim(p);
         if (g_stats_on) {
             Stat& st = g_stats[static_cast<uint32_t>(p.st.frame & 0x3fffffffu)];
             ++st.n;

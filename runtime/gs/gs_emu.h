@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <unordered_map>
@@ -221,6 +222,10 @@ public:
     uint8_t* vram() { return vram_.data(); }
     const uint8_t* vram() const { return vram_.data(); }
     uint64_t reg(uint32_t r) const { return regs_[r & 0x7f]; }
+    // (testing, RAC2_MRP_WORLD_STATE_CHECK) the register file as it is, and put back
+    static constexpr uint32_t kRegs = 0x80;
+    void regs_get(uint64_t* out) const { std::memcpy(out, regs_, sizeof regs_); }
+    void regs_set(const uint64_t* in) { std::memcpy(regs_, in, sizeof regs_); }
     uint64_t generation() const { return gen_; }  // bumped by every upload into the local memory
 
     // Local memory addressing (bytes; PSMT4: half bytes) of pixel (x, y) in a buffer at block

@@ -14,6 +14,7 @@
 #include "game/moby_draw.h"
 #include "game/ports.h"
 
+#include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_oracle.h>
@@ -144,12 +145,19 @@ void render_frame(Ctx& c) {
     fr.call(0x68, f.render_static_packets);
     wr<uint32_t>(g.vu1_program, 0xffffffffu);
     if (rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0) fr.call(0x98, f.sky_render);
-    if ((fr.flags() & 2) != 0) fr.call(0xb4, f.world_tfrag_pass);
+    // (the MRP's native world: where the world passes write their chain, runtime/mrp/world_chain.h)
+    mrp::world_chain_frame();
+    auto world_pass = [&](uint32_t ret, uint32_t fn) {
+        const uint32_t first = rd<uint32_t>(g.packet_cursor);
+        fr.call(ret, fn);
+        mrp::world_chain_note(first, rd<uint32_t>(g.packet_cursor));
+    };
+    if ((fr.flags() & 2) != 0) world_pass(0xb4, f.world_tfrag_pass);
     fr.call(0xbc, f.packet_mark, 0x02010000);
-    if ((fr.flags() & 4) != 0) fr.call(0xd8, f.world_tie_pass);
+    if ((fr.flags() & 4) != 0) world_pass(0xd8, f.world_tie_pass);
     fr.call(0xe0, f.packet_mark, 0x02020000);
     if (rd<uint32_t>(g.list_dc80_n) != 0) draw_list_block(fr, 0xf8, f.draw_list_dc80);
-    if ((fr.flags() & 8) != 0) fr.call(0x134, f.world_shrub_pass);
+    if ((fr.flags() & 8) != 0) world_pass(0x134, f.world_shrub_pass);
     fr.call(0x13c, f.packet_mark, 0x02040000);
     if (rd<uint32_t>(g.screen_effects) != 0) fr.call(0x154, f.screen_effects_list, static_cast<int32_t>(g.screen_effects));
     if (rd<uint32_t>(g.list_de80_n) != 0) draw_list_block(fr, 0x16c, f.draw_list_de80);

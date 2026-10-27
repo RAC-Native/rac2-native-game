@@ -95,3 +95,33 @@ against `replica`, the MRP's published picture (`RAC2_DUMP_PICTURE`) at 16:9 (19
 
 Also level 1 at 32:9 with `RAC2_FOV=150` and level 4 at 32:9 (vsyncs 3,800 .. 4,600): the same kinds of difference only (at
 most 0.27 % / 1.32 % of the pixels).
+
+## The world's chain: does anything after it read the state it leaves?
+
+Before the world's chain can be sent to a VU1 of its own (rac1-native's way), what follows it must not read the state it leaves in
+VU1 (data and micro memory, registers, the VIF's) or in the GS (its registers). The check (`runtime/mrp/world_chain.h`):
+- `render_frame` notes the packet buffer's range each world pass (tfrag, tie, shrub) writes its chain into; the DMA's sink
+  (`rc_gpu.cpp` `vif1_sink`) tells the world's VIF1 data by its tag's address and sends a mark through the stages where it
+  begins and ends;
+- `RAC2_MRP_WORLD_STATE_CHECK=1`: every primitive and record the GS stage makes is hashed (its type, its drawing state, its
+  vertices; a record's rows, colours, template), a line per vsync (`[world-check]`);
+- `=2`: the same, with the world run as on a VU1 and a GS of its own -- at each mark the state outside the world kept and the
+  world's own put in (as its last run left it), and the other way round at its end;
+- `RAC2_MRP_WORLD_STATE_DUMP=<vsync>`: that vsync's primitives one by one, their state and record fields;
+  `RAC2_MRP_WORLD_STATE_ALPHA=1`: ALPHA hashed as the blend reads it (its selectors, FIX only when C selects it).
+
+Level 4, the scripted run to vsync 4,500 (`RAC2_VCLOCK=1`): two runs with `=1` give the same 4,500 lines (the check is
+deterministic); `=1` against `=2` differ from vsync 3,973, the first frame with the world, on. **What reads the world's state**
+(vsync 3,973, 3,536 primitives, those after the world compared one by one):
+- **the mobys read the GS's ALPHA_1 the shrubs leave**: every moby chunk after the world (186 in that vsync) draws with ALPHA
+  0x8044 (the shrubs') where without the world it is 0x2000000044. The two blend alike (A Cs, B Cd, C As, D Cd): only FIX and
+  bits the GS ignores differ, so the picture is the same;
+- **the first moby chunk after the world reads TEX1_1, CLAMP_1 and MIPTBP1_1 the last shrub group leaves**: TEX1 ff9200000128,
+  CLAMP 0x19000000, MIPTBP1 0x6c17071ba04000 with the world; TEX1 ff9000000260, CLAMP 5 (both clamped), MIPTBP1 0x40000400004000
+  without it. Its own A+D writes set them from its next group on (the chunks after it are the same either way). This one
+  changes how that group samples (repeat against clamp, the mip settings): the original draws it with the shrubs' state;
+- VU1's state: nothing found -- every record after the world (rows, colours, vertices, templates) the same.
+
+So the world's chain cannot simply be left out: the GS registers it leaves (ALPHA_1, TEX1_1, CLAMP_1, MIPTBP1_1, at least) must
+reach what follows. Only level 4 was checked so far.
+
