@@ -113,8 +113,12 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   (levels 1, 4, 22, 17 of 17) and those waits gone, but in the level they are not the ones that cost: there the waits are
   0.71 a vsync (37 % of the GS stage's time) either way, T8 textures uploaded at block 0x3147 (256 x 256, 256 x 128) inside a
   target, whose readers are textures decoded again at their draw (`g_reread`) and the target's rows downloaded for a texture
-  (`g_dl_rows`): a write after a write the drawing makes, which a copy does not answer. The fix there is the
-  render-to-texture's own: the target's rows sampled from its image (no download), the upload applied to the image.
+  (`g_dl_rows`): a write after a write the drawing makes, which a copy does not answer. The wait log now names the target:
+  0x316000 .. 0x336000, 256 wide, CT16, drawn from 0x31c700 or 0x324700 on -- just where the T8 upload (0x314700 ..
+  0x31c700) ends. The game uploads half of a 256 x 256 T8 texture and draws (CT16) into the other half, then samples the
+  whole as T8: the GPU's CT16 pixels read as 8-bit indices. Doing it without the download means reading a CT16 target as
+  a T8 texture on the GPU (the swizzles reinterpreted in a shader), and applying the T8 upload to the CT16 image the same
+  way: VkGs's targets' own work, not started.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

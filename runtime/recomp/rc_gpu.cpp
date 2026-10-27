@@ -1506,6 +1506,9 @@ void gpu_install() {
                              static_cast<unsigned long long>(hazard_item(g_reread, m.lo, m.hi)), g_download ? 1 : 0,
                              static_cast<unsigned long long>(g_download_item), static_cast<unsigned long long>(hazard_item(g_dl_rows, m.lo, m.hi)),
                              static_cast<unsigned long long>(pend));
+                for (const Target& t : g_targets)
+                    if (t.lo < m.hi && t.hi > m.lo)
+                        std::fprintf(stderr, "[xfer-wait]   target %06x..%06x fbw %u psm %x, drawn %06x..%06x\n", t.lo, t.hi, t.fbw, t.psm, t.dlo, t.dhi);
             }
             if (!target && !wait) return;  // (nothing the drawing reads or writes)
             if (!wait_idle && wait && !target) {
