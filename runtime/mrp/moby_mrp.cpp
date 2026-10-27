@@ -2,14 +2,20 @@
 // game's thread, whose rounding is the EE's (toward zero), as the VU0 program's port does there.
 #include <runtime/mrp/moby_mrp.h>
 
+#include <runtime/ee/ps2_fpu.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/vu/vu0.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cfenv>
+#include <deque>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <optional>
 
 namespace rac2::mrp {
 
@@ -85,6 +91,84 @@ bool skin_decode(const uint8_t* vd, uint32_t qwc, SkinPacket& p) {
     return true;
 }
 
+EeRounding::EeRounding() {
+    if (!ps2fpu::g_ee_chop) return;  // (RAC2_FPU_NEAREST: the game's thread rounds to nearest too)
+    on_ = true;
+    round_ = std::fegetround();
+#if defined(__SSE__) || defined(__x86_64__)
+    fp_ = _mm_getcsr();
+    std::fesetround(FE_TOWARDZERO);
+    _mm_setcsr(_mm_getcsr() | 0x8040u);
+#elif defined(__aarch64__) || defined(__arm64__)
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fp_));
+    std::fesetround(FE_TOWARDZERO);
+    unsigned long long f = 0;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(f));
+    f |= 1ull << 24;
+    __asm__ volatile("msr fpcr, %0" : : "r"(f));
+#else
+    std::fesetround(FE_TOWARDZERO);
+#endif
+}
+
+EeRounding::~EeRounding() {
+    if (!on_) return;
+#if defined(__SSE__) || defined(__x86_64__)
+    _mm_setcsr(static_cast<unsigned>(fp_));
+#elif defined(__aarch64__) || defined(__arm64__)
+    __asm__ volatile("msr fpcr, %0" : : "r"(fp_));
+#endif
+    std::fesetround(round_);
+}
+
+void skin_light(const float m[16], const int16_t p[3], const float ta[2], const float te[2], const float light[8][4], int16_t pos[3],
+                uint8_t rgba[4]) {
+    // the position: rows 0..2 by x, y, z plus row 3, truncated to integers
+    float o[3];
+    for (int l = 0; l < 3; ++l) {
+        float a = m[0 + l] * static_cast<float>(p[0]);
+        a = a + m[4 + l] * static_cast<float>(p[1]);
+        a = a + m[8 + l] * static_cast<float>(p[2]);
+        o[l] = a + m[12 + l];
+    }
+    for (int l = 0; l < 3; ++l) pos[l] = static_cast<int16_t>(static_cast<int32_t>(o[l]));
+    // the lighting (rac1-native's: the normal from the table by the matrix's rows 0..2; per light d = L . n',
+    // max(d, d * -|row 6|); rows 3..5 weighted by them, over |n'|, plus row 7; the float's low halfword (x 128), times
+    // the vertex colour -- none in Going Commando's data: 0x80 -- saturated, >> 7)
+    const float nx = ta[0] * te[0], ny = ta[1] * te[0], nw = te[1];
+    float n[4];
+    for (int l = 0; l < 4; ++l) {
+        float a = m[0 + l] * nx;
+        a = a + m[4 + l] * ny;
+        n[l] = a + m[8 + l] * nw;
+    }
+    float len2 = n[0] * n[0] + n[1] * n[1];
+    len2 = len2 + n[2] * n[2];
+    const float qn = len2 > 0.0f ? 1.0f / std::sqrt(len2) : 3.4028235e38f;
+    float d[4], c[4];
+    for (int l = 0; l < 4; ++l) {
+        float a = light[0][l] * n[0];
+        a = a + light[1][l] * n[1];
+        d[l] = a + light[2][l] * n[2];
+        const float k = -std::fabs(light[6][l]);
+        d[l] = std::max(d[l], d[l] * k);
+    }
+    for (int l = 0; l < 4; ++l) {
+        float a = light[3][l] * d[0];
+        a = a + light[4][l] * d[1];
+        a = a + light[5][l] * d[2];
+        c[l] = (a == 0.0f ? 0.0f : a * qn) + light[7][l] * 1.0f;
+    }
+    for (int l = 0; l < 4; ++l) {
+        uint32_t bits;
+        std::memcpy(&bits, &c[l], 4);
+        const int32_t h = static_cast<int16_t>(bits & 0xffff);
+        int32_t pr = h * 0x80;
+        pr = std::clamp(pr, -32768, 32767);
+        rgba[l] = static_cast<uint8_t>((pr >> 7) & 0xff);
+    }
+}
+
 void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
                  std::vector<std::array<uint8_t, 4>>& rgba) {
     auto store = [&](uint8_t at, const float* rows) {
@@ -121,59 +205,12 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
                 }
             store(sv.blend_store, m);
         }
-        // the position: rows 0..2 by x, y, z plus row 3, truncated to integers
-        float o[3];
-        for (int l = 0; l < 3; ++l) {
-            float a = m[0 + l] * static_cast<float>(sv.pos[0]);
-            a = a + m[4 + l] * static_cast<float>(sv.pos[1]);
-            a = a + m[8 + l] * static_cast<float>(sv.pos[2]);
-            o[l] = a + m[12 + l];
-        }
+        static const float zero2[2] = {0.0f, 0.0f};
+        const float* ta = in.normal_table != nullptr ? in.normal_table[sv.normal[0]] : zero2;
+        const float* te = in.normal_table != nullptr ? in.normal_table[sv.normal[1]] : zero2;
         std::array<int16_t, 3> q{};
-        for (int l = 0; l < 3; ++l) q[static_cast<size_t>(l)] = static_cast<int16_t>(static_cast<int32_t>(o[l]));
+        skin_light(m, sv.pos, ta, te, in.light, q.data(), rgba[v].data());
         pos[v] = q;
-        // the lighting (rac1-native's: the normal from the table by the matrix's rows 0..2; per light d = L . n',
-        // max(d, d * -|row 6|); rows 3..5 weighted by them, over |n'|, plus row 7; the float's low halfword (x 128), times
-        // the vertex colour -- none in Going Commando's data: 0x80 -- saturated, >> 7)
-        {
-            static const float zero2[2] = {0.0f, 0.0f};
-            const float* ta = in.normal_table != nullptr ? in.normal_table[sv.normal[0]] : zero2;
-            const float* te = in.normal_table != nullptr ? in.normal_table[sv.normal[1]] : zero2;
-            const float nx = ta[0] * te[0], ny = ta[1] * te[0], nw = te[1];
-            float n[4];
-            for (int l = 0; l < 4; ++l) {
-                float a = m[0 + l] * nx;
-                a = a + m[4 + l] * ny;
-                n[l] = a + m[8 + l] * nw;
-            }
-            float len2 = n[0] * n[0] + n[1] * n[1];
-            len2 = len2 + n[2] * n[2];
-            const float qn = len2 > 0.0f ? 1.0f / std::sqrt(len2) : 3.4028235e38f;
-            float d[4], c[4];
-            for (int l = 0; l < 4; ++l) {
-                float a = in.light[0][l] * n[0];
-                a = a + in.light[1][l] * n[1];
-                d[l] = a + in.light[2][l] * n[2];
-                const float k = -std::fabs(in.light[6][l]);
-                d[l] = std::max(d[l], d[l] * k);
-            }
-            for (int l = 0; l < 4; ++l) {
-                float a = in.light[3][l] * d[0];
-                a = a + in.light[4][l] * d[1];
-                a = a + in.light[5][l] * d[2];
-                c[l] = (a == 0.0f ? 0.0f : a * qn) + in.light[7][l] * 1.0f;
-            }
-            std::array<uint8_t, 4> out{};
-            for (int l = 0; l < 4; ++l) {
-                uint32_t bits;
-                std::memcpy(&bits, &c[l], 4);
-                const int32_t h = static_cast<int16_t>(bits & 0xffff);
-                int32_t pr = h * 0x80;
-                pr = std::clamp(pr, -32768, 32767);
-                out[static_cast<size_t>(l)] = static_cast<uint8_t>((pr >> 7) & 0xff);
-            }
-            rgba[v] = out;
-        }
         st.cache_pos[sv.cache_index] = q;
         st.cache_rgba[sv.cache_index] = rgba[v];
     }
@@ -384,6 +421,419 @@ bool moby_skin_record(uint32_t rec, uint32_t* next) {
     return true;
 }
 
+// ---- The records as jobs (modes 4, 5) ----
+
+namespace {
+
+// A job in the arena: JobHead, its parts, the matrix rows its slots read, its slots (then, mode 5, the reference's vertices)
+struct JobPart {
+    uint32_t first = 0, n = 0, tail = 0;  // its slots: [first, first + n), the last `tail` in the flat colour
+    uint32_t pos_at = 0, col_at = 0;      // (the chain: where the positions and the colours go)
+    uint32_t marked = 0;                  // its positions markers (else worked out on the game's thread)
+};
+struct JobSlot {
+    uint16_t row[4];  // the matrix's rows (the job's)
+    int16_t pos[3];   // the bind position
+    uint16_t flat;    // (1: in the flat colour)
+    float ta[2], te[2];
+};
+static_assert(sizeof(JobSlot) == 32);
+struct JobRef {
+    int16_t pos[3];
+    uint8_t rgba[4];
+    uint16_t pad;
+};
+struct JobHead {
+    uint64_t serial = 0;
+    uint32_t nparts = 0, nrows = 0, nslots = 0, bytes = 0, check = 0;
+    uint8_t flat[4] = {};
+    float light[8][4] = {};
+};
+constexpr size_t kArena = size_t{64} << 20;
+constexpr uint32_t kIdx = 1u << 16;
+struct Idx {
+    std::atomic<uint64_t> serial{0};  // (0: none)
+    std::atomic<uint32_t> off{0};
+};
+std::unique_ptr<uint8_t[]> g_arena;
+Idx g_idx[kIdx];
+size_t g_aw = 0;                                   // (the game's thread) where the next job goes
+std::deque<std::pair<uint64_t, size_t>> g_jobs;    // (the game's thread) the jobs held, oldest first: (serial, offset)
+uint64_t g_serial = 0;
+std::atomic<bool> g_jobs_any{false};
+
+struct JobCounts {
+    uint64_t records = 0, jobs = 0, cpu = 0, parts_marked = 0, parts_cpu = 0, retired_live = 0, vu0_diff = 0, part_diff = 0, next_diff = 0;
+};
+JobCounts g_jc;
+std::atomic<uint64_t> g_jv_checked{0}, g_jv_diff{0}, g_jv_gone{0};
+
+const JobPart* parts_of(const JobHead* h) { return reinterpret_cast<const JobPart*>(h + 1); }
+const std::array<float, 4>* rows_of(const JobHead* h) { return reinterpret_cast<const std::array<float, 4>*>(parts_of(h) + h->nparts); }
+const JobSlot* slots_of(const JobHead* h) { return reinterpret_cast<const JobSlot*>(rows_of(h) + h->nrows); }
+const JobRef* refs_of(const JobHead* h) { return reinterpret_cast<const JobRef*>(slots_of(h) + h->nslots); }
+
+void job_vertex(const JobHead* h, const JobSlot& sl, int16_t pos[3], uint8_t rgba[4]) {
+    const std::array<float, 4>* rows = rows_of(h);
+    float m[16];
+    for (int r = 0; r < 4; ++r) std::memcpy(m + 4 * r, rows[sl.row[r]].data(), 16);
+    skin_light(m, sl.pos, sl.ta, sl.te, h->light, pos, rgba);
+    if (sl.flat != 0) std::memcpy(rgba, h->flat, 4);
+}
+
+void marker(uint64_t serial, uint32_t part, uint32_t slot, int16_t out[3]) {
+    out[0] = static_cast<int16_t>(0x8005);
+    out[1] = static_cast<int16_t>(serial & 0xffff);
+    out[2] = static_cast<int16_t>(part << 7 | slot | ((serial >> 16) & 7) << 13);
+}
+
+// a job let go (its place in the arena wanted): a part whose positions are all still its markers (never sent, or sent and
+// to be sent again) gets its positions back. Only the positions' buffer, each slot's marker checked: the colours are inside
+// the chain, which the game may have built again over them since (tags there: written over, the DMA would loop)
+void retire(uint64_t serial, size_t off) {
+    const JobHead* h = reinterpret_cast<const JobHead*>(g_arena.get() + off);
+    Idx& ix = g_idx[serial & (kIdx - 1)];
+    if (ix.serial.load(std::memory_order_relaxed) == serial) ix.serial.store(0, std::memory_order_release);
+    const JobPart* parts = parts_of(h);
+    for (uint32_t k = 0; k < h->nparts; ++k) {
+        const JobPart& p = parts[k];
+        if (p.marked == 0 || p.n == 0) continue;
+        bool all = true;
+        for (uint32_t s = 0; s < p.n && all; ++s) {
+            int16_t mk[3];
+            marker(serial, k, s, mk);
+            all = std::memcmp(ram(p.pos_at + 6 * s), mk, 6) == 0;
+        }
+        if (!all) continue;
+        EeRounding fp;
+        for (uint32_t s = 0; s < p.n; ++s) {
+            int16_t pos[3];
+            uint8_t rgba[4];
+            job_vertex(h, slots_of(h)[p.first + s], pos, rgba);
+            std::memcpy(ram_w(p.pos_at + 6 * s), pos, 6);
+        }
+        ++g_jc.retired_live;
+    }
+}
+
+// room for a job of `bytes` in the arena (the jobs there before let go)
+uint8_t* job_alloc(size_t bytes) {
+    if (!g_arena) g_arena = std::make_unique<uint8_t[]>(kArena);
+    if (g_aw + bytes > kArena) {
+        // (the end's jobs, from the lap before, let go: the next lap starts at 0)
+        while (!g_jobs.empty() && g_jobs.front().second >= g_aw) {
+            retire(g_jobs.front().first, g_jobs.front().second);
+            g_jobs.pop_front();
+        }
+        g_aw = 0;
+    }
+    while (!g_jobs.empty() && g_jobs.front().second >= g_aw && g_jobs.front().second < g_aw + bytes) {
+        retire(g_jobs.front().first, g_jobs.front().second);
+        g_jobs.pop_front();
+    }
+    uint8_t* p = g_arena.get() + g_aw;
+    return p;
+}
+
+// the moby program's start a part's chain calls (the NEXT tag before its colours points at a REF to the class's data, then a
+// CNT whose VIF codes hold the MSCAL); -1 none found
+int part_start(uint32_t w1) {
+    const uint32_t next = rd<uint32_t>(ram(w1 - 0x10), 4) & 0x1ffffff0u;
+    for (uint32_t q = 0; q < 3; ++q)
+        for (int w = 2; w < 4; ++w) {
+            const uint32_t code = rd<uint32_t>(ram(next + 16 * q), 4 * static_cast<size_t>(w));
+            if (((code >> 24) & 0x7f) == 0x14) return static_cast<int>(code & 0xffff);
+        }
+    return -1;
+}
+
+}  // namespace
+
+bool moby_jobs_on() { return g_jobs_any.load(std::memory_order_relaxed); }
+
+bool moby_job_record(uint32_t rec, uint32_t* next) {
+    const uint8_t* r = ram(rec);
+    const uint32_t count = rd<uint16_t>(r, 0);
+    ++g_jc.records;
+    auto cpu = [&] {
+        ++g_jc.cpu;
+        return moby_skin_record(rec, next);
+    };
+    if (count == 0 || count > 64 || ee_detail::g_spr == nullptr || rd<uint16_t>(r, 0x14) != 0) return cpu();
+    const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd<uint16_t>(r, 0x10)), 0x3800 / 0x40);
+    const auto* jrows = reinterpret_cast<const float(*)[16]>(ee_detail::g_spr);
+    const auto* normals = reinterpret_cast<const float(*)[2]>(ee_detail::g_spr + 0x3800);
+    thread_local std::vector<SkinPacket> packets;
+    thread_local std::vector<JobPart> parts;
+    packets.resize(count);
+    parts.assign(count, JobPart{});
+    bool any = false;
+    for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t w0 = rd<uint32_t>(r, 0xc0 + 8 * k), w1 = rd<uint32_t>(r, 0xc4 + 8 * k);
+        const uint8_t* tag_pos = ram(w1 - 0x20);
+        const uint8_t* tag_col = ram(w1 - 0x10);
+        const uint32_t vp = rd<uint32_t>(tag_pos, 12), vc = rd<uint32_t>(tag_col, 12);
+        if ((vp >> 24 & 0x6f) != 0x69 || (vc >> 24 & 0x6f) != 0x6e || !skin_decode(ram((w0 & ~0xffu) >> 4), w0 & 0xff, packets[k])) return cpu();
+        if (((vp >> 16) & 0xff) != packets[k].n_slots || ((vc >> 16) & 0xff) != packets[k].n_slots || packets[k].n_slots > 127) return cpu();
+        parts[k].pos_at = rd<uint32_t>(tag_pos, 4);
+        parts[k].col_at = w1;
+        parts[k].marked = part_start(w1) == 0x0e ? 1 : 0;
+        any |= parts[k].marked != 0;
+    }
+    if (!any) return cpu();
+    // (mode 5) the reference's result, VU0 as it is now
+    const bool check = moby_mode() == 5;
+    thread_local RecordResult ref;
+    if (check && !skin_record(rec, ref)) return cpu();
+    // VU0's quadwords as rows of the job: each a joint's row, a blend's, or (read before any store) VU0's on entry
+    thread_local std::vector<std::array<float, 4>> rows;
+    thread_local std::vector<uint32_t> joint_row;  // (per joint, and one for the zeros past the count: its first row, or none)
+    thread_local std::vector<JobSlot> slots;
+    rows.clear();
+    slots.clear();
+    joint_row.assign(joints + 1, UINT32_MAX);
+    uint16_t map[256];
+    bool mapped[256] = {}, written[256] = {};
+    const uint8_t* vu0m = vu0::global().st.mem.data();
+    auto at = [&](uint8_t a) -> uint16_t {
+        if (!mapped[a]) {
+            map[a] = static_cast<uint16_t>(rows.size());
+            rows.emplace_back();
+            std::memcpy(rows.back().data(), vu0m + 16 * static_cast<size_t>(a), 16);
+            mapped[a] = true;
+        }
+        return map[a];
+    };
+    auto store_joint = [&](uint8_t a, uint32_t j) {
+        const uint32_t ji = j < joints ? j : joints;
+        if (joint_row[ji] == UINT32_MAX) {
+            joint_row[ji] = static_cast<uint32_t>(rows.size());
+            for (int q = 0; q < 4; ++q) {
+                rows.emplace_back();
+                if (j < joints) std::memcpy(rows.back().data(), jrows[j] + 4 * q, 16);
+                else rows.back().fill(0.0f);
+            }
+        }
+        for (int q = 0; q < 4; ++q) {
+            const uint8_t x = static_cast<uint8_t>(a + q);
+            map[x] = static_cast<uint16_t>(joint_row[ji] + static_cast<uint32_t>(q));
+            mapped[x] = written[x] = true;
+        }
+    };
+    thread_local uint32_t gen = 0;
+    thread_local uint32_t cache_gen[512] = {}, cache_slot[512] = {};
+    ++gen;
+    for (uint32_t k = 0; k < count; ++k) {
+        const SkinPacket& p = packets[k];
+        JobPart& jp = parts[k];
+        jp.first = static_cast<uint32_t>(slots.size());
+        jp.n = p.n_slots;
+        jp.tail = p.tail;
+        for (const auto& mt : p.matrix_transfers) store_joint(mt[1], mt[0]);
+        for (const SkinVertex& sv : p.vertices) {
+            JobSlot sl{};
+            if (sv.kind == SkinKind::Single) {
+                store_joint(sv.store, sv.joint);
+                for (int q = 0; q < 4; ++q) sl.row[q] = at(static_cast<uint8_t>(sv.src[0] + q));
+            } else {
+                if (sv.kind == SkinKind::TwoWay) store_joint(sv.store, sv.joint);
+                const int nw = sv.kind == SkinKind::TwoWay ? 2 : 3;
+                float w[3];
+                for (int i = 0; i < nw; ++i) w[i] = static_cast<float>(sv.weight[i]) * (1.0f / 4096.0f) * 16.0f;
+                float m[16];
+                for (int q = 0; q < 4; ++q) {
+                    const std::array<float, 4> a0 = rows[at(static_cast<uint8_t>(sv.src[0] + q))], a1 = rows[at(static_cast<uint8_t>(sv.src[1] + q))];
+                    const std::array<float, 4> a2 = nw == 3 ? rows[at(static_cast<uint8_t>(sv.src[2] + q))] : std::array<float, 4>{};
+                    for (int l = 0; l < 4; ++l) {
+                        float a = a0[static_cast<size_t>(l)] * w[0];
+                        a = a + a1[static_cast<size_t>(l)] * w[1];
+                        if (nw == 3) a = a + a2[static_cast<size_t>(l)] * w[2];
+                        m[4 * q + l] = a;
+                    }
+                }
+                const uint32_t r0 = static_cast<uint32_t>(rows.size());
+                for (int q = 0; q < 4; ++q) {
+                    rows.emplace_back();
+                    std::memcpy(rows.back().data(), m + 4 * q, 16);
+                    const uint8_t x = static_cast<uint8_t>(sv.blend_store + q);
+                    map[x] = static_cast<uint16_t>(r0 + static_cast<uint32_t>(q));
+                    mapped[x] = written[x] = true;
+                    sl.row[q] = static_cast<uint16_t>(r0 + static_cast<uint32_t>(q));
+                }
+            }
+            std::memcpy(sl.pos, sv.pos, 6);
+            std::memcpy(sl.ta, normals[sv.normal[0]], 8);
+            std::memcpy(sl.te, normals[sv.normal[1]], 8);
+            cache_gen[sv.cache_index & 0x1ff] = gen;
+            cache_slot[sv.cache_index & 0x1ff] = static_cast<uint32_t>(slots.size());
+            slots.push_back(sl);
+        }
+        for (size_t d = 0; d < p.duplicates.size() && jp.first + p.vertices.size() + d < jp.first + jp.n; ++d) {
+            const uint32_t ci = p.duplicates[d] & 0x1ff;
+            if (cache_gen[ci] != gen) return cpu();  // (a vertex of a record before: the reference does it)
+            slots.push_back(slots[cache_slot[ci]]);
+        }
+        if (slots.size() != jp.first + jp.n) return cpu();
+        for (uint32_t s = 0; s < jp.n; ++s) slots[jp.first + s].flat = s >= jp.n - jp.tail ? 1 : 0;
+    }
+    if (rows.size() > 0xffff) return cpu();
+    // the job
+    const size_t bytes = (sizeof(JobHead) + count * sizeof(JobPart) + rows.size() * 16 + slots.size() * sizeof(JobSlot) + (check ? slots.size() * sizeof(JobRef) : 0) + 15) & ~size_t{15};
+    uint8_t* mem = job_alloc(bytes);
+    JobHead* h = reinterpret_cast<JobHead*>(mem);
+    *h = JobHead{};
+    h->serial = ++g_serial;
+    h->nparts = count;
+    h->nrows = static_cast<uint32_t>(rows.size());
+    h->nslots = static_cast<uint32_t>(slots.size());
+    h->bytes = static_cast<uint32_t>(bytes);
+    h->check = check ? 1 : 0;
+    std::memcpy(h->flat, r + 0xac, 4);
+    std::memcpy(h->light, r + 0x40, sizeof h->light);
+    std::memcpy(const_cast<JobPart*>(parts_of(h)), parts.data(), count * sizeof(JobPart));
+    std::memcpy(const_cast<std::array<float, 4>*>(rows_of(h)), rows.data(), rows.size() * 16);
+    std::memcpy(const_cast<JobSlot*>(slots_of(h)), slots.data(), slots.size() * sizeof(JobSlot));
+    if (check) {
+        auto* refs = const_cast<JobRef*>(refs_of(h));
+        for (uint32_t k = 0; k < count; ++k)
+            for (uint32_t s = 0; s < parts[k].n; ++s) {
+                JobRef& jr = refs[parts[k].first + s];
+                std::memcpy(jr.pos, ref.pos[k][s].data(), 6);
+                std::memcpy(jr.rgba, ref.rgba[k][s].data(), 4);
+                jr.pad = 0;
+            }
+    }
+    Idx& ix = g_idx[h->serial & (kIdx - 1)];
+    ix.off.store(static_cast<uint32_t>(g_aw), std::memory_order_relaxed);
+    ix.serial.store(h->serial, std::memory_order_release);
+    g_jobs.emplace_back(h->serial, g_aw);
+    g_aw += bytes;
+    g_jobs_any.store(true, std::memory_order_relaxed);
+    ++g_jc.jobs;
+    // the chain: markers, or the vertices
+    bool parts_same = true;
+    for (uint32_t k = 0; k < count; ++k) {
+        const JobPart& jp = parts[k];
+        if (jp.marked != 0) {
+            // markers in place of the positions; the colours left to the UNPACK (moby_job_unpack). The words after both blocks
+            // written as the game's skinning writes them: the VIF reads them as its codes
+            ++g_jc.parts_marked;
+            for (uint32_t s = 0; s < jp.n; ++s) {
+                int16_t mk[3];
+                marker(h->serial, k, s, mk);
+                std::memcpy(ram_w(jp.pos_at + 6 * s), mk, 6);
+            }
+            pad_after(jp.pos_at, jp.n * 6, true);
+            pad_after(jp.col_at, jp.n * 4, false);
+            continue;
+        }
+        ++g_jc.parts_cpu;
+        for (uint32_t s = 0; s < jp.n; ++s) {
+            int16_t pos[3];
+            uint8_t rgba[4];
+            job_vertex(h, slots[jp.first + s], pos, rgba);
+            if (check) parts_same = parts_same && std::memcmp(pos, ref.pos[k][s].data(), 6) == 0 && std::memcmp(rgba, ref.rgba[k][s].data(), 4) == 0;
+            std::memcpy(ram_w(jp.pos_at + 6 * s), pos, 6);
+            std::memcpy(ram_w(jp.col_at + 4 * s), rgba, 4);
+        }
+        pad_after(jp.pos_at, jp.n * 6, true);
+        pad_after(jp.col_at, jp.n * 4, false);
+    }
+    // VU0's matrices as the skinning leaves them
+    uint8_t* vu0w = vu0::global().st.mem.data();
+    for (int a = 0; a < 256; ++a)
+        if (written[a]) std::memcpy(vu0w + 16 * a, rows[map[a]].data(), 16);
+    *next = rec + 0x40 + 16 * ((count >> 1) + 9);
+    if (check) {
+        bool vu0 = true;
+        for (int a = 0; a < 256; ++a) {
+            if (written[a] != ref.written[static_cast<size_t>(a)]) vu0 = false;
+            else if (written[a] && std::memcmp(vu0w + 16 * a, ref.vu0[static_cast<size_t>(a)].data(), 16) != 0) vu0 = false;
+        }
+        if (!vu0) ++g_jc.vu0_diff;
+        if (!parts_same) ++g_jc.part_diff;
+        if (*next != ref.next) ++g_jc.next_diff;
+    }
+    return true;
+}
+
+namespace {
+// (the VU1 stage's thread) the colours of the positions UNPACK just made, for the colours' UNPACK after it
+struct PendingColours {
+    uint32_t num = 0;  // (0: none)
+    bool valid[256] = {};
+    uint8_t rgba[256][4] = {};
+};
+thread_local PendingColours g_pc;  // (per thread: the MRP world's private VU1 runs on another)
+std::atomic<uint64_t> g_unpack_markers{0}, g_unpack_coloured{0};
+}  // namespace
+
+void moby_job_unpack(VUState& st, uint32_t code, uint32_t addr) {
+    if (!moby_jobs_on()) return;
+    const uint32_t cmd = (code >> 24) & 0x7f;
+    const uint32_t num = ((code >> 16) & 0xff) == 0 ? 256 : (code >> 16) & 0xff;
+    if (cmd == 0x6e && (code & 0x4000) != 0 && g_pc.num == num) {
+        // the colours (V4-8, unsigned) after the positions: the vertices' colours as the skinning wrote them
+        for (uint32_t n = 0; n < num; ++n) {
+            if (!g_pc.valid[n]) continue;
+            auto* q = reinterpret_cast<uint32_t*>(&st.mem[((addr + n) & 0x3ff) * 16]);
+            for (int l = 0; l < 4; ++l) q[l] = g_pc.rgba[n][l];
+            g_unpack_coloured.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    g_pc.num = 0;
+    if (cmd != 0x69) return;
+    // the positions (V3-16): each marker's vertex (this part's slot, or another part's whose positions share this memory, written
+    // after it)
+    std::optional<EeRounding> fp;
+    bool any = false;
+    for (uint32_t n = 0; n < num; ++n) {
+        auto* p = reinterpret_cast<uint32_t*>(&st.mem[((addr + n) & 0x3ff) * 16]);
+        g_pc.valid[n] = false;
+        if (!moby_job_marker(p)) continue;
+        if (!fp) fp.emplace();
+        int16_t pos[3];
+        if (!moby_job_vertex(p, pos, g_pc.rgba[n])) continue;
+        for (int l = 0; l < 3; ++l) p[l] = static_cast<uint32_t>(static_cast<int32_t>(pos[l]));
+        p[3] = p[0];  // (V3's w: x)
+        g_pc.valid[n] = any = true;
+        g_unpack_markers.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (any) g_pc.num = num;
+}
+
+bool moby_job_vertex(const uint32_t q[3], int16_t pos[3], uint8_t rgba[4]) {
+    const uint32_t y = q[1] & 0xffff, z = q[2] & 0xffff;
+    const uint64_t s19 = y | static_cast<uint64_t>((z >> 13) & 7) << 16;
+    Idx& ix = g_idx[y];
+    const uint64_t serial = ix.serial.load(std::memory_order_acquire);
+    if (serial == 0 || (serial & 0x7ffff) != s19) {
+        g_jv_gone.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    const JobHead* h = reinterpret_cast<const JobHead*>(g_arena.get() + ix.off.load(std::memory_order_relaxed));
+    const uint32_t part = (z >> 7) & 63, slot = z & 127;
+    if (h->serial != serial || part >= h->nparts || slot >= parts_of(h)[part].n) {
+        g_jv_gone.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    const uint32_t si = parts_of(h)[part].first + slot;
+    job_vertex(h, slots_of(h)[si], pos, rgba);
+    if (h->check != 0) {
+        const JobRef& jr = refs_of(h)[si];
+        const uint64_t n = g_jv_checked.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (std::memcmp(jr.pos, pos, 6) != 0 || std::memcmp(jr.rgba, rgba, 4) != 0) {
+            if (g_jv_diff.fetch_add(1, std::memory_order_relaxed) < 10)
+                std::fprintf(stderr, "[mrp-moby] job vertex differs: %d %d %d %02x%02x%02x%02x, the reference's %d %d %d %02x%02x%02x%02x\n", pos[0], pos[1], pos[2],
+                             rgba[0], rgba[1], rgba[2], rgba[3], jr.pos[0], jr.pos[1], jr.pos[2], jr.rgba[0], jr.rgba[1], jr.rgba[2], jr.rgba[3]);
+        }
+        if ((n & (n - 1)) == 0 && n >= (1u << 16))
+            std::fprintf(stderr, "[mrp-moby] %llu job vertices checked, %llu different\n", static_cast<unsigned long long>(n),
+                         static_cast<unsigned long long>(g_jv_diff.load()));
+    }
+    return true;
+}
+
 // (testing) what the game's skinning writes around the parts' data: the two quadwords before the colours (the tags and
 // VIF codes), the bytes after each block to its quadword's end
 std::vector<std::vector<uint8_t>> g_v_before;
@@ -464,6 +914,15 @@ void moby_skin_verify_end(uint32_t next) {
 }
 
 void moby_check_report() {
+    if (g_jc.records != 0)
+        std::fprintf(stderr, "[mrp-moby] jobs: %llu records, %llu jobs, %llu by the reference; parts %llu marked, %llu worked out here; %llu let go "
+                             "unread; checks: VU0 differing %llu, parts %llu, next %llu; job vertices %llu checked, %llu differing, %llu gone; UNPACK: %llu "
+                             "positions from markers, %llu colours\n",
+                     (unsigned long long)g_jc.records, (unsigned long long)g_jc.jobs, (unsigned long long)g_jc.cpu, (unsigned long long)g_jc.parts_marked,
+                     (unsigned long long)g_jc.parts_cpu, (unsigned long long)g_jc.retired_live, (unsigned long long)g_jc.vu0_diff,
+                     (unsigned long long)g_jc.part_diff, (unsigned long long)g_jc.next_diff, (unsigned long long)g_jv_checked.load(),
+                     (unsigned long long)g_jv_diff.load(), (unsigned long long)g_jv_gone.load(), (unsigned long long)g_unpack_markers.load(),
+                     (unsigned long long)g_unpack_coloured.load());
     if (g_v.records != 0)
         std::fprintf(stderr, "[mrp-moby] skip check: %llu records, %llu not the reference's (shadow meshes), %llu the same; chain data differing %llu, "
                              "VU0's matrices %llu, the next record %llu (VU0's other quadwords: %llu differing, the program's working memory)\n",

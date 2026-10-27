@@ -74,6 +74,20 @@ Each phase is a branch and a pull request, checked against the GS replica before
      game's, byte for byte, where headless runs are deterministic. On level 22 (rac2-boot unpaced) the game's code
      went from 1.72 to 1.41 ms a vsync (the game's thread 68 % to 56 % busy): the EE's and VU0's emulation gone, the
      skinning itself still on the CPU.
+   - *The skinning's vertices off the game's thread* (done, opt-in): `RAC2_MRP_MOBY=4` keeps on the game's thread only
+     what the next records read (VU0's matrices: the joints' stored, the blends worked out) and makes each record a job
+     (`moby_job_record`: per slot the matrix's rows, the bind position, the normal; the light rows) in a 64 MB ring; in
+     the chain, for the parts the moby program's draw without clipping draws (start 0x00e), markers in place of the
+     positions (the job, the part, the slot) and the words after the blocks as the game writes them (the VIF reads them
+     as its codes). On the VU1 stage's thread a hook after each UNPACK (`vu1::g_unpack_hook`, `moby_job_unpack`) turns
+     the positions' markers into the vertices and hands their colours to the colours' UNPACK after it, the game's
+     rounding set there (`EeRounding`: toward zero, no denormals; without it the vertices differ). A job let go unread
+     gets its positions back in the chain only where all its markers still are (the colours lie inside the chain, which
+     the game may have built again over them: written over, the DMA looped). `RAC2_MRP_MOBY=5` checks it: every level
+     (frames.py's 14 runs), 882,743 records, 312 million vertices worked out on the VU1 stage, 0 differing from the
+     reference, VU0's matrices and the next record the same, no template refused. On level 22 (GS-bound there) the game
+     waits 41 % of the time instead of 35 %, the VU1 stage busy 67 % instead of 60 %. The step before the shader's: the
+     record's data, the job, is what GsCore's vertex shader would read.
    - *The mobys' vertices on the GPU*: the VU1 transform done (`RAC2_MRP_MOBY_DRAW=1`, the default: the chunks drawn
      from records, their vertices worked out by tie.vert, docs/mrp.md); next the skinning and the lighting in GsCore's
      vertex shader from the records, the chain's positions and colours no longer written.

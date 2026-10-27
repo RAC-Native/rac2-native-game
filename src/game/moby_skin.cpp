@@ -6,6 +6,7 @@
 
 #include <runtime/mrp/moby_mrp.h>
 #include <runtime/recomp/rc_runtime.h>
+#include <runtime/vu/vu1.h>
 
 #include <array>
 #include <cstdio>
@@ -23,7 +24,7 @@ void skin(Ctx& c, rc::Fn original) {
     const uint32_t rec = static_cast<uint32_t>(c.gpr[4].lo);
     const int mode = mrp::moby_mode();
     uint32_t next = 0;
-    if (mode == 1 && mrp::moby_skin_record(rec, &next)) {
+    if ((mode == 1 && mrp::moby_skin_record(rec, &next)) || ((mode == 4 || mode == 5) && mrp::moby_job_record(rec, &next))) {
         c.set32(2, static_cast<int32_t>(next));
         return;
     }
@@ -55,7 +56,8 @@ const rc::Site kSkinSites[] = {
 };
 
 void moby_skin_register() {
-    if (mrp::moby_mode() != 1 && mrp::moby_mode() != 3) return;  // (otherwise the generated functions, as they are)
+    if (mrp::moby_mode() != 1 && mrp::moby_mode() != 3 && mrp::moby_mode() != 4 && mrp::moby_mode() != 5) return;  // (otherwise the generated functions, as they are)
+    if (mrp::moby_mode() >= 4) vu1::g_unpack_hook = mrp::moby_job_unpack;
     int n = 0;
     for (const rc::Site& s : kSkinSites) {
         const rc::Fn fn = rc::generated(s.image, s.addr);
@@ -64,7 +66,7 @@ void moby_skin_register() {
         rc::register_override(s.image, s.addr, kSiteFns[static_cast<size_t>(n)]);
         ++n;
     }
-    std::fprintf(stderr, "[mrp-moby] the skinning's %d copies %s\n", n, mrp::moby_mode() == 1 ? "replaced by the reference" : "checked against the reference");
+    std::fprintf(stderr, "[mrp-moby] the skinning's %d copies %s\n", n, mrp::moby_mode() == 3 ? "checked against the reference" : mrp::moby_mode() >= 4 ? "replaced by the reference, the vertices on the VU1 stage" : "replaced by the reference");
 }
 
 }  // namespace rac2::game

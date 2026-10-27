@@ -49,6 +49,9 @@ extern uint64_t g_prog_ns[kStatProgs], g_prog_runs[kStatProgs];
 extern KickSink g_kick_tap;
 using StartHook = std::function<bool(Vu1& vu, uint32_t start, uint64_t hash, ProgramFn fn, const std::function<void(uint32_t)>& kick)>;
 extern StartHook g_start_hook;
+// (the MRP, mrp::moby_job_record) called after each UNPACK with its code and the data memory address it started at (TOPS added)
+using UnpackHook = void (*)(VUState& st, uint32_t code, uint32_t addr);
+extern UnpackHook g_unpack_hook;
 
 // Registers the port of the microprogram whose `n` instructions, loaded at micro address `addr`,
 // hash (fnv1a64 of their little-endian 64-bit words) to `hash`.

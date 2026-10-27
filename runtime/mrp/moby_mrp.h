@@ -18,6 +18,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace rac2 {
+struct VUState;
+}
+
 namespace rac2::mrp {
 
 enum class SkinKind : uint8_t { TwoWay, ThreeWay, Single };
@@ -57,6 +61,24 @@ struct SkinInput {
     const float (*normal_table)[2] = nullptr;  // 256 entries
     uint8_t flat[4] = {};  // the record's flat colour (+0xac: the scratchpad's 0x1c6c), for the packets' tails
 };
+// One vertex as skin_packet works it out: the position through the matrix `m` (its rows 0..3, 4 floats each), truncated to
+// integers, and the colour lit by the normal (the table's entries `ta`, `te`) and the record's light rows. On the game's thread,
+// or under EeRounding.
+void skin_light(const float m[16], const int16_t p[3], const float ta[2], const float te[2], const float light[8][4], int16_t pos[3],
+                uint8_t rgba[4]);
+// The calling thread rounding as the game's (toward zero, no denormals) while it lives (the mode before put back after)
+struct EeRounding {
+    EeRounding();
+    ~EeRounding();
+    EeRounding(const EeRounding&) = delete;
+    EeRounding& operator=(const EeRounding&) = delete;
+
+private:
+    int round_ = 0;
+    unsigned long long fp_ = 0;
+    bool on_ = false;
+};
+
 // One packet skinned and lit as the VU0 program and the EE do (run on the game's thread: its rounding, toward zero):
 // per slot the position (s16) and the colour.
 void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
@@ -65,8 +87,25 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
 // RAC2_MRP_MOBY: 0 off (the default); 1 the game's skinning (0x1ee858 in rac1, every level's copy) replaced by the
 // reference, which writes the same chain data (the records with a shadow mesh still the game's); 2 check: each record
 // skinned by the reference and compared with what the game's skinning wrote into the moby's chain; 3 check of 1: the
-// reference's whole result (the chain data, VU0's matrices, the next record) compared with the game's skinning's (testing)
+// reference's whole result (the chain data, VU0's matrices, the next record) compared with the game's skinning's (testing);
+// 4 as 1, the vertices worked out on the VU1 stage's thread (moby_job_record); 5 check of 4: each job's vertices compared
+// there with the reference's, VU0's matrices with its (testing)
 int moby_mode();
+// (modes 4, 5) A record as a job: on the game's thread VU0's matrices as the skinning leaves them (the joints' stored, the
+// blends worked out), the record's light rows and per slot of its parts the matrix's rows, the bind position and the normal;
+// in the chain, for a part the moby program's draw without clipping (start 0x00e: src/game/vu1_moby.cpp) draws, markers in
+// place of the positions (the job, the part, the slot: moby_job_vertex); the other parts' vertices worked out here as mode 1
+// does. False (nothing written) when the reference does not do the record (moby_skin_record's cases).
+bool moby_job_record(uint32_t rec, uint32_t* next);
+// (the VU1 stage's thread, under EeRounding) the vertex a position's three words name (as VU1 memory holds them: UNPACK V3-16's
+// lanes), its position and colour; false: not a marker (or its job gone)
+bool moby_job_vertex(const uint32_t q[3], int16_t pos[3], uint8_t rgba[4]);
+inline bool moby_job_marker(const uint32_t q[3]) { return q[0] == 0xffff8005u; }
+// (the VU1 stage's thread: vu1::g_unpack_hook) after an UNPACK: the positions' (V3-16) markers made the vertices' positions, as the
+// skinning would have written them into the chain, and their colours given to the colours' UNPACK (V4-8, unsigned) right after
+void moby_job_unpack(VUState& st, uint32_t code, uint32_t addr);
+// (the VU1 stage's thread) whether any job was made (the markers worth looking for)
+bool moby_jobs_on();
 // One ring record skinned by the reference in place of the game's skinning (the game's thread, its pose on the scratchpad):
 // the moby's chain data written, VU0's matrices left as the game's skinning leaves them, `next` the record after it.
 // False (nothing written) when it is not one the reference does: a shadow mesh, a part it cannot decode.

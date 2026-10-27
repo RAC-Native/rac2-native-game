@@ -386,7 +386,7 @@ bool GsCore::init(std::string& error) {
         std::fprintf(stderr, "[%s] the ties' vertices: %s%s\n", tag_, tie_gpu_ ? "the GPU's (tie.vert)" : "made on the CPU",
                      tie_gpu_ && tie_verify_ ? ", checked" : "");
     }
-    readback_ = dev_->make_buffer(GsBufferKind::Readback, 2048ull * kRtRows * 4);
+    readback_ = dev_->make_buffer(GsBufferKind::Readback, 64ull * 63 * kRtRows * 4);  // (the widest frame: FBW 63)
     if (readback_ == nullptr) {
         error = "GS: the readback buffer";
         return false;
