@@ -229,14 +229,14 @@ public:
     }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
-    void pending_uploads(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const override {
-        out.clear();
-        for (const auto& r : rts_) {
-            const std::uint32_t y1 = std::min(r->pend_hi, r->rows);
-            if (y1 <= r->pend_lo) continue;
-            const std::uint32_t row_bytes = std::max(1u, r->fbw) * 8192, pr = r->page_rows();
-            out.emplace_back(r->lo() + r->pend_lo / pr * row_bytes, r->lo() + (y1 + pr - 1) / pr * row_bytes);
-        }
+    void upload_bytes(gs::Gs&, std::uint32_t lo, const std::uint8_t* p, std::uint32_t n) override {
+        if (lo < mem_.size() && n != 0) std::memcpy(mem_.data() + lo, p, std::min<std::size_t>(n, mem_.size() - lo));
+    }
+    // (draw's paths for a texture from a target: the same layout, 32 or 16 bits; a T8 inside a 32-bit or CT16 frame)
+    bool frame_texture(std::uint32_t tpsm, std::uint32_t fpsm) const override {
+        if ((tpsm == CT32 || tpsm == CT24) && (fpsm == CT32 || fpsm == CT24)) return true;
+        if (tpsm == CT16 || tpsm == CT16S) return tpsm == fpsm && !no_rt16_;
+        return tpsm == 0x13 && pal_ok_ && (fpsm == CT32 || fpsm == CT24 || (fpsm == CT16 && !no_rt16_));
     }
 
 private:
@@ -355,7 +355,15 @@ private:
         Image depth;
         bool shown = true;  // (shown since its last clear: the next draw clears it)
         bool drawn = false;
+        // (the game's copy of this buffer onto another MRP target stretches it down by 1 / ky -- the 3D drawn on 416 rows and
+        // copied onto the display's 448 --: drawn ky times taller, so that the copy is pixel for pixel)
+        float ky = 1.0f;
     };
+    // (the MRP's 2D: an in-place pass -- a frame read and written back by sprites in strips -- reads the frame as it was when
+    // the pass began, not as its strips have left it: the last such pass's state and target, 0 / null after any other draw)
+    std::uint64_t mrp_pass_key_ = 0;
+    const Rt* mrp_pass_rt_ = nullptr;
+    bool mrp_pass_kept_ = false;  // (the last draw was such a strip)
     const bool mrp_ = [] {
         const char* r = std::getenv("RAC2_RENDERER");
         return r != nullptr && std::string(r) == "mrp";
@@ -462,6 +470,14 @@ private:
     std::uint64_t serial_ = 0, completed_ = 0;
 
     std::vector<std::unique_ptr<Rt>> rts_;
+    // the drawing's own copy of the local memory, where its targets are: their bytes when made or grown, each upload's
+    // (upload_bytes, in the GS's order), each download's -- the marked rows reloaded from it (apply_pending), not from the
+    // replica's memory, which a later transfer may already have rewritten
+    std::vector<std::uint8_t> mem_ = std::vector<std::uint8_t>(4u << 20);
+    void mem_from_local(gs::Gs& gs, std::uint32_t lo, std::uint32_t hi) {
+        hi = std::min<std::uint32_t>(hi, static_cast<std::uint32_t>(mem_.size()));
+        if (lo < hi) std::memcpy(mem_.data() + lo, gs.vram() + lo, hi - lo);
+    }
     std::map<std::uint32_t, Image> depths_;
     std::unordered_map<std::uint64_t, TexEntry> texs_;
     std::vector<std::uint64_t> dead_;                               // texs_ entries replaced, not yet freed
@@ -514,6 +530,7 @@ private:
     bool stats_ = std::getenv("RAC2_GPU_STATS") != nullptr;
     bool no_rt16_ = std::getenv("RAC2_NO_RT16_TEX") != nullptr;  // (testing) 16-bit textures inside 16-bit frames downloaded
     std::uint64_t st_fence_us_ = 0, st_lock_us_ = 0;  // (stats) the game thread's waits on the GPU
+    std::uint64_t st_frame_decodes_ = 0;  // the textures left to a frame (p.tex_frame) decoded at the draw all the same
     std::uint64_t st_break_[9] = {};
     std::uint64_t st_prims_ = 0, st_draws_ = 0, st_tex_up_ = 0, st_copies_ = 0, st_fetches_ = 0, st_t8_ = 0, st_downloads_ = 0, st_rows_up_ = 0;
     std::uint64_t vsyncs_ = 0;
@@ -1100,6 +1117,7 @@ Rt* VkGs::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32_t
         rt->rows = rows;
         rt->pend_lo = rt->pend_hi > rt->pend_lo ? std::min(rt->pend_lo, old) : old;
         rt->pend_hi = rows;
+        mem_from_local(gs, lo, hi);
     }
     return rt;
 }
@@ -1127,7 +1145,7 @@ Rt* VkGs::mrp_target(const Rt& like) {
     // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
     const std::uint32_t gw = std::max(1u, like.fbw) * 64;
     const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_)) : like.color.w;
-    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_)) : like.color.h;
+    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * t.ky)) : like.color.h;
     if (t.rt == nullptr || t.rt->color.w != w || t.rt->color.h != h) {
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
@@ -1204,7 +1222,7 @@ Image* VkGs::depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h) {
 }
 
 // The rows the local memory holds newer drawn into the target's image (outside a rendering).
-void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
+void VkGs::apply_pending(gs::Gs&, Rt& rt) {
     if (rt.pend_hi <= rt.pend_lo) return;
     const std::uint32_t y0 = rt.pend_lo, y1 = std::min(rt.pend_hi, rt.rows);
     rt.pend_lo = rt.pend_hi = 0;
@@ -1216,22 +1234,20 @@ void VkGs::apply_pending(gs::Gs& gs, Rt& rt) {
         else if (y1 >= rt.gd_hi) rt.gd_hi = y0;
     }
     const std::uint32_t w = rt.fbw * 64, h = y1 - y0;
-    if (gs::g_race_check != nullptr) race_rows(rt, y0, y1, false, "apply_pending");
     VkBuffer buf;
     VkDeviceSize off;
     auto* px = reinterpret_cast<std::uint32_t*>(stage(static_cast<VkDeviceSize>(w) * h * 4, buf, off));
     if (px == nullptr) return;
-    // (no lock: the local memory changes with the drawing idle, by the drawing itself, or by a transfer into a target's
-    // rows, which marks them pending again behind this: rc_gpu.cpp, the upload hook)
+    // (from the drawing's copy of the memory, mem_: the replica's may hold a later transfer's bytes already)
     std::vector<std::uint32_t> half(is16(rt.psm) ? w : 0);  // (16-bit pixels read here, not back from the staging memory)
     for (std::uint32_t y = 0; y < h; ++y) {
         // (a 24-bit frame: its alpha the memory's upper byte, which the GS never draws -- a T8 texture inside the frame reads it)
         std::uint32_t* row = px + static_cast<std::size_t>(y) * w;
         if (!is16(rt.psm)) {
-            gs.read_row(rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
+            gs::Gs::read_row_in(mem_.data(), rt.psm == CT24 ? CT32 : rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, row);
             continue;
         }
-        gs.read_row(rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, half.data());
+        gs::Gs::read_row_in(mem_.data(), rt.psm, rt.fbp, rt.fbw, y0 + y, 0, w, half.data());
         for (std::uint32_t x = 0; x < w; ++x) {
             const std::uint32_t v = half[x];
             row[x] = ((v & 0x1f) << 3) | (((v >> 5) & 0x1f) << 11) | (((v >> 10) & 0x1f) << 19) | ((v & 0x8000) ? 0x80000000u : 0u);
@@ -1359,6 +1375,10 @@ void VkGs::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
                                         ((c & 0x80000000u) ? 0x8000u : 0u);
                 gs.write_pixel(rt.psm, rt.fbp, rt.fbw, x, y0 + y, v);
             }
+    }
+    {
+        const std::uint32_t row_bytes = std::max(1u, rt.fbw) * 8192, pr = rt.page_rows();
+        mem_from_local(gs, rt.lo() + y0 / pr * row_bytes, rt.lo() + (y1 + pr - 1) / pr * row_bytes);
     }
     if (whole) rt.gpu_dirty = false;
     else if (y0 <= rt.gd_lo) rt.gd_lo = y1;  // (the drawn rows left: still one range)
@@ -2192,6 +2212,8 @@ void VkGs::tie_check(Slot& s) {
 }
 
 void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
+    if (!mrp_pass_kept_) mrp_pass_rt_ = nullptr;  // (an in-place pass ends at any other draw)
+    mrp_pass_kept_ = false;
     const bool tie = p.type == 9, tfrag = p.type == 10;
     bool full_tex_drawn = false;  // (the MRP's full texture: its levels the MRP's, the level chosen from the screen)
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
@@ -2215,7 +2237,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const std::uint32_t fbmsk = bits(s.frame, 32, 32);
     if (fbw == 0 || !(is32(fpsm) || is16(fpsm))) return;
     const bool tme_reg = bits(s.prim, 4, 1) != 0;
-    if (tme_reg && p.tex == nullptr) return;
+    if (tme_reg && p.tex == nullptr && !p.tex_frame) return;
     const std::size_t need = p.type == 0 ? 1 : (p.type == 1 || p.type == 2 || p.type == 6) ? 2 : 3;
     if (p.v.size() < need && !tie && !tfrag) return;
     // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
@@ -2262,6 +2284,22 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const bool mrp_draw = mrp_ && (mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
     const bool mrp_moby = tie ? p.tie->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
     const bool mrp_3d = mrp_draw && (tie || p.vu);
+    // (testing, RAC2_MRP_SKIP2D=<prim>/<fbp>,...: the EE's sprites of that PRIM into that frame buffer (hex) not drawn -- the game's
+    // full-screen passes one at a time)
+    static const std::vector<std::pair<std::uint32_t, std::uint32_t>> skip2d = [] {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> v;
+        const char* e = std::getenv("RAC2_MRP_SKIP2D");
+        for (const char* q = e; q != nullptr && *q != 0;) {
+            unsigned a = 0, b = 0;
+            if (std::sscanf(q, "%x/%x", &a, &b) == 2) v.emplace_back(a, b);
+            q = std::strchr(q, ',');
+            if (q != nullptr) ++q;
+        }
+        return v;
+    }();
+    if (mrp_draw && !mrp_3d && p.type == 6)
+        for (const auto& [sp, sf] : skip2d)
+            if (bits(s.prim, 0, 11) == sp && fbp == sf) return;
     if (mrp_draw) {
         rt = mrp_target(*rt);
         if (rt == nullptr) return;
@@ -2293,7 +2331,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), tpsm = bits(tex0, 20, 6);
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
         Rt* src = mrp_source(rt_at(tbp * 256));
-        if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th)) src = nullptr;
+        // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
+        // the GPU did not draw, which hold the memory's bytes, mem_)
+        if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
         const gs::TexImage* img = p.tex.get();
         bool from_rt = false;
         if (src != nullptr) {
@@ -2370,7 +2410,33 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                         fetch = same;
                     }
                     if (fetch) ++st_fetches_;
-                    if (!fetch) refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                    // (the MRP's 2D: an in-place pass's strips after the first read the copy made for the first -- on the GS each strip's
+                    // edge reads a texel the strip before rewrote: at the window's resolution, seams every strip)
+                    const std::uint64_t pass_key = s.tex0 ^ (s.alpha * 0x9e3779b97f4a7c15ull) ^ (s.tex1 << 7) ^ (static_cast<std::uint64_t>(bits(s.prim, 0, 11)) << 52);
+                    const bool pass_on = mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6 && mrp_pass_rt_ == rt && mrp_pass_key_ == pass_key;
+                    if (!fetch && !pass_on) refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                    if (mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6) {
+                        mrp_pass_key_ = pass_key;
+                        mrp_pass_rt_ = rt;
+                        mrp_pass_kept_ = true;
+                    }
+                    // (the MRP's 2D: a sprite copying one MRP target onto another, a texel a pixel across and a stretch down -- the
+                    // 3D's rows onto the display's --: the source drawn that much taller from its next frame on, the copy 1:1)
+                    if (mrp_draw && !mrp_3d && src != rt && src->sx > 0 && p.type == 6 && fst_t && p.v.size() >= 2) {
+                        const float dx = p.v[1].x - p.v[0].x, dy = p.v[1].y - p.v[0].y;
+                        const float rx = dx != 0.0f ? (p.v[1].u - p.v[0].u) / dx : 0.0f, ry = dy != 0.0f ? (p.v[1].v - p.v[0].v) / dy : 0.0f;
+                        auto ms = mrp_targets_.find(src->fbp);
+                        auto md = mrp_targets_.find(rt->fbp);
+                        if (ms != mrp_targets_.end() && md != mrp_targets_.end() && std::fabs(rx - 1.0f) < 0.01f && ry > 0.75f && ry < 0.99f &&
+                            std::fabs(dy) >= 128.0f) {
+                            const float ky = std::round(md->second.ky / ry * 1000.0f) / 1000.0f;
+                            if (ky != ms->second.ky) {
+                                std::fprintf(stderr, "[mrp] the buffer at block %x copied onto %x stretched by %.4f: drawn %.3f times taller\n", src->fbp, rt->fbp,
+                                             1.0f / ry, ky);
+                                ms->second.ky = ky;
+                            }
+                        }
+                    }
                 }
                 k.set = fetch ? src->color.set : src->copy.set;
                 k.pad = fetch ? 1u : 0u;
@@ -2455,6 +2521,16 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                 }
                 img = redecoded.get();
             }
+        }
+        if (p.tex_frame && !from_rt && redecoded == nullptr) {
+            // (left to a frame this side does not hold as such -- a target its GS stage knew of and this one never made, or made in
+            // another format: decoded here, a read of the memory the GS stage did not keep for it)
+            if (st_frame_decodes_++ < 4)
+                std::fprintf(stderr, "[gs-vk] a texture left to the frame decoded at the draw (tex0 %llx, target %s)\n", static_cast<unsigned long long>(tex0),
+                             src != nullptr ? "of another layout" : "none");
+            MemLock lock(mem_mu_);
+            redecoded = gs.texture_at_kick(tex0, s.texa);
+            img = redecoded.get();
         }
         if (!from_rt && redecoded == nullptr) {
             // a texture that starts outside the targets but runs into one the GPU drew (a T8 texture over a 16-bit render:
@@ -3082,6 +3158,7 @@ void VkGs::draw_split(gs::Gs& gs, const gs::Primitive& p) {
     o.type = 3;
     o.st = p.st;
     o.tex = p.tex;
+    o.tex_frame = p.tex_frame;
     o.mip_lo = p.mip_lo;
     o.mip_n = p.mip_n;
     for (int l = 0; l < 3; ++l) {

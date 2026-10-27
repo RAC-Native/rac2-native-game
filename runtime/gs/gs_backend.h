@@ -38,9 +38,13 @@ public:
     // writes into the local memory (a decode made before one may be stale: the drawing decodes it again)
     virtual void set_memory_lock(std::mutex* m) { (void)m; }
     virtual uint32_t memory_writes() const { return 0; }
-    // (threads, with the drawing idle) the local memory's bytes [lo, hi) that uploads marked and the backend has not
-    // read yet: it reads them from the memory when it next draws into, samples or shows their frame
-    virtual void pending_uploads(std::vector<std::pair<uint32_t, uint32_t>>& out) const { out.clear(); }
+    // An upload's data written (after its upload call, before any later primitive): the local memory's `n` bytes from
+    // `lo` as it left them (its transfer_bytes). On the drawing's thread the backend keeps them as its own copy of the
+    // memory, which it reloads a frame's marked rows from: the replica's memory may hold later transfers' bytes by then.
+    virtual void upload_bytes(Gs& gs, uint32_t lo, const uint8_t* p, uint32_t n) { (void)gs, (void)lo, (void)p, (void)n; }
+    // Whether a texture in format `tpsm` inside a frame the GPU drew in format `fpsm` (where its layout allows) is read from
+    // the frame's image (a T8's CLUT from the local memory), not downloaded and decoded again (rc_gpu.cpp's hazards follow it)
+    virtual bool frame_texture(uint32_t tpsm, uint32_t fpsm) const { (void)tpsm, (void)fpsm; return false; }
 };
 
 }  // namespace rac2::gs

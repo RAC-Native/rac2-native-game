@@ -91,7 +91,8 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   buffering keeps its pictures). At the vsync that shows a buffer, its MRP target is the picture.
 - **The game's copies:** the game draws its 3D into a back buffer, then copies it to the shown one with 2D sprites (its
   effects on the way). A texture read from a buffer the MRP draws is read from that buffer's MRP target
-  (`mrp_source`), so the copies carry the MRP's 3D.
+  (`mrp_source`), so the copies carry the MRP's 3D; the replica no longer decodes those textures at all (below, "The game's
+  copies of its frame").
 - **The world's EE side:** the three world passes are hand ports now (docs/image-table.md, "The world passes"), proved
   equal to the generated code; the MRP still takes the world from the VU1 stage (the tie / shrub hand ports' records,
   the tfrag records), not from the passes. The passes are where the MRP's own world decisions (rac1's `world_pass`,
@@ -104,21 +105,75 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   the profiler's): level 1, uploads 0.27 ms (166 packets, 6,700 quadwords a vsync), sprites 5.20 ms (11 packets: the frame's
   copies and full-screen 2D), the rest 2.24 ms (475 packets, 48,800 quadwords); level 22, uploads 11.60 ms (113 packets,
   11,900 quadwords), sprites 0.73 ms, the rest 2.46 ms. The HUD's elements marked 0 here.
-  **Level 22's uploads are a stall, not work** (`RAC2_THREAD_STATS`: about one transfer a vsync waits for the drawing, 54 ..
-  57 % of the GS stage's time; `RAC2_XFER_WAIT_LOG=<n>` prints the first n that wait and why): every frame two 64 x 64 CT24
-  uploads, at blocks 0x2b40 and 0x1e80 (from the front end on), into memory inside a render target, whose rows an earlier
-  upload marked (`Pending`) and a draw still queued samples ("hot"): the replica's memory is overwritten at once, so the
-  transfer waits until that draw has decoded its texture. Tried (2026-10-27, not kept): a copy of the memory for the queued
-  readers of hot pending rows (VkGs::apply_pending reading it), so those transfers go on at once. The pictures were the same
-  (levels 1, 4, 22, 17 of 17) and those waits gone, but in the level they are not the ones that cost: there the waits are
-  0.71 a vsync (37 % of the GS stage's time) either way, T8 textures uploaded at block 0x3147 (256 x 256, 256 x 128) inside a
-  target, whose readers are textures decoded again at their draw (`g_reread`) and the target's rows downloaded for a texture
-  (`g_dl_rows`): a write after a write the drawing makes, which a copy does not answer. The wait log now names the target:
-  0x316000 .. 0x336000, 256 wide, CT16, drawn from 0x31c700 or 0x324700 on -- just where the T8 upload (0x314700 ..
-  0x31c700) ends. The game uploads half of a 256 x 256 T8 texture and draws (CT16) into the other half, then samples the
-  whole as T8: the GPU's CT16 pixels read as 8-bit indices. Doing it without the download means reading a CT16 target as
-  a T8 texture on the GPU (the swizzles reinterpreted in a shader), and applying the T8 upload to the CT16 image the same
-  way: VkGs's targets' own work, not started.
+  **Level 22's uploads were a stall, not work** (`RAC2_THREAD_STATS`: about one transfer a vsync waited for the drawing, 50 % of
+  the GS stage's time; `RAC2_XFER_WAIT_LOG=<n>` prints the first n that wait and why, `RAC2_REREAD_LOG=<n>` the first n textures
+  kept for a download and decode again). What the level does each frame (seen with a probe in `VkGs::draw`): its T8 textures
+  (256 x 256 at block 0x3147, 128 x 128 at 0x324b and 0x328f, 512 x 256 at 0x32d3, ...) are uploaded whole and sampled, and then
+  16 sprites draw a reduced copy of the frame (512 x 416 at 0x1e80, CT32) as CT16, 256 x 256, at 0x3160 -- over that texture
+  memory; the next frame reads the copy back (a CT16 texture at 0x3160) and uploads the textures again. No T8 texture ever held
+  the GPU's pixels, and VkGs downloaded nothing; the waits were the GS stage's guess of what the drawing would read (rc_gpu.cpp,
+  `note_reread`), three ways wrong:
+  - an upload's rows carved out of a target's drawn bytes exactly, where VkGs reloads whole rows of pages: the textures ending at
+    0x324700, inside a row the copy had been drawn into, were taken as running into drawn rows (a download, a decode again);
+  - a texture inside a target in a layout VkGs samples from the target's image -- the copy read back (CT16 in CT16, VkGs's
+    `sixteen`), a T8 at 0x31f7 inside the CT16 target (the T8 inside a frame, its CLUT from the memory) -- was taken as
+    downloaded; now the backend says which it samples so (`Backend::frame_texture`), and only a T8's CLUT is kept;
+  - a target's rows an upload marked were reloaded from the replica's memory when the drawing next read the target, so the next
+    frame's upload of the same textures (already in the replica's memory while the drawing was a frame behind) had to wait for
+    that read ("hot" rows). Now an upload into a target reaches the drawing as an item after its data, with its bytes
+    (`gs::set_upload_done_hook`, `Backend::upload_bytes`): VkGs keeps its own copy of the memory where its targets are (the
+    bytes when a target is made or grown, each upload's, each download's) and reloads the marked rows from it. No transfer waits
+    for those rows any more. (The copy of the memory for the queued readers of hot rows tried before, alone, did not answer the
+    other two.)
+  Level 22, the same frames (vsyncs 4,200 .. 4,900, `RAC2_PASS_STATS`, two runs each, before / after): 137 -> 163 vsyncs a
+  second; the GS stage 99 % -> 50 % busy, the drawing 92 % -> 99 % (now the bottleneck); transfers waiting 1.0 -> 0 a vsync; the
+  uploads' GS time 4.2 -> 0.27 ms a vsync. Pictures (every 100 vsyncs from 3,300, levels 1, 4, 22 and level 4 at 32:9) 17 of
+  17 the same each; `RAC2_RACE_CHECK=1` on levels 1 and 22: nothing.
+  **The game's copies of its frame** (the sprites above: the frame's 512 x 448 read as a CT32 texture) cost the GS stage, not the
+  drawing: the replica decoded the frame's texels at each copy's kick (`texture_at_kick`, 32 % of its thread's samples on level
+  1), again whenever an upload had changed the memory -- and VkGs then read the copy from the target's image (`mrp_source`),
+  never from that decode. Now the GS stage asks first (`gs::set_tex_frame_hook`, rc_gpu.cpp's `tex_frame`): a 32-bit texture
+  from a 32-bit target's page, as wide as it or inside one page, not mipmapped, is left undecoded (`Primitive::tex_frame`), and
+  VkGs reads it from the target's image (the MRP's for a frame it draws) whether the GPU drew its rows or not -- rows it did
+  not draw hold the memory's bytes (VkGs's own copy of them, above). A texture so left that VkGs holds no such target for is
+  decoded at the draw (said on stderr; not seen). Level 1, vsyncs 4,200 .. 4,900, two runs each: the sprites' GS time 2.1 ..
+  2.5 -> 0.11 .. 0.15 ms a vsync, the GS replica's 4.2 .. 5.0 -> 2.3 .. 3.3; pictures (levels 1, 4, 22, 4 at 32:9) 17 of 17
+  the same each; `RAC2_RACE_CHECK=1` on levels 1 and 22: nothing.
+  **Both, before / after** (2026-10-27; rac2-boot, the scripted run, `RAC2_THREAD_STATS`, `RAC2_PASS_STATS`; levels 1 and 22
+  vsyncs 4,200 .. 4,900, Aranos (level 0, no warp) 6,000 .. 7,000; two runs each, before then after, the ranges of the two --
+  the machine's own spread between runs is as large as some of the gains, the stages' shares are steadier):
+
+  | | level 1 | level 22 | Aranos |
+  |---|---|---|---|
+  | vsyncs a second | 131 .. 170 -> 151 .. 181 | 126 .. 163 -> 157 .. 164 | 180 .. 236 -> 189 .. 246 |
+  | GS stage busy | 74 .. 80 % -> 51 .. 59 % | 98 .. 99 % -> 41 .. 52 % | 52 .. 56 % -> 49 .. 55 % |
+  | drawing busy | 86 .. 91 % -> 85 .. 91 % | 90 .. 92 % -> 99 % | 66 .. 71 % -> 70 .. 74 % |
+  | transfers waiting, a vsync | 0 -> 0 | 0.94 .. 1.03 -> 0 | 0 -> 0 |
+  | GS replica, ms a vsync | 4.15 .. 5.00 -> 2.29 .. 3.30 | 5.71 .. 6.96 -> 2.09 .. 2.39 | 2.05 .. 2.89 -> 1.81 .. 2.70 |
+  | EE GIF: uploads (IMAGE) | 0.12 .. 0.14 -> 0.13 .. 0.19 | 3.69 .. 4.25 -> 0.25 .. 0.28 | 0.26 .. 0.36 -> 0.29 .. 0.43 |
+  | EE GIF: sprites (copies, 2D) | 2.09 .. 2.51 -> 0.11 .. 0.15 | 0.26 .. 0.35 -> 0.06 .. 0.07 | 0.54 .. 0.82 -> 0.17 .. 0.26 |
+  | EE GIF: the rest | 1.00 .. 1.19 -> 1.09 .. 1.54 | 0.82 .. 1.14 -> 1.04 .. 1.15 | 0.80 .. 1.10 -> 0.87 .. 1.27 |
+
+  Level 22's GS stage is no longer its bottleneck: the drawing is (99 %), as on level 1 (with the VU1 stage close behind).
+- **The faint grid over the picture** (2026-10-27, seen at 32:9 in the window, with the replica too). Measured on the pictures
+  (the second derivative across rows and across columns, strong edges clipped, averaged, its autocorrelation), at 5120 x 1440
+  on level 4: rows repeating every 14 pixels (0.24 at 14, 28, 56) and columns every 320 (0.06 at 320, 640); the replica's
+  picture, 3x, the same rows (0.40). `RAC2_MRP_SKIP2D=<prim>/<fbp>,...` (testing: the EE's sprites of that PRIM into that frame
+  buffer not drawn) found each:
+  - **the rows:** the game draws its 3D on 416 rows (0x1e80) and copies it onto the display's 448 (block 0, sprites 32 wide,
+    bilinear): at the window's scale 1,337 rows resampled onto 1,440, 13 onto 14 -- a beat of the GS's 4-bit bilinear fraction
+    every 14 rows. Now the MRP learns the stretch from that copy (a sprite from an MRP target onto another, a texel a pixel
+    across, 0.75 .. 0.99 down, 128 rows or more: `MrpTarget::ky`) and draws the source that much taller from the next frame on
+    ("[mrp] the buffer at block 1e80 copied onto 0 stretched by 1.0769"), so the copy is pixel for pixel: the 3D on 1,440 real
+    rows, not 1,337 stretched;
+  - **the columns:** an in-place pass on level 4 (PRIM 0x116 into 0x1e80: the frame blended with itself half a texel over, in
+    strips 32 wide) read each strip's edge from what the strip before had already rewritten -- as the GS does, a column at every
+    strip, 10 pixels wide at the window's scale. Now the MRP's in-place strips read the frame as the pass found it (the copy made
+    for its first strip: `mrp_pass_key_`, until any other draw).
+  After (the same frames): the rows' 0.24 -> -0.05 .. 0.05, the columns' 0.06 -> 0.00 .. 0.01 (levels 1, 4; level 22 at 32:9
+  had neither); the pictures otherwise the same within the resampling (mean difference under 1.3 of 255, no row moved), the
+  last rows' dark edge gone. Still the replica's own way: that in-place pass's half-texel offset, 5 pixels at the window's
+  scale, draws a faint double edge where the GS's 1-pixel blur was meant.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).

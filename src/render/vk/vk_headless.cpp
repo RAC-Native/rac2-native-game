@@ -128,6 +128,8 @@ public:
     void upload(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
         gs_->upload(gs, bp, bw, psm, x, y, w, h);
     }
+    void upload_bytes(gs::Gs& gs, uint32_t lo, const uint8_t* p, uint32_t n) override { gs_->upload_bytes(gs, lo, p, n); }
+    bool frame_texture(uint32_t tpsm, uint32_t fpsm) const override { return gs_->frame_texture(tpsm, fpsm); }
     void store(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm) override { gs_->store(gs, bp, bw, psm); }
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override { gs_->vsync(gs, crtc); }
     void sync_all(gs::Gs& gs) override { gs_->sync_all(gs); }

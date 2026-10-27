@@ -192,9 +192,17 @@ uint32_t Gs::read_pixel_t(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t x, ui
 }
 
 void Gs::read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out) const {
+    if (psm != CT32 && psm != CT24 && psm != CT16 && psm != CT16S) {
+        for (uint32_t x = x0; x < x0 + n; ++x) *out++ = read_pixel_untracked(psm, bp, bw, x, y);
+        return;
+    }
+    read_row_in(vram_.data(), psm, bp, bw, y, x0, n, out);
+}
+
+void Gs::read_row_in(const uint8_t* mem, uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x0, uint32_t n, uint32_t* out) {
     const uint32_t ppr = std::max(1u, bw), end = x0 + n;
     if (psm != CT32 && psm != CT24 && psm != CT16 && psm != CT16S) {
-        for (uint32_t x = x0; x < end; ++x) *out++ = read_pixel_untracked(psm, bp, bw, x, y);
+        for (uint32_t x = x0; x < end; ++x) *out++ = r32(&mem[addr32(bp, bw, x, y)]);
         return;
     }
     if (psm == CT32 || psm == CT24) {
@@ -206,7 +214,7 @@ void Gs::read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x
         for (uint32_t x = x0; x < end;) {
             const uint32_t base = rowbase + (x / 64) * 2048 + blk[(x % 64) / 8] * 64;
             const uint32_t bx = x % 8, m = std::min(8 - bx, end - x);
-            for (uint32_t i = 0; i < m; ++i) *out++ = r32(&vram_[((base + col[bx + i]) * 4) & (VRAM - 1)]) & mask;
+            for (uint32_t i = 0; i < m; ++i) *out++ = r32(&mem[((base + col[bx + i]) * 4) & (VRAM - 1)]) & mask;
             x += m;
         }
         return;
@@ -220,7 +228,7 @@ void Gs::read_row(uint32_t psm, uint32_t bp, uint32_t bw, uint32_t y, uint32_t x
         const uint32_t bx = x % 16, m = std::min(16 - bx, end - x);
         for (uint32_t i = 0; i < m; ++i) {
             const uint32_t a = ((base + pix[bx + i]) * 2) & (VRAM - 1);
-            *out++ = vram_[a] | (vram_[a + 1] << 8);
+            *out++ = mem[a] | (mem[a + 1] << 8);
         }
         x += m;
     }
@@ -532,6 +540,7 @@ void Gs::content_put(uint64_t key, const std::shared_ptr<const TexImage>& img) {
 
 namespace {
 DecodeHook g_decode_hook = nullptr;  // (testing: set_decode_hook)
+TexFrameHook g_tex_frame_hook = nullptr;
 }  // namespace
 
 std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa) {
@@ -960,6 +969,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
             continue;
         }
         Primitive& p = kick_;
+        p.tex_frame = false;
         p.st = st;
         p.tex.reset();
         p.mip_lo = p.mip_n = 0;
@@ -1028,6 +1038,7 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
+        p.tex_frame = false;
         fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
         p.type = 9;
         p.v.clear();
@@ -1100,6 +1111,7 @@ void Gs::tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& dp, uint32_t st
         const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = bits(prim, 9, 1);
         Primitive& p = kick_;
+        p.tex_frame = false;
         fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
         p.type = 10;
         p.v.clear();
@@ -1241,6 +1253,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
         Primitive local;
         Primitive& p = prim_sink_ ? kick_ : local;
+        p.tex_frame = false;
         if (prim_sink_) {
             p.st = DrawState{};
             p.tex.reset();
@@ -1266,7 +1279,10 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
                 }
                 mip_textures(p, lo, hi);
             }
-            p.tex = texture_at_kick(s.tex0, s.texa);
+            // (a texture the backend reads from a frame it holds: not decoded -- a frame's 512 x 448 pixels, again whenever an
+            // upload changed the memory)
+            if (g_tex_frame_hook != nullptr && !mipmapped(s) && g_tex_frame_hook(s.tex0)) p.tex_frame = true;
+            else p.tex = texture_at_kick(s.tex0, s.texa);
         }
         if (!bits(prim, 3, 1))  // flat: the last vertex's colour
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
@@ -1296,6 +1312,7 @@ RaceCheck g_race_check = nullptr;
 int g_packed_tris = std::getenv("RAC2_PACKED_TRIS") == nullptr ? 1 : std::atoi(std::getenv("RAC2_PACKED_TRIS"));  // (testing: 0 the quadword loop, 2 both, compared)
 namespace {
 UploadHook g_upload_hook = nullptr;
+UploadDoneHook g_upload_done_hook = nullptr;
 }  // namespace
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
@@ -1551,11 +1568,11 @@ void Gs::image_data(const uint8_t* p, uint32_t n) {
             ++checks;
             if (!same && ++bad < 20) std::fprintf(stderr, "[gs-check] image_data psm %x: fast loop differs\n", dpsm);
             if ((checks & (checks - 1)) == 0) std::fprintf(stderr, "[gs-check] image_data: %ld checked, %ld different\n", checks, bad);
-            if (xy_ >= h) xfer_ = false;
+            if (xy_ >= h) end_upload();
             return;
         }
     } else if (!vundo_on_ && image_data_fast(p, n)) {
-        if (xy_ >= h) xfer_ = false;
+        if (xy_ >= h) end_upload();
         return;
     }
     auto put = [&](uint32_t v) {
@@ -1573,7 +1590,7 @@ void Gs::image_data(const uint8_t* p, uint32_t n) {
         for (; i + 3 <= xpend_.size(); i += 3) put(xpend_[i] | (xpend_[i + 1] << 8) | (xpend_[i + 2] << 16));
         xpend_.erase(xpend_.begin(), xpend_.begin() + static_cast<long>(i));
     }
-    if (xy_ >= h) xfer_ = false;
+    if (xy_ >= h) end_upload();
 }
 
 void Gs::packed(const uint8_t* q, uint32_t d) {
@@ -2062,6 +2079,13 @@ namespace {
 StoreImageHook g_store_image_hook = nullptr;
 }  // namespace
 void set_upload_hook(UploadHook hook) { g_upload_hook = hook; }
+void set_upload_done_hook(UploadDoneHook hook) { g_upload_done_hook = hook; }
+void set_tex_frame_hook(TexFrameHook hook) { g_tex_frame_hook = hook; }
+
+void Gs::end_upload() {
+    xfer_ = false;
+    if (g_upload_done_hook != nullptr) g_upload_done_hook();
+}
 void set_decode_hook(DecodeHook hook) { g_decode_hook = hook; }
 
 std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
