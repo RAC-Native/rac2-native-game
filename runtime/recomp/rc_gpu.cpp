@@ -55,6 +55,12 @@ struct PassStat {
 const long g_pass_from = std::getenv("RAC2_PASS_STATS") != nullptr ? std::atol(std::getenv("RAC2_PASS_STATS")) : -1;
 std::atomic<bool> g_pass_on{false};
 PassStat g_pass[vu1::kStatProgs];
+// (RAC2_PASS_STATS) the EE's GIF path (g_pass[0]) by kind: its packets that start with an IMAGE tag (the textures' uploads),
+// those of a HUD element (rc::hud_side_at), the rest (the 2D, the effects drawn by the EE, the GS state)
+struct GifStat {
+    uint64_t ns = 0, packets = 0, qw = 0;
+};
+GifStat g_gif_image, g_gif_hud, g_gif_sprite, g_gif_rest;
 uint64_t g_pass_vsyncs = 0;
 uint64_t pass_now() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -1091,7 +1097,32 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         const bool pass = g_pass_on.load(std::memory_order_relaxed);
         const uint64_t t = pass ? pass_now() : 0;
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
-        if (pass) g_pass[k == Stage::kVuKick ? std::min(start >> 12, vu1::kStatProgs - 1) : 0].gs_ns += pass_now() - t;
+        if (pass) {
+            const uint64_t dt = pass_now() - t;
+            g_pass[k == Stage::kVuKick ? std::min(start >> 12, vu1::kStatProgs - 1) : 0].gs_ns += dt;
+            if (k != Stage::kVuKick && qwc != 0) {
+                // (its tags walked: an IMAGE tag anywhere makes it an upload; a SPRITE drawn by PACKED / A+D PRIM (6) a copy or 2D)
+                bool image = false, sprite = false;
+                for (uint32_t q = 0; q < qwc;) {
+                    uint64_t tag, regs;
+                    std::memcpy(&tag, d + q * 16, 8);
+                    std::memcpy(&regs, d + q * 16 + 8, 8);
+                    const uint32_t nloop = tag & 0x7fff, flg = (tag >> 58) & 3, nreg = ((tag >> 60) & 15) != 0 ? (tag >> 60) & 15 : 16;
+                    if (flg == 2) image = true;
+                    if (((tag >> 46) & 1) != 0 && ((tag >> 47) & 7) == 6) sprite = true;
+                    if (flg == 0)
+                        for (uint32_t i = 0; i < nloop * nreg && q + 1 + i < qwc; ++i)
+                            if (((regs >> (4 * (i % nreg))) & 15) == 0xe) {
+                                uint64_t ad[2];
+                                std::memcpy(ad, d + (q + 1 + i) * 16, 16);
+                                if ((ad[1] & 0xff) == 0 && (ad[0] & 7) == 6) sprite = true;
+                            }
+                    q += 1 + (flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop);
+                }
+                GifStat& g = image ? g_gif_image : gs.hud_side() != 0 ? g_gif_hud : sprite ? g_gif_sprite : g_gif_rest;
+                g.ns += dt, ++g.packets, g.qw += qwc;
+            }
+        }
         g_gs_lock = nullptr;
     } else {
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
@@ -1543,6 +1574,10 @@ void pass_report() {
     }
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.gs + a.draw > b.gs + b.draw; });
     std::fprintf(stderr, "[pass] %llu vsyncs; ms per vsync: VU1 %.2f, GS replica %.2f, drawing %.2f\n", (unsigned long long)g_pass_vsyncs, tvu, tgs, tdr);
+    for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"textures (IMAGE)", g_gif_image}, {"HUD elements", g_gif_hud},
+                                   {"sprites (copies, 2D)", g_gif_sprite}, {"the rest", g_gif_rest}})
+        std::fprintf(stderr, "[pass] EE GIF path, %-16s GS %.2f ms, %.0f packets, %.0f quadwords a vsync\n", name,
+                     static_cast<double>(g.ns) * per, static_cast<double>(g.packets) / g_pass_vsyncs, static_cast<double>(g.qw) / g_pass_vsyncs);
     std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
     for (const Row& r : rows) {
         const PassStat& ps = g_pass[r.prog];

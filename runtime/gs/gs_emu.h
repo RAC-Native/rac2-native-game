@@ -99,6 +99,7 @@ public:
     // frame's left (1) or right (2) side, moved toward the wide picture's side (set_hud_widen); to the HUD where it is
     // (3: narrowed with the 2D whatever their depth test, as the HUD's 3D models); or to no HUD element (0)
     void set_hud_side(uint8_t side) { hud_side_ = side; }
+    uint8_t hud_side() const { return hud_side_; }
     // Host: the frame the game draws into (block `bp`, `bw` x 64 pixels wide, `h` rows, CT32; bw 0: none). The GS
     // replica draws no pixels into its memory (the host draws its primitives), so an IMAGE transfer into the frame - the game
     // putting a stored picture back as the frame, the Vendor's screens (0x2a0fc8) - is kept as a primitive of type 7 in the

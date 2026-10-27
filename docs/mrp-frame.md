@@ -99,6 +99,11 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   (`RAC2_PASS_STATS`, `RAC2_GPU_GS=1`, vsyncs 4,200 .. 4,900, ms a vsync): the world's three programs take 1.06 of the VU1
   stage's 4.4 and 0.50 of the replica's 5.2 on level 1, 1.01 and 0.96 (of 3.7 and 7.5) on level 22; their drawing (1.75,
   2.34) stays. The replica's heaviest is the EE's GIF path (3.5 / 5.8 ms: the 2D, the effects, the textures' uploads).
+  By kind (`RAC2_PASS_STATS` now splits it: a packet with an IMAGE tag is an upload, one drawing a SPRITE by its tag or an
+  A+D PRIM a copy or 2D, the HUD by rc::hud_side_at; vsyncs 4,200 .. 4,900, `RAC2_VCLOCK=1`, these runs' totals about twice
+  the profiler's): level 1, uploads 0.27 ms (166 packets, 6,700 quadwords a vsync), sprites 5.20 ms (11 packets: the frame's
+  copies and full-screen 2D), the rest 2.24 ms (475 packets, 48,800 quadwords); level 22, uploads 11.60 ms (113 packets,
+  11,900 quadwords), sprites 0.73 ms, the rest 2.46 ms. The HUD's elements marked 0 here.
 - **The 3D:** the VU programs' primitives and the type-9 records (ties, shrubs, moby chunks). Their depth comes from
   1 / w, reversed, in a D32F buffer of their own.
   - Ties, shrubs and moby chunks: `mrp_tie.vert` (`tie_main.glsl` with `MRP`).
