@@ -11,7 +11,7 @@
 
 namespace rac2::render {
 
-std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs.cpp)
+std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs_device.cpp)
 
 namespace {
 

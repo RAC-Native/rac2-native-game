@@ -234,7 +234,8 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2-boot PRIVATE rac2_game)
     # the windowed game
     # the GS on the GPU (src/render/gs_renderer.h)
-    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/vk/vk_gs.cpp src/render/vk/vk_headless.cpp)
+    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/gs/gs_core.cpp src/render/vk/vk_gs_device.cpp
+                                      src/render/vk/vk_headless.cpp)
     target_include_directories(rac2_render_gs PUBLIC src)
     target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler PRIVATE Vulkan::Vulkan rac2_render_shaders)
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)

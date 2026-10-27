@@ -45,8 +45,8 @@ enum Stage : int {
     // the GS replica's thread
     kGsReplica,       // the GS replica: GIF data into primitives, their textures decoded
     kGsXferWait,      // an image transfer waiting for the drawing (it may touch what the drawing reads)
-    // the drawing's thread (src/render/vk/vk_gs.cpp)
-    kDrawPrims,       // the primitives drawn (VkGs::draw: batches, targets, textures)
+    // the drawing's thread (src/render/gs/gs_core.cpp)
+    kDrawPrims,       // the primitives drawn (GsCore::draw: batches, targets, textures)
     kDrawXfers,       // image transfers: uploads into the targets, stores back into the GS's memory
     kDrawVsync,       // the vsync: the picture presented to the window, the command buffer submitted
     kDrawFenceWait,   // waiting for the GPU to finish a command buffer slot (the GPU behind)

@@ -422,14 +422,14 @@ bool VulkanRenderer::create_device(std::string& error) {
     auto f13 = vk_struct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     f13.dynamicRendering = VK_TRUE;
 
-    // dual-source blending: the GS's blend factors (src/render/vk/vk_gs.cpp)
+    // dual-source blending: the GS's blend factors (src/render/vk/vk_gs_device.cpp)
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(physical_, &supported);
     VkPhysicalDeviceFeatures features{};
     features.dualSrcBlend = supported.dualSrcBlend;
     features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
 
-    // local read (framebuffer fetch): the GS's primitives that sample their own target pixel by pixel (src/render/vk/vk_gs.cpp)
+    // local read (framebuffer fetch): the GS's primitives that sample their own target pixel by pixel (src/render/vk/vk_gs_device.cpp)
     auto lr = vk_struct<VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR);
     if (has_extension(available, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME) && std::getenv("RAC2_NO_LOCAL_READ") == nullptr) {
         auto f2 = vk_struct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);

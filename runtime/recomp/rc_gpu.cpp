@@ -181,7 +181,7 @@ private:
 
 // --- the draw stage -------------------------------------------------------------------------------------------------
 // The GS stage split in two: the GS replica (GIF data -> primitives, their textures decoded at the kick) on the GS stage's
-// thread, the backend's drawing (VkGs::draw, the uploads' and the stores' bookkeeping, the vsync's present) on this one,
+// thread, the backend's drawing (GsCore::draw, the uploads' and the stores' bookkeeping, the vsync's present) on this one,
 // fed copies of the primitives in batches. They share the local memory:
 //  - the replica writes it (an IMAGE transfer, host -> local) only with this stage idle: the upload hook hands the
 //    upload on and waits; a local -> host transfer (the store hook) the same, then reads it;
@@ -619,7 +619,7 @@ MemRange mem_range(uint32_t bp, uint32_t bw, uint32_t psm, uint32_t y, uint32_t 
 }
 
 // (the sink) the buffer a primitive draws into, as the backend's target holds it: from FBP, its rows down to the
-// primitive's lowest inside the scissor (`VkGs::draw`, `VkGs::target`)
+// primitive's lowest inside the scissor (`GsCore::draw`, `GsCore::target`)
 void note_target(const gs::Primitive& p) {
     const gs::DrawState& s = p.st;
     const uint32_t fbw = static_cast<uint32_t>((s.frame >> 16) & 0x3f), psm = static_cast<uint32_t>((s.frame >> 24) & 0x3f);
@@ -742,7 +742,7 @@ bool note_reread(const gs::Primitive& p) {
             }
         // (starting outside every target, or in rows of one the GPU did not draw: the backend downloads, and decodes again,
         // only when its blocks -- and its CLUT's -- lie in drawn rows; then the rows of pages they lie in)
-        // (VkGs::tex_drawn's span, a page more)
+        // (GsCore::tex_drawn's span, a page more)
         const uint32_t tpw = tpsm <= 0x02 || tpsm == 0x0a || upper || tpsm >= 0x30 ? 64 : 128;
         const uint32_t tph = tpsm <= 0x01 || upper ? 32 : tpsm == 0x02 || tpsm == 0x0a || tpsm >= 0x30 ? 64 : tpsm == 0x14 ? 128 : 64;
         const uint32_t tppr = std::max(1u, tbw * 64 / tpw), twid = 1u << std::min(10u, static_cast<uint32_t>((tex0 >> 26) & 0xf));
@@ -802,7 +802,7 @@ bool note_reread(const gs::Primitive& p) {
             keep(r);
             if (clut) keep(c);
             touch = true;
-            // the rows a download for it rewrites: the targets' whole rows of pages over its pages (VkGs::draw_split's
+            // the rows a download for it rewrites: the targets' whole rows of pages over its pages (GsCore::draw_split's
             // spans, a page row more), and over its CLUT
             const bool t32 = tpsm <= 0x01 || upper, t16 = tpsm == 0x02 || tpsm == 0x0a || tpsm == 0x30 || tpsm == 0x31 || tpsm == 0x32 || tpsm == 0x3a;
             const uint32_t pw = t32 || t16 ? 64 : 128, ph = t32 ? 32 : t16 ? 64 : tpsm == 0x14 ? 128 : 64;
@@ -1248,7 +1248,7 @@ void xfer_wait_item(uint64_t n) {
 void gpu_install() {
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
-    // (consecutive triangles of one state as one primitive: VkGs::draw takes them; RAC2_GS_RUNS=0 one at a time)
+    // (consecutive triangles of one state as one primitive: GsCore::draw takes them; RAC2_GS_RUNS=0 one at a time)
     if (std::getenv("RAC2_RACE_CHECK") != nullptr) gs::g_race_check = race_check;
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));

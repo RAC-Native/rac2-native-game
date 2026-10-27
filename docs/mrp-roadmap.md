@@ -64,7 +64,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
    and a setup step that writes each level's MRP assets, as rac1-native's export. Textures: every mip, by class.
 4. **The MRP's own frame**, in two steps (agreed: B, then A).
 
-   **B: the records drawn inside the GS replica's drawing (VkGs), as the ties are.**
+   **B: the records drawn inside the GS replica's drawing (GsCore), as the ties are.**
    - *The moby skinning by the reference* (done): `RAC2_MRP_MOBY=1` replaces the game's skinning (rac1's 0x1ee858;
      every level's copy, listed in tools/recomp/overrides.txt: the copies differ in their globals) with
      `runtime/mrp/moby_mrp`'s reference (`src/game/moby_skin.cpp`), which writes the same chain data (the positions,
@@ -74,11 +74,11 @@ Each phase is a branch and a pull request, checked against the GS replica before
      game's, byte for byte, where headless runs are deterministic. On level 22 (rac2-boot unpaced) the game's code
      went from 1.72 to 1.41 ms a vsync (the game's thread 68 % to 56 % busy): the EE's and VU0's emulation gone, the
      skinning itself still on the CPU.
-   - *The mobys' vertices on the GPU* (next): the skinning, the lighting and the VU1 transform in VkGs's vertex
+   - *The mobys' vertices on the GPU* (next): the skinning, the lighting and the VU1 transform in GsCore's vertex
      shader from the records, the chain's positions and colours no longer written.
-   - *The tfrags on the GPU*: the records' vertices worked out by VkGs.
+   - *The tfrags on the GPU*: the records' vertices worked out by GsCore.
 
-   **A: the MRP's own frame.** A Vulkan scene renderer next to VkGs: the world (ties, shrubs, tfrags), the sky and the
+   **A: the MRP's own frame.** A Vulkan scene renderer next to GsCore: the world (ties, shrubs, tfrags), the sky and the
    mobys from their records into one color and one depth target at the window's resolution, the GS's texture
    function, alpha test and fog in the fragment shader; the effects taken back from the replica; the 2D on top.
    Options > Graphics > Renderer: GS replica / MRP.

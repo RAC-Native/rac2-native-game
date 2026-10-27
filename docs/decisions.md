@@ -45,6 +45,15 @@ by the Metal device at start. The plan: the Metal renderer (window, picture, FXA
 split into a GS core and a Vulkan device, proved by identical frame dumps; then a Metal device for the core; then
 Metal as the default on macOS and MoltenVK dropped from the setup.
 
+*Update (the GS core):* the GPU GS is two halves. `src/render/gs/gs_core.cpp` holds the GS's semantics (the
+frames the GPU holds, the local memory kept in step, each primitive's state, the batches) and no graphics API;
+a device (`src/render/gs/gs_device.h`) owns the GPU's objects and turns the core's few calls (make an image,
+upload rows, copy regions, read rows back, begin a rendering, draw a batch with its key, present) into its API's
+commands. `src/render/vk/vk_gs_device.cpp` is the Vulkan one. The split was checked by running the old and the
+new GS side by side in one process on the same primitives (rac2-boot, twelve runs over ten levels at scales 1 to
+3, with and without local read and the ties' GPU vertices): the local memory after every read-back was the same
+byte for byte.
+
 ## ADR 3: macOS arm64 is the first target
 
 The macOS arm64 build differs from rac1-native's x86-64 Linux build in these places:

@@ -1,4 +1,4 @@
-// The GS's vertices (src/render/vk/vk_gs.cpp): pixel positions with XYOFFSET removed, the 32-bit Z, the colour, ST / Q
+// The GS's vertices (src/render/gs/gs_core.cpp): pixel positions with XYOFFSET removed, the 32-bit Z, the colour, ST / Q
 // (or UV in texels) and the fog, all interpolated linearly in screen space as the GS does.
 #version 450
 

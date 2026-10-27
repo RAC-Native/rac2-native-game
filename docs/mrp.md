@@ -16,7 +16,7 @@ It covers the three kinds of models the VU1 programs draw most:
 | `f42c16b8b9f7e9f8` | `c7b7978a…` | tfrags (the terrain) | 2 .. 0x14 | none (light) |
 
 `RAC2_PASS_STATS=<from vsync>` prints at exit the time each program costs per vsync on each thread: its VU1 run
-(the VU1 stage's thread), its packets on the GS replica, its drawing (`VkGs`); `RAC2_VU1_DROP=<name text>` drops the
+(the VU1 stage's thread), its packets on the GS replica, its drawing (`GsCore`); `RAC2_VU1_DROP=<name text>` drops the
 kicks of the programs whose name holds the text (what a program is worth, at most).
 
 ## Hand ports of VU1 programs
@@ -54,7 +54,7 @@ before writing them).
    (`mrp::TieInstance`). The hand port hands it to `mrp::g_tie_sink` instead of filling the slots and kicking.
 3. **Primitive.** On the GS replica, `Gs::tie_draw` makes the plan's A+D writes and one primitive of type 9 per group
    of strips (`Primitive::tie`, `tie_group`). Consecutive types 9 of one state join a run as the triangles do.
-4. **Vertices on the GPU.** `VkGs` uploads each template's vertices once (`tie.vert`'s storage buffer), each
+4. **Vertices on the GPU.** `GsCore` uploads each template's vertices once (`tie.vert`'s storage buffer), each
    instance's record per frame, and one 8-byte reference per output vertex (instance, vertex | its colour's vertex
    << 16). The vertex shader works the vertex out as the VU does: IEEE single rounding, no fused multiply-add,
    operands without denormals or infinities, results clamped, 1/w correctly rounded (`SignedZeroInfNanPreserve`;
