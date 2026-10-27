@@ -613,14 +613,6 @@ int run(const Options& opt) {
 }  // namespace rac2::host
 
 int main(int argc, char** argv) {
-    // MoltenVK: submits encoded on its own thread. Synchronous (its default), a submit or present under the shared
-    // queue lock waits for a drawable, and the game thread's GS submits wait for the display (40 vsync/s, not 48).
-    // MoltenVK reads it once, when it loads (SDL may load it early): first thing. A value already set wins.
-#if defined(__APPLE__) && RAC2_HAVE_VULKAN  // (RAC2_RENDERER=vulkan on macOS)
-    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
-    // fast math only for the shaders that allow it: the ties' vertex shader works the VU's arithmetic out exactly
-    setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
-#endif
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"

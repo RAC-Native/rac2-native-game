@@ -72,6 +72,17 @@ drew (the GS's order).
 backend is built on macOS only where MoltenVK's loader is found (cmake's `RAC2_VULKAN`, on by then; off, nothing of
 Vulkan is compiled), to compare the two (`RAC2_RENDERER=vulkan`). Linux and Windows draw through Vulkan as before.
 
+*Update (no Vulkan on macOS, the shaders in MSL):* the Mac builds nothing of Vulkan (no option: `RAC2_VULKAN` is off on
+Apple), and the Metal backend's shaders are written in Metal's language (`src/render/metal/shaders`: `window.metal`,
+`gs.metal`, `tie.metal`), embedded as text (`cmake/metal_shaders.cmake`) and compiled at start, the variants by
+preprocessor macros (`FETCH`, `DSTREAD`, `CHECK`). glslc and SPIRV-Cross left the macOS build; the GLSL in
+`src/render/vk/shaders` is the Vulkan backend's alone, and the two sets are kept in step by hand. The arithmetic is
+the translation's: fast math for the GS's pixels; the ties' vertex shader without, its products and sums in `optnone`
+functions (as SPIRV-Cross wrote them for `precise`). Checked against the translated shaders, both Metal devices side by
+side in one process (fourteen runs, ten levels, scales 1 to 3, local read and the ties on the GPU): the local memory
+after every read-back the same byte for byte (2,792 comparisons); `RAC2_MRP_TIE_VERIFY=1`: 168 million vertices, 0
+different.
+
 ## ADR 3: macOS arm64 is the first target
 
 The macOS arm64 build differs from rac1-native's x86-64 Linux build in these places:

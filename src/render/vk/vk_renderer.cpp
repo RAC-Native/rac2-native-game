@@ -284,8 +284,8 @@ bool VulkanRenderer::create_instance(std::string& error) {
     std::vector<VkExtensionProperties> available(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, available.data());
 
-    // MoltenVK is a "portability" driver, not fully conformant: the loader hides it unless the instance asks
-    // for portability drivers explicitly.
+    // A "portability" driver, not fully conformant, is hidden by the loader unless the instance asks for portability
+    // drivers explicitly.
     VkInstanceCreateFlags flags = 0;
     if (has_extension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
         exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
@@ -403,8 +403,8 @@ bool VulkanRenderer::create_device(std::string& error) {
     vkEnumerateDeviceExtensionProperties(physical_, nullptr, &en, available.data());
 
     std::vector<const char*> exts{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    // A portability driver (MoltenVK) lists this extension and then must have it enabled by the application:
-    // it acknowledges the parts of Vulkan Metal cannot do (the spec requires it whenever it is present).
+    // A portability driver lists this extension and then must have it enabled by the application:
+    // it acknowledges the parts of Vulkan its platform cannot do (the spec requires it whenever it is present).
     if (has_extension(available, "VK_KHR_portability_subset")) exts.push_back("VK_KHR_portability_subset");
     if (khr_dynamic_rendering_) exts.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
     // (the profiler's GPU memory: the driver's budget for this process and its use)

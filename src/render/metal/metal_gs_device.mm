@@ -1,5 +1,5 @@
-// The GS core's device on Metal (gs/gs_device.h), from the Vulkan device's shaders (cmake/msl.cmake: the subpass inputs
-// read by framebuffer fetch, the bindings as numbered). One command buffer per slot (and one committed before it, for the
+// The GS core's device on Metal (gs/gs_device.h), its shaders shaders/gs.metal and shaders/tie.metal (the target's pixel
+// read by framebuffer fetch). One command buffer per slot (and one committed before it, for the
 // textures' uploads), on the renderer's queue: the pictures it publishes are drawn by the renderer's later frames. The
 // encoders are opened as the core's calls need them: the target's render pass from begin_rendering (reopened after a
 // transfer), a blit encoder for the transfers, a short render pass for the clears and the scaled copies. Objective-C++
@@ -25,23 +25,12 @@
 namespace rac2::render {
 namespace {
 
-const char kGsVert[] =
-#include "gs.vert.msl.inc"
+// (embedded by cmake/metal_shaders.cmake)
+const char kGsMsl[] =
+#include "gs.metal.inc"
     ;
-const char kGsFrag[] =
-#include "gs.frag.msl.inc"
-    ;
-const char kGsFetchFrag[] =
-#include "gs_fetch.frag.msl.inc"
-    ;
-const char kGsDstFrag[] =
-#include "gs_dst.frag.msl.inc"
-    ;
-const char kTieVert[] =
-#include "tie.vert.msl.inc"
-    ;
-const char kTieCheckVert[] =
-#include "tie_check.vert.msl.inc"
+const char kTieMsl[] =
+#include "tie.metal.inc"
     ;
 
 // A frame's rectangle copied to another scale, as vkCmdBlitImage with VK_FILTER_NEAREST does it: the destination pixel's
@@ -166,9 +155,10 @@ private:
         id<MTLBuffer> tie[3] = {nil, nil, nil};
     };
 
-    // precise: the shader declares SignedZeroInfNanPreserve (the ties); the others with fast math, as MoltenVK compiles them
-    // (MVK_CONFIG_FAST_MATH_ENABLED=2, src/host/main.cpp): the same pixels as the Vulkan device's
-    id<MTLFunction> function(const char* src, const char* name, bool precise, std::string& error);
+    // `name` from `src` compiled with the macro `define` (null: none); precise: without fast math (the ties' arithmetic and
+    // the scaled copies are exact), else with it (gs.metal: so it drew byte for byte the
+    // pixels of the Vulkan device on MoltenVK, which compiled gs_main.glsl so)
+    id<MTLFunction> function(const char* src, const char* name, bool precise, std::string& error, const char* define = nullptr);
     id<MTLRenderPipelineState> pipeline(std::uint32_t key);
     // the encoders: none open, a blit encoder, the GS's render pass
     void end_encoders();
@@ -216,11 +206,12 @@ private:
     float bound_bconst_ = -1.0f;
 };
 
-id<MTLFunction> MetalGsDevice::function(const char* src, const char* name, bool precise, std::string& error) {
+id<MTLFunction> MetalGsDevice::function(const char* src, const char* name, bool precise, std::string& error, const char* define) {
     NSError* err = nil;
     MTLCompileOptions* o = [MTLCompileOptions new];
     o.mathMode = precise ? MTLMathModeSafe : MTLMathModeFast;
     o.mathFloatingPointFunctions = precise ? MTLMathFloatingPointFunctionsPrecise : MTLMathFloatingPointFunctionsFast;
+    if (define != nullptr) o.preprocessorMacros = @{@(define) : @"1"};
     id<MTLLibrary> lib = [dev_ newLibraryWithSource:@(src) options:o error:&err];
     if (lib == nil) {
         error = std::string("a GS shader did not compile: ") + (err != nil ? err.localizedDescription.UTF8String : "?");
@@ -232,8 +223,8 @@ id<MTLFunction> MetalGsDevice::function(const char* src, const char* name, bool 
 bool MetalGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     @autoreleasepool {
         tie_verify_ = tie_verify;
-        vert_ = function(kGsVert, "main0", false, error);
-        frag_ = vert_ != nil ? function(kGsFrag, "main0", false, error) : nil;
+        vert_ = function(kGsMsl, "gs_vert", false, error);
+        frag_ = vert_ != nil ? function(kGsMsl, "gs_frag", false, error) : nil;
         id<MTLFunction> sv = frag_ != nil ? function(kScaleMsl, "scale_vert", true, error) : nil;
         id<MTLFunction> sf = sv != nil ? function(kScaleMsl, "scale_frag", true, error) : nil;
         if (sf == nil) return false;
@@ -261,15 +252,15 @@ bool MetalGsDevice::init(bool tie, bool tie_verify, std::string& error) {
         // the target's pixel read (framebuffer fetch): Apple's GPUs
         if ([dev_ supportsFamily:MTLGPUFamilyApple1] && std::getenv("RAC2_NO_LOCAL_READ") == nullptr) {
             std::string ignored;
-            fetch_frag_ = function(kGsFetchFrag, "main0", false, ignored);
-            dst_frag_ = fetch_frag_ != nil ? function(kGsDstFrag, "main0", false, ignored) : nil;
+            fetch_frag_ = function(kGsMsl, "gs_frag", false, ignored, "FETCH");
+            dst_frag_ = fetch_frag_ != nil ? function(kGsMsl, "gs_frag", false, ignored, "DSTREAD") : nil;
         }
         caps_.fetch = fetch_frag_ != nil;
         caps_.dst_read = dst_frag_ != nil;
         caps_.palette = true;
         if (tie) {
             std::string ignored;
-            tie_vert_ = function(tie_verify_ ? kTieCheckVert : kTieVert, "main0", true, ignored);
+            tie_vert_ = function(kTieMsl, "tie_vert", true, ignored, tie_verify_ ? "CHECK" : nullptr);
         }
         caps_.tie = tie_vert_ != nil;
         return true;
@@ -663,7 +654,7 @@ bool MetalGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t f
         [render_ setRenderPipelineState:pipe];
         bound_pipe_ = pipe;
     }
-    // (gs_fetch.frag samples nothing: the target is its pixel)
+    // (FETCH samples nothing: the target is its pixel)
     if ((k.pipe & kGsPipeFetch) == 0 && img(k.tex)->tex != bound_tex_) {
         bound_tex_ = img(k.tex)->tex;
         [render_ setFragmentTexture:bound_tex_ atIndex:0];

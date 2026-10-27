@@ -44,7 +44,7 @@ before writing them).
 ## Ties
 
 `src/game/vu1_tie.cpp` (the instance draw, start 0), `runtime/mrp/tie_mrp.*` (templates, records, expansion),
-`src/game/vu1_mrp.*` (a template from VU memory), `src/render/vk/shaders/tie_main.glsl` (the vertex shader).
+`src/game/vu1_mrp.*` (a template from VU memory), `src/render/vk/shaders/tie_main.glsl` and `src/render/metal/shaders/tie.metal` (the vertex shader, Vulkan's and Metal's).
 
 1. **Template.** When an instance is drawn, its class has been unpacked into VU memory (start 6 / 8): the vertices in
    four lists (single, dual, morphing), and the GIF packet with empty vertex slots. The template is those vertices and
@@ -57,8 +57,9 @@ before writing them).
 4. **Vertices on the GPU.** `GsCore` uploads each template's vertices once (`tie.vert`'s storage buffer), each
    instance's record per frame, and one 8-byte reference per output vertex (instance, vertex | its colour's vertex
    << 16). The vertex shader works the vertex out as the VU does: IEEE single rounding, no fused multiply-add,
-   operands without denormals or infinities, results clamped, 1/w correctly rounded (`SignedZeroInfNanPreserve`;
-   on Metal compiled without fast math, on MoltenVK its fast math set to 2 in `main`).
+   operands without denormals or infinities, results clamped, 1/w correctly rounded (on Vulkan
+   `SignedZeroInfNanPreserve`; on Metal compiled without fast math, the products and sums in functions the compiler
+   cannot fuse).
 
 Instances whose alpha is not 0x80 are left to the generated port (the program rewrites their colours first).
 

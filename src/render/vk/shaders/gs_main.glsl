@@ -47,7 +47,7 @@ layout(push_constant) uniform Push {
     uint pal[256];   // its CLUT (texel() returns pal[index])
 } pc;
 // (the T8 texture inside a 32-bit frame: runtime/gs/gs_emu.cpp's addr8 / addr32 tables, and addr32's inverse, as bit
-// formulas: constant arrays indexed per pixel become a per-pixel local copy each (glslang / MoltenVK), which saturated the GPU)
+// formulas: constant arrays indexed per pixel become a per-pixel local copy each (glslang, the drivers), which saturated the GPU)
 uint bit(uint v, uint i) { return (v >> i) & 1u; }
 // a 32-bit page's block at (bx, by) (8 x 4 blocks)
 uint block32(uint bx, uint by) { return bit(bx, 0u) | bit(by, 0u) << 1 | bit(bx, 1u) << 2 | bit(by, 1u) << 3 | bit(bx, 2u) << 4; }

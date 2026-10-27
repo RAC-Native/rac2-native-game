@@ -1,5 +1,5 @@
 # Third-party libraries downloaded at configure time, each pinned to a release and checked against
-# its SHA-256 (THIRD_PARTY_NOTICES.md). System libraries: Vulkan (Linux, Windows; on macOS optional, MoltenVK), FFmpeg.
+# its SHA-256 (THIRD_PARTY_NOTICES.md). System libraries: Vulkan (Linux, Windows), FFmpeg.
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
 
@@ -20,26 +20,6 @@ FetchContent_Declare(miniaudio
     URL_HASH SHA256=b900edcffe979816e2560a0580b9b1216d674b4f17fbadeca8f777a7f8ab0274
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(glm sse2neon imgui miniaudio)
-
-# SPIRV-Cross (macOS): the build's tool that turns the shaders' SPIR-V into Metal's shading language (cmake/msl.cmake),
-# for the native Metal backend: its command line (which needs every back end), no tests, no C API
-if(APPLE)
-    FetchContent_Declare(spirv_cross
-        URL      https://github.com/KhronosGroup/SPIRV-Cross/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz
-        URL_HASH SHA256=f708982e88b763ef5b0394ed468fc2c3628f68cdab89f2e7a946cd628c04e721
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-    set(SPIRV_CROSS_CLI ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_GLSL ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_MSL ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_HLSL ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_CPP ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_REFLECT ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_ENABLE_UTIL ON CACHE BOOL "" FORCE)
-    set(SPIRV_CROSS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(spirv_cross)
-endif()
 
 add_library(glm_headers INTERFACE)
 target_include_directories(glm_headers SYSTEM INTERFACE ${glm_SOURCE_DIR})

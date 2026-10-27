@@ -3,7 +3,7 @@
 //
 // The VU's arithmetic exactly: IEEE single rounding, no fused multiply-add (precise), operands with no denormals or
 // infinities (the CPU stores them so), results clamped (denormals to signed zero, infinities to the signed largest
-// float), 1 / w correctly rounded. Fast math off: SignedZeroInfNanPreserve (MoltenVK's MVK_CONFIG_FAST_MATH_ENABLED=2).
+// float), 1 / w correctly rounded. Fast math off: SignedZeroInfNanPreserve. (Metal's: src/render/metal/shaders/tie.metal.)
 // x: the instance (its record's first quadword); y: the vertex | the colour's vertex << 16; z (CHECK): the vertex's place in the
 // check buffer
 #ifdef CHECK

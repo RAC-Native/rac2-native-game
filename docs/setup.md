@@ -26,8 +26,8 @@ changed since it last ran. The record is `assets/setup-state.json`. Nothing it m
 | | macOS | Debian / Ubuntu | Fedora | Arch |
 |---|---|---|---|---|
 | build | `cmake ninja` (Homebrew), Apple's clang | `cmake ninja-build clang lld pkg-config` | `cmake ninja-build clang lld pkgconf-pkg-config` | `cmake ninja clang lld pkgconf` |
-| Vulkan | (none: Metal draws; `molten-vk vulkan-loader vulkan-headers` add the Vulkan backend, optional) | `libvulkan-dev` | `vulkan-loader-devel vulkan-headers` | `vulkan-icd-loader vulkan-headers` |
-| shaders | `shaderc` | `glslc` | `glslc` | `shaderc` |
+| Vulkan | (none: Metal draws) | `libvulkan-dev` | `vulkan-loader-devel vulkan-headers` | `vulkan-icd-loader vulkan-headers` |
+| shaders | (none: Metal compiles them when the game starts) | `glslc` | `glslc` | `shaderc` |
 | window, sound, gamepads | `sdl3` | `libsdl3-dev` | `SDL3-devel` | `sdl3` |
 | movies (optional) | `ffmpeg` | `libavcodec-dev` | `libavcodec-free-devel` | `ffmpeg` |
 | Vulkan driver | (none: Metal is the system's) | `mesa-vulkan-drivers` (or the GPU vendor's) | `mesa-vulkan-drivers` | your GPU's (`vulkan-radeon`, `vulkan-intel`, NVIDIA's) |

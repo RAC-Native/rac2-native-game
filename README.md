@@ -31,7 +31,7 @@ it: it prepares its own tools in `.toolchain\`, a private MSYS2), then `play.cmd
 ## Build (macOS)
 
 ```sh
-brew install cmake ninja shaderc sdl3 ffmpeg
+brew install cmake ninja sdl3 ffmpeg
 cmake -S . -B build -G Ninja && cmake --build build      # the tools and the runtime
 build/rac2-extract iso/<your image>.iso identify          # checks the disc
 python3 tools/recomp/recomp.py iso/<your image>.iso build/gen   # the game's code, from your disc
@@ -51,9 +51,9 @@ compiles only the files that changed. To build only the game, use `cmake --build
 FFmpeg's libavcodec decodes the FMV movies. Configure with `-DRAC2_MOVIES=OFF` to build without it; the movies are
 then skipped. In the game, START skips a movie.
 
-On macOS the game draws through Metal. With `molten-vk vulkan-loader vulkan-headers` installed, the build also has
-the Vulkan backend (`-DRAC2_VULKAN=OFF` leaves it out), for comparing the two: `RAC2_RENDERER=vulkan` draws
-through it, and `rac2-boot` takes `RAC2_GPU_GS=vulkan` (`=1` is the window's API).
+On macOS the game draws through Metal, with shaders written in Metal's language (`src/render/metal/shaders`, compiled
+when the game starts); nothing of Vulkan is built there. Linux and Windows draw through Vulkan (`src/render/vk`, GLSL
+shaders compiled by glslc).
 
 F1 shows the overlay (the frame rate, the settings), F2 the debug tools: the profiler, where each thread's and the GPU's
 time goes ([Profiler](docs/profiler.md)), and the game held or stepped vsync by vsync ([src/_devtools](src/_devtools/README.md)).

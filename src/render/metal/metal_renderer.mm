@@ -1,6 +1,6 @@
 // The native Metal backend of the renderer (macOS): the device, the window's layer, frames in flight, the picture and
-// test pipelines, ImGui. The same behaviour as the Vulkan backend (src/render/vk/vk_renderer.cpp), from the same shaders
-// (cmake/msl.cmake). Objective-C++ with ARC.
+// test pipelines, ImGui. The same behaviour as the Vulkan backend (src/render/vk/vk_renderer.cpp), its shaders
+// shaders/window.metal. Objective-C++ with ARC.
 #include "render/metal/metal_renderer.h"
 
 #include "profiler/host_profiler.h"
@@ -27,18 +27,9 @@ extern "C" void objc_autoreleasePoolPop(void* pool);
 namespace rac2::render {
 namespace {
 
-// The shaders in Metal's language, translated from the Vulkan backend's GLSL at build time (cmake/msl.cmake).
-const char kTriangleVert[] =
-#include "triangle.vert.msl.inc"
-    ;
-const char kTriangleFrag[] =
-#include "triangle.frag.msl.inc"
-    ;
-const char kPictureVert[] =
-#include "picture.vert.msl.inc"
-    ;
-const char kPictureFrag[] =
-#include "picture.frag.msl.inc"
+// The window's shaders (shaders/window.metal, embedded by cmake/metal_shaders.cmake).
+const char kWindowMsl[] =
+#include "window.metal.inc"
     ;
 
 // Two frames in flight: the CPU records frame N+1 while the GPU draws frame N.
@@ -90,7 +81,7 @@ private:
         id<MTLBuffer> staging = nil;   // its upload (shared memory)
     };
 
-    id<MTLRenderPipelineState> make_pipeline(const char* vert, const char* frag, std::string& error);
+    id<MTLRenderPipelineState> make_pipeline(const char* vert, const char* frag, std::string& error);  // (window.metal's functions)
     // The drawable's size follows the window's pixels; false when it has none (minimised).
     bool update_size();
     // The frame's render pass, begun at the first draw so that a clear() before it becomes its load clear.
@@ -111,6 +102,7 @@ private:
     id<MTLRenderPipelineState> triangle_pipeline_ = nil;
     id<MTLRenderPipelineState> picture_pipeline_ = nil;
     id<MTLSamplerState> picture_sampler_ = nil;
+    id<MTLLibrary> library_ = nil;  // (window.metal)
 
     Frame frames_[kFramesInFlight];
     int frame_index_ = 0;
@@ -164,7 +156,7 @@ bool MetalRenderer::init(std::string& error) {
         layer_ = (__bridge CAMetalLayer*)SDL_Metal_GetLayer(view_);
         layer_.device = device_;
         // an 8-bit UNORM format in sRGB's colour space, no curve applied: the colours go out as written (see Color), as
-        // the Vulkan backend's B8G8R8A8_UNORM / SRGB_NONLINEAR (which MoltenVK makes this same layer)
+        // the Vulkan backend's B8G8R8A8_UNORM / SRGB_NONLINEAR
         layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
         CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         layer_.colorspace = srgb;
@@ -174,9 +166,9 @@ bool MetalRenderer::init(std::string& error) {
         layer_.displaySyncEnabled = vsync_ ? YES : NO;
         slots_ = dispatch_semaphore_create(kFramesInFlight);
 
-        triangle_pipeline_ = make_pipeline(kTriangleVert, kTriangleFrag, error);
+        triangle_pipeline_ = make_pipeline("triangle_vert", "triangle_frag", error);
         if (triangle_pipeline_ == nil) return false;
-        picture_pipeline_ = make_pipeline(kPictureVert, kPictureFrag, error);
+        picture_pipeline_ = make_pipeline("picture_vert", "picture_frag", error);
         if (picture_pipeline_ == nil) return false;
         // Linear filtering: the picture scaled to the window.
         MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
@@ -190,18 +182,20 @@ bool MetalRenderer::init(std::string& error) {
 }
 
 id<MTLRenderPipelineState> MetalRenderer::make_pipeline(const char* vert, const char* frag, std::string& error) {
-    auto function = [&](const char* src) -> id<MTLFunction> {
+    if (library_ == nil) {
         NSError* err = nil;
-        id<MTLLibrary> lib = [device_ newLibraryWithSource:@(src) options:[MTLCompileOptions new] error:&err];
-        if (lib == nil) {
-            error = std::string("a shader did not compile: ") + (err != nil ? err.localizedDescription.UTF8String : "?");
+        library_ = [device_ newLibraryWithSource:@(kWindowMsl) options:[MTLCompileOptions new] error:&err];
+        if (library_ == nil) {
+            error = std::string("the window's shaders did not compile: ") + (err != nil ? err.localizedDescription.UTF8String : "?");
             return nil;
         }
-        return [lib newFunctionWithName:@"main0"];
-    };
-    id<MTLFunction> v = function(vert);
-    id<MTLFunction> f = v != nil ? function(frag) : nil;
-    if (v == nil || f == nil) return nil;
+    }
+    id<MTLFunction> v = [library_ newFunctionWithName:@(vert)];
+    id<MTLFunction> f = [library_ newFunctionWithName:@(frag)];
+    if (v == nil || f == nil) {
+        error = std::string("no shader ") + (v == nil ? vert : frag);
+        return nil;
+    }
     MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
     pd.vertexFunction = v;
     pd.fragmentFunction = f;

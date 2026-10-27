@@ -121,28 +121,18 @@ target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
-# Vulkan: the renderer on Linux and Windows. On macOS Metal draws (ADR 2); the Vulkan backend is built too when MoltenVK's
-# loader is found (RAC2_VULKAN, for comparing the two: RAC2_RENDERER=vulkan, rac2-boot RAC2_GPU_GS=vulkan).
+# Vulkan: the renderer on Linux and Windows (RAC2_HAVE_VULKAN); on macOS Metal draws, natively (ADR 2), and no Vulkan is built.
 if(APPLE)
-    find_package(Vulkan QUIET)
-    option(RAC2_VULKAN "build the Vulkan backend too (MoltenVK)" ${Vulkan_FOUND})
-    if(RAC2_VULKAN)
-        find_package(Vulkan REQUIRED)
-    endif()
+    set(RAC2_VULKAN OFF)
 else()
     find_package(Vulkan REQUIRED)
     set(RAC2_VULKAN ON)
-endif()
-if(RAC2_VULKAN)
     add_compile_definitions(RAC2_HAVE_VULKAN=1)
 endif()
-if(APPLE AND RAC2_VULKAN)
-    message(STATUS "rac2: renderers Metal (the default) and Vulkan (MoltenVK)")
-elseif(APPLE)
-    message(STATUS "rac2: renderer Metal (no Vulkan: MoltenVK's loader not found, or RAC2_VULKAN off)")
-endif()
 find_package(SDL3 CONFIG REQUIRED)
-include(cmake/spirv.cmake)
+if(RAC2_VULKAN)
+    include(cmake/spirv.cmake)
+endif()
 
 # ---- Dear ImGui (fetched in cmake/dependencies.cmake): core + the SDL3 backend, and the renderers' (Vulkan, Metal) ----
 add_library(imgui STATIC
@@ -187,15 +177,10 @@ if(RAC2_VULKAN)
     target_sources(rac2_render PRIVATE src/render/vk/vk_renderer.cpp)
     target_link_libraries(rac2_render PRIVATE Vulkan::Vulkan rac2_render_shaders)
 endif()
-# the native Metal backend (macOS, src/render/metal/): the same shaders, translated to Metal's language (cmake/msl.cmake)
+# the Metal backend (macOS, src/render/metal/), its shaders in Metal's language (cmake/metal_shaders.cmake)
 if(APPLE)
-    include(cmake/msl.cmake)
-    rac2_add_msl(rac2_render_msl SOURCES
-        src/render/vk/shaders/triangle.vert
-        src/render/vk/shaders/triangle.frag
-        src/render/vk/shaders/picture.vert
-        src/render/vk/shaders/picture.frag
-    )
+    include(cmake/metal_shaders.cmake)
+    rac2_add_metal_shaders(rac2_render_msl SOURCES src/render/metal/shaders/window.metal)
     target_sources(rac2_render PRIVATE src/render/metal/metal_renderer.mm)
     set_source_files_properties(src/render/metal/metal_renderer.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(rac2_render PRIVATE rac2_render_msl "-framework Metal" "-framework QuartzCore" "-framework CoreGraphics" "-framework Foundation")
@@ -268,15 +253,8 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
         target_link_libraries(rac2_render_gs PRIVATE Vulkan::Vulkan rac2_render_shaders)
     endif()
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
-    if(APPLE)  # (the GS's Metal device: the same shaders, their subpass inputs read by framebuffer fetch; bindings as numbered)
-        rac2_add_msl(rac2_gs_msl FLAGS --msl-version 20300 --msl-framebuffer-fetch --msl-decoration-binding SOURCES
-            src/render/vk/shaders/gs.vert
-            src/render/vk/shaders/gs.frag
-            src/render/vk/shaders/gs_fetch.frag
-            src/render/vk/shaders/gs_dst.frag
-            src/render/vk/shaders/tie.vert
-            src/render/vk/shaders/tie_check.vert
-        )
+    if(APPLE)  # (the GS's Metal device)
+        rac2_add_metal_shaders(rac2_gs_msl SOURCES src/render/metal/shaders/gs.metal src/render/metal/shaders/tie.metal)
         target_sources(rac2_render_gs PRIVATE src/render/metal/metal_gs_device.mm)
         set_source_files_properties(src/render/metal/metal_gs_device.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-Wno-overlength-strings")
         target_link_libraries(rac2_render_gs PRIVATE rac2_gs_msl rac2_render "-framework Metal" "-framework QuartzCore" "-framework Foundation")

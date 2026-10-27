@@ -32,9 +32,7 @@ Api choose_api() {
     if (std::strcmp(v, "metal") == 0) return Api::Metal;
 #endif
     std::fprintf(stderr, "rac2-native: RAC2_RENDERER=%s is not a renderer of this build (%s): %s draws\n", v,
-#if RAC2_HAVE_VULKAN && defined(__APPLE__)
-                 "metal, vulkan",
-#elif defined(__APPLE__)
+#if defined(__APPLE__)
                  "metal",
 #else
                  "vulkan",
