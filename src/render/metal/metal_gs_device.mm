@@ -263,6 +263,7 @@ bool MetalGsDevice::init(bool tie, bool tie_verify, std::string& error) {
             tie_vert_ = function(kTieMsl, "tie_vert", true, ignored, tie_verify_ ? "CHECK" : nullptr);
         }
         caps_.tie = tie_vert_ != nil;
+        caps_.moby_light = caps_.tie && std::getenv("RAC2_MOBY_LIGHT_CPU") == nullptr;  // (testing: the colours worked out on the CPU)
         return true;
     }
 }

@@ -872,9 +872,10 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
 }
 
 // (the MRP, mrp::g_moby_sink: the VU1 stage's thread) a moby chunk handed on as its record: its template, numerator, fogs, serial and
-// occurrences' count, rows and offset (seven quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword)
+// occurrences' count, rows and offset, the lighting's entries (eight quadwords), its occurrences (two quadwords each), its colours
+// (RGBA, four to a quadword); with its lighting left to the GPU (TieDraw::lit) then the light rows and the entries
 void moby_put(const mrp::TieDraw& d) {
-    alignas(16) uint32_t head[28] = {};
+    alignas(16) uint32_t head[32] = {};
     const uint64_t t = reinterpret_cast<uintptr_t>(d.t);
     head[0] = static_cast<uint32_t>(t);
     head[1] = static_cast<uint32_t>(t >> 32);
@@ -889,17 +890,25 @@ void moby_put(const mrp::TieDraw& d) {
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), d.m.r2);
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[20]), d.m.r3c);
     _mm_store_si128(reinterpret_cast<__m128i*>(&head[24]), d.off);
+    const size_t ne = d.lit != nullptr ? d.lit->nrm.size() / 4 : 0;
+    head[28] = static_cast<uint32_t>(ne);
+    head[29] = d.lit != nullptr ? 1 : 0;
     const size_t n = d.t->nocc;
+    const size_t cq = (n + 3) / 4 * 4;
     thread_local std::vector<uint32_t> body;
-    body.assign(n * 8 + (n + 3) / 4 * 4, 0);
+    body.assign(n * 8 + cq + (d.lit != nullptr ? 32 + ne * 4 : 0), 0);
     std::memcpy(body.data(), d.mv.data(), n * 32);
     std::memcpy(body.data() + n * 8, d.col.data(), n * 4);
-    g_gs_thread.gs_.put(Stage::kMoby, head, 7, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+    if (d.lit != nullptr) {
+        std::memcpy(body.data() + n * 8 + cq, d.lit->light, 128);
+        std::memcpy(body.data() + n * 8 + cq + 32, d.lit->nrm.data(), ne * 16);
+    }
+    g_gs_thread.gs_.put(Stage::kMoby, head, 8, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
 }
 // (the GS stage's thread) a record of moby_put back as a chunk
 std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
     auto in = std::make_shared<mrp::TieDraw>();
-    uint32_t head[28];
+    uint32_t head[32];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
     in->num = head[2];
@@ -913,9 +922,16 @@ std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
     in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[20]));
     in->off = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[24]));
     in->mv.resize(n * 8);
-    std::memcpy(in->mv.data(), d + 7 * 16, n * 32);
+    std::memcpy(in->mv.data(), d + 8 * 16, n * 32);
     in->col.resize(n);
-    std::memcpy(in->col.data(), d + 7 * 16 + n * 32, n * 4);
+    std::memcpy(in->col.data(), d + 8 * 16 + n * 32, n * 4);
+    if (head[29] != 0) {
+        const uint8_t* l = d + 8 * 16 + n * 32 + (n + 3) / 4 * 16;
+        in->lit = std::make_shared<mrp::MobyLight>();
+        std::memcpy(in->lit->light, l, 128);
+        in->lit->nrm.resize(static_cast<size_t>(head[28]) * 4);
+        std::memcpy(in->lit->nrm.data(), l + 128, static_cast<size_t>(head[28]) * 16);
+    }
     return in;
 }
 

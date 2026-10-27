@@ -115,10 +115,28 @@ do: the game uploads only the levels it draws with, and a far moby's base level 
 | env | |
 |---|---|
 | `RAC2_MRP_MOBY_DRAW=0` / `1` / `2` / `3` | the packets kicked / drawn from records (the default) / the packets kicked, each checked against the one its record makes / drawn from records, each chunk's primitives checked against those its packets make (`Gs::moby_check`) |
+| `RAC2_MRP_MOBY_LIGHT=1` | (with `RAC2_MRP_MOBY=4` / `5`) the skinned vertices' colours lit by tie.vert (below); off by default |
+| `RAC2_MOBY_LIGHT_CPU=1` | (testing, Metal) the device without the lighting: GsCore uploads the colours the CPU works out |
 
 `RAC2_MRP_TIE_PRIMS`, `RAC2_MRP_TIE_GPU` and `RAC2_MRP_TIE_VERIFY` apply to them as to the ties. On 10 levels and
 scales 1 to 3 (over 4.4M chunks), `=3` finds no chunk whose triangles, drawing state, textures or mip levels differ from
 its packets'; `RAC2_MRP_TIE_VERIFY=1` on level 22, 130M vertices, none different.
+
+**The skinning's lighting on the GPU** (`RAC2_MRP_MOBY_LIGHT=1`, with the skinning's vertices on the VU1 stage,
+`RAC2_MRP_MOBY=4`): the VU1 stage works out a vertex's position and its normal through the matrix only, and leaves the
+normal in VU1 memory where the colour goes (x y z, w the job's tag: a colour's w is a byte); the record carries the
+record's light rows and an entry per vertex (`mrp::MobyLight`: the normal, or a colour as it is), its colour words then
+alpha << 24 | the entry (the alpha does not depend on the normal: rows 3..5's w are zero in every record seen, `light_alpha`;
+GsCore's alpha bounds keep reading it). tie.vert's moby branch lights the vertex as the game's thread does: every operation
+rounded toward zero on its own and denormals flushed, the GPU's nearest results stepped toward zero by their exact errors
+(fma for products, TwoSum for sums; the square root and the reciprocal the candidates' residuals). Wherever the CPU needs
+the colours (the packets made from records, the CPU's vertices, a device without the lighting) `mrp::tie_col` works them
+out once; where the program reads VU1 memory (a template refused, no plan) the moby draw makes them the colours first. On
+6.7M dumped vertices of three levels the shader's colours were the CPU's bit for bit (without the stepping, 83 % differ);
+`RAC2_MRP_TIE_VERIFY=1` checks every vertex tie.vert draws, its colour included. Off by default: on level 22 (GS-bound)
+the lighting is about 3 % of the VU1 stage's work, and the records' extra bytes (128 a chunk, 16 a vertex) cost the GS
+stage more (224 vsync/s against 230 with the colours worked out on the VU1 stage, 235 with the skinning on the game's
+thread). The step for the MRP's own frame, where no chain is written.
 
 ## The GS replica's side
 

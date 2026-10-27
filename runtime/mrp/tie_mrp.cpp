@@ -350,6 +350,7 @@ void tie_expand(const TieDraw& d, uint8_t* out) {
         std::memcpy(out, t.skel.data(), t.skel.size());
         thread_local std::vector<uint32_t> oc;
         moby_occs(d, oc);
+        const std::vector<uint32_t>& col = tie_col(d);
         for (size_t q = 0; q < t.slot.size(); ++q) {
             const int32_t s = t.slot[q];
             if (s < 0) continue;
@@ -358,7 +359,7 @@ void tie_expand(const TieDraw& d, uint8_t* out) {
             switch (s % 3) {
             case 0: w[0] = oc[o * 6], w[1] = oc[o * 6 + 1], w[2] = oc[o * 6 + 2], w[3] = 0; break;
             case 1:
-                for (int k = 0; k < 4; ++k) w[k] = (d.col[o] >> (8 * k)) & 0xff;
+                for (int k = 0; k < 4; ++k) w[k] = (col[o] >> (8 * k)) & 0xff;
                 break;
             default: w[0] = oc[o * 6 + 3], w[1] = oc[o * 6 + 4], w[2] = oc[o * 6 + 5], w[3] = (g & 0x8000u) != 0 ? d.fog_adc : d.fog; break;
             }
@@ -451,13 +452,14 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         thread_local std::vector<uint32_t> oc;
         moby_occs(d, oc);
         vx.resize(t.nocc * 2);
+        const std::vector<uint32_t>& col = tie_col(d);
         for (size_t i = 0; i < t.nocc; ++i) {
             gs::Vertex& o = vx[i];
             o = gs::Vertex{};
             o.s = f_of(oc[i * 6]);
             o.t = f_of(oc[i * 6 + 1]);
             o.q = f_of(oc[i * 6 + 2]);
-            const uint32_t c = d.col[i];
+            const uint32_t c = col[i];
             o.r = c & 0xff;
             o.g = (c >> 8) & 0xff;
             o.b = (c >> 16) & 0xff;

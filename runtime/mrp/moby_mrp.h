@@ -66,6 +66,13 @@ struct SkinInput {
 // or under EeRounding.
 void skin_light(const float m[16], const int16_t p[3], const float ta[2], const float te[2], const float light[8][4], int16_t pos[3],
                 uint8_t rgba[4]);
+// Its three steps: the position; the normal through the matrix (n'.x y z); the colour lit from that normal
+void skin_position(const float m[16], const int16_t p[3], int16_t pos[3]);
+void skin_normal(const float m[16], const float ta[2], const float te[2], float n[3]);
+void light_colour(const float n[3], const float light[8][4], uint8_t rgba[4]);
+// The alpha light_colour makes whatever the normal, when the light rows leave it so (rows 3..5's w zero: every record seen);
+// false otherwise
+bool light_alpha(const float light[8][4], uint8_t& alpha);
 // The calling thread rounding as the game's (toward zero, no denormals) while it lives (the mode before put back after)
 struct EeRounding {
     EeRounding();
@@ -98,8 +105,28 @@ int moby_mode();
 // does. False (nothing written) when the reference does not do the record (moby_skin_record's cases).
 bool moby_job_record(uint32_t rec, uint32_t* next);
 // (the VU1 stage's thread, under EeRounding) the vertex a position's three words name (as VU1 memory holds them: UNPACK V3-16's
-// lanes), its position and colour; false: not a marker (or its job gone)
-bool moby_job_vertex(const uint32_t q[3], int16_t pos[3], uint8_t rgba[4]);
+// lanes): its position, and its colour -- or (`defer`, and the record's alpha the same whatever the normal) its normal, `lit`, the
+// colour left to the GPU (rgba also worked out in mode 5, checked); false: not a marker (or its job gone)
+struct JobVertex {
+    int16_t pos[3] = {};
+    uint8_t rgba[4] = {};
+    float n[3] = {};
+    bool lit = false;
+    uint64_t serial = 0;
+};
+bool moby_job_vertex(const uint32_t q[3], JobVertex& v, bool defer);
+// (modes 4, 5 with RAC2_MRP_MOBY_LIGHT=1; off by default: on level 22, GS-bound, the records' extra bytes cost more than the
+// lighting saves) whether the colours of the parts drawn from records are left to the GPU: in VU1 memory a
+// vertex's colour quadword then holds its normal (x y z, floats) and its job's tag (w: kLitTag | the serial's low 31 bits; a
+// colour's w is a byte). The moby draw (src/game/vu1_moby.cpp) hands them on in the record (TieDraw::lit), or works them out
+// (moby_lit_resolve) where the program reads them
+bool moby_light_deferred();
+constexpr uint32_t kLitTag = 0x80000000u;
+inline bool moby_lit(const uint32_t q[4]) { return (q[3] & kLitTag) != 0; }
+// (the VU1 stage's thread) a tag's job's light rows (null: the job gone)
+const float (*moby_lit_job(uint32_t tag))[4];
+// (the VU1 stage's thread) a colour quadword holding a normal made the colour (as UNPACK V4-8 leaves it: a byte a lane)
+void moby_lit_resolve(uint32_t q[4]);
 inline bool moby_job_marker(const uint32_t q[3]) { return q[0] == 0xffff8005u; }
 // (the VU1 stage's thread: vu1::g_unpack_hook) after an UNPACK: the positions' (V3-16) markers made the vertices' positions, as the
 // skinning would have written them into the chain, and their colours given to the colours' UNPACK (V4-8, unsigned) right after

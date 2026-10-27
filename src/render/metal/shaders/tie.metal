@@ -96,6 +96,77 @@ static float quot(float a, float b) {
     return best;
 }
 
+// ---- a moby chunk's lighting (mrp::MobyLight; runtime/mrp/moby_mrp.cpp's light_colour) ----
+// As the game's thread works it out: every operation rounded toward zero on its own, denormals flushed. The GPU rounds to
+// nearest: each result is stepped toward zero when its exact error (fma: products; TwoSum: sums) says the nearest overshot.
+template <typename T> [[clang::optnone]] T opt_add(T l, T r) { return l + r; }
+template <typename T> [[clang::optnone]] T opt_sub(T l, T r) { return l - r; }
+static float toward_zero(float r, float e) {
+    uint u = as_type<uint>(r);
+    if ((u & 0x7f800000u) == 0x7f800000u) return as_type<float>((u & 0x80000000u) | 0x7f7fffffu);
+    if (e != 0.0f && (e < 0.0f) != (r < 0.0f)) u -= 1u;  // (|r| above the exact value: one ulp down in magnitude)
+    if ((u & 0x7fffffffu) < 0x00800000u) u &= 0x80000000u;
+    return as_type<float>(u);
+}
+static float ftz(float x) { return (as_type<uint>(x) & 0x7fffffffu) < 0x00800000u ? as_type<float>(as_type<uint>(x) & 0x80000000u) : x; }
+static float mulz(float a, float b) {
+    a = ftz(a), b = ftz(b);
+    float r = fma(a, b, 0.0f);
+    return toward_zero(r, fma(a, b, -r));
+}
+static float addz(float a, float b) {
+    a = ftz(a), b = ftz(b);
+    float s = opt_add(a, b);
+    float bb = opt_sub(s, a);
+    return toward_zero(s, opt_add(opt_sub(a, opt_sub(s, bb)), opt_sub(b, bb)));
+}
+// sqrt toward zero (x > 0): the largest c with c * c <= x
+static float sqrtz(float x) {
+    uint u = as_type<uint>(sqrt(x));
+    float best = 0.0f;
+    for (int k = -2; k <= 2; ++k) {
+        float c = as_type<float>(uint(int(u) + k));
+        if (fma(c, c, -x) <= 0.0f) best = c;
+    }
+    return best;
+}
+// 1 / s toward zero (s > 0): the largest q with q * s <= 1
+static float recipz(float s) {
+    uint u = as_type<uint>(1.0f / s);
+    float best = 0.0f;
+    for (int k = -2; k <= 2; ++k) {
+        float c = as_type<float>(uint(int(u) + k));
+        if (fma(c, s, -1.0f) <= 0.0f) best = c;
+    }
+    return toward_zero(best, 0.0f);
+}
+// the colour (RGBA8) from the normal n'.x y z and the record's light rows (eight quadwords from `lq`)
+static uint moby_light(float3 n, const device uint4* inst, uint lq) {
+    float len2 = addz(mulz(n.x, n.x), mulz(n.y, n.y));
+    len2 = addz(len2, mulz(n.z, n.z));
+    const float qn = len2 > 0.0f ? recipz(sqrtz(len2)) : 3.4028235e38f;
+    float4 L[8];
+    for (int r = 0; r < 8; ++r) L[r] = as_type<float4>(inst[lq + uint(r)]);
+    float d[3];
+    for (int l = 0; l < 3; ++l) {
+        float a = mulz(L[0][l], n.x);
+        a = addz(a, mulz(L[1][l], n.y));
+        d[l] = addz(a, mulz(L[2][l], n.z));
+        const float dk = mulz(d[l], -fabs(L[6][l]));
+        d[l] = d[l] < dk ? dk : d[l];
+    }
+    uint rgba = 0u;
+    for (int l = 0; l < 4; ++l) {
+        float a = mulz(L[3][l], d[0]);
+        a = addz(a, mulz(L[4][l], d[1]));
+        a = addz(a, mulz(L[5][l], d[2]));
+        const float c = addz(a == 0.0f ? 0.0f : mulz(a, qn), mulz(L[7][l], 1.0f));
+        const int pr = clamp(int(short(as_type<uint>(c) & 0xffffu)) * 0x80, -32768, 32767);
+        rgba |= uint((pr >> 7) & 0xff) << (8 * l);
+    }
+    return rgba;
+}
+
 vertex VertexOut tie_vert(TieIn in [[stage_in]], constant Push& pc [[buffer(0)]],
                           const device uint4* tv [[buffer(1)]],    // the templates' vertices: three quadwords each (the
                                                                    // position, its w 1 when it morphs; the delta; s t q)
@@ -165,6 +236,12 @@ vertex VertexOut tie_vert(TieIn in [[stage_in]], constant Push& pc [[buffer(0)]]
     float2 p = float2((float(fx & 0xffffu) - float(pc.xyoff & 0xffffu)) / 16.0, (float(fy & 0xffffu) - float(pc.xyoff >> 16)) / 16.0);
     uint z = (fz >> 4) & 0xffffffu;
     uint col = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
+    if ((h.z & 0xc0000000u) == 0xc0000000u) {
+        // (a moby chunk's lighting left to the GPU: the colour word the entry, alpha << 24; the entries after the light rows)
+        const uint lq = inst[ib + 6u].y;
+        const uint4 e = inst[lq + 8u + (col & 0xffffffu)];
+        col = e.x == 0xffffffffu ? e.y : moby_light(as_type<float3>(e.xyz), inst, lq);
+    }
 
     VertexOut o;
     o.pos = float4((p + 0.5) * pc.target.xy - 1.0, fast::min(float(z), pc.target.z) * (1.0 / 4294967296.0), 1.0);

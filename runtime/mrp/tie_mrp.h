@@ -12,6 +12,8 @@
 #include <runtime/vu/vu_native_fast.h>
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 namespace rac2::gs {
@@ -123,6 +125,17 @@ struct TieInstance {
     std::vector<uint32_t> col;  // the vertices' colours, four words each (RGBAQ's quadword)
 };
 
+// (a moby chunk's, RAC2_MRP_MOBY=4: runtime/mrp/moby_mrp.h) its colours' lighting left to the GPU: the record's light rows and per
+// vertex its normal through the matrix (n'.x y z: the lighting's input, as skin_light has it); `col` then alpha << 24 | the entry.
+// An entry whose x is kMobyLitColour holds a colour as it is (RGBA in y). The colours themselves: tie_col
+constexpr uint32_t kMobyLitColour = 0xffffffffu;
+struct MobyLight {
+    float light[8][4] = {};
+    std::vector<uint32_t> nrm;  // four words an entry: n'.x y z (floats), 0
+    std::once_flag once;
+    std::vector<uint32_t> col;  // (tie_col's)
+};
+
 // An instance as the GS draws it (a primitive of type 9, gs_emu.h): the template, the rows, the morph factor, the fog and the
 // colours (RGBA, a byte each: what the GS reads of RGBAQ)
 struct TieDraw {
@@ -136,7 +149,11 @@ struct TieDraw {
     vun::I4 off = _mm_setzero_si128();
     uint32_t num = 0, fog_adc = 0;
     std::vector<uint32_t> mv;
+    std::shared_ptr<MobyLight> lit;  // (a moby chunk's lighting left to the GPU; null: `col` the colours)
 };
+// The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
+// whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
+const std::vector<uint32_t>& tie_col(const TieDraw& d);
 // A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
 // rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)
 // times Q -- twice when `flags` & 2. The rows as operands, row 3 clamped (TieRows), `off` an operand.

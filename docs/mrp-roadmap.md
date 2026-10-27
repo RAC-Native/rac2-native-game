@@ -86,8 +86,11 @@ Each phase is a branch and a pull request, checked against the GS replica before
      the game may have built again over them: written over, the DMA looped). `RAC2_MRP_MOBY=5` checks it: every level
      (frames.py's 14 runs), 882,743 records, 312 million vertices worked out on the VU1 stage, 0 differing from the
      reference, VU0's matrices and the next record the same, no template refused. On level 22 (GS-bound there) the game
-     waits 41 % of the time instead of 35 %, the VU1 stage busy 67 % instead of 60 %. The step before the shader's: the
-     record's data, the job, is what GsCore's vertex shader would read.
+     waits 41 % of the time instead of 35 %, the VU1 stage busy 67 % instead of 60 %; the vsyncs a second do not rise
+     there (230 against 235: the GS stage the bound). Opt-in for the levels the game's thread bounds.
+   - *The skinning's lighting on the GPU* (done, opt-in: `RAC2_MRP_MOBY_LIGHT=1`, docs/mrp.md): the colours lit by
+     tie.vert from per-vertex normals, bit for bit the game's (the rounding toward zero emulated); slower on level 22
+     (224 vsync/s), kept for the MRP's own frame.
    - *The mobys' vertices on the GPU*: the VU1 transform done (`RAC2_MRP_MOBY_DRAW=1`, the default: the chunks drawn
      from records, their vertices worked out by tie.vert, docs/mrp.md); next the skinning and the lighting in GsCore's
      vertex shader from the records, the chain's positions and colours no longer written.

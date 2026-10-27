@@ -1,6 +1,7 @@
 // See moby_mrp.h. skin_packet is rac1-native's (src/formats/moby_mrp.cpp), its arithmetic plain floats: it runs on the
 // game's thread, whose rounding is the EE's (toward zero), as the VU0 program's port does there.
 #include <runtime/mrp/moby_mrp.h>
+#include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/kernel/ee_memory.h>
@@ -121,9 +122,8 @@ EeRounding::~EeRounding() {
     std::fesetround(round_);
 }
 
-void skin_light(const float m[16], const int16_t p[3], const float ta[2], const float te[2], const float light[8][4], int16_t pos[3],
-                uint8_t rgba[4]) {
-    // the position: rows 0..2 by x, y, z plus row 3, truncated to integers
+void skin_position(const float m[16], const int16_t p[3], int16_t pos[3]) {
+    // rows 0..2 by x, y, z plus row 3, truncated to integers
     float o[3];
     for (int l = 0; l < 3; ++l) {
         float a = m[0 + l] * static_cast<float>(p[0]);
@@ -132,16 +132,21 @@ void skin_light(const float m[16], const int16_t p[3], const float ta[2], const 
         o[l] = a + m[12 + l];
     }
     for (int l = 0; l < 3; ++l) pos[l] = static_cast<int16_t>(static_cast<int32_t>(o[l]));
-    // the lighting (rac1-native's: the normal from the table by the matrix's rows 0..2; per light d = L . n',
-    // max(d, d * -|row 6|); rows 3..5 weighted by them, over |n'|, plus row 7; the float's low halfword (x 128), times
-    // the vertex colour -- none in Going Commando's data: 0x80 -- saturated, >> 7)
+}
+
+void skin_normal(const float m[16], const float ta[2], const float te[2], float n[3]) {
+    // the normal from the table by the matrix's rows 0..2 (its w lane unused)
     const float nx = ta[0] * te[0], ny = ta[1] * te[0], nw = te[1];
-    float n[4];
-    for (int l = 0; l < 4; ++l) {
+    for (int l = 0; l < 3; ++l) {
         float a = m[0 + l] * nx;
         a = a + m[4 + l] * ny;
         n[l] = a + m[8 + l] * nw;
     }
+}
+
+void light_colour(const float n[3], const float light[8][4], uint8_t rgba[4]) {
+    // rac1-native's: per light d = L . n', max(d, d * -|row 6|); rows 3..5 weighted by them, over |n'|, plus row 7; the
+    // float's low halfword (x 128), times the vertex colour -- none in Going Commando's data: 0x80 -- saturated, >> 7
     float len2 = n[0] * n[0] + n[1] * n[1];
     len2 = len2 + n[2] * n[2];
     const float qn = len2 > 0.0f ? 1.0f / std::sqrt(len2) : 3.4028235e38f;
@@ -167,6 +172,25 @@ void skin_light(const float m[16], const int16_t p[3], const float ta[2], const 
         pr = std::clamp(pr, -32768, 32767);
         rgba[l] = static_cast<uint8_t>((pr >> 7) & 0xff);
     }
+}
+
+bool light_alpha(const float light[8][4], uint8_t& alpha) {
+    if (light[3][3] != 0.0f || light[4][3] != 0.0f || light[5][3] != 0.0f) return false;
+    // (rows 3..5's w zero: the sum zero whatever the normal, the alpha row 7's w as light_colour makes it)
+    const float c = light[7][3] * 1.0f;
+    uint32_t bits;
+    std::memcpy(&bits, &c, 4);
+    const int32_t pr = std::clamp(static_cast<int32_t>(static_cast<int16_t>(bits & 0xffff)) * 0x80, -32768, 32767);
+    alpha = static_cast<uint8_t>((pr >> 7) & 0xff);
+    return true;
+}
+
+void skin_light(const float m[16], const int16_t p[3], const float ta[2], const float te[2], const float light[8][4], int16_t pos[3],
+                uint8_t rgba[4]) {
+    skin_position(m, p, pos);
+    float n[3];
+    skin_normal(m, ta, te, n);
+    light_colour(n, light, rgba);
 }
 
 void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
@@ -758,26 +782,41 @@ bool moby_job_record(uint32_t rec, uint32_t* next) {
 }
 
 namespace {
-// (the VU1 stage's thread) the colours of the positions UNPACK just made, for the colours' UNPACK after it
+// (the VU1 stage's thread) the colours of the positions UNPACK just made, for the colours' UNPACK after it: each a colour, or
+// (the lighting left to the GPU) the normal and its job's tag
 struct PendingColours {
     uint32_t num = 0;  // (0: none)
     bool valid[256] = {};
-    uint8_t rgba[256][4] = {};
+    uint32_t q[256][4] = {};
 };
 thread_local PendingColours g_pc;  // (per thread: the MRP world's private VU1 runs on another)
-std::atomic<uint64_t> g_unpack_markers{0}, g_unpack_coloured{0};
+std::atomic<uint64_t> g_unpack_markers{0}, g_unpack_coloured{0}, g_unpack_lit{0};
+
+const JobHead* job_of(uint64_t serial) {
+    const Idx& ix = g_idx[serial & (kIdx - 1)];
+    if (ix.serial.load(std::memory_order_acquire) != serial) return nullptr;
+    const JobHead* h = reinterpret_cast<const JobHead*>(g_arena.get() + ix.off.load(std::memory_order_relaxed));
+    return h->serial == serial ? h : nullptr;
+}
 }  // namespace
+
+bool moby_light_deferred() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_MOBY_LIGHT");
+        return moby_mode() >= 4 && e != nullptr && std::atoi(e) != 0;
+    }();
+    return on && g_moby_sink != nullptr;
+}
 
 void moby_job_unpack(VUState& st, uint32_t code, uint32_t addr) {
     if (!moby_jobs_on()) return;
     const uint32_t cmd = (code >> 24) & 0x7f;
     const uint32_t num = ((code >> 16) & 0xff) == 0 ? 256 : (code >> 16) & 0xff;
     if (cmd == 0x6e && (code & 0x4000) != 0 && g_pc.num == num) {
-        // the colours (V4-8, unsigned) after the positions: the vertices' colours as the skinning wrote them
+        // the colours (V4-8, unsigned) after the positions: the vertices' colours as the skinning wrote them, or their normals
         for (uint32_t n = 0; n < num; ++n) {
             if (!g_pc.valid[n]) continue;
-            auto* q = reinterpret_cast<uint32_t*>(&st.mem[((addr + n) & 0x3ff) * 16]);
-            for (int l = 0; l < 4; ++l) q[l] = g_pc.rgba[n][l];
+            std::memcpy(&st.mem[((addr + n) & 0x3ff) * 16], g_pc.q[n], 16);
             g_unpack_coloured.fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -785,6 +824,7 @@ void moby_job_unpack(VUState& st, uint32_t code, uint32_t addr) {
     if (cmd != 0x69) return;
     // the positions (V3-16): each marker's vertex (this part's slot, or another part's whose positions share this memory, written
     // after it)
+    const bool defer = moby_light_deferred();
     std::optional<EeRounding> fp;
     bool any = false;
     for (uint32_t n = 0; n < num; ++n) {
@@ -792,17 +832,25 @@ void moby_job_unpack(VUState& st, uint32_t code, uint32_t addr) {
         g_pc.valid[n] = false;
         if (!moby_job_marker(p)) continue;
         if (!fp) fp.emplace();
-        int16_t pos[3];
-        if (!moby_job_vertex(p, pos, g_pc.rgba[n])) continue;
-        for (int l = 0; l < 3; ++l) p[l] = static_cast<uint32_t>(static_cast<int32_t>(pos[l]));
+        JobVertex v;
+        if (!moby_job_vertex(p, v, defer)) continue;
+        for (int l = 0; l < 3; ++l) p[l] = static_cast<uint32_t>(static_cast<int32_t>(v.pos[l]));
         p[3] = p[0];  // (V3's w: x)
+        uint32_t* q = g_pc.q[n];
+        if (v.lit) {
+            std::memcpy(q, v.n, 12);
+            q[3] = kLitTag | static_cast<uint32_t>(v.serial & 0x7fffffffu);
+            g_unpack_lit.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            for (int l = 0; l < 4; ++l) q[l] = v.rgba[l];
+        }
         g_pc.valid[n] = any = true;
         g_unpack_markers.fetch_add(1, std::memory_order_relaxed);
     }
     if (any) g_pc.num = num;
 }
 
-bool moby_job_vertex(const uint32_t q[3], int16_t pos[3], uint8_t rgba[4]) {
+bool moby_job_vertex(const uint32_t q[3], JobVertex& v, bool defer) {
     const uint32_t y = q[1] & 0xffff, z = q[2] & 0xffff;
     const uint64_t s19 = y | static_cast<uint64_t>((z >> 13) & 7) << 16;
     Idx& ix = g_idx[y];
@@ -818,20 +866,83 @@ bool moby_job_vertex(const uint32_t q[3], int16_t pos[3], uint8_t rgba[4]) {
         return false;
     }
     const uint32_t si = parts_of(h)[part].first + slot;
-    job_vertex(h, slots_of(h)[si], pos, rgba);
+    const JobSlot& sl = slots_of(h)[si];
+    v.serial = serial;
+    // the lighting left to the GPU: the normal (a slot in the record's flat colour, or a record whose alpha the normal decides,
+    // worked out here)
+    uint8_t alpha = 0;
+    v.lit = defer && sl.flat == 0 && light_alpha(h->light, alpha);
+    const bool colour = !v.lit || h->check != 0;
+    {
+        const std::array<float, 4>* rows = rows_of(h);
+        float m[16];
+        for (int r = 0; r < 4; ++r) std::memcpy(m + 4 * r, rows[sl.row[r]].data(), 16);
+        skin_position(m, sl.pos, v.pos);
+        skin_normal(m, sl.ta, sl.te, v.n);
+        if (colour) {
+            light_colour(v.n, h->light, v.rgba);
+            if (sl.flat != 0) std::memcpy(v.rgba, h->flat, 4);
+        }
+    }
     if (h->check != 0) {
         const JobRef& jr = refs_of(h)[si];
         const uint64_t n = g_jv_checked.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (std::memcmp(jr.pos, pos, 6) != 0 || std::memcmp(jr.rgba, rgba, 4) != 0) {
+        if (std::memcmp(jr.pos, v.pos, 6) != 0 || std::memcmp(jr.rgba, v.rgba, 4) != 0 || (v.lit && alpha != v.rgba[3])) {
             if (g_jv_diff.fetch_add(1, std::memory_order_relaxed) < 10)
-                std::fprintf(stderr, "[mrp-moby] job vertex differs: %d %d %d %02x%02x%02x%02x, the reference's %d %d %d %02x%02x%02x%02x\n", pos[0], pos[1], pos[2],
-                             rgba[0], rgba[1], rgba[2], rgba[3], jr.pos[0], jr.pos[1], jr.pos[2], jr.rgba[0], jr.rgba[1], jr.rgba[2], jr.rgba[3]);
+                std::fprintf(stderr, "[mrp-moby] job vertex differs: %d %d %d %02x%02x%02x%02x, the reference's %d %d %d %02x%02x%02x%02x\n", v.pos[0],
+                             v.pos[1], v.pos[2], v.rgba[0], v.rgba[1], v.rgba[2], v.rgba[3], jr.pos[0], jr.pos[1], jr.pos[2], jr.rgba[0], jr.rgba[1],
+                             jr.rgba[2], jr.rgba[3]);
         }
         if ((n & (n - 1)) == 0 && n >= (1u << 16))
             std::fprintf(stderr, "[mrp-moby] %llu job vertices checked, %llu different\n", static_cast<unsigned long long>(n),
                          static_cast<unsigned long long>(g_jv_diff.load()));
     }
     return true;
+}
+
+const float (*moby_lit_job(uint32_t tag))[4] {
+    // (the serial's low 31 bits: the job whose index entry holds a serial with them)
+    const Idx& ix = g_idx[tag & (kIdx - 1)];
+    const uint64_t serial = ix.serial.load(std::memory_order_acquire);
+    if (serial == 0 || (serial & 0x7fffffffu) != (tag & 0x7fffffffu)) return nullptr;
+    const JobHead* h = job_of(serial);
+    return h != nullptr ? h->light : nullptr;
+}
+
+void moby_lit_resolve(uint32_t q[4]) {
+    const float(*light)[4] = moby_lit_job(q[3]);
+    uint8_t rgba[4] = {0, 0, 0, 0x80};
+    if (light != nullptr) {
+        float n[3];
+        std::memcpy(n, q, 12);
+        EeRounding fp;
+        light_colour(n, light, rgba);
+    } else {
+        g_jv_gone.fetch_add(1, std::memory_order_relaxed);
+    }
+    for (int l = 0; l < 4; ++l) q[l] = rgba[l];
+}
+
+const std::vector<uint32_t>& tie_col(const TieDraw& d) {
+    if (d.lit == nullptr) return d.col;
+    MobyLight& L = *d.lit;
+    std::call_once(L.once, [&] {
+        EeRounding fp;
+        L.col.resize(d.col.size());
+        for (size_t i = 0; i < d.col.size(); ++i) {
+            const uint32_t* e = &L.nrm[(d.col[i] & 0xffffffu) * 4];
+            if (e[0] == kMobyLitColour) {
+                L.col[i] = e[1];
+                continue;
+            }
+            float n[3];
+            std::memcpy(n, e, 12);
+            uint8_t rgba[4];
+            light_colour(n, L.light, rgba);
+            L.col[i] = rgba[0] | rgba[1] << 8 | rgba[2] << 16 | static_cast<uint32_t>(rgba[3]) << 24;
+        }
+    });
+    return L.col;
 }
 
 // (testing) what the game's skinning writes around the parts' data: the two quadwords before the colours (the tags and
@@ -917,12 +1028,12 @@ void moby_check_report() {
     if (g_jc.records != 0)
         std::fprintf(stderr, "[mrp-moby] jobs: %llu records, %llu jobs, %llu by the reference; parts %llu marked, %llu worked out here; %llu let go "
                              "unread; checks: VU0 differing %llu, parts %llu, next %llu; job vertices %llu checked, %llu differing, %llu gone; UNPACK: %llu "
-                             "positions from markers, %llu colours\n",
+                             "positions from markers, %llu colours (%llu normals for the GPU)\n",
                      (unsigned long long)g_jc.records, (unsigned long long)g_jc.jobs, (unsigned long long)g_jc.cpu, (unsigned long long)g_jc.parts_marked,
                      (unsigned long long)g_jc.parts_cpu, (unsigned long long)g_jc.retired_live, (unsigned long long)g_jc.vu0_diff,
                      (unsigned long long)g_jc.part_diff, (unsigned long long)g_jc.next_diff, (unsigned long long)g_jv_checked.load(),
                      (unsigned long long)g_jv_diff.load(), (unsigned long long)g_jv_gone.load(), (unsigned long long)g_unpack_markers.load(),
-                     (unsigned long long)g_unpack_coloured.load());
+                     (unsigned long long)g_unpack_coloured.load(), (unsigned long long)g_unpack_lit.load());
     if (g_v.records != 0)
         std::fprintf(stderr, "[mrp-moby] skip check: %llu records, %llu not the reference's (shadow meshes), %llu the same; chain data differing %llu, "
                              "VU0's matrices %llu, the next record %llu (VU0's other quadwords: %llu differing, the program's working memory)\n",

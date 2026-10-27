@@ -115,6 +115,7 @@ struct GsCaps {
     bool dst_read = false;  // any texture, and the target's pixel (gs_dst.frag)
     bool palette = false;   // a CLUT pushed with the draw (kGsPalOffset)
     bool tie = false;       // tie.vert (init's tie)
+    bool moby_light = false;  // tie.vert lights a moby chunk's vertices from their normals (mrp::MobyLight)
 };
 
 class GsDevice {

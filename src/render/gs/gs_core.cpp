@@ -1087,22 +1087,33 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
 std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
     Slot& s = slots_[slot_i_];
     if (s.tie_serial == d.serial) return s.tie_index;
-    if (d.t->moby) {  // (rows, header, offset, ADC's fog, then two quadwords per occurrence, then the colours)
+    if (d.t->moby) {  // (rows, header, offset, ADC's fog, then two quadwords per occurrence, then the colours; lit: the light rows, the
+                      // entries)
         const std::size_t n = d.t->nocc;
-        const std::uint64_t bytes = (7 + 2 * n + (n + 3) / 4) * 16;
+        const bool lit = d.lit != nullptr && caps_.moby_light;
+        const std::size_t ne = lit ? d.lit->nrm.size() / 4 : 0;
+        const std::uint64_t bytes = (7 + 2 * n + (n + 3) / 4 + (lit ? 8 + ne : 0)) * 16;
         if (s.tie_off + bytes > s.tie_inst->size || d.mv.size() < n * 8 || d.col.size() < n) return UINT32_MAX;
+        const std::vector<std::uint32_t>& col = lit ? d.col : mrp::tie_col(d);
         std::uint8_t* q = s.tie_inst->ptr + s.tie_off;
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q), d.m.r0);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 16), d.m.r1);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 32), d.m.r2);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 48), d.m.r3c);
         const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
-        const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u, static_cast<std::uint32_t>((index + 7 + 2 * n) * 4), d.fog_adc, 0, 0, 0};
+        const std::uint32_t lq = static_cast<std::uint32_t>(index + 7 + 2 * n + (n + 3) / 4);  // (lit: the light rows' quadword)
+        const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u | (lit ? 0x40000000u : 0u), static_cast<std::uint32_t>((index + 7 + 2 * n) * 4),
+                                    d.fog_adc, lit ? lq : 0, 0, 0};
         std::memcpy(q + 64, h, 16);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
         std::memcpy(q + 96, h + 4, 16);
         std::memcpy(q + 112, d.mv.data(), n * 32);
-        std::memcpy(q + 112 + n * 32, d.col.data(), n * 4);
+        std::memcpy(q + 112 + n * 32, col.data(), n * 4);
+        if (lit) {
+            std::uint8_t* l = s.tie_inst->ptr + static_cast<std::uint64_t>(lq) * 16;
+            std::memcpy(l, d.lit->light, 128);
+            std::memcpy(l + 128, d.lit->nrm.data(), ne * 16);
+        }
         s.tie_off += bytes;
         s.tie_serial = d.serial;
         s.tie_index = index;
