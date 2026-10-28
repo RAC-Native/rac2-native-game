@@ -34,3 +34,24 @@ Times (ms a vsync, before -> after; the game's vsyncs a second):
 
 The GPU is now the bottleneck on every level (Aranos's vsyncs a second fell with the GPU and the game's thread busier in that run:
 the APU's shared power budget, docs/profiler.md).
+
+## The GPU's bilinear filter for the MRP's 3D
+
+`gs_main.glsl` filters bilinearly by reading the four texels itself (`texel_mip` each: the wrap modes, the atlas's level, the
+clamp to the image) and mixing them: 4 fetches a fragment, 8 when two mip levels are blended. On level 22 at 5120 x 1440 a
+single nearest fetch instead (testing, not kept) took the GPU from 24.7 to 17.1 ms a vsync (the sky 7.0 -> 3.5, the world's
+ties 7.6 -> 4.8: `RAC2_GPU_PASSES`). In the MRP's own precision (flag 27, `smooth_mrp`: no GS integer steps, the weights the
+fraction itself) that mix is the GPU's filter's: now, for a texture of its own image (not a frame read as a texture, nor a T8
+inside one, the image's scale 1), where the four texels lie inside the level -- REPEAT's first texel wrapped first, CLAMP's not
+past an edge -- one `textureLod` through the descriptor's sampler, made linear (`texelFetch`, the other reads, ignores it), reads
+them; at an edge, a wrap between the four, a REGION mode, the four are read as before. `RAC2_MRP_GPU_BILINEAR=0`: the shader's own
+always (testing; flag 30).
+
+The pictures (2560 x 720 at 32:9, against `RAC2_MRP_GPU_BILINEAR=0`; levels 1, 4, 22 every 300 vsyncs from 3,900, Aranos from
+6,300): 0.3 .. 1.5 % of the pixels differ, by 1 of 255 (the GPU's weights are 8-bit fractions); a few isolated spots of 2 x 3
+pixels by more (at most 14 pixels a picture, 32 of 255): an alpha-tested edge whose alpha lands the other side of the test.
+
+Times (ms a vsync, the shader's own -> the GPU's; the machine loaded, load 10): the GPU 17.9 -> 17.6 (level 1), 24.0 -> 21.0
+(level 4), 23.5 -> 22.2 (level 22), 15.7 -> 14.4 (Aranos); `RAC2_GPU_PASSES` on level 22, 24.7 -> 19.5 (the sky 7.0 -> 3.9, the
+world's ties 7.6 -> 6.6). The world's ties gain less than the nearest fetch did: most of their texels' fours are not inside one
+level (wraps, edges), or their cost is elsewhere (the alpha test's late depth, the blending).

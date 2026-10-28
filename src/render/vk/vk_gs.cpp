@@ -841,7 +841,8 @@ bool VkGs::init(std::string& error) {
     pci.poolSizeCount = 3;
     pci.pPoolSizes = size;
     auto sci = vk_struct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
-    sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
+    // (linear: texelFetch, the shader's own reads, ignores it; the MRP's bilinear reads through it, gs_main.glsl gpu_bilinear)
+    sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     auto vs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
     vs.codeSize = sizeof kGsVert;
@@ -3014,6 +3015,11 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         static const bool no_screen = std::getenv("RAC2_MRP_NO_SCREEN_MIP") != nullptr, no_smooth = std::getenv("RAC2_MRP_NO_SMOOTH") != nullptr;  // (testing)
         if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
         if (!no_smooth) pu.flags |= 1u << 27;
+        static const bool own_bilinear = [] {  // (testing, RAC2_MRP_GPU_BILINEAR=0: the bilinear filter always gs_main.glsl's own, four fetches)
+            const char* e = std::getenv("RAC2_MRP_GPU_BILINEAR");
+            return e != nullptr && std::atoi(e) == 0;
+        }();
+        if (own_bilinear) pu.flags |= 1u << 30;
     }
     // (a moby's primitives from its VU1 program, not a record -- the clipping program's --: their Q's numerator is their own
     // moby's, not the last record's, so their depth from their GS Z through the frame's fit, as the EE's 3D: the GS's Z is

@@ -65,7 +65,7 @@ uint ipix32(uint w) { return (bit(w, 0u) | bit(w, 2u) << 1 | bit(w, 3u) << 2) | 
 
 // flags: bit 0 TME, 1 FST, 2-3 TFX, 4 TCC, 5 FGE, 6 ATE, 7-9 ATST, 10-17 AREF, 18 the failing pixels' pass, 19 FBA,
 // 26 the MRP's mip (the level from the screen, as a modern GPU: texels a pixel; two levels blended), 27 the MRP's precision (no
-// integer steps: smooth_mrp),
+// integer steps: smooth_mrp), 30 (testing, RAC2_MRP_GPU_BILINEAR=0) the bilinear filter always this shader's own,
 // 20 the texture is a frame (RGB24: alpha from TEXA), 21 the texture is a T8 one inside a 32-bit frame (t8, pal),
 // 22 DATE (gs_fetch.frag: the target's pixel read), 23 DATM, 25 (with 21) the frame is CT16, 24 the texture is a 16-bit frame (texa: TA0 | AEM << 8 | TA1 << 16)
 // blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad of a 24-bit frame: 1.0, 3 Ad read: gs_fetch / gs_dst.frag); 3 A is Cs, 4 B is Cs, 5 D is Cs;
@@ -153,6 +153,12 @@ vec4 texel_mip(ivec2 cxy, int rel) {
     return floor(texelFetch(tex, at, 0) * 255.0 + 0.5);
 }
 
+// (the MRP's precision, flag 27, and a texture of its own image: not a frame read as one, 20 / 24, nor a T8 inside one, 21) the
+// bilinear filter may be the GPU's (the descriptor's sampler is linear: texelFetch ignores it)
+bool gpu_bilinear() {
+    return smooth_mrp() && (pc.flags & ((1u << 20) | (1u << 21) | (1u << 24))) == 0u && intBitsToFloat(pc.toff.z) == 1.0 && intBitsToFloat(pc.toff.w) == 1.0;
+}
+
 // one level at (u, v) (its texels): nearest or bilinear
 vec4 sample_level(vec2 uv, bool lin, int rel) {
     if (!lin) return rel == 0 ? texel_at(ivec2(floor(uv)), fract(uv)) : texel_mip(ivec2(floor(uv)), rel);
@@ -173,6 +179,21 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
     }
     vec2 p = uv - 0.5;
     ivec2 i = ivec2(floor(p));
+    if (gpu_bilinear() && (pc.flags & (1u << 30)) == 0u) {
+        // (the MRP's precision, a texture of its own image (no frame, no T8 inside one): where the four texels are inside the
+        // level and no wrap mode moves them, the GPU's filter reads them in one fetch -- the same mix, its weights the GPU's;
+        // elsewhere (a wrap, an edge, a region) the four read here)
+        ivec2 sz = rel == 0 ? pc.tsize.xy : max(pc.tsize.xy >> rel, ivec2(1));
+        int y0 = 0;
+        for (int j = 1; j < rel; ++j) y0 += max(pc.tsize.y >> j, 1);
+        ivec2 base = rel == 0 ? pc.toff.xy : ivec2(pc.tsize.x, y0);
+        ivec2 isz = textureSize(tex, 0);
+        // (REPEAT: the four's first texel wrapped -- the sizes are powers of two -- the other three then where it is, when it is not
+        // the level's last row or column)
+        ivec2 iw = ivec2(pc.tsize.z == 0 ? i.x & (sz.x - 1) : i.x, pc.tsize.w == 0 ? i.y & (sz.y - 1) : i.y);
+        if (pc.tsize.z <= 1 && pc.tsize.w <= 1 && all(greaterThanEqual(iw, ivec2(0))) && all(lessThan(iw + 1, sz)) && all(lessThan(base + iw + 1, isz)))
+            return textureLod(tex, (vec2(base + iw) + (p - vec2(i)) + 0.5) / vec2(isz), 0.0) * 255.0;
+    }
     vec2 fr = qfrac(fract(p));  // (the GS's 4 fraction bits)
     vec4 a = texel_mip(i, rel), b = texel_mip(i + ivec2(1, 0), rel);
     vec4 c = texel_mip(i + ivec2(0, 1), rel), d = texel_mip(i + ivec2(1, 1), rel);
