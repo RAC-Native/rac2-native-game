@@ -2301,7 +2301,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
     // vertices sample decide the copy) -- one by one
     const bool run = p.type == 3 && p.v.size() > 3;
-    if (run && tme_reg && rt_at(bits(s.tex0, 0, 14) * 256) != nullptr) {
+    if (run && tme_reg && !p.clip && rt_at(bits(s.tex0, 0, 14) * 256) != nullptr) {
         draw_split(gs, p);
         return;
     }
@@ -2316,10 +2316,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         return true;
     };
     float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
-    if (tie || tfrag) {  // (anywhere inside the scissor)
+    if (tie || tfrag || p.clip) {  // (anywhere inside the scissor)
         minx = static_cast<float>(sx0), maxx = static_cast<float>(sx1), miny = static_cast<float>(sy0), maxy = static_cast<float>(sy1);
     }
-    for (std::size_t t = 0; t + need <= p.v.size(); t += need) {
+    for (std::size_t t = 0; t + need <= p.v.size() && !p.clip; t += need) {
         if (!finite(&p.v[t], need)) continue;
         for (std::size_t i = t; i < t + need; ++i) {
             minx = std::min(minx, p.v[i].x);
@@ -2338,10 +2338,10 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (rt == nullptr) return;
     // (the MRP's frame, docs/mrp-frame.md: every primitive of a frame buffer the display shows goes into the MRP's target for it --
     // the 3D (the VU programs' and the records') with its own depth, from Q = 1 / w (a moby's: num / w); the 2D over it, untested)
-    if (mrp_ && (tie || p.vu)) mrp_3d_fbps_.insert(fbp);
+    if (mrp_ && (tie || p.vu || p.clip)) mrp_3d_fbps_.insert(fbp);
     const bool mrp_draw = mrp_ && (mrp_shown_fbps_.count(fbp) != 0 || mrp_3d_fbps_.count(fbp) != 0);
     const bool mrp_moby = tie ? p.tie->t->moby : (p.vu && (vu1::program_hash(p.vu_start >> 12) == kMobyProgram || vu1::program_hash(p.vu_start >> 12) == kMobyClipProgram));
-    const bool mrp_3d = mrp_draw && (tie || p.vu);
+    const bool mrp_3d = mrp_draw && (tie || p.vu || p.clip);
     // (testing, RAC2_MRP_SKIP2D=<prim>/<fbp>,...: the EE's sprites of that PRIM into that frame buffer (hex) not drawn -- the game's
     // full-screen passes one at a time)
     static const std::vector<std::pair<std::uint32_t, std::uint32_t>> skip2d = [] {
@@ -2388,7 +2388,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint64_t tex0 = s.tex0;
         const std::uint32_t tbp = bits(tex0, 0, 14), tbw = bits(tex0, 14, 6), tpsm = bits(tex0, 20, 6);
         const int tw = 1 << std::min(10u, bits(tex0, 26, 4)), th = 1 << std::min(10u, bits(tex0, 30, 4));
-        Rt* src = mrp_source(rt_at(tbp * 256));
+        // (the MRP's sky: its own texture always, p.tex -- the asset's, or the decode of what the game changed --, not a target over its
+        // memory: level 22's frame copy is drawn where its sky textures are uploaded)
+        Rt* src = p.clip ? nullptr : mrp_source(rt_at(tbp * 256));
         // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
         // the GPU did not draw, which hold the memory's bytes, mem_)
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
@@ -2809,6 +2811,14 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         k.cmp = VK_COMPARE_OP_ALWAYS;
         k.dwrite = 0u;
     }
+    // (the MRP's sky: drawn first, untested; the Z it writes -- the EE gives its vertices Z 0 -- as the EE's 3D's goes through the fit, so
+    // that what lies past the far plane (Z below 0) stays behind it, as on the GS)
+    float sky_depth = 0.0f;
+    if (p.clip) {
+        k.cmp = VK_COMPARE_OP_ALWAYS;
+        k.dwrite = zte && !zmsk && mrp_zfit_ ? 1u : 0u;
+        if (k.dwrite != 0u) sky_depth = std::clamp(static_cast<float>((0.0 - mrp_za_) * kMrpDepth / mrp_zb_), 0.0f, 1.0f);
+    }
     // (testing, RAC2_MRP_PROGS=1: every 600 vsyncs, per VU1 program and records, the 3D's primitives, their depth test and write,
     // and how far their Q is from what their GS Z says through the tfrags' fit -- a program with another projection stands out)
     static const bool progs_stats = std::getenv("RAC2_MRP_PROGS") != nullptr;
@@ -2907,7 +2917,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // 1.25: another projection, the sky's shells and their mountains (Q 270 to 840 times the world's: drawn in front of
     // everything) --: the GS's Z is what the PS2 compared them by)
     bool q_foreign = false;
-    if (mrp_3d && !tie && mrp_zfit_ && zte && !p.v.empty()) {
+    if (mrp_3d && !tie && !p.clip && mrp_zfit_ && zte && !p.v.empty()) {
         double r = 0;
         int n = 0;
         for (const gs::Vertex& v : p.v) {
@@ -2921,11 +2931,15 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // (testing, RAC2_MRP_DEPTH=z: every VU1 primitive's depth from its GS Z, =q: from its Q, the mobys' and the foreign ones' too)
     static const char* const depth_env = std::getenv("RAC2_MRP_DEPTH");
     static const int depth_mode = depth_env == nullptr ? 0 : depth_env[0] == 'z' ? 1 : depth_env[0] == 'q' ? 2 : 0;
-    const bool moby_z = mrp_3d && !tie && mrp_zfit_ && zte && !moby_q && depth_mode != 2 && (depth_mode == 1 || mrp_moby || q_foreign);
+    const bool moby_z = mrp_3d && !tie && !p.clip && mrp_zfit_ && zte && !moby_q && depth_mode != 2 && (depth_mode == 1 || mrp_moby || q_foreign);
     if (mrp_3d && !moby_z) {
         pkey |= kPipeMrp;
         pu.target[3] = kMrpDepth;  // (the records' depth from their own w: tie_main.glsl; a VU1 primitive's from its Q, 1 / w)
         if (tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on()) pu.flags |= 1u << 28;  // (a tie's or shrub's in clip space)
+        if (p.clip) {  // (the MRP's sky: gs_vert.glsl, in clip space; its depth in target.z)
+            pu.flags |= 1u << 29;
+            pu.target[2] = sky_depth;
+        }
     } else if (mrp_eez || moby_z) {  // (q = (Z - a) / b: the depth (Z - a) * k / b)
         pkey |= kPipeMrpZ;
         pu.target[2] = static_cast<float>(mrp_za_);
@@ -3130,6 +3144,18 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const int zmode = !zte || ztst == 1 || reads ? 0 : ztst == 2 ? 1 : 2;
     if (p.type == 3) {  // (a run: its triangles in order, those with finite coordinates)
         const std::size_t n = p.v.size() / 3;
+        if (p.clip && two) {
+            // (the MRP's sky with AFAIL: each triangle's two halves in the GS's order, one triangle after the other -- its shells'
+            // triangles overlap and blend; the two halves of the whole run, as a 3D batch draws them, put a band's faded edge behind
+            // what it covers)
+            for (std::size_t t = 0; t < n; ++t) {
+                GsVertex* o = add(k, &k2, 3);
+                if (o == nullptr) return;
+                for (int i = 0; i < 3; ++i) put(o[i], p.v[3 * t + i], flat ? p.v[3 * t + 2] : p.v[3 * t + i]);
+                flush_batch();
+            }
+            return;
+        }
         if (!cov) {
             std::size_t m = 0;
             for (std::size_t t = 0; t < n; ++t) m += finite(&p.v[3 * t], 3) ? 1 : 0;
@@ -3239,6 +3265,7 @@ void VkGs::draw_split(gs::Gs& gs, const gs::Primitive& p) {
     o.sub = p.sub;
     o.vu_start = p.vu_start;
     o.fx = p.fx;
+    o.clip = p.clip;
     o.fx_id = p.fx_id;
     for (std::size_t t = 0; t + 3 <= p.v.size(); t += 3) {
         o.v.assign(p.v.begin() + static_cast<std::ptrdiff_t>(t), p.v.begin() + static_cast<std::ptrdiff_t>(t + 3));

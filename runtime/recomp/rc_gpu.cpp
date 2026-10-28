@@ -8,6 +8,7 @@
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/moby_native.h>
+#include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_state.h>
@@ -90,7 +91,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1235,6 +1236,14 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         world_gs_mark(gs, start != 0);
         return;
     }
+    if (k == Stage::kSky) {  // (the MRP's sky: its chain begins, its record a heap copy's pointer -- or ends, none)
+        uint64_t m;
+        std::memcpy(&m, d, 8);
+        auto* f = reinterpret_cast<std::shared_ptr<const mrp::SkyFrame>*>(static_cast<uintptr_t>(m));
+        gs.sky_mark(f != nullptr ? *f : nullptr);
+        delete f;
+        return;
+    }
     if (k == Stage::kTfrag) {  // (its packets made from the record, then as the VU1's kicks)
         if (mrp::g_tfrag_gpu && gs.tie_ok()) {  // (the MRP's frame: its groups as primitives of type 10, their vertices the GPU's)
             static uint64_t serial = 0;
@@ -1489,9 +1498,26 @@ void world_mark(bool world) {
     }
 }
 
+// (the DMA's sink, the MRP's sky: mrp/sky_native.h) the VIF1 data enters or leaves the sky's chain: a mark through the stages with its
+// record, in the data's order
+const mrp::SkyFrame* g_sky_sent = nullptr;
+void sky_mark() {
+    if (!mrp::sky_native_on()) return;
+    std::shared_ptr<const mrp::SkyFrame> f = hw_dma_tag() != 0 ? mrp::sky_at(hw_dma_tag() & 0x01ffffffu) : nullptr;
+    if (f.get() == g_sky_sent) return;
+    g_sky_sent = f.get();
+    if (g_gs_thread.on()) {
+        alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(f != nullptr ? new std::shared_ptr<const mrp::SkyFrame>(f) : nullptr), 0};
+        g_gs_thread.put(Stage::kSky, q, 1, 0);
+    } else {
+        gs::gs_global().sky_mark(f);
+    }
+}
+
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
     world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x01ffffffu));
+    sky_mark();
     if (gs::g_xfer_trace && !tag && qwc >= 64) {
         const uint8_t* ram = ee_detail::g_ram;
         std::fprintf(stderr, "[vif1] data ee %08llx qwc %u\n",

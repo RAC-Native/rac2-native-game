@@ -22,6 +22,7 @@
 namespace rac2::mrp {
 struct TieDraw;
 struct TfragDraw;
+struct SkyFrame;
 }
 
 namespace rac2::gs {
@@ -85,6 +86,9 @@ struct Primitive {
     // (the producer, whose projection takes the vertices back to the world), fx_id the range's id
     uint8_t fx = 0;
     uint32_t fx_id = 0;
+    // (host, the MRP's sky: mrp/sky_native.h) the vertices in clip space: x and y the GS pixel (XYOFFSET out) times w, z w's bits; the
+    // GPU clips them. S, T, Q as given (over w: the perspective's)
+    bool clip = false;
     std::shared_ptr<const mrp::TieDraw> tie;  // (type 9)
     uint32_t tie_group = 0;                   // (type 9, 10)
     std::shared_ptr<const mrp::TfragDraw> tfrag;  // (type 10)
@@ -199,6 +203,9 @@ public:
         world_group_ = group;
         world_check_ = check;
     }
+    // (host, the MRP's sky: mrp/sky_native.h, in the GIF data's order) the sky's chain begins (`f` its record) or ends (null): its
+    // triangles not drawn, their drawing state kept; at its end the record's primitives in their place
+    void sky_mark(std::shared_ptr<const mrp::SkyFrame> f);
     void drop_snapshots() {
         tex_snaps_.clear();
         last_snap_ = nullptr;
@@ -312,6 +319,11 @@ private:
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
     uint8_t hud_side_ = 0;    // (set_hud_side)
+    std::shared_ptr<const mrp::SkyFrame> sky_;  // (sky_mark) the sky's chain being read: its record
+    bool sky_tex_ = false, sky_flat_ = false;   // its triangles' states kept: textured, untextured
+    DrawState sky_st_tex_, sky_st_flat_;
+    uint64_t sky_off_ = 0;
+    std::vector<std::pair<uint64_t, std::shared_ptr<const TexImage>>> sky_decodes_;  // (the textures its triangles read, by TEX0)
     // (squeeze_2d) the screen-sized buffers drawn into this frame and the last (their blocks [first, end)); the 2D's draw
     // states this frame with their extent across, and those whose primitives reached past both sides last frame
     std::vector<std::pair<uint32_t, uint32_t>> sq_screens_, sq_screens_last_;

@@ -4,6 +4,7 @@
 #include <runtime/vu/vu1.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/mrp/tfrag_mrp.h>
+#include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/kernel/ee_memory.h>
@@ -871,15 +872,48 @@ void Gs::mip_textures(Primitive& p, int lo, int hi) {
     s.tex0 = mip_level_tex0(s, lo);
 }
 
+void Gs::sky_mark(std::shared_ptr<const mrp::SkyFrame> f) {
+    if (f == sky_) return;
+    flush_run();
+    if (sky_ != nullptr) {  // (the sky's end: its primitives, with the states its triangles had)
+        const std::shared_ptr<const mrp::SkyFrame> s = std::move(sky_);
+        sky_.reset();
+        mrp::sky_primitives(*s, sky_tex_ ? &sky_st_tex_ : nullptr, sky_flat_ ? &sky_st_flat_ : nullptr, sky_off_, sky_decodes_, [this](Primitive& p) {
+            if (prim_sink_) {
+                prim_sink_(p);
+            } else {
+                prims_.push_back(p);
+            }
+        });
+    }
+    sky_ = std::move(f);
+    sky_tex_ = sky_flat_ = false;
+    sky_decodes_.clear();
+}
+
 // a kicked primitive to the sink (a triangle: into the run, if it draws as the run does), or kept
 void Gs::sink_prim(Primitive& p) {
+    if (sky_ != nullptr && !p.vu && (p.type == 3 || p.type == 4)) {  // (the sky's triangles: their state kept, not drawn)
+        const bool tme = bits(p.st.prim, 4, 1) != 0;
+        if (tme && p.tex != nullptr && (sky_decodes_.empty() || sky_decodes_.back().first != p.st.tex0)) {
+            bool have = false;
+            for (const auto& [t0, img] : sky_decodes_) have = have || t0 == p.st.tex0;
+            if (!have) sky_decodes_.emplace_back(p.st.tex0, p.tex);
+        }
+        if (!(tme ? sky_tex_ : sky_flat_)) {
+            (tme ? sky_st_tex_ : sky_st_flat_) = p.st;
+            (tme ? sky_tex_ : sky_flat_) = true;
+            sky_off_ = p.st.xyoffset;
+        }
+        return;
+    }
     if (batch_runs_ && prim_sink_) {
                 const bool same = run_open_ && p.type == 3 && run_.v.size() < kRunMax && std::memcmp(&run_.st, &p.st, sizeof(DrawState)) == 0 &&
                           run_.tex == p.tex && run_.mip_lo == p.mip_lo && run_.mip_n == p.mip_n &&
                           std::memcmp(run_.mip_tex0, p.mip_tex0, sizeof p.mip_tex0) == 0 && run_.mip_tex[0] == p.mip_tex[0] &&
                           run_.mip_tex[1] == p.mip_tex[1] && run_.mip_tex[2] == p.mip_tex[2] && run_.vu == p.vu &&
                           run_.vu_start == p.vu_start && run_.moby == p.moby && run_.sub == p.sub && run_.wide == p.wide &&
-                          run_.fx == p.fx && run_.fx_id == p.fx_id;
+                          run_.fx == p.fx && run_.fx_id == p.fx_id && run_.clip == p.clip;
         if (same) {
             run_.v.insert(run_.v.end(), p.v.begin(), p.v.end());
         } else {

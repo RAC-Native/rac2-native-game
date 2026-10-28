@@ -14,11 +14,14 @@
 #include "game/moby_draw.h"
 #include "game/ports.h"
 
+#include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_oracle.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,11 +31,96 @@ namespace rac2::game {
 
 namespace {
 
+
+
 using rc::rd;
 using rc::wr;
 using rc::I_MUL_S;
 using fpu::lwc1;
 using fpu::swc1;
+
+// orig: L1:0x002e3cf8 (mat4_rotate_xyz: rows Rz, then times Ry, then times Rx -- an angle whose bits are 0 skipped; the sine its
+// own polynomial, here the library's)
+void rotate_xyz(const float ang[3], float m[4][4]) {
+    std::memset(m, 0, 16 * sizeof(float));
+    m[0][0] = m[1][1] = m[2][2] = m[3][3] = 1.0f;
+    auto times = [&](const float r[3][3]) {
+        for (int i = 0; i < 3; ++i) {
+            const float a = m[i][0], b = m[i][1], c = m[i][2];
+            for (int j = 0; j < 3; ++j) m[i][j] = a * r[0][j] + b * r[1][j] + c * r[2][j];
+        }
+    };
+    if (ang[2] != 0.0f || std::signbit(ang[2])) {
+        const float c = static_cast<float>(std::cos(static_cast<double>(ang[2]))), s = static_cast<float>(std::sin(static_cast<double>(ang[2])));
+        const float r[3][3] = {{c, s, 0}, {-s, c, 0}, {0, 0, 1}};
+        times(r);
+    }
+    if (ang[1] != 0.0f || std::signbit(ang[1])) {
+        const float c = static_cast<float>(std::cos(static_cast<double>(ang[1]))), s = static_cast<float>(std::sin(static_cast<double>(ang[1])));
+        const float r[3][3] = {{c, 0, -s}, {0, 1, 0}, {s, 0, c}};
+        times(r);
+    }
+    if (ang[0] != 0.0f || std::signbit(ang[0])) {
+        const float c = static_cast<float>(std::cos(static_cast<double>(ang[0]))), s = static_cast<float>(std::sin(static_cast<double>(ang[0])));
+        const float r[3][3] = {{1, 0, 0}, {0, c, s}, {0, -s, c}};
+        times(r);
+    }
+}
+
+// (the MRP's sky, runtime/mrp/sky_native.h) after sky_render: the frame's record -- each shell's matrix as the pass used it (its
+// rotation from the angles sky_shell_rotate left, the first 10 shells; the others none), then the sky's projection (camera +0x100,
+// the widened view's while the frame is drawn), the screen's scale and offset (projection +0x190 x 0.25, +0x1a0) -- noted with the
+// chain the pass wrote into [first, end). Nothing of the game's is written.
+void sky_record(const ImageTable& t, uint32_t first, uint32_t end) {
+    if (!mrp::sky_native_on() || t.g.sky_angles == 0) return;
+    const uint32_t sky = rd<uint32_t>(t.g.level);
+    const char* ov = rc::overlay_name();
+    if (sky == 0 || ov == nullptr || std::strncmp(ov, "level", 5) != 0) return;
+    mrp::SkyFrame f;
+    float a[4][4];
+    for (uint32_t k = 0; k < 4; ++k)
+        for (uint32_t j = 0; j < 4; ++j) a[k][j] = lwc1(t.g.camera + 0x100 + 16 * k + 4 * j);
+    f.sx = lwc1(t.g.projection + 0x190) * 0.25f;
+    f.sy = lwc1(t.g.projection + 0x194) * 0.25f;
+    f.ox = lwc1(t.g.projection + 0x1a0);
+    f.oy = lwc1(t.g.projection + 0x1a4);
+    const int16_t n = rd<int16_t>(sky + 6);
+    float last[4][4] = {};
+    for (int16_t s = 0; s < n && s < 64; ++s) {
+        float r[4][4];
+        if (s < 10) {
+            const uint32_t at = t.g.sky_angles + 12u * static_cast<uint32_t>(s);
+            const float ang[3] = {lwc1(at), lwc1(at + 4), lwc1(at + 8)};
+            rotate_xyz(ang, r);
+        } else {
+            std::memset(r, 0, sizeof r);
+            r[0][0] = r[1][1] = r[2][2] = r[3][3] = 1.0f;
+        }
+        std::memcpy(last, r, sizeof r);
+        mrp::SkyFrame::Shell sh;
+        sh.index = static_cast<uint32_t>(s);
+        sh.textured = rd<uint32_t>(rd<uint32_t>(sky + 0x20 + 4u * static_cast<uint32_t>(s)) + 4) == 0;  // (sky_shell_draw's test)
+        // (the clip vector, as the cluster's projection (L1:0x353a5c) makes it: row i of the shell's times the projection's rows)
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j) sh.m[i][j] = r[i][0] * a[0][j] + r[i][1] * a[1][j] + r[i][2] * a[2][j] + r[i][3] * a[3][j];
+        f.shells.push_back(sh);
+    }
+    // (each sky texture's TEX0 this frame: the first doubleword of its entry, which sky_render's start clears and the pass sets when it
+    // uploads the texture)
+    const int16_t ntex = rd<int16_t>(sky + 0xc);
+    const uint32_t defs = rd<uint32_t>(sky + 0x10);
+    for (int16_t k = 0; k < ntex && k < 64 && defs != 0; ++k) f.tex0.push_back(rd<uint64_t>(defs + 16u * static_cast<uint32_t>(k)));
+    // (the check: the last shell's rotation against the one the pass left; said once a level)
+    static uint32_t said = 0;
+    if (n > 0 && said != sky) {
+        said = sky;
+        float worst = 0;
+        for (uint32_t i = 0; i < 4; ++i)
+            for (uint32_t j = 0; j < 4; ++j) worst = std::max(worst, std::fabs(last[i][j] - lwc1(t.g.sky_matrix + 16 * i + 4 * j)));
+        std::fprintf(stderr, "[mrp-sky] %s: %d shells; the last shell's rotation against the pass's: %g at most\n", ov, n, static_cast<double>(worst));
+    }
+    mrp::sky_note(first, end, std::move(f), std::atoi(ov + 5), sky);
+}
 
 // A call at level01's offset `ret` (the call's return address from render_frame's start: the copies' code has the same
 // layout, image_table.py checks it).
@@ -152,6 +240,7 @@ void render_frame(Ctx& c) {
         const uint32_t first = rd<uint32_t>(g.packet_cursor);
         fr.call(0x98, f.sky_render);
         if (sky_world) mrp::world_chain_note(first, rd<uint32_t>(g.packet_cursor));
+        sky_record(t, first, rd<uint32_t>(g.packet_cursor));
     }
     auto world_pass = [&](uint32_t ret, uint32_t fn) {
         const uint32_t first = rd<uint32_t>(g.packet_cursor);

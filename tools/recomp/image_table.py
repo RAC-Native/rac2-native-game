@@ -197,6 +197,9 @@ GLOBALS = {
     # (the collision tests: rac1's ovl_1e_1f.cpp names)
     0x001BF900: "coll_out",        # (segment_collide_v, sphere_collide_v) the result block (rac1 OUTB 0x173e40)
     0x001DEF60: "coll_grid",       # (the collision tests) the level's collision grid (rac1 GRID 0x19b7e0)
+    0x0028BA20: "sky_angles",      # (sky_shell_rotate) the sky shells' angles (x y z, 12 bytes a shell; the first 10 shells)
+    0x001B2B10: "sky_matrix",      # (sky_shells) the shell being drawn's rotation
+    0x001B2390: "sky_speeds",      # (gp+0x33a0, sky_render) the shells' rotation speeds
     0x001C3B80: "coll_hits",       # (segment_collide_v) the hits' list (rac1 HITS 0x177f00)
     0x001C4B80: "coll_sphere_buf", # (sphere_collide_v) its buffer
 }
@@ -257,6 +260,9 @@ FUNCTIONS = {
     # (the collision tests, rac1's segment_collide_v 0x1efc70 / sphere_collide_v 0x1f0d60 and their tree walk 0x1efbd0: found after
     # the moby skinning, AT_OFFSET; the mobys' own test they call, guess)
     0x002D3BE0: "coll_tree_walk", 0x002D3C80: "segment_collide_v", 0x002D4CE0: "sphere_collide_v", 0x0030B358: "coll_moby_test",
+    # (the sky: a shell's rotation (sky_render's shells loop, Aranos' own loop too: found at its offset from the shrubs'
+    # lighting) and its own callees)
+    0x00353080: "sky_shell_rotate", 0x002E4460: "angle_add", 0x002E3CF8: "mat4_rotate_xyz",
     0x003627F8: "tie_chain_sub1", 0x00362940: "tie_chain_sub2", 0x00362BF4: "tie_wait_from_spr",  # (world_tie_chain_a's
     # subroutines, which world_tie_chain_b calls too)
 }
@@ -268,8 +274,13 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "world_tfrag_texture_packets", "world_tfrag_lighting", "world_tfrag_end", "world_tie_pass", "world_tie_cull",
            "world_tie_packets", "world_tie_texture_packets", "world_tie_stage_spr", "world_tie_chain_a", "world_tie_chain_b",
            "tie_chain_sub1", "tie_chain_sub2", "tie_wait_from_spr", "world_tie_lighting", "world_tie_end", "coll_tree_walk",
-           "segment_collide_v", "sphere_collide_v")
+           "segment_collide_v", "sphere_collide_v", "sky_shell_rotate")
 
+# callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
+# only they use 0 in its row (a port reading them looks for 0 first)
+NOT_IN = {"front": ("sky_shell_rotate",)}
+NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds")
+NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz")
 
 _WORDS = {}
 
@@ -302,7 +313,7 @@ EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x30912
 # functions no call of the table's reaches, found at their offset from one that is (level01's: anchor, offset; the same in
 # every image, checked by their code compared as the callees')
 AT_OFFSET = {"coll_tree_walk": ("moby_skin", 0x2D3BE0 - 0x2D2818), "segment_collide_v": ("moby_skin", 0x2D3C80 - 0x2D2818),
-             "sphere_collide_v": ("moby_skin", 0x2D4CE0 - 0x2D2818)}
+             "sphere_collide_v": ("moby_skin", 0x2D4CE0 - 0x2D2818), "sky_shell_rotate": ("world_shrub_lighting", 0x353080 - 0x352840)}
 
 
 def function(im, start, size=None):
@@ -473,6 +484,8 @@ def derive(iso):
             callee(va, vb)
         # the callees compared too (in order: one is found among the calls of those before it)
         for cname in CALLEES:
+            if cname in NOT_IN.get(n, ()):
+                continue
             if cname in AT_OFFSET:
                 anchor, off = AT_OFFSET[cname]
                 la_ = next(a for a, nm in FUNCTIONS.items() if nm == cname)
@@ -520,7 +533,7 @@ def derive(iso):
             for base, size in BLOCKS.items():
                 if base < va < base + size and (base not in addr or addr[base] + (va - base) != vb):
                     raise SystemExit("image_table: %s: level01's %08x (block %08x +0x%x) is %08x" % (n, va, base, va - base, vb))
-        missing = [hex(a) for a in GLOBALS if a not in addr]
+        missing = [hex(a) for a in GLOBALS if a not in addr and not (n in NOT_IN and GLOBALS[a] in NOT_IN_GLOBALS)]
         if missing:
             raise SystemExit("image_table: %s: not found: %s" % (n, missing))
         out[n] = (start, gp, addr, fns)
@@ -538,8 +551,8 @@ def emit(out):
     lines += ["", "// {image, render_frame, gp, {globals}, {functions}}", "#define RAC2_IMAGE_ROWS \\"]
     for n in sorted(out):
         start, gp, addr, fns = out[n]
-        g = ", ".join("0x%08x" % addr[a] for a in GLOBALS)
-        f = ", ".join("0x%08x" % fns[a] for a in FUNCTIONS)
+        g = ", ".join("0x%08x" % addr.get(a, 0) for a in GLOBALS)
+        f = ", ".join("0x%08x" % (fns[a] if a in fns or FUNCTIONS[a] not in NOT_IN_FUNCTIONS or n not in NOT_IN else 0) for a in FUNCTIONS)
         lines.append('    {"%s", 0x%08x, 0x%08x, {%s}, {%s}}, \\' % (n, start, gp, g, f))
     return "\n".join(lines) + "\n\n// (the end of RAC2_IMAGE_ROWS)\n"
 

@@ -9,6 +9,8 @@ layout(location = 4) in float in_fog;    // 0..255
 
 layout(push_constant) uniform Push {
     vec4 target;  // xy: 2 / the target's size in GS pixels; z: Z's largest value (the depth format's)
+    ivec4 tsize, region, toff;
+    uint flags;  // (gs_main.glsl's; bit 29, MRP: the vertex in clip space)
 } pc;
 
 layout(location = 0) noperspective out vec4 v_color;
@@ -23,8 +25,15 @@ void main() {
     // (the MRP's frame: the EE's 3D, its depth from its GS Z -- Z = a + b q, so q = (Z - a) / b --: target.z a, target.w k / b)
     gl_Position = vec4(p, clamp((float(in_z) - pc.target.z) * pc.target.w, 0.0, 1.0), 1.0);
 #elif defined(MRP)
-    // (the MRP's frame, docs/mrp-frame.md: the depth from Q -- the VU programs' 1 / w -- reversed, target.w its scale)
-    gl_Position = vec4(p, clamp(abs(in_stq.z) * pc.target.w, 0.0, 1.0), 1.0);
+    if ((pc.flags & (1u << 29)) != 0u) {
+        // (the MRP's sky, runtime/mrp/sky_native.h: in clip space -- the GS pixel times w, w in Z's bits --, its depth target.z (the
+        // GS's Z 0 through the frame's fit: the far plane), at least 1e-7; the GPU clips it)
+        float w = uintBitsToFloat(in_z);
+        gl_Position = vec4((in_pos + 0.5 * w) * pc.target.xy - w, max(pc.target.z, 1e-7) * w, w);
+    } else {
+        // (the MRP's frame, docs/mrp-frame.md: the depth from Q -- the VU programs' 1 / w -- reversed, target.w its scale)
+        gl_Position = vec4(p, clamp(abs(in_stq.z) * pc.target.w, 0.0, 1.0), 1.0);
+    }
 #else
     gl_Position = vec4(p, z, 1.0);
 #endif
