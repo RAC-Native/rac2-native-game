@@ -30,6 +30,27 @@ extern MobyDrawObserver g_moby_draw_observer;
 void moby_draw_loop(rc::Ctx& c);
 void moby_draw_loop_register();
 
+// Level of Detail (moby_lod.cpp; Options > Graphics, the debug tools' Rendering tab, RAC2_LOD): 0 the original, 1..99 the
+// distances scaled by lod_scale(), 100 no limit. Read by the draw loop at each pass's start.
+void set_lod(int v);
+int lod();
+// a value's scale: 1 at 0, 16^(v / 100) between, 0 (no limit) at 100 (rac1-native's mrp_lod_scale)
+float lod_scale(int v);
+// (the draw loop's hooks: moby_lod.cpp)
+void moby_lod_begin();
+void moby_lod_dist(rc::Ctx& c);
+void moby_lod_test(rc::Ctx& c);
+void moby_lod_out(rc::Ctx& c);
+void moby_lod_reset();
+void moby_lod_far(rc::Ctx& c);
+// (the tie cull's hooks: world_lod.cpp)
+void world_lod_tie_begin();
+void world_lod_tie_class(rc::Ctx& c);
+void world_lod_tie_inst(rc::Ctx& c);
+void world_lod_shrub_begin();
+void world_lod_shrub_inst(rc::Ctx& c);
+unsigned lod_parts();  // (testing: RAC2_LOD_PARTS)
+
 // The frame's moby scene: per moby drawn, the observer's record with what the MRP needs of the moby itself, gathered
 // while the frame is drawn (a frame is a moby pass: moby_pass_start's port starts one; the front end's menus draw
 // their mobys with a pass too). RAC2_MOBY_SCENE=1 records it; =stats also prints a

@@ -13,6 +13,7 @@
 // scratchpad's DMA (spr_to_ram, 0x40 quadwords from 0x3200) before the packet part, not after; two VU1 chains in the
 // cull (shrub_vu1, shrub_vu1b); the textures' count in shrub_tex_n.
 #include "game/image_table.h"
+#include "game/moby_draw.h"
 #include "game/ports.h"
 #include "game/world_pass.h"
 
@@ -70,6 +71,7 @@ void world_shrub_packets(Ctx& c) {
 // return address (scratchpad 0x3fa0: F + 0x604, F + 0x1398) and `jr`, as the original.
 // orig: L1:0x00350e30 (L22 0x35e3e8, front 0x2e1228)
 void world_shrub_cull(Ctx& c) {
+    world_lod_shrub_begin();  // (host: the level of detail, world_lod.cpp)
     const ImageTable& t = image_row("world_shrub_cull");
     const ImageTable::Globals& G = t.g;
     (void)G;
@@ -295,6 +297,7 @@ L_0035115c:;
     I_LQC2(c, 1, 20, 0);
     if (br) { goto L_00351538; }
     I_PMINW(c, 2, 2, 15);  // 0035116c pminw v0,v0,t7
+    world_lod_shrub_inst(c);  // (host: the instance's draw distance scaled, world_lod.cpp)
     I_LBU(c, 3, 20, 22);  // 00351170 lbu v1,0x16(s4)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) - cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) - cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) - cop(s.vf[24].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 00351174 vsub.xyz vf2,vf1,vf24
     ;  // 00351178 nop 

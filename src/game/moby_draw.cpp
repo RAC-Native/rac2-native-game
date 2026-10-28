@@ -58,6 +58,7 @@ void moby_draw_loop(Ctx& c) {
     uint32_t chain_begin = 0, far_lod = 0;  // (host, for the observer)
     float rows[4][4] = {};
     bool br = false; (void)br;
+    moby_lod_begin();  // (host: the level of detail, moby_lod.cpp)
 L_0030db30:;
     I_LUI(c, 1, 0x7000u);  // 0030db30 lui at,0x7000
     I_SD(c, 31, 1, 16376);  // 0030db34 sd ra,0x3ff8(at)
@@ -323,6 +324,7 @@ L_0030def0:;
     if (br) { goto L_0030ea50; }
     I_LB(c, 1, 30, 32);  // 0030df00 lb at,0x20(s8)
     I_PMINW(c, 2, 2, 23);  // 0030df04 pminw v0,v0,s7
+    moby_lod_dist(c);  // (host: the draw distance scaled)
     I_DSLL32(c, 2, 2, 10);  // 0030df08 dsll32 v0,v0,0xa
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) - cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) - cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) - cop(s.vf[24].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 0030df0c vsub.xyz vf2,vf1,vf24
     br = B_LTZ(c, 1);  // 0030df10 bltz at,0x0030ea40 /0030df14 qmtc2 v0,vf4
@@ -355,6 +357,7 @@ L_0030def0:;
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[8].u[0]) * cop(s.vf[22].u[2])); const uint32_t r1 = macw(s, 1, cop(s.vf[8].u[1]) * cop(s.vf[22].u[2])); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; status(s); }  // 0030df70 vmulz.xy vf7,vf8,vf22
     I_SLL(c, 9, 7, 1);  // 0030df74 sll t1,a3,0x1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[19].u[0]) - cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[19].u[1]) - cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; status(s); }  // 0030df78 vsub.xy vf3,vf19,vf1
+    moby_lod_test(c);  // (host: the game's own distance test)
     I_LBU(c, 10, 30, 35);  // 0030df7c lbu t2,0x23(s8)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[9].u[0] = r0; s.vf[9].u[1] = r1; status(s); }  // 0030df80 vmul.xy vf9,vf5,vf21
     I_SLL(c, 7, 7, 2);  // 0030df84 sll a3,a3,0x2
@@ -410,6 +413,7 @@ L_0030e010:;
     goto L_0030e020;
 L_0030e020:;
     rc::moby_side_out(c);
+    moby_lod_out(c);  // (host: a moby drawn only past the game's distance: +0x31 as the culled path leaves it)
     chain_begin = c.r32(29);  // (host: the moby's chain parts start here)
     I_LQC2(c, 18, 30, 16);  // 0030e020 lqc2 vf18,0x10(s8)
     I_ADD(c, 7, 7, 22);  // 0030e024 add a3,a3,s6
@@ -507,6 +511,7 @@ L_0030e020:;
     I_LBU(c, 15, 30, 99);  // 0030e190 lbu t7,0x63(s8)
     I_ADD(c, 9, 9, 22);  // 0030e194 add t1,t1,s6
     I_LBU(c, 1, 30, 98);  // 0030e198 lbu at,0x62(s8)
+    moby_lod_far(c);  // (host: the far mesh's distances scaled)
     I_ADDI(c, 9, 9, 9728);  // 0030e19c addi t1,t1,0x2600
     br = B_NE(c, 15, 0);  // 0030e1a0 bne t7,zero,0x0030eec8 /0030e1a4 qmfc2 t0,vf1
     { const VUState& s = rc::vu0_xfer(false); c.gpr[8].lo = (static_cast<uint64_t>(s.vf[1].u[1]) << 32) | s.vf[1].u[0]; c.gpr[8].hi = (static_cast<uint64_t>(s.vf[1].u[3]) << 32) | s.vf[1].u[2]; }
@@ -1133,6 +1138,7 @@ L_0030ea28:;
     ;  // 0030ea2c nop 
     goto L_0030ea30;
 L_0030ea30:;
+    moby_lod_reset();  // (host)
     br = B_EQ(c, 8, 0);  // 0030ea30 beq t0,zero,0x0030def0 /0030ea34 nop
     ;
     if (br) { goto L_0030def0; }
@@ -1147,6 +1153,7 @@ L_0030ea40:;
     if (br) { goto L_0030def0; }
     goto L_0030ea50;
 L_0030ea50:;
+    moby_lod_reset();  // (host)
     br = B_GTZ(c, 31);  // 0030ea50 bgtz ra,0x0030ebe8 /0030ea54 nop
     ;
     if (br) { goto L_0030ebe8; }

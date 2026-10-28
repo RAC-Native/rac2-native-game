@@ -16,6 +16,7 @@
 #include "render/vk/vk_renderer.h"
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
+#include "game/moby_draw.h"
 #include "host/game.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
@@ -856,6 +857,11 @@ int run(const Options& opt) {
                 rc::set_view_aspect(view_aspect);
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_hud_aspect(settings.hud_aspect());
+                {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)
+                    static int applied = -1;
+                    if (settings.lod_value() != applied && std::getenv("RAC2_LOD") == nullptr) game::set_lod(settings.lod_value());
+                    applied = settings.lod_value();
+                }
 #endif
                 phase.to(prof::kFrameWait);
                 if (!renderer->begin_frame()) continue;  // swapchain rebuilt or not drawable: try again

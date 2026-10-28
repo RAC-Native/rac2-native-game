@@ -71,3 +71,57 @@ testing): 1.15 -> 0.67 ms. Level 1's GPU, `RAC2_GPU_PASSES`, 17.2 -> 15.7 ms a v
 
 The pictures: the same, byte for byte (2560 x 720 at 32:9, levels 1, 4, 22 every 300 vsyncs from 1,800, the menus and the
 loading included, and Aranos at 4:3, 1280 x 960, every 600 from 1,200; both switches against both on).
+
+## Level of Detail
+
+rac1-native's Options > Graphics > Level of Detail (its `mrp_lod.cpp`): Original, Low, Medium, High and Maximum, 0 / 25 / 50 /
+75 / 100 on a slider, the distances the passes read scaled by 16^(v / 100) (1, 2, 4, 8), no limit at 100. Here: the same row
+(`Settings::lod`, `lod=` in settings.ini, `RAC2_LOD=<0..100>` wins), and the debug tools' Rendering tab has the slider itself,
+live (`game::set_lod`). It works with either renderer: it changes what the game's passes send, not how it is drawn.
+
+rac1-native runs each pass a second time, its distances scaled in EE memory inside a journal (a shadow run), and draws the
+shadow's chain. RC2's widened view already works on the real passes (docs/widescreen.md), and so does this: the passes read
+their distances into registers, and there, where each was just read, the host scales it (`src/game/moby_lod.cpp`,
+`src/game/world_lod.cpp`, hooks in the hand ports `moby_draw.cpp`, `world_tie.cpp`, `world_shrub.cpp`); EE memory is not
+written.
+
+| what | where the pass reads it | scaled |
+|---|---|---|
+| the ties' levels of detail | the class's +0x10 (near, mid, far: `vf16`), the tie cull 0x361474 | by the slider, at most x4 |
+| the ties' draw distance | the instance's +0x1c (a byte, the minimum with the pass's `s1`, << 4), 0x3614b0 | by the slider; no limit at 100 |
+| the shrubs' draw distance | the instance's +0x10 (a float, the minimum with the pass's `t7`), 0x35116c | by the slider; no limit at 100 |
+| the mobys' near mesh | the moby's +0x62 (<< 10 against the depth: past it the far mesh) and +0x63 (the class's levels), 0x30e198 | by the slider; no limit at 100 (0: the far mesh always, kept) |
+
+What is not scaled, and why:
+- **The mobys' draw distance** (+0x32, the minimum with the loop's `s7`, 0x30df04): scaled (`RAC2_LOD_MOBY_DIST=1`, testing) the
+  game's state differs -- on level 1 two more calls of `rand` at vsync 4,007 from the level's own code, with no moby drawn past the
+  game's distance (the distance less the depth is also the moby's fade). Keeping it would take rac1-native's shadow run (the moby
+  pass again in a journal, its chain in place of the real one's in `dma_send`, the moby scene from the shadow): not done.
+- **The ties' levels past x4**: at x16 and x32 VU1's tie program never ended on Aranos (vsync 4,500: more instances at their
+  nearest level in a class than its batches hold); x8 ran. `RAC2_LOD_CLASS_MAX` (testing) sets the cap.
+- **The tfrags' and the shrubs' far variants**: their distances were not found in RC2's passes yet.
+- **The second list of the moby loop** (0x30ec18, its own depths): the game's.
+
+**The game's state** (`RAC2_RAND_LOG=1`, every call of `rand` with its vsync and caller: docs/widescreen.md): Original against
+Maximum, the same calls, the scripted run.
+Levels 1, 4 and 22 to vsync 4,600 and Aranos to 6,600: 310,256 / 209,668 / 185,280 / 879,168 calls, the same each (their
+hashes), and no pass that does not end (`RAC2_LOD_PARTS=<hex>`, testing: 1 the mobys' near meshes, 2 the ties' levels, 4 the ties'
+draw distances, 8 the shrubs'; what found the tie program's loop).
+
+**What it shows** (2560 x 720 at 32:9, Original against Maximum): level 4 from vsync 4,200, 13.5 .. 20.5 % of the pixels differ
+-- the distant mobys with their near meshes (a group on the ledge at the left that was a blur), the ties at their nearer levels,
+the shrubs past their draw distance; Aranos (a corridor) 0.03 .. 0.4 %. Crops: the shared notes'
+`crops/lod/l4_4200_town_original_top_maximum_bottom.png`, `l4_4400_town_...` (Original above, Maximum below).
+
+**What it costs** (5120 x 1440, ms a vsync, Original -> Maximum; the game's vsyncs a second):
+
+| | level 4 | level 22 | Aranos |
+|---|---|---|---|
+| vsyncs a second | 40.5 -> 29.4 | 49.5 -> 39.1 | 61.8 -> 51.7 |
+| drawing busy | 20.3 -> 32.9 | 16.5 -> 15.8 | 5.8 -> 6.6 |
+| GS replica busy | 14.5 -> 24.9 | 13.2 -> 12.2 | 7.3 -> 7.5 |
+| VU1 stage busy | 16.9 -> 22.3 | 12.1 -> 11.1 | 9.5 -> 9.4 |
+| GPU | 18.5 -> 18.7 | 17.6 -> 18.0 | 11.7 -> 11.6 |
+
+The cost is on the CPU's side: more of the world's and the mobys' chains for the VU1 stage, the replica's register work and the
+drawing thread. (rac1-native's table, docs/rendering.md there: 5120 x 1440 at the highest level of detail, 40 to 60 fps.)

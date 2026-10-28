@@ -36,6 +36,12 @@ struct Settings {
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
+    // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/moby_lod.cpp, world_lod.cpp): 0 the original,
+    // 100 no limit; RAC2_LOD wins
+    int lod = 0;
+    static constexpr int kLods[] = {0, 25, 50, 75, 100};
+    static constexpr int kLodCount = static_cast<int>(sizeof kLods / sizeof kLods[0]);
+    int lod_value() const { return kLods[lod < 0 || lod >= kLodCount ? 0 : lod]; }
     // the renderer (taken at the next start; RAC2_RENDERER wins): 0 the GS replica (the PS2's way), 1 the MRP
     int renderer = 1;
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};

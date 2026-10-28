@@ -6,6 +6,7 @@
 
 #include "host/settings.h"
 #ifdef RAC2_HAVE_GAME
+#include "game/moby_draw.h"
 #include "host/game.h"
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/ipu/movie_hw.h>
@@ -299,6 +300,17 @@ void tab_rendering() {
     }
 
 #ifdef RAC2_HAVE_GAME
+    ImGui::SeparatorText("Level of Detail (live)");
+    {
+        // (src/game/moby_lod.cpp, world_lod.cpp: rac1-native's slider; Options > Graphics sets it at 0 / 25 / 50 / 75 / 100)
+        int v = game::lod();
+        ImGui::SetNextItemWidth(240.0f);
+        if (ImGui::SliderInt("Level of Detail", &v, 0, 100, v == 0 ? "Original" : v == 100 ? "Maximum (no limit)" : "%d")) game::set_lod(v);
+        const float s = game::lod_scale(v);
+        if (v == 0) ImGui::TextDisabled("The game's own distances.");
+        else if (s == 0.0f) ImGui::TextDisabled("The ties' and shrubs' draw distances, the ties' and the mobys' near models: no limit.");
+        else ImGui::TextDisabled("The ties' and shrubs' draw distances, the ties' and the mobys' near models: x%.2f.", s);
+    }
     ImGui::SeparatorText("Layers (live)");
     {
         // (vu1::g_layers_hidden: a hidden program's starts are not run, in the replica and in the MRP alike)

@@ -20,6 +20,7 @@
 // (tools/recomp/port_body.py), their own subroutines (DMA waits; chain_a's vertex and matrix helpers) reached by a
 // `jal` inside the function and a switch on the return address at its `jr ra`.
 #include "game/image_table.h"
+#include "game/moby_draw.h"
 #include "game/ports.h"
 #include "game/world_pass.h"
 
@@ -88,6 +89,7 @@ void world_tie_packets(Ctx& c) {
 // comment), the end routine's queue (tie_end_queue). Its subroutine: the fromSPR wait (L1 0x362048).
 // orig: L1:0x003611f8 (L22 0x36e850, front 0x2f1010)
 void world_tie_cull(Ctx& c) {
+    world_lod_tie_begin();  // (host: the level of detail, world_lod.cpp)
     const ImageTable& t = image_row("world_tie_cull");
     const ImageTable::Globals& G = t.g;
     (void)G;
@@ -260,6 +262,7 @@ L_00361430:;
     br = B_NE(c, 2, 0);  // 00361470 bne v0,zero,0x00361d60 /00361474 lqc2 vf16,0x10(s0)
     I_LQC2(c, 16, 16, 16);
     if (br) { goto L_00361d60; }
+    world_lod_tie_class(c);  // (host: the class's LOD distances scaled, world_lod.cpp)
     I_DADDU(c, 18, 0, 0);  // 00361478 move s2,zero
     I_DADDU(c, 19, 0, 0);  // 0036147c move s3,zero
     I_DADDU(c, 20, 0, 0);  // 00361480 move s4,zero
@@ -278,6 +281,7 @@ L_003614a0:;
     I_LQC2(c, 1, 22, 32);  // 003614a8 lqc2 vf1,0x20(s6)
     I_ADDI(c, 22, 22, 32);  // 003614ac addi s6,s6,0x20
     I_PMINW(c, 2, 2, 17);  // 003614b0 pminw v0,v0,s1
+    world_lod_tie_inst(c);  // (host: the instance's draw distance scaled)
     I_LBU(c, 1, 22, 17);  // 003614b4 lbu at,0x11(s6)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) - cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) - cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) - cop(s.vf[24].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 003614b8 vsub.xyz vf2,vf1,vf24
     I_DSLL32(c, 2, 2, 4);  // 003614bc dsll32 v0,v0,0x4
