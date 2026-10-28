@@ -76,5 +76,6 @@ time:
 3. The sky, then the effects back in world space (rac1's `mrp_fx`), then the 2D and the HUD at the window's resolution.
    Done (docs/mrp-sky-fx-hud.md): the sky drawn from `sky.mrps` in clip space (`RAC2_MRP_SKY`); the particles' billboards their
    height the widened view's, the effects' producers marked (`RAC2_MRP_FX`); the 2D at the window's resolution whatever the Render
-   Resolution (`RAC2_MRP_2D`). Not done: the effects taken back to world space (rac1's `mrp_fx`), an MRP 2D drawer of its own.
+   Resolution (`RAC2_MRP_2D`); the 2D read by the MRP's own reader of the GIF data, not the replica (`RAC2_MRP_CHAIN`, checked
+   primitive by primitive). Not done: the effects taken back to world space (rac1's `mrp_fx`), an MRP 2D drawer of its own.
 4. Then the performance: level 22's upload stall (a CT16 target read as T8 on the GPU, docs/mrp-frame.md), Level of Detail.
