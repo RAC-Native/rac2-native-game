@@ -2388,6 +2388,9 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
                          : p.moby                                             ? 2
                          : p.vu                                               ? 4
                          : p.type == 6                                        ? 7
+                         : bits(p.st.test, 14, 1) != 0                        ? 10  // (the EE's: DATE)
+                         : bits(p.st.frame, 32, 32) == 0xffffffffu            ? 9   // (its colour masked: the depth only)
+                         : bits(p.st.prim, 6, 1) != 0                         ? 11  // (blended)
                                                                               : 6;
         ++pass_depth_;
         draw_inner(gs, p);
@@ -3834,7 +3837,8 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
     passes_.vsync(
         vsyncs_,
         [](std::uint64_t k) {
-            static const char* const kinds[] = {"?", "world ties, shrubs", "mobys", "tfrags", "VU1, other", "effects", "EE, not sprites", "EE sprites", "sky"};
+            static const char* const kinds[] = {"?", "world ties, shrubs", "mobys", "tfrags", "VU1, other", "effects", "EE, not sprites", "EE sprites", "sky",
+                                                "EE, not sprites, the depth only", "EE, not sprites, DATE", "EE, not sprites, blended"};
             static const char* const outside[] = {"?", "the copy its textures read", "the picture shown (cleared, copied), the vsync's rest"};
             char b[128];
             if ((k >> 63) == 0) {

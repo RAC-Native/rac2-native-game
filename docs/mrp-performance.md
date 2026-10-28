@@ -203,3 +203,27 @@ Times now (5120 x 1440, the machine at load 3 .. 7; ms a vsync):
 | GS replica busy | 12.0 | 13.9 | 13.2 | 7.5 |
 | drawing busy | 13.0 | 15.0 | 16.9 | 5.8 |
 | GPU | 15.1 | 18.3 | 18.9 | 12.6 |
+
+## The EE's 3D and its barriers
+
+`RAC2_GPU_PASSES` now splits the EE's 3D (not sprites) by kind: its depth only (the colour masked), DATE, blended, the rest. On
+level 1 (vsyncs 4,201 .. 4,800) all of it in the 3D target is blended: 86 draws a vsync, 23.3 million fragments (3 screens), 2.7 ms,
+64 barriers -- the draws that read their own pixel (`gs_fetch.frag`, the in-place passes), not DATE. On level 22 the same kind,
+15.9 million fragments, 1.3 ms, 3 barriers. Without the barriers (testing, the pictures then wrong) the 3D target's time was the
+same (14.5 against 14.6 ms): what costs is the fill of the game's own full-screen blended layers, each of them seen. No cut.
+
+## Where it stands now (2026-10-28, evening)
+
+At 5120 x 1440, headless and unpaced (the table above): levels 1 and Aranos run past 60 vsyncs a second (62.9, 74.6), levels 4 and
+22 at 52; the GPU is the busiest there (18.3, 18.9 ms a vsync), the drawing thread next (15.0, 16.9). At the Render Resolution 75 %
+(Options > Graphics: the 3D at 3840 x 1080, the 2D still at the window's) levels 4 and 22 run at 62.7 and 67.3 (the GPU 13.2, 12.5).
+
+**Why not 60 at 100 % on levels 4 and 22, measured.** What the GPU spends there is the fill of the game's frame in the game's order:
+the world's ties 33 million fragments a frame on level 22, the sky's shells 70 million, the EE's blended layers 16 .. 23 million.
+- The GS blends nearly everything (the ties included) and its alpha test's two halves draw colour without depth: the sky cannot be
+  drawn after the world without changing the pixels around the ties' edges (above).
+- The early depth test that would drop the hidden fragments of the ties (33 -> 14 million, 6.6 -> 3.4 ms) loses pixels on RADV 26.0
+  for the draws that both write the depth and may discard -- exactly the ties' passing halves (above).
+- Each remaining full-screen layer is the game's and is seen.
+The CPU's threads are within a few ms of the vsync as well (the VU1 stage 16.5 ms on level 4), with the APU's one power budget
+between them and the GPU.

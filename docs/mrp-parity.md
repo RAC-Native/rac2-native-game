@@ -80,5 +80,6 @@ time:
    primitive by primitive). Not done: the effects taken back to world space (rac1's `mrp_fx`), an MRP 2D drawer of its own.
 4. Then the performance: level 22's upload stall (a CT16 target read as T8 on the GPU, docs/mrp-frame.md), Level of Detail. Being done:
    docs/mrp-performance.md (the measures: docs/profiler.md, "At 5120 x 1440 with the MRP"): the moby chunks on the GPU,
-   the GPU's bilinear filter, the copies, Level of Detail (Options > Graphics); not yet 60 a second at 5120 x 1440 ("Where it
-   stands").
+   the GPU's bilinear filter, the copies, Level of Detail (Options > Graphics), the mip atlases, the drawing thread's per-vertex and
+   per-triangle work. At 5120 x 1440 levels 1 and Aranos past 60 a second, levels 4 and 22 at 52 (60+ at the Render Resolution
+   75 %); why not more, measured: "Where it stands now".
