@@ -18,6 +18,7 @@
 #include "render/vk/vk_tfrag.h"
 
 #include <runtime/gs/gs_raster.h>
+#include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tfrag_mrp.h>
@@ -223,7 +224,10 @@ public:
     }
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
-    void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
+    // (with the MRP's 2D at the window's resolution the GS's own targets take their scale from the window: mrp_rt_scale, not this)
+    void set_scale(int n) override {
+        if (!(mrp_ && mrp_2d_rac1_)) want_scale_.store(std::clamp(n, 1, 4));
+    }
     void set_full_textures(bool on) override { mrp_full_tex_.store(on, std::memory_order_relaxed); }
     void set_output_size(int w, int h) override {
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
@@ -407,6 +411,9 @@ private:
         const char* e = std::getenv("RAC2_MRP_2D");
         return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
     }();
+    // (the MRP's 2D drawn as rac1-native's mrp_2d: the GS's own targets at the window's scale, the glyphs in their cells -- with the
+    // MRP's reader, mrp/chain_2d.h; RAC2_MRP_CHAIN=replica as before)
+    const bool mrp_2d_rac1_ = mrp_2d_native_ && mrp::chain_2d_mode() != 0;
     std::uint64_t mrp_out_ = 0, mrp_out_new_ = 0;  // (the box | the display's size << 32 that the scale follows; the last one seen)
     std::uint64_t mrp_out_since_ = 0;
     // (the MRP's last picture, its frame buffer and size: shown again while that buffer is, undrawn since)
@@ -2395,6 +2402,7 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     k.set = dummy_.set;
 
     // the texture
+    bool cells = false;  // (the MRP's 2D: its triangles' texels each in their own rectangle -- a glyph's quad: below)
     std::shared_ptr<const gs::TexImage> redecoded;
     bool fetch = false;  // read from the target being drawn, pixel by pixel
     const gs::TexImage* arange_img = nullptr;  // the texture whose alpha bounds the fragments' (a decode; mipmapped: its levels too)
@@ -2748,6 +2756,36 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
         pu.region[1] = static_cast<std::int32_t>(bits(s.clamp, 14, 10)) << full_tex_mip;
         pu.region[2] = static_cast<std::int32_t>(bits(s.clamp, 24, 10)) << full_tex_mip;
         pu.region[3] = static_cast<std::int32_t>(bits(s.clamp, 34, 10)) << full_tex_mip;
+        // (the MRP's 2D, rac1-native's glyph cells, its issue #76: a sprite's texels -- a font's glyph, a HUD element's piece of its
+        // atlas -- sampled only inside its own rectangle. The GS drew them 1:1, at its texels' centres; scaled up, the bilinear's outer
+        // half texel took in the neighbours' edges in the texture: specks above and under the letters. Not a frame's copy, nor a
+        // rectangle that leaves the texture or wraps)
+        static const bool no_cells = std::getenv("RAC2_MRP_GLYPH_CELLS") != nullptr && std::atoi(std::getenv("RAC2_MRP_GLYPH_CELLS")) == 0;
+        cells = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && !no_cells && pu.tsize[2] <= 1 && pu.tsize[3] <= 1;
+        if (cells && p.type == 6 && p.v.size() >= 2) {
+            const bool fst_c = bits(s.prim, 8, 1) != 0;
+            float u[2], v[2];
+            bool ok = true;
+            for (int i = 0; i < 2 && ok; ++i) {
+                if (fst_c) {
+                    u[i] = p.v[static_cast<std::size_t>(i)].u, v[i] = p.v[static_cast<std::size_t>(i)].v;
+                } else {
+                    const float q = p.v[static_cast<std::size_t>(i)].q;
+                    ok = q > 0.0f;
+                    u[i] = p.v[static_cast<std::size_t>(i)].s / q * static_cast<float>(pu.tsize[0]);
+                    v[i] = p.v[static_cast<std::size_t>(i)].t / q * static_cast<float>(pu.tsize[1]);
+                }
+                ok = ok && std::isfinite(u[i]) && std::isfinite(v[i]);
+            }
+            if (ok) {
+                const int x0 = static_cast<int>(std::floor(std::min(u[0], u[1]) + 0.001f)), x1 = static_cast<int>(std::ceil(std::max(u[0], u[1]) - 0.001f)) - 1;
+                const int y0 = static_cast<int>(std::floor(std::min(v[0], v[1]) + 0.001f)), y1 = static_cast<int>(std::ceil(std::max(v[0], v[1]) - 0.001f)) - 1;
+                if (x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < pu.tsize[0] && y1 < pu.tsize[1] && pu.tsize[2] <= 1 && pu.tsize[3] <= 1) {
+                    pu.tsize[2] = pu.tsize[3] = 2;
+                    pu.region[0] = x0, pu.region[1] = x1, pu.region[2] = y0, pu.region[3] = y1;
+                }
+            }
+        }
         pu.flags |= 1u;
         if (bits(s.prim, 8, 1) != 0) pu.flags |= 2u;
         pu.flags |= bits(tex0, 35, 2) << 2;
@@ -3168,6 +3206,28 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     const int zmode = !zte || ztst == 1 || reads ? 0 : ztst == 2 ? 1 : 2;
     if (p.type == 3) {  // (a run: its triangles in order, those with finite coordinates)
         const std::size_t n = p.v.size() / 3;
+        if (cells && fst && !cov && !p.clip) {
+            // (the glyph cells, as the sprites' above: each triangle -- half of a glyph's quad, its texels' box the quad's -- sampled only
+            // inside the box of its texel coordinates; the two halves of a quad share it, so stay one batch)
+            for (std::size_t t = 0; t < n; ++t) {
+                const gs::Vertex* v = &p.v[3 * t];
+                if (!finite(v, 3)) continue;
+                float u0 = v[0].u, u1 = v[0].u, w0 = v[0].v, w1 = v[0].v;
+                for (int i = 1; i < 3; ++i) u0 = std::min(u0, v[i].u), u1 = std::max(u1, v[i].u), w0 = std::min(w0, v[i].v), w1 = std::max(w1, v[i].v);
+                const int x0 = static_cast<int>(std::floor(u0 + 0.001f)), x1 = static_cast<int>(std::ceil(u1 - 0.001f)) - 1;
+                const int y0 = static_cast<int>(std::floor(w0 + 0.001f)), y1 = static_cast<int>(std::ceil(w1 - 0.001f)) - 1;
+                DrawKey kt = k, k2t = k2;
+                if (x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < k.push.tsize[0] && y1 < k.push.tsize[1])
+                    for (DrawKey* d : {&kt, &k2t}) {
+                        d->push.tsize[2] = d->push.tsize[3] = 2;
+                        d->push.region[0] = x0, d->push.region[1] = x1, d->push.region[2] = y0, d->push.region[3] = y1;
+                    }
+                GsVertex* o = add(kt, two ? &k2t : nullptr, 3);
+                if (o == nullptr) return;
+                for (int i = 0; i < 3; ++i) put(o[i], v[i], flat ? v[2] : v[i]);
+            }
+            return;
+        }
         if (p.clip && two) {
             // (the MRP's sky with AFAIL: each triangle's two halves in the GS's order, one triangle after the other -- its shells'
             // triangles overlap and blend; the two halves of the whole run, as a 3D batch draws them, put a band's faded edge behind
@@ -3413,6 +3473,16 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     mrp_sx_ = std::clamp(static_cast<float>(out & 0xffff) / static_cast<float>(w), 0.25f, 16.0f);
                     mrp_sy_ = std::clamp(static_cast<float>(out >> 16 & 0xffff) / static_cast<float>(h), 0.25f, 16.0f);
                     mrp_pc_ = static_cast<float>(pc) / 100.0f;
+                    // (the MRP's 2D: the targets that are not the MRP's -- the menus' pictures the game draws and then draws onto the
+                    // screen, the frames the MRP does not draw -- at the window's height over the frame's, rounded up, as rac1-native's
+                    // (4 at 1440 lines): at the replica's whole multiple of 448 lines a menu drawn into a target and scaled onto a 5120 x
+                    // 1440 window was pixelated. RAC2_MRP_RT_SCALE=<n> (testing) another)
+                    if (mrp_2d_rac1_) {
+                        static const char* const rt_env = std::getenv("RAC2_MRP_RT_SCALE");
+                        const int n = rt_env != nullptr ? std::clamp(std::atoi(rt_env), 1, 8)
+                                                        : std::clamp(static_cast<int>(std::ceil(mrp_sy_ - 0.001f)), 1, 4);
+                        if (n != scale_) want_scale_.store(n);
+                    }
                     std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f), its 3D at %u %%\n", static_cast<unsigned>(out & 0xffff),
                                  static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_, pc);
                 }

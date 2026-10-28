@@ -255,11 +255,38 @@ The pictures, `RAC2_MRP_CHAIN=mrp` against `replica` (the scripted run, levels 1
 42 pictures): byte for byte the same -- the 2D alone, with the VU1 programs' kicks, and with the reader parsing in the replica's
 place. The runs' times the same (level 1 16 s / 16 s, Aranos 31 s / 29 s).
 
+### The 2D drawn as rac1-native's mrp_2d (with the reader; `RAC2_MRP_CHAIN=replica` as before)
+
+rac1-native's `mrp_2d` is its own drawer; here VkGs's MRP paths already are the MRP's drawer at the window's resolution (its targets,
+the copies from them, the in-place passes, the T8 textures inside a frame), so what `mrp_2d` adds was added to them:
+
+- **The GS's own targets at the window's scale** (rac1's render targets at the window's height over the frame's, rounded up: 4 at
+  1440 lines). The targets that are not the MRP's -- what the game draws and then draws onto the screen (the save menu's panel), the
+  frames the MRP does not draw -- had the replica's whole multiple of 448 lines (1 headless, 3 in a 1440-line window), the window's
+  `set_scale` ignored now: at 5120 x 1440 the save menu's text, drawn into its panel's target and scaled onto the screen, was
+  pixelated. `RAC2_MRP_RT_SCALE=<n>` (testing, rac1's `RAC1_2D_RT_SCALE`) another. The targets take 16 times the memory of scale 1's
+  (at 4: a 512 x 1024 target 2048 x 4096, 32 MB).
+- **Glyph cells** (rac1's issue #76): a 2D sprite, or each triangle of a 2D run with UV coordinates (the font's glyphs are quads of
+  two triangles, a 16 x 16 cell of the font drawn 6 x 16 GS pixels), is sampled only inside the box of its texel coordinates
+  (REGION_CLAMP on its box: gs_main.glsl clamps each bilinear tap), when the box is inside the texture and its wrap mode is not a
+  region already; not a texture from a target. Scaled up, the bilinear's outer half texel took in the next cells' rows: specks above
+  and beside the letters (the save menu's figures, level 22's saving warning). `RAC2_MRP_GLYPH_CELLS=0` (testing) off.
+- **The texture pool by size** (rac1's 3a68baf): VkGs has one already (`free_texture`: a replaced texture's image kept by size,
+  refilled in place); the uploads on level 1 and its menus are 1 or 2 a vsync, the game's own. Nothing added.
+
+Crops (headless at 2560 x 1440 for 16:9 and 5120 x 1440 for 32:9; the save menu at vsync 1,500, the HUD and the hint at 4,200, the
+pause menu at 4,680 -- Start pressed at 4,620): the save menu sharp where it was pixelated (7.4 % / 6.1 % of the pixels: its text and
+its pictures); the HUD and the hint the same but the glyphs' edges (about 200 pixels); the pause menu the same (it is drawn straight
+onto the screen; 0 pixels). The four levels' scripted pictures (16:9 1920 x 1080, 32:9 2560 x 720) the same but level 22's saving
+warning's text (0.01 .. 0.03 %).
+
+**A difference kept**: a glyph's edge at its cell's border. At the window's resolution the replica sampled each pixel at its
+centre, so the bilinear reached up to 40 % into the next cell's first row (VkGs's gs_vert.glsl: the GS samples at the pixel's corner);
+the GS at 1:1 never reads that row. The descender of a "p" in the hint box ran on into the cell below with the replica; it ends at
+its cell's border now, as at 1:1.
+
 ### What is not rac1's yet
 
 - The records' state is still the replica's register file (written by the reader), not the reader's own.
-- The 2D is drawn by VkGs's MRP paths (its targets at the window's resolution, the copies from the MRP's targets, the in-place passes,
-  the T8 textures inside a frame) -- not by a drawer of its own as rac1's `mrp_2d`: no glyph cells (rac1's #76), no render targets of
-  the menus' pictures at a larger scale (`RAC1_2D_RT_SCALE`). rac1's texture churn fix (3a68baf) concerns its own caches; VkGs's are
-  its own.
+- The 2D is drawn by VkGs's MRP paths with rac1's additions (above), not by a drawer of its own.
 - The effects are the reader's primitives at their GS positions, not taken back to world space (see "The effects").
