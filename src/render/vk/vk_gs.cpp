@@ -352,6 +352,7 @@ private:
     // (the MRP's ties) a primitive of type 9 drawn from its triangles made here; the template's vertices in tie_tpl_ (its first
     // quadword, UINT32_MAX: no room); the instance's record in the slot's buffer (UINT32_MAX: no room)
     void draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p);
+    void draw_inner(gs::Gs& gs, const gs::Primitive& p);
     // (the MRP's tfrags, vk_tfrag.h) a primitive of type 10 drawn from its triangles made here (the CPU's reference)
     void draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p);
     VkTfrag tfrag_;
@@ -560,6 +561,14 @@ private:
     std::uint64_t vsyncs_ = 0;
     bool warned_ad_ = false, warned_date_ = false;
     GpuTimer timer_;  // (the profiler: each command buffer slot's GPU time)
+    GpuPassTimer passes_;  // (RAC2_GPU_PASSES: the GPU's time by rendering instance and by kind)
+    // (RAC2_GPU_PASSES) the kind of the primitive drawn (kPassKinds), set by the outermost draw()
+    std::uint64_t pass_kind_ = 0;
+    int pass_depth_ = 0;
+    std::uint64_t pass_target_key() const {  // (the target's block, format, MRP's or the replica's, size)
+        return 1ull << 63 | cur_rt_->fbp | static_cast<std::uint64_t>(cur_rt_->psm & 0x3f) << 14 | static_cast<std::uint64_t>(cur_rt_->sx != 0) << 20 |
+               static_cast<std::uint64_t>(cur_rt_->color.w) << 24 | static_cast<std::uint64_t>(cur_rt_->color.h & 0x3fff) << 44;
+    }
 };
 
 VkGs::~VkGs() {
@@ -569,6 +578,7 @@ VkGs::~VkGs() {
         vkQueueWaitIdle(c_.queue);
     }
     timer_.destroy();
+    passes_.destroy();
     tfrag_.destroy();
     for (Slot& s : slots_) {
         destroy_buffer(s.tie_inst);
@@ -777,12 +787,14 @@ void VkGs::to_layout(VkCommandBuffer cmd, Image& im, VkImageLayout to) {
     b.subresourceRange = {im.aspect, 0, 1, 0, 1};
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     im.layout = to;
+    passes_.layout();
 }
 
 bool VkGs::init(std::string& error) {
     if (const char* s = std::getenv("RAC2_SCALE")) scale_ = std::clamp(std::atoi(s), 1, 4);
     vkGetPhysicalDeviceMemoryProperties(c_.physical, &memprops_);
     timer_.init(c_.physical, dev_, c_.queue_family, kSlots, prof::kGpuGs);
+    passes_.init(c_.physical, dev_, c_.queue_family, kSlots);
 
     if (c_.local_read) att_layout_ = VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ_KHR;
     // binding 0: the texture (gs.frag); 1: the target's own pixels (gs_fetch.frag)
@@ -954,6 +966,7 @@ void VkGs::begin_slot() {
         s.submitted = false;
         completed_ = std::max(completed_, s.serial);
         timer_.collect(slot_i_);
+        passes_.collect(slot_i_);
     }
     for (Image& im : s.trash) destroy_image(im);
     s.trash.clear();
@@ -969,6 +982,7 @@ void VkGs::begin_slot() {
     vkBeginCommandBuffer(s.cmd, &bi);
     vkBeginCommandBuffer(s.up, &bi);
     timer_.begin(s.cmd, slot_i_);
+    passes_.begin(s.cmd, slot_i_);
     s.up_used = false;
     s.vi = s.si = 0;
     s.voff = s.soff = 0;
@@ -990,6 +1004,7 @@ void VkGs::submit_slot() {
     flush_batch();
     end_rendering();
     Slot& s = slots_[slot_i_];
+    passes_.mark(s.cmd, slot_i_, 0, false);
     timer_.end(s.cmd, slot_i_);
     if (tfrag_gpu_ && tfrag_.record(slot_i_, s.up)) s.up_used = true;  // (the tfrags' vertices, before the drawing)
     vkEndCommandBuffer(s.up);
@@ -1768,6 +1783,7 @@ void VkGs::set_target(Rt* rt, Image* depth) {
 
 void VkGs::end_rendering() {
     if (!rendering_) return;
+    passes_.mark(cmd_, slot_i_, 0, false);
     vkCmdEndRendering(cmd_);
     rendering_ = false;
 }
@@ -1793,6 +1809,7 @@ void VkGs::ensure_rendering() {
     ri.pColorAttachments = &ca;
     ri.pDepthAttachment = &da;
     vkCmdBeginRendering(cmd_, &ri);
+    if (passes_.on()) passes_.mark(cmd_, slot_i_, pass_target_key() | pass_kind_ << 58, true);
     VkViewport vp{0, 0, static_cast<float>(cur_rt_->color.w), static_cast<float>(cur_rt_->color.h), 0, 1};
     vkCmdSetViewport(cmd_, 0, 1, &vp);
     rendering_ = true;
@@ -1802,12 +1819,14 @@ void VkGs::record(const DrawKey& k, VkBuffer buf, std::uint32_t first, std::uint
     if (k.pipe == VK_NULL_HANDLE) return;
     ensure_rendering();
     if (!rendering_) return;
+    if (passes_.on() && passes_.key() != (pass_target_key() | pass_kind_ << 58)) passes_.mark(cmd_, slot_i_, pass_target_key() | pass_kind_ << 58, true);
     if (k.pad & 1u) {  // reads its target: after what was drawn before (by region: each pixel its own)
         auto mb = vk_struct<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);
         mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
         vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr,
                              0, nullptr);
+        passes_.barrier();
     }
     if (k.pipe != bound_pipe_) {
         vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, k.pipe);
@@ -1854,6 +1873,7 @@ void VkGs::record(const DrawKey& k, VkBuffer buf, std::uint32_t first, std::uint
         bound_vbuf_ = buf;
     }
     vkCmdDraw(cmd_, count, 1, first, 0);
+    passes_.draw(count);
     ++st_draws_;
 }
 
@@ -2288,6 +2308,25 @@ void VkGs::tie_check(Slot& s) {
 }
 
 void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
+    if (passes_.on()) {  // (RAC2_GPU_PASSES: the primitive's kind, kPassKinds; a primitive drawn from another keeps the other's)
+        if (pass_depth_ == 0)
+            pass_kind_ = p.type == 9 && p.tie != nullptr && p.tie->t != nullptr ? (p.tie->t->moby ? 2 : 1)
+                         : p.type == 10                                       ? 3
+                         : p.clip                                             ? 8
+                         : p.fx != 0                                          ? 5
+                         : p.moby                                             ? 2
+                         : p.vu                                               ? 4
+                         : p.type == 6                                        ? 7
+                                                                              : 6;
+        ++pass_depth_;
+        draw_inner(gs, p);
+        --pass_depth_;
+        return;
+    }
+    draw_inner(gs, p);
+}
+
+void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (!mrp_pass_kept_) mrp_pass_rt_ = nullptr;  // (an in-place pass ends at any other draw)
     mrp_pass_kept_ = false;
     const bool tie = p.type == 9, tfrag = p.type == 10;
@@ -3675,6 +3714,17 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
     publish(shown, pw, ph);
     slot_i_ = (slot_i_ + 1) % kSlots;
     begin_slot();
+    passes_.vsync(
+        vsyncs_,
+        [](std::uint64_t k) {
+            static const char* const kinds[] = {"?", "world ties, shrubs", "mobys", "tfrags", "VU1, other", "effects", "EE, not sprites", "EE sprites", "sky"};
+            char b[128];
+            std::snprintf(b, sizeof b, "block %04x psm %02x %llu x %llu, %s: %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned>((k >> 14) & 0x3f),
+                          static_cast<unsigned long long>((k >> 24) & 0xfffff), static_cast<unsigned long long>((k >> 44) & 0x3fff),
+                          (k >> 20 & 1) != 0 ? "the MRP's" : "the replica's", kinds[(k >> 58) & 15]);
+            return std::string(b);
+        },
+        [](std::uint64_t k) { return ((k >> 24) & 0xfffff) * ((k >> 44) & 0x3fff); });
 
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);

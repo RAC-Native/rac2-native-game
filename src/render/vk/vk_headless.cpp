@@ -91,6 +91,7 @@ public:
         features.dualSrcBlend = supported.dualSrcBlend;
         features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
         features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)
+        features.pipelineStatisticsQuery = supported.pipelineStatisticsQuery;  // (RAC2_GPU_PASSES: the fragments a target's instance shaded)
         VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR lr{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR};
         if (has_ext(davail, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME) && std::getenv("RAC2_NO_LOCAL_READ") == nullptr) {
             VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
