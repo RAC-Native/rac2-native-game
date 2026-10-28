@@ -178,3 +178,28 @@ The pictures: the same, byte for byte (2560 x 720 at 32:9, levels 1, 4, 22 every
 samples on level 4: `mip_atlas` 7.7 -> 1.8 %, `make_image` 7.1 -> 1.3 %; what it then waits for is the GPU (the fence, in
 `begin_slot`). Times (5120 x 1440, the switch on -> off): level 4, 43.0 -> 51.3 vsyncs a second, the drawing 20.3 -> 15.7 ms, the
 GPU 21.5 -> 18.9; level 1, 62.6 -> 59.8 (the drawing 14.1 -> 14.2, the same within the runs' spread).
+
+## The drawing thread: the ties' vertex refs, the runs not cut
+
+Its samples on level 1 after the cuts above (from vsync 4,200): `memcpy` 16 %, `draw_split` 6 %. Both were per-element costs:
+- **The ties' vertex refs** (`draw_inner`, `tie.vert`'s 8 bytes a vertex: the instance's record, the vertex | its colour's vertex):
+  written with a `memcpy` of the run-time size `tie_unit()` (12 with `RAC2_MRP_TIE_VERIFY`), a library call a vertex -- 455,000 a
+  frame on level 1. Now a constant 8 bytes (stores) when the size is 8: `memcpy` 16.3 -> 2.4 % of the samples.
+- **A run of triangles with a texture in a target's memory** was drawn triangle by triangle (`draw_split`), so that each one's copy
+  of the target covered its texels after the triangles before it. That matters only when the run reads the target it draws into;
+  from another target, one copy (or the target's own image, above) serves the whole run, its texels' box now taken over all its
+  triangles. `RAC2_MRP_SPLIT_ANY=1`: as before (testing). `draw_split` 5.4 -> 3.8 % (what is left reads its own target).
+
+The pictures: the same, byte for byte (2560 x 720 at 32:9, against `RAC2_MRP_SPLIT_ANY=1`: levels 1, 4, 22 every 300 vsyncs from
+3,600, Aranos from 6,300). The drawing thread on level 1 is now waiting 19 % of its samples (for its work).
+
+Times now (5120 x 1440, the machine at load 3 .. 7; ms a vsync):
+
+| | level 1 | level 4 | level 22 | Aranos |
+|---|---|---|---|---|
+| vsyncs a second | 62.9 | 51.9 | 52.2 | 74.6 |
+| game busy | 14.4 | 16.2 | 10.9 | 12.7 |
+| VU1 stage busy | 13.0 | 16.5 | 11.5 | 9.3 |
+| GS replica busy | 12.0 | 13.9 | 13.2 | 7.5 |
+| drawing busy | 13.0 | 15.0 | 16.9 | 5.8 |
+| GPU | 15.1 | 18.3 | 18.9 | 12.6 |

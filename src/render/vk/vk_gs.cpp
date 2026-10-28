@@ -2438,9 +2438,16 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // a run of triangles of one state (Gs::set_batch_runs): drawn as one, except a texture from a target (the texels its
     // vertices sample decide the copy) -- one by one
     const bool run = p.type == 3 && p.v.size() > 3;
-    if (run && tme_reg && !p.clip && rt_at(bits(s.tex0, 0, 14) * 256) != nullptr) {
-        draw_split(gs, p);
-        return;
+    if (run && tme_reg && !p.clip) {
+        // (one by one only when the texture is read from the target being drawn -- each triangle's texels after the triangles before
+        // it, through the copy --: read from another target, one copy or read of it serves the whole run. RAC2_MRP_SPLIT_ANY=1: any
+        // texture in a target's memory, as before)
+        static const bool split_any = std::getenv("RAC2_MRP_SPLIT_ANY") != nullptr;
+        const Rt* src = rt_at(bits(s.tex0, 0, 14) * 256);
+        if (src != nullptr && (split_any || src->fbp == bits(s.frame, 0, 9) * 32)) {
+            draw_split(gs, p);
+            return;
+        }
     }
     ++st_prims_;
 
@@ -2580,7 +2587,7 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                     const bool fst_t = bits(s.prim, 8, 1) != 0;
                     float u0 = 1e30f, v0 = 1e30f, u1 = -1e30f, v1 = -1e30f;
                     bool whole = false;
-                    for (std::size_t i = 0; i < p.v.size() && i < 3; ++i) {
+                    for (std::size_t i = 0; i < p.v.size() && (i < 3 || p.type == 3); ++i) {  // (a run: all its triangles')
                         float u, v;
                         if (fst_t) {
                             u = p.v[i].u;
@@ -3323,7 +3330,8 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 for (std::uint32_t j = 0; j < 3; ++j, ob += unit) {
                     // (a moby chunk's vertex: its occurrence | ADC << 15)
                     const std::uint32_t r[3] = {ib, ix[i + j] | ((c == 0xffffffffu ? ix[i + j] : c) & 0x7fffu) << 16, 0};
-                    std::memcpy(ob, r, unit);
+                    if (unit == 8) std::memcpy(ob, r, 8);  // (a constant size: stores, not a call a vertex)
+                    else std::memcpy(ob, r, unit);
                 }
             }
         }
