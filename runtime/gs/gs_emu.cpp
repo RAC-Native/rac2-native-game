@@ -1055,6 +1055,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
         cur_.s = c.s; cur_.t = c.t; cur_.q = c.q;
         cur_.r = c.r; cur_.g = c.g; cur_.b = c.b; cur_.a = c.a;
         regs_[0x01] = l[0] | (l[4] << 8) | (l[8] << 16) | (static_cast<uint64_t>(l[12]) << 24);
+        if (reader_mode_ == 3) state_log_[0].push_back({0x101, regs_[0x01]});
     }
     const bool tme = bits(prim, 4, 1) != 0;
     const bool flat = !bits(prim, 3, 1);
@@ -1524,6 +1525,7 @@ UploadDoneHook g_upload_done_hook = nullptr;
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
     if (reader_ != nullptr && !reading_gif_) reader_->reg(*this, reg, v);  // (a write not of the GIF data: the records', the hand-offs)
+    if (reader_mode_ == 3 && reading_gif_) state_log_[0].push_back({reg, v});
     regs_[reg] = v;
     switch (reg) {
     case 0x00: queue_.clear(); break;  // PRIM
@@ -1737,6 +1739,11 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
 }
 
 void Gs::image_data(const uint8_t* p, uint32_t n) {
+    if (reader_mode_ == 3 && reading_gif_ && !parsing_for_reader_) {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint32_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+        state_log_[0].push_back({0x200u | (n << 12), h});
+    }
     if (!xfer_) return;
     if (g_xfer_trace && xx_ == 0 && xy_ == 0) {
         const uint8_t* ram = ee_detail::g_ram;
@@ -1807,6 +1814,7 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
     case 0x1:
         cur_.r = w0 & 0xff; cur_.g = w1 & 0xff; cur_.b = w2 & 0xff; cur_.a = w3 & 0xff;
         regs_[0x01] = (w0 & 0xff) | ((w1 & 0xff) << 8) | ((w2 & 0xff) << 16) | (static_cast<uint64_t>(w3 & 0xff) << 24);
+        if (reader_mode_ == 3) state_log_[0].push_back({0x101, regs_[0x01]});
         break;
     case 0x2: cur_.s = f32(w0); cur_.t = f32(w1); cur_.q = f32(w2); break;
     case 0x3: cur_.u = (w0 & 0x3fff) / 16.0f; cur_.v = (w1 & 0x3fff) / 16.0f; break;
@@ -1835,6 +1843,14 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
     if (mirror_ != nullptr) mirror_->gif(p, qwc);
     if (world_gif_ != nullptr) world_gif_(p, qwc);
     reading_gif_ = true;
+    if (reader_mode_ == 1) {  // (the MRP's reader parses in the replica's place: its writes and uploads made here through parsed_*)
+        parsing_for_reader_ = true;
+        reader_->data(*this, p, qwc, vu_kick_);
+        parsing_for_reader_ = false;
+        reading_gif_ = false;
+        flush_run();
+        return;
+    }
     uint32_t fed = 0;  // (the reader's: the quadwords handed to it so far, a tag's span at a time)
     for (uint32_t i = 0; i < qwc; ++i) {
         const uint8_t* q = p + i * 16;
@@ -1892,7 +1908,52 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
         }
     }
     reading_gif_ = false;
+    if (reader_mode_ == 3) {  // (testing: the replica's writes and uploads in this transfer against the reader's)
+        const auto& a = state_log_[0];
+        const auto& b = state_log_[1];
+        const size_t n = std::max(a.size(), b.size());
+        state_n_[0] += n;
+        for (size_t i = 0; i < n; ++i)
+            if (i >= a.size() || i >= b.size() || a[i].r != b[i].r || a[i].v != b[i].v) {
+                if (++state_n_[1] <= 20)
+                    std::fprintf(stderr, "[mrp-2d] state check: write %zu of %zu / %zu: the replica's %x = %llx, the reader's %x = %llx\n", i, a.size(), b.size(),
+                                 i < a.size() ? a[i].r : 0xffffu, i < a.size() ? (unsigned long long)a[i].v : 0ull, i < b.size() ? b[i].r : 0xffffu,
+                                 i < b.size() ? (unsigned long long)b[i].v : 0ull);
+                break;
+            }
+        state_log_[0].clear();
+        state_log_[1].clear();
+    }
     flush_run();
+}
+
+void Gs::parsed_reg(uint32_t r, uint64_t v) {
+    if (reader_mode_ == 3) {
+        state_log_[1].push_back({r & 0x7f, v});
+        return;
+    }
+    r &= 0x7f;
+    if (r == 0x04 || r == 0x0c || r == 0x05 || r == 0x0d) {  // (a vertex: the register, no kick -- the reader's)
+        regs_[r] = v;
+        return;
+    }
+    write_reg(r, v);
+}
+void Gs::parsed_rgbaq(uint64_t v) {
+    if (reader_mode_ == 3) {
+        state_log_[1].push_back({0x101, v});
+        return;
+    }
+    regs_[0x01] = v;
+}
+void Gs::parsed_image(const uint8_t* p, uint32_t bytes) {
+    if (reader_mode_ == 3) {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint32_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+        state_log_[1].push_back({0x200u | (bytes << 12), h});
+        return;
+    }
+    image_data(p, bytes);
 }
 
 void Gs::vif_stream(const uint8_t* p, uint32_t n, bool) {

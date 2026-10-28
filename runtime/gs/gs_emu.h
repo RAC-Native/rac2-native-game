@@ -232,6 +232,18 @@ public:
     uint8_t fx_kind() const { return fx_now_; }
     void emit_2d(Primitive& p);
     void check_2d(Primitive&& p) { check_q_.push_back(std::move(p)); }
+    // (the reader parsing in the replica's place, mode 1: Gs::gif hands it the whole transfer, the replica parses nothing) the writes
+    // the replica's parse made: a register as write_reg (its kicks left: the reader's), PACKED RGBAQ stored, an IMAGE's data uploaded
+    void parsed_reg(uint32_t r, uint64_t v);
+    void parsed_rgbaq(uint64_t v);
+    void parsed_image(const uint8_t* p, uint32_t bytes);
+    // (testing, RAC2_MRP_CHAIN_CHECK=2) the replica's own writes and uploads logged, and the reader's, compared at each transfer's end
+    struct StateWrite {
+        uint32_t r;
+        uint64_t v;
+    };
+    std::vector<StateWrite> state_log_[2];  // [0] the replica's, [1] the reader's
+    uint64_t state_n_[2] = {};              // writes compared, different
     // (testing, mode 2) the comparisons so far: primitives compared, different, the reader's left over, the replica's without one
     uint64_t check_counts(int k) const { return (k & 3) == 2 ? check_q_.size() : check_n_[k & 3]; }
     void drop_snapshots() {
@@ -357,6 +369,7 @@ private:
     GifReader* reader_ = nullptr;  // (set_gif_reader)
     int reader_mode_ = 0;
     bool reading_gif_ = false;     // (inside gif(): its register writes are the data's)
+    bool parsing_for_reader_ = false;
     std::vector<Primitive> check_q_;  // (mode 2: the reader's primitives not compared yet)
     uint64_t check_n_[4] = {};
     void check_one(const Primitive& p);

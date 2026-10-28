@@ -72,8 +72,9 @@ public:
                     reg_ = (reg_ + 1) % nreg_;
                     --left_;
                 }
-            } else {  // IMAGE: the replica's (the uploads into the local memory)
+            } else {  // IMAGE: uploaded into the local memory (game state) when the reader parses in the replica's place
                 const uint32_t run = std::min(left_, qwc - i);
+                if (forward()) gs.parsed_image(q, run * 16);
                 left_ -= run;
                 i += run - 1;
             }
@@ -110,6 +111,7 @@ private:
         const uint8_t* l = q - 48 + 16;
         cur_ = c;
         regs_[0x01] = l[0] | (l[4] << 8) | (l[8] << 16) | (static_cast<uint64_t>(l[12]) << 24);
+        if (forward()) gs.parsed_rgbaq(regs_[0x01]);
         const uint32_t ntri = strip ? (nloop >= 3 ? nloop - 2 : 0) : nloop / 3;
         for (uint32_t t = 0; t < ntri; ++t) {
             const uint32_t i = strip ? t : 3 * t;
@@ -127,6 +129,7 @@ private:
         case 0x1:
             cur_.r = w0 & 0xff, cur_.g = w1 & 0xff, cur_.b = w2 & 0xff, cur_.a = w3 & 0xff;
             regs_[0x01] = (w0 & 0xff) | ((w1 & 0xff) << 8) | ((w2 & 0xff) << 16) | (static_cast<uint64_t>(w3 & 0xff) << 24);
+            if (forward()) gs.parsed_rgbaq(regs_[0x01]);
             break;
         case 0x2: cur_.s = f32(w0), cur_.t = f32(w1), cur_.q = f32(w2); break;
         case 0x3: cur_.u = static_cast<float>(w0 & 0x3fff) / 16.0f, cur_.v = static_cast<float>(w1 & 0x3fff) / 16.0f; break;
@@ -148,9 +151,13 @@ private:
         default: write(gs, d, r64(q)); break;
         }
     }
+    // whether the data's register writes and uploads go to the replica's register file and local memory (mode 1: the reader parses in
+    // its place) or to the check's log (3)
+    bool forward() const { return !record_ && (chain_2d_mode() == 1 || chain_2d_mode() == 3); }
     void write(gs::Gs& gs, uint32_t r, uint64_t v) {
         r &= 0x7f;
         regs_[r] = v;
+        if (forward()) gs.parsed_reg(r, v);
         switch (r) {
         case 0x00: queue_.clear(); break;  // PRIM
         case 0x01:
@@ -240,7 +247,7 @@ private:
             p.moby = gs.moby_kick();
             p.fx = gs.fx_kind();
             if (chain_2d_mode() == 2) gs.check_2d(std::move(p));
-            else gs.emit_2d(p);
+            else if (chain_2d_mode() == 1) gs.emit_2d(p);
         }
     }
 
@@ -263,7 +270,7 @@ int chain_2d_mode() {
     static const int mode = [] {
         const char* r = std::getenv("RAC2_RENDERER");
         if (r == nullptr || std::string(r) != "mrp") return 0;
-        if (const char* c = std::getenv("RAC2_MRP_CHAIN_CHECK"); c != nullptr && std::atoi(c) != 0) return 2;
+        if (const char* c = std::getenv("RAC2_MRP_CHAIN_CHECK"); c != nullptr && std::atoi(c) != 0) return std::atoi(c) == 2 ? 3 : 2;
         const char* e = std::getenv("RAC2_MRP_CHAIN");
         return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0") ? 1 : 0;
     }();
@@ -278,7 +285,12 @@ void chain_2d_install(gs::Gs& gs) {
 
 void chain_2d_vsync(gs::Gs& gs) {
     static uint64_t n = 0;
-    if (chain_2d_mode() != 2 || ++n % 600 != 0) return;
+    if (chain_2d_mode() < 2 || ++n % 600 != 0) return;
+    if (chain_2d_mode() == 3) {
+        std::fprintf(stderr, "[mrp-2d] state check: %llu writes and uploads compared, %llu transfers different\n", (unsigned long long)gs.state_n_[0],
+                     (unsigned long long)gs.state_n_[1]);
+        return;
+    }
     std::fprintf(stderr, "[mrp-2d] check: %llu kicked primitives compared, %llu different; the replica's without the reader's %llu, the reader's left %llu\n",
                  (unsigned long long)gs.check_counts(0), (unsigned long long)gs.check_counts(1), (unsigned long long)gs.check_counts(3),
                  (unsigned long long)gs.check_counts(2));

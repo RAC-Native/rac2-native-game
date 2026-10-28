@@ -209,9 +209,12 @@ the GS state machine every primitive is kicked with. The world's state is the MR
   as well. A program's tag of ST, RGBAQ, XYZF2 triangles whole in its transfer is made at once, as the replica's `packed_tris` makes
   it (the same conditions; its textures decoded without the frame hook; the queue left as a slow kick leaves it). The particles'
   billboards (see "The effects") are the reader's primitives, through the same sink. The replica makes no kicked primitive any more.
-- **What stays the replica's**: the uploads into the local memory and its decodes (game state, as rac1's `gs_memory`), and the
-  records (ties, shrubs, tfrags, moby chunks: `Gs::tie_draw` / `tfrag_draw`), whose state the moby records still take from the
-  replica's register file.
+- **The replica parses nothing** (with the MRP): `Gs::gif` hands the whole transfer to the reader, which makes on the replica's register
+  file and local memory exactly the writes the replica's own parse made (`Gs::parsed_reg` where it called `write_reg`, without the
+  vertices' kicks; PACKED RGBAQ stored as it stored it; an IMAGE's data to the upload, `parsed_image`). What is left of the replica:
+  the local memory with its uploads, downloads and texture decodes (game state: the game reads it back, as rac1's `gs_memory`), and
+  the register file the records are kicked with (ties, shrubs, tfrags, moby chunks: `Gs::tie_draw` / `tfrag_draw`; the world's own
+  state is the MRP's, docs/mrp-world.md).
 
 ### The check
 
@@ -235,13 +238,26 @@ levels, the marks); a line every 600 vsyncs (the reader's left over counted), th
 | level 22 | 4,500 | 2,421,954 | 0 | 0 / 0 |
 | Aranos | 7,000 | 8,741,123 | 0 | 0 / 0 |
 
+`RAC2_MRP_CHAIN_CHECK=2` (testing): the replica parses as before, logging every register write and upload its parse makes (an upload
+as its size and its bytes' hash), the reader logging those it would make; the two logs compared at each transfer's end:
+
+| | vsyncs | writes and uploads compared | transfers different |
+|---|---|---|---|
+| level 1 | 4,500 | 17,110,747 | 0 |
+| level 4 | 4,500 | 16,679,101 | 0 |
+| level 22 | 4,500 | 15,696,821 | 0 |
+| Aranos | 7,000 | 37,398,602 | 0 |
+
+With the reader parsing in the replica's place, EE memory (`RAC2_RAM_DUMP`, the boot to Aranos) is the same byte for byte at vsyncs
+1,500 (the save menu), 4,200 and 6,500.
+
 The pictures, `RAC2_MRP_CHAIN=mrp` against `replica` (the scripted run, levels 1, 4, 22, Aranos, 16:9 and 32:9,
-42 pictures): byte for byte the same, the 2D alone and with the VU1 programs' kicks. The runs' times the same (level 1 16 s / 17 s,
-Aranos 28 s / 28 s).
+42 pictures): byte for byte the same -- the 2D alone, with the VU1 programs' kicks, and with the reader parsing in the replica's
+place. The runs' times the same (level 1 16 s / 16 s, Aranos 31 s / 29 s).
 
 ### What is not rac1's yet
 
-- The replica still reads the data alongside (for the uploads and the records' state); rac1's reader is the only one.
+- The records' state is still the replica's register file (written by the reader), not the reader's own.
 - The 2D is drawn by VkGs's MRP paths (its targets at the window's resolution, the copies from the MRP's targets, the in-place passes,
   the T8 textures inside a frame) -- not by a drawer of its own as rac1's `mrp_2d`: no glyph cells (rac1's #76), no render targets of
   the menus' pictures at a larger scale (`RAC1_2D_RT_SCALE`). rac1's texture churn fix (3a68baf) concerns its own caches; VkGs's are
