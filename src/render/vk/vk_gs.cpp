@@ -2333,10 +2333,15 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     bool full_tex_drawn = false;  // (the MRP's full texture: its levels the MRP's, the level chosen from the screen)
     if (tie) {  // (a tie's strips, the MRP: tie.vert works their vertices out; or their triangles made here)
         if (p.tie == nullptr) return;
-        // (the world drawn natively: a texture inside a target sends a group here only when its texels are a copy of the target's,
-        // below, as the tfrags' -- not the 8H textures of the 24-bit frame, whose decode is the texture)
+        // (the world drawn natively, and the native mobys' chunks: a texture inside a target sends a group here only when its texels
+        // are a copy of the target's, below, as the tfrags' -- not the 8H textures of the 24-bit frame, whose decode is the texture,
+        // nor a texture uploaded over a target's rows the GPU did not draw)
+        static const bool moby_rt_cpu = [] {  // (testing: RAC2_MRP_MOBY_RT_CPU=1, a moby chunk with a texture in a target made here, as before)
+            const char* e = std::getenv("RAC2_MRP_MOBY_RT_CPU");
+            return e != nullptr && std::atoi(e) != 0;
+        }();
         const bool in_rt = bits(p.st.prim, 4, 1) != 0 && rt_at(bits(p.st.tex0, 0, 14) * 256) != nullptr &&
-                           (p.tie->t->moby || !mrp::world_native_on());
+                           (p.tie->t->moby ? moby_rt_cpu || p.tie->native == nullptr : !mrp::world_native_on());
         if (!tie_gpu_ || in_rt || tie_base(*p.tie->t) == UINT32_MAX) {
             ++st_tie_cpu_why_[p.tie != nullptr && p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][0];
             draw_tie_cpu(gs, p);

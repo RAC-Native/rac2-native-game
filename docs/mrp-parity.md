@@ -78,4 +78,5 @@ time:
    height the widened view's, the effects' producers marked (`RAC2_MRP_FX`); the 2D at the window's resolution whatever the Render
    Resolution (`RAC2_MRP_2D`); the 2D read by the MRP's own reader of the GIF data, not the replica (`RAC2_MRP_CHAIN`, checked
    primitive by primitive). Not done: the effects taken back to world space (rac1's `mrp_fx`), an MRP 2D drawer of its own.
-4. Then the performance: level 22's upload stall (a CT16 target read as T8 on the GPU, docs/mrp-frame.md), Level of Detail.
+4. Then the performance: level 22's upload stall (a CT16 target read as T8 on the GPU, docs/mrp-frame.md), Level of Detail. Being done:
+   docs/mrp-performance.md (the measures: docs/profiler.md, "At 5120 x 1440 with the MRP").
