@@ -125,3 +125,25 @@ the shrubs past their draw distance; Aranos (a corridor) 0.03 .. 0.4 %. Crops: t
 
 The cost is on the CPU's side: more of the world's and the mobys' chains for the VU1 stage, the replica's register work and the
 drawing thread. (rac1-native's table, docs/rendering.md there: 5120 x 1440 at the highest level of detail, 40 to 60 fps.)
+
+## Where it stands (2026-10-28)
+
+At 5120 x 1440 (the same runs as above, Original; the machine loaded by other builds), before this work -> after it:
+
+| | level 1 | level 4 | level 22 | Aranos |
+|---|---|---|---|---|
+| vsyncs a second | 41.1 -> 50.2 | 38.6 -> 40.5 | 39.5 -> 49.5 | 64.8 -> 61.8 |
+| drawing busy | 22.4 -> 16.4 | 25.4 -> 20.3 | 24.3 -> 16.5 | 11.6 -> 5.8 |
+| GPU | 19.8 -> 17.6 | 23.1 -> 18.5 | 23.0 -> 17.6 | 15.3 -> 11.7 |
+
+Not yet 60 a second at 5120 x 1440: the GPU (17 .. 19 ms on levels 1, 4, 22) and the drawing thread (16 .. 20 ms) are both
+past a vsync's 16.7, with the game's thread and the VU1 stage close behind (the APU's shared power: what one saves, the others
+gain). What is left, largest first (docs/profiler.md's tables):
+- **the GPU's fragments**: the sky's shells over the whole screen under the world (16 .. 70 million fragments a frame, 2.4 ..
+  4 ms after the filter), the world's ties with the alpha test's late depth and their blending, the EE's 3D (water, the Z clears:
+  2.7 ms, 23 million fragments on level 1, 64 barriers a frame for its reads of the target);
+- **the drawing thread**: the triangles still cut on the CPU (`draw_split`, 26 .. 34 % of its samples), the per-primitive state
+  (`add_units`, the texture lookups);
+- **the VU1 stage** (the world's and the mobys' programs) and the game's own thread;
+- **Level of Detail**: the mobys' draw distance needs rac1-native's shadow run to keep the game's state; the ties' levels are
+  capped at x4 until the tie program's batches are understood.
