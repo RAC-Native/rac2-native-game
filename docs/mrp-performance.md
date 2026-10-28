@@ -55,3 +55,19 @@ Times (ms a vsync, the shader's own -> the GPU's; the machine loaded, load 10): 
 (level 4), 23.5 -> 22.2 (level 22), 15.7 -> 14.4 (Aranos); `RAC2_GPU_PASSES` on level 22, 24.7 -> 19.5 (the sky 7.0 -> 3.9, the
 world's ties 7.6 -> 6.6). The world's ties gain less than the nearest fetch did: most of their texels' fours are not inside one
 level (wraps, edges), or their cost is elsewhere (the alpha test's late depth, the blending).
+
+## The 3D read from its own image by the copy onto the shown buffer
+
+The game draws its 3D into a back buffer and copies it onto the shown one with sprites (docs/mrp-frame.md, "The game's copies").
+A texture inside a target was always read from the target's copy (`refresh_copy`: the drawn rectangles copied into a second
+image first, so that a primitive may read the target it draws into), so every frame the 3D's 5120 x 3545 target was copied
+before the sprites read it; then the shown picture was cleared and the region copied onto it. `RAC2_GPU_PASSES` now splits the
+work outside an instance: level 1, the 3D's copy 1.44 ms a vsync (two a vsync), the shown picture 1.15 ms.
+
+Now an MRP target read by a primitive drawn into another is read from its own image, made a texture (its layout) until it is
+next drawn (`RAC2_MRP_READ_COPY=1`: the copy always, testing); the copy remains for a target that reads itself (the one left on
+level 1: 0.70 ms). And the shown picture is not cleared when the MRP's region covers it (`RAC2_MRP_CLEAR_SHOWN=1`: always,
+testing): 1.15 -> 0.67 ms. Level 1's GPU, `RAC2_GPU_PASSES`, 17.2 -> 15.7 ms a vsync.
+
+The pictures: the same, byte for byte (2560 x 720 at 32:9, levels 1, 4, 22 every 300 vsyncs from 1,800, the menus and the
+loading included, and Aranos at 4:3, 1280 x 960, every 600 from 1,200; both switches against both on).

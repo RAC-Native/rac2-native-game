@@ -565,9 +565,14 @@ private:
     // (RAC2_GPU_PASSES) the kind of the primitive drawn (kPassKinds), set by the outermost draw()
     std::uint64_t pass_kind_ = 0;
     int pass_depth_ = 0;
-    std::uint64_t pass_target_key() const {  // (the target's block, format, MRP's or the replica's, size)
-        return 1ull << 63 | cur_rt_->fbp | static_cast<std::uint64_t>(cur_rt_->psm & 0x3f) << 14 | static_cast<std::uint64_t>(cur_rt_->sx != 0) << 20 |
-               static_cast<std::uint64_t>(cur_rt_->color.w) << 24 | static_cast<std::uint64_t>(cur_rt_->color.h & 0x3fff) << 44;
+    static std::uint64_t pass_rt_key(const Rt& rt) {  // (a target's block, format, MRP's or the replica's, size)
+        return rt.fbp | static_cast<std::uint64_t>(rt.psm & 0x3f) << 14 | static_cast<std::uint64_t>(rt.sx != 0) << 20 |
+               static_cast<std::uint64_t>(rt.color.w) << 24 | static_cast<std::uint64_t>(rt.color.h & 0x3fff) << 44;
+    }
+    std::uint64_t pass_target_key() const { return 1ull << 63 | pass_rt_key(*cur_rt_); }
+    // (outside an instance: a segment of work on `rt`, kPassOutside's `kind`; 0 ends it)
+    void pass_outside(std::uint64_t kind, const Rt* rt) {
+        if (passes_.on()) passes_.mark(cmd_, slot_i_, kind == 0 ? 0 : 1ull << 62 | kind << 58 | (rt != nullptr ? pass_rt_key(*rt) : 0), false);
     }
 };
 
@@ -1330,6 +1335,7 @@ void VkGs::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
     flush_batch();
     end_rendering();
     apply_pending(gs, rt);
+    pass_outside(1, &rt);
     to_layout(cmd_, rt.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     to_layout(cmd_, rt.copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     std::vector<VkImageCopy> regions;
@@ -1357,6 +1363,7 @@ void VkGs::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
     rt.copy_valid = true;
     rt.dirty.clear();
     ++st_copies_;
+    pass_outside(0, nullptr);
 }
 
 // The target's pixels into the local memory (waits for the GPU).
@@ -2450,6 +2457,7 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     bool cells = false;  // (the MRP's 2D: its triangles' texels each in their own rectangle -- a glyph's quad: below)
     std::shared_ptr<const gs::TexImage> redecoded;
     bool fetch = false;  // read from the target being drawn, pixel by pixel
+    bool direct = false;  // (the MRP's) read from another target's own image, not its copy
     const gs::TexImage* arange_img = nullptr;  // the texture whose alpha bounds the fragments' (a decode; mipmapped: its levels too)
     bool arange_mip = false;
     if (tme_reg) {
@@ -2547,7 +2555,24 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                     // edge reads a texel the strip before rewrote: at the window's resolution, seams every strip)
                     const std::uint64_t pass_key = s.tex0 ^ (s.alpha * 0x9e3779b97f4a7c15ull) ^ (s.tex1 << 7) ^ (static_cast<std::uint64_t>(bits(s.prim, 0, 11)) << 52);
                     const bool pass_on = mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6 && mrp_pass_rt_ == rt && mrp_pass_key_ == pass_key;
-                    if (!fetch && !pass_on) refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                    // (the MRP's: a target read by a primitive drawn into another -- the 3D copied onto the shown buffer -- is read from its
+                    // own image, made a texture until it is next drawn, not from a copy of it made first: the copy is only for a target that
+                    // reads itself. RAC2_MRP_READ_COPY=1: the copy always, testing)
+                    static const bool read_copy = [] {
+                        const char* e = std::getenv("RAC2_MRP_READ_COPY");
+                        return e != nullptr && std::atoi(e) != 0;
+                    }();
+                    direct = mrp_draw && src != rt && src->sx > 0 && !fetch && !read_copy && src->color.set != VK_NULL_HANDLE;
+                    if (direct) {
+                        if (src->color.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || src->pend_hi > src->pend_lo) {
+                            flush_batch();
+                            end_rendering();
+                            apply_pending(gs, *src);
+                            to_layout(cmd_, src->color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        }
+                    } else if (!fetch && !pass_on) {
+                        refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                    }
                     if (mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6) {
                         mrp_pass_key_ = pass_key;
                         mrp_pass_rt_ = rt;
@@ -2571,7 +2596,7 @@ void VkGs::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                         }
                     }
                 }
-                k.set = fetch ? src->color.set : src->copy.set;
+                k.set = fetch || direct ? src->color.set : src->copy.set;
                 k.pad = fetch ? 1u : 0u;
                 pu.toff[0] = static_cast<std::int32_t>(page % std::max(1u, src->fbw) * 64);
                 pu.toff[1] = static_cast<std::int32_t>(page / std::max(1u, src->fbw) * page_h);
@@ -3565,23 +3590,32 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 mrp_last_w_ = pw;
                 mrp_last_h_ = ph;
                 if (shown != nullptr) {
+                    pass_outside(2, rt);
                     to_layout(cmd_, rt->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                     to_layout(cmd_, shown->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                    VkClearColorValue black{};
-                    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                    vkCmdClearColorImage(cmd_, shown->img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
                     const std::int32_t sx = dbx * scale_, sy = dby * scale_;
                     const std::int32_t cw = std::min(w * scale_, static_cast<std::int32_t>(rt->color.w) - sx);
                     const std::int32_t ch = std::min(h * scale_, static_cast<std::int32_t>(rt->color.h) - sy);
+                    // (the MRP's region, at its scale: when it covers the picture, the picture is not cleared first; RAC2_MRP_CLEAR_SHOWN=1, testing:
+                    // always)
+                    static const bool clear_shown = std::getenv("RAC2_MRP_CLEAR_SHOWN") != nullptr;
+                    std::int32_t mx = 0, my = 0, mw = 0, mh = 0;
+                    if (mrp_shown != nullptr) {
+                        const Rt& m = *mrp_shown->rt;
+                        mx = static_cast<std::int32_t>(std::lround(static_cast<float>(dbx) * m.sx));
+                        my = static_cast<std::int32_t>(std::lround(static_cast<float>(dby) * m.sy));
+                        mw = std::min(static_cast<std::int32_t>(pw), static_cast<std::int32_t>(m.color.w) - mx);
+                        mh = std::min(static_cast<std::int32_t>(ph), static_cast<std::int32_t>(m.color.h) - my);
+                    }
+                    if (clear_shown || !(cw > 0 && ch > 0 && mrp_shown != nullptr && mw >= static_cast<std::int32_t>(pw) && mh >= static_cast<std::int32_t>(ph))) {
+                        VkClearColorValue black{};
+                        VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                        vkCmdClearColorImage(cmd_, shown->img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+                    }
                     if (cw > 0 && ch > 0 && mrp_shown != nullptr) {
-                        // (the MRP's: its region, at its scale)
                         Rt& m = *mrp_shown->rt;
                         mrp_shown->shown = true;
                         to_layout(cmd_, m.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-                        const auto mx = static_cast<std::int32_t>(std::lround(static_cast<float>(dbx) * m.sx));
-                        const auto my = static_cast<std::int32_t>(std::lround(static_cast<float>(dby) * m.sy));
-                        const std::int32_t mw = std::min(static_cast<std::int32_t>(pw), static_cast<std::int32_t>(m.color.w) - mx);
-                        const std::int32_t mh = std::min(static_cast<std::int32_t>(ph), static_cast<std::int32_t>(m.color.h) - my);
                         if (mw > 0 && mh > 0) {
                             VkImageCopy region{};
                             region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -3721,6 +3755,7 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
             }
         }
     }
+    pass_outside(0, nullptr);
     submit_slot();
     publish(shown, pw, ph);
     slot_i_ = (slot_i_ + 1) % kSlots;
@@ -3729,13 +3764,19 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
         vsyncs_,
         [](std::uint64_t k) {
             static const char* const kinds[] = {"?", "world ties, shrubs", "mobys", "tfrags", "VU1, other", "effects", "EE, not sprites", "EE sprites", "sky"};
+            static const char* const outside[] = {"?", "the copy its textures read", "the picture shown (cleared, copied), the vsync's rest"};
             char b[128];
+            if ((k >> 63) == 0) {
+                std::snprintf(b, sizeof b, "outside: block %04x %llu x %llu, %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned long long>((k >> 24) & 0xfffff),
+                              static_cast<unsigned long long>((k >> 44) & 0x3fff), outside[std::min<std::uint64_t>((k >> 58) & 15, 2)]);
+                return std::string(b);
+            }
             std::snprintf(b, sizeof b, "block %04x psm %02x %llu x %llu, %s: %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned>((k >> 14) & 0x3f),
                           static_cast<unsigned long long>((k >> 24) & 0xfffff), static_cast<unsigned long long>((k >> 44) & 0x3fff),
                           (k >> 20 & 1) != 0 ? "the MRP's" : "the replica's", kinds[(k >> 58) & 15]);
             return std::string(b);
         },
-        [](std::uint64_t k) { return ((k >> 24) & 0xfffff) * ((k >> 44) & 0x3fff); });
+        [](std::uint64_t k) { return (k >> 63) == 0 ? 0 : ((k >> 24) & 0xfffff) * ((k >> 44) & 0x3fff); });
 
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
