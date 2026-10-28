@@ -175,3 +175,61 @@ size, their 2D as at 100 % (the hint box's text, the nanotech counter: the same 
   not seen at 2560 x 720 or 1920 x 1080 (the text crops are clean); not done.
 - The 2D is still the replica's primitives in the MRP's target, not read from the chain by an MRP 2D drawer of its own (rac1-native's
   `mrp_2d`).
+
+## The 2D read by the MRP
+
+`RAC2_MRP_CHAIN=mrp` (the default with `RAC2_RENDERER=mrp`; the debug menu's Rendering tab, "2D: read by the MRP");
+`RAC2_MRP_CHAIN=replica` (or 0): the GS replica's primitives, as before. `runtime/mrp/chain_2d.{h,cpp}`. After rac1-native's
+commit 2066123 ("The GS replica out of the modern renderer": its `mrp_chain` reads the frame's chain, its `mrp_2d` draws the 2D).
+
+### What rac2's chain asks
+
+rac2 hands the chain to its stages as the DMA sends it (docs/mrp-frame.md): the VU1 stage runs the VIF1 codes and the VU1 programs,
+the GS stage reads every GIF datum -- DIRECT (path 2), path 3, the programs' kicks (path 1) -- and the records the hand ports made
+(ties, shrubs, tfrags, mobys, the sky), and VkGs draws, in MRP mode into the MRP's targets at the window's resolution. The GS
+replica (`gs::Gs`) there is both the local memory -- the uploads, which the game reads back, and the texture decodes from it -- and
+the GS state machine every primitive is kicked with. The world's state is the MRP's already (docs/mrp-world.md, `world_state`); the
+2D's was the replica's.
+
+### What the reader does
+
+- **Its own reader, beside the replica, on the GS stage**: a register file of its own (the GS's when the stage starts, then every
+  register the GIF data write and the writes made other than by GIF data -- the records' A+D writes, the world's hand-off of its last
+  registers: `Gs::write_reg` outside `Gs::gif`), its own parsing of the tags (PRE, PACKED's formats, REGLIST, A+D; an IMAGE's data
+  left to the replica), its own vertex queue and primitive assembly (PRIM / PRMODECONT, the context's XYOFFSET, strips and fans, the
+  flat colour). It reads the VU1 programs' kicks too, for the state they leave: the 2D after them draws with it, as on the GS (rac1's
+  Vendor panels took their filter from the last moby program's kick; rac1's 96275ac).
+- **When it reads**: `Gs::gif` hands it each GIF tag's span before reading it itself (`GifReader`), so at each of its primitives the
+  local memory is as the replica sees it at the same primitive (the uploads of the tags before; an IMAGE is a tag of its own).
+- **What it draws**: every primitive not kicked by a VU1 program -- the HUD, the text, the menus, the fades, the game's copies of its
+  frame and its passes over it, the EE's 3D (water, the Z clears) -- with its state, its texture from the local memory
+  (`Gs::kick_textures`), the wide picture's 2D rules (`Gs::squeeze`, docs/widescreen.md) and the effect producer's mark, into the
+  drawing in the replica's place (`Gs::emit_2d`). The replica no longer makes those primitives (no state taken, no texture decoded).
+- **What stays the replica's**: the uploads into the local memory and its decodes (game state, as rac1's `gs_memory`), the VU1
+  programs' kicks (the effects, the moby program's clipping start) and the records' kicks, whose state the moby records still take
+  from the replica's register file.
+
+### The check
+
+`RAC2_MRP_CHAIN_CHECK=1` (testing, rac1's `RAC1_MRP_CHAIN_CHECK`): the replica's primitives drawn, each one not kicked by a VU1
+program compared with the reader's next, field by field (type, the drawing state, every vertex, the texture -- the same decode or
+the same texels --, the mip levels, the marks); a line every 600 vsyncs, the first 20 differences printed.
+
+| | vsyncs | the 2D's primitives compared | different | the replica's without the reader's |
+|---|---|---|---|---|
+| level 1 (the boot, the movies, the menus, the level) | 4,200 | 2,233,093 | 0 | 0 |
+| level 4 | 4,500 | 2,250,571 | 0 | 0 |
+| level 22 | 4,500 | 2,143,125 | 0 | 0 |
+| Aranos (level 0, no warp) | 7,000 | 5,210,070 | 0 | 0 |
+
+(32:9, 2560 x 720.) The pictures, `RAC2_MRP_CHAIN=mrp` against `replica` (the scripted run, levels 1, 4, 22, Aranos, 16:9 and 32:9,
+42 pictures): byte for byte the same. The runs' times the same (level 1 16 s / 16 s, Aranos 32 s / 31 s).
+
+### What is not rac1's yet
+
+- The replica still reads the data alongside (for the uploads, and the state of the 3D it kicks); rac1's reader is the only one.
+- The 2D is drawn by VkGs's MRP paths (its targets at the window's resolution, the copies from the MRP's targets, the in-place passes,
+  the T8 textures inside a frame) -- not by a drawer of its own as rac1's `mrp_2d`: no glyph cells (rac1's #76), no render targets of
+  the menus' pictures at a larger scale (`RAC1_2D_RT_SCALE`). rac1's texture churn fix (3a68baf) concerns its own caches; VkGs's are
+  its own.
+- The effects (the VU1 programs' kicks) are still the replica's primitives (see "The effects").

@@ -104,6 +104,7 @@ add_library(rac2_runtime STATIC
     runtime/mrp/world_state.cpp
     runtime/mrp/sky_native.cpp
     runtime/mrp/fx_native.cpp
+    runtime/mrp/chain_2d.cpp
     runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp

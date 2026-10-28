@@ -94,6 +94,16 @@ struct Primitive {
     std::shared_ptr<const mrp::TfragDraw> tfrag;  // (type 10)
 };
 
+class Gs;
+// (host, the MRP's 2D: mrp/chain_2d.h) a reader of the GIF data of its own, beside the replica: each GIF tag's span handed to it
+// before the replica reads it (so that it sees the local memory as the replica does at each of its primitives), and the register
+// writes made other than by GIF data (the records' A+D writes, the world's hand-off: Gs::write_reg outside Gs::gif)
+struct GifReader {
+    virtual ~GifReader() = default;
+    virtual void data(Gs& gs, const uint8_t* p, uint32_t qwc, bool vu) = 0;
+    virtual void reg(Gs& gs, uint32_t r, uint64_t v) = 0;
+};
+
 // (testing) log the GS transfers (TRXDIR writes)
 extern bool g_xfer_trace;
 
@@ -209,6 +219,18 @@ public:
     // (host, the MRP's sky: mrp/sky_native.h, in the GIF data's order) the sky's chain begins (`f` its record) or ends (null): its
     // triangles not drawn, their drawing state kept; at its end the record's primitives in their place
     void sky_mark(std::shared_ptr<const mrp::SkyFrame> f);
+    // (host, the MRP's 2D: mrp/chain_2d.h) the reader of the GIF data beside the replica; mode 1: its primitives drawn in the place of
+    // the replica's own -- those not kicked by a VU1 program, the 2D --; 2 (testing): the replica's drawn, each compared with the
+    // reader's (check_2d). The reader calls back for what is game state or the 2D's rules: the textures from the local memory
+    // (kick_textures), the wide picture's rules (squeeze), the producer marked (fx_kind), the sink (emit_2d)
+    void set_gif_reader(GifReader* r, int mode) { reader_ = r; reader_mode_ = r != nullptr ? mode : 0; }
+    void kick_textures(Primitive& p);
+    void squeeze(Primitive& p) { squeeze_2d(p); }
+    uint8_t fx_kind() const { return fx_now_; }
+    void emit_2d(Primitive& p);
+    void check_2d(Primitive&& p) { check_q_.push_back(std::move(p)); }
+    // (testing, mode 2) the comparisons so far: primitives compared, different, the reader's left over, the replica's without one
+    uint64_t check_counts(int k) const { return check_n_[k & 3]; }
     void drop_snapshots() {
         tex_snaps_.clear();
         last_snap_ = nullptr;
@@ -329,6 +351,12 @@ private:
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
     uint8_t hud_side_ = 0;    // (set_hud_side)
+    GifReader* reader_ = nullptr;  // (set_gif_reader)
+    int reader_mode_ = 0;
+    bool reading_gif_ = false;     // (inside gif(): its register writes are the data's)
+    std::vector<Primitive> check_q_;  // (mode 2: the reader's primitives not compared yet)
+    uint64_t check_n_[4] = {};
+    void check_one(const Primitive& p);
     std::shared_ptr<const mrp::SkyFrame> sky_;  // (sky_mark) the sky's chain being read: its record
     bool sky_tex_ = false, sky_flat_ = false;   // its triangles' states kept: textured, untextured
     DrawState sky_st_tex_, sky_st_flat_;

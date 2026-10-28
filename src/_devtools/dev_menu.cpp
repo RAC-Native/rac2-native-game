@@ -176,6 +176,7 @@ const char* const kWorldNative[] = {"replica (the records at the GS's positions)
 const char* const kSkyNative[] = {"replica (the EE's triangles at the GS's positions)", "native (sky.mrps in the MRP's projection)"};
 const char* const kFxNative[] = {"replica (the particles sized by the horizontal scale)", "native (their height the view's)"};
 const char* const k2dNative[] = {"replica (the 2D at the Render Resolution)", "native (the 2D at the window's)"};
+const char* const kChain2d[] = {"replica (the GS replica's primitives)", "MRP (its own reader of the GIF data)"};
 const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
 const StartSwitch kStartSwitches[] = {
     {"Ties: drawn from templates and records", "RAC2_MRP_TIE", 1, kTie, 3},
@@ -190,6 +191,7 @@ const StartSwitch kStartSwitches[] = {
     {"Sky: drawn natively by the MRP", "RAC2_MRP_SKY", -1, kSkyNative, 2},
     {"Effects: in the widened view's shape", "RAC2_MRP_FX", -1, kFxNative, 2},
     {"2D: at the window's resolution", "RAC2_MRP_2D", -1, k2dNative, 2},
+    {"2D: read by the MRP", "RAC2_MRP_CHAIN", -1, kChain2d, 2},
     {"VU1 hand ports (all)", "RAC2_VU1_HAND", 1, kOnOff, 2},
     {"GS: triangles of one state as one run", "RAC2_GS_RUNS", 1, kOnOff, 2},
     {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", 1, kOnOff, 2},
@@ -210,7 +212,7 @@ const StartState& started() {
             int d = w.dflt;
             if (d < 0) d = st.renderer == "mrp" ? 1 : 0;  // (RAC2_MRP_MOBY_DRAW, RAC2_MRP_MOBYS, RAC2_MRP_WORLD: on with the MRP's frame)
             // (RAC2_MRP_MOBYS: native / replica, or 1 / 0)
-            const int named = v == nullptr ? -1 : std::strcmp(v, "native") == 0 ? 1 : std::strcmp(v, "replica") == 0 ? 0 : -1;
+            const int named = v == nullptr ? -1 : std::strcmp(v, "native") == 0 || std::strcmp(v, "mrp") == 0 ? 1 : std::strcmp(v, "replica") == 0 ? 0 : -1;
             st.values.push_back(named >= 0 ? named : v != nullptr && *v != 0 ? std::atoi(v) : d);
         }
         return st;

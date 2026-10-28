@@ -1365,6 +1365,72 @@ void Gs::packed_tris_check(const uint8_t* q, uint32_t nloop) {
     for (Primitive& p : slow.prims) prim_sink_(p);
 }
 
+// a kicked primitive's textures, its state and vertices made: mipmapped, the levels its vertices span (the draw picks per pixel);
+// else its texture as the local memory holds it now -- or none, read by the backend from a frame it holds
+void Gs::kick_textures(Primitive& p) {
+    const DrawState& s = p.st;
+    if (bits(s.prim, 4, 1) == 0) return;
+    if (mipmapped(s)) {
+        const bool two = mip_two(s.tex1);
+        int lo = 3, hi = 0;
+        for (const Vertex& v : p.v) {
+            const int a = mip_level(s.tex1, v.q);
+            lo = std::min(lo, a);
+            hi = std::max(hi, two ? a + 1 : a);
+        }
+        mip_textures(p, lo, hi);
+    }
+    // (a texture the backend reads from a frame it holds: not decoded -- a frame's 512 x 448 pixels, again whenever an upload changed
+    // the memory)
+    if (g_tex_frame_hook != nullptr && !mipmapped(s) && g_tex_frame_hook(s.tex0)) p.tex_frame = true;
+    else p.tex = texture_at_kick(s.tex0, s.texa);
+}
+
+// (the MRP's 2D) the reader's primitive into the sink, in the place of the replica's (kick_'s storage, as sink_prim takes it)
+void Gs::emit_2d(Primitive& p) {
+    if (scr_prim_ >= 0) screen_picture();
+    std::swap(kick_, p);
+    sink_prim(kick_);
+    std::swap(kick_, p);
+}
+
+// (testing, the MRP's 2D, mode 2) the replica's primitive against the reader's first not compared yet: every field the drawing reads
+void Gs::check_one(const Primitive& p) {
+    ++check_n_[0];
+    if (check_q_.empty()) {
+        ++check_n_[3];
+        return;
+    }
+    const Primitive r = std::move(check_q_.front());
+    check_q_.erase(check_q_.begin());
+    auto same_v = [](const Vertex& a, const Vertex& b) {
+        return a.x == b.x && a.y == b.y && a.z == b.z && a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a && a.fog == b.fog &&
+               (a.q == b.q || (a.q != a.q && b.q != b.q)) && (a.s == b.s || (a.s != a.s && b.s != b.s)) && (a.t == b.t || (a.t != a.t && b.t != b.t)) &&
+               a.u == b.u && a.v == b.v;
+    };
+    const char* what = nullptr;
+    if (r.type != p.type) what = "type";
+    else if (std::memcmp(&r.st, &p.st, sizeof(DrawState)) != 0) what = "state";
+    else if (r.v.size() != p.v.size()) what = "vertices";
+    else if (r.tex_frame != p.tex_frame || r.mip_lo != p.mip_lo || r.mip_n != p.mip_n || std::memcmp(r.mip_tex0, p.mip_tex0, sizeof r.mip_tex0) != 0) what = "texture";
+    else if ((r.tex == nullptr) != (p.tex == nullptr) || (r.tex != nullptr && r.tex != p.tex && (r.tex->w != p.tex->w || r.tex->h != p.tex->h || r.tex->px != p.tex->px)))
+        what = "texels";
+    else if (r.fx != p.fx || r.vu != p.vu) what = "marks";
+    else
+        for (size_t i = 0; i < p.v.size() && what == nullptr; ++i)
+            if (!same_v(r.v[i], p.v[i])) what = "a vertex";
+    if (what == nullptr) return;
+    if (++check_n_[1] <= 20) {
+        std::fprintf(stderr, "[mrp-2d] check: %s differs: the reader's type %d prim %llx tex0 %llx (%zu vertices", what, r.type,
+                     (unsigned long long)r.st.prim, (unsigned long long)r.st.tex0, r.v.size());
+        if (!r.v.empty()) std::fprintf(stderr, " %.2f,%.2f", r.v[0].x, r.v[0].y);
+        std::fprintf(stderr, "), the replica's type %d prim %llx tex0 %llx (%zu vertices", p.type, (unsigned long long)p.st.prim,
+                     (unsigned long long)p.st.tex0, p.v.size());
+        if (!p.v.empty()) std::fprintf(stderr, " %.2f,%.2f", p.v[0].x, p.v[0].y);
+        std::fprintf(stderr, ")\n");
+    }
+}
+
 void Gs::vertex_kick(const Vertex& vin, bool draw) {
     const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
     const int ctx = bits(prim, 9, 1);
@@ -1383,6 +1449,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     default: queue_.clear(); return;
     }
     if (static_cast<int>(queue_.size()) < need) return;
+    if (draw && type != 0 && reader_mode_ == 1 && !vu_kick_) draw = false;  // (the MRP's 2D: the reader's primitive drawn instead)
     if (draw && type != 0) {
         if (scr_prim_ >= 0) screen_picture();  // (the frame's picture put back before this primitive)
         // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
@@ -1402,23 +1469,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         DrawState& s = p.st;
         fill_state(s, prim, ctx, off);
         p.v.assign(queue_.end() - need, queue_.end());
-        if (bits(prim, 4, 1) != 0) {
-            if (mipmapped(s)) {
-                // mipmapping: the levels the primitive's vertices span are read at the kick; the draw picks per pixel
-                const bool two = mip_two(s.tex1);
-                int lo = 3, hi = 0;
-                for (auto it = queue_.end() - need; it != queue_.end(); ++it) {
-                    const int a = mip_level(s.tex1, it->q);
-                    lo = std::min(lo, a);
-                    hi = std::max(hi, two ? a + 1 : a);
-                }
-                mip_textures(p, lo, hi);
-            }
-            // (a texture the backend reads from a frame it holds: not decoded -- a frame's 512 x 448 pixels, again whenever an
-            // upload changed the memory)
-            if (g_tex_frame_hook != nullptr && !mipmapped(s) && g_tex_frame_hook(s.tex0)) p.tex_frame = true;
-            else p.tex = texture_at_kick(s.tex0, s.texa);
-        }
+        kick_textures(p);
         if (!bits(prim, 3, 1))  // flat: the last vertex's colour
             for (Vertex& w : p.v) { w.r = p.v.back().r; w.g = p.v.back().g; w.b = p.v.back().b; w.a = p.v.back().a; }
         p.vu = vu_kick_;
@@ -1432,6 +1483,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         if (sub_drop_) ++sub_dropped_;
         p.fx = fx_now_;
         p.fx_id = fx_id_;
+        if (reader_mode_ == 2 && !vu_kick_) check_one(p);
         sink_prim(p);
     }
     switch (type) {
@@ -1452,6 +1504,7 @@ UploadDoneHook g_upload_done_hook = nullptr;
 
 void Gs::write_reg(uint32_t reg, uint64_t v) {
     reg &= 0x7f;
+    if (reader_ != nullptr && !reading_gif_) reader_->reg(*this, reg, v);  // (a write not of the GIF data: the records', the hand-offs)
     regs_[reg] = v;
     switch (reg) {
     case 0x00: queue_.clear(); break;  // PRIM
@@ -1762,8 +1815,23 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
     if (mirror_ != nullptr) mirror_->gif(p, qwc);
     if (world_gif_ != nullptr) world_gif_(p, qwc);
+    reading_gif_ = true;
+    uint32_t fed = 0;  // (the reader's: the quadwords handed to it so far, a tag's span at a time)
     for (uint32_t i = 0; i < qwc; ++i) {
         const uint8_t* q = p + i * 16;
+        if (reader_ != nullptr && i >= fed) {
+            uint32_t n;
+            if (tag_left_ == 0) {  // (a tag and its data)
+                const uint64_t lo = r64(q);
+                const uint32_t nl = bits(lo, 0, 15), fl = bits(lo, 58, 2), nr = bits(lo, 60, 4) == 0 ? 16 : bits(lo, 60, 4);
+                n = 1 + (fl == 0 ? nl * nr : fl == 1 ? (nl * nr + 1) / 2 : nl);
+            } else {  // (the tag's data left)
+                n = tag_flg_ == 1 ? (tag_left_ + 1) / 2 : tag_left_;
+            }
+            n = std::max(1u, std::min(n, qwc - i));
+            reader_->data(*this, q, n, vu_kick_);
+            fed = i + n;
+        }
         if (tag_left_ == 0) {
             const uint64_t lo = r64(q), hi = r64(q + 8);
             const uint32_t nloop = bits(lo, 0, 15);
@@ -1804,6 +1872,7 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             i += run - 1;
         }
     }
+    reading_gif_ = false;
     flush_run();
 }
 

@@ -7,6 +7,7 @@
 #include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
@@ -1360,6 +1361,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
                              static_cast<unsigned long long>(g_wchain_regs_seen[0]));
         }
         gs.squeeze_frame();
+        mrp::chain_2d_vsync(gs);
         gs::Pcrtc c;
         std::memcpy(&c, d, sizeof c);
         if (g_gs_thread.split()) {
@@ -1768,6 +1770,7 @@ void gpu_install() {
             gs::raster(gs, p);
         }
     });
+    mrp::chain_2d_install(gs);  // (the MRP's 2D: its own reader of the GIF data, mrp/chain_2d.h)
     if (g_backend != nullptr) {
         // (the drawing on its own thread: handed on, then waited for -- the local memory is read / written next)
         gs::set_store_image_hook([](uint32_t bp, uint32_t bw, uint32_t psm) {
