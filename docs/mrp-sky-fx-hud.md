@@ -164,7 +164,7 @@ Above 100 % the 2D is no longer drawn larger and scaled down: it is drawn once a
 
 `RAC2_MRP_2D=native` against `replica` at 100 %, levels 1, 4, 22 and Aranos, 16:9 and 32:9 (the scripted run, as the sky's): every
 picture the same (0.00 % of the pixels off by more than 8). At 50 % (`RAC2_MRP_RENDER_SCALE=50`): the native pictures at the window's
-size, their 2D as at 100 % (the hint box's text, the bolts counter: the same crops), the 3D softer (mean difference with 100 %'s 0.5
+size, their 2D as at 100 % (the hint box's text, the nanotech counter: the same crops), the 3D softer (mean difference with 100 %'s 0.5
 .. 3 of 255, whole frames); the replica's way gives a picture of half the size, its text blurred once scaled to the window.
 
 ### What is not done

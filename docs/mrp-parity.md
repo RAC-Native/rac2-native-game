@@ -74,4 +74,7 @@ time:
 2. The world (tfrag, tie, shrub) drawn by the MRP from its own data, as rac1-native: `world.mrpw`'s templates and the
    ported passes' visible lists, with the MRP's depth and culling (the widened view), not the replica's triangles.
 3. The sky, then the effects back in world space (rac1's `mrp_fx`), then the 2D and the HUD at the window's resolution.
+   Done (docs/mrp-sky-fx-hud.md): the sky drawn from `sky.mrps` in clip space (`RAC2_MRP_SKY`); the particles' billboards their
+   height the widened view's, the effects' producers marked (`RAC2_MRP_FX`); the 2D at the window's resolution whatever the Render
+   Resolution (`RAC2_MRP_2D`). Not done: the effects taken back to world space (rac1's `mrp_fx`), an MRP 2D drawer of its own.
 4. Then the performance: level 22's upload stall (a CT16 target read as T8 on the GPU, docs/mrp-frame.md), Level of Detail.
