@@ -147,3 +147,34 @@ gain). What is left, largest first (docs/profiler.md's tables):
 - **the VU1 stage** (the world's and the mobys' programs) and the game's own thread;
 - **Level of Detail**: the mobys' draw distance needs rac1-native's shadow run to keep the game's state; the ties' levels are
   capped at x4 until the tie program's batches are understood.
+
+## The overdraw: the sky, and the depth test before the shader (measured, not kept)
+
+The 3D target shades about 12 fragments a visible pixel (docs/profiler.md); the sky's shells alone 16 .. 70 million a frame,
+drawn first, under the world. Two ways were measured on level 22 (`RAC2_GPU_PASSES`, 5120 x 1440):
+- **The sky after the opaque world, depth tested** (rac1-native's order). Its bound, the sky not drawn at all: 3.7 ms a vsync. But
+  the order does not allow it here: every world tie is drawn with the GS's blending on (`ABE`; an opaque texel's As 0x80 gives
+  the source alone, an edge's less blends with what is behind -- the sky), and with the alpha test's failing half drawn colour
+  only and no depth (`AFAIL` FB_ONLY / RGB_ONLY: 1,768 of level 22's 1,800 tie groups at vsync 4,200). Drawn later, the sky would
+  either cover those pixels (no depth there) or not be behind their blending. Not done.
+- **The depth test before the fragment shader too** (`VK_AMD_shader_early_and_late_fragment_tests`, which RADV 26.0 has; the GS's
+  depth only grows -- GEQUAL / GREATER --, so the early test drops only what the late one would). With it on every draw the world's
+  ties shaded 33.3 -> 14.2 million fragments, 6.6 -> 3.4 ms. But the pictures lost pixels (level 1, vsync 4,500: 5 % of the
+  picture, a window's inside behind a facade showing the sky), and only from one kind of draw: the alpha test's passing half (it
+  writes the depth and may discard). On the draws that write no depth, or cannot discard, and on the failing halves, the pictures
+  were the same byte for byte -- and the fragments too (33.3 million): the hidden fragments are the passing halves'. A barrier
+  after the game's Z clears (their depth written untested, lower) changed nothing. Not kept; to try again with another driver.
+
+## The mip atlases shared by their content, dead with their decodes
+
+A mipmapped GS texture is drawn from an atlas of its levels (`mip_atlas`), keyed by its levels' decodes. A decode made again
+(the game's uploads: level 4, 5 .. 8 a vsync) made a new atlas -- a new Vulkan image, its memory allocated (`make_image`: 7 % of
+the drawing thread's samples on level 4, `mip_atlas` and `new_texture` 8 % more) -- even with the same texels, and the old one lived
+240 vsyncs unused before its image went back to the pool. Now an atlas is found by its texels (a hash of its levels, once per new
+set of decodes: `atlas_alias_`), and an atlas whose decode is replaced is dead with it, as a texture is (its image back to the pool
+once the GPU is done). `RAC2_MRP_ATLAS_BY_ID=1`: as before (testing).
+
+The pictures: the same, byte for byte (2560 x 720 at 32:9, levels 1, 4, 22 every 300 vsyncs from 3,600). The drawing thread's
+samples on level 4: `mip_atlas` 7.7 -> 1.8 %, `make_image` 7.1 -> 1.3 %; what it then waits for is the GPU (the fence, in
+`begin_slot`). Times (5120 x 1440, the switch on -> off): level 4, 43.0 -> 51.3 vsyncs a second, the drawing 20.3 -> 15.7 ms, the
+GPU 21.5 -> 18.9; level 1, 62.6 -> 59.8 (the drawing 14.1 -> 14.2, the same within the runs' spread).

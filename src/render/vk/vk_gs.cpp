@@ -506,6 +506,11 @@ private:
     std::map<std::uint32_t, Image> depths_;
     std::unordered_map<std::uint64_t, TexEntry> texs_;
     std::vector<std::uint64_t> dead_;                               // texs_ entries replaced, not yet freed
+    // (mip_atlas) the atlases made from a decode, by its id: dead with it once a newer decode replaces it
+    std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> atlas_of_;
+    // (mip_atlas) an atlas by its levels' decodes -> its key in texs_, by its content: decodes made again with the same texels share it
+    std::unordered_map<std::uint64_t, std::uint64_t> atlas_alias_;
+    std::uint64_t st_atlas_made_ = 0, st_atlas_shared_ = 0;
     std::unordered_map<std::uint32_t, std::vector<Image>> tex_pool_;  // freed texture images by size, for reuse
     std::size_t tex_pooled_ = 0;
     void reclaim_textures(bool all_old);
@@ -1521,11 +1526,69 @@ Image* VkGs::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& 
     }
     w = bw + right;
     h = std::max(bh, col);
-    auto it = texs_.find(key);
-    if (it != texs_.end()) {
+    static const bool by_id = [] {  // (testing, RAC2_MRP_ATLAS_BY_ID=1: an atlas by its decodes only, as before)
+        const char* e = std::getenv("RAC2_MRP_ATLAS_BY_ID");
+        return e != nullptr && std::atoi(e) != 0;
+    }();
+    if (by_id) {
+        auto it = texs_.find(key);
+        if (it != texs_.end()) {
+            it->second.last = serial_;
+            return &it->second.img;
+        }
+    } else if (auto al = atlas_alias_.find(key); al != atlas_alias_.end()) {
+        auto it = texs_.find(al->second);
+        if (it != texs_.end()) {
+            it->second.last = serial_;
+            it->second.dead = false;
+            return &it->second.img;
+        }
+        atlas_alias_.erase(al);
+    }
+    // (its levels' texels: an atlas of the same content made from other decodes is this one)
+    std::uint64_t ck = 0xcbf29ce484222325ull ^ (static_cast<std::uint64_t>(w) << 32 | h);
+    auto mix = [&ck](const gs::TexImage& t) {
+        for (std::uint32_t v : t.px) ck = (ck ^ v) * 0x100000001b3ull;
+        ck = (ck ^ static_cast<std::uint64_t>(t.w) << 20 ^ static_cast<std::uint64_t>(t.h)) * 0x9e3779b97f4a7c15ull;
+    };
+    if (!by_id) {
+        mix(t0);
+        for (int i = 0; i < p.mip_n; ++i) mix(*p.mip_tex[i]);
+    }
+    ck = (ck >> 2) | 1ull << 62 | 1ull << 63;
+    if (by_id) ck = key;
+    if (atlas_alias_.size() > 65536) atlas_alias_.clear();
+    if (!by_id) atlas_alias_[key] = ck;
+    if (auto it = texs_.find(ck); !by_id && it != texs_.end()) {
+        ++st_atlas_shared_;
         it->second.last = serial_;
+        it->second.dead = false;
         return &it->second.img;
     }
+    ++st_atlas_made_;
+    key = ck;
+    // (a level's decode that replaces another: the atlases made from that one are dead -- their images back to the pool once the GPU is
+    // done with them, not after 240 vsyncs unused; then this one's noted)
+    auto replaced = [&](const gs::TexImage& t) {
+        if (t.prev == 0) return;
+        auto a = atlas_of_.find(t.prev);
+        if (a == atlas_of_.end()) return;
+        for (std::uint64_t k : a->second) {
+            auto d = texs_.find(k);
+            if (d != texs_.end() && !d->second.dead) {
+                d->second.dead = true;
+                dead_.push_back(k);
+            }
+        }
+        atlas_of_.erase(a);
+    };
+    if (!by_id) {
+        replaced(t0);
+        for (int i = 0; i < p.mip_n; ++i) replaced(*p.mip_tex[i]);
+    }
+    if (atlas_of_.size() > 65536) atlas_of_.clear();  // (stale notes: their atlases age out as before)
+    atlas_of_[t0.id].push_back(key);
+    for (int i = 0; i < p.mip_n; ++i) atlas_of_[p.mip_tex[i]->id].push_back(key);
     std::vector<std::uint32_t> px(static_cast<std::size_t>(w) * h, 0);
     auto put = [&](const gs::TexImage& t, std::uint32_t x0, std::uint32_t y0, std::uint32_t lw, std::uint32_t lh) {
         if (t.px.size() < static_cast<std::size_t>(t.w) * t.h) return;
