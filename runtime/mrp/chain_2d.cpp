@@ -52,6 +52,13 @@ public:
                 reg_ = 0;
                 if (flg_ == 0 && bits(lo, 46, 1) != 0) write(gs, 0x00, bits(lo, 47, 11));
                 left_ = flg_ == 0 || flg_ == 1 ? nloop * nreg_ : nloop;
+                // (a VU1 program's ST, RGBAQ, XYZF2 triangles, all here: made at once, as the replica's packed_tris makes them)
+                if (flg_ == 0 && nreg_ == 3 && (regs_list_ & 0xfff) == 0x412 && nloop != 0 && vu && gs.packed_ok() && queue_.empty() &&
+                    ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) && static_cast<uint64_t>(i) + 1 + 3ull * nloop <= qwc) {
+                    packed_tris(gs, q + 16, nloop);
+                    i += 3 * nloop;
+                    left_ = 0;
+                }
                 continue;
             }
             if (flg_ == 0) {
@@ -73,13 +80,46 @@ public:
         }
     }
     void reg(gs::Gs& gs, uint32_t r, uint64_t v) override {
-        const bool vu = vu_;
-        vu_ = true;  // (not the 2D's: a record's writes)
+        record_ = true;  // (a record's writes: not drawn here)
         write(gs, r, v);
-        vu_ = vu;
+        record_ = false;
     }
 
 private:
+    void packed_tris(gs::Gs& gs, const uint8_t* q, uint32_t nloop) {
+        const uint64_t prim = bits(regs_[0x1a], 0, 1) != 0 ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+        const int ctx = static_cast<int>(bits(prim, 9, 1));
+        const uint64_t off = regs_[0x18 + ctx];
+        const float ox = static_cast<float>(bits(off, 0, 16)), oy = static_cast<float>(bits(off, 32, 16));
+        const bool strip = (regs_[0x00] & 7) == 4;
+        fv_.resize(nloop);
+        fadc_.resize(nloop);
+        gs::Vertex c = cur_;
+        for (uint32_t i = 0; i < nloop; ++i, q += 48) {
+            c.s = f32(r32(q)), c.t = f32(r32(q + 4)), c.q = f32(r32(q + 8));
+            c.r = q[16], c.g = q[20], c.b = q[24], c.a = q[28];
+            const uint32_t w2 = r32(q + 40), w3 = r32(q + 44);
+            gs::Vertex& v = fv_[i];
+            v = c;
+            v.x = (static_cast<float>(r32(q + 32) & 0xffff) - ox) / 16.0f;
+            v.y = (static_cast<float>(r32(q + 36) & 0xffff) - oy) / 16.0f;
+            v.z = (w2 >> 4) & 0xffffff;
+            v.fog = static_cast<uint8_t>((w3 >> 4) & 0xff);
+            fadc_[i] = ((w3 >> 15) & 1) != 0;
+        }
+        const uint8_t* l = q - 48 + 16;
+        cur_ = c;
+        regs_[0x01] = l[0] | (l[4] << 8) | (l[8] << 16) | (static_cast<uint64_t>(l[12]) << 24);
+        const uint32_t ntri = strip ? (nloop >= 3 ? nloop - 2 : 0) : nloop / 3;
+        for (uint32_t t = 0; t < ntri; ++t) {
+            const uint32_t i = strip ? t : 3 * t;
+            if (fadc_[i + 2]) continue;
+            emit(gs, prim, ctx, off, fv_.begin() + i, 3, 3, false);
+        }
+        // (the vertices a slow kick would have left queued: a strip's last two, a list's unfinished triangle)
+        const uint32_t keep = strip ? std::min(nloop, 2u) : nloop % 3;
+        queue_.assign(fv_.end() - keep, fv_.end());
+    }
     void packed(gs::Gs& gs, const uint8_t* q, uint32_t d) {
         const uint32_t w0 = r32(q), w1 = r32(q + 4), w2 = r32(q + 8), w3 = r32(q + 12);
         switch (d) {
@@ -157,7 +197,18 @@ private:
         default: queue_.clear(); return;
         }
         if (static_cast<int>(queue_.size()) < need) return;
-        if (draw && type != 0 && !vu_) {
+        if (draw && type != 0 && !record_) emit(gs, prim, ctx, off, queue_.end() - need, need, assembled, true);
+        switch (type) {
+        case 2: queue_.erase(queue_.begin(), queue_.end() - 1); break;
+        case 4: queue_.erase(queue_.begin()); break;
+        case 5: queue_.erase(queue_.begin() + 1); break;
+        default: queue_.clear(); break;
+        }
+    }
+    // a primitive drawn: its state from the reader's registers, its vertices, its textures from the local memory, the wide
+    // picture's rules, the marks; into the drawing (or the check)
+    void emit(gs::Gs& gs, uint64_t prim, int ctx, uint64_t off, std::vector<gs::Vertex>::const_iterator v0, int need, int assembled, bool frame_hook) {
+        {
             gs::Primitive& p = p_;
             p = gs::Primitive{};
             p.type = assembled;
@@ -179,20 +230,17 @@ private:
             s.fogcol = regs_[0x3d];
             s.dthe = regs_[0x45];
             s.xyoffset = off;
-            p.v.assign(queue_.end() - need, queue_.end());
-            gs.kick_textures(p);  // (the local memory: game state)
+            p.v.assign(v0, v0 + need);
+            gs.kick_textures(p, frame_hook);  // (the local memory: game state)
             if (bits(prim, 3, 1) == 0)  // flat: the last vertex's colour
                 for (gs::Vertex& w : p.v) w.r = p.v.back().r, w.g = p.v.back().g, w.b = p.v.back().b, w.a = p.v.back().a;
+            p.vu = vu_;
+            p.vu_start = vu_ ? gs.vu_start() : 0;
             gs.squeeze(p);  // (the wide picture's 2D rules)
+            p.moby = gs.moby_kick();
             p.fx = gs.fx_kind();
             if (chain_2d_mode() == 2) gs.check_2d(std::move(p));
             else gs.emit_2d(p);
-        }
-        switch (type) {
-        case 2: queue_.erase(queue_.begin(), queue_.end() - 1); break;
-        case 4: queue_.erase(queue_.begin()); break;
-        case 5: queue_.erase(queue_.begin() + 1); break;
-        default: queue_.clear(); break;
         }
     }
 
@@ -201,8 +249,10 @@ private:
     std::vector<gs::Vertex> queue_;
     uint32_t left_ = 0, flg_ = 0, nreg_ = 1, reg_ = 0;
     uint64_t regs_list_ = 0;
-    bool vu_ = false;
+    bool vu_ = false, record_ = false;
     gs::Primitive p_;
+    std::vector<gs::Vertex> fv_;
+    std::vector<bool> fadc_;
 };
 
 Reader g_reader;
@@ -229,8 +279,9 @@ void chain_2d_install(gs::Gs& gs) {
 void chain_2d_vsync(gs::Gs& gs) {
     static uint64_t n = 0;
     if (chain_2d_mode() != 2 || ++n % 600 != 0) return;
-    std::fprintf(stderr, "[mrp-2d] check: %llu primitives of the 2D compared, %llu different; the replica's without the reader's %llu\n",
-                 (unsigned long long)gs.check_counts(0), (unsigned long long)gs.check_counts(1), (unsigned long long)gs.check_counts(3));
+    std::fprintf(stderr, "[mrp-2d] check: %llu kicked primitives compared, %llu different; the replica's without the reader's %llu, the reader's left %llu\n",
+                 (unsigned long long)gs.check_counts(0), (unsigned long long)gs.check_counts(1), (unsigned long long)gs.check_counts(3),
+                 (unsigned long long)gs.check_counts(2));
 }
 
 }  // namespace rac2::mrp

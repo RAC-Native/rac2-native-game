@@ -205,15 +205,19 @@ the GS state machine every primitive is kicked with. The world's state is the MR
   frame and its passes over it, the EE's 3D (water, the Z clears) -- with its state, its texture from the local memory
   (`Gs::kick_textures`), the wide picture's 2D rules (`Gs::squeeze`, docs/widescreen.md) and the effect producer's mark, into the
   drawing in the replica's place (`Gs::emit_2d`). The replica no longer makes those primitives (no state taken, no texture decoded).
-- **What stays the replica's**: the uploads into the local memory and its decodes (game state, as rac1's `gs_memory`), the VU1
-  programs' kicks (the effects, the moby program's clipping start) and the records' kicks, whose state the moby records still take
-  from the replica's register file.
+- **The VU1 programs' kicks too** (the effects, the moby program's clipping start, the EE's 3D through VU1): drawn from the reader
+  as well. A program's tag of ST, RGBAQ, XYZF2 triangles whole in its transfer is made at once, as the replica's `packed_tris` makes
+  it (the same conditions; its textures decoded without the frame hook; the queue left as a slow kick leaves it). The particles'
+  billboards (see "The effects") are the reader's primitives, through the same sink. The replica makes no kicked primitive any more.
+- **What stays the replica's**: the uploads into the local memory and its decodes (game state, as rac1's `gs_memory`), and the
+  records (ties, shrubs, tfrags, moby chunks: `Gs::tie_draw` / `tfrag_draw`), whose state the moby records still take from the
+  replica's register file.
 
 ### The check
 
-`RAC2_MRP_CHAIN_CHECK=1` (testing, rac1's `RAC1_MRP_CHAIN_CHECK`): the replica's primitives drawn, each one not kicked by a VU1
-program compared with the reader's next, field by field (type, the drawing state, every vertex, the texture -- the same decode or
-the same texels --, the mip levels, the marks); a line every 600 vsyncs, the first 20 differences printed.
+`RAC2_MRP_CHAIN_CHECK=1` (testing, rac1's `RAC1_MRP_CHAIN_CHECK`): the replica's primitives drawn, each kicked one compared with the
+reader's next, field by field (type, the drawing state, every vertex, the texture -- the same decode or the same texels --, the mip
+levels, the marks); a line every 600 vsyncs (the reader's left over counted), the first 20 differences printed.
 
 | | vsyncs | the 2D's primitives compared | different | the replica's without the reader's |
 |---|---|---|---|---|
@@ -222,14 +226,24 @@ the same texels --, the mip levels, the marks); a line every 600 vsyncs, the fir
 | level 22 | 4,500 | 2,143,125 | 0 | 0 |
 | Aranos (level 0, no warp) | 7,000 | 5,210,070 | 0 | 0 |
 
-(32:9, 2560 x 720.) The pictures, `RAC2_MRP_CHAIN=mrp` against `replica` (the scripted run, levels 1, 4, 22, Aranos, 16:9 and 32:9,
-42 pictures): byte for byte the same. The runs' times the same (level 1 16 s / 16 s, Aranos 32 s / 31 s).
+(32:9, 2560 x 720; the 2D alone.) With the VU1 programs' kicks:
+
+| | vsyncs | kicked primitives compared | different | the replica's without the reader's / the reader's left |
+|---|---|---|---|---|
+| level 1 | 4,200 | 3,842,761 | 0 | 0 / 0 |
+| level 4 | 4,500 | 3,152,611 | 0 | 0 / 0 |
+| level 22 | 4,500 | 2,421,954 | 0 | 0 / 0 |
+| Aranos | 7,000 | 8,741,123 | 0 | 0 / 0 |
+
+The pictures, `RAC2_MRP_CHAIN=mrp` against `replica` (the scripted run, levels 1, 4, 22, Aranos, 16:9 and 32:9,
+42 pictures): byte for byte the same, the 2D alone and with the VU1 programs' kicks. The runs' times the same (level 1 16 s / 17 s,
+Aranos 28 s / 28 s).
 
 ### What is not rac1's yet
 
-- The replica still reads the data alongside (for the uploads, and the state of the 3D it kicks); rac1's reader is the only one.
+- The replica still reads the data alongside (for the uploads and the records' state); rac1's reader is the only one.
 - The 2D is drawn by VkGs's MRP paths (its targets at the window's resolution, the copies from the MRP's targets, the in-place passes,
   the T8 textures inside a frame) -- not by a drawer of its own as rac1's `mrp_2d`: no glyph cells (rac1's #76), no render targets of
   the menus' pictures at a larger scale (`RAC1_2D_RT_SCALE`). rac1's texture churn fix (3a68baf) concerns its own caches; VkGs's are
   its own.
-- The effects (the VU1 programs' kicks) are still the replica's primitives (see "The effects").
+- The effects are the reader's primitives at their GS positions, not taken back to world space (see "The effects").

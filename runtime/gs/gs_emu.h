@@ -224,13 +224,16 @@ public:
     // reader's (check_2d). The reader calls back for what is game state or the 2D's rules: the textures from the local memory
     // (kick_textures), the wide picture's rules (squeeze), the producer marked (fx_kind), the sink (emit_2d)
     void set_gif_reader(GifReader* r, int mode) { reader_ = r; reader_mode_ = r != nullptr ? mode : 0; }
-    void kick_textures(Primitive& p);
+    void kick_textures(Primitive& p, bool frame_hook = true);
+    // (the reader) a VU1 program's triangle tag is made at once here (packed_tris: its textures without the frame hook)
+    bool packed_ok() const;
+    uint32_t vu_start() const { return vu_start_; }
     void squeeze(Primitive& p) { squeeze_2d(p); }
     uint8_t fx_kind() const { return fx_now_; }
     void emit_2d(Primitive& p);
     void check_2d(Primitive&& p) { check_q_.push_back(std::move(p)); }
     // (testing, mode 2) the comparisons so far: primitives compared, different, the reader's left over, the replica's without one
-    uint64_t check_counts(int k) const { return check_n_[k & 3]; }
+    uint64_t check_counts(int k) const { return (k & 3) == 2 ? check_q_.size() : check_n_[k & 3]; }
     void drop_snapshots() {
         tex_snaps_.clear();
         last_snap_ = nullptr;

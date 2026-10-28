@@ -1083,6 +1083,22 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
             }
         }
         if (in_run && lo == key_lo && hi == key_hi && run_open_ && run_.v.size() < kRunMax) {
+            if (reader_mode_ == 2) {  // (the check: this triangle as a primitive of its own)
+                Primitive c;
+                c.type = 3;
+                c.st = run_.st;
+                c.tex = run_.tex;
+                c.tex_frame = run_.tex_frame;
+                c.mip_lo = run_.mip_lo;
+                c.mip_n = run_.mip_n;
+                std::memcpy(c.mip_tex0, run_.mip_tex0, sizeof c.mip_tex0);
+                c.vu = run_.vu;
+                c.fx = run_.fx;
+                c.v.assign(fv_.begin() + i, fv_.begin() + i + 3);
+                if (flat)
+                    for (Vertex& w : c.v) { w.r = fv_[i + 2].r; w.g = fv_[i + 2].g; w.b = fv_[i + 2].b; w.a = fv_[i + 2].a; }
+                check_one(c);
+            }
             const size_t at = run_.v.size();
             run_.v.insert(run_.v.end(), fv_.begin() + i, fv_.begin() + i + 3);
             if (flat)
@@ -1122,6 +1138,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
         if (sub_drop_) ++sub_dropped_;
         p.fx = fx_now_;
         p.fx_id = fx_id_;
+        if (reader_mode_ == 2) check_one(p);
         sink_prim(p);
         in_run = true;
         key_lo = lo;
@@ -1367,7 +1384,7 @@ void Gs::packed_tris_check(const uint8_t* q, uint32_t nloop) {
 
 // a kicked primitive's textures, its state and vertices made: mipmapped, the levels its vertices span (the draw picks per pixel);
 // else its texture as the local memory holds it now -- or none, read by the backend from a frame it holds
-void Gs::kick_textures(Primitive& p) {
+void Gs::kick_textures(Primitive& p, bool frame_hook) {
     const DrawState& s = p.st;
     if (bits(s.prim, 4, 1) == 0) return;
     if (mipmapped(s)) {
@@ -1382,9 +1399,10 @@ void Gs::kick_textures(Primitive& p) {
     }
     // (a texture the backend reads from a frame it holds: not decoded -- a frame's 512 x 448 pixels, again whenever an upload changed
     // the memory)
-    if (g_tex_frame_hook != nullptr && !mipmapped(s) && g_tex_frame_hook(s.tex0)) p.tex_frame = true;
+    if (frame_hook && g_tex_frame_hook != nullptr && !mipmapped(s) && g_tex_frame_hook(s.tex0)) p.tex_frame = true;
     else p.tex = texture_at_kick(s.tex0, s.texa);
 }
+
 
 // (the MRP's 2D) the reader's primitive into the sink, in the place of the replica's (kick_'s storage, as sink_prim takes it)
 void Gs::emit_2d(Primitive& p) {
@@ -1449,7 +1467,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
     default: queue_.clear(); return;
     }
     if (static_cast<int>(queue_.size()) < need) return;
-    if (draw && type != 0 && reader_mode_ == 1 && !vu_kick_) draw = false;  // (the MRP's 2D: the reader's primitive drawn instead)
+    if (draw && type != 0 && reader_mode_ == 1) draw = false;  // (the MRP's reader: its primitive drawn instead)
     if (draw && type != 0) {
         if (scr_prim_ >= 0) screen_picture();  // (the frame's picture put back before this primitive)
         // (with a sink, one primitive reused: its vertices' storage kept, no allocation per kick)
@@ -1483,7 +1501,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
         if (sub_drop_) ++sub_dropped_;
         p.fx = fx_now_;
         p.fx_id = fx_id_;
-        if (reader_mode_ == 2 && !vu_kick_) check_one(p);
+        if (reader_mode_ == 2) check_one(p);
         sink_prim(p);
     }
     switch (type) {
@@ -1497,6 +1515,7 @@ void Gs::vertex_kick(const Vertex& vin, bool draw) {
 bool g_xfer_trace = false;
 RaceCheck g_race_check = nullptr;
 int g_packed_tris = std::getenv("RAC2_PACKED_TRIS") == nullptr ? 1 : std::atoi(std::getenv("RAC2_PACKED_TRIS"));  // (testing: 0 the quadword loop, 2 both, compared)
+bool Gs::packed_ok() const { return g_packed_tris != 0 && batch_runs_ && prim_sink_ && scr_prim_ < 0; }
 namespace {
 UploadHook g_upload_hook = nullptr;
 UploadDoneHook g_upload_done_hook = nullptr;
@@ -1844,7 +1863,7 @@ void Gs::gif(const uint8_t* p, uint32_t qwc) {
             // the data's size: PACKED nloop x nreg quadwords, REGLIST nloop x nreg double words, IMAGE nloop quadwords
             tag_left_ = tag_flg_ == 0 ? nloop * tag_nreg_ : tag_flg_ == 1 ? nloop * tag_nreg_ : nloop;
             // ST, RGBAQ, XYZF2 vertices of a VU program's triangles, all here: made at once
-            if (tag_flg_ == 0 && tag_nreg_ == 3 && (tag_regs_ & 0xfff) == 0x412 && nloop != 0 && g_packed_tris && batch_runs_ && prim_sink_ &&
+            if (tag_flg_ == 0 && tag_nreg_ == 3 && (tag_regs_ & 0xfff) == 0x412 && nloop != 0 && g_packed_tris && batch_runs_ && prim_sink_ && reader_mode_ != 1 &&
                 vu_kick_ && scr_prim_ < 0 && queue_.empty() && ((regs_[0x00] & 7) == 3 || (regs_[0x00] & 7) == 4) &&
                 static_cast<uint64_t>(i) + 1 + 3ull * nloop <= qwc) {
                 if (g_packed_tris == 2) packed_tris_check(q + 16, nloop);
