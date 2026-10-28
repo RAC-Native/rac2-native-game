@@ -228,6 +228,9 @@ public:
     void set_output_size(int w, int h) override {
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
     }
+    void set_render_scale(float pc) override {
+        want_pc_.store(static_cast<std::uint32_t>(std::lround(std::clamp(pc, 0.25f, 2.0f) * 100.0f)));
+    }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
     void upload_bytes(gs::Gs&, std::uint32_t lo, const std::uint8_t* p, std::uint32_t n) override {
@@ -395,7 +398,15 @@ private:
     // (the MRP's frame at the window's resolution) set_output_size's box (w | h << 16; 0 none: the replica's scale); the
     // targets' scale now (0 none yet), and since which vsync the box or the display's size asked for another
     std::atomic<std::uint32_t> want_out_{0};
-    float mrp_sx_ = 0, mrp_sy_ = 0;
+    std::atomic<std::uint32_t> want_pc_{100};  // (set_render_scale, percent)
+    float mrp_sx_ = 0, mrp_sy_ = 0;  // (the window's: the 2D's)
+    float mrp_pc_ = 1.0f;            // (the 3D's share: its targets at mrp_sx_ times it)
+    // RAC2_MRP_2D=native (the default with the MRP): a target the 3D is drawn into at the 3D's scale, the others -- the shown buffer:
+    // the 3D's copy and the 2D -- at the window's; replica (or 0): every target at the 3D's (the 2D at the Render Resolution)
+    const bool mrp_2d_native_ = [] {
+        const char* e = std::getenv("RAC2_MRP_2D");
+        return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
+    }();
     std::uint64_t mrp_out_ = 0, mrp_out_new_ = 0;  // (the box | the display's size << 32 that the scale follows; the last one seen)
     std::uint64_t mrp_out_since_ = 0;
     // (the MRP's last picture, its frame buffer and size: shown again while that buffer is, undrawn since)
@@ -1151,8 +1162,10 @@ Rt* VkGs::mrp_target(const Rt& like) {
     MrpTarget& t = mrp_targets_[like.fbp];
     // (its size: the frame buffer's at the MRP's scale -- the window's, or the replica's before the window gave one)
     const std::uint32_t gw = std::max(1u, like.fbw) * 64;
-    const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_)) : like.color.w;
-    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * t.ky)) : like.color.h;
+    // (the 3D's targets at the Render Resolution; the 2D's at the window's)
+    const float pc = !mrp_2d_native_ || mrp_3d_fbps_.count(like.fbp) != 0 ? mrp_pc_ : 1.0f;
+    const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_ * pc)) : like.color.w;
+    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * pc * t.ky)) : like.color.h;
     if (t.rt == nullptr || t.rt->color.w != w || t.rt->color.h != h) {
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
@@ -3387,7 +3400,10 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 static const char* const out_env = std::getenv("RAC2_MRP_OUTPUT");  // (testing, no window: <w>x<h>)
                 if (out_env != nullptr)
                     if (const char* x = std::strchr(out_env, 'x')) set_output_size(std::atoi(out_env), std::atoi(x + 1));
-                const std::uint64_t out = want_out_.load() | static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h) << 48;
+                static const char* const pc_env = std::getenv("RAC2_MRP_RENDER_SCALE");  // (testing, no window: the Render Resolution, percent)
+                if (pc_env != nullptr) set_render_scale(static_cast<float>(std::atoi(pc_env)) / 100.0f);
+                const std::uint32_t pc = want_pc_.load();
+                const std::uint64_t out = (want_out_.load() | static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h) << 48) ^ static_cast<std::uint64_t>(pc) << 56;
                 if (out != mrp_out_new_) {
                     mrp_out_new_ = out;
                     mrp_out_since_ = vsyncs_;
@@ -3396,8 +3412,9 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     mrp_out_ = out;
                     mrp_sx_ = std::clamp(static_cast<float>(out & 0xffff) / static_cast<float>(w), 0.25f, 16.0f);
                     mrp_sy_ = std::clamp(static_cast<float>(out >> 16 & 0xffff) / static_cast<float>(h), 0.25f, 16.0f);
-                    std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f)\n", static_cast<unsigned>(out & 0xffff),
-                                 static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_);
+                    mrp_pc_ = static_cast<float>(pc) / 100.0f;
+                    std::fprintf(stderr, "[mrp] its frame at %ux%u (the display's %dx%d: %.3f x %.3f), its 3D at %u %%\n", static_cast<unsigned>(out & 0xffff),
+                                 static_cast<unsigned>(out >> 16 & 0xffff), w, h, mrp_sx_, mrp_sy_, pc);
                 }
             }
             // (the MRP's frame: its target for this frame buffer, when drawn since it was last shown, is the picture)

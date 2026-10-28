@@ -22,6 +22,9 @@ public:
     virtual void set_scale(int n) { (void)n; }
     // The window's picture box in pixels, from any thread (the MRP's frame, RAC2_RENDERER=mrp, is drawn at that size).
     virtual void set_output_size(int w, int h) { (void)w, (void)h; }
+    // The 3D's share of that box (Options > Graphics > Render Resolution, 0.5 .. 2), from any thread: the MRP draws its 3D at the box
+    // times it and its 2D at the box (docs/mrp-sky-fx-hud.md, "The 2D")
+    virtual void set_render_scale(float pc) { (void)pc; }
     // The MRP's textures (Options > Graphics > Texture Detail), from any thread: true the full ones (every exported mip, the
     // level from the screen), false the GS's (RAC2_MRP_MIP=faithful wins).
     virtual void set_full_textures(bool on) { (void)on; }

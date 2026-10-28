@@ -132,3 +132,46 @@ pictures, `RAC2_MRP_FX=native` against `replica`, as the sky's (levels 1, 4, 22,
 of the pixels off by more than 8; in every crop of the worst tiles the difference is the billboards: round glows, sparks and puffs
 of smoke where the replica's were flat (the blaster's muzzle flash on level 1, the lamps' halos on level 4, an explosion's fire and
 smoke on Aranos at 6,150 and 6,450). Nothing moved; level 22's frames have no billboards in view.
+
+## The 2D and the HUD
+
+`RAC2_MRP_2D=native` (the default with `RAC2_RENDERER=mrp`; the debug menu's Rendering tab, "2D: at the window's resolution");
+`RAC2_MRP_2D=replica` (or 0) as before.
+
+### Where it stood
+
+The 2D (the HUD, the menus, the text, the fades) is the GS replica's primitives, drawn into the MRP's target of the frame buffer
+they go to, at that target's scale (docs/mrp-frame.md, "The 2D on top"): not at the GS's 512 x 448 stretched, but at the MRP's
+resolution -- which was the 3D's: the window's picture box times Options > Graphics > Render Resolution. At 100 % (the default)
+that is the window's; below it the HUD and the text were as soft as the 3D (at 50 %, every glyph drawn on a quarter of the pixels
+and scaled up), above it drawn larger and scaled down. In a wide view the 2D keeps its 4:3 shape (docs/widescreen.md: narrowed about
+the frame's centre, the side elements moved toward the picture's sides by Options > Graphics > HUD).
+
+### What the native 2D does
+
+As rac1-native's (its docs/rendering.md, "Render scale": the 3D at the Render Resolution, the effects and the 2D at the window's):
+- the host gives VkGs the window's picture box and the Render Resolution apart (`set_output_size`, `set_render_scale`; headless
+  `RAC2_MRP_OUTPUT` and `RAC2_MRP_RENDER_SCALE=<percent>`, testing);
+- a frame buffer the 3D is drawn into (the game's back buffer, block 0x1e80 on the levels) has its MRP target at the 3D's scale, the
+  box times the Render Resolution; every other one (the shown buffer: the game's copy of its 3D, then the 2D) at the window's. The
+  game's copy samples the 3D's target at its own scale (bilinear, `rt_sx`), so the 3D is scaled to the window there and the 2D
+  drawn after it at the window's pixels; the published picture is the shown target's, at the window's size.
+
+A buffer the game draws 3D into and shows without a copy keeps the 3D's scale, its 2D with it (none such on the levels checked).
+Above 100 % the 2D is no longer drawn larger and scaled down: it is drawn once at the window's pixels.
+
+### How it was checked
+
+`RAC2_MRP_2D=native` against `replica` at 100 %, levels 1, 4, 22 and Aranos, 16:9 and 32:9 (the scripted run, as the sky's): every
+picture the same (0.00 % of the pixels off by more than 8). At 50 % (`RAC2_MRP_RENDER_SCALE=50`): the native pictures at the window's
+size, their 2D as at 100 % (the hint box's text, the bolts counter: the same crops), the 3D softer (mean difference with 100 %'s 0.5
+.. 3 of 255, whole frames); the replica's way gives a picture of half the size, its text blurred once scaled to the window.
+
+### What is not done
+
+- **The weapon's icon** (a 3D model in the HUD's top right, from the 3D's packets): still not narrowed (docs/widescreen.md, Limits); it
+  does not appear in the scripted run, so it was not looked at here.
+- **The glyphs' sampling in their cells** (rac1-native's issue #76: a glyph scaled up blends the font texture's neighbours at its edges):
+  not seen at 2560 x 720 or 1920 x 1080 (the text crops are clean); not done.
+- The 2D is still the replica's primitives in the MRP's target, not read from the chain by an MRP 2D drawer of its own (rac1-native's
+  `mrp_2d`).

@@ -175,6 +175,7 @@ const char* const kMobysNative[] = {"replica (the records' vertices, the CPU's)"
 const char* const kWorldNative[] = {"replica (the records at the GS's positions)", "native (the MRP's projection and clipping)"};
 const char* const kSkyNative[] = {"replica (the EE's triangles at the GS's positions)", "native (sky.mrps in the MRP's projection)"};
 const char* const kFxNative[] = {"replica (the particles sized by the horizontal scale)", "native (their height the view's)"};
+const char* const k2dNative[] = {"replica (the 2D at the Render Resolution)", "native (the 2D at the window's)"};
 const char* const kMobyDraw[] = {"off (the packets kicked)", "on", "off, each packet checked against its record's"};
 const StartSwitch kStartSwitches[] = {
     {"Ties: drawn from templates and records", "RAC2_MRP_TIE", 1, kTie, 3},
@@ -188,6 +189,7 @@ const StartSwitch kStartSwitches[] = {
     {"World: drawn natively by the MRP", "RAC2_MRP_WORLD", -1, kWorldNative, 2},
     {"Sky: drawn natively by the MRP", "RAC2_MRP_SKY", -1, kSkyNative, 2},
     {"Effects: in the widened view's shape", "RAC2_MRP_FX", -1, kFxNative, 2},
+    {"2D: at the window's resolution", "RAC2_MRP_2D", -1, k2dNative, 2},
     {"VU1 hand ports (all)", "RAC2_VU1_HAND", 1, kOnOff, 2},
     {"GS: triangles of one state as one run", "RAC2_GS_RUNS", 1, kOnOff, 2},
     {"GS: a VU program's triangle tags at once", "RAC2_PACKED_TRIS", 1, kOnOff, 2},

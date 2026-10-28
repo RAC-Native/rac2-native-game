@@ -871,7 +871,8 @@ int run(const Options& opt) {
                             const float bw = wide ? static_cast<float>(wh) * aspect : static_cast<float>(ww);
                             const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
                             const float pc = static_cast<float>(Settings::kRenderScales[std::clamp(settings.render_scale, 0, 6)]) / 100.0f;
-                            gpu_gs->set_output_size(static_cast<int>(bw * pc + 0.5f), static_cast<int>(bh * pc + 0.5f));
+                            gpu_gs->set_output_size(static_cast<int>(bw + 0.5f), static_cast<int>(bh + 0.5f));
+                            gpu_gs->set_render_scale(pc);
                             // the replica's: the nearest whole multiple of the GS's 448 lines (with the MRP too: what it draws into
                             // textures and the frames the MRP does not draw -- the menus' pictures, the main menu -- are its)
                             static const bool fixed = std::getenv("RAC2_SCALE") != nullptr;
