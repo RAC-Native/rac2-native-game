@@ -107,6 +107,9 @@ public:
     // frame's left (1) or right (2) side, moved toward the wide picture's side (set_hud_widen); to the HUD where it is
     // (3: narrowed with the 2D whatever their depth test, as the HUD's 3D models); or to no HUD element (0)
     void set_hud_side(uint8_t side) { hud_side_ = side; }
+    // Host (the MRP's effects, mrp/fx_native.h, in the GIF data's order): the primitives that follow are effect producer `kind`'s
+    // (Primitive::fx; 0 none). A producer whose primitives are the world's (mrp::fx_world) is not narrowed with the 2D
+    void set_fx_kind(uint8_t kind) { fx_now_ = kind; }
     uint8_t hud_side() const { return hud_side_; }
     // Host: the frame the game draws into (block `bp`, `bw` x 64 pixels wide, `h` rows, CT32; bw 0: none). The GS
     // replica draws no pixels into its memory (the host draws its primitives), so an IMAGE transfer into the frame - the game
@@ -285,6 +288,13 @@ private:
     void chain_walk(uint32_t tag, uint32_t end, Mem&& mem);
     void vertex_kick(const Vertex& v, bool draw);
     void squeeze_2d(Primitive& p);
+    // (the MRP's effects, mrp/fx_native.h) a particle's quad, its two triangles: their height follows the view's (sink_prim)
+    Primitive part_;
+    bool part_open_ = false;
+    void flush_part();
+    void emit_part();
+    void sink_prim_(Primitive& p);
+    void squeeze_2d_(Primitive& p);
     void packed(const uint8_t* q, uint32_t reg);
     void image_data(const uint8_t* p, uint32_t bytes);
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
@@ -342,6 +352,7 @@ private:
     Primitive run_;           // (batch_runs_: the triangles of one state so far, not handed on yet)
     bool run_open_ = false, batch_runs_ = false;
     void flush_run() {
+        flush_part();
         if (!run_open_) return;
         run_open_ = false;
         prim_sink_(run_);

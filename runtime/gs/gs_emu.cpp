@@ -4,6 +4,7 @@
 #include <runtime/vu/vu1.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/mrp/tfrag_mrp.h>
+#include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
 
@@ -661,7 +662,43 @@ float hud_squeeze() { return g_hud_squeeze.load(std::memory_order_relaxed); }
 // depth tested at the world's depths (its particles: the HUD's boxes are tested at the front; not the HUD's own
 // elements, rc::hud_side_at), and the draw states whose primitives together reached past both of the screen's sides
 // last frame (the fog: the world's effects the EE draws in pieces).
+namespace {
+// (testing, RAC2_MRP_FX_STATS=1: every 600 vsyncs, per effect producer, its primitives -- the VU1's, the EE's, sprites -- and those the
+// 2D's rules narrowed)
+struct FxStat {
+    uint64_t prims = 0, vu = 0, sprites = 0, narrowed = 0, shaped = 0;
+    double log_shape = 0;  // (each primitive's box, width over height in GS pixels: logs summed)
+};
+FxStat g_fx_stats[mrp::kFxKinds];
+uint64_t g_fx_frames = 0;
+const bool g_fx_stats_on = std::getenv("RAC2_MRP_FX_STATS") != nullptr;
+}  // namespace
+
 void Gs::squeeze_2d(Primitive& p) {
+    if (g_fx_stats_on && fx_now_ < mrp::kFxKinds) {
+        FxStat& st = g_fx_stats[fx_now_];
+        ++st.prims;
+        st.vu += vu_kick_ ? 1 : 0;
+        st.sprites += p.type == 6 ? 1 : 0;
+        if (p.v.size() >= 2) {
+            float lo = p.v[0].x, hi = lo, top = p.v[0].y, bot = top;
+            for (const Vertex& v : p.v) lo = std::min(lo, v.x), hi = std::max(hi, v.x), top = std::min(top, v.y), bot = std::max(bot, v.y);
+            if (hi - lo > 0.5f && bot - top > 0.5f && hi - lo < 200.0f && bot - top < 200.0f) {
+                ++st.shaped;
+                st.log_shape += std::log(static_cast<double>((hi - lo) / (bot - top)));
+            }
+        }
+        const float x0 = p.v.empty() ? 0.0f : p.v[0].x;
+        squeeze_2d_(p);
+        st.narrowed += !p.v.empty() && p.v[0].x != x0 ? 1 : 0;
+        return;
+    }
+    squeeze_2d_(p);
+}
+
+void Gs::squeeze_2d_(Primitive& p) {
+    // (an effect producer's primitive, the world's: projected in the frame's widened view, where the game put it -- mrp/fx_native.h)
+    if (mrp::fx_world(fx_now_) && mrp::fx_native_on()) return;
     const float k = g_hud_squeeze.load(std::memory_order_relaxed);
     if (k <= 1.0001f || (p.v.empty() && p.type != 9 && p.type != 10)) return;
     const DrawState& s = p.st;
@@ -762,6 +799,17 @@ void Gs::squeeze_2d(Primitive& p) {
 }
 
 void Gs::squeeze_frame() {
+    ++g_fx_frames;
+    if (g_fx_stats_on && g_fx_frames % 600 == 0) {
+        for (uint8_t k = 0; k < mrp::kFxKinds; ++k) {
+            const FxStat& st = g_fx_stats[k];
+            if (st.prims != 0)
+                std::fprintf(stderr, "[mrp-fx] %s: %llu primitives (%llu the VU1's, %llu sprites), %llu narrowed with the 2D; their boxes %.3f wide a pixel high\n",
+                             mrp::fx_kind_name(k), (unsigned long long)st.prims, (unsigned long long)st.vu, (unsigned long long)st.sprites,
+                             (unsigned long long)st.narrowed, st.shaped != 0 ? std::exp(st.log_shape / static_cast<double>(st.shaped)) : 0.0);
+        }
+        std::fill(std::begin(g_fx_stats), std::end(g_fx_stats), FxStat{});
+    }
     sq_across_.clear();
     for (const SqState& q : sq_now_)
         if (q.lo < -1.0f && q.hi > 1.0f) sq_across_.push_back(q.key);
@@ -907,6 +955,47 @@ void Gs::sink_prim(Primitive& p) {
         }
         return;
     }
+    // (the MRP's effects: the particle program's billboards -- two triangles sharing a diagonal -- are sized with the projection's
+    // horizontal scale both ways, so a widened view shrank them in height as well (at 32:9 2.67 times smaller, at 16:9 1.33): each
+    // quad's vertices put that much further from its centre vertically, its size the 4:3 frame's. Their places are the game's)
+    if (p.fx == mrp::kFxParticles && p.vu && p.type == 3 && p.v.size() == 3 && mrp::fx_native_on() &&
+        g_hud_squeeze.load(std::memory_order_relaxed) > 1.0001f) {
+        auto same = [](const Vertex& a, const Vertex& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+        // (a billboard: its four corners at one depth; a quad laid in the world -- the ripples on the ground -- is projected already)
+        const uint32_t z = p.v[0].z;
+        if (part_open_ && same(part_.v[1], p.v[0]) && same(part_.v[2], p.v[1]) && part_.v[0].z == z && p.v[1].z == z && p.v[2].z == z) {
+            const float k = g_hud_squeeze.load(std::memory_order_relaxed);
+            const float cy = 0.5f * (p.v[0].y + p.v[1].y);  // (the shared diagonal's middle: the quad's centre)
+            for (Vertex& v : part_.v) v.y = cy + (v.y - cy) * k;
+            for (Vertex& v : p.v) v.y = cy + (v.y - cy) * k;
+            part_open_ = false;
+            emit_part();
+            sink_prim_(p);
+            return;
+        }
+        flush_part();  // (a triangle not of a quad: as it is)
+        part_ = p;
+        part_open_ = true;
+        return;
+    }
+    flush_part();
+    sink_prim_(p);
+}
+
+void Gs::flush_part() {
+    if (!part_open_) return;
+    part_open_ = false;
+    emit_part();
+}
+
+// part_ to the sink through kick_ (sink_prim_ takes kick_'s storage for a run: std::swap(run_, kick_)), kick_ as it was after
+void Gs::emit_part() {
+    std::swap(kick_, part_);
+    sink_prim_(kick_);
+    std::swap(kick_, part_);
+}
+
+void Gs::sink_prim_(Primitive& p) {
     if (batch_runs_ && prim_sink_) {
                 const bool same = run_open_ && p.type == 3 && run_.v.size() < kRunMax && std::memcmp(&run_.st, &p.st, sizeof(DrawState)) == 0 &&
                           run_.tex == p.tex && run_.mip_lo == p.mip_lo && run_.mip_n == p.mip_n &&

@@ -314,6 +314,8 @@ private:
     struct ProgStat {
         std::uint64_t prims = 0, zte = 0, zwrite = 0, verts = 0;
         double ratio = 0;  // (the sum of Q over the Q its Z gives)
+        std::uint64_t sprites = 0;
+        double log_aspect = 0;  // (the sprites' width over height in the target's pixels, logs summed)
     };
     std::map<std::uint64_t, ProgStat> prog_stats_;  // (RAC2_MRP_PROGS)
     std::uint64_t st_tie_cpu_why_[2][4] = {};  // (RAC2_MRP_STATS: groups of type 9 made on the CPU, [0] the world's (ties, shrubs), [1] the moby chunks': a texture from a target or no room, AFAIL, reads, no record room)
@@ -2822,9 +2824,18 @@ void VkGs::draw(gs::Gs& gs, const gs::Primitive& p) {
     // (testing, RAC2_MRP_PROGS=1: every 600 vsyncs, per VU1 program and records, the 3D's primitives, their depth test and write,
     // and how far their Q is from what their GS Z says through the tfrags' fit -- a program with another projection stands out)
     static const bool progs_stats = std::getenv("RAC2_MRP_PROGS") != nullptr;
+    if (progs_stats && mrp_draw && !mrp_3d && p.type == 6 && p.v.size() >= 2) {  // (keys 3: the EE's 3D sprites, 4: the 2D's)
+        ProgStat& ps = prog_stats_[mrp_eez ? 3 : 4];
+        const float dx = std::fabs(p.v[1].x - p.v[0].x) * rt_sx(*rt), dy = std::fabs(p.v[1].y - p.v[0].y) * rt_sy(*rt);
+        if (dx > 0.0f && dy > 0.0f) ++ps.sprites, ps.log_aspect += std::log(static_cast<double>(dx / dy));
+    }
     if (progs_stats && mrp_3d && mrp_zfit_ && !p.v.empty()) {
-        const std::uint64_t key = tie ? (p.tie->t->moby ? 2 : 1) : vu1::program_hash(p.vu_start >> 12);
+        const std::uint64_t key = tie ? (p.tie->t->moby ? 2 : 1) : p.clip ? 5 : vu1::program_hash(p.vu_start >> 12);
         ProgStat& ps = prog_stats_[key];
+        if (p.type == 6 && p.v.size() >= 2) {
+            const float dx = std::fabs(p.v[1].x - p.v[0].x) * rt_sx(*rt), dy = std::fabs(p.v[1].y - p.v[0].y) * rt_sy(*rt);
+            if (dx > 0.0f && dy > 0.0f) ++ps.sprites, ps.log_aspect += std::log(static_cast<double>(dx / dy));
+        }
         ++ps.prims;
         ps.zte += zte;
         ps.zwrite += k.dwrite;
@@ -3507,10 +3518,12 @@ void VkGs::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     }
                     if (mrp_ && !prog_stats_.empty() && vsyncs_ % 600 == 0) {
                         for (const auto& [h, ps] : prog_stats_)
-                            std::fprintf(stderr, "[mrp] program %016llx: %llu primitives (%llu Z tested, %llu Z written); Q / Q(Z) %.4f over %llu vertices\n",
+                            std::fprintf(stderr, "[mrp] program %016llx: %llu primitives (%llu Z tested, %llu Z written); Q / Q(Z) %.4f over %llu vertices; %llu sprites, "
+                                                 "their shape on the screen %.3f\n",
                                          static_cast<unsigned long long>(h), static_cast<unsigned long long>(ps.prims), static_cast<unsigned long long>(ps.zte),
                                          static_cast<unsigned long long>(ps.zwrite), ps.verts != 0 ? ps.ratio / static_cast<double>(ps.verts) : 0.0,
-                                         static_cast<unsigned long long>(ps.verts));
+                                         static_cast<unsigned long long>(ps.verts), static_cast<unsigned long long>(ps.sprites),
+                                         ps.sprites != 0 ? std::exp(ps.log_aspect / static_cast<double>(ps.sprites)) : 0.0);
                         prog_stats_.clear();
                     }
                     if (mrp_) mrp_shown_fbps_.insert(fbp);  // (this frame buffer's primitives the MRP's from now on)

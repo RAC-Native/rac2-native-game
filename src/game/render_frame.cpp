@@ -14,6 +14,7 @@
 #include "game/moby_draw.h"
 #include "game/ports.h"
 
+#include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -262,7 +263,13 @@ void render_frame(Ctx& c) {
     }
     fr.call(0x1cc, f.packet_mark, 0x02080000);
 
-    // the effects and the 2D (rac1's render_frame_overlay)
+    // the effects and the 2D (rac1's render_frame_overlay); each effect producer's chain noted (runtime/mrp/fx_native.h)
+    mrp::fx_frame();
+    auto fx = [&](uint8_t kind, uint32_t ret, uint32_t fn) {
+        const uint32_t first = rd<uint32_t>(g.packet_cursor);
+        fr.call(ret, fn);
+        mrp::fx_note(kind, first, rd<uint32_t>(g.packet_cursor));
+    };
     fr.call(0x1d4, f.texture_block_begin, 0);
     if ((fr.flags() & 0x20) != 0) {
         c.set32(16, 6);
@@ -274,27 +281,27 @@ void render_frame(Ctx& c) {
         }
         if ((fr.flags() & 0x20) != 0) {
             fr.call(0x228, f.packet_ref_1c24f0);
-            if (rd<uint32_t>(g.list_d880_n) != 0) fr.call(0x240, f.draw_list_d880);
+            if (rd<uint32_t>(g.list_d880_n) != 0) fx(mrp::kFxListD880, 0x240, f.draw_list_d880);
             gs_write(fr, 0x254, 0x42, 0x8000000048ull);
-            fr.call(0x25c, f.lens_flare_draw);
+            fx(mrp::kFxLensFlare, 0x25c, f.lens_flare_draw);
             fr.call(0x264, f.packet_ref_1c24f0);
-            fr.call(0x26c, f.decals_draw);
+            fx(mrp::kFxDecals, 0x26c, f.decals_draw);
             gs_write(fr, 0x278, 8, 5);
             fr.call(0x280, f.packet_ref_1c24f0);
             fr.call(0x288, f.flush_cache, 0);
-            fr.call(0x290, f.particles_draw);
+            fx(mrp::kFxParticles, 0x290, f.particles_draw);
             wr<uint32_t>(g.vu1_program, 9);
             if (rd<uint32_t>(g.list_da80_n) != 0) {
                 fr.call(0x2ac, f.packet_ref_1c24f0);
-                fr.call(0x2b4, f.draw_list_da80);
+                fx(mrp::kFxListDa80, 0x2b4, f.draw_list_da80);
             }
-            fr.call(0x2bc, f.sparkles_draw);
+            fx(mrp::kFxSparkles, 0x2bc, f.sparkles_draw);
             if (rd<uint32_t>(g.callbacks_n) != 0) {  // RC2's fifth list
                 fr.call(0x2d4, f.packet_ref_1c24f0);
-                fr.call(0x2dc, f.callbacks_draw);
+                fx(mrp::kFxCallbacks, 0x2dc, f.callbacks_draw);
             }
             gs_write(fr, 0x2f0, 0x42, 0x8000000044ull);
-            fr.call(0x2f8, f.screen_effects_draw);
+            fx(mrp::kFxScreen, 0x2f8, f.screen_effects_draw);
         }
     }
     fr.call(0x300, f.packet_ref_151900);

@@ -7,6 +7,7 @@
 #include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -91,7 +92,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1290,6 +1291,10 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         gs.set_hud_side(static_cast<uint8_t>(start));
         return;
     }
+    if (k == Stage::kFx) {  // (an effect producer's data begins, its kind; 0 ends: mrp/fx_native.h)
+        gs.set_fx_kind(static_cast<uint8_t>(start));
+        return;
+    }
     if (k == Stage::kMoby) {
         std::shared_ptr<mrp::TieDraw> in = moby_get(d);
         if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
@@ -1450,6 +1455,20 @@ void hud_mark(const uint8_t* data) {
     else gs::gs_global().set_hud_side(side);
 }
 
+// (the MRP's effects, mrp/fx_native.h) the producer of the data the DMA hands on, told to the GS replica when it changes, in the data's
+// order (through the stages)
+uint8_t g_fx_sent = 0;
+void fx_mark(const uint8_t* data) {
+    if (!mrp::fx_marks_on()) return;
+    const uint8_t* ram = ee_detail::g_ram;
+    uint8_t kind = data >= ram && data < ram + 0x2000000 ? mrp::fx_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (kind == 0 && hw_dma_tag() != 0) kind = mrp::fx_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    if (kind == g_fx_sent) return;
+    g_fx_sent = kind;
+    if (g_gs_thread.on()) g_gs_thread.put(Stage::kFx, nullptr, 0, kind);
+    else gs::gs_global().set_fx_kind(kind);
+}
+
 // (the MRP's native mobys, runtime/mrp/moby_native.h) the data of a moby's chain, the first sent: its mark ahead of it, to the VU1
 // stage (or VU1 itself, on this thread)
 void moby_mark(const uint8_t* data, uint32_t qwc) {
@@ -1530,6 +1549,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         return;
     }
     hud_mark(data);
+    fx_mark(data);
     moby_mark(data, qwc);
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
@@ -1571,6 +1591,7 @@ void vif0_sink(const uint8_t* data, uint32_t qwc, bool tag) {
 void gif_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     if (tag || qwc == 0) return;
     hud_mark(data);
+    fx_mark(data);
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kGif, data, qwc, 0);
     else gs::gs_global().gif(data, qwc);
 }

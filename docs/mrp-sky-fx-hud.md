@@ -65,3 +65,70 @@ instead of wrapping at 16 bits (none behind the camera in these runs).
 
 A segfault at the run's end (vsync ~4,500, exit 139) came once in 9 runs of level 22 at 32:9 with the native sky and once in 4 with
 the replica's: not the sky's (another session saw it before this work).
+
+## The effects
+
+`RAC2_MRP_FX=native` (the default with `RAC2_RENDERER=mrp`; the debug menu's Rendering tab, "Effects: in the widened view's
+shape"); `RAC2_MRP_FX=replica` (or 0) as before. `runtime/mrp/fx_native.{h,cpp}`.
+
+### The producers
+
+`render_frame`'s effects part notes the packet buffer's range each producer writes (rac1-native's `mrp_fx_note`): the draw list
+before the effects (d880), the lens flares, the decals, the particles (`particles_draw`: their VU1 program), the draw list after
+them (da80), the sparkles, RC2's fifth list (callbacks), the screen effects. The DMA's sink (`rc_gpu.cpp`, `fx_mark`, beside the
+HUD's mark) tells the GS replica the producer of the data it hands on (`Stage::kFx`, `Gs::set_fx_kind`), and every primitive
+carries it (`Primitive::fx`). With the MRP the marks are made either way; `RAC2_MRP_FX_STATS=1` (testing) prints every 600 vsyncs,
+per producer, its primitives (the VU1's, the EE's, sprites), those the 2D's rules narrowed, and the shape of their boxes.
+
+On levels 1, 4 and 22 (vsyncs 3,600 .. 4,200) only the particles, the d880 list and the da80 list wrote into the frame's packets;
+the lens flares, decals, sparkles and callbacks drew nothing there (they draw elsewhere, or nothing in these frames). None of the
+producers' primitives was narrowed by the 2D's rules (`Gs::squeeze_2d`: they are VU1's, fogged or depth tested); with the native
+effects a producer's primitive is never narrowed (all but the screen effects: they are the world's, projected in the widened view).
+
+### What was wrong: the particles' size
+
+The same frame at 4:3 and 32:9 (the game's state is the same, docs/widescreen.md: the k-th particle is the same particle), each
+primitive's box in GS pixels, 32:9 over 4:3 (level 1, vsync 4,100; the medians):
+
+| | width | height | centre (from the frame's middle) |
+|---|---|---|---|
+| a view widened 2.67 times should give | 0.375 | 1 | 0.375 |
+| the particles' billboards, before | 0.375 | **0.375** | 0.375 |
+| the particles' billboards, native | 0.375 | 1 | 0.375 |
+| the particles' quads laid in the world (ripples) | 0.375 | 1 | 0.375 |
+| the da80 list (level 1, 4), the d880 list's sprites (level 22) | 0.375 | 1 | 0.375 |
+
+The particle program sizes its billboards with the projection's horizontal scale both ways (+0x100's x, which the widened view
+divides by the widening: 19.3 at 4:3, 7.24 at 32:9), so a wide view shrank them vertically too: at 32:9 every glow, puff of smoke
+and spark was 2.67 times smaller than at 4:3 and flattened into an ellipse in the window (1.33 times at 16:9). Their places were
+right (the centres follow the widened projection).
+
+The native effects (`Gs::sink_prim`): a billboard -- two triangles of the particle program sharing a diagonal, its four corners at
+one depth -- has its vertices put the view's widening further from its centre vertically (the 2D's narrowing factor,
+`gs::set_hud_squeeze`: the widening alone, not the field of view): its size is the 4:3 frame's at any shape. A quad whose corners
+lie at several depths is laid in the world and projected already (level 1's ripples on the ground): left as it is, as is a lone
+triangle. At 4:3 nothing changes.
+
+### What is not done (rac1's mrp_fx)
+
+The effects are still the replica's primitives at their GS positions (1/16 of a GS pixel, their depth from Q or through the fit,
+docs/mrp-frame.md), drawn into the MRP's target at the window's resolution -- not taken back to world space and drawn from the
+producers' own data as rac1-native's `mrp_fx` does. What that would add here: positions not snapped to 1/16 of a GS pixel (at 32:9
+on a 5120 wide window, 10 window pixels a GS pixel across), billboards clipped by the GPU near the camera instead of by the program,
+the depth from each vertex's w. The particle program's input (its records, its constants) would be read as rac1's chain reader does.
+
+### How it was checked
+
+The per-primitive comparison above (`RAC2_MRP_FX_STATS`, and a dump of the producers' primitives, testing, not kept), then the
+pictures, `RAC2_MRP_FX=native` against `replica`, as the sky's (levels 1, 4, 22, Aranos; 16:9 and 32:9):
+
+| | 16:9 | 32:9 |
+|---|---|---|
+| level 1 | 0 .. 0.35 % | 0 .. 0.26 % |
+| level 4 | 0 .. 0.57 % | 0 .. 0.50 % |
+| level 22 | 0 % | 0 % |
+| Aranos | 0 .. 3.01 % | 0 .. 2.40 % |
+
+of the pixels off by more than 8; in every crop of the worst tiles the difference is the billboards: round glows, sparks and puffs
+of smoke where the replica's were flat (the blaster's muzzle flash on level 1, the lamps' halos on level 4, an explosion's fire and
+smoke on Aranos at 6,150 and 6,450). Nothing moved; level 22's frames have no billboards in view.
