@@ -450,7 +450,7 @@ int run(const Options& opt) {
                 if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
                 settings.save();
             };
-            overlay.set_settings(&settings, apply_settings);
+            overlay.set_settings(&settings, apply_settings, &aspect);
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
@@ -473,7 +473,7 @@ int run(const Options& opt) {
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
                     if (gpu_gs) {
                         // the saved resolution (RAC2_SCALE, when set, wins for this run)
-                        if (const char* sc = std::getenv("RAC2_SCALE")) settings.scale = std::clamp(std::atoi(sc), 1, 4);
+                        if (const char* sc = std::getenv("RAC2_SCALE")) settings.scale = std::clamp(std::atoi(sc), 1, Settings::kMaxScale);
                         gpu_gs->set_scale(settings.scale);
                     }
                     game->set_backend(gpu_gs.get());

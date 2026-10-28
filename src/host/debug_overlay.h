@@ -28,9 +28,11 @@ public:
     void build_frame();
     void toggle() { visible_ = !visible_; }
     // The settings the overlay shows and changes; `on_change` hears each change (to apply and save it).
-    void set_settings(Settings* settings, std::function<void()> on_change) {
+    // `aspect`: the picture's shape (main.cpp window_aspect), for the HUD values it shows differently (Settings::hud_supported).
+    void set_settings(Settings* settings, std::function<void()> on_change, const float* aspect = nullptr) {
         settings_ = settings;
         on_change_ = std::move(on_change);
+        aspect_ = aspect;
     }
     // What else draws with ImGui each frame, the overlay hidden or not (the game's graphics menu, the debug tools), in
     // the order added.
@@ -42,6 +44,7 @@ private:
     bool visible_ = true;
     Settings* settings_ = nullptr;
     std::function<void()> on_change_;
+    const float* aspect_ = nullptr;
     std::vector<std::function<void()>> hooks_;
 };
 

@@ -40,6 +40,7 @@ namespace {
 constexpr int kSlots = kGsSlots;
 constexpr int kPresent = 3;             // the published pictures' ring
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
+constexpr int kMaxScale = 5;            // the resolution's largest multiple (5: 3200 x 2240, 4K's rows covered)
 constexpr std::uint64_t kChunk = 4u << 20;
 enum : std::uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, Z32 = 0x30, Z24 = 0x31, Z16 = 0x32, Z16S = 0x3a };
 
@@ -108,7 +109,7 @@ public:
     }
     void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override;
     bool picture(GpuPicture& out) override;
-    void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, 4)); }
+    void set_scale(int n) override { want_scale_.store(std::clamp(n, 1, kMaxScale)); }
     void set_memory_lock(std::mutex* m) override { mem_mu_ = m; }
     std::uint32_t memory_writes() const override { return mem_writes_.load(std::memory_order_acquire); }
     void pending_uploads(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const override {
@@ -367,7 +368,7 @@ void GsCore::trash(GsImage*& im) {
 }
 
 bool GsCore::init(std::string& error) {
-    if (const char* s = std::getenv("RAC2_SCALE")) scale_ = std::clamp(std::atoi(s), 1, 4);
+    if (const char* s = std::getenv("RAC2_SCALE")) scale_ = std::clamp(std::atoi(s), 1, kMaxScale);
     // (the MRP's ties) tie.vert, its buffers; RAC2_MRP_TIE_GPU=0: their triangles made here
     const char* e = std::getenv("RAC2_MRP_TIE_GPU");
     tie_gpu_ = e == nullptr || std::atoi(e) != 0;

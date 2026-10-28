@@ -7,7 +7,8 @@
 namespace rac2::host {
 
 struct Settings {
-    int scale = 1;  // the GS's resolution times n (1..4)
+    int scale = 1;  // the GS's resolution times n (1..kMaxScale; 5: 2240 rows, 4K's 2160 covered)
+    static constexpr int kMaxScale = 5;
     int aa = 0;     // the picture's anti-aliasing: 0 none, 1 FXAA
     int vibration = 1;  // the gamepad's rumble: 0 off, 1 on
     int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
@@ -31,6 +32,15 @@ struct Settings {
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
     float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }
+    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9 and 21:9
+    // only when narrower than the picture (else they are Fit Screen's). The menus list those only; a value chosen before
+    // (another display) stays, shown as it is
+    static bool hud_supported(int value, float picture_aspect) {
+        constexpr float kSlack = 0.01f;
+        if (value == 1) return 16.0f / 9.0f < picture_aspect - kSlack;
+        if (value == 2) return 64.0f / 27.0f < picture_aspect - kSlack;
+        return true;
+    }
 
     // From the file (missing or unreadable: the defaults).
     void load();

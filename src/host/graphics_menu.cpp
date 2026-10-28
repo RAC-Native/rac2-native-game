@@ -50,7 +50,8 @@ constexpr int kRowsPerPage = 5;
 const char* const kPages[] = {"Display", "Picture"};
 constexpr int kPageCount = 2;
 
-const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)", "4x  (2560\xc3\x97" "1792)"};
+const char* const kScales[] = {"1x  (640\xc3\x97" "448)", "2x  (1280\xc3\x97" "896)", "3x  (1920\xc3\x97" "1344)", "4x  (2560\xc3\x97" "1792)",
+                               "5x  (3200\xc3\x97" "2240, 4K)"};
 const char* const kAa[] = {"Off", "FXAA"};
 const char* const kOnOff[] = {"Off", "On"};
 const char* const kScreens[] = {"Auto", "4:3"};
@@ -75,14 +76,31 @@ const Option kOptions[] = {
     {0, "Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps,
      "The window's frames a second at most, with V-Sync off. With V-Sync on the display sets the pace (the game runs on its refresh at 60, 120 and 240 Hz) and only 30 applies."},
     {0, "Vibration", &Settings::vibration, 0, 1, kOnOff, "The gamepad's rumble, as the game asks for it."},
-    {1, "Resolution", &Settings::scale, 1, 4, kScales,
-     "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges."},
+    {1, "Resolution", &Settings::scale, 1, Settings::kMaxScale, kScales,
+     "Draws the game at a multiple of the PS2's resolution: sharper, heavier on the GPU. Above the window's size it also smooths the edges. 5x covers 4K."},
     {1, "Anti-aliasing", &Settings::aa, 0, 1, kAa, "Smooths the jagged edges of the picture (FXAA)."},
     {1, "HUD", &Settings::hud, 0, 3, kHuds,
      "How wide the HUD spreads in a wide picture: its side elements at the edges of a box of this shape. 4:3: as the original."},
 };
 constexpr int kOptionCount = static_cast<int>(sizeof kOptions / sizeof kOptions[0]);
 static_assert(kOptionCount <= 32, "GraphicsMenu::kMaxOptions");
+
+// a value the window's picture (`aspect`) shows differently from the others (the rows step over the rest)
+bool supported(const Option& o, int v, float aspect) {
+    if (o.field == &Settings::hud) return Settings::hud_supported(v, aspect);
+    return true;
+}
+// the next value from `v` the picture supports, `d` (+1 / -1) at a time; round: past the ends to the other; v when none
+int next_value(const Option& o, int v, int d, bool round, float aspect) {
+    for (int n = v + d;; n += d) {
+        if (n > o.hi || n < o.lo) {
+            if (!round) return v;
+            n = n > o.hi ? o.lo : o.hi;
+        }
+        if (n == v) return v;
+        if (supported(o, n, aspect)) return n;
+    }
+}
 
 // the option of a page's row (-1: none), the rows on a page
 int option_at(int page, int row) {
@@ -206,7 +224,7 @@ bool GraphicsMenu::draw(float aspect) {
         if (s == 0) continue;
         const Option& o = kOptions[i];
         int& v = settings_.*o.field;
-        const int n = s == 100 ? (v >= o.hi ? o.lo : v + 1) : std::clamp(v + s, o.lo, o.hi);
+        const int n = s == 100 ? next_value(o, v, 1, true, aspect) : next_value(o, v, s, false, aspect);
         changed |= n != v;
         v = n;
     }
@@ -306,7 +324,7 @@ bool GraphicsMenu::draw(float aspect) {
     for (int i = 0; i < nrows; ++i) {
         const Option& o = kOptions[option_at(page, i)];
         const int v = std::clamp(settings_.*o.field, o.lo, o.hi);
-        rows[i] = {o.label, o.values[v - o.lo], v == o.lo, v == o.hi, o.about};
+        rows[i] = {o.label, o.values[v - o.lo], next_value(o, v, -1, false, aspect) == v, next_value(o, v, 1, false, aspect) == v, o.about};
     }
     row = std::clamp(row, 0, nrows - 1);
     for (int i = 0; i < nrows; ++i) {

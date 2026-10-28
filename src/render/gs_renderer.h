@@ -15,7 +15,7 @@ class GsRenderer : public gs::Backend {
 public:
     // The latest picture published at a vsync (false: none yet, or the display is off).
     virtual bool picture(GpuPicture& out) = 0;
-    // The resolution, n times the GS's (1..4), from any thread: taken at the next vsync (the frames the GPU holds go to the
+    // The resolution, n times the GS's (1..5), from any thread: taken at the next vsync (the frames the GPU holds go to the
     // local memory and come back at the new size).
     virtual void set_scale(int n) { (void)n; }
 };

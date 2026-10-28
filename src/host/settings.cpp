@@ -30,7 +30,7 @@ void Settings::load() {
         *eq = '\0';
         char* value = eq + 1;
         value[std::strcspn(value, "\r\n")] = '\0';
-        if (std::strcmp(line, "scale") == 0) scale = std::clamp(std::atoi(value), 1, 4);
+        if (std::strcmp(line, "scale") == 0) scale = std::clamp(std::atoi(value), 1, kMaxScale);
         else if (std::strcmp(line, "aa") == 0) aa = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "hud") == 0) hud = std::clamp(std::atoi(value), 0, 3);

@@ -56,10 +56,11 @@ void DebugOverlay::build_frame() {
         if (settings_ != nullptr) {
             ImGui::Separator();
             // the GS's 640x448 frame times n
-            static const char* const kScales[] = {"1x (640x448)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)"};
-            int i = std::clamp(settings_->scale, 1, 4) - 1;
+            static const char* const kScales[] = {"1x (640x448)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)", "5x (3200x2240, 4K)"};
+            static_assert(sizeof kScales / sizeof kScales[0] == Settings::kMaxScale);
+            int i = std::clamp(settings_->scale, 1, Settings::kMaxScale) - 1;
             ImGui::SetNextItemWidth(200.0f);
-            if (ImGui::Combo("Resolution", &i, kScales, 4)) {
+            if (ImGui::Combo("Resolution", &i, kScales, Settings::kMaxScale)) {
                 settings_->scale = i + 1;
                 if (on_change_) on_change_();
             }
@@ -78,11 +79,19 @@ void DebugOverlay::build_frame() {
                 if (on_change_) on_change_();
             }
             static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
-            int hd = std::clamp(settings_->hud, 0, 3);
+            const int hd = std::clamp(settings_->hud, 0, 3);
             ImGui::SetNextItemWidth(200.0f);
-            if (ImGui::Combo("HUD", &hd, kHuds, 4)) {
-                settings_->hud = hd;
-                if (on_change_) on_change_();
+            if (ImGui::BeginCombo("HUD", kHuds[hd])) {
+                for (int k = 0; k < 4; ++k) {
+                    // (the values this picture shows as Fit Screen's left out, but the one chosen)
+                    if (k != hd && aspect_ != nullptr && !Settings::hud_supported(k, *aspect_)) continue;
+                    if (ImGui::Selectable(kHuds[k], k == hd) && k != hd) {
+                        settings_->hud = k;
+                        if (on_change_) on_change_();
+                    }
+                    if (k == hd) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
             }
             bool v = settings_->vibration != 0;
             if (ImGui::Checkbox("Vibration", &v)) {
