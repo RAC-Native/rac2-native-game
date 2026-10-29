@@ -24,6 +24,8 @@
 #include "game/ports.h"
 #include "game/world_pass.h"
 
+#include <runtime/mrp/world_chain.h>
+
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 
@@ -817,6 +819,9 @@ L_00361a78:;
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[9].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[9].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[9].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[9].u[3]) * cop(s.vf[0].u[3])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
     I_OR(c, 3, 3, 4);  // 00361c44 or v1,v1,a0
     I_SLTI(c, 14, 3, 1);  // 00361c48 j 0x003615b8 /00361c4c slti t6,v1,0x1
+    if (mrp::world_native_on() && mrp::world_state_check() == 0 &&
+        ((c.gpr[3].lo & 0x820820u) == 0 || rd<uint32_t>(0x70003f98u) == 0x70003c00u))
+        c.set32(14, 1);
     goto L_003615b8;
 L_00361c50:;
     I_LW(c, 18, 18, 4);  // 00361c50 lw s2,0x4(s2)

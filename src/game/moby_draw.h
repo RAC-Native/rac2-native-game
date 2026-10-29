@@ -54,6 +54,7 @@ void world_lod_shrub_far_inst(rc::Ctx& c);
 void world_lod_tfrag_begin();
 void world_lod_tfrag_dist(rc::Ctx& c);
 void world_lod_tfrag_bands(rc::Ctx& c);
+void world_lod_tfrag_morph(rc::Ctx& c);
 unsigned lod_parts();  // (testing: RAC2_LOD_PARTS)
 
 // The frame's moby scene: per moby drawn, the observer's record with what the MRP needs of the moby itself, gathered

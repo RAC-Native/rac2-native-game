@@ -35,6 +35,7 @@ void fx_frame();
 void fx_note(uint8_t kind, uint32_t first, uint32_t end);
 // the producer of a chain tag at `addr` (the last two frames' notes), 0 none
 uint8_t fx_at(uint32_t addr);
+void fx_vsync();
 // whether a producer's primitives are the world's: projected in the frame's widened view (all but the screen effects)
 inline bool fx_world(uint8_t kind) { return kind != 0 && kind != kFxScreen; }
 

@@ -193,7 +193,7 @@ void play_movie(Ctx& c, const MoviePlayer& player) {
     for (;;) {
         // the pictures due: by the sound the host has played (its device's clock), else by the vsyncs
         double t = movie_hw_audio_seconds();
-        if (t < 0) t = static_cast<double>(kernel_vsyncs() - v0) / 59.94;
+        if (t < 0) t = static_cast<double>(kernel_vsyncs() - v0) / 60.0;
         const long due = static_cast<long>(t * fps) + 1;
         bool ended = false, fresh = false;
         while (taken < due) {

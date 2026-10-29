@@ -1,6 +1,6 @@
 # Pacing: the game's vsyncs and the window's frames
 
-Two clocks meet in the window: the game's vsyncs (59.94 a second, on the game's thread: `GameThread`, src/host/game.cpp)
+Two clocks meet in the window: the game's vsyncs (60.00 a second, on the game's thread: `GameThread`, src/host/game.cpp)
 and the window's frames (the main thread's loop, src/host/main.cpp), which show the latest picture the GS threads
 published. rac1-native runs both on one thread (its HostPacer: the work, then the present on a precise slot); rac2-native
 runs the game, the VU1 stage, the GS replica and the drawing on threads of their own (docs/profiler.md), so the pictures
@@ -8,12 +8,13 @@ come from a pipeline and the window has to meet them.
 
 ## The game's vsyncs
 
-- **Its own clock** (`GameThread::run`): a vsync every 1/59.94 s, slept to 0.5 ms before its slot, then yielded
+- **Its own clock** (`GameThread::run`): a vsync every 1/60.00 s (as in rac1-native, while T1 still counts 9609.6 ticks a
+  vsync so gameplay speed per vsync is unchanged), slept to 0.5 ms before its slot, then yielded
   to. Late by more than half a vsync, the slots start again from now: no catching up, the game slows as the console's
   does. The game's speed is its vsyncs: it never reads the COP0 Count, and its timer counts the vsyncs (below), so a
   slow host slows the game and never speeds it up.
 - **On the display's refresh** (`DisplayPace`, main.cpp): with V-Sync on, when the display's refresh (SDL's display
-  mode) is 59.94 Hz times 1, 2, 3 or 4 (60, 120, 180, 240 Hz, within 0.6 %) and the window keeps up with it (its frames
+  mode) is 60.00 Hz times 1, 2, 3 or 4 (60, 120, 180, 240 Hz, within 0.6 %) and the window keeps up with it (its frames
   a refresh apart, measured: the median of 32, then a slow average), each vsync starts at a tick of the window every
   k refreshes, just after it took the picture to show. Each picture then stays the same number of refreshes (on the
   game's clock the two drift: at 120 Hz a quarter of the pictures stayed one refresh and a quarter three). The multiple
@@ -22,7 +23,6 @@ come from a pipeline and the window has to meet them.
   come (below), and every 30 s runs free for 48 frames to measure the refresh again. 75, 144, 165 Hz: never locked.
 - **Never faster**: in either way a vsync starts no sooner than 97 % of a vsync after the one before (a tick held while
   a vsync ran starts the next at once, but no burst of window frames, no wrong refresh, can speed the game up).
-  At 60.00 Hz the game runs 0.1 % fast, on the display's refresh.
 
 ## The game's own clock: the EE timers
 

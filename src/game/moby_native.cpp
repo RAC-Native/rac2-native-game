@@ -339,7 +339,7 @@ void check_record(const mrp::MobyNativeSkin& k, const std::vector<std::shared_pt
 
 struct Entry {
     uint32_t end = 0, ring = 0;
-    uint64_t frame = 0;
+    uint64_t frame = 0, vsync = 0;
     uint64_t marked = 0;  // (the vsync its chain was last sent: a frame the game does not draw sends the one before again -- a
                           // pause's -- and the host's DMA sends a chain at once, within one vsync)
     std::shared_ptr<const mrp::MobyNativeMoby> m;  // (from its skinning; null: none yet)
@@ -364,6 +364,7 @@ void on_draw(const MobyDraw& d) {
     en.end = e;
     en.ring = d.ring;
     en.frame = g_frame;
+    en.vsync = rc::kernel_vsyncs();
     g_by_ring.emplace(d.ring, b);
 }
 
@@ -374,7 +375,7 @@ mrp::MobyNativeMoby* at(uint32_t a) {
     --it;
     Entry& e = it->second;
     const uint64_t vs = rc::kernel_vsyncs() + 1;
-    if (a >= e.end || e.marked == vs) return nullptr;
+    if (a >= e.end || e.marked == vs || e.vsync + 4 < vs) return nullptr;
     e.marked = vs;
     auto* m = e.m != nullptr ? new mrp::MobyNativeMoby(*e.m) : new mrp::MobyNativeMoby();
     m->serial = ++g_serial;

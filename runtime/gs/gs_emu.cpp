@@ -796,6 +796,12 @@ void Gs::squeeze_2d_(Primitive& p) {
         const auto nx1 = static_cast<uint64_t>(std::max(0.0f, std::ceil(c + (x1 - c) * inv + dx) - 1.0f));
         p.st.scissor = (p.st.scissor & ~0x07ff07ffull) | (nx0 & 0x7ff) | (nx1 & 0x7ff) << 16;
     }
+    // (a screen buffer into which narrowed 2D primitives have been drawn over an uploaded snapshot -- the pause menu's
+    // background at 0x1e80 -- is a screen frame now, not an untouched 4:3 picture to be narrowed again when copied to display)
+    const uint32_t end = fbp + fbw * 32u * 14u;
+    for (auto* list : {&sq_uploads_, &sq_uploads_last_})
+        for (SqUpload& u : *list)
+            if (u.first < end && fbp < u.end) u.drawn = true;
 }
 
 void Gs::squeeze_frame() {

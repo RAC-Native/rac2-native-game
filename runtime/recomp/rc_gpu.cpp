@@ -1526,6 +1526,7 @@ void sky_mark() {
     if (!mrp::sky_native_on()) return;
     std::shared_ptr<const mrp::SkyFrame> f = hw_dma_tag() != 0 ? mrp::sky_at(hw_dma_tag() & 0x01ffffffu) : nullptr;
     if (f.get() == g_sky_sent) return;
+    if (g_sky_sent != nullptr && f == nullptr) mrp::sky_done(g_sky_sent);
     g_sky_sent = f.get();
     if (g_gs_thread.on()) {
         alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(f != nullptr ? new std::shared_ptr<const mrp::SkyFrame>(f) : nullptr), 0};
@@ -1948,6 +1949,9 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     c.display2 = hw_gs_priv(0xa0);
     c.bgcolor = hw_gs_priv(0xe0);
     bool on = false;
+    mrp::sky_vsync();
+    mrp::world_chain_vsync();
+    mrp::fx_vsync();
     if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);

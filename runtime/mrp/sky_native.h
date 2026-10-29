@@ -54,6 +54,8 @@ bool sky_native_on();
 bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sky);
 // the record of the sky's chain a tag at `addr` belongs to (the last frames' notes), null none
 std::shared_ptr<const SkyFrame> sky_at(uint32_t addr);
+void sky_done(const SkyFrame* f);
+void sky_vsync();
 
 // (the GS stage) the frame's sky as primitives (type 3, clip): textured shells with `textured` (its TEX0's size the texture's),
 // the others with `flat`; a state not given (null) draws none of its kind. `xyoffset` the context's XYOFFSET

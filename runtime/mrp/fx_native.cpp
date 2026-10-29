@@ -1,6 +1,8 @@
 // See fx_native.h.
 #include <runtime/mrp/fx_native.h>
 
+#include <runtime/kernel/ee_memory.h>
+
 #include <cstdlib>
 #include <mutex>
 #include <string>
@@ -11,10 +13,12 @@ namespace rac2::mrp {
 namespace {
 struct Note {
     uint32_t first, end;
+    uint64_t vsync, tag0, tag1;
     uint8_t kind;
 };
 std::mutex g_mu;
 std::vector<Note> g_cur, g_prev;
+uint64_t g_vsync = 0;
 }  // namespace
 
 const char* fx_kind_name(uint8_t kind) {
@@ -52,7 +56,7 @@ void fx_note(uint8_t kind, uint32_t first, uint32_t end) {
     end &= 0x01ffffffu;
     if (end <= first || end - first >= 0x100000u) return;
     std::lock_guard<std::mutex> lock(g_mu);
-    g_cur.push_back({first, end, kind});
+    g_cur.push_back({first, end, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8), kind});
 }
 
 uint8_t fx_at(uint32_t addr) {
@@ -60,8 +64,15 @@ uint8_t fx_at(uint32_t addr) {
     std::lock_guard<std::mutex> lock(g_mu);
     for (const auto* v : {&g_cur, &g_prev})
         for (const Note& n : *v)
-            if (addr >= n.first && addr < n.end) return n.kind;
+            if (addr >= n.first && addr < n.end && n.vsync + 4 >= g_vsync && ee_read<uint64_t>(n.first) == n.tag0 &&
+                ee_read<uint64_t>(n.first + 8) == n.tag1)
+                return n.kind;
     return 0;
+}
+
+void fx_vsync() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    ++g_vsync;
 }
 
 }  // namespace rac2::mrp

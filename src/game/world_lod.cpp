@@ -107,6 +107,22 @@ void world_lod_tfrag_bands(Ctx& c) {
     std::memcpy(&c.gpr[1].hi, &w[2], 8);
 }
 
+// orig: (host) 0x35f7a8 / 0x36002c, after lq v1,0x0(at): VU1's 0x29a / 0x29b morph constants in G.depth_range3
+void world_lod_tfrag_morph(Ctx& c) {
+    if (g_s == 1.0f || (parts() & 0x10u) == 0) return;
+    const int32_t rem = c.r32(2);
+    if (rem != 6 && rem != 5) return;
+    float f[4];
+    std::memcpy(&f[0], &c.gpr[3].lo, 8);
+    std::memcpy(&f[2], &c.gpr[3].hi, 8);
+    const float s = g_s == 0.0f ? kFarF : g_s;
+    f[0] /= s;
+    f[1] /= s;
+    f[3] *= s;
+    std::memcpy(&c.gpr[3].lo, &f[0], 8);
+    std::memcpy(&c.gpr[3].hi, &f[2], 8);
+}
+
 // orig: (host) 0x361474, after lqc2 vf16,0x10(s0): the class's LOD distances
 void world_lod_tie_class(Ctx&) {
     if (g_s == 1.0f || (parts() & 2u) == 0) return;

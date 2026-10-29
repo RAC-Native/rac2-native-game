@@ -31,11 +31,13 @@ uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1);
 std::mutex g_mu;
 struct Note {
     uint32_t first, end;
-    uint64_t serial;
+    uint64_t serial, vsync;
+    uint64_t tag0, tag1;
+    bool sent = false;
     std::shared_ptr<const SkyFrame> f;
 };
 std::vector<Note> g_notes;
-uint64_t g_serial = 0;
+uint64_t g_serial = 0, g_vsync = 0;
 
 // the level's sky.mrps, checked against the sky in memory at `sky` (its shells' clusters: the vertex and triangle counts and the
 // vertices' bytes): null when it is not that sky
@@ -114,6 +116,8 @@ bool sky_native_on() {
 }
 
 bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sky) {
+    first &= 0x01ffffffu;
+    end &= 0x01ffffffu;
     if (end <= first) return false;
     f.asset = load(level, sky);
     if (f.asset == nullptr) return false;
@@ -124,7 +128,7 @@ bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sk
     ++g_serial;
     // (the packets are double-buffered: a note lasts while its memory is not written again, the last three frames)
     while (!g_notes.empty() && g_notes.front().serial + 3 <= g_serial) g_notes.erase(g_notes.begin());
-    g_notes.push_back({first & 0x01ffffffu, end & 0x01ffffffu, g_serial, std::move(p)});
+    g_notes.push_back({first, end, g_serial, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8), false, std::move(p)});
     return true;
 }
 
@@ -132,8 +136,23 @@ std::shared_ptr<const SkyFrame> sky_at(uint32_t addr) {
     addr &= 0x01ffffffu;
     std::lock_guard<std::mutex> lock(g_mu);
     for (auto it = g_notes.rbegin(); it != g_notes.rend(); ++it)
-        if (addr >= it->first && addr < it->end) return it->f;
+        if (addr >= it->first && addr < it->end && !it->sent && it->vsync + 4 >= g_vsync && ee_read<uint64_t>(it->first) == it->tag0 &&
+            ee_read<uint64_t>(it->first + 8) == it->tag1)
+            return it->f;
     return nullptr;
+}
+
+void sky_done(const SkyFrame* f) {
+    if (f == nullptr) return;
+    std::lock_guard<std::mutex> lock(g_mu);
+    for (Note& n : g_notes)
+        if (n.f.get() == f) n.sent = true;
+}
+
+void sky_vsync() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    ++g_vsync;
+    while (!g_notes.empty() && g_notes.front().vsync + 4 < g_vsync) g_notes.erase(g_notes.begin());
 }
 
 void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::DrawState* flat, uint64_t xyoffset,

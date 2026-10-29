@@ -205,7 +205,7 @@ void GameThread::run() {
         if (!ok) return;
     }
     using clock = std::chrono::steady_clock;
-    const auto period = std::chrono::nanoseconds(16683350);  // 1 / 59.94 s
+    const auto period = std::chrono::nanoseconds(1000000000LL / 60);  // 1 / 60.0 s
     auto next = clock::now();
     const bool stats = std::getenv("RAC2_PACE_STATS") != nullptr;
     int st_n = 0, st_late = 0, st_resync = 0, st_ticks = 0, st_untimed = 0;

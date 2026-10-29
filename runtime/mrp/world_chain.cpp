@@ -1,17 +1,22 @@
 #include <runtime/mrp/world_chain.h>
 
+#include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/tie_mrp.h>
 
 #include <cstdlib>
 #include <mutex>
-#include <utility>
 #include <vector>
 
 namespace rac2::mrp {
 
 namespace {
+struct Note {
+    uint32_t first, end;
+    uint64_t vsync, tag0, tag1;
+};
 std::mutex g_mu;
-std::vector<std::pair<uint32_t, uint32_t>> g_cur, g_prev;
+std::vector<Note> g_cur, g_prev;
+uint64_t g_vsync = 0;
 }  // namespace
 
 void world_chain_frame() {
@@ -21,18 +26,27 @@ void world_chain_frame() {
 }
 
 void world_chain_note(uint32_t first, uint32_t end) {
+    first &= 0x01ffffffu;
+    end &= 0x01ffffffu;
     if (end <= first) return;
     std::lock_guard<std::mutex> lock(g_mu);
-    g_cur.emplace_back(first & 0x01ffffffu, end & 0x01ffffffu);
+    g_cur.push_back({first, end, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8)});
 }
 
 bool world_chain_at(uint32_t addr) {
     addr &= 0x01ffffffu;
     std::lock_guard<std::mutex> lock(g_mu);
-    for (const auto& v : {&g_cur, &g_prev})
-        for (const auto& [a, b] : *v)
-            if (addr >= a && addr < b) return true;
+    for (const auto* v : {&g_cur, &g_prev})
+        for (const Note& n : *v)
+            if (addr >= n.first && addr < n.end && n.vsync + 4 >= g_vsync && ee_read<uint64_t>(n.first) == n.tag0 &&
+                ee_read<uint64_t>(n.first + 8) == n.tag1)
+                return true;
     return false;
+}
+
+void world_chain_vsync() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    ++g_vsync;
 }
 
 int world_chain_mode() {

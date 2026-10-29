@@ -13,6 +13,7 @@
 #include "game/ports.h"
 #include "game/world_pass.h"
 
+#include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 
@@ -196,6 +197,7 @@ L_0035f6a8:;
     ;  // 0035f7a4 nop 
 L_0035f7a8:;
     I_LQ(c, 3, 1, 0);  // 0035f7a8 lq v1,0x0(at)
+    world_lod_tfrag_morph(c);
     I_ADDI(c, 1, 1, 16);  // 0035f7ac addi at,at,0x10
     I_ADDI(c, 2, 2, -1);  // 0035f7b0 addi v0,v0,-0x1
     I_ADDI(c, 30, 30, 16);  // 0035f7b4 addi s8,s8,0x10
@@ -652,6 +654,10 @@ L_0035fc50:;
     ;  // 0035fdfc nop 
     br = B_EQ(c, 3, 0);  // 0035fe00 beq v1,zero,0x0035f944 /0035fe04 qmfc2 at,vf1
     { const VUState& s = rc::vu0_xfer(false); c.gpr[1].lo = (static_cast<uint64_t>(s.vf[1].u[1]) << 32) | s.vf[1].u[0]; c.gpr[1].hi = (static_cast<uint64_t>(s.vf[1].u[3]) << 32) | s.vf[1].u[2]; }
+    if (!br && mrp::world_native_on() && mrp::world_state_check() == 0 && (c.gpr[3].lo & 0x820820u) == 0 &&
+        (c.r32(17) == 0x70003efcu ||
+         (rd<uint8_t>(c.r32(20) + 0x27u) == 0 && static_cast<int32_t>(c.gpr[1].lo) > rd<int32_t>(0x70003f00u))))
+        br = true;
     if (br) { goto L_0035f944; }
     I_LBU(c, 3, 20, 53);  // 0035fe08 lbu v1,0x35(s4)
     ;  // 0035fe0c nop 
@@ -815,6 +821,7 @@ L_0035ffdc:;
     ;  // 00360028 nop 
 L_0036002c:;
     I_LQ(c, 3, 1, 0);  // 0036002c lq v1,0x0(at)
+    world_lod_tfrag_morph(c);
     I_ADDI(c, 1, 1, 16);  // 00360030 addi at,at,0x10
     I_ADDI(c, 2, 2, -1);  // 00360034 addi v0,v0,-0x1
     I_ADDI(c, 30, 30, 16);  // 00360038 addi s8,s8,0x10

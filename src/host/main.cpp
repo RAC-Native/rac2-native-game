@@ -159,7 +159,7 @@ private:
     }
 
     static constexpr int kGaps = 32;
-    static constexpr double kVsyncMs = 1000.0 / 59.94;
+    static constexpr double kVsyncMs = 1000.0 / 60.0;
     const bool on_ = std::getenv("RAC2_DISPLAY_PACE") == nullptr || std::atoi(std::getenv("RAC2_DISPLAY_PACE")) != 0;
     double last_ = 0.0, refresh_ = 0.0, grid_ = 0.0, probe_at_ = 0.0;
     bool grid_on_ = false, probing_ = false;
@@ -408,7 +408,7 @@ public:
     }
 
 private:
-    static constexpr double kVsyncMs = 1000.0 / 59.94;
+    static constexpr double kVsyncMs = 1000.0 / 60.0;
     const bool on_ = std::getenv("RAC2_WINDOW_SMOOTH") == nullptr || std::atoi(std::getenv("RAC2_WINDOW_SMOOTH")) != 0;
     std::chrono::steady_clock::time_point came_{}, shown_{};
     std::uint64_t count_ = 0;
@@ -587,6 +587,7 @@ int run(const Options& opt) {
     // the window on its display (Options > Graphics: Monitor, Window Size), centred
     Settings settings;
     settings.load();
+    if (std::getenv("RAC2_RENDERER") == nullptr) setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
     SDL_DisplayID display = 0;
     settings.monitor = monitor_index(settings, display);
     int win_w = 1280, win_h = 896;
