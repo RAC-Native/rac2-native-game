@@ -82,14 +82,16 @@ live (`game::set_lod`). It works with either renderer: it changes what the game'
 rac1-native runs each pass a second time, its distances scaled in EE memory inside a journal (a shadow run), and draws the
 shadow's chain. RC2's widened view already works on the real passes (docs/widescreen.md), and so does this: the passes read
 their distances into registers, and there, where each was just read, the host scales it (`src/game/moby_lod.cpp`,
-`src/game/world_lod.cpp`, hooks in the hand ports `moby_draw.cpp`, `world_tie.cpp`, `world_shrub.cpp`); EE memory is not
-written.
+`src/game/world_lod.cpp`, hooks in the hand ports `moby_draw.cpp`, `world_tie.cpp`, `world_shrub.cpp`, `world_tfrag.cpp`); EE
+memory is not written.
 
 | what | where the pass reads it | scaled |
 |---|---|---|
 | the ties' levels of detail | the class's +0x10 (near, mid, far: `vf16`), the tie cull 0x361474 | by the slider, at most x4 |
 | the ties' draw distance | the instance's +0x1c (a byte, the minimum with the pass's `s1`, << 4), 0x3614b0 | by the slider; no limit at 100 |
 | the shrubs' draw distance | the instance's +0x10 (a float, the minimum with the pass's `t7`), 0x35116c | by the slider; no limit at 100 |
+| the shrubs' far variant | the class's +0x1c (`t6`, 0x3510f4) and the instance's +0x17 (a byte, `at`, 0x3512c4) | by the slider up to 255; far variant off at 100 |
+| the tfrags' draw distance and LOD bands | `G.tfrag_word` (`vf23.y`, 0x35f740) and `G.tfrag_qword` (three 32-bit ints, 0x35f750) | by the slider; no limit at 100 |
 | the mobys' near mesh | the moby's +0x62 (<< 10 against the depth: past it the far mesh) and +0x63 (the class's levels), 0x30e198 | by the slider; no limit at 100 (0: the far mesh always, kept) |
 
 What is not scaled, and why:
@@ -99,29 +101,29 @@ What is not scaled, and why:
   pass again in a journal, its chain in place of the real one's in `dma_send`, the moby scene from the shadow): not done.
 - **The ties' levels past x4**: at x16 and x32 VU1's tie program never ended on Aranos (vsync 4,500: more instances at their
   nearest level in a class than its batches hold); x8 ran. `RAC2_LOD_CLASS_MAX` (testing) sets the cap.
-- **The tfrags' and the shrubs' far variants**: their distances were not found in RC2's passes yet.
 - **The second list of the moby loop** (0x30ec18, its own depths): the game's.
 
 **The game's state** (`RAC2_RAND_LOG=1`, every call of `rand` with its vsync and caller: docs/widescreen.md): Original against
 Maximum, the same calls, the scripted run.
 Levels 1, 4 and 22 to vsync 4,600 and Aranos to 6,600: 310,256 / 209,668 / 185,280 / 879,168 calls, the same each (their
 hashes), and no pass that does not end (`RAC2_LOD_PARTS=<hex>`, testing: 1 the mobys' near meshes, 2 the ties' levels, 4 the ties'
-draw distances, 8 the shrubs'; what found the tie program's loop).
+draw distances, 8 the shrubs' draw distances, 0x10 the tfrags', 0x20 the shrubs' far variants; 0x3f by default).
 
-**What it shows** (2560 x 720 at 32:9, Original against Maximum): level 4 from vsync 4,200, 13.5 .. 20.5 % of the pixels differ
--- the distant mobys with their near meshes (a group on the ledge at the left that was a blur), the ties at their nearer levels,
-the shrubs past their draw distance; Aranos (a corridor) 0.03 .. 0.4 %. Crops: the shared notes'
+**What it shows** (2560 x 720 at 32:9, Original against Maximum): level 4 from vsync 4,200, 13.5 .. 25.2 % of the pixels differ
+-- the distant mobys with their near meshes (a group on the ledge at the left that was a blur), the ties and tfrags at their nearer
+levels, the shrubs past their draw distance and without their far variants (6,598 pixels at vsync 4,400 from the tfrags and the
+shrubs' far variants alone, `RAC2_LOD_PARTS=30`); Aranos (a corridor) 0.03 .. 0.4 %. Crops: the shared notes'
 `crops/lod/l4_4200_town_original_top_maximum_bottom.png`, `l4_4400_town_...` (Original above, Maximum below).
 
 **What it costs** (5120 x 1440, ms a vsync, Original -> Maximum; the game's vsyncs a second):
 
-| | level 4 | level 22 | Aranos |
-|---|---|---|---|
-| vsyncs a second | 40.5 -> 29.4 | 49.5 -> 39.1 | 61.8 -> 51.7 |
-| drawing busy | 20.3 -> 32.9 | 16.5 -> 15.8 | 5.8 -> 6.6 |
-| GS replica busy | 14.5 -> 24.9 | 13.2 -> 12.2 | 7.3 -> 7.5 |
-| VU1 stage busy | 16.9 -> 22.3 | 12.1 -> 11.1 | 9.5 -> 9.4 |
-| GPU | 18.5 -> 18.7 | 17.6 -> 18.0 | 11.7 -> 11.6 |
+| | level 4 (before cuts below) | level 4 (after cuts below) | level 22 | Aranos |
+|---|---|---|---|---|
+| vsyncs a second | 40.5 -> 29.4 | 70.8 -> 60.4 | 49.5 -> 39.1 | 61.8 -> 51.7 |
+| drawing busy | 20.3 -> 32.9 | 10.1 -> 14.0 | 16.5 -> 15.8 | 5.8 -> 6.6 |
+| GS replica busy | 14.5 -> 24.9 | 9.5 -> 12.6 | 13.2 -> 12.2 | 7.3 -> 7.5 |
+| VU1 stage busy | 16.9 -> 22.3 | 11.9 -> 13.2 | 12.1 -> 11.1 | 9.5 -> 9.4 |
+| GPU | 18.5 -> 18.7 | 12.4 -> 13.4 | 17.6 -> 18.0 | 11.7 -> 11.6 |
 
 The cost is on the CPU's side: more of the world's and the mobys' chains for the VU1 stage, the replica's register work and the
 drawing thread. (rac1-native's table, docs/rendering.md there: 5120 x 1440 at the highest level of detail, 40 to 60 fps.)
@@ -212,18 +214,47 @@ level 1 (vsyncs 4,201 .. 4,800) all of it in the 3D target is blended: 86 draws 
 15.9 million fragments, 1.3 ms, 3 barriers. Without the barriers (testing, the pictures then wrong) the 3D target's time was the
 same (14.5 against 14.6 ms): what costs is the fill of the game's own full-screen blended layers, each of them seen. No cut.
 
-## Where it stands now (2026-10-28, evening)
+## Single-pass sky shells, true Early-Z on non-discarding draws, and precomputed SSE2 tie vertex refs (2026-10-29)
 
-At 5120 x 1440, headless and unpaced (the table above): levels 1 and Aranos run past 60 vsyncs a second (62.9, 74.6), levels 4 and
-22 at 52; the GPU is the busiest there (18.3, 18.9 ms a vsync), the drawing thread next (15.0, 16.9). At the Render Resolution 75 %
-(Options > Graphics: the 3D at 3840 x 1080, the 2D still at the window's) levels 4 and 22 run at 62.7 and 67.3 (the GPU 13.2, 12.5).
+Three further cuts, all with byte-for-byte identical pictures (`0 px differ`, `max 0` at `2560 x 720` across vsyncs 3,900 .. 4,800
+on levels 1 and 22 against `RAC2_MRP_SKY_TWO=1 RAC2_MRP_EARLY_Z=0`):
 
-**Why not 60 at 100 % on levels 4 and 22, measured.** What the GPU spends there is the fill of the game's frame in the game's order:
-the world's ties 33 million fragments a frame on level 22, the sky's shells 70 million, the EE's blended layers 16 .. 23 million.
-- The GS blends nearly everything (the ties included) and its alpha test's two halves draw colour without depth: the sky cannot be
-  drawn after the world without changing the pixels around the ties' edges (above).
-- The early depth test that would drop the hidden fragments of the ties (33 -> 14 million, 6.6 -> 3.4 ms) loses pixels on RADV 26.0
-  for the draws that both write the depth and may discard -- exactly the ties' passing halves (above).
-- Each remaining full-screen layer is the game's and is seen.
-The CPU's threads are within a few ms of the vsync as well (the VU1 stage 16.5 ms on level 4), with the APU's one power budget
-between them and the GPU.
+1. **The sky's textured shells in a single pass (`RAC2_MRP_SKY_TWO=1` to restore).**
+   The sky's textured shells (`p.clip && atst != 0 && (afail == 1 || afail == 3)`) write no depth (`ZTE=1, ZTST=1 (ALWAYS),
+   ZMSK=1` on the first pass and `ZMSK=1` on the second). Splitting each sky triangle into a passing half (`k`) and a failing half
+   (`k2`) with a `flush_batch()` per triangle shaded all 70 million sky fragments on level 22 twice and broke every sky shell into
+   1-triangle draws. Drawing `p.clip` primitives in a single pass without the `AFAIL` split halves the sky's fragment shading and
+   batches each shell into one draw.
+2. **True Early-Z (`gs_early.frag`, `kPipeEarlyZ`) on draws that never `discard` (`RAC2_MRP_EARLY_Z=0` to disable).**
+   Because `gs_main.glsl` contains an `if ((flags & 64u) != 0u) ... discard;` branch, SPIR-V's `OpKill` forces the hardware into
+   Late-Z for *every* pipeline compiled from `gs.frag` -- including opaque tfrags, mobys, shrubs, `ATST=ALWAYS` draws, and the
+   second half of `AFAIL` splits (`one_half == 2`). A second fragment shader (`src/render/vk/shaders/gs_early.frag`) with
+   `layout(early_fragment_tests) in;` and `#define NO_DISCARD` omits the `discard` block and is bound (`kPipeEarlyZ`, key bit 22)
+   whenever `(k.push.flags & 64u) == 0 && !fetch && !dstread` (with `one_half != 0` also clearing `64u | (1u << 18)` whenever
+   `ate_on`). Unlike `VK_AMD_shader_early_and_late_fragment_tests` on discarding draws, `gs_early.frag` is only used when the shader
+   never discards, so RADV 26.0 produces byte-for-byte identical images (0 pixels differ on level 1 at vsync 4,500, including the
+   window).
+3. **Precomputed tie vertex references (`TiePlanRef`) and SSE2 interleaving on the drawing thread.**
+   Each `world.mrpw` tie template's packed `uint32_t` vertex reference (`uint32_t(g.v0 + k) | (uint32_t(g.c0 + k) << 16)`) depends
+   only on the template (`plan_id`), not on the instance (`ib`). Precomputing `tie_plan_ref` once when `world.mrpw` loads and
+   writing 2 vertices (16 bytes) at a time with SSE2 (`_mm_unpacklo_epi32` / `_mm_unpackhi_epi32`) in `VkGs::draw_inner` cuts the
+   drawing thread's busy time by 4.5 .. 6.4 ms per vsync on levels 1, 4 and 22.
+
+Also fixed at shutdown (`runtime/recomp/rc_gpu.cpp`, `gpu_stop()`): `g_gs_thread.stop()` now drains and joins the `VU1 stage`,
+`GS replica` and `drawing` threads *before* clearing `mrp::g_tie_sink`, `mrp::g_tfrag_sink` and `mrp::g_moby_sink`, eliminating the
+end-of-run `SIGSEGV` (`exit 139`) when `gpu_stop()` raced with an in-flight VU1 program on the last vsync.
+
+Times at `5120 x 1440` (`100 %` Render Resolution, Original LOD, host frames 4,201 .. 4,800 on levels 1, 4, 22 and 6,001 .. 6,500 on
+Aranos; before -> after these three cuts):
+
+| | level 1 | level 4 | level 22 | Aranos |
+|---|---|---|---|---|
+| **vsyncs a second** | 62.9 -> **79.4** (69.5 loaded) | 51.9 -> **70.8** | 52.2 -> **76.0** | 74.6 -> **96.8** |
+| **game busy (ms)** | 14.4 -> **11.9** (13.3 loaded) | 16.2 -> **13.2** | 10.9 -> **8.8** | 12.7 -> **10.3** |
+| **VU1 stage busy (ms)** | 13.0 -> **10.9** (12.2 loaded) | 16.5 -> **11.9** | 11.5 -> **9.5** | 9.3 -> **7.5** |
+| **GS replica busy (ms)** | 12.0 -> **9.5** (10.9 loaded) | 13.9 -> **9.5** | 13.2 -> **10.0** | 7.5 -> **6.0** |
+| **drawing busy (ms)** | 13.0 -> **8.5** (9.2 loaded) | 15.0 -> **10.1** | 16.9 -> **10.5** | 5.8 -> **3.7** |
+| **GPU (ms)** | 15.1 -> **11.3** | 18.3 -> **12.4** | 18.9 -> **12.6** | 12.6 -> **9.3** |
+
+Every tested level now runs well past 60 vsyncs a second at native `5120 x 1440` (`100 %` Render Resolution), with 4 .. 7 ms of GPU
+and CPU headroom per vsync.

@@ -43,12 +43,17 @@ void moby_lod_test(rc::Ctx& c);
 void moby_lod_out(rc::Ctx& c);
 void moby_lod_reset();
 void moby_lod_far(rc::Ctx& c);
-// (the tie cull's hooks: world_lod.cpp)
+// (the world culls' hooks: world_lod.cpp)
 void world_lod_tie_begin();
 void world_lod_tie_class(rc::Ctx& c);
 void world_lod_tie_inst(rc::Ctx& c);
 void world_lod_shrub_begin();
 void world_lod_shrub_inst(rc::Ctx& c);
+void world_lod_shrub_far_class(rc::Ctx& c);
+void world_lod_shrub_far_inst(rc::Ctx& c);
+void world_lod_tfrag_begin();
+void world_lod_tfrag_dist(rc::Ctx& c);
+void world_lod_tfrag_bands(rc::Ctx& c);
 unsigned lod_parts();  // (testing: RAC2_LOD_PARTS)
 
 // The frame's moby scene: per moby drawn, the observer's record with what the MRP needs of the moby itself, gathered

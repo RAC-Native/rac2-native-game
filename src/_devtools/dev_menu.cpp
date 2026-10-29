@@ -433,9 +433,8 @@ void tab_rendering() {
 #endif
 
     ImGui::SeparatorText("Not in rac2-native yet");
-    ImGui::TextDisabled("rac1-native's wireframe and shading views, level of detail and field of view, the MRP's fog and\n"
-                        "projection choices: the MRP draws Going Commando's world through the GS replica's primitives for now\n"
-                        "(docs/mrp-parity.md, the MRP core's steps 2-7); they come with the MRP's own pipelines.");
+    ImGui::TextDisabled("rac1-native's wireframe and shading views, the MRP's fog and projection choices, and effects\n"
+                        "taken back to world space (docs/mrp-parity.md).");
 }
 
 // (rac1-native's Display tab) the window and the picture; the settings are the game's Options > Graphics.
@@ -468,7 +467,9 @@ void tab_display() {
         static const char* const kAspects[] = {"4:3 (the original)", "16:9", "Fill Screen"};
         static const char* const kFits[] = {"black bars", "stretched"};
         static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
+        static const char* const kLods[] = {"Original", "Low", "Medium", "High", "Maximum"};
         const int rs = host::Settings::kRenderScales[std::clamp(s->render_scale, 0, 6)];
+        const int fv = host::Settings::kFovs[std::clamp(s->fov, 0, host::Settings::kFovCount - 1)];
         ImGui::Text("%s   window size %s   render resolution %d%%", s->fullscreen != 0 ? "Full screen" : "A window",
                     s->window_size < 0 || s->window_size >= host::Settings::kSizeCount
                         ? "the display's shape"
@@ -476,12 +477,14 @@ void tab_display() {
                     rs);
         ImGui::Text("Aspect ratio %s (%s)   HUD %s   anti-aliasing %s", kAspects[std::clamp(s->aspect, 0, 2)], kFits[std::clamp(s->fit, 0, 1)],
                     kHuds[std::clamp(s->hud, 0, 3)], kAa[std::clamp(s->aa, 0, 1)]);
+        ImGui::Text("Field of view %d%%   level of detail %s   texture detail %s", fv,
+                    kLods[std::clamp(s->lod, 0, host::Settings::kLodCount - 1)], s->texture_detail == 0 ? "full" : "original (PS2)");
         const int cap = s->fps_cap_value(), applied = s->fps_cap_applied();
         ImGui::Text("V-Sync %s   frame cap %s (applied: %s)", s->vsync != 0 ? "on" : "off", cap == 0 ? "none" : std::to_string(cap).c_str(),
                     applied == 0 ? "none" : std::to_string(applied).c_str());
         ImGui::Text("Vibration %s", s->vibration != 0 ? "on" : "off");
     }
-    ImGui::TextDisabled("They are changed in the game's pause menu (Options, square: Graphics) or the F1 overlay.");
+    ImGui::TextDisabled("They are changed in the game's pause menu (Options > Graphics) or the F1 overlay.");
 }
 
 void tab_audio() {

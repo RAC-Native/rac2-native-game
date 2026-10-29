@@ -263,6 +263,7 @@ L_0035109c:;
     I_ADDI(c, 30, 30, 16);
     if (br) { goto L_003518d4; }
     I_LW(c, 14, 24, 28);  // 003510f4 lw t6,0x1c(t8)
+    world_lod_shrub_far_class(c);  // (host: the class's far variant off at Maximum, world_lod.cpp)
     I_SRL(c, 1, 1, 1);  // 003510f8 srl at,at,0x1
     I_SW(c, 1, 31, 16284);  // 003510fc sw at,0x3f9c(ra)
     I_ADDI(c, 1, 31, 11264);  // 00351100 addi at,ra,0x2c00
@@ -398,6 +399,7 @@ L_003512ac:;
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[3].u[1]) << 32) | s.vf[3].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[3].u[3]) << 32) | s.vf[3].u[2]; }
     if (br) { goto L_00351374; }
     I_LBU(c, 1, 20, 23);  // 003512c4 lbu at,0x17(s4)
+    world_lod_shrub_far_inst(c);  // (host: the instance's far-variant switch distance scaled, world_lod.cpp)
     ;  // 003512c8 nop 
     I_ORI(c, 3, 0, 0x8000u);  // 003512cc ori v1,zero,0x8000
     I_ORI(c, 6, 0, 0x8000u);  // 003512d0 ori a2,zero,0x8000

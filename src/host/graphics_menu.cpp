@@ -45,6 +45,12 @@ std::string scale_text(int v, const std::vector<std::string>&) {
     std::snprintf(b, sizeof b, "x%d.%02d", pc / 100, pc % 100);
     return b;
 }
+std::string fov_text(int v, const std::vector<std::string>&) {
+    char b[16];  // (the game's font has no '%')
+    const int pc = Settings::kFovs[std::clamp(v, 0, Settings::kFovCount - 1)];
+    std::snprintf(b, sizeof b, "x%d.%02d", pc / 100, pc % 100);
+    return b;
+}
 
 std::string renderer_text(int v, const std::vector<std::string>&) {
     std::string s = kRenderers[std::clamp(v, 0, 1)];
@@ -69,6 +75,7 @@ const Option kOptions[] = {
     {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
+    {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},

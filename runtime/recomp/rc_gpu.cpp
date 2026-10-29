@@ -1925,9 +1925,10 @@ void pass_report() {
 }
 
 void gpu_stop() {
+    g_gs_thread.stop();
     mrp::g_tie_sink = nullptr;
     mrp::g_tfrag_sink = nullptr;
-    g_gs_thread.stop();
+    mrp::g_moby_sink = nullptr;
     gs::gs_global().set_gif_out(nullptr);
     if (g_pass_on.exchange(false)) pass_report();
     mrp::moby_native_report();

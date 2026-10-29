@@ -90,6 +90,20 @@ void DebugOverlay::build_frame() {
                 settings_->hud = hd;
                 if (on_change_) on_change_();
             }
+            static const char* const kFovs[] = {"75%", "80%", "85%", "90%", "95%", "100%", "105%", "110%", "115%", "120%", "130%", "140%", "150%"};
+            int fv = std::clamp(settings_->fov, 0, Settings::kFovCount - 1);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Field of View", &fv, kFovs, Settings::kFovCount)) {
+                settings_->fov = fv;
+                if (on_change_) on_change_();
+            }
+            static const char* const kLods[] = {"Original", "Low", "Medium", "High", "Maximum"};
+            int ld = std::clamp(settings_->lod, 0, Settings::kLodCount - 1);
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Level of Detail", &ld, kLods, Settings::kLodCount)) {
+                settings_->lod = ld;
+                if (on_change_) on_change_();
+            }
             bool v = settings_->vibration != 0;
             if (ImGui::Checkbox("Vibration", &v)) {
                 settings_->vibration = v ? 1 : 0;
@@ -97,7 +111,7 @@ void DebugOverlay::build_frame() {
             }
         }
         ImGui::TextDisabled("F1 overlay, F11 / Cmd+Enter fullscreen, Esc pause");
-        ImGui::TextDisabled("In the game: pause, Options, square: Graphics");
+        ImGui::TextDisabled("In the game: pause, Options > Graphics");
         ImGui::End();
     }
     ImGui::Render();

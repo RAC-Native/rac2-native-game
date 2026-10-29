@@ -166,6 +166,7 @@ rac2_add_spirv(rac2_render_shaders SOURCES
     src/render/vk/shaders/picture.frag
     src/render/vk/shaders/gs.vert
     src/render/vk/shaders/gs.frag
+    src/render/vk/shaders/gs_early.frag
     src/render/vk/shaders/gs_fetch.frag
     src/render/vk/shaders/gs_dst.frag
     src/render/vk/shaders/tie.vert

@@ -9,6 +9,7 @@
 // RC2's differences from rac1's: no render-enables test (rac1's EN + 0x10 / 0xc), no profiler marks; the lighting list
 // copied out by the scratchpad's DMA (spr_to_ram, 0x40 quadwords from 0x3000) after the packet part, as rac1's.
 #include "game/image_table.h"
+#include "game/moby_draw.h"
 #include "game/ports.h"
 #include "game/world_pass.h"
 
@@ -86,6 +87,7 @@ void world_tfrag_packets(Ctx& c) {
 // (scratchpad 0x3000) and the end routine's records (tfrag_end_queue).
 // orig: L1:0x0035f620 (L22 0x36cb18, front 0x2ef480)
 void world_tfrag_cull(Ctx& c) {
+    world_lod_tfrag_begin();
     const ImageTable& t = image_row("world_tfrag_cull");
     const ImageTable::Globals& G = t.g;
     (void)G;
@@ -165,10 +167,12 @@ L_0035f6a8:;
     I_LQC2(c, 27, 1, 496);  // 0035f738 lqc2 vf27,0x1f0(at)
     I_LQC2(c, 22, 28, static_cast<int32_t>(G.tfrag_lod_vec - t.gp));  // 0035f73c lqc2 vf22,-0x1c70(gp)
     I_LW(c, 1, 28, static_cast<int32_t>(G.tfrag_word - t.gp));  // 0035f740 lw at,0x3bd0(gp)
+    world_lod_tfrag_dist(c);  // (host: the pass's draw distance scaled, world_lod.cpp)
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0035f744 qmtc2 at,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.vf[23].u[1] = r1; status(s); }  // 0035f748 vaddx.y vf23,vf0,vf1
     ;  // 0035f74c nop 
     I_LQ(c, 1, 28, static_cast<int32_t>(G.tfrag_qword - t.gp));  // 0035f750 lq at,0x3bc0(gp)
+    world_lod_tfrag_bands(c);  // (host: the pass's three LOD bands scaled, world_lod.cpp)
     I_SQ(c, 1, 31, 16128);  // 0035f754 sq at,0x3f00(ra)
     I_LQ(c, 12, 28, static_cast<int32_t>(G.tfrag_tmpl - t.gp));  // 0035f758 lq t4,-0x2370(gp)
     I_LQ(c, 13, 28, static_cast<int32_t>((G.tfrag_tmpl + 0x10) - t.gp));  // 0035f75c lq t5,-0x2360(gp)

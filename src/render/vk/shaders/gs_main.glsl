@@ -277,6 +277,7 @@ void main() {
         vec3 fc = vec3(float(pc.fogcol & 0xffu), float((pc.fogcol >> 8) & 0xffu), float((pc.fogcol >> 16) & 0xffu));
         c.rgb = qfloor((f * c.rgb + (255.0 - f) * fc) / 256.0);
     }
+#ifndef NO_DISCARD
     if ((pc.flags & 64u) != 0u) {
         uint a = uint(c.a), aref = (pc.flags >> 10) & 0xffu;
         uint atst = (pc.flags >> 7) & 7u;
@@ -292,6 +293,7 @@ void main() {
         bool fail_pass = (pc.flags & (1u << 18)) != 0u;
         if (pass == fail_pass) discard;
     }
+#endif
     float as = c.a;
     vec3 cs = c.rgb;
     float src1 = 0.0;
