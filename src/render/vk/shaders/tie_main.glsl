@@ -340,6 +340,12 @@ void main() {
     } else {
         for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
     }
+    if ((pc.flags & (1u << 31)) != 0u) {
+        // (a moby's: the depth from its GS Z through the fit, (Z - a) * k / b -- target.z a, target.w k / b --, as the VU1 mobys'
+        // in gs_vert.glsl; a clipping chunk's times its w', so that it is the same after the division)
+        float dz = clamp((float(z) - pc.target.z) * pc.target.w, 0.0, 1.0);
+        gl_Position.z = dz * gl_Position.w;
+    }
     if (world && (pc.flags & (1u << 28)) != 0u) {
         // (the world drawn natively, docs/mrp-world.md: the clip vector as it is, homogeneous -- the GPU clips it at the MRP's near
         // plane, w = target.w, and at the view's sides, the widened view's -- in place of the divided, FTOI4'd and 16-bit-wrapped
