@@ -582,7 +582,7 @@ void set_view_fov(float scale) {
 // --- the HUD's elements in a wide picture (tools/recomp/fixes.py _hud_sides) -----------------------------------------
 // Two kinds of HUD element: the 13 slots (0x90 bytes each, the flags at +0x60: 4 sliding in from the left, 8 from the
 // right; a slot keeps its place), and the widgets (the top bar's models, bars, sprites and texts: their place
-// on the 512 x 448 screen, y below 80: x 10 .. 64 for the left corner's, 440 .. 498 for the right's, the middle's in
+// on the 512 x 448 screen, y below 40: x 10 .. 64 for the left corner's, 440 .. 498 for the right's, the middle's in
 // between). Each element's packets, [cursor before, cursor after), are noted; the DMA hands them to the GS within the next
 // vsyncs (the packets are double-buffered: the same memory is written again two frames on), so a note lasts 2 vsyncs. The
 // GS replica narrows every HUD primitive with the 2D, the HUD's 3D models among them (they are depth tested at depths
@@ -608,9 +608,10 @@ bool hud_wide() {
     return a > 4.0f / 3.0f + 0.001f && g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f;
 }
 bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f; }
-// A widget's or a model's side from its place: the top bar's corners only (the weapon's at x 10 .. 64, the bolts' at 440 ..
-// 498, y below 80; health in the middle stays). The bounds are tight: the Load Game page's first slot frame is at 87, 74.
-uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 80.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
+// A widget's side from its place: the top bar's corners only (the weapon's at x 10 .. 64, the bolts' at 440 .. 498, y 10 ..
+// 18.5; health in the middle stays). The bounds are tight: the Load Game page's first slot frame is at 87, 74, the weapons
+// page's first icon at 34 .. 50, 59 .. 77.
+uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 40.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
 void hud_note(uint32_t first, uint32_t end, uint8_t side) {
     const uint64_t now = kernel_vsyncs();
     if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side)
@@ -682,8 +683,9 @@ uint32_t g_hud_model_3d = 0;  // the 3D packets' cursor when the model draw star
 }  // namespace
 void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     if (!view_wide()) return g_hud_open.clear();
-    const float x = c.fpr[12], y = c.fpr[13];
-    hud_begin(hud_corner(x, y), cursor, &c, x, y);
+    // (its side its widget's, as it is drawn inside one -- the top bar's icons --; one drawn on its own is a menu's, the weapons
+    // page's grid's at the top left among them, and stays)
+    hud_begin(0, cursor);
     g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
 }
 void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
