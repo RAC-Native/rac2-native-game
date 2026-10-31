@@ -301,6 +301,9 @@ _THUNK_A1 = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0xFFBF0000, 0x14400003, 0x0080282D, 0
 _THUNK = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0x10400005, 0xFFBF0000, ~0x3C04, ~0x3484, -1, 0x00442021)
 _LIST_WIDGET = 0x3BE08
 _CAMERA_ROWS = (0x24042DE2, 0x24042DE1, 0x24042F18, 0x240431E4)  # li a0,<the rows' texts>
+# the display page's icon loop: the 4th row's model, the others' (xori v1,s0,3; li v0,0xeaa6; movz v0,s3,v1; lw a2,0x178(s1))
+_DISPLAY_ICON = (0x3A030003, 0x3402EAA6, 0x0263100A, 0x8E260178)
+_DISPLAY_LIST = (0x31E4, 0x31E5, 0x2D9A, 0x2D99)  # the display list's entries' texts: 16:9, Progressive Scan, Vibration, Subtitles
 
 
 def _match(words, k, pat):
@@ -386,8 +389,35 @@ def _options_menu(image, seg_words, log):
     image.hooks[next(iter(list_updates))] = "rc::menu_list_update(c);"
     image.hooks[update] = "if (rc::menu_page_update(c, 0x%08xu, 0x%08xu, 0x%08xu)) return;" % (update, state, snd)
     image.hooks[draw] = "if (rc::menu_page_draw(c, 0x%08xu, 0x%08xu)) return;" % (draw, state)
-    log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x)" %
-        (update, draw, state))
+    # the game's own 16:9 hidden (the host's Aspect Ratio widens the view instead; rc_game.cpp keeps it off): the Camera
+    # page's last row (its draw's 4th call after `li a0,0x31e4`: the text's lookup, its value's, the sprintf, the draw)
+    # drawn empty, and the display list's 16:9 and Progressive Scan entries dropped as the list is set
+    rows = [next(i for i in range(draw, draw + 0x400, 4) if word.get(i) == r) for r in _CAMERA_ROWS]
+    jals = [[i for i in range(r, r + 0x80, 4) if word.get(i, 0) >> 26 == 0x03][:4] for r in rows[2:]]
+    if len(jals[1]) != 4 or word[jals[1][3]] != word[jals[0][3]]:
+        raise SystemExit("fixes: Options: the Camera page's 16:9 row's draw not found")
+    image.hooks[jals[1][3]] = "rc::menu_wide_row(c);"
+    display = []
+    for seg in image.segments:
+        d = seg.data
+        for k in range(0, len(d) - 5 * 0x14, 4):
+            if all(struct.unpack_from("<I", d, k + i * 0x14 + 4)[0] == t for i, t in enumerate(_DISPLAY_LIST)) and \
+                    struct.unpack_from("<I", d, k + 4 * 0x14 + 4)[0] == 0:
+                display.append(seg.addr + k)
+    sets = [a + 8 for a, w in word.items() if len(display) == 1 and w >> 16 == 0x3C05  # lui a1; addiu a1,a1; jal
+            and word.get(a + 4, 0) >> 16 == 0x24A5 and hi_lo(w, word[a + 4]) == display[0] and word.get(a + 8, 0) >> 26 == 0x03
+            and word.get(a + 12) == 0x00902021]  # (its delay slot: addu a0,a0,s0, the page's widget)
+    if len(sets) != 1:
+        raise SystemExit("fixes: Options: the display list (%d) or its setting (%d) not found" % (len(display), len(sets)))
+    image.hooks[sets[0]] = "rc::menu_display_list(c);"
+    # its icons: the last row's model (0xea9e, closed at the bottom; the game's for its 4th row) for the last row left
+    icons = [a for a, _ in find(_DISPLAY_ICON)]
+    if len(icons) != 1:
+        raise SystemExit("fixes: Options: the display page's icon model choice not found (%d)" % len(icons))
+    image.hooks[icons[0] + 12] = "rc::menu_display_icon(c);"
+    log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x); the game's "
+        "16:9 hidden (the Camera row's draw %08x, the display list %08x set at %08x)" % (update, draw, state, jals[1][3],
+                                                                                        display[0], sets[0]))
 
 
 # (testing) RAC2_RECOMP_TRACE=<image>:<addr>,...: a host call at those functions' starts that prints the call

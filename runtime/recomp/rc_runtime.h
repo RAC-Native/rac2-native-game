@@ -183,6 +183,11 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables);
 void menu_list_update(Ctx& c);
 bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd);
 bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state);
+// (fixes.py _options_menu) the game's own 16:9 hidden: the Camera page's last row's draw (its text emptied), the display
+// list (16:9, Progressive Scan, Vibration, Subtitles) as it is set (the first two dropped)
+void menu_wide_row(Ctx& c);
+void menu_display_list(Ctx& c);
+void menu_display_icon(Ctx& c);  // (its icon loop: the last row left drawn with the last row's model)
 void trace_call(Ctx& c, uint32_t addr);  // (testing, fixes.py RAC2_RECOMP_TRACE)
 u128 sqc2(int vf);
 

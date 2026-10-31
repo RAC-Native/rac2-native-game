@@ -17,6 +17,11 @@
 //    current page is ours, the widget's update runs with no presses (its frame's animation) and ours moves the selection
 //    over our rows (4 shown at a time) and steps them; its draw runs with our title, our selection, and the rows' texts
 //    answered by the text lookup (a row's name for the Camera row's, the value for the next lookup).
+//  - The game's own 16:9 (its byte 0x1a7bb1, kept off by rc_game.cpp: the host's Aspect Ratio widens the view instead)
+//    is not offered: the Camera page's last row (0x31e4, "16:9") is drawn empty and its selection skips it, and the
+//    display list (front end's Options, 5 entries of 0x14 bytes in every image's data: 16:9 0x31e4, Progressive Scan
+//    0x31e5, Vibration 0x2d9a, Subtitles 0x2d99, the end) loses its first two entries as it is set (its entries open
+//    their pages by their own fields, not by their place).
 //  - Our texts: ids 0x7e00.. answered by the text lookup (0x2fecb8) before the game's table, the strings in a free
 //    block of EE RAM (0xf0000.., in the PS2 kernel's first megabyte: nothing of the game or of the run time is there).
 #ifndef RAC2_RUNTIME_RECOMP_RC_MENU_H

@@ -31,6 +31,10 @@ constexpr uint32_t kTableSize = 0x20;     // the help and icon tables: one per l
 // the Camera widget's rows' texts (its draw looks each up, then its value)
 constexpr uint32_t kCameraRows[4] = {0x2de2, 0x2de1, 0x2f18, 0x31e4};
 constexpr int kPageRows = 4;
+constexpr int kWideRow = 3;  // the Camera page's last row: the game's own 16:9 (rc_menu.h), not shown
+// the game's display list (rc_menu.h): 16:9, Progressive Scan, Vibration, Subtitles
+constexpr uint32_t kDisplayIds[4] = {0x31e4, 0x31e5, 0x2d9a, 0x2d99};
+constexpr int kDisplayDropped = 2;
 // the pad's new presses (the menu's word)
 constexpr uint32_t kUp = 0x1000, kRight = 0x2000, kDown = 0x4000, kLeft = 0x8000, kCross = 0x40;
 
@@ -184,7 +188,16 @@ void menu_list_update(Ctx& c) {
 }
 
 bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
-    if (g_in_update || !ours(state)) return false;
+    if (g_in_update) return false;
+    if (!ours(state)) {
+        // the Camera page: its selection moves over its first rows only (the game's own, from where it is put back
+        // one row so that its move lands past the hidden one)
+        const uint32_t widget = arg(c, 4), pad = arg(c, 5);
+        const uint32_t sel = r32(widget + 0x2a8);
+        if (sel >= kWideRow || ((pad & kUp) != 0 && sel == 0) || ((pad & kUp) == 0 && (pad & kDown) != 0 && sel == kWideRow - 1))
+            w32(widget + 0x2a8, sel >= kWideRow && (pad & (kUp | kDown)) == 0 ? 0 : kWideRow);
+        return false;
+    }
     const uint32_t pad = arg(c, 5);
     // the widget's own update with no presses (its frame's animation), then ours
     c.set32(5, 0);
@@ -218,6 +231,31 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     w32(widget + 0x2a8, sel);
     w32(widget + 0x1e0, title);
     return true;
+}
+
+void menu_wide_row(Ctx& c) {
+    if (!g_in_draw) wr<uint8_t>(arg(c, 7), 0);  // (the Camera page's: its text emptied; ours: our row's)
+}
+
+void menu_display_list(Ctx& c) {
+    // (before the setting's call: its delay slot `addu a0,a0,s0` makes the page's widget)
+    const uint32_t list = arg(c, 5), widget = arg(c, 4) + arg(c, 16);
+    if (list < 0x100000u || list >= 0x2000000u - 5 * kEntrySize) return;
+    // the page's icons (the widget's +0x178 a table of the rows' icons, +0x17c their count) from the same row on
+    if (r32(widget + 0x17c) == 4) {
+        w32(widget + 0x178, r32(widget + 0x178) + kDisplayDropped * 4);
+        w32(widget + 0x17c, 4 - kDisplayDropped);
+    }
+    for (int i = 0; i < 4; ++i)
+        if (r32(list + i * kEntrySize + 4) != kDisplayIds[i]) return;  // (already done: its first is Vibration)
+    for (int i = 0; i + kDisplayDropped <= 4; ++i)  // the later entries and the end moved up
+        for (uint32_t k = 0; k < kEntrySize; k += 4) w32(list + i * kEntrySize + k, r32(list + (i + kDisplayDropped) * kEntrySize + k));
+}
+
+void menu_display_icon(Ctx& c) {
+    // (the icon loop: s1 the page's widget, s0 the row, s3 the last row's model, v0 this row's)
+    const uint32_t widget = arg(c, 17), n = r32(widget + 0x17c);
+    if (n < 4 && arg(c, 16) + 1 == n) c.set32(2, static_cast<int32_t>(arg(c, 19)));
 }
 
 }  // namespace rac2::rc
