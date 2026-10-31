@@ -565,7 +565,12 @@ float view_aspect() { return g_view_aspect.load(std::memory_order_relaxed); }
 namespace {
 // the pictures' (the movies', the front end's pages) narrowing: to their own shape, 4:3, or 16:9 with the game's option
 // (its movies made for it); polled where the game's option may have changed (a frame drawn, a movie started)
-void picture_squeeze_update() { gs::set_picture_squeeze(g_view_aspect.load(std::memory_order_relaxed) / game_aspect()); }
+// The game's own 16:9 option is kept off (its byte, as the menu or a save left it): the host's Aspect Ratio widens the view
+// instead, and the game's would crop it vertically (the cut-scenes' cameras then too close, inside Ratchet).
+void picture_squeeze_update() {
+    if (game_wide()) wr<uint8_t>(0x1a7bb1u, 0);
+    gs::set_picture_squeeze(g_view_aspect.load(std::memory_order_relaxed) / game_aspect());
+}
 }  // namespace
 
 void set_view_fov(float scale) {
