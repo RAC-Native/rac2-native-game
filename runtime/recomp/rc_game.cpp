@@ -602,6 +602,9 @@ bool hud_wide() {
     return a > 4.0f / 3.0f + 0.001f && g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f;
 }
 bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f / 3.0f + 0.001f; }
+// A widget's or a model's side from its place: the top bar's corners only (the weapon's at x 10 .. 64, the bolts' at 440 ..
+// 498, y below 80; health in the middle stays). The bounds are tight: the Load Game page's first slot frame is at 87, 74.
+uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 80.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
 void hud_note(uint32_t first, uint32_t end, uint8_t side) {
     const uint64_t now = kernel_vsyncs();
     if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side)
@@ -609,7 +612,11 @@ void hud_note(uint32_t first, uint32_t end, uint8_t side) {
     else
         g_hud_notes.push_back({first, end, side, now});
 }
-void hud_begin(uint8_t side, uint32_t cursor) {
+void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, float y = 0) {
+    static const bool log = std::getenv("RAC2_HUD_LOG") != nullptr;  // (testing) each element with a side
+    if (log && c != nullptr && side != 0)
+        std::fprintf(stderr, "[hud] vsync %llu: side %u at %.1f, %.1f, ra %08x, depth %zu\n", static_cast<unsigned long long>(kernel_vsyncs()),
+                     side, x, y, static_cast<uint32_t>(c->gpr[31].lo), g_hud_open.size());
     if (g_hud_open.size() >= 16) g_hud_open.clear();  // (unbalanced: never expected)
     const uint8_t parent = g_hud_open.empty() ? 0 : g_hud_open.back().side;
     g_hud_open.push_back({parent != 0 ? parent : side, rd<uint32_t>(cursor) & 0x01ffffffu});
@@ -647,9 +654,8 @@ void hud_widget_in(Ctx& c, uint32_t cursor) {
     float x, y;
     std::memcpy(&x, &xb, 4);
     std::memcpy(&y, &yb, 4);
-    // the top bar's corners (the weapon's at x 10 .. 64, the bolts' at 440 .. 498; health in the middle stays); the
-    // quick select's ring (y 113 .. 298) and the menus' widgets (the pause menu's at x 124) are left where they are
-    hud_begin(!hud_wide() || y >= 80.0f ? 0 : x < 100.0f ? 1 : x > 420.0f ? 2 : 0, cursor);
+    // (the quick select's ring, y 113 .. 298, and the menus' widgets, the pause menu's at x 124, are left where they are)
+    hud_begin(hud_corner(x, y), cursor, &c, x, y);
 }
 void hud_widget_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
@@ -660,14 +666,16 @@ uint32_t g_hud_model_3d = 0;  // the 3D packets' cursor when the model draw star
 }  // namespace
 void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     if (!view_wide()) return g_hud_open.clear();
-    hud_begin(0, cursor);
+    const float x = c.fpr[12], y = c.fpr[13];
+    hud_begin(hud_corner(x, y), cursor, &c, x, y);
     g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
 }
 void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
+    const uint8_t side = g_hud_open.empty() || g_hud_open.back().side == 0 ? 3 : g_hud_open.back().side;
     hud_end(cursor);
     if (!view_wide() || g_hud_model_3d == 0) return;
     const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
-    if (end > g_hud_model_3d && end - g_hud_model_3d < 0x100000u) hud_note(g_hud_model_3d, end, 3);
+    if (end > g_hud_model_3d && end - g_hud_model_3d < 0x100000u) hud_note(g_hud_model_3d, end, side);
     g_hud_model_3d = 0;
 }
 

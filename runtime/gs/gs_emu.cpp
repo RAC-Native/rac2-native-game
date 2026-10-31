@@ -735,26 +735,28 @@ void Gs::squeeze_2d_(Primitive& p) {
         top = std::min(top, v.y);
         bottom = std::max(bottom, v.y);
     }
-    // textured from a picture a host -> local transfer loaded this frame or the last (sq_uploads_)
-    bool picture = false;
+    // textured from a host -> local transfer loaded this frame or the last (sq_uploads_); a full-screen one is a picture
+    bool uploaded = false, picture = false;
     if (bits(s.prim, 4, 1) != 0) {
         const uint32_t tbp = static_cast<uint32_t>(s.tex0 & 0x3fff), tbw = bits(s.tex0, 14, 6);
         for (const auto* list : {&sq_uploads_, &sq_uploads_last_})  // (loaded as the texture reads it: the same width)
             for (const SqUpload& u : *list)
-                if (u.area >= 512u * 448u / 4u && !u.drawn && u.dbw == tbw && tbp >= u.first && tbp < u.end) picture = true;
-
+                if (!u.drawn && u.dbw == tbw && tbp >= u.first && tbp < u.end) {
+                    uploaded = true;
+                    if (u.area >= 512u * 448u / 4u) picture = true;
+                }
     }
     // clipped to a scissor narrower than the screen: a panel's (the map's sprite, wider than the screen, cut to its
     // panel), not a screen's effect whatever its extent
     const float x0 = static_cast<float>(bits(p.st.scissor, 0, 11)), x1 = static_cast<float>(bits(p.st.scissor, 16, 11)) + 1.0f;
     const bool panel = x0 > 0.0f || x1 < w;
-    if (!panel) {
+    if (!panel && hud_side_ == 0) {
         const uint64_t key = (s.prim & 0x7ff) | (s.test & 0x7ffff) << 11 | (s.alpha & 0xff) << 30 | ((s.alpha >> 32) & 0xff) << 38;
         auto it = std::find_if(sq_now_.begin(), sq_now_.end(), [&](const SqState& q) { return q.key == key; });
         if (it == sq_now_.end()) sq_now_.push_back({key, lo, hi - w});
         else it->lo = std::min(it->lo, lo), it->hi = std::max(it->hi, hi - w);
-        // (a picture keeps its shape: narrowed whatever its extent, the movies' strips, the front end's pages)
-        const bool spread = !picture;
+        // (an uploaded texture keeps its shape: narrowed whatever its extent, the movies' strips, the front end's pages)
+        const bool spread = !uploaded;
         if (spread && std::find(sq_across_.begin(), sq_across_.end(), key) != sq_across_.end()) return;
         if (spread && lo <= 1.0f && hi >= w - 1.0f) return;                              // across the whole width
         if (spread && top <= 1.0f && bottom >= static_cast<float>(rows) - 1.0f) return;  // or height (a fill in columns)
@@ -770,7 +772,7 @@ void Gs::squeeze_2d_(Primitive& p) {
     }
     if (bits(s.prim, 4, 1) != 0) {
         const uint32_t tbp = static_cast<uint32_t>(s.tex0 & 0x3fff);
-        if (!picture)  // (a picture loaded into a screen's memory: narrowed as the 2D)
+        if (!uploaded && hud_side_ == 0)  // (a texture uploaded into a screen's or zbuf's memory: narrowed as the 2D)
             for (const auto* list : {&sq_screens_, &sq_screens_last_})
                 for (const auto& [first, end] : *list)
                     if (tbp >= first && tbp < end) return;
