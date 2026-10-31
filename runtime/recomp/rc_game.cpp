@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -579,8 +580,8 @@ void set_view_fov(float scale) {
 }
 
 // --- the HUD's elements in a wide picture (tools/recomp/fixes.py _hud_sides) -----------------------------------------
-// Two kinds of HUD element: the 13 slots (0x90 bytes each, the layout flags at +0x60: 4 anchored to the left, 8 to the
-// right, as the slot's slide-in offset reads them), and the widgets (the top bar's models, bars, sprites and texts: their place
+// Two kinds of HUD element: the 13 slots (0x90 bytes each, the flags at +0x60: 4 sliding in from the left, 8 from the
+// right; a slot keeps its place), and the widgets (the top bar's models, bars, sprites and texts: their place
 // on the 512 x 448 screen, y below 80: x 10 .. 64 for the left corner's, 440 .. 498 for the right's, the middle's in
 // between). Each element's packets, [cursor before, cursor after), are noted; the DMA hands them to the GS within the next
 // vsyncs (the packets are double-buffered: the same memory is written again two frames on), so a note lasts 2 vsyncs. The
@@ -648,7 +649,17 @@ void set_hud_aspect(float aspect) {
 void hud_slot_in(Ctx& c, uint32_t cursor) {
     if (!view_wide()) return g_hud_open.clear();
     const uint32_t f = rd<uint32_t>(static_cast<uint32_t>(c.gpr[16].lo) + 0x60);  // (s0: the slot; a0 is set in the call's delay slot)
-    hud_begin(!hud_wide() ? 0 : (f & 4) != 0 ? 1 : (f & 8) != 0 ? 2 : 0, cursor);
+    static const bool log = std::getenv("RAC2_HUD_LOG") != nullptr && std::atoi(std::getenv("RAC2_HUD_LOG")) == 2;
+    if (log) {  // (testing) each slot once: its address, draw function and flags
+        static std::set<uint64_t> seen;
+        const uint32_t s0 = static_cast<uint32_t>(c.gpr[16].lo);
+        if (seen.insert(static_cast<uint64_t>(rd<uint32_t>(s0 + 0x18)) << 32 | f).second)
+            std::fprintf(stderr, "[hud] vsync %llu: slot %08x draw %08x flags %08x\n", static_cast<unsigned long long>(kernel_vsyncs()), s0,
+                         rd<uint32_t>(s0 + 0x18), f);
+    }
+    // a slot keeps its place: its flags are where it slides in from (the quick select's ring, 4: from the left, its
+    // middle place in the 4:3 frame), not a corner; the corners' widgets inside it take theirs from their place
+    hud_begin(0, cursor);
 }
 void hud_slot_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
