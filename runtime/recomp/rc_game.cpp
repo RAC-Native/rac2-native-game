@@ -330,7 +330,8 @@ float view_scale_y() { return g_view_fov.load(std::memory_order_relaxed); }
 bool view_scaled() { return std::fabs(view_scale_x() - 1.0f) > 0.0001f || std::fabs(view_scale_y() - 1.0f) > 0.0001f; }
 
 // The game's own projections are widened themselves (the view as before this, its state not kept) when no frame's drawing
-// has been seen for a few vsyncs: a screen drawn by another function than the frame's (none known yet), never a 4:3 world.
+// has been seen for a few vsyncs: a screen drawn by another function than the frame's (the front end's: its menus, the
+// flight between planets), never a 4:3 world. Their scales are put back as each returns (wide_view_end).
 bool wide_legacy() { return !g_shadow && kernel_vsyncs() > g_window_vsync + 4; }
 
 // The camera's side scale (+0xb8) for a horizontal scale `own` (+0xb0, bits), as the projection derives it: 1 / b(a(1, own)),
@@ -482,9 +483,15 @@ void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b
     }
 }
 
-// (the projection's return) one of the game's own while the frame is drawn: the widened copy after it
+// (the projection's return) one of the game's own while the frame is drawn: the widened copy after it. One widened itself
+// (wide_legacy): its scales put back now, what it derived from them kept. What reads them after it is the game's logic:
+// the front end's flight between planets frames its camera with +0xb0, and with a widened one past 21:9 moved it closer.
 void wide_view_end(Ctx& c) {
     if (g_window > 0 && !g_shadow) view_shadow(c);
+    else if (g_window == 0 && !g_shadow && g_wide_at != 0) {
+        if (rd<uint32_t>(g_wide_at + 4) == g_wide_y) wr<uint32_t>(g_wide_at + 4, g_wide_own_y);
+        wide_restore();
+    }
 }
 
 void view_window_open(Ctx& c) {
