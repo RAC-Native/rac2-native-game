@@ -1,8 +1,8 @@
 # Plan
 
 The goal: Ratchet & Clank: Going Commando (`SCUS-97268` v1.01) running natively on macOS (Apple Silicon,
-Vulkan through MoltenVK) from the player's own ISO, then on Linux and Windows from the same code (Vulkan is native
-there).
+Metal) from the player's own ISO, then on Linux and Windows from the same code (Vulkan). The Mac drew through Vulkan
+on MoltenVK until the native Metal backend (docs/decisions.md, ADR 2).
 
 ## The approach (docs/decisions.md, ADR 1)
 
@@ -122,7 +122,7 @@ Not done yet:
 | M1 | Disc: identify, read the level WADs and the overlays | done |
 | M2 | Static recompiler: the boot ELF, the front end, all 27 overlays, the VU0/VU1 micro programs | done |
 | M3 | Boot: kernel, IOP servers, disc reads, memory cards; the boot sequence and the front end's menus | done |
-| M4 | Host: SDL3 window, Vulkan GS (MoltenVK), audio, input, settings | done |
+| M4 | Host: SDL3 window, Vulkan GS (MoltenVK; on macOS now Metal, ADR 2), audio, input, settings | done |
 | M5 | Every level playable, matching the reference raster | done |
 | M6 | Speed: 60 fps everywhere at 1x | done |
 | M7 | FMV movies | done (high level, no IPU model) |

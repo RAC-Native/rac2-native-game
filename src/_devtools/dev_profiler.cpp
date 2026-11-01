@@ -274,6 +274,9 @@ void memory_section() {
     if (R.vk_budget)
         ImGui::Text("Vulkan (VK_EXT_memory_budget): device-local heaps %.0f MB, this process uses %.0f MB of its %.0f MB budget", mb(R.vk_heap_size), mb(R.vk_heap_usage),
                     mb(R.vk_heap_budget));
+    if (R.mtl_mem)
+        ImGui::Text("Metal: this process has %.0f MB allocated on the device, of a recommended working set of %.0f MB", mb(R.mtl_allocated),
+                    mb(R.mtl_working_set));
     if (R.drm) {
         ImGui::Text("Kernel (%s): this process %.0f MB in VRAM, %.0f MB in GTT (system memory the GPU maps)", R.drm_driver.c_str(), mb(R.drm_vram), mb(R.drm_gtt));
         if (R.dev_vram_total > 0)

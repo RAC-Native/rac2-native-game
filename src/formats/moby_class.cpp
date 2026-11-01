@@ -99,7 +99,7 @@ bool read_pifs(const std::vector<std::uint8_t>& b, std::vector<Texture>& out, st
         const std::size_t o = rd<std::uint32_t>(b, 4 + 4 * static_cast<std::size_t>(i));
         Texture t;
         const std::uint32_t w = rd<std::uint32_t>(b, o + 8), h = rd<std::uint32_t>(b, o + 12), psm = rd<std::uint32_t>(b, o + 16);
-        if (std::memcmp(b.data() + o, "2FIP", 4) != 0 || psm != 0x13 || w == 0 || h == 0 || w > 1024 || h > 1024 || o + 0x20 + 1024 + w * h > b.size()) {
+        if (o + 0x20 + 1024 > b.size() || std::memcmp(b.data() + o, "2FIP", 4) != 0 || psm != 0x13 || w == 0 || h == 0 || w > 1024 || h > 1024 || o + 0x20 + 1024 + w * h > b.size()) {
             error = "an armor texture is not a T8 PIF2";
             return false;
         }
@@ -117,7 +117,10 @@ bool read_pifs(const std::vector<std::uint8_t>& b, std::vector<Texture>& out, st
 
 std::vector<std::uint8_t> sectors(const Iso& iso, const IsoFile& f, std::uint32_t s, std::uint32_t n) {
     std::vector<std::uint8_t> b;
-    if (s + n > (f.size + kSector - 1) / kSector || !iso.read(f.lba + s, static_cast<std::uint64_t>(n) * kSector, b)) b.clear();
+    const std::uint64_t bytes = static_cast<std::uint64_t>(n) * kSector;  // (in 64 bits: no wrap)
+    if (static_cast<std::uint64_t>(s) + n > (static_cast<std::uint64_t>(f.size) + kSector - 1) / kSector || !iso.read(f.lba + s, bytes, b) ||
+        b.size() != bytes)
+        b.clear();
     return b;
 }
 
@@ -131,7 +134,10 @@ bool read_armors(const Iso& iso, std::vector<Armor>& out, std::string& error) {
         return false;
     }
     std::vector<std::uint8_t> head;
-    if (!iso.read(f->lba, kSector, head)) return false;
+    if (!iso.read(f->lba, kSector, head)) {
+        error = "G/ARMOR.WAD could not be read";
+        return false;
+    }
     // the header: its size (0xf8), its sector, then per armor (mesh sectors, textures sectors), each (first, count)
     const std::uint32_t n = (rd<std::uint32_t>(head, 0) - 8) / 16;
     for (std::uint32_t k = 0; k < n; ++k) {
@@ -157,7 +163,10 @@ bool read_gadgets(const Iso& iso, std::vector<MobyClass>& out, std::string& erro
         return false;
     }
     std::vector<std::uint8_t> head;
-    if (!iso.read(f->lba, kSector, head)) return false;
+    if (!iso.read(f->lba, kSector, head)) {
+        error = "G/GADGET.WAD could not be read";
+        return false;
+    }
     // the header: its size (0x3c8), its sector, then per gadget (its class id, mesh sectors, other sectors: its animations)
     const std::uint32_t words = rd<std::uint32_t>(head, 0) / 4;
     for (std::uint32_t k = 0; 2 + 5 * k + 5 <= words; ++k) {

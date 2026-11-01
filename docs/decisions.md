@@ -36,6 +36,53 @@ The renderer is a single Vulkan backend: MoltenVK on macOS, native Vulkan on Lin
 input come from SDL3. `src/render/renderer.h` is the only interface the rest of the program sees, so a native
 Metal backend can be added later without changing anything else.
 
+*Update (the Metal backend):* macOS gains a native Metal renderer (`src/render/metal/`), chosen with
+`RAC2_RENDERER=metal`; Vulkan stays the default until the GS draws on Metal too. `src/render/backend.h` picks the
+API, the window's flags and the renderer; `create_gpu_gs` (`src/render/gs_factory.cpp`) makes the GPU GS for it,
+and on Metal falls back to the software GS for now (until the update below). The shaders keep one source: glslc makes the SPIR-V for
+Vulkan, and at build time SPIRV-Cross turns it into MSL (`cmake/msl.cmake`), embedded in the binary and compiled
+by the Metal device at start. The plan: the Metal renderer (window, picture, FXAA, overlay, vsync); then VkGs
+split into a GS core and a Vulkan device, proved by identical frame dumps; then a Metal device for the core; then
+Metal as the default on macOS and MoltenVK dropped from the setup.
+
+*Update (the GS core):* the GPU GS is two halves. `src/render/gs/gs_core.cpp` holds the GS's semantics (the
+frames the GPU holds, the local memory kept in step, each primitive's state, the batches) and no graphics API;
+a device (`src/render/gs/gs_device.h`) owns the GPU's objects and turns the core's few calls (make an image,
+upload rows, copy regions, read rows back, begin a rendering, draw a batch with its key, present) into its API's
+commands. `src/render/vk/vk_gs_device.cpp` is the Vulkan one. The split was checked by running the old and the
+new GS side by side in one process on the same primitives (rac2-boot, twelve runs over ten levels at scales 1 to
+3, with and without local read and the ties' GPU vertices): the local memory after every read-back was the same
+byte for byte.
+
+*Update (the GS on Metal):* `src/render/metal/metal_gs_device.mm` is the core's Metal device, on the Metal renderer's
+queue (`RAC2_RENDERER=metal` now draws the GS on the GPU; rac2-boot takes `RAC2_GPU_GS=metal`). It runs the Vulkan
+device's shaders as SPIRV-Cross translates them (`--msl-decoration-binding`; the subpass inputs read by framebuffer
+fetch), compiled as MoltenVK compiles them: fast math, except the ties' vertex shaders, which declare
+SignedZeroInfNanPreserve. Its scaled copies (the frames between scales) are a small shader doing what
+`vkCmdBlitImage` with nearest filtering specifies. Checked as the split was, the Vulkan and the Metal GS side by side
+in one process (fourteen runs): at scale 1 the local memory after every read-back is the same byte for byte; at
+scales 2 and 3 a few pixels differ, all from primitives reading their target (gs_fetch / gs_dst.frag), and none once
+each such primitive is a draw of its own. The core keeps a batch's primitives from covering a pixel twice by the GS's
+pixel centres; at a higher scale two of them can still meet in a pixel between those centres, and there the Vulkan
+device's input attachment reads what was there before the draw, Metal's framebuffer fetch what the earlier primitive
+drew (the GS's order).
+
+*Update (Metal the default on macOS):* the Mac draws through Metal: the window, the GS on the GPU, rac2-boot's
+`RAC2_GPU_GS=1` (the window's API; `=metal`, `=vulkan` choose). MoltenVK left the setup and the macOS CI: the Vulkan
+backend is built on macOS only where MoltenVK's loader is found (cmake's `RAC2_VULKAN`, on by then; off, nothing of
+Vulkan is compiled), to compare the two (`RAC2_RENDERER=vulkan`). Linux and Windows draw through Vulkan as before.
+
+*Update (no Vulkan on macOS, the shaders in MSL):* the Mac builds nothing of Vulkan (no option: `RAC2_VULKAN` is off on
+Apple), and the Metal backend's shaders are written in Metal's language (`src/render/metal/shaders`: `window.metal`,
+`gs.metal`, `tie.metal`), embedded as text (`cmake/metal_shaders.cmake`) and compiled at start, the variants by
+preprocessor macros (`FETCH`, `DSTREAD`, `CHECK`). glslc and SPIRV-Cross left the macOS build; the GLSL in
+`src/render/vk/shaders` is the Vulkan backend's alone, and the two sets are kept in step by hand. The arithmetic is
+the translation's: fast math for the GS's pixels; the ties' vertex shader without, its products and sums in `optnone`
+functions (as SPIRV-Cross wrote them for `precise`). Checked against the translated shaders, both Metal devices side by
+side in one process (fourteen runs, ten levels, scales 1 to 3, local read and the ties on the GPU): the local memory
+after every read-back the same byte for byte (2,792 comparisons); `RAC2_MRP_TIE_VERIFY=1`: 168 million vertices, 0
+different.
+
 ## ADR 3: macOS arm64 is the first target
 
 The macOS arm64 build differs from rac1-native's x86-64 Linux build in these places:

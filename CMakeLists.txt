@@ -140,11 +140,20 @@ target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
-find_package(Vulkan REQUIRED)
+# Vulkan: the renderer on Linux and Windows (RAC2_HAVE_VULKAN); on macOS Metal draws, natively (ADR 2), and no Vulkan is built.
+if(APPLE)
+    set(RAC2_VULKAN OFF)
+else()
+    find_package(Vulkan REQUIRED)
+    set(RAC2_VULKAN ON)
+    add_compile_definitions(RAC2_HAVE_VULKAN=1)
+endif()
 find_package(SDL3 CONFIG REQUIRED)
-include(cmake/spirv.cmake)
+if(RAC2_VULKAN)
+    include(cmake/spirv.cmake)
+endif()
 
-# ---- Dear ImGui (fetched in cmake/dependencies.cmake): core + the SDL3 and Vulkan backends ----
+# ---- Dear ImGui (fetched in cmake/dependencies.cmake): core + the SDL3 backend, and the renderers' (Vulkan, Metal) ----
 add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_demo.cpp
@@ -152,34 +161,55 @@ add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
 )
 target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-target_link_libraries(imgui PUBLIC SDL3::SDL3 Vulkan::Vulkan)
+target_link_libraries(imgui PUBLIC SDL3::SDL3)
+if(RAC2_VULKAN)
+    target_sources(imgui PRIVATE ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+    target_link_libraries(imgui PUBLIC Vulkan::Vulkan)
+endif()
 target_compile_options(imgui PRIVATE -w)
+if(APPLE)  # (the native Metal backend's: Objective-C++ with ARC)
+    enable_language(OBJCXX)
+    target_sources(imgui PRIVATE ${imgui_SOURCE_DIR}/backends/imgui_impl_metal.mm)
+    set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(imgui PUBLIC "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+endif()
 
-# ---- src/render/: the renderer interface and its Vulkan backend ----
-rac2_add_spirv(rac2_render_shaders SOURCES
-    src/render/vk/shaders/triangle.vert
-    src/render/vk/shaders/triangle.frag
-    src/render/vk/shaders/picture.vert
-    src/render/vk/shaders/picture.frag
-    src/render/vk/shaders/gs.vert
-    src/render/vk/shaders/gs.frag
-    src/render/vk/shaders/gs_early.frag
-    src/render/vk/shaders/gs_fetch.frag
-    src/render/vk/shaders/gs_dst.frag
-    src/render/vk/shaders/tie.vert
-    src/render/vk/shaders/tie_check.vert
-    src/render/vk/shaders/mrp_tie.vert
-    src/render/vk/shaders/mrp_tie_check.vert
-    src/render/vk/shaders/mrp_gs.vert
-    src/render/vk/shaders/mrp_gsz.vert
-    src/render/vk/shaders/mrp_tfrag.comp
-)
-add_library(rac2_render STATIC src/render/vk/vk_renderer.cpp)
+# ---- src/render/: the renderer interface and its backends ----
+add_library(rac2_render STATIC src/render/backend.cpp)
 target_include_directories(rac2_render PUBLIC src)
-target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE Vulkan::Vulkan imgui rac2_render_shaders)
+target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE imgui)
+if(RAC2_VULKAN)
+    rac2_add_spirv(rac2_render_shaders SOURCES
+        src/render/vk/shaders/triangle.vert
+        src/render/vk/shaders/triangle.frag
+        src/render/vk/shaders/picture.vert
+        src/render/vk/shaders/picture.frag
+        src/render/vk/shaders/gs.vert
+        src/render/vk/shaders/gs.frag
+        src/render/vk/shaders/gs_early.frag
+        src/render/vk/shaders/gs_fetch.frag
+        src/render/vk/shaders/gs_dst.frag
+        src/render/vk/shaders/tie.vert
+        src/render/vk/shaders/tie_check.vert
+        src/render/vk/shaders/mrp_tie.vert
+        src/render/vk/shaders/mrp_tie_check.vert
+        src/render/vk/shaders/mrp_gs.vert
+        src/render/vk/shaders/mrp_gsz.vert
+        src/render/vk/shaders/mrp_tfrag.comp
+    )
+    target_sources(rac2_render PRIVATE src/render/vk/vk_renderer.cpp)
+    target_link_libraries(rac2_render PRIVATE Vulkan::Vulkan rac2_render_shaders)
+endif()
+# the Metal backend (macOS, src/render/metal/), its shaders in Metal's language (cmake/metal_shaders.cmake)
+if(APPLE)
+    include(cmake/metal_shaders.cmake)
+    rac2_add_metal_shaders(rac2_render_msl SOURCES src/render/metal/shaders/window.metal)
+    target_sources(rac2_render PRIVATE src/render/metal/metal_renderer.mm)
+    set_source_files_properties(src/render/metal/metal_renderer.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(rac2_render PRIVATE rac2_render_msl "-framework Metal" "-framework QuartzCore" "-framework CoreGraphics" "-framework Foundation")
+endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
@@ -242,10 +272,20 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2-boot PRIVATE rac2_game)
     # the windowed game
     # the GS on the GPU (src/render/gs_renderer.h)
-    add_library(rac2_render_gs STATIC src/render/vk/vk_gs.cpp src/render/vk/vk_tfrag.cpp src/render/vk/vk_headless.cpp)
+    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/gs/gs_core.cpp)
     target_include_directories(rac2_render_gs PUBLIC src)
-    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler PRIVATE Vulkan::Vulkan rac2_render_shaders)
+    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler)
+    if(RAC2_VULKAN)  # (the GS's Vulkan device)
+        target_sources(rac2_render_gs PRIVATE src/render/vk/vk_gs_device.cpp src/render/vk/vk_tfrag.cpp src/render/vk/vk_headless.cpp)
+        target_link_libraries(rac2_render_gs PRIVATE Vulkan::Vulkan rac2_render_shaders)
+    endif()
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
+    if(APPLE)  # (the GS's Metal device)
+        rac2_add_metal_shaders(rac2_gs_msl SOURCES src/render/metal/shaders/gs.metal src/render/metal/shaders/tie.metal)
+        target_sources(rac2_render_gs PRIVATE src/render/metal/metal_gs_device.mm)
+        set_source_files_properties(src/render/metal/metal_gs_device.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-Wno-overlength-strings")
+        target_link_libraries(rac2_render_gs PRIVATE rac2_gs_msl rac2_render "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+    endif()
     # (rac2-boot RAC2_GPU_GS=1: the GPU's GS headless)
     target_link_libraries(rac2-boot PRIVATE rac2_render_gs rac2_render)
     target_compile_definitions(rac2-boot PRIVATE RAC2_HAVE_GPU_GS=1)

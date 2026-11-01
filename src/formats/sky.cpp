@@ -61,7 +61,7 @@ bool decode_sky(const LevelCore& core, Sky& out, std::string& error) {
         SkyShell sh;
         const std::int32_t nc = rd<std::int32_t>(b, so);
         sh.flags = rd<std::uint32_t>(b, so + 4);
-        if (nc < 0 || nc > 4096) {
+        if (nc < 0 || nc > 4096 || so + 0x10 + 0x20 * static_cast<std::size_t>(nc) > b.size()) {
             error = "a sky shell is odd";
             return false;
         }
@@ -72,7 +72,8 @@ bool decode_sky(const LevelCore& core, Sky& out, std::string& error) {
             const std::size_t d = s + rd<std::uint32_t>(b, ch + 0x10);
             const std::int16_t nv = rd<std::int16_t>(b, ch + 0x14), nt = rd<std::int16_t>(b, ch + 0x16);
             const std::size_t vo = rd<std::uint16_t>(b, ch + 0x18), sto = rd<std::uint16_t>(b, ch + 0x1a), to = rd<std::uint16_t>(b, ch + 0x1c);
-            if (nv < 0 || nt < 0 || d + to + 4u * static_cast<std::size_t>(nt) > b.size() || d + sto + 4u * static_cast<std::size_t>(nv) > b.size()) {
+            if (nv < 0 || nt < 0 || d + to + 4u * static_cast<std::size_t>(nt) > b.size() || d + sto + 4u * static_cast<std::size_t>(nv) > b.size() ||
+                d + vo + 8u * static_cast<std::size_t>(nv) > b.size()) {
                 error = "a sky cluster past the data";
                 return false;
             }

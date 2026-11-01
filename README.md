@@ -1,11 +1,12 @@
 # rac2-native
 
 A native port of **Ratchet & Clank: Going Commando** (PlayStation 2, 2003) in C++, for macOS first (Apple Silicon,
-Vulkan through MoltenVK), then Linux and Windows.
+Metal), then Linux and Windows (Vulkan).
 
 At setup, a static recompiler translates the game's code from your own disc into C++: the resident code, the
 front end, all 27 level overlays, and the VU micro programs. The North American release is the one supported
-(`SCUS-97268`, v1.01). The PS2's hardware is replaced at a high level, and the GS draws through Vulkan. It is not an
+(`SCUS-97268`, v1.01). The PS2's hardware is replaced at a high level, and the GS draws on the GPU (Metal on macOS,
+Vulkan elsewhere). It is not an
 emulator: the game's code runs as native code. The hardware layer comes from
 [rac1-native](https://github.com/daino-selvatico/rac1-native-game). Hand ports of single functions, proved against
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
@@ -30,7 +31,7 @@ it: it prepares its own tools in `.toolchain\`, a private MSYS2), then `play.cmd
 ## Build (macOS)
 
 ```sh
-brew install cmake ninja molten-vk vulkan-loader vulkan-headers glslang shaderc sdl3 ffmpeg
+brew install cmake ninja sdl3 ffmpeg
 cmake -S . -B build -G Ninja && cmake --build build      # the tools and the runtime
 build/rac2-extract iso/<your image>.iso identify          # checks the disc
 python3 tools/recomp/recomp.py iso/<your image>.iso build/gen   # the game's code, from your disc
@@ -49,6 +50,10 @@ compiles only the files that changed. To build only the game, use `cmake --build
 
 FFmpeg's libavcodec decodes the FMV movies. Configure with `-DRAC2_MOVIES=OFF` to build without it; the movies are
 then skipped. In the game, START skips a movie.
+
+On macOS the game draws through Metal, with shaders written in Metal's language (`src/render/metal/shaders`, compiled
+when the game starts); nothing of Vulkan is built there. Linux and Windows draw through Vulkan (`src/render/vk`, GLSL
+shaders compiled by glslc).
 
 F1 shows the overlay (the frame rate, the settings), F2 (or R3) the debug tools: the profiler, where each thread's and
 the GPU's time goes ([Profiler](docs/profiler.md)), the game held or stepped vsync by vsync, the hero, the bolts, the

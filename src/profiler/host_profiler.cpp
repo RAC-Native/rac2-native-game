@@ -545,6 +545,8 @@ void dump(std::FILE* f, int frames) {
     std::fprintf(f, "[profiler]   GPU %s", R.gpu_name.empty() ? "(no window: the GS's device)" : (R.gpu_name + " (" + R.gpu_driver + ")").c_str());
     if (R.vk_budget)
         std::fprintf(f, "; Vulkan device-local heaps %.0f MB, this process uses %.0f MB of a %.0f MB budget", mb(R.vk_heap_size), mb(R.vk_heap_usage), mb(R.vk_heap_budget));
+    if (R.mtl_mem)
+        std::fprintf(f, "; Metal: this process %.0f MB allocated, of a %.0f MB recommended working set", mb(R.mtl_allocated), mb(R.mtl_working_set));
     if (R.drm)
     {
         std::fprintf(f, "; %s: this process %.0f MB VRAM + %.0f MB GTT; the device's VRAM %.0f / %.0f MB", R.drm_driver.c_str(), mb(R.drm_vram), mb(R.drm_gtt),

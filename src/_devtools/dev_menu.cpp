@@ -55,7 +55,13 @@ bool g_pause_when_open = false;  // the game held while the window is open
 bool g_paused_by_window = false;
 bool g_stats = false;  // the stats overlay
 std::uint16_t g_prev_buttons = 0;
-bool g_held = false;  // R3 still held from opening or closing the window: the game gets no buttons until it is let go
+// R3 opens and closes the window: off unless asked for (RAC2_DEBUG_R3=1, the Game tab), so that the game keeps its R3
+bool g_r3 = [] {
+    const char* v = std::getenv("RAC2_DEBUG_R3");
+    return v != nullptr && *v != 0 && *v != '0';
+}();
+bool g_was_owned = false;  // the window had the pad last frame
+bool g_held = false;       // the window just opened or closed: the game gets no buttons until every one is let go
 int g_tab_step = 0;   // L1 / R1 pressed: the tab before / after
 
 // The tabs in the order shown (L1 / R1 go through them).
@@ -100,7 +106,6 @@ struct VsyncRate {
         t0 = now;
     }
 } g_rate;
-
 // The last frames' times (the Display tab's graphs), taken at each draw.
 struct FrameHistory {
     static constexpr int kN = 240;
@@ -116,6 +121,7 @@ struct FrameHistory {
 
 void tab_game(host::GameThread* game) {
     ImGui::Checkbox("Pad drives the window while it is open (the game gets no buttons)", &g_pad_drives);
+    ImGui::Checkbox("R3 opens and closes the window (the game then never gets R3; RAC2_DEBUG_R3=1)", &g_r3);
     ImGui::Checkbox("Pause while the window is open", &g_pause_when_open);
     ImGui::Checkbox("Stats overlay", &g_stats);
     if (game == nullptr) {
@@ -679,12 +685,12 @@ bool open() { return g_open; }
 
 bool pad_owned(std::uint16_t buttons) {
     auto pressed = [&](std::uint16_t b) { return (buttons & b) != 0 && (g_prev_buttons & b) == 0; };
+    bool toggled = false;
 #ifdef RAC2_HAVE_GAME
-    if (pressed(rc::kPadR3)) {
+    if (g_r3 && pressed(rc::kPadR3)) {
         toggle();
-        g_held = true;
+        toggled = true;
     }
-    if ((buttons & rc::kPadR3) == 0) g_held = false;
     const bool owned = g_open && g_pad_drives;
     if (owned && pressed(rc::kPadL1)) g_tab_step = -1;
     if (owned && pressed(rc::kPadR1)) g_tab_step = 1;
@@ -692,6 +698,11 @@ bool pad_owned(std::uint16_t buttons) {
     (void)pressed;
     const bool owned = g_open && g_pad_drives;
 #endif
+    // (opened or closed by R3, closed by F2 or the window's own button: what is still held then -- R3, the cross that
+    // closed it -- reaches the game only once let go, never as a press)
+    if (toggled || owned != g_was_owned) g_held = true;
+    if (buttons == 0) g_held = false;
+    g_was_owned = owned;
     g_prev_buttons = buttons;
     return owned || g_held;
 }

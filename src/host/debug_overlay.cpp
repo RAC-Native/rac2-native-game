@@ -15,7 +15,8 @@ DebugOverlay::DebugOverlay(SDL_Window* window, render::Renderer& renderer) : ren
     io.IniFilename = nullptr;  // no imgui.ini written into the working directory
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
-    if (!ImGui_ImplSDL3_InitForVulkan(window)) return;
+    const bool platform = renderer_.api() == render::Api::Metal ? ImGui_ImplSDL3_InitForMetal(window) : ImGui_ImplSDL3_InitForVulkan(window);
+    if (!platform) return;
     if (!renderer_.imgui_init()) {
         ImGui_ImplSDL3_Shutdown();
         return;
@@ -84,11 +85,19 @@ void DebugOverlay::build_frame() {
                 if (on_change_) on_change_();
             }
             static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
-            int hd = std::clamp(settings_->hud, 0, 3);
+            const int hd = std::clamp(settings_->hud, 0, 3);
             ImGui::SetNextItemWidth(200.0f);
-            if (ImGui::Combo("HUD", &hd, kHuds, 4)) {
-                settings_->hud = hd;
-                if (on_change_) on_change_();
+            if (ImGui::BeginCombo("HUD", kHuds[hd])) {
+                for (int k = 0; k < 4; ++k) {
+                    // (the values this picture shows as Fit Screen's left out, but the one chosen)
+                    if (k != hd && aspect_ != nullptr && !Settings::hud_supported(k, *aspect_)) continue;
+                    if (ImGui::Selectable(kHuds[k], k == hd) && k != hd) {
+                        settings_->hud = k;
+                        if (on_change_) on_change_();
+                    }
+                    if (k == hd) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
             }
             static const char* const kFovs[] = {"75%", "80%", "85%", "90%", "95%", "100%", "105%", "110%", "115%", "120%", "130%", "140%", "150%"};
             int fv = std::clamp(settings_->fov, 0, Settings::kFovCount - 1);

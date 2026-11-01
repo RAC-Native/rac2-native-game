@@ -11,10 +11,11 @@ not a port, and has no `// orig:` requirement.
 
 ## The debug tools window (F2, R3)
 
-F2 or the gamepad's R3 opens and closes it; `rac2-native --debug-tools[=<tab>]` (or `RAC2_DEBUG_TOOLS=<tab>`) opens it at
+F2 opens and closes it; the gamepad's R3 too when asked for (`RAC2_DEBUG_R3=1`, or the Game tab's box: off by default, so
+that a player's R3 stays the game's); `rac2-native --debug-tools[=<tab>]` (or `RAC2_DEBUG_TOOLS=<tab>`) opens it at
 the start, on the Profiler tab or the one named. While it is open the pad drives it (ImGui's gamepad navigation: the d-pad
 or the left stick, A / cross activates, B / circle back, L1 / R1 the tab before / after) and the game gets no buttons;
-R3 held from opening or closing it reaches the game only once let go. The Game tab's "Pad drives the window" box turns
+the buttons held when it opens or closes (R3, the cross that closed it) reach the game only once all are let go. The Game tab's "Pad drives the window" box turns
 that off (the pad to the game, the mouse and the keyboard to the window). Its tabs:
 
 - **Profiler** (`dev_profiler.cpp`): what `src/profiler/host_profiler.h` measures (docs/profiler.md): the host frame's

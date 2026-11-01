@@ -6,6 +6,11 @@
 
 namespace rac2::render {
 
+// The graphics API behind a renderer (src/render/backend.h chooses it).
+enum class Api { Vulkan, Metal };
+// The API a run draws with by default: Metal on macOS, Vulkan elsewhere (src/render/backend.cpp).
+Api default_api();
+
 // A colour with linear components in [0, 1] (written to the swapchain as they are, no sRGB curve: the
 // PS2's output is already gamma-encoded).
 struct Color {
@@ -20,8 +25,8 @@ struct GpuPicture {
 };
 
 // One frame is begin_frame(), then any number of clear() / draw calls, then end_frame(), which submits and
-// presents. A backend (Vulkan today; a native Metal one could follow) hides every API type behind this
-// interface, so nothing above src/render/ includes a graphics API header.
+// presents. A backend (Vulkan; Metal on macOS) hides every API type behind this interface, so nothing above
+// src/render/ includes a graphics API header.
 class Renderer {
 public:
     virtual ~Renderer() = default;
@@ -61,6 +66,8 @@ public:
 
     // The GPU's name, for the debug overlay and logs.
     virtual std::string_view device_name() const = 0;
+    // The graphics API it draws with.
+    virtual Api api() const = 0;
 };
 
 }  // namespace rac2::render

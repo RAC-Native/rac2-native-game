@@ -55,6 +55,10 @@ bool read_level_core(const Iso& iso, int level, LevelCore& out, std::string& err
         return false;
     }
     const std::uint32_t dsec = u32(head, 0x10), dn = u32(head, 0x14);
+    if (static_cast<std::uint64_t>(dsec) + dn > (static_cast<std::uint64_t>(f->size) + kSector - 1) / kSector) {
+        error = name + ": its data is past the WAD";
+        return false;
+    }
     std::vector<std::uint8_t> data;
     if (!iso.read(f->lba + dsec, static_cast<std::uint64_t>(dn) * kSector, data)) {
         error = name + ": its data could not be read";
@@ -90,7 +94,7 @@ bool read_level_core(const Iso& iso, int level, LevelCore& out, std::string& err
     out.collision = u32(ix, 0x14);
     auto classes = [&](std::size_t field, std::uint32_t size, std::vector<ClassRecord>& v) {
         const std::uint32_t n = u32(ix, field), at = u32(ix, field + 4);
-        for (std::uint32_t i = 0; i < n && at + size * (i + 1) <= ix.size(); ++i) {
+        for (std::uint32_t i = 0; i < n && at + std::size_t{size} * (i + 1) <= ix.size(); ++i) {  // (in size_t: no wrap)
             ClassRecord c;
             c.offset = u32(ix, at + size * i);
             c.id = u32(ix, at + size * i + 4);

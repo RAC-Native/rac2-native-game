@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -249,9 +250,7 @@ MobySink g_moby_sink = nullptr;
 MobyChunkHook g_moby_chunk_hook = nullptr;
 
 int moby_draw_mode() {
-    // (the MRP's frame, RAC2_RENDERER=mrp: on by default -- the records carry the mobys' Q numerator, their depth's)
-    static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW"))
-                            : (std::getenv("RAC2_RENDERER") != nullptr && std::string(std::getenv("RAC2_RENDERER")) == "mrp") ? 1 : 0;
+    static const int mode = std::getenv("RAC2_MRP_MOBY_DRAW") != nullptr ? std::atoi(std::getenv("RAC2_MRP_MOBY_DRAW")) : 1;
     return mode;
 }
 
@@ -370,6 +369,7 @@ void tie_expand(const TieDraw& d, uint8_t* out) {
         std::memcpy(out, t.skel.data(), t.skel.size());
         thread_local std::vector<uint32_t> oc;
         moby_occs(d, oc);
+        const std::vector<uint32_t>& col = tie_col(d);
         for (size_t q = 0; q < t.slot.size(); ++q) {
             const int32_t s = t.slot[q];
             if (s < 0) continue;
@@ -378,7 +378,7 @@ void tie_expand(const TieDraw& d, uint8_t* out) {
             switch (s % 3) {
             case 0: w[0] = oc[o * 6], w[1] = oc[o * 6 + 1], w[2] = oc[o * 6 + 2], w[3] = 0; break;
             case 1:
-                for (int k = 0; k < 4; ++k) w[k] = (d.col[o] >> (8 * k)) & 0xff;
+                for (int k = 0; k < 4; ++k) w[k] = (col[o] >> (8 * k)) & 0xff;
                 break;
             default: w[0] = oc[o * 6 + 3], w[1] = oc[o * 6 + 4], w[2] = oc[o * 6 + 5], w[3] = (g & 0x8000u) != 0 ? d.fog_adc : d.fog; break;
             }
@@ -434,6 +434,42 @@ bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi) {
     return lo > 0.0 || hi < 0.0;
 }
 
+bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax) {
+    const TieTemplate& t = *d.t;
+    const TiePlan& pl = t.plan;
+    if (!t.moby || group >= pl.groups.size()) return false;
+    // (the occurrences' |Q|, once per chunk: ST's q only)
+    thread_local uint64_t last = 0;
+    thread_local std::vector<float> oq;
+    if (last != d.serial || oq.size() != t.nocc) {
+        last = d.serial;
+        oq.assign(t.nocc, 0.0f);
+        for (size_t i = 0; i < t.nocc && i * 8 + 8 <= d.mv.size(); ++i) {
+            const uint32_t* v = &d.mv[i * 8];
+            const uint8_t fl = static_cast<uint8_t>(v[3]);
+            float q;
+            moby_through(d.m, d.num, fl, _mm_loadu_si128(reinterpret_cast<const __m128i*>(v)), q);
+            const float a = std::fabs(vun::f_of(moby_stq_q(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + 4)), fl, q)));
+            oq[i] = std::isnan(a) ? std::numeric_limits<float>::infinity() : a;
+        }
+    }
+    const TieGroup& g = pl.groups[group];
+    float lo = std::numeric_limits<float>::infinity(), hi = 0.0f;
+    bool any = false;
+    for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s) {
+        const TieStrip& sp = pl.strips[s];
+        for (uint32_t k = sp.first; k < sp.first + sp.n; ++k) {
+            const uint32_t o = pl.vidx[k] & 0x7fffu;
+            if (o >= t.nocc) continue;
+            lo = std::min(lo, oq[o]);
+            hi = std::max(hi, oq[o]);
+            any = true;
+        }
+    }
+    amin = lo, amax = hi;
+    return any;
+}
+
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
     using namespace vun;
     const TieTemplate& t = *d.t;
@@ -449,13 +485,14 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         thread_local std::vector<uint32_t> oc;
         moby_occs(d, oc);
         vx.resize(t.nocc * 2);
+        const std::vector<uint32_t>& col = tie_col(d);
         for (size_t i = 0; i < t.nocc; ++i) {
             gs::Vertex& o = vx[i];
             o = gs::Vertex{};
             o.s = f_of(oc[i * 6]);
             o.t = f_of(oc[i * 6 + 1]);
             o.q = f_of(oc[i * 6 + 2]);
-            const uint32_t c = d.col[i];
+            const uint32_t c = col[i];
             o.r = c & 0xff;
             o.g = (c >> 8) & 0xff;
             o.b = (c >> 16) & 0xff;

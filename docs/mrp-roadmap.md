@@ -78,7 +78,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
      `textures_effect.mrpt` (the effects: the fonts, the HUD's buttons too), proved against the replica's decodes.
 4. **The MRP's own frame**, in two steps (agreed: B, then A).
 
-   **B: the records drawn inside the GS replica's drawing (VkGs), as the ties are.**
+   **B: the records drawn inside the GS replica's drawing (GsCore), as the ties are.**
    - *The moby skinning by the reference* (done): `RAC2_MRP_MOBY=1` replaces the game's skinning (rac1's 0x1ee858;
      every level's copy, listed in tools/recomp/overrides.txt: the copies differ in their globals) with
      `runtime/mrp/moby_mrp`'s reference (`src/game/moby_skin.cpp`), which writes the same chain data (the positions,
@@ -88,13 +88,30 @@ Each phase is a branch and a pull request, checked against the GS replica before
      game's, byte for byte, where headless runs are deterministic. On level 22 (rac2-boot unpaced) the game's code
      went from 1.72 to 1.41 ms a vsync (the game's thread 68 % to 56 % busy): the EE's and VU0's emulation gone, the
      skinning itself still on the CPU.
-   - *The mobys' vertices on the GPU* (done: docs/mrp-frame.md, "The mobys drawn natively"; `RAC2_MRP_MOBYS`): the skinning, the lighting and the VU1 transform in VkGs's vertex
+   - *The skinning's vertices off the game's thread* (done, opt-in): `RAC2_MRP_MOBY=4` keeps on the game's thread only
+     what the next records read (VU0's matrices: the joints' stored, the blends worked out) and makes each record a job
+     (`moby_job_record`: per slot the matrix's rows, the bind position, the normal; the light rows) in a 64 MB ring; in
+     the chain, for the parts the moby program's draw without clipping draws (start 0x00e), markers in place of the
+     positions (the job, the part, the slot) and the words after the blocks as the game writes them (the VIF reads them
+     as its codes). On the VU1 stage's thread a hook after each UNPACK (`vu1::g_unpack_hook`, `moby_job_unpack`) turns
+     the positions' markers into the vertices and hands their colours to the colours' UNPACK after it, the game's
+     rounding set there (`EeRounding`: toward zero, no denormals; without it the vertices differ). A job let go unread
+     gets its positions back in the chain only where all its markers still are (the colours lie inside the chain, which
+     the game may have built again over them: written over, the DMA looped). `RAC2_MRP_MOBY=5` checks it: every level
+     (frames.py's 14 runs), 882,743 records, 312 million vertices worked out on the VU1 stage, 0 differing from the
+     reference, VU0's matrices and the next record the same, no template refused. On level 22 (GS-bound there) the game
+     waits 41 % of the time instead of 35 %, the VU1 stage busy 67 % instead of 60 %; the vsyncs a second do not rise
+     there (230 against 235: the GS stage the bound). Opt-in for the levels the game's thread bounds.
+   - *The skinning's lighting on the GPU* (done, opt-in: `RAC2_MRP_MOBY_LIGHT=1`, docs/mrp.md): the colours lit by
+     tie.vert from per-vertex normals, bit for bit the game's (the rounding toward zero emulated); slower on level 22
+     (224 vsync/s), kept for the MRP's own frame.
+   - *The mobys' vertices on the GPU* (done: docs/mrp-frame.md, "The mobys drawn natively"; `RAC2_MRP_MOBYS`): the skinning, the lighting and the VU1 transform in GsCore's vertex
      shader from the records, the chain's positions and colours no longer written.
-   - *The tfrags on the GPU* (done): in the MRP's frame the records' vertices worked out by a compute shader on VkGs's device
+   - *The tfrags on the GPU* (done): in the MRP's frame the records' vertices worked out by a compute shader on the GS core's Vulkan device
      (`src/render/vk/vk_tfrag.cpp`, `shaders/mrp_tfrag.comp`, rac1-native's mrp_tfrag_gpu), the GS replica's packets left out:
      bit for bit the reference's on levels 1, 4 and 9 (`RAC2_MRP_TFRAG_GPU_VERIFY`); docs/mrp-frame.md, "The tfrags on the GPU".
 
-   **A: the MRP's own frame** (agreed with Matteo; the design: docs/mrp-frame.md, steps A1..A5). A Vulkan scene renderer next to VkGs: the world (ties, shrubs, tfrags), the sky and the
+   **A: the MRP's own frame** (agreed with Matteo; the design: docs/mrp-frame.md, steps A1..A5). A Vulkan scene renderer next to GsCore: the world (ties, shrubs, tfrags), the sky and the
    mobys from their records into one color and one depth target at the window's resolution, the GS's texture
    function, alpha test and fog in the fragment shader; the effects taken back from the replica; the 2D on top.
    Options > Graphics > Renderer: GS replica / MRP.

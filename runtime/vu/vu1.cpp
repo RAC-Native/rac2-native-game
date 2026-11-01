@@ -288,6 +288,7 @@ std::atomic<uint64_t> g_layer_starts[kLayerProgs];
 uint32_t program_count() { return static_cast<uint32_t>(registry().size()); }
 KickSink g_kick_tap;
 StartHook g_start_hook;
+UnpackHook g_unpack_hook = nullptr;
 
 namespace {
 // (atomic, and the start memo below per thread: the MRP world's scene walker runs its private VU1 on a worker thread
@@ -941,6 +942,7 @@ bool vif1_command(Vu1& vu, uint32_t code, const uint8_t* data, const KickSink& k
     default:
         if (cmd >= 0x60) {
             unpack(vu, code, data);
+            if (g_unpack_hook != nullptr) g_unpack_hook(vu.st, code, (code & 0x8000) != 0 ? (code & 0x3ff) + vu.tops : code & 0x3ff);
             return true;
         }
         return false;

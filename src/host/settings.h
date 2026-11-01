@@ -63,6 +63,15 @@ struct Settings {
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
     float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }
+    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9 and 21:9
+    // only when narrower than the picture (else they are Fit Screen's). The menus list those only; a value chosen before
+    // (another display) stays, shown as it is
+    static bool hud_supported(int value, float picture_aspect) {
+        constexpr float kSlack = 0.01f;
+        if (value == 1) return 16.0f / 9.0f < picture_aspect - kSlack;
+        if (value == 2) return 64.0f / 27.0f < picture_aspect - kSlack;
+        return true;
+    }
 
     // From the file (missing or unreadable: the defaults).
     void load();

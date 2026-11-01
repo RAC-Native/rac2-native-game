@@ -41,13 +41,13 @@ layout(push_constant) uniform Push {
     uint texa;       // TA0 | AEM << 8 | TA1 << 16 (a CT24 or 16-bit frame sampled)
     uint t8;         // a T8 texture inside a frame: its pages a row | the frame's << 8 | its first block from the frame's << 16
     uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K
-    uint mip;        // mipmapped (an atlas: see vk_gs.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
+    uint mip;        // mipmapped (an atlas: see gs_core.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
                      // 4 two levels blended (MMIN 3 / 5), 5-6 MXL, 7 on
     uint mip_pad;
     uint pal[256];   // its CLUT (texel() returns pal[index])
 } pc;
 // (the T8 texture inside a 32-bit frame: runtime/gs/gs_emu.cpp's addr8 / addr32 tables, and addr32's inverse, as bit
-// formulas: constant arrays indexed per pixel become a per-pixel local copy each (glslang / MoltenVK), which saturated the GPU)
+// formulas: constant arrays indexed per pixel become a per-pixel local copy each (glslang, the drivers), which saturated the GPU)
 uint bit(uint v, uint i) { return (v >> i) & 1u; }
 // a 32-bit page's block at (bx, by) (8 x 4 blocks)
 uint block32(uint bx, uint by) { return bit(bx, 0u) | bit(by, 0u) << 1 | bit(bx, 1u) << 2 | bit(by, 1u) << 3 | bit(bx, 2u) << 4; }

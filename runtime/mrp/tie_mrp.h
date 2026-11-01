@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace rac2::gs {
@@ -131,6 +132,17 @@ struct TieInstance {
     std::vector<uint32_t> col;  // the vertices' colours, four words each (RGBAQ's quadword)
 };
 
+// (a moby chunk's, RAC2_MRP_MOBY=4: runtime/mrp/moby_mrp.h) its colours' lighting left to the GPU: the record's light rows and per
+// vertex its normal through the matrix (n'.x y z: the lighting's input, as skin_light has it); `col` then alpha << 24 | the entry.
+// An entry whose x is kMobyLitColour holds a colour as it is (RGBA in y). The colours themselves: tie_col
+constexpr uint32_t kMobyLitColour = 0xffffffffu;
+struct MobyLight {
+    float light[8][4] = {};
+    std::vector<uint32_t> nrm;  // four words an entry: n'.x y z (floats), 0
+    std::once_flag once;
+    std::vector<uint32_t> col;  // (tie_col's)
+};
+
 // An instance as the GS draws it (a primitive of type 9, gs_emu.h): the template, the rows, the morph factor, the fog and the
 // colours (RGBA, a byte each: what the GS reads of RGBAQ)
 struct TieDraw {
@@ -147,15 +159,19 @@ struct TieDraw {
     // (a moby chunk drawn natively, moby_native.h: its moby's pose and its occurrences' slots; mv and col are then the CPU
     // reference's, for the checks)
     std::shared_ptr<const MobyNativeChunk> native;
+    std::shared_ptr<MobyLight> lit;  // (a moby chunk's lighting left to the GPU; null: `col` the colours)
 };
+// The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
+// whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
+const std::vector<uint32_t>& tie_col(const TieDraw& d);
 // A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
 // rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)
 // times Q -- twice when `flags` & 2. The rows as operands, row 3 clamped (TieRows), `off` an operand.
 enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2 };
-inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t flags, vun::I4 pos, vun::I4 stq, uint32_t st[3], uint32_t xyz[3]) {
+// (moby_vertex's first half: the position through the rows, Q = num / w)
+inline vun::I4 moby_through(const TieRows& m, uint32_t num, uint8_t flags, vun::I4 pos, float& q) {
     using namespace vun;
     const I4 p = cop4(tie_clampv(_mm_castps_si128(_mm_cvtepi32_ps(pos))));
-    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
     I4 acc = m.r3c, pp;
     if ((flags & kMobyXyzFirst) != 0) {
         acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
@@ -168,9 +184,24 @@ inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t fla
     }
     // DIV Q, num, w
     const uint32_t wu = tie_lane(pp, 3);
-    float q;
     if (cop(wu) == 0.0f) q = f_of(((wu ^ num) & 0x80000000u) != 0 ? 0xff7fffffu : 0x7f7fffffu);
     else q = copf(cop(num) / cop(wu));
+    return pp;
+}
+// (moby_vertex's s t q, Q's lane only: ST's q, the GS's Q)
+inline uint32_t moby_stq_q(vun::I4 stq, uint8_t flags, float q) {
+    using namespace vun;
+    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
+    const I4 qv = vq(q);
+    I4 t = tie_clampv(vmul(s, qv));
+    if ((flags & kMobyQTwice) != 0) t = tie_clampv(vmul(cop4(t), qv));
+    return tie_lane(t, 2);
+}
+inline void moby_vertex(const TieRows& m, vun::I4 off, uint32_t num, uint8_t flags, vun::I4 pos, vun::I4 stq, uint32_t st[3], uint32_t xyz[3]) {
+    using namespace vun;
+    float q;
+    const I4 pp = moby_through(m, num, flags, pos, q);
+    const I4 s = cop4(tie_clampv(vmul(_mm_castps_si128(_mm_cvtepi32_ps(stq)), _mm_set1_epi32(0x39800000))));
     const I4 qv = vq(q);
     const I4 x = tie_clampv(vadd(cop4(tie_clampv(vmul(cop4(pp), qv))), off));
     I4 t = tie_clampv(vmul(s, qv));
@@ -198,6 +229,11 @@ const TieTemplate* tie_intern(TieTemplate&& t);
 // the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0
 void tie_expand(const TieInstance& in, uint8_t* out);
 
+// (a moby chunk's) the least and the greatest |Q| of the vertices group `group` of `d` draws (a NaN as infinity): the mip levels
+// its pixels may pick lie between those the two pick (a pixel's Q between its triangle's vertices'; the level falls as |Q| grows).
+// false: no vertices
+bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax);
+
 // group `group` of `d`'s triangles as the GS makes them from its packet (three vertices each; flat: the third's colour),
 // XYOFFSET `xyoffset` taken off, into `out`
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out);
@@ -214,8 +250,9 @@ extern MobySink g_moby_sink;
 // (testing) each chunk the moby hand port draws: VU1 memory (16 KB) and the chunk's base B (xtop - 0x164), the MRP's asset check's
 using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
 extern MobyChunkHook g_moby_chunk_hook;
-// RAC2_MRP_MOBY_DRAW: 0 off (the default), 1 the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
-// out), 2 check: every chunk's packets made from its record and compared with the program's (testing)
+// RAC2_MRP_MOBY_DRAW: 0 off, 1 (the default) the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
+// out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, every chunk's
+// primitives checked against those its packets make (testing: Gs::moby_check)
 int moby_draw_mode();
 
 // RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the

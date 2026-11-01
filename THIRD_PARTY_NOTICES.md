@@ -27,7 +27,8 @@ Format knowledge was cross-checked against [Wrench](https://github.com/chaoticgd
 
 ## System libraries
 
-Vulkan (on macOS: the Vulkan loader and MoltenVK, Apache-2.0), SDL3 (zlib), FFmpeg (LGPL, optional).
+Vulkan (Linux, Windows), Metal (macOS, the system's),
+SDL3 (zlib), FFmpeg (LGPL, optional).
 
 ## Not included
 

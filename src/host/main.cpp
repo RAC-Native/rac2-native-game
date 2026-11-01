@@ -2,7 +2,7 @@
 // the recompiled game on its own thread (host/game.h): its picture drawn each frame, the keyboard and the first
 // gamepad as the DualShock 2 in port 1.
 //
-// usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]
+// usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]   (--frames: N of the game's vsyncs, then exit)
 //   without <iso>: RAC2_ISO, else the disc image the setup was given (assets/iso-path.txt); none: the host shell alone
 //   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
 //             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
@@ -13,7 +13,7 @@
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_menu.h"
 #endif
-#include "render/vk/vk_renderer.h"
+#include "render/backend.h"
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
 #include "game/moby_draw.h"
@@ -54,7 +54,7 @@ namespace rac2::host {
 namespace {
 
 struct Options {
-    long frames = -1;  // --frames N: render N frames, then exit 0 (non-interactive checks); -1 runs until quit
+    long frames = -1;  // --frames N: exit 0 after N of the game's vsyncs (no game: N frames; non-interactive checks); -1 runs until quit
     std::string iso;   // the player's disc: the game runs
     std::string debug_tools;  // --debug-tools[=<tab>]: the debug tools open at the start (on that tab)
 };
@@ -592,15 +592,15 @@ int run(const Options& opt) {
     settings.monitor = monitor_index(settings, display);
     int win_w = 1280, win_h = 896;
     window_size(settings, display, win_w, win_h);
+    const render::Api api = render::choose_api();  // (RAC2_RENDERER=metal / vulkan; Metal on macOS, else Vulkan)
     SDL_PropertiesID wp = SDL_CreateProperties();
     SDL_SetStringProperty(wp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Ratchet & Clank: Going Commando — rac2-native");
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
-    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
-    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
+                          static_cast<Sint64>(render::window_flags(api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
     SDL_Window* window = SDL_CreateWindowWithProperties(wp);
     SDL_DestroyProperties(wp);
     if (!window) {
@@ -612,13 +612,13 @@ int run(const Options& opt) {
     int status = 0;
     {
         std::string error;
-        std::unique_ptr<render::Renderer> renderer = render::create_vulkan_renderer(window, error);
+        std::unique_ptr<render::Renderer> renderer = render::create_renderer(api, window, error);
         if (!renderer) {
-            std::fprintf(stderr, "rac2-native: Vulkan: %s\n", error.c_str());
+            std::fprintf(stderr, "rac2-native: %s: %s\n", render::api_name(api), error.c_str());
             status = 1;
         } else {
-            std::fprintf(stderr, "rac2-native: GPU %.*s\n", static_cast<int>(renderer->device_name().size()),
-                         renderer->device_name().data());
+            std::fprintf(stderr, "rac2-native: GPU %.*s (%s)\n", static_cast<int>(renderer->device_name().size()),
+                         renderer->device_name().data(), render::api_name(api));
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
@@ -680,7 +680,7 @@ int run(const Options& opt) {
                 if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
                 settings.save();
             };
-            overlay.set_settings(&settings, apply_settings);
+            overlay.set_settings(&settings, apply_settings, &aspect);
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
@@ -701,11 +701,11 @@ int run(const Options& opt) {
                 // (Options > Graphics > Renderer, taken here: the runtime reads RAC2_RENDERER, which wins when set)
                 if (std::getenv("RAC2_RENDERER") == nullptr) setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
-                    gpu_gs = render::create_vulkan_gs(*renderer, game_error);
+                    gpu_gs = render::create_gpu_gs(*renderer, game_error);
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
                     if (render::GsRenderer* const g = gpu_gs.get()) full_textures = [g](bool on) { g->set_full_textures(on); };
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
-                        if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 4));
+                        if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 5));
                         gpu_gs->set_full_textures(settings.texture_detail == 0);
                     }
                     game->set_backend(gpu_gs.get());
@@ -757,7 +757,14 @@ int run(const Options& opt) {
             std::uint64_t shown_pic = 0;  // (the game's last picture shown: its serial)
             PictureSlot picture_slot;
 #endif
-            while (running && (opt.frames < 0 || frames < opt.frames)) {
+            // (--frames: the game's vsyncs, as rac2-boot's, whatever the window's refresh; no game, the window's frames)
+            auto counted = [&]() -> long {
+#ifdef RAC2_HAVE_GAME
+                if (game) return static_cast<long>(game->vsyncs());
+#endif
+                return frames;
+            };
+            while (running && (opt.frames < 0 || counted() < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
                 phase.to(prof::kFrameCap);
@@ -842,7 +849,7 @@ int run(const Options& opt) {
                 if (game) {
                     rc::PadState pad = input.state(!ImGui::GetIO().WantCaptureKeyboard);
 #ifdef RAC2_DEVTOOLS
-                    if (devtools::pad_owned(pad.buttons)) {  // (R3 opens the debug tools; while open the pad drives them)
+                    if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};
                         pad.connected = true;
                     }
@@ -925,20 +932,13 @@ int run(const Options& opt) {
 }  // namespace rac2::host
 
 int main(int argc, char** argv) {
-    // MoltenVK: submits encoded on its own thread. Synchronous (its default), a submit or present under the shared
-    // queue lock waits for a drawable, and the game thread's GS submits wait for the display (40 vsync/s, not 48).
-    // MoltenVK reads it once, when it loads (SDL may load it early): first thing. A value already set wins.
-#if defined(__APPLE__)
-    setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 0);
-    // fast math only for the shaders that allow it: the ties' vertex shader works the VU's arithmetic out exactly
-    setenv("MVK_CONFIG_FAST_MATH_ENABLED", "2", 0);
-#endif
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
                              "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
-                             "  --debug-tools[=<tab>]  the debug tools (F2, R3) open at the start: Profiler (the default), Game, Player,\n"
-                             "                         Mobys, Levels, Unlocks, Rendering, Display, Audio, Input, Engine, Environment\n");
+                             "  --frames N  quit after N of the game's vsyncs (without a game: N frames of the window)\n"
+                             "  --debug-tools[=<tab>]  the debug tools (F2; R3 with RAC2_DEBUG_R3=1) open at the start: Profiler (the default),\n"
+                             "                         Game, Player, Mobys, Levels, Unlocks, Rendering, Display, Audio, Input, Engine, Environment\n");
         return 2;
     }
 #ifdef RAC2_DEVTOOLS

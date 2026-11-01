@@ -104,6 +104,7 @@ public:
     void imgui_new_frame() override;
 
     std::string_view device_name() const override { return device_name_; }
+    Api api() const override { return Api::Vulkan; }
 
     VkContext context() {
         VkContext c;
@@ -283,8 +284,8 @@ bool VulkanRenderer::create_instance(std::string& error) {
     std::vector<VkExtensionProperties> available(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, available.data());
 
-    // MoltenVK is a "portability" driver, not fully conformant: the loader hides it unless the instance asks
-    // for portability drivers explicitly.
+    // A "portability" driver, not fully conformant, is hidden by the loader unless the instance asks for portability
+    // drivers explicitly.
     VkInstanceCreateFlags flags = 0;
     if (has_extension(available, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
         exts.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
@@ -402,8 +403,8 @@ bool VulkanRenderer::create_device(std::string& error) {
     vkEnumerateDeviceExtensionProperties(physical_, nullptr, &en, available.data());
 
     std::vector<const char*> exts{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    // A portability driver (MoltenVK) lists this extension and then must have it enabled by the application:
-    // it acknowledges the parts of Vulkan Metal cannot do (the spec requires it whenever it is present).
+    // A portability driver lists this extension and then must have it enabled by the application:
+    // it acknowledges the parts of Vulkan its platform cannot do (the spec requires it whenever it is present).
     if (has_extension(available, "VK_KHR_portability_subset")) exts.push_back("VK_KHR_portability_subset");
     if (khr_dynamic_rendering_) exts.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
     // (the profiler's GPU memory: the driver's budget for this process and its use)
@@ -421,7 +422,7 @@ bool VulkanRenderer::create_device(std::string& error) {
     auto f13 = vk_struct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     f13.dynamicRendering = VK_TRUE;
 
-    // dual-source blending: the GS's blend factors (src/render/vk/vk_gs.cpp)
+    // dual-source blending: the GS's blend factors (src/render/vk/vk_gs_device.cpp)
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(physical_, &supported);
     VkPhysicalDeviceFeatures features{};
@@ -430,7 +431,7 @@ bool VulkanRenderer::create_device(std::string& error) {
     features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)
     features.pipelineStatisticsQuery = supported.pipelineStatisticsQuery;  // (RAC2_GPU_PASSES: the fragments a target's instance shaded)
 
-    // local read (framebuffer fetch): the GS's primitives that sample their own target pixel by pixel (src/render/vk/vk_gs.cpp)
+    // local read (framebuffer fetch): the GS's primitives that sample their own target pixel by pixel (src/render/vk/vk_gs_device.cpp)
     auto lr = vk_struct<VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR);
     if (has_extension(available, VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME) && std::getenv("RAC2_NO_LOCAL_READ") == nullptr) {
         auto f2 = vk_struct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
