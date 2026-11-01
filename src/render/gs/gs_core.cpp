@@ -838,7 +838,7 @@ GsImage* GsCore::depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h) 
 }
 
 // The rows the local memory holds newer drawn into the target's image (outside a rendering).
-void GsCore::apply_pending(gs::Gs& gs, Rt& rt) {
+void GsCore::apply_pending(gs::Gs&, Rt& rt) {
     if (rt.pend_hi <= rt.pend_lo) return;
     const std::uint32_t y0 = rt.pend_lo, y1 = std::min(rt.pend_hi, rt.rows);
     rt.pend_lo = rt.pend_hi = 0;
@@ -1057,14 +1057,14 @@ GsImage* GsCore::mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32
         auto it = texs_.find(key);
         if (it != texs_.end()) {
             it->second.last = serial_;
-            return &it->second.img;
+            return it->second.img;
         }
     } else if (auto al = atlas_alias_.find(key); al != atlas_alias_.end()) {
         auto it = texs_.find(al->second);
         if (it != texs_.end()) {
             it->second.last = serial_;
             it->second.dead = false;
-            return &it->second.img;
+            return it->second.img;
         }
         atlas_alias_.erase(al);
     }
@@ -2671,7 +2671,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             two = false;
             ++st_two_one_;
         } else {
-            k2.pipe = pipeline(pkey | (mask2 << 13));
+            k2.pipe = pkey | (mask2 << 13);
         }
     } else if (one_half == 1) {
         k.push.flags &= ~64u;
@@ -2681,7 +2681,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         return e == nullptr || std::atoi(e) != 0;
     }();
     const std::uint32_t ez = early_z_on && caps_.early_z && (k.push.flags & 64u) == 0 && !fetch && !dstread ? kGsPipeEarlyZ : 0u;
-    k.pipe = pipeline(pkey | ez | (mask1 << 13));
+    k.pipe = pkey | ez | (mask1 << 13);
 
     static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
     // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here for the coverage, drawn

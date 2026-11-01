@@ -92,7 +92,7 @@ const VkImg* img(const GsImage* im) { return static_cast<const VkImg*>(im); }
 class VkGsTfrag final : public GsTfrag {
 public:
     VkTfrag t;
-    std::array<VkBuf, kGsSlots> outs{};  // (not owned: t's)
+    VkBuf outs[kGsSlots];  // (not owned: t's)
     bool verify() const override { return t.verify(); }
     std::uint32_t add(int slot, const mrp::TfragDraw& d, std::uint64_t xyoff, bool flat, bool& fresh) override {
         const std::uint32_t r = t.add(slot, d, xyoff, flat, fresh);

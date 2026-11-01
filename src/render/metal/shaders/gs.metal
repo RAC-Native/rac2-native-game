@@ -10,7 +10,7 @@ struct Push {
     float4 target;  // xy: 2 / the target's size in GS pixels; z: Z's largest value (the depth format's)
     int4 tsize;     // TEX0's width, height (texels); CLAMP's WMS, WMT
     int4 region;    // CLAMP's MINU, MAXU, MINV, MAXV
-    int4 toff;      // the texture's origin in the image (a frame: its page's x, y); the image's scale; x: CT24 alpha
+    int4 toff;      // the texture's origin in the image (a frame: its page's x, y); zw: the image's scale, x and y (float bits)
     uint flags;     // see below
     uint fogcol;    // FOGCOL (RGB)
     uint blend;     // see below
@@ -113,7 +113,7 @@ static float4 fetch(texture2d<float> tex, int2 at) { return tex.read(uint2(at), 
 static float4 texel_at(constant FragPush& pc, texture2d<float> tex, int2 cxy, float2 sub) {
     int x = wrap(cxy.x, pc.p.tsize.x, pc.p.tsize.z, pc.p.region.x, pc.p.region.y);
     int y = wrap(cxy.y, pc.p.tsize.y, pc.p.tsize.w, pc.p.region.z, pc.p.region.w);
-    int s = pc.p.toff.z;
+    int s = int(as_type<float>(pc.p.toff.z) + 0.5);  // (the image's scale, float bits: the replica's, a whole one here)
     if ((pc.p.flags & (1u << 21)) != 0u) {  // the T8 texel's byte, found in the frame's pixels; its colour from the CLUT
         uint ux = uint(x), uy = uint(y);
         uint ppr = pc.p.t8 & 0xffu, fbw = max((pc.p.t8 >> 8) & 0xffu, 1u);
@@ -175,7 +175,7 @@ static float4 texel_mip(constant FragPush& pc, texture2d<float> tex, int2 cxy, i
 // one level at (u, v) (its texels): nearest or bilinear
 static float4 sample_level(constant FragPush& pc, texture2d<float> tex, float2 uv, bool lin, int rel) {
     if (!lin) return rel == 0 ? texel_at(pc, tex, int2(floor(uv)), fract(uv)) : texel_mip(pc, tex, int2(floor(uv)), rel);
-    int s = pc.p.toff.z;
+    int s = int(as_type<float>(pc.p.toff.z) + 0.5);  // (the image's scale, float bits: the replica's, a whole one here)
     if (rel == 0 && s > 1 && (pc.p.flags & (1u << 21)) == 0u) {
         // an upscaled frame read as a texture: bilinear between its own pixels (s to a texel), not the texels' first ones
         // (a frame copied with the filter on keeps its resolution)
