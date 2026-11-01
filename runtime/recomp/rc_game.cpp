@@ -683,6 +683,14 @@ void hud_widget_in(Ctx& c, uint32_t cursor) {
 }
 void hud_widget_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
+// (fixes.py _hud_bolts) drawn outside the widgets, at the right corner's side: the main counter's thousands separators
+// and the bolts just picked up (their box and number, under the main counter)
+void hud_element_in(Ctx&, uint32_t cursor, uint32_t side) {
+    if (!view_wide()) return g_hud_open.clear();
+    hud_begin(hud_wide() ? static_cast<uint8_t>(side) : 0, cursor);
+}
+void hud_element_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+
 // the HUD's model draw (fixes.py _wide_hud), within a slot or a widget or not (the weapon's icon): its packets the HUD's,
 // in the 2D list and in the 3D one (the icons' models)
 namespace {
