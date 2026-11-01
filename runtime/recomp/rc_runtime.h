@@ -176,6 +176,8 @@ void hud_slot_in(Ctx& c, uint32_t cursor);
 void hud_slot_out(Ctx& c, uint32_t cursor);
 void hud_widget_in(Ctx& c, uint32_t cursor);
 void hud_widget_out(Ctx& c, uint32_t cursor);
+void hud_element_in(Ctx& c, uint32_t cursor, uint32_t side);
+void hud_element_out(Ctx& c, uint32_t cursor);
 // (fixes.py _options_menu, rc_menu.cpp) Options > Graphics: the text lookup (true: answered, v0 set), the list widget's
 // set-lists and update, the Camera widget's update and draw (true: our page's, done)
 bool menu_text(Ctx& c);

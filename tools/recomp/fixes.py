@@ -274,6 +274,52 @@ def _hud_sides(image, seg_words, log):
         log("wide HUD: %d hook pair(s) (the slots, the widgets), the packet cursor %08x" % (n, cur))
 
 
+# Two of the top bar's right corner's draws are not widgets' (level00's addresses): the main bolt counter's thousands
+# separators, drawn by the top bar's function itself between its widgets (from its read of the bolts, 0x4436b8, to its
+# read of 0x1a7a32, 0x44380c), and the bolts just picked up (their box, two models, and their number, under the counter):
+# a function of their own (0x2f5e30, found by its places' constants, li s0,0x1f3 and li s6,0x1ba). Each is a right
+# corner's element (rc::hud_element_in / out).
+_BOLTS_READ = (0x3C03001A, 0x8C6379F8, 0x8C530000, 0x2862000A)  # lui v1,0x1a; lw v1,0x79f8(v1); lw s3,0(v0); slti v0,v1,10
+_BOLTS_READ_END = (0x3C02001A, 0x90427A32)  # lui v0,0x1a; lbu v0,0x7a32(v0)
+_PICKUP = (0x241001F3, 0x241601BA)  # li s0,0x1f3; li s6,0x1ba
+
+
+def _hud_bolts(image, seg_words, log):
+    cur = None
+    n = 0
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_BOLTS_READ)):
+            if tuple(words[k:k + len(_BOLTS_READ)]) != _BOLTS_READ:
+                continue
+            e = next((i for i in range(k, min(k + 120, len(words) - 1)) if tuple(words[i:i + 2]) == _BOLTS_READ_END), None)
+            if e is None:
+                raise SystemExit("fixes: the bolt counter at %08x: its end not found" % (seg.addr + k * 4))
+            cur = cur or _hud_cursor(seg_words)
+            image.hooks[seg.addr + k * 4] = "rc::hud_element_in(c, 0x%08xu, 2);" % cur
+            image.hooks[seg.addr + e * 4] = "rc::hud_element_out(c, 0x%08xu);" % cur
+            n += 1
+        first = next((k for k in range(len(words)) if words[k] == _PICKUP[0]), None)
+        if first is None or _PICKUP[1] not in words[first:first + 0x100]:
+            continue
+        start = next((i for i in range(first, max(first - 200, -1), -1) if words[i] >> 16 == 0x27BD and words[i] & 0x8000), None)
+        if start is None:
+            raise SystemExit("fixes: the bolts picked up at %08x: the function's start not found" % (seg.addr + first * 4))
+        frame = 0x10000 - (words[start] & 0xFFFF)
+        # its returns: up to the one that pops its frame (jr ra; addiu sp,sp,frame) past its last place constant
+        last = max(i for i in range(first, min(first + 0x200, len(words))) if words[i] in _PICKUP)
+        end = next((i for i in range(last, min(last + 400, len(words) - 1)) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame), None)
+        if end is None:
+            raise SystemExit("fixes: the bolts picked up at %08x: the function's return not found" % (seg.addr + first * 4))
+        cur = cur or _hud_cursor(seg_words)
+        image.hooks[seg.addr + start * 4] = "rc::hud_element_in(c, 0x%08xu, 2);" % cur
+        for i in range(start, end + 1):
+            if words[i] == 0x03E00008:
+                image.hooks[seg.addr + i * 4] = "rc::hud_element_out(c, 0x%08xu);" % cur
+        n += 1
+    if n:
+        log("wide HUD: %d bolt counter part(s) at the right corner" % n)
+
+
 # Options > Graphics (runtime/recomp/rc_menu.cpp; level13's addresses below): the pause menu's Options list gets a Graphics
 # entry and its page, a copy of the Camera page. Every level's code holds the pause menu (one object, its widgets at the
 # same offsets); the front end's too. Host calls at the starts of:
@@ -462,6 +508,7 @@ def apply(image, log=print):
     _moby_side(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _render_window(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
