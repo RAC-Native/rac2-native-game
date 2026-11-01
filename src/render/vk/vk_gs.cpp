@@ -403,8 +403,8 @@ private:
     float mrp_num_ = 1.0f;                     // (the last moby record's Q numerator: the clipped mobys' depth)
     // (the EE's 3D: its GS Z to the MRP's depth -- Z = a + b q over a frame's VU primitives, q = 1 / w; the last frame's fit)
     double mrp_fit_[5] = {};  // n, the sums of q, z, q q, q z
-    double mrp_za_ = 0, mrp_zb_ = 0;
-    bool mrp_zfit_ = false;
+    double mrp_za_ = -480.0, mrp_zb_ = 16777216.0;
+    bool mrp_zfit_ = true;
     Rt* mrp_target(const Rt& like);
     bool mrp_init();
     // (the MRP's frame at the window's resolution) set_output_size's box (w | h << 16; 0 none: the replica's scale); the
