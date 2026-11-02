@@ -950,9 +950,47 @@ void tie_put(const mrp::TieInstance& in) {
     g_gs_thread.gs_.put(Stage::kTie, head, 5, vu1::g_last_start | vu1::g_last_prog << 12, col.data(), static_cast<uint32_t>(col.size() / 4));
 }
 // (the GS stage's thread) a record of tie_put back as an instance
+// (the GS stage's records, tie_get / moby_get) the TieDraws used again, their vectors' storage kept: each record made three or four
+// allocations on the GS stage's thread, freed on the drawing's (a seventh of the GS stage on level 4). Given back by the last
+// reference's release (the drawing's thread, or the GS stage's), emptied there.
+class TieDrawPool {
+public:
+    std::shared_ptr<mrp::TieDraw> get() {
+        mrp::TieDraw* d = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            if (!free_.empty()) {
+                d = free_.back();
+                free_.pop_back();
+            }
+        }
+        if (d == nullptr) d = new mrp::TieDraw();
+        return std::shared_ptr<mrp::TieDraw>(d, [this](mrp::TieDraw* p) { put(p); });
+    }
+
+private:
+    void put(mrp::TieDraw* p) {
+        std::vector<uint32_t> col = std::move(p->col), mv = std::move(p->mv);
+        *p = mrp::TieDraw{};
+        col.clear();
+        mv.clear();
+        p->col = std::move(col);
+        p->mv = std::move(mv);
+        std::lock_guard<std::mutex> lock(m_);
+        if (free_.size() < 65536) free_.push_back(p);
+        else delete p;
+    }
+    std::mutex m_;
+    std::vector<mrp::TieDraw*> free_;
+};
+TieDrawPool& tie_draw_pool() {
+    static auto* pool = new TieDrawPool;  // (never destroyed: records may outlive the statics at exit)
+    return *pool;
+}
+
 std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
     static uint64_t serial = 0;
-    auto in = std::make_shared<mrp::TieDraw>();
+    auto in = tie_draw_pool().get();
     uint32_t head[20];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
@@ -1011,7 +1049,7 @@ void moby_put(const mrp::TieDraw& d) {
 }
 // (the GS stage's thread) a record of moby_put back as a chunk
 std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
-    auto in = std::make_shared<mrp::TieDraw>();
+    auto in = tie_draw_pool().get();
     uint32_t head[32];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
