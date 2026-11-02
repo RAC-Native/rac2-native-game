@@ -10,7 +10,15 @@
 
 #include <runtime/kernel/ee_memory.h>
 
+#if defined(__aarch64__) || defined(__arm64__)
+#include <sse2neon.h>
+#else
+#include <emmintrin.h>
+#include <tmmintrin.h>
+#endif
+
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <exception>
@@ -1742,6 +1750,38 @@ uint32_t Gs::read_image(uint8_t* dst, uint32_t qwc) {
     return n;
 }
 
+namespace {
+// (image_data_fast's T8 columns) four rows of 16 bytes, `rows` apart, into a column's 64 bytes: out[perm[r * 16 + x]] = row r's byte x
+void column8_scalar(const uint8_t* src, uint32_t rows, const uint8_t* perm, uint8_t* out) {
+    for (uint32_t r = 0; r < 4; ++r)
+        for (uint32_t k = 0; k < 16; ++k) out[perm[r * 16 + k]] = src[r * rows + k];
+}
+// the same by byte shuffles: each 16 bytes of the column the OR of the four rows shuffled (`masks`: [k][r], 0x80 for a byte from
+// another row)
+#if defined(__aarch64__) || defined(__arm64__)
+#define RAC2_COLUMN8_TARGET
+#else
+#define RAC2_COLUMN8_TARGET __attribute__((target("ssse3")))
+#endif
+RAC2_COLUMN8_TARGET void column8_shuffle(const uint8_t* src, uint32_t rows, const uint8_t (*masks)[4][16], uint8_t* out) {
+    __m128i r[4];
+    for (uint32_t j = 0; j < 4; ++j) r[j] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + j * rows));
+    for (uint32_t k = 0; k < 4; ++k) {
+        __m128i v = _mm_shuffle_epi8(r[0], _mm_loadu_si128(reinterpret_cast<const __m128i*>(masks[k][0])));
+        for (uint32_t j = 1; j < 4; ++j) v = _mm_or_si128(v, _mm_shuffle_epi8(r[j], _mm_loadu_si128(reinterpret_cast<const __m128i*>(masks[k][j]))));
+        _mm_store_si128(reinterpret_cast<__m128i*>(out + 16 * k), v);
+    }
+}
+bool column8_shuffles() {
+#if defined(__aarch64__) || defined(__arm64__)
+    return true;
+#else
+    static const bool on = __builtin_cpu_supports("ssse3");
+    return on;
+#endif
+}
+}  // namespace
+
 // image_data's writes by format: each pixel compared and written in place, the bytes changed noted once (as write_pixel's
 // one-by-one notes would leave them: one range, from the lowest to the highest byte changed).
 bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
@@ -1807,7 +1847,60 @@ bool Gs::image_data_fast(const uint8_t* p, uint32_t n) {
     case T8: {
         // (in runs along a row within one block's 16 pixels: addr8's base once a run)
         const uint32_t ppr = std::max(1u, dbw / 2);
-        for (uint32_t i = 0; i < n && xy_ < h;) {
+        uint32_t i = 0;
+        // (whole columns first: four rows of 16 pixels are one column's 64 bytes of a block, PIX8's rows 4c .. 4c + 3. Each is made
+        // apart, then compared and written 16 bytes at a time, the bytes changed found from the comparison's mask: the uploads
+        // write mostly T8 textures, about half their bytes different, which byte by byte the branch mispredicted)
+        if (xx_ == 0 && sx % 16 == 0 && w % 16 == 0) {
+            static const auto perm = [] {
+                std::array<std::array<uint8_t, 64>, 2> t{};
+                for (uint32_t c = 0; c < 2; ++c)
+                    for (uint32_t r = 0; r < 4; ++r)
+                        for (uint32_t x = 0; x < 16; ++x) t[c][r * 16 + x] = static_cast<uint8_t>(PIX8[4 * c + r][x] - 64 * c);
+                return t;
+            }();
+            struct Masks {
+                uint8_t m[2][4][4][16];
+            };
+            static const Masks masks = [] {
+                Masks t;
+                std::memset(t.m, 0x80, sizeof t.m);
+                for (uint32_t c = 0; c < 2; ++c)
+                    for (uint32_t r = 0; r < 4; ++r)
+                        for (uint32_t x = 0; x < 16; ++x) {
+                            const uint32_t at = perm[c][r * 16 + x];
+                            t.m[c][at / 16][r][at % 16] = static_cast<uint8_t>(x);
+                        }
+                return t;
+            }();
+            const bool shuffles = column8_shuffles();
+            while (xy_ + 4 <= h && (sy + xy_) % 4 == 0 && i + 4ull * w <= n) {
+                const uint32_t y = (sy + xy_) % 2048, py = y % 64, c = (py % 16) / 4;
+                const uint8_t* pc = perm[c & 1].data();
+                for (uint32_t xs = 0; xs < w; xs += 16) {
+                    const uint32_t x = (sx + xs) % 2048, px = x % 128;
+                    const uint32_t base = dbp * 256 + (x / 128 + (y / 64) * ppr) * 8192 + BLOCK32[py / 16][px / 16] * 256;
+                    const uint32_t at = (base & (VRAM - 1)) + c * 64;
+                    alignas(16) uint8_t col[64];
+                    if (shuffles) column8_shuffle(p + i + xs, w, masks.m[c & 1], col);
+                    else column8_scalar(p + i + xs, w, pc, col);
+                    for (uint32_t k = 0; k < 4; ++k) {
+                        uint8_t* d = m + at + 16 * k;
+                        const __m128i nv = _mm_load_si128(reinterpret_cast<const __m128i*>(col + 16 * k));
+                        const __m128i ov = _mm_loadu_si128(reinterpret_cast<const __m128i*>(d));
+                        const uint32_t ch = ~static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(nv, ov))) & 0xffffu;
+                        if (ch == 0) continue;
+                        _mm_storeu_si128(reinterpret_cast<__m128i*>(d), nv);
+                        const uint32_t a = at + 16 * k;
+                        lo = std::min(lo, a + static_cast<uint32_t>(__builtin_ctz(ch)));
+                        hi = std::max(hi, a + 32 - static_cast<uint32_t>(__builtin_clz(ch)));
+                    }
+                }
+                i += 4 * w;
+                xy_ += 4;
+            }
+        }
+        for (; i < n && xy_ < h;) {
             const uint32_t x = (sx + xx_) % 2048, y = (sy + xy_) % 2048;
             const uint32_t run = std::min({w - xx_, 16 - x % 16, n - i});
             const uint32_t px = x % 128, py = y % 64;
