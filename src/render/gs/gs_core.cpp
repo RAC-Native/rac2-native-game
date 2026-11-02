@@ -2760,23 +2760,6 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         Slot& sl = slots_[slot_i_];
         const std::size_t chk0 = sl.tie_expect.size();
         const bool chk = tie_verify_ && chk0 + nv <= sl.tie_chk->size / 32;
-        // the references: per vertex its instance's record and its vertex (a moby chunk's: its occurrence | ADC << 15) | its colour's << 16
-        thread_local std::vector<std::uint32_t> refs;
-        refs.resize(2 * static_cast<std::size_t>(nv));
-        {
-            std::uint32_t* rp = refs.data();
-            const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
-            std::uint32_t i = 0;
-            for (; i + 4 <= nv; i += 4, rp += 8) {
-                const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(vr + i));
-                _mm_storeu_si128(reinterpret_cast<__m128i*>(rp), _mm_unpacklo_epi32(vib, v));
-                _mm_storeu_si128(reinterpret_cast<__m128i*>(rp + 4), _mm_unpackhi_epi32(vib, v));
-            }
-            for (; i < nv; ++i, rp += 2) {
-                rp[0] = ib;
-                rp[1] = vr[i];
-            }
-        }
         thread_local std::vector<gs::Vertex> ev;
         if (chk || tie_cov) mrp::tie_triangles(d, p.tie_group, s.xyoffset, flat, ev);
         if (tie_cov && ev.size() != 3 * static_cast<std::size_t>(n)) {
@@ -2785,16 +2768,27 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             draw_tie_cpu(gs, p);
             return;
         }
-        // vertices [v0, v1) handed on (false: no room)
+        // vertices [v0, v1) handed on, written in place (false: no room): per vertex its instance's record and its vertex (a moby
+        // chunk's: its occurrence | ADC << 15) | its colour's << 16
         auto emit = [&](std::uint32_t v0, std::uint32_t v1) {
             if (v1 <= v0) return true;
             auto* ob = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, v1 - v0, unit));
             if (ob == nullptr) return false;
             if (unit == 8) {
-                std::memcpy(ob, &refs[2 * static_cast<std::size_t>(v0)], 8 * static_cast<std::size_t>(v1 - v0));
+                const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
+                std::uint32_t i = v0;
+                for (; i + 4 <= v1; i += 4, ob += 32) {
+                    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(vr + i));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(ob), _mm_unpacklo_epi32(vib, v));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(ob + 16), _mm_unpackhi_epi32(vib, v));
+                }
+                for (; i < v1; ++i, ob += 8) {
+                    const std::uint32_t r[2] = {ib, vr[i]};
+                    std::memcpy(ob, r, 8);
+                }
             } else {  // (checked: 12 bytes each, the check's index third)
                 for (std::uint32_t v = v0; v < v1; ++v, ob += 12) {
-                    const std::uint32_t r[3] = {refs[2 * v], refs[2 * v + 1], chk ? static_cast<std::uint32_t>(chk0 + v + 1) : 0u};
+                    const std::uint32_t r[3] = {ib, vr[v], chk ? static_cast<std::uint32_t>(chk0 + v + 1) : 0u};
                     std::memcpy(ob, r, 12);
                 }
             }
