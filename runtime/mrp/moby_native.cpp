@@ -2,7 +2,11 @@
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
 
+#if defined(__aarch64__) || defined(__arm64__)
+#include <sse2neon.h>  // (_mm_getcsr / _mm_setcsr: the FPCR's rounding and flush-to-zero)
+#else
 #include <xmmintrin.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
