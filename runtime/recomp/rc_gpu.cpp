@@ -1486,7 +1486,12 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
         draw_.start();
         gs_.after_batch = [] { g_gs_thread.draw_.flush(); };
     }
-    gs_.start(gs_stage, prof::kGsReplica, "GS replica");
+    const bool mrp_frame = mrp::chain_2d_mode() != 0 || [] {
+        const char* r = std::getenv("RAC2_RENDERER");
+        return r != nullptr && std::string(r) == "mrp";
+    }();
+    if (mrp_frame) prof::name_gs_lane("MRP reader", "MRP reader: GIF data, uploads, records");
+    gs_.start(gs_stage, prof::kGsReplica, mrp_frame ? "MRP reader" : "GS replica");
     if (vu_on_) {
         vu_.next = &gs_;
         vu_.start(vu_stage, prof::kVuStage, "VU1 stage");
@@ -1965,7 +1970,7 @@ void pass_report() {
         tvu += vu, tgs += gs, tdr += dr;
     }
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.gs + a.draw > b.gs + b.draw; });
-    std::fprintf(stderr, "[pass] %llu vsyncs; ms per vsync: VU1 %.2f, GS replica %.2f, drawing %.2f\n", (unsigned long long)g_pass_vsyncs, tvu, tgs, tdr);
+    std::fprintf(stderr, "[pass] %llu vsyncs; ms per vsync: VU1 %.2f, %s %.2f, drawing %.2f\n", (unsigned long long)g_pass_vsyncs, tvu, prof::lane_name(prof::kLaneGs), tgs, tdr);
     for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"textures (IMAGE)", g_gif_image}, {"HUD elements", g_gif_hud},
                                    {"sprites (copies, 2D)", g_gif_sprite}, {"the rest", g_gif_rest}})
         std::fprintf(stderr, "[pass] EE GIF path, %-16s GS %.2f ms, %.0f packets, %.0f quadwords a vsync\n", name,

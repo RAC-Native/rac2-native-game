@@ -18,7 +18,7 @@ namespace {
 
 constexpr uint32_t rgb(uint32_t r, uint32_t g, uint32_t b) { return 0xff000000u | (b << 16) | (g << 8) | r; }  // (ImGui's ABGR)
 
-const StageInfo kStages[kStageCount] = {
+StageInfo kStages[kStageCount] = {  // (not const: name_gs_lane)
     {"Events & input", kLaneMain, false, rgb(120, 120, 120)},
     {"UI: overlay, debug tools, menus", kLaneMain, false, rgb(200, 200, 200)},
     {"Wait: frame slot, swapchain image", kLaneMain, true, rgb(230, 60, 60)},
@@ -40,7 +40,7 @@ const StageInfo kStages[kStageCount] = {
     {"Wait: queue (the window's present)", kLaneDraw, true, rgb(220, 90, 150)},
     {"Sound mix (device)", kLaneAudio, false, rgb(170, 140, 250)},
 };
-const char* const kLaneNames[kLaneCount] = {"window (main)", "game", "VU1 stage", "GS replica", "drawing", "sound"};
+const char* kLaneNames[kLaneCount] = {"window (main)", "game", "VU1 stage", "GS replica", "drawing", "sound"};  // (not const: name_gs_lane)
 const char* const kGpuNames[kGpuLaneCount] = {"GPU: the GS (game picture)", "GPU: the window (picture, UI)"};
 constexpr int kTrackGpu = static_cast<int>(kLaneCount), kTrackFrames = kTrackGpu + static_cast<int>(kGpuLaneCount), kTrackVsyncs = kTrackFrames + 1;
 
@@ -278,6 +278,11 @@ void zone_end() {
 const StageInfo& stage_info(int s) { return kStages[std::clamp(s, 0, kStageCount - 1)]; }
 const char* lane_name(int l) { return kLaneNames[std::clamp(l, 0, kLaneCount - 1)]; }
 const char* gpu_lane_name(int g) { return kGpuNames[std::clamp(g, 0, kGpuLaneCount - 1)]; }
+
+void name_gs_lane(const char* lane, const char* stage) {
+    kLaneNames[kLaneGs] = lane;
+    kStages[kGsReplica].name = stage;
+}
 
 void thread_name(const char* name) {
     platform::set_thread_name(name);

@@ -115,6 +115,9 @@ struct Phases {
 
 // The calling thread's name in the Threads list and for the system (debuggers): once per thread.
 void thread_name(const char* name);
+// The GS stage's lane and its stage named otherwise (before the threads start): in the MRP's frame that thread is not the GS
+// replica but the MRP's reader -- the GIF data, the uploads into the local memory, the records made primitives.
+void name_gs_lane(const char* lane, const char* stage);
 
 // The host frame's start (the window thread's loop top): the frame before ends there. Samples the threads and the
 // memory now and then, and decides whether this frame is recorded.
