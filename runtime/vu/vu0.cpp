@@ -182,8 +182,11 @@ void vif0_send_chain(uint32_t tadr, bool tte) {
             dump_set(at, num, words, i);
             for (uint32_t k = 0; k < num && i + 1 < words.size(); ++k, i += 2)
                 if (at + k < mm.size()) {
-                    mm[at + k] = words[i] | (static_cast<uint64_t>(words[i + 1]) << 32);
-                    ++g_micro_gen;
+                    const uint64_t w = words[i] | (static_cast<uint64_t>(words[i + 1]) << 32);
+                    if (mm[at + k] != w) {  // (the same code loaded again keeps port_for's memo)
+                        mm[at + k] = w;
+                        ++g_micro_gen;
+                    }
                 }
         } else if (cmd != 0 && cmd != 1 && cmd != 0x10 && cmd != 0x11 && cmd != 0x13) {
             static bool once = false;

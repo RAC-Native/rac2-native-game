@@ -14,6 +14,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace rac2::vu1 {
@@ -342,6 +343,20 @@ uint64_t code_hash(const uint64_t* words, uint32_t n) {
     return h;
 }
 
+namespace {
+// code_hash(words, n) == hash, the code met once with that hash kept (per thread) and compared as bytes after that: the hash's
+// byte loop over a program's thousands of words, at every change of the micro memory, was about a tenth of the VU1 stage
+bool code_is(const uint64_t* words, uint32_t n, uint64_t hash) {
+    thread_local std::unordered_map<uint64_t, std::vector<uint64_t>> known;
+    const uint64_t key = hash ^ (static_cast<uint64_t>(n) * 0x9e3779b97f4a7c15ull);
+    auto it = known.find(key);
+    if (it != known.end() && it->second.size() == n) return std::memcmp(it->second.data(), words, 8ull * n) == 0;
+    if (code_hash(words, n) != hash) return false;
+    known[key].assign(words, words + n);
+    return true;
+}
+}  // namespace
+
 void register_program(uint32_t addr, uint32_t n, uint64_t hash, ProgramFn fn, const char* name) {
     registry().push_back({addr, n, hash, fn, name});
     ++g_micro_gen;
@@ -366,7 +381,7 @@ const Registered* port_at(const Vu1& vu, uint32_t pc) {
     if (!t.known[pc]) {
         const Registered* found = nullptr;
         for (const Registered& r : registry())
-            if (pc >= r.addr && pc < r.addr + r.n && r.addr + r.n <= vu.micro.size() && code_hash(vu.micro.data() + r.addr, r.n) == r.hash) {
+            if (pc >= r.addr && pc < r.addr + r.n && r.addr + r.n <= vu.micro.size() && code_is(vu.micro.data() + r.addr, r.n, r.hash)) {
                 found = &r;
                 break;
             }
@@ -609,7 +624,7 @@ const HandPort* hand_port_for(const Vu1& vu, const Registered& port, uint32_t st
         if (memo_gen != gen || memo_port != &h) {
             memo_gen = gen;
             memo_port = &h;
-            memo_ok = h.addr2 + h.n2 <= vu.micro.size() && code_hash(vu.micro.data() + h.addr2, h.n2) == h.hash2;
+            memo_ok = h.addr2 + h.n2 <= vu.micro.size() && code_is(vu.micro.data() + h.addr2, h.n2, h.hash2);
         }
         return memo_ok ? &h : nullptr;
     }
@@ -935,8 +950,16 @@ bool vif1_command(Vu1& vu, uint32_t code, const uint8_t* data, const KickSink& k
             }
         }
         if (trace_on()) std::fprintf(stderr, "[VU1] MPG at %03x n %u hash %016llx\n", imm, n, static_cast<unsigned long long>(code_hash(reinterpret_cast<const uint64_t*>(data), n)));
-        for (uint32_t i = 0; i < n; ++i) std::memcpy(&vu.micro[(imm + i) & 0x7ff], data + 8 * i, 8);
-        ++g_micro_gen;
+        // (the same code loaded again -- the game sends its programs each frame -- keeps the ports found for it: g_micro_gen)
+        bool changed = false;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint64_t w;
+            std::memcpy(&w, data + 8 * i, 8);
+            uint64_t& m = vu.micro[(imm + i) & 0x7ff];
+            changed |= m != w;
+            m = w;
+        }
+        if (changed) ++g_micro_gen;
         return true;
     }
     default:

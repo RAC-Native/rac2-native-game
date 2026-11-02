@@ -43,6 +43,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -521,6 +522,12 @@ Cache& cache() {
 }
 std::atomic<uint64_t> g_built{0}, g_drawn{0}, g_refused{0};
 std::atomic<uint64_t> g_records{0}, g_checked{0}, g_bad{0}, g_planned{0};
+// (RAC2_MRP_MOBYS_CLIP_STATE=original, testing: a drawn clipping chunk of a skipped moby leaves VU1's state as the generated
+// 0x00a does, run on the fixed pattern, not as 0x00e's template)
+const bool g_clip_original = [] {
+    const char* e = std::getenv("RAC2_MRP_MOBYS_CLIP_STATE");
+    return e != nullptr && std::string(e) == "original";
+}();
 
 // a chunk as its record (mrp::g_moby_sink): the template's, the constants, per occurrence its integers and its colour
 const mrp::TieDraw& record(const VUState& s, uint32_t b, const Template& t, const Consts& cs) {
@@ -897,7 +904,10 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
     std::memcpy(const_cast<uint32_t*>(d.native->clip_scale), qw(s, b + 650), 16);
     mrp::g_moby_sink(d);
     g_records.fetch_add(1, std::memory_order_relaxed);
-    original(s, [](uint32_t) {});  // (VU1's state: the generated 0x00a's, its kicks dropped)
+    // (VU1's state: with the skinning skipped, 0x00e's template's -- the generated 0x00a would clip the fixed pattern of
+    // fill_unwritten, about a tenth of the VU1 stage for nothing; otherwise the generated 0x00a's, its kicks dropped)
+    if (nm->skipped && !g_clip_original) apply_state(s, b, t, consts(s, b));
+    else original(s, [](uint32_t) {});
     return true;
 }
 
