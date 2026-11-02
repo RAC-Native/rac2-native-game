@@ -28,6 +28,9 @@ public:
     // The MRP's textures (Options > Graphics > Texture Detail), from any thread: true the full ones (every exported mip, the
     // level from the screen), false the GS's (RAC2_MRP_MIP=faithful wins).
     virtual void set_full_textures(bool on) { (void)on; }
+    // The MRP's ambient occlusion (Options > Graphics > Ambient Occlusion, docs/mrp-ao.md), from any thread: 0 off, 1 MXAO, 2 MXAO 1/2;
+    // its intensity in percent (RAC2_AO / RAC2_AO_INTENSITY win)
+    virtual void set_ambient_occlusion(int mode, int intensity) { (void)mode, (void)intensity; }
 };
 
 // (the debug tools' Rendering tab, src/_devtools) the Vulkan GS's counts over its last 60 vsyncs, published at every 60th

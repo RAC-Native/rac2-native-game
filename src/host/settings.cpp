@@ -48,6 +48,13 @@ void Settings::load() {
         }
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "ambient_occlusion") == 0) ao = std::clamp(std::atoi(value), 0, 2);
+        else if (std::strcmp(line, "ao_intensity") == 0) {  // (percent: the nearest of kAoIntensities)
+            const int pc = std::atoi(value);
+            ao_intensity = 0;
+            for (int i = 0; i < 5; ++i)
+                if (std::abs(kAoIntensities[i] - pc) < std::abs(kAoIntensities[ao_intensity] - pc)) ao_intensity = i;
+        }
         else if (std::strcmp(line, "renderer") == 0) renderer = std::strcmp(value, "replica") == 0 ? 0 : 1;
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = std::atoi(value);
@@ -81,6 +88,7 @@ bool Settings::save() const {
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
+    std::fprintf(f, "ambient_occlusion=%d\nao_intensity=%d\n", ao, ao_intensity_value());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     std::fclose(f);
     return true;

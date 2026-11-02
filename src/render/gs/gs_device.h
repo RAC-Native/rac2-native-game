@@ -67,6 +67,17 @@ enum GsBlendFactor : std::uint32_t {
 };
 enum GsCompare : std::uint32_t { kGsNever = 0, kGsGreater = 4, kGsGreaterOrEqual = 6, kGsAlways = 7 };
 
+// (the MRP's ambient occlusion, docs/mrp-ao.md) ambient_occlusion's: the region (the target's and its depth's pixels from their
+// top-left), the projection there (a point at tangents (x, y) of the view's axis is at (cx + x fx, cy + y fy)), MXAO's terms
+struct GsAo {
+    bool half = false;  // the occlusion at half the region's width and height (MXAO 1/2)
+    std::uint32_t w = 0, h = 0;
+    float cx = 0, cy = 0, fx = 1, fy = 1;
+    float depth = 0.125f;  // the depth's scale: a point's depth is depth / its distance along the view's axis
+    float radius = 2.5f, strength = 2.1f, bias = 0.3f, bounce = 0.0f;
+    bool show = false;  // (testing, RAC2_AO_SHOW: the occlusion itself written over the target, grey)
+};
+
 struct GsRect {
     std::int32_t x = 0, y = 0;
     std::uint32_t w = 0, h = 0;
@@ -81,6 +92,7 @@ enum class GsImageKind {
     Present,  // a picture published to the window (RGBA8)
     MrpTarget,  // (the MRP's frame) a frame at its own scale: a colour attachment, copied from and to, sampled (sample()), not read
                 // pixel by pixel
+    MrpDepth,   // (the MRP's frame) its 3D's depth, read by the ambient occlusion too
 };
 struct GsImage {
     GsImageKind kind = GsImageKind::Texture;
@@ -124,6 +136,7 @@ struct GsCaps {
     bool moby_light = false;  // tie.vert lights a moby chunk's vertices from their normals (mrp::MobyLight)
     bool mrp = false;         // (init_mrp) the MRP's frame: its pipelines, MrpTarget images, the operations below
     bool early_z = false;     // kGsPipeEarlyZ
+    bool ao = false;          // ambient_occlusion
 };
 
 // (the MRP's tfrags, a device's: their records worked out on the GPU before the slot's drawing, mrp_tfrag.comp) runtime/mrp/tfrag_mrp.h
@@ -218,6 +231,9 @@ public:
     virtual void sample(GsImage*) {}
     virtual bool sampled(const GsImage*) const { return false; }
     // The picture shown: begun (cleared to black, or kept), copied into (copy_image, blit_image), ended (then sampled)
+    // The ambient occlusion (docs/mrp-ao.md: MXAO) over a target's 3D from its depth (an MrpDepth): the target's pixels multiplied;
+    // outside a rendering. False: not drawn
+    virtual bool ambient_occlusion(GsImage*, GsImage*, const GsAo&) { return false; }
     virtual void present_begin(GsImage*, bool) {}
     virtual void present_end(GsImage*) {}
     // (RAC2_GPU_PASSES: the GPU's time by rendering instance and kind) a segment of work begun (0: ended), inside a rendering

@@ -46,6 +46,19 @@ const std::uint32_t kMrpGsVert[] = {
 const std::uint32_t kMrpGszVert[] = {
 #include "mrp_gsz.vert.spv.inc"
 };
+// (the MRP's ambient occlusion, docs/mrp-ao.md)
+const std::uint32_t kMrpAoVert[] = {
+#include "mrp_ao.vert.spv.inc"
+};
+const std::uint32_t kMrpMxaoPyrFrag[] = {
+#include "mrp_mxao_pyr.frag.spv.inc"
+};
+const std::uint32_t kMrpMxaoFrag[] = {
+#include "mrp_mxao.frag.spv.inc"
+};
+const std::uint32_t kMrpAoBlurFrag[] = {
+#include "mrp_ao_blur.frag.spv.inc"
+};
 const std::uint32_t kGsFetchFrag[] = {
 #include "gs_fetch.frag.spv.inc"
 };
@@ -165,6 +178,7 @@ public:
     }
     bool sampled(const GsImage* im) const override { return img(im)->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
     void present_begin(GsImage* shown, bool clear) override;
+    bool ambient_occlusion(GsImage* color, GsImage* depth, const GsAo& ao) override;
     void present_end(GsImage* shown) override { to_layout(cmd_, *img(shown), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); }
     bool passes_on() const override { return passes_.on(); }
     void pass_mark(std::uint64_t key, bool inside) override { passes_.mark(cmd_, slot_i_, key, inside); }
@@ -202,6 +216,33 @@ private:
     VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE, mrp_gsz_vert_ = VK_NULL_HANDLE;
     VkGsTfrag tfrag_;
     bool tfrag_on_ = false;
+    // (the MRP's ambient occlusion, docs/mrp-ao.md) its pipelines (the pyramid's level 1, the occlusion, the blur into the occlusion's
+    // copy, the blur multiplying the target), their layout and sets (a ring per slot), its images (the pyramid with its mips and
+    // its level 0's view, the occlusion, the first blur's) and samplers
+    struct AoImg {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE, view0 = VK_NULL_HANDLE;
+        std::uint32_t w = 0, h = 0, mips = 0;
+        VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    };
+    bool ao_init();
+    bool ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t mips);
+    void ao_free(AoImg& im);
+    void ao_layout(AoImg& im, VkImageLayout to);
+    void ao_pass(VkImageView view, VkFormat fmt, std::uint32_t w, std::uint32_t h, VkPipeline pipe, VkImageView src, const void* push);
+    bool ao_ready_ = false, ao_failed_ = false;
+    VkDescriptorSetLayout ao_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout ao_layout_ = VK_NULL_HANDLE;
+    VkShaderModule ao_mods_[4] = {};
+    VkPipeline ao_pyr_pipe_ = VK_NULL_HANDLE, ao_mx_pipe_ = VK_NULL_HANDLE, ao_blur_pipe_ = VK_NULL_HANDLE, ao_mul_pipe_ = VK_NULL_HANDLE,
+               ao_show_pipe_ = VK_NULL_HANDLE;
+    VkSampler ao_near_ = VK_NULL_HANDLE, ao_lin_ = VK_NULL_HANDLE;
+    AoImg ao_pyr_, ao_occ_, ao_tmp_;
+    VkImageView ao_depth_view_ = VK_NULL_HANDLE;  // (the pass's: the depth image's view)
+    static constexpr int kAoSets = 32;  // (a slot's: 4 a pass)
+    std::array<std::array<VkDescriptorSet, kAoSets>, kGsSlots> ao_sets_{};
+    std::array<int, kGsSlots> ao_next_{};
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
     std::unordered_map<std::uint32_t, VkPipeline> pipes_;
@@ -235,6 +276,15 @@ VkGsDevice::~VkGsDevice() {
     timer_.destroy();
     passes_.destroy();
     if (tfrag_on_) tfrag_.t.destroy();
+    for (AoImg* im : {&ao_pyr_, &ao_occ_, &ao_tmp_}) ao_free(*im);
+    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mul_pipe_, ao_show_pipe_})
+        if (p) vkDestroyPipeline(dev_, p, nullptr);
+    for (VkShaderModule m : ao_mods_)
+        if (m) vkDestroyShaderModule(dev_, m, nullptr);
+    for (VkSampler sm : {ao_near_, ao_lin_})
+        if (sm) vkDestroySampler(dev_, sm, nullptr);
+    if (ao_layout_) vkDestroyPipelineLayout(dev_, ao_layout_, nullptr);
+    if (ao_set_layout_) vkDestroyDescriptorSetLayout(dev_, ao_set_layout_, nullptr);
     for (Slot& s : slots_) {
         if (s.fence) vkDestroyFence(dev_, s.fence, nullptr);
         if (s.pool) vkDestroyCommandPool(dev_, s.pool, nullptr);
@@ -317,6 +367,10 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         break;
     case GsImageKind::Present:  // (sampled by the renderer, through its own descriptors; read back: RAC2_DUMP_PICTURE)
         usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        break;
+    case GsImageKind::MrpDepth:  // (sampled by the ambient occlusion's own descriptors: no set of its own)
+        fmt = kDepthFormat;
+        usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         break;
     case GsImageKind::MrpTarget:
         usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -565,6 +619,7 @@ bool VkGsDevice::init_mrp(bool tie_verify, std::string& error) {
         return false;
     }
     caps_.mrp = true;
+    caps_.ao = true;  // (its objects made at its first use: ao_init)
     // (the MRP's tfrags: their records worked out by a compute shader, vk_tfrag.h; RAC2_MRP_TFRAG_GPU=0 their packets on the CPU)
     if (mrp::tfrag_mode() == 1 && (std::getenv("RAC2_MRP_TFRAG_GPU") == nullptr || std::atoi(std::getenv("RAC2_MRP_TFRAG_GPU")) != 0)) {
         tfrag_on_ = tfrag_.t.init(c_.physical, dev_, kGsSlots);
@@ -625,6 +680,7 @@ void VkGsDevice::begin_slot(int slot) {
     timer_.begin(s.cmd, slot);
     passes_.begin(s.cmd, slot);
     if (tfrag_on_) tfrag_.t.begin(slot);
+    ao_next_[static_cast<std::size_t>(slot)] = 0;
     s.up_used = false;
     cmd_ = s.cmd;
     bound_pal_ = 0;
@@ -857,6 +913,292 @@ void VkGsDevice::present_begin(GsImage* gs, bool clear) {
     VkClearColorValue black{};
     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd_, shown.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+}
+
+// ---- the MRP's ambient occlusion (docs/mrp-ao.md) ----
+
+bool VkGsDevice::ao_init() {
+    if (ao_ready_ || ao_failed_) return ao_ready_;
+    ao_failed_ = true;
+    VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+    auto dl = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    dl.bindingCount = 2;
+    dl.pBindings = b;
+    if (vkCreateDescriptorSetLayout(dev_, &dl, nullptr, &ao_set_layout_) != VK_SUCCESS) return false;
+    VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96};
+    auto lci = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    lci.setLayoutCount = 1;
+    lci.pSetLayouts = &ao_set_layout_;
+    lci.pushConstantRangeCount = 1;
+    lci.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(dev_, &lci, nullptr, &ao_layout_) != VK_SUCCESS) return false;
+    const std::pair<const std::uint32_t*, std::size_t> code[4] = {{kMrpAoVert, sizeof kMrpAoVert}, {kMrpMxaoPyrFrag, sizeof kMrpMxaoPyrFrag},
+                                                                  {kMrpMxaoFrag, sizeof kMrpMxaoFrag}, {kMrpAoBlurFrag, sizeof kMrpAoBlurFrag}};
+    for (int i = 0; i < 4; ++i) {
+        auto sm = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        sm.codeSize = code[i].second;
+        sm.pCode = code[i].first;
+        if (vkCreateShaderModule(dev_, &sm, nullptr, &ao_mods_[i]) != VK_SUCCESS) return false;
+    }
+    auto sci = vk_struct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
+    sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (vkCreateSampler(dev_, &sci, nullptr, &ao_near_) != VK_SUCCESS) return false;
+    sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;  // (bilinear within a level, the level chosen)
+    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sci.maxLod = 16.0f;
+    if (vkCreateSampler(dev_, &sci, nullptr, &ao_lin_) != VK_SUCCESS) return false;
+    // the pipelines: a triangle over the viewport, no depth; the last multiplies the target's colour (its alpha kept)
+    auto make = [&](VkShaderModule fs, VkFormat fmt, bool mul, VkPipeline& out) {
+        VkPipelineShaderStageCreateInfo st[2]{};
+        st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, ao_mods_[0], "main", nullptr};
+        st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
+        auto vi = vk_struct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
+        auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        auto vp = vk_struct<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
+        vp.viewportCount = vp.scissorCount = 1;
+        auto rs = vk_struct<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.lineWidth = 1.0f;
+        auto ms = vk_struct<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        auto ds = vk_struct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+        VkPipelineColorBlendAttachmentState ba{};
+        ba.blendEnable = mul ? VK_TRUE : VK_FALSE;
+        ba.colorBlendOp = ba.alphaBlendOp = VK_BLEND_OP_ADD;
+        ba.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        ba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        ba.colorWriteMask = mul ? (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT)
+                                : (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT);
+        auto cb = vk_struct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
+        cb.attachmentCount = 1;
+        cb.pAttachments = &ba;
+        const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        auto dy = vk_struct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
+        dy.dynamicStateCount = 2;
+        dy.pDynamicStates = dyn;
+        auto ri = vk_struct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachmentFormats = &fmt;
+        auto ci = vk_struct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
+        ci.pNext = &ri;
+        ci.stageCount = 2;
+        ci.pStages = st;
+        ci.pVertexInputState = &vi;
+        ci.pInputAssemblyState = &ia;
+        ci.pViewportState = &vp;
+        ci.pRasterizationState = &rs;
+        ci.pMultisampleState = &ms;
+        ci.pDepthStencilState = &ds;
+        ci.pColorBlendState = &cb;
+        ci.pDynamicState = &dy;
+        ci.layout = ao_layout_;
+        return vkCreateGraphicsPipelines(dev_, cache_, 1, &ci, nullptr, &out) == VK_SUCCESS;
+    };
+    if (!make(ao_mods_[1], VK_FORMAT_R16G16B16A16_SFLOAT, false, ao_pyr_pipe_) || !make(ao_mods_[2], VK_FORMAT_R8_UNORM, false, ao_mx_pipe_) ||
+        !make(ao_mods_[3], VK_FORMAT_R8_UNORM, false, ao_blur_pipe_) || !make(ao_mods_[3], kColorFormat, true, ao_mul_pipe_) ||
+        !make(ao_mods_[3], kColorFormat, false, ao_show_pipe_))
+        return false;
+    for (auto& sets : ao_sets_) {
+        std::array<VkDescriptorSetLayout, kAoSets> l;
+        l.fill(ao_set_layout_);
+        auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+        ai.descriptorPool = pool_;
+        ai.descriptorSetCount = kAoSets;
+        ai.pSetLayouts = l.data();
+        if (vkAllocateDescriptorSets(dev_, &ai, sets.data()) != VK_SUCCESS) return false;
+    }
+    ao_failed_ = false;
+    ao_ready_ = true;
+    return true;
+}
+
+bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t mips) {
+    if (im.image != VK_NULL_HANDLE && im.w == w && im.h == h && im.mips == mips) return true;
+    if (im.image != VK_NULL_HANDLE) {
+        wait_idle();  // (a new size: rare)
+        ao_free(im);
+    }
+    auto ici = vk_struct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    ici.format = fmt;
+    ici.extent = {w, h, 1};
+    ici.mipLevels = mips;
+    ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT;
+    ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (vkCreateImage(dev_, &ici, nullptr, &im.image) != VK_SUCCESS) return false;
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(dev_, im.image, &req);
+    auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &im.mem) != VK_SUCCESS) return false;
+    vkBindImageMemory(dev_, im.image, im.mem, 0);
+    auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+    vci.image = im.image;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = fmt;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1};
+    if (vkCreateImageView(dev_, &vci, nullptr, &im.view) != VK_SUCCESS) return false;
+    vci.subresourceRange.levelCount = 1;
+    if (vkCreateImageView(dev_, &vci, nullptr, &im.view0) != VK_SUCCESS) return false;
+    im.w = w;
+    im.h = h;
+    im.mips = mips;
+    im.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return true;
+}
+
+void VkGsDevice::ao_free(AoImg& im) {
+    if (im.view0) vkDestroyImageView(dev_, im.view0, nullptr);
+    if (im.view) vkDestroyImageView(dev_, im.view, nullptr);
+    if (im.image) vkDestroyImage(dev_, im.image, nullptr);
+    if (im.mem) vkFreeMemory(dev_, im.mem, nullptr);
+    im = AoImg{};
+}
+
+// (every level of the image)
+void VkGsDevice::ao_layout(AoImg& im, VkImageLayout to) {
+    if (im.layout == to) return;
+    auto b = vk_struct<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+    b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    b.oldLayout = im.layout;
+    b.newLayout = to;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = im.image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, im.mips, 0, 1};
+    vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    im.layout = to;
+    passes_.layout();
+}
+
+// one full-viewport pass into `view` (w x h, `fmt`): the depth and `src` sampled, the push constants (96 bytes)
+void VkGsDevice::ao_pass(VkImageView view, VkFormat, std::uint32_t w, std::uint32_t h, VkPipeline pipe, VkImageView src, const void* push) {
+    int& next = ao_next_[static_cast<std::size_t>(slot_i_)];
+    if (next >= kAoSets) return;  // (more passes in a slot than its sets: not drawn)
+    const VkDescriptorSet set = ao_sets_[static_cast<std::size_t>(slot_i_)][static_cast<std::size_t>(next++)];
+    const VkDescriptorImageInfo di[2] = {{ao_near_, ao_depth_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                         {ao_lin_, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkWriteDescriptorSet wr[2];
+    for (std::uint32_t i = 0; i < 2; ++i) {
+        wr[i] = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+        wr[i].dstSet = set;
+        wr[i].dstBinding = i;
+        wr[i].descriptorCount = 1;
+        wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        wr[i].pImageInfo = &di[i];
+    }
+    vkUpdateDescriptorSets(dev_, 2, wr, 0, nullptr);
+    auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
+    ca.imageView = view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+    ri.renderArea = {{0, 0}, {w, h}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cmd_, &ri);
+    const VkViewport vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
+    const VkRect2D sc{{0, 0}, {w, h}};
+    vkCmdSetViewport(cmd_, 0, 1, &vp);
+    vkCmdSetScissor(cmd_, 0, 1, &sc);
+    vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, ao_layout_, 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(cmd_, ao_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96, push);
+    vkCmdDraw(cmd_, 3, 1, 0, 0);
+    passes_.draw(3);
+    vkCmdEndRendering(cmd_);
+    // (what the GS's draws had bound is no longer: bound again at their next draw)
+    bound_pipe_ = VK_NULL_HANDLE;
+    bound_set_ = bound_fbset_ = VK_NULL_HANDLE;
+    push_valid_ = false;
+    bound_pal_ = 0;
+    bound_sc_ = VkRect2D{};
+    bound_cmp_ = bound_dwrite_ = -1;  // (a pipeline without them as dynamic state: set again)
+    bound_bconst_ = -1.0f;
+    // (set 0 bound with another layout disturbs the tie's set 2: bound again)
+    const Slot& s = slots_[static_cast<std::size_t>(slot_i_)];
+    if (tie_on_ && s.tie_set != VK_NULL_HANDLE) vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &s.tie_set, 0, nullptr);
+}
+
+bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
+    if (!ao_init() || ao.w < 8 || ao.h < 8) return false;
+    VkImg &color = *img(gc), &depth = *img(gd);
+    const std::uint32_t aw = ao.half ? std::max(4u, ao.w / 2) : ao.w, ah = ao.half ? std::max(4u, ao.h / 2) : ao.h;
+    // the pyramid: levels 1 to 4 of the occlusion's size (fewer for a small one)
+    std::uint32_t levels = 1;
+    while (levels < 5 && (aw >> levels) >= 4 && (ah >> levels) >= 4) ++levels;
+    const std::uint32_t pmips = std::max(1u, levels - 1);
+    if (!ao_image(ao_pyr_, VK_FORMAT_R16G16B16A16_SFLOAT, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) ||
+        !ao_image(ao_occ_, VK_FORMAT_R8_UNORM, aw, ah, 1) || !ao_image(ao_tmp_, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1))
+        return false;
+    ao_depth_view_ = depth.view;
+    to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);  // (the pyramid's pass's second binding: unread)
+    struct Push {
+        float dmap[4], proj[4], param[4], param2[4], lin[4], blur[4];
+    } pu{};
+    static_assert(sizeof(Push) == 96);
+    pu.dmap[2] = static_cast<float>(ao.w) / static_cast<float>(depth.w);
+    pu.dmap[3] = static_cast<float>(ao.h) / static_cast<float>(depth.h);
+    pu.proj[0] = ao.cx, pu.proj[1] = ao.cy, pu.proj[2] = ao.fx, pu.proj[3] = ao.fy;
+    pu.param[0] = ao.radius, pu.param[1] = ao.strength, pu.param[2] = ao.bias, pu.param[3] = static_cast<float>(levels - 1);
+    pu.param2[0] = ao.bounce, pu.param2[1] = 30.0f, pu.param2[2] = 1.0f / static_cast<float>(aw), pu.param2[3] = 1.0f / static_cast<float>(ah);
+    pu.lin[0] = ao.depth, pu.lin[2] = static_cast<float>(aw), pu.lin[3] = static_cast<float>(ah);
+    // the pyramid's level 1, then its levels below by linear blits
+    ao_layout(ao_pyr_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(ao_pyr_.view0, VK_FORMAT_R16G16B16A16_SFLOAT, ao_pyr_.w, ao_pyr_.h, ao_pyr_pipe_, ao_occ_.view, &pu);
+    {
+        auto bar = [&](std::uint32_t level, VkImageLayout from, VkImageLayout to) {
+            auto b = vk_struct<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+            b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            b.oldLayout = from;
+            b.newLayout = to;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = ao_pyr_.image;
+            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+            vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        };
+        bar(0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        for (std::uint32_t l = 1; l < pmips; ++l) {
+            bar(l, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageBlit bl{};
+            bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l - 1, 0, 1};
+            bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+            bl.srcOffsets[1] = {static_cast<std::int32_t>(std::max(1u, ao_pyr_.w >> (l - 1))), static_cast<std::int32_t>(std::max(1u, ao_pyr_.h >> (l - 1))), 1};
+            bl.dstOffsets[1] = {static_cast<std::int32_t>(std::max(1u, ao_pyr_.w >> l)), static_cast<std::int32_t>(std::max(1u, ao_pyr_.h >> l)), 1};
+            vkCmdBlitImage(cmd_, ao_pyr_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ao_pyr_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl,
+                           VK_FILTER_LINEAR);
+            bar(l, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        }
+        ao_pyr_.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        ao_layout(ao_pyr_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    // the occlusion
+    ao_layout(ao_occ_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(ao_occ_.view0, VK_FORMAT_R8_UNORM, aw, ah, ao_mx_pipe_, ao_pyr_.view, &pu);
+    ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // the blur: across into the copy (at the region's size: MXAO 1/2's upsample), then down multiplying the target's region
+    pu.blur[0] = 1.0f / static_cast<float>(aw);
+    ao_layout(ao_tmp_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(ao_tmp_.view0, VK_FORMAT_R8_UNORM, ao.w, ao.h, ao_blur_pipe_, ao_occ_.view, &pu);
+    ao_layout(ao_tmp_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    pu.blur[0] = 0.0f;
+    pu.blur[1] = 1.0f / static_cast<float>(ao.h);
+    to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, ao_tmp_.view, &pu);
+    return true;
 }
 
 // ---- drawing ----

@@ -36,6 +36,12 @@ struct Settings {
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
+    // the ambient occlusion (rac1-native's MXAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half resolution); its
+    // intensity, kAoIntensities[ao_intensity] percent of its strength
+    int ao = 0;
+    int ao_intensity = 2;
+    static constexpr int kAoIntensities[] = {25, 50, 75, 100, 125};
+    int ao_intensity_value() const { return kAoIntensities[ao_intensity < 0 || ao_intensity > 4 ? 2 : ao_intensity]; }
     // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/moby_lod.cpp, world_lod.cpp): 0 the original,
     // 100 no limit; RAC2_LOD wins
     int lod = 0;

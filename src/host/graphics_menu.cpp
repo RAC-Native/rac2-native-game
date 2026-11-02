@@ -21,6 +21,8 @@ const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
 const char* const kDisplays[] = {"Window", "Fullscreen"};
 const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
 const char* const kTextures[] = {"Full", "Original (PS2)"};
+const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2"};
+const char* const kAoIntensities[] = {"25%", "50%", "75%", "100%", "125%"};
 const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"};
 const char* const kRenderers[] = {"GS Replica", "MRP"};
 
@@ -79,6 +81,8 @@ const Option kOptions[] = {
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+    {"Ambient Occlusion", &Settings::ao, 0, 2, kAos, nullptr},
+    {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
 };

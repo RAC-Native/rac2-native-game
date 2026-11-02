@@ -7,6 +7,7 @@
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/ipu/movie_hw.h>
+#include <runtime/mrp/mrp_view.h>
 
 #include <algorithm>
 #include <array>
@@ -436,7 +437,16 @@ void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b
     g_projection = projection;
     const uint32_t cam = static_cast<uint32_t>(c.gpr[3].lo) + 0xb0u;
     const float k = view_scale_x(), ky = view_scale_y();
-    if (!view_scaled() || (!g_shadow && !wide_legacy())) return;
+    if (!view_scaled() || (!g_shadow && !wide_legacy())) {
+        if (!view_scaled()) {  // (the frame drawn with the game's own view: the MRP's screen passes take it; else the widened copy's, below)
+            float tx, ty;
+            std::memcpy(&tx, ee_detail::g_ram + (cam & 0x01ffffffu), 4);
+            std::memcpy(&ty, ee_detail::g_ram + ((cam + 4) & 0x01ffffffu), 4);
+            mrp::g_view_tan_x.store(tx, std::memory_order_relaxed);
+            mrp::g_view_tan_y.store(ty, std::memory_order_relaxed);
+        }
+        return;
+    }
     g_wide_at = cam;
     g_wide_own = rd<uint32_t>(cam);
     // A scale this code widened, back in the camera as its own: the game kept a copy of the camera while widened (the
@@ -476,6 +486,13 @@ void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b
     if (g_side_of_y != g_wide_own_y || g_side_own_y == 0) {  // (+0xbc: the same derivation from +0xb4)
         g_side_own_y = side_scale(c, g_wide_own_y, side_a, side_b);
         g_side_of_y = g_wide_own_y;
+    }
+    {  // (the widened view the frame is drawn with: the MRP's screen passes, runtime/mrp/mrp_view.h)
+        float tx, ty;
+        std::memcpy(&tx, &g_wide, 4);
+        std::memcpy(&ty, &g_wide_y, 4);
+        mrp::g_view_tan_x.store(tx, std::memory_order_relaxed);
+        mrp::g_view_tan_y.store(ty, std::memory_order_relaxed);
     }
     if (g_wide_seen[g_wide_next].first != g_wide && g_wide_seen[(g_wide_next + 15) % 16].first != g_wide) {
         g_wide_seen[g_wide_next] = {g_wide, g_wide_own};

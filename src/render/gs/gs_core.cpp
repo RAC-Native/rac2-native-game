@@ -18,6 +18,7 @@
 #include "profiler/host_profiler.h"
 
 #include <runtime/gs/gs_raster.h>
+#include <runtime/mrp/mrp_view.h>
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
@@ -129,6 +130,10 @@ public:
         if (!(mrp_ && mrp_2d_rac1_)) want_scale_.store(std::clamp(n, 1, kMaxScale));
     }
     void set_full_textures(bool on) override { mrp_full_tex_.store(on, std::memory_order_relaxed); }
+    void set_ambient_occlusion(int mode, int intensity) override {
+        ao_mode_.store(std::clamp(mode, 0, 2), std::memory_order_relaxed);
+        ao_intensity_.store(std::clamp(intensity, 0, 200), std::memory_order_relaxed);
+    }
     void set_output_size(int w, int h) override {
         if (w > 0 && h > 0) want_out_.store(static_cast<std::uint32_t>(std::min(w, 8192)) | static_cast<std::uint32_t>(std::min(h, 8192)) << 16);
     }
@@ -267,7 +272,16 @@ private:
         // (the game's copy of this buffer onto another MRP target stretches it down by 1 / ky -- the 3D drawn on 416 rows and
         // copied onto the display's 448 --: drawn ky times taller, so that the copy is pixel for pixel)
         float ky = 1.0f;
+        // (the ambient occlusion, docs/mrp-ao.md: its 3D drawn since it was last applied; the projection's centre, in GS pixels, as
+        // its 3D's XYOFFSET puts it)
+        bool ao_due = false;
+        bool ao_done = false;  // (applied this vsync: once -- the game reads its 3D more than once, its 3D drawn on in between)
+        float ao_cx = 256.0f, ao_cy = 224.0f;
     };
+    // (the ambient occlusion: set_ambient_occlusion's; applied over a target's 3D once it is done -- before the first primitive
+    // drawn into it that is not the 3D's, before it is read, before it is shown)
+    std::atomic<int> ao_mode_{0}, ao_intensity_{75};
+    void mrp_ao(MrpTarget& t);
     // (the MRP's 2D: an in-place pass -- a frame read and written back by sprites in strips -- reads the frame as it was when
     // the pass began, not as its strips have left it: the last such pass's state and target, 0 / null after any other draw)
     std::uint64_t mrp_pass_key_ = 0;
@@ -757,6 +771,38 @@ Rt* GsCore::target(gs::Gs& gs, std::uint32_t fbp, std::uint32_t fbw, std::uint32
     return rt;
 }
 
+// (the MRP's ambient occlusion, docs/mrp-ao.md) over the target's 3D, from its depth: MXAO, at its own resolution or half of it
+void GsCore::mrp_ao(MrpTarget& t) {
+    t.ao_due = false;
+    t.ao_done = true;
+    static const int env_mode = std::getenv("RAC2_AO") != nullptr ? std::atoi(std::getenv("RAC2_AO")) : -1;  // (wins: 0, 1, 2)
+    static const int env_int = std::getenv("RAC2_AO_INTENSITY") != nullptr ? std::atoi(std::getenv("RAC2_AO_INTENSITY")) : -1;  // (percent)
+    const int mode = env_mode >= 0 ? env_mode : ao_mode_.load(std::memory_order_relaxed);
+    if (mode <= 0 || t.rt == nullptr || t.depth == nullptr || !caps_.ao) return;
+    const float tx = mrp::g_view_tan_x.load(std::memory_order_relaxed), ty = mrp::g_view_tan_y.load(std::memory_order_relaxed);
+    if (!(tx > 0.0f) || !(ty > 0.0f)) return;
+    Rt& r = *t.rt;
+    flush_batch();
+    end_rendering();
+    GsAo a;
+    a.half = mode == 2;
+    a.w = r.color->w;
+    a.h = std::min(r.color->h, static_cast<std::uint32_t>(std::ceil(static_cast<float>(r.rows) * r.sy)));
+    // (the projection: the view's tangents at the picture's half width and height -- 256 and 224 GS pixels from its centre)
+    a.cx = t.ao_cx * r.sx;
+    a.cy = t.ao_cy * r.sy;
+    a.fx = 256.0f * r.sx / tx;
+    a.fy = 0.5f * static_cast<float>(r.rows) * r.sy / ty;  // (half the 3D's rows: 208 of the 416 the game draws its 3D on)
+    // (the depth's distances in world units: the MRP's 1 / w runs in sixteenths of the world's -- measured: Ratchet 90 of them away
+    // at the size on the screen a 5.6 units' distance gives him --, so MXAO's reach is rac1-native's, 2.5 units)
+    a.depth = kMrpDepth / 16.0f;
+    a.show = std::getenv("RAC2_AO_SHOW") != nullptr;  // (testing: the occlusion itself, grey)
+    static const int env_radius = std::getenv("RAC2_AO_RADIUS") != nullptr ? std::atoi(std::getenv("RAC2_AO_RADIUS")) : -1;  // (testing: percent of a unit)
+    if (env_radius > 0) a.radius = static_cast<float>(env_radius) / 100.0f;
+    a.strength = 2.8f * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
+    if (dev_->ambient_occlusion(r.color, t.depth, a)) r.copy_valid = false;
+}
+
 // (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown
 Rt* GsCore::mrp_target(const Rt& like) {
     MrpTarget& t = mrp_targets_[like.fbp];
@@ -789,7 +835,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
         t.rt->sy = static_cast<float>(h) / static_cast<float>(kRtRows);
         t.rt->color = dev_->make_image(GsImageKind::MrpTarget, w, h);
         t.rt->copy = dev_->make_image(GsImageKind::Copy, std::max(w, gw), std::max(h, kRtRows));
-        t.depth = dev_->make_image(GsImageKind::Depth, w, h);
+        t.depth = dev_->make_image(caps_.ao ? GsImageKind::MrpDepth : GsImageKind::Depth, w, h);
         if (t.rt->color == nullptr || t.rt->copy == nullptr || t.depth == nullptr) {
             std::fprintf(stderr, "[%s] the MRP's target could not be made\n", tag_);
             destroy_image(t.rt->color);
@@ -1915,6 +1961,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         rt = mrp_target(*rt);
         if (rt == nullptr) return;
         ++st_mrp_draws_;
+        // (the ambient occlusion: due once the 3D is drawn, applied before the first primitive that is not the 3D's -- the EE's 3D
+        // tested against its depth, the water, the effects, still the 3D's)
+        MrpTarget& mt = mrp_targets_[fbp];
+        if (mrp_3d) {
+            mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || std::getenv("RAC2_AO") != nullptr);
+            mt.ao_cx = 2048.0f - static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f;
+            mt.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
+        } else if (mt.ao_due && !(bits(s.test, 16, 1) != 0 && (bits(s.test, 17, 2) >= 2 || bits(s.zbuf, 32, 1) == 0))) {
+            mrp_ao(mt);
+        }
         if (tie && p.tie->t->moby && p.tie->num != 0) {
             float n;
             std::memcpy(&n, &p.tie->num, 4);
@@ -1946,6 +2002,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // (the MRP's sky: its own texture always, p.tex -- the asset's, or the decode of what the game changed --, not a target over its
         // memory: level 22's frame copy is drawn where its sky textures are uploaded)
         Rt* src = p.clip ? nullptr : mrp_source(rt_at(tbp * 256));
+        if (src != nullptr && src->sx > 0)  // (an MRP target read: its ambient occlusion first)
+            if (auto at = mrp_targets_.find(src->fbp); at != mrp_targets_.end() && at->second.rt.get() == src && at->second.ao_due) mrp_ao(at->second);
         // (a texture the replica left to the frame -- p.tex_frame, rc_gpu.cpp's tex_frame --: read from the target's image even in rows
         // the GPU did not draw, which hold the memory's bytes, mem_)
         if (src != nullptr && !tex_drawn(gs, *src, tbp, tbw, tpsm, tw, th) && !p.tex_frame) src = nullptr;
@@ -3017,6 +3075,7 @@ void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t, std::uint32_t) {
     if (mrp_)
         if (auto it = mrp_targets_.find(rt->fbp); it != mrp_targets_.end() && it->second.rt.get() == rt) mt = &it->second;
     if (mt != nullptr) {
+        if (mt->ao_due) mrp_ao(*mt);
         flush_batch();
         end_rendering();
         apply_pending(gs, *rt);
@@ -3141,6 +3200,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 ++st_mrp_again_;
             } else if (rt != nullptr) {
                 apply_pending(gs, *rt);
+                if (mrp_shown != nullptr && mrp_shown->ao_due) mrp_ao(*mrp_shown);
                 if (mrp_shown != nullptr) apply_pending(gs, *mrp_shown->rt);
                 // the picture's size: the replica's; the MRP's (its shown target's scale, or the scale its next ones take)
                 const float px = mrp_shown != nullptr ? mrp_shown->rt->sx : mrp_sx_ > 0 ? mrp_sx_ : static_cast<float>(scale_);
@@ -3293,6 +3353,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
             }
         }
     }
+    for (auto& [fbp, t] : mrp_targets_) t.ao_done = false;  // (the ambient occlusion: once a vsync)
     pass_outside(0, nullptr);
     submit_slot();
     publish(shown, pw, ph);

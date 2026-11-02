@@ -645,8 +645,10 @@ int run(const Options& opt) {
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
             int shown_monitor = settings.monitor, shown_size = settings.window_size;
             std::function<void(bool)> full_textures;  // (the game's GPU GS's Texture Detail, once it is made)
-            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures] {
+            std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
+            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures, &ambient_occlusion] {
                 if (full_textures) full_textures(settings.texture_detail == 0);
+                if (ambient_occlusion) ambient_occlusion(settings.ao, settings.ao_intensity_value());
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
                 const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -703,10 +705,14 @@ int run(const Options& opt) {
                 if (std::getenv("RAC2_SOFT_GS") == nullptr) {  // (RAC2_SOFT_GS=1: the software GS, the reference)
                     gpu_gs = render::create_gpu_gs(*renderer, game_error);
                     if (!gpu_gs) std::fprintf(stderr, "rac2-native: the GPU GS failed (%s): the software GS draws\n", game_error.c_str());
-                    if (render::GsRenderer* const g = gpu_gs.get()) full_textures = [g](bool on) { g->set_full_textures(on); };
+                    if (render::GsRenderer* const g = gpu_gs.get()) {
+                        full_textures = [g](bool on) { g->set_full_textures(on); };
+                        ambient_occlusion = [g](int mode, int intensity) { g->set_ambient_occlusion(mode, intensity); };
+                    }
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
                         if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 5));
                         gpu_gs->set_full_textures(settings.texture_detail == 0);
+                        gpu_gs->set_ambient_occlusion(settings.ao, settings.ao_intensity_value());
                     }
                     game->set_backend(gpu_gs.get());
                 }
