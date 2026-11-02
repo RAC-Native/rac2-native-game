@@ -128,6 +128,31 @@ shrubs' far variants alone, `RAC2_LOD_PARTS=30`); Aranos (a corridor) 0.03 .. 0.
 The cost is on the CPU's side: more of the world's and the mobys' chains for the VU1 stage, the replica's register work and the
 drawing thread. (rac1-native's table, docs/rendering.md there: 5120 x 1440 at the highest level of detail, 40 to 60 fps.)
 
+## The VU1 stage and the MRP reader (2026-11-02)
+
+In the MRP's frame the GS replica draws nothing: the GS stage's thread is the MRP's reader (the GIF data read by `chain_2d`, the
+uploads into the local memory, the records made primitives), named so in the profiler now. What it and the VU1 stage spent their
+time on was found with a sampler of the threads (SIGPROF, the interrupted stacks), and cut:
+
+| cut | where | before -> after (level 4, 640 x 448, ms a vsync) |
+|---|---|---|
+| the ports' code matched by bytes once known; an MPG of the same code no longer a change | `vu1.cpp` `code_is`, VU0's and VU1's MPG | about a tenth of the VU1 stage |
+| the mobys' records: the template's output buffers not written (never kicked, never read; `RAC2_MRP_MOBY_BUFFERS=1` writes them) | `vu1_moby.cpp` | the moby program 2.3 .. 2.7 -> 1.7 .. 1.8 |
+| a skipped moby's drawn clipping chunk leaves VU1's state as 0x00e's template, not by the generated 0x00a (`RAC2_MRP_MOBYS_CLIP_STATE=original`: as before) | `vu1_moby.cpp` `draw_a` | small (the clipping chunks are few) |
+| the ties' and shrubs' class keys in four mixes side by side, the classes in an open-addressed table | `vu1_mrp.*` `ClassTable` | ties 1.17 -> 0.85, shrubs 0.32 -> 0.22 |
+| the T8 uploads a column (4 rows of 16 pixels, 64 bytes) at a time, by byte shuffles | `gs_emu.cpp` `image_data_fast` | the uploads 0.53 -> 0.17 |
+| the records' TieDraws from a pool | `rc_gpu.cpp` `TieDrawPool` | the reader 3.18 -> 3.05 |
+
+Each was checked by the pictures (levels 1, 4, 22 at 32:9, every 100 vsyncs from 3,300: 18 of 18 the same) and the uploads by
+`RAC2_GS_CHECK=2` (levels 4 and 22: 262,144 transfers, 0 different).
+
+At 5120 x 1440 (level 4, host frames 4,201 .. 4,800, the machine loaded unevenly): 70.1 -> 82.7 vsyncs a second; the VU1 stage
+busy 10.6 -> 6.6 ms, the GS stage / MRP reader 8.8 -> 5.9, the drawing 8.9 -> 7.6; the game's thread (96 %) is now the bound.
+
+What is left of the PS2's way in the MRP's frame: the world's chains still go through VU1 (the instances' hand ports, the class
+starts as the generated ports; docs/mrp-world.md, "What is not the MRP's yet"), the mobys' chains are still unpacked into VU1's
+memory (their programs no longer run for the native chunks), and the reader's state lives in the GS replica's `Gs`.
+
 ## Where it stands (2026-10-28)
 
 At 5120 x 1440 (the same runs as above, Original; the machine loaded by other builds), before this work -> after it:
