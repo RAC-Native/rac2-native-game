@@ -524,6 +524,7 @@ std::atomic<uint64_t> g_built{0}, g_drawn{0}, g_refused{0};
 std::atomic<uint64_t> g_records{0}, g_checked{0}, g_bad{0}, g_planned{0};
 // (RAC2_MRP_MOBYS_CLIP_STATE=original, testing: a drawn clipping chunk of a skipped moby leaves VU1's state as the generated
 // 0x00a does, run on the fixed pattern, not as 0x00e's template)
+const bool g_write_buffers = std::getenv("RAC2_MRP_MOBY_BUFFERS") != nullptr && std::atoi(std::getenv("RAC2_MRP_MOBY_BUFFERS")) != 0;
 const bool g_clip_original = [] {
     const char* e = std::getenv("RAC2_MRP_MOBYS_CLIP_STATE");
     return e != nullptr && std::string(e) == "original";
@@ -723,7 +724,8 @@ static void apply_state(VUState& s, uint32_t b, const Template& t, const Consts&
             for (int l = 0; l < 4; ++l) m[l] = value(q.w[l], m[l]);
         }
     };
-    for (const Kicked& kd : t.kicks) put(kd.quads);
+    if (g_write_buffers)  // (the buffers never kicked: no start reads them, as in draw_e)
+        for (const Kicked& kd : t.kicks) put(kd.quads);
     put(t.rest);
     for (int r = 0; r < 16; ++r) s.vi[r] = t.vi[r];
     VUVector vf[32];
@@ -837,6 +839,9 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
     }
     size_t q0 = 0;
     for (const Kicked& kd : t.kicks) {
+        // (the record handed on: its buffers are never kicked, and no start reads them -- writing them word by word was about half
+        // of this; RAC2_MRP_MOBY_BUFFERS=1, testing: written as before)
+        if (sink && !g_write_buffers && mrp_mode != 2) continue;
         exact = !sink;
         put(kd.quads);
         exact = true;
