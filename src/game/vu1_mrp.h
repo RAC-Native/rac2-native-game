@@ -6,6 +6,7 @@
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/vu/vu_interpreter.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -23,6 +24,38 @@ struct ClassKeyHash {
     size_t operator()(const ClassKey& k) const { return static_cast<size_t>(k.a ^ (k.b * 0x9e3779b97f4a7c15ull)); }
 };
 ClassKey class_key(const VUState& s, uint32_t v0, uint32_t nq, uint32_t out);
+// The classes met, by key (one thread's): open addressing in one array, a lookup one cache line (a node map's lookups missed the
+// cache, half as much again as the key). Emptied when half full.
+class ClassTable {
+public:
+    ClassTable() : e_(kSize) {}
+    const mrp::TieTemplate* const* find(const ClassKey& k) const {
+        for (size_t i = k.a & (kSize - 1);; i = (i + 1) & (kSize - 1)) {
+            const Entry& e = e_[i];
+            if (e.k.a == 0) return nullptr;
+            if (e.k == k) return &e.t;
+        }
+    }
+    const mrp::TieTemplate* insert(const ClassKey& k, const mrp::TieTemplate* t) {
+        if (++n_ > kSize / 2) {
+            std::fill(e_.begin(), e_.end(), Entry{});
+            n_ = 1;
+        }
+        size_t i = k.a & (kSize - 1);
+        while (e_[i].k.a != 0) i = (i + 1) & (kSize - 1);
+        e_[i] = {k, t};
+        return t;
+    }
+
+private:
+    static constexpr size_t kSize = 131072;
+    struct Entry {
+        ClassKey k{0, 0};
+        const mrp::TieTemplate* t = nullptr;
+    };
+    std::vector<Entry> e_;
+    size_t n_ = 0;
+};
 
 // The template of the packet at `out` (VU memory) whose vertex `i` (verts[i]) the program writes at slots[i] (quadwords from
 // `out`; second: a second copy, -1 none), interned; nullptr when the packet is not one a template can stand for (a quadword of

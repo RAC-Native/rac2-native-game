@@ -53,7 +53,7 @@ struct TemplateCache {
     int n = 0;
 };
 TemplateCache g_cache;
-std::unordered_map<vu1mrp::ClassKey, const mrp::TieTemplate*, vu1mrp::ClassKeyHash> g_classes;  // (the VU1 stage's thread)
+vu1mrp::ClassTable g_classes;  // (the VU1 stage's thread)
 
 // the template of the class (arrays from `a0`, n vertices each) as the buffer at `kick` holds it, its slots in buffer `slot_base`
 const mrp::TieTemplate* class_template(const VUState& s, uint32_t a0, uint32_t n, uint32_t slot_base, uint32_t kick) {
@@ -64,9 +64,9 @@ const mrp::TieTemplate* class_template(const VUState& s, uint32_t a0, uint32_t n
     if (k < g_cache.n) return g_cache.t[k];
     if (k == 4) return nullptr;
     const vu1mrp::ClassKey key = vu1mrp::class_key(s, a0, 2 * n, kick);
-    auto it = g_classes.find(key);
-    if (it == g_classes.end()) {
-        if (g_classes.size() > 65536) g_classes.clear();
+    const mrp::TieTemplate* const* found = g_classes.find(key);
+    const mrp::TieTemplate* t = found != nullptr ? *found : nullptr;
+    if (found == nullptr) {
         std::vector<mrp::TieVertex> verts(n);
         std::vector<std::pair<int32_t, int32_t>> slots(n);
         for (uint32_t j = 0; j < n; ++j) {
@@ -78,12 +78,12 @@ const mrp::TieTemplate* class_template(const VUState& s, uint32_t a0, uint32_t n
             const uint32_t slot = static_cast<uint16_t>(mtir(add1(v.pos[3], slot_base)));
             slots[j] = {static_cast<int32_t>((slot - kick) & 0x3ff), -1};
         }
-        it = g_classes.emplace(key, vu1mrp::template_from(s, std::move(verts), slots, kick)).first;
+        t = g_classes.insert(key, vu1mrp::template_from(s, std::move(verts), slots, kick));
     }
     g_cache.out[k] = kick;
-    g_cache.t[k] = it->second;
+    g_cache.t[k] = t;
     g_cache.n = k + 1;
-    return it->second;
+    return t;
 }
 
 }  // namespace

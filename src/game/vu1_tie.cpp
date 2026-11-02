@@ -109,7 +109,7 @@ const mrp::TieTemplate* build_template(const VUState& s, uint32_t v0, const uint
 }
 
 // (the VU1 stage's thread) the classes met, by key
-std::unordered_map<vu1mrp::ClassKey, const mrp::TieTemplate*, vu1mrp::ClassKeyHash> g_classes;
+vu1mrp::ClassTable g_classes;
 
 }  // namespace
 
@@ -168,12 +168,8 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
             g_cache.out[k] = oa;
             const uint32_t nq = count[0] * 2 + count[1] * 2 + count[2] * 3 + count[3] * 3;
             const vu1mrp::ClassKey key = vu1mrp::class_key(s, v0, nq, oa);
-            auto it = g_classes.find(key);
-            if (it == g_classes.end()) {
-                if (g_classes.size() > 65536) g_classes.clear();
-                it = g_classes.emplace(key, build_template(s, v0, count, in.off, oa)).first;
-            }
-            g_cache.t[k] = it->second;
+            const mrp::TieTemplate* const* found = g_classes.find(key);
+            g_cache.t[k] = found != nullptr ? *found : g_classes.insert(key, build_template(s, v0, count, in.off, oa));
             g_cache.n = k + 1;
         }
         rec.t = k < 4 ? g_cache.t[k] : nullptr;

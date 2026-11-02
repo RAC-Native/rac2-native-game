@@ -22,16 +22,20 @@ inline void tag_of(const uint8_t* q, uint64_t& lo, uint32_t& body, bool& vtx) {
 }  // namespace
 
 ClassKey class_key(const VUState& s, uint32_t v0, uint32_t nq, uint32_t out) {
-    uint64_t a = 0x243f6a8885a308d3ull ^ out, b = 0x13198a2e03707344ull + nq;
+    // (four mixes side by side, a quadword's low and high words each in two: the one mix word after word was a chain of
+    // dependent multiplies, a tenth of the VU1 stage with the ties' classes changing every few instances)
+    uint64_t a0 = 0x243f6a8885a308d3ull ^ out, a1 = 0xa4093822299f31d0ull, b0 = 0x13198a2e03707344ull + nq, b1 = 0x082efa98ec4e6c89ull;
     auto mix = [&](const uint8_t* q) {
         uint64_t w[2];
         std::memcpy(w, q, 16);
-        for (const uint64_t x : w) {
-            a = (a ^ x) * 0x9e3779b97f4a7c15ull;
-            a ^= a >> 29;
-            b = (b + x) * 0xc2b2ae3d27d4eb4full;
-            b = (b << 27) | (b >> 37);
-        }
+        a0 = (a0 ^ w[0]) * 0x9e3779b97f4a7c15ull;
+        a1 = (a1 ^ w[1]) * 0x9e3779b97f4a7c15ull;
+        b0 = (b0 + w[0]) * 0xc2b2ae3d27d4eb4full;
+        b1 = (b1 + w[1]) * 0xc2b2ae3d27d4eb4full;
+        a0 ^= a0 >> 29;
+        a1 ^= a1 >> 29;
+        b0 = (b0 << 27) | (b0 >> 37);
+        b1 = (b1 << 27) | (b1 >> 37);
     };
     for (uint32_t q = 0; q < nq; ++q) mix(&s.mem[((v0 + q) & 0x3ff) * 16]);
     for (uint32_t q = 0, guard = 0; q < 0x400 && guard < 256; ++guard) {
@@ -46,7 +50,10 @@ ClassKey class_key(const VUState& s, uint32_t v0, uint32_t nq, uint32_t out) {
         q += 1 + body;
         if (((lo >> 15) & 1) != 0) break;
     }
-    return {a, b};
+    uint64_t a = (a0 ^ ((a1 << 31) | (a1 >> 33))) * 0x9e3779b97f4a7c15ull, b = (b0 + ((b1 << 17) | (b1 >> 47))) * 0xc2b2ae3d27d4eb4full;
+    a ^= a >> 29;
+    b ^= b >> 31;
+    return {a | 1, b};  // (never all zeros: ClassTable's empty entry)
 }
 
 const mrp::TieTemplate* template_from(const VUState& s, std::vector<mrp::TieVertex>&& verts, const std::vector<std::pair<int32_t, int32_t>>& slots,
