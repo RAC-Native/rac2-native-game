@@ -94,8 +94,11 @@ void moby_scene_init() {
     const char* v = std::getenv("RAC2_MOBY_SCENE");
     const char* skip = std::getenv("RAC2_MOBY_SKIP");
     // (the default: the skinning skipped when the MRP draws the mobys natively, RAC2_MOBY_SKIP=0 keeps it; the texture slots stay,
-    // the native chunks' textures are the class packets' TEX0)
-    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on();
+    // the native chunks' textures are the class packets' TEX0; not with RAC2_MRP_MOBYS_CLIP=0, whose generated 0x00a reads the
+    // skinned vertices: with the skinning skipped it clipped stale ones, the picture full of huge polygons)
+    const char* clip = std::getenv("RAC2_MRP_MOBYS_CLIP");
+    const bool clip_off = clip != nullptr && std::atoi(clip) == 0;
+    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on() && !clip_off;
     if (by_default) skip = "1";
     if (skip != nullptr && *skip != 0 && std::strcmp(skip, "0") != 0) {
         const char* parts = std::getenv("RAC2_MOBY_SKIP_PARTS");
