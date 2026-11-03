@@ -149,6 +149,19 @@ Each was checked by the pictures (levels 1, 4, 22 at 32:9, every 100 vsyncs from
 At 5120 x 1440 (level 4, host frames 4,201 .. 4,800, the machine loaded unevenly): 70.1 -> 82.7 vsyncs a second; the VU1 stage
 busy 10.6 -> 6.6 ms, the GS stage / MRP reader 8.8 -> 5.9, the drawing 8.9 -> 7.6; the game's thread (96 %) is now the bound.
 
+Then the game's thread, now the bound: the DMA's sink asked the world's, effects' and sky's chain notes for each VIF1 transfer
+under three locks (about 6 % of that thread); every caller is on the game's thread, so they take none now. The rest of that thread
+is the game's own code: the recompiled EE, VU0 through its pipeline (the ties' lighting's microprogram, `world_tie_lighting`,
+about 6 %), the DMA's copies into the stages' queues.
+
+**The world, against rac1-native's.** rac1-native does not take the world from the passes' visible lists on the game's thread: it
+walks the passes' chain on a private VU1 on a worker (its docs/rendering.md, "World and sky: the pass's own VU1 chain"), the
+set-up programs run, the drawing programs' starts matched against the assets. That is what the world's chain on a VU1 of its own
+does here (docs/mrp-world.md), on the VU1 stage. Taking the instances on the game's thread instead would move that work onto the
+bound. What rac2 does beyond rac1-native: the generated tfrag program still runs at each start (about 5 % of the VU1 stage), for
+the memory and registers the next starts read (its flow follows the vertices: its clipping); leaving it out needs a model of what
+it leaves, as the mobys' templates have.
+
 What is left of the PS2's way in the MRP's frame: the world's chains still go through VU1 (the instances' hand ports, the class
 starts as the generated ports; docs/mrp-world.md, "What is not the MRP's yet"), the mobys' chains are still unpacked into VU1's
 memory (their programs no longer run for the native chunks), and the reader's state lives in the GS replica's `Gs`.
