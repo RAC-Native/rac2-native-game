@@ -146,6 +146,13 @@ time on was found with a sampler of the threads (SIGPROF, the interrupted stacks
 Each was checked by the pictures (levels 1, 4, 22 at 32:9, every 100 vsyncs from 3,300: 18 of 18 the same) and the uploads by
 `RAC2_GS_CHECK=2` (levels 4 and 22: 262,144 transfers, 0 different).
 
+The first of them broke the mobys at some cameras (fixed 2026-11-03): the ports found per pc were a table per thread, and the
+world's chain runs on a VU1 of its own (`set_vu1_instead`) whose tfrag program has its starts at the mobys' addresses (0x00a,
+0x00e). With every MPG a change, each frame's MPGs emptied the table between the two; with the same code no longer one, the mobys'
+starts found the tfrag port the world's VU1 left in it, and a frame's mobys -- the hero, the glass -- were not drawn, for a frame
+or for seconds (level 0, the camera low, looking up: vsync 4,152, and 4,185 onwards). The table and the hand ports' memo are now
+per VU1 (`port_at`, `hand_port_for`). Levels 1, 4 and 22 at 32:9: 54 of 54 pictures the same as before.
+
 At 5120 x 1440 (level 4, host frames 4,201 .. 4,800, the machine loaded unevenly): 70.1 -> 82.7 vsyncs a second; the VU1 stage
 busy 10.6 -> 6.6 ms, the GS stage / MRP reader 8.8 -> 5.9, the drawing 8.9 -> 7.6; the game's thread (96 %) is now the bound.
 

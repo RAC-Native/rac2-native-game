@@ -364,16 +364,21 @@ void register_program(uint32_t addr, uint32_t n, uint64_t hash, ProgramFn fn, co
 
 namespace {
 // the port for the code at each pc of the micro memory, found on demand, valid while the micro memory and the registered ports
-// stay as they are (g_micro_gen); per thread, as the memo it replaces
+// stay as they are (g_micro_gen); per thread, as the memo it replaces, and per VU1 -- the MRP's world has one of its own
+// (set_vu1_instead), with other code at the same addresses (the tfrag program's starts 0x00a / 0x00e are the mobys'), and an MPG
+// of the same code does not count as a change: a table shared by the two sent a frame's mobys to the tfrag port, none drawn
 const Registered* port_at(const Vu1& vu, uint32_t pc) {
     struct Table {
+        const Vu1* vu = nullptr;
         uint64_t gen = 0;
         std::array<const Registered*, 2048> port{};
         std::array<bool, 2048> known{};
     };
-    thread_local Table t;
+    thread_local Table tables[2];
+    Table& t = tables[0].vu == &vu || (tables[1].vu != &vu && tables[1].vu != nullptr) ? tables[0] : tables[1];  // (a third VU1: the first's)
     const uint64_t gen = g_micro_gen.load(std::memory_order_relaxed);
-    if (t.gen != gen) {
+    if (t.gen != gen || t.vu != &vu) {
+        t.vu = &vu;
         t.gen = gen;
         t.known.fill(false);
     }
@@ -619,11 +624,13 @@ const HandPort* hand_port_for(const Vu1& vu, const Registered& port, uint32_t st
         if (h.n2 == 0) return &h;
         thread_local uint64_t memo_gen = 0;
         thread_local const HandPort* memo_port = nullptr;
+        thread_local const Vu1* memo_vu = nullptr;  // (per VU1, as port_at's tables)
         thread_local bool memo_ok = false;
         const uint64_t gen = g_micro_gen.load(std::memory_order_relaxed);
-        if (memo_gen != gen || memo_port != &h) {
+        if (memo_gen != gen || memo_port != &h || memo_vu != &vu) {
             memo_gen = gen;
             memo_port = &h;
+            memo_vu = &vu;
             memo_ok = h.addr2 + h.n2 <= vu.micro.size() && code_is(vu.micro.data() + h.addr2, h.n2, h.hash2);
         }
         return memo_ok ? &h : nullptr;
