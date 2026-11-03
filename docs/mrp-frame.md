@@ -426,6 +426,11 @@ would read vertices never written: the 40 GB runs). What it took:
   (stale, often degenerate vertices made the templates' marked runs refuse 22 structures on level 1, and the generated port kicked
   their packets); the clipping start's generated 0x00a then runs on those (its kicks dropped).
 - **A moby marked again each vsync**: a frame the game does not draw (a pause) sends the chain before again; its mobys stay native.
+- **A mark only from this frame's chains or the last's** (`at`, `Entry::frame`): a chain's ref into the tail of its packet buffer,
+  past where this frame's chains end, found the entry of a moby two frames before (the same buffer's), and its mark took the place
+  of the hero's: the hero's 63 parts were counted past a 9-part moby's, drawn from records never skinned -- a frame's flash of grey
+  ears and legs, now and then, turning the camera (level 0, vsync 3,511; 6 such frames from 3,000 to 3,900, none since; the marks
+  66,188 -> 65,633, the parts not resolved 211 -> 0).
 - **The texture slots** (`RAC2_MOBY_SKIP_PARTS` bit 2) must stay: the native chunks' textures are the class packets' TEX0, which they
   patch.
 

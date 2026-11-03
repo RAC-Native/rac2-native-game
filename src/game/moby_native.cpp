@@ -375,7 +375,10 @@ mrp::MobyNativeMoby* at(uint32_t a) {
     --it;
     Entry& e = it->second;
     const uint64_t vs = rc::kernel_vsyncs() + 1;
-    if (a >= e.end || e.marked == vs || e.vsync + 4 < vs) return nullptr;
+    // (an entry of the frame before the last is not: the same packet buffer's, where this frame's chains are shorter -- a ref of
+    // the hero's chain into that buffer's tail found a 9-part moby of two frames before, whose mark took the hero's place, the
+    // hero's parts then drawn from records never skinned: a frame's flash of grey parts)
+    if (a >= e.end || e.marked == vs || e.vsync + 4 < vs || e.frame + 1 < g_frame) return nullptr;
     e.marked = vs;
     auto* m = e.m != nullptr ? new mrp::MobyNativeMoby(*e.m) : new mrp::MobyNativeMoby();
     m->serial = ++g_serial;
