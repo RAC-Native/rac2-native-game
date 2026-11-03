@@ -13,7 +13,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <mutex>
 #include <string>
 
 namespace rac2::mrp {
@@ -28,7 +27,8 @@ namespace {
 
 uint64_t bits(uint64_t v, int lo, int n) { return (v >> lo) & ((1ull << n) - 1); }
 
-std::mutex g_mu;
+// (no lock: every caller is on the game's thread -- render_frame's notes, the DMA's sink asking for each VIF1 transfer, gpu_vsync;
+// three locks a transfer were about 6 % of that thread)
 struct Note {
     uint32_t first, end;
     uint64_t serial, vsync;
@@ -124,7 +124,6 @@ bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sk
     for (auto it = f.shells.begin(); it != f.shells.end();)  // (a shell the asset has not: not drawn)
         it = it->index < f.asset->sky.shells.size() ? it + 1 : f.shells.erase(it);
     auto p = std::make_shared<const SkyFrame>(std::move(f));
-    std::lock_guard<std::mutex> lock(g_mu);
     ++g_serial;
     // (the packets are double-buffered: a note lasts while its memory is not written again, the last three frames)
     while (!g_notes.empty() && g_notes.front().serial + 3 <= g_serial) g_notes.erase(g_notes.begin());
@@ -134,7 +133,6 @@ bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sk
 
 std::shared_ptr<const SkyFrame> sky_at(uint32_t addr) {
     addr &= 0x01ffffffu;
-    std::lock_guard<std::mutex> lock(g_mu);
     for (auto it = g_notes.rbegin(); it != g_notes.rend(); ++it)
         if (addr >= it->first && addr < it->end && !it->sent && it->vsync + 4 >= g_vsync && ee_read<uint64_t>(it->first) == it->tag0 &&
             ee_read<uint64_t>(it->first + 8) == it->tag1)
@@ -144,13 +142,11 @@ std::shared_ptr<const SkyFrame> sky_at(uint32_t addr) {
 
 void sky_done(const SkyFrame* f) {
     if (f == nullptr) return;
-    std::lock_guard<std::mutex> lock(g_mu);
     for (Note& n : g_notes)
         if (n.f.get() == f) n.sent = true;
 }
 
 void sky_vsync() {
-    std::lock_guard<std::mutex> lock(g_mu);
     ++g_vsync;
     while (!g_notes.empty() && g_notes.front().vsync + 4 < g_vsync) g_notes.erase(g_notes.begin());
 }

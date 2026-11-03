@@ -4,7 +4,6 @@
 #include <runtime/kernel/ee_memory.h>
 
 #include <cstdlib>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -16,7 +15,8 @@ struct Note {
     uint64_t vsync, tag0, tag1;
     uint8_t kind;
 };
-std::mutex g_mu;
+// (no lock: every caller is on the game's thread -- render_frame's notes, the DMA's sink asking for each VIF1 transfer, gpu_vsync;
+// three locks a transfer were about 6 % of that thread)
 std::vector<Note> g_cur, g_prev;
 uint64_t g_vsync = 0;
 }  // namespace
@@ -46,7 +46,6 @@ bool fx_marks_on() {
 }
 
 void fx_frame() {
-    std::lock_guard<std::mutex> lock(g_mu);
     g_prev.swap(g_cur);
     g_cur.clear();
 }
@@ -55,13 +54,11 @@ void fx_note(uint8_t kind, uint32_t first, uint32_t end) {
     first &= 0x01ffffffu;
     end &= 0x01ffffffu;
     if (end <= first || end - first >= 0x100000u) return;
-    std::lock_guard<std::mutex> lock(g_mu);
     g_cur.push_back({first, end, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8), kind});
 }
 
 uint8_t fx_at(uint32_t addr) {
     addr &= 0x01ffffffu;
-    std::lock_guard<std::mutex> lock(g_mu);
     for (const auto* v : {&g_cur, &g_prev})
         for (const Note& n : *v)
             if (addr >= n.first && addr < n.end && n.vsync + 4 >= g_vsync && ee_read<uint64_t>(n.first) == n.tag0 &&
@@ -71,7 +68,6 @@ uint8_t fx_at(uint32_t addr) {
 }
 
 void fx_vsync() {
-    std::lock_guard<std::mutex> lock(g_mu);
     ++g_vsync;
 }
 
