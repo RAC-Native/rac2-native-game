@@ -44,6 +44,9 @@ bool tfrag_start_known(uint32_t start);
 // The packets the program kicks for `r`, in order; false when the start is not one it stands for, or the image is not one
 // it can walk (a list past the buffer: the generated port then).
 bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out);
+// The input buffer as the program leaves it for `r` (its transform, morphs and fixes write into it; the next starts' records read
+// what their unpacks do not write over): into `image` (kTfragImageQw quadwords); false as tfrag_expand
+bool tfrag_after(const TfragRecord& r, uint32_t* image);
 
 // What the GS reads of a record's packets that is not the program's arithmetic (the strip list, the texture table, the two GIF
 // tags), for the record drawn without its packets (the MRP's tfrags on the GPU, src/render/vk/vk_tfrag.cpp): the texture

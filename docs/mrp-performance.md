@@ -158,9 +158,15 @@ about 6 %), the DMA's copies into the stages' queues.
 walks the passes' chain on a private VU1 on a worker (its docs/rendering.md, "World and sky: the pass's own VU1 chain"), the
 set-up programs run, the drawing programs' starts matched against the assets. That is what the world's chain on a VU1 of its own
 does here (docs/mrp-world.md), on the VU1 stage. Taking the instances on the game's thread instead would move that work onto the
-bound. What rac2 does beyond rac1-native: the generated tfrag program still runs at each start (about 5 % of the VU1 stage), for
-the memory and registers the next starts read (its flow follows the vertices: its clipping); leaving it out needs a model of what
-it leaves, as the mobys' templates have.
+bound. The generated tfrag program no longer runs where its record is handed on (`vu1_tfrag.cpp`): what it leaves that the next
+starts read is its input buffer -- its transform, morphs and fixes write into it, and the next records read what their unpacks do
+not write over (the image's quadwords 0x1c .. 0x10b: skipped without a model, the records differed from the 15th on and 11 of 18
+pictures with them). The reference makes that buffer (`mrp::tfrag_after`: tfrag_expand's steps without the emission) and it is
+written into VU1's memory; the output buffers and registers no start reads (the records alone make the packets bit for bit).
+`RAC2_MRP_TFRAG_RUN=2` runs the program and compares: levels 1, 4, 22, 65,536 .. 131,072 starts, 0 different. The records the
+same, record for record (level 4: 127,954); the world's primitives the same every vsync (`RAC2_MRP_WORLD_STATE_CHECK=1`, levels 1,
+4, 22); the pictures 18 of 18 the same each. The tfrag program on the VU1 stage 0.36 -> 0.13 ms a vsync (level 4, 640 x 448).
+`RAC2_MRP_TFRAG_RUN=1` (testing): the program runs as before.
 
 What is left of the PS2's way in the MRP's frame: the world's chains still go through VU1 (the instances' hand ports, the class
 starts as the generated ports; docs/mrp-world.md, "What is not the MRP's yet"), the mobys' chains are still unpacked into VU1's

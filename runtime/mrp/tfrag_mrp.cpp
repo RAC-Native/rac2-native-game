@@ -322,6 +322,41 @@ bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out) {
     }
 }
 
+bool tfrag_after(const TfragRecord& r, uint32_t* image) {
+    if (!tfrag_start_known(r.start) || (r.base != 0 && r.base != kTfragImageQw)) return false;
+    thread_local Mem m;
+    std::memcpy(m.q[r.base], r.image, sizeof r.image);
+    std::memcpy(m.q[0x290], r.consts, sizeof r.consts);
+    const uint32_t b = r.base;
+    auto H = [&](int q, int l) { return hdr(m, b, q, l); };
+    const uint32_t common = H(0, 0), lod01 = H(0, 2), lod0 = H(1, 0), recs = H(1, 2);
+    switch (r.start) {
+    case 0x006: case 0x00c: case 0x014: break;
+    case 0x008:
+        tf_transform(m, b, recs, common);
+        tf_morph(m, b, H(2, 1), H(3, 2), lod01, 0x29a, true);
+        tf_fix(m, b, H(2, 2), H(3, 3), H(0, 3), m.at(0x29a)[3]);
+        break;
+    case 0x00a:
+        tf_transform(m, b, recs, common);
+        tf_morph(m, b, H(2, 1), H(3, 2), lod01, 0x29a, false);
+        break;
+    case 0x00e:
+        tf_transform(m, b, recs, common);
+        tf_morph(m, b, H(2, 1), H(3, 2), lod01, 0x29a, false);
+        tf_morph(m, b, H(2, 3), H(4, 0), lod0, 0x29b, true);
+        tf_fix(m, b, H(3, 0), H(4, 1), H(1, 1), m.at(0x29b)[3]);
+        break;
+    case 0x010:
+        tf_transform(m, b, recs, common + lod01);
+        tf_morph(m, b, H(2, 3), H(4, 0), lod0, 0x29b, false);
+        break;
+    default: return false;
+    }
+    std::memcpy(image, m.q[b], sizeof r.image);
+    return true;
+}
+
 // ---- The layout: tf_emit's walk without its arithmetic ----
 
 bool tfrag_layout(const TfragRecord& r, TfragLayout& out) {

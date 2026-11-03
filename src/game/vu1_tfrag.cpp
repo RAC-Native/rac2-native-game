@@ -8,6 +8,8 @@
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/vu/vu1.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -52,6 +54,34 @@ bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick) {
     std::memcpy(rec.consts, &s.mem[0x290 * 16], sizeof rec.consts);
     if (mrp::g_tfrag_record_hook != nullptr) mrp::g_tfrag_record_hook(rec);
     const bool sink = mode == 1 && mrp::g_tfrag_sink != nullptr;
+    // (testing) RAC2_MRP_TFRAG_LOG=<file>: each record's start, base and hash, in order
+    static FILE* const rlog = [] {
+        const char* e = std::getenv("RAC2_MRP_TFRAG_LOG");
+        return e != nullptr ? std::fopen(e, "w") : nullptr;
+    }();
+    if (rlog != nullptr) {
+        uint64_t h = 0xcbf29ce484222325ull;
+        auto mix = [&](const void* p, size_t n) {
+            for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(p)[i]) * 0x100000001b3ull;
+        };
+        mix(rec.image, sizeof rec.image);
+        mix(rec.consts, sizeof rec.consts);
+        std::fprintf(rlog, "%03x %03x %016llx\n", start, base, static_cast<unsigned long long>(h));
+    }
+    // The generated port's run left out where the record is handed on: what it leaves that the next starts read is the input
+    // buffer (its transform, morphs and fixes write into it; the next records read what their unpacks do not write over),
+    // made by the reference (mrp::tfrag_after). Its output buffers and registers no start reads (the records alone make the
+    // reference's packets bit for bit). RAC2_MRP_TFRAG_RUN=1 (testing): the generated port runs; =2 it runs and the model is
+    // compared with what it left.
+    static const int run_mode = std::getenv("RAC2_MRP_TFRAG_RUN") != nullptr ? std::atoi(std::getenv("RAC2_MRP_TFRAG_RUN")) : 0;
+    if (run_mode == 0 && sink) {
+        thread_local mrp::TfragRecord after;
+        if (mrp::tfrag_after(rec, after.image)) {
+            std::memcpy(&s.mem[base * 16], after.image, sizeof after.image);
+            mrp::g_tfrag_sink(rec);
+            return true;
+        }
+    }
     thread_local std::vector<std::vector<uint32_t>> kicked;
     kicked.clear();
     vu1::run_original(s, [&](uint32_t a) {
@@ -61,6 +91,21 @@ bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick) {
         }
         if (!sink) kick(a);
     });
+    if (run_mode == 2) {  // (testing) the model of what the run leaves in the input buffer against the run's
+        static uint64_t checked = 0, bad = 0;
+        thread_local mrp::TfragRecord after;
+        ++checked;
+        if (mrp::tfrag_after(rec, after.image)) {
+            if (std::memcmp(after.image, &s.mem[base * 16], sizeof after.image) != 0 && ++bad <= 10) {
+                std::fprintf(stderr, "[tfrag-after] start %03x base %03x: differs at quadwords", start, base);
+                for (uint32_t q = 0; q < mrp::kTfragImageQw; ++q)
+                    if (std::memcmp(&after.image[q * 4], &s.mem[(base + q) * 16], 16) != 0) std::fprintf(stderr, " %03x", q);
+                std::fprintf(stderr, "\n");
+            }
+        }
+        if ((checked & (checked - 1)) == 0 && checked >= 1024)
+            std::fprintf(stderr, "[tfrag-after] %llu checked, %llu different\n", (unsigned long long)checked, (unsigned long long)bad);
+    }
     if (mode == 2) mrp::tfrag_check(rec, kicked);
     if (sink) mrp::g_tfrag_sink(rec);
     return true;
