@@ -1,6 +1,6 @@
 # Widescreen and field of view
 
-Options > Graphics > Aspect Ratio (4:3, 16:9, Fill Screen: the window's shape from 4:3 to 32:9) and Field of View
+Options > Display > Aspect Ratio (4:3, 16:9, Fill Screen: the window's shape from 4:3 to 32:9) and Field of View
 (75 % .. 150 % of the original's, both angles; `fov=` in settings.ini). As rac1-native's (its docs/rendering.md,
 "Widescreen and render scale", `src/game/render/render_view.cpp`): **the game only ever sees its own 4:3 view**; a
 wider one exists only while the frame is drawn. Testing: `RAC2_ASPECT=<w/h>` and `RAC2_FOV=<percent>` for rac2-boot.
@@ -119,5 +119,5 @@ Found and fixed in the pictures:
 - The GS replica draws the frame at its own resolution, horizontally stretched to the view: at 32:9 a frame
   `RAC2_SCALE` times 512 pixels wide fills 3.6 times the 4:3 width. The MRP draws at the window's resolution (headless
   at 5120 x 1440 its picture was 4096 x 1440, x scale 8: the MRP's own limit, shown in the 32:9 box).
-- Options > Graphics > HUD still offers 4:3, 16:9, 21:9 and Fit Screen (32:9 is Fit Screen on a 32:9 display); the
+- Options > Display > HUD still offers 4:3, 16:9, 21:9 and Fit Screen (32:9 is Fit Screen on a 32:9 display); the
   Field of View has no menu row yet (the Graphics page's work).

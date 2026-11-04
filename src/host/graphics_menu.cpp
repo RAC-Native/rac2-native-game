@@ -25,6 +25,8 @@ const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2"};
 const char* const kAoIntensities[] = {"25%", "50%", "75%", "100%", "125%"};
 const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"};
 const char* const kRenderers[] = {"GS Replica", "MRP"};
+const char* const kGraphicsModes[] = {"Original", "Enhanced"};
+const char* const kPresetNames[] = {"Low", "Medium", "High", "Custom"};
 
 int g_renderer_running = -1;  // the renderer of this run (the Renderer row takes effect at the next start)
 
@@ -67,7 +69,8 @@ struct Option {
     const char* const* values;  // values[v - lo]; or:
     std::string (*text)(int v, const std::vector<std::string>& monitors);
 };
-const Option kOptions[] = {
+// Options > Display: the window and the picture (rac1-native's Display page)
+const Option kDisplay[] = {
     {"Renderer", &Settings::renderer, 0, 1, nullptr, renderer_text},
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
@@ -81,24 +84,48 @@ const Option kOptions[] = {
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
-    {"Ambient Occlusion", &Settings::ao, 0, 2, kAos, nullptr},
-    {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
 };
-constexpr int kOptionCount = static_cast<int>(sizeof kOptions / sizeof kOptions[0]);
+constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay[0]);
+// Options > Graphics: the switch, the preset (kPresetRow, not a field: Settings::preset), then the additions' rows, shown
+// only when Enhanced (rac1-native's Graphics page)
+const Option kGraphics[] = {
+    {"Graphics", &Settings::graphics, 0, 1, kGraphicsModes, nullptr},
+    {"Preset", nullptr, 0, Settings::kPresetCount, kPresetNames, nullptr},
+    {"Ambient Occlusion", &Settings::ao, 0, 2, kAos, nullptr},
+    {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
+};
+constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
+constexpr int kPresetRow = 1;
 
 int option_hi(const Option& o, const std::vector<std::string>& monitors) {
     return o.field == &Settings::monitor ? o.lo + std::max(static_cast<int>(monitors.size()), 1) - 1 : o.hi;
 }
 
+// a page's rows: Graphics's only its switch when Original
+int page_rows(const Settings& s, int page) { return page == 0 ? kDisplayCount : s.graphics != 0 ? kGraphicsCount : 1; }
+const Option* page_row(int page, int i) {
+    if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
+    return i >= 0 && i < kGraphicsCount ? &kGraphics[i] : nullptr;
+}
+int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
+
 // a row stepped (rc::MenuPage::step): true when its value changed
-bool step(Settings& s, const std::vector<std::string>& monitors, int i, int dir) {
-    if (i < 0 || i >= kOptionCount) return false;
-    const Option& o = kOptions[i];
-    int& v = s.*o.field;
-    const int hi = option_hi(o, monitors);
-    const int n = dir == 0 ? (v >= hi ? o.lo : v + 1) : std::clamp(v + dir, o.lo, hi);
+bool step(Settings& s, const std::vector<std::string>& monitors, int page, int i, int dir) {
+    const Option* o = i < page_rows(s, page) ? page_row(page, i) : nullptr;
+    if (o == nullptr) return false;
+    if (page == 1 && i == kPresetRow) {  // (from Custom: Medium's neighbours, or Low round)
+        const int p = s.preset(), base = p >= Settings::kPresetCount ? 1 : p;
+        const int n = dir == 0 ? (p >= Settings::kPresetCount ? 0 : (p + 1) % Settings::kPresetCount)
+                               : std::clamp(base + dir, 0, Settings::kPresetCount - 1);
+        if (n == p) return false;
+        s.set_preset(n);
+        return true;
+    }
+    int& v = s.*o->field;
+    const int hi = option_hi(*o, monitors);
+    const int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
     const bool changed = n != v;
     v = n;
     return changed;
@@ -109,37 +136,58 @@ bool step(Settings& s, const std::vector<std::string>& monitors, int i, int dir)
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
     g_renderer_running = settings.renderer;  // (RAC2_RENDERER, when set, wins: main.cpp)
     if (const char* r = std::getenv("RAC2_RENDERER")) g_renderer_running = std::strcmp(r, "mrp") == 0 ? 1 : 0;
-    page_.entry = "Graphics";
-    page_.help = "Display, picture and vibration settings of the PC version.";
-    page_.rows = kOptionCount;
-    page_.row = &GraphicsMenu::row_fn;
-    page_.step = &GraphicsMenu::step_fn;
-    page_.user = this;
+    pages_[0].entry = "Display";
+    pages_[0].help = "Window and picture of the PC version.";
+    pages_[1].entry = "Graphics";
+    pages_[1].help = "Original, or the PC version's additions.";
+    for (int p = 0; p < 2; ++p) {
+        pages_[p].rows = page_rows(settings, p);
+        pages_[p].row = p == 0 ? &GraphicsMenu::row_fn<0> : &GraphicsMenu::row_fn<1>;
+        pages_[p].step = p == 0 ? &GraphicsMenu::step_fn<0> : &GraphicsMenu::step_fn<1>;
+        pages_[p].count = p == 0 ? &GraphicsMenu::count_fn<0> : &GraphicsMenu::count_fn<1>;
+        pages_[p].user = this;
+    }
 }
 
-void GraphicsMenu::attach() { rc::menu_set_page(&page_); }
+void GraphicsMenu::attach() {
+    const rc::MenuPage* pages[2] = {&pages_[0], &pages_[1]};
+    rc::menu_set_pages(pages, 2);
+}
 
+template <int P>
 void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& value) {
     auto* m = static_cast<GraphicsMenu*>(self);
-    if (i < 0 || i >= kOptionCount) return;
-    const Option& o = kOptions[i];
     std::lock_guard<std::mutex> lock(m->m_);
-    const int v = std::clamp(m->shown_.*o.field, o.lo, option_hi(o, m->monitors_));
-    name = o.label;
-    value = o.text != nullptr ? o.text(v, m->monitors_) : o.values[v - o.lo];
+    const Option* o = i < page_rows(m->shown_, P) ? page_row(P, i) : nullptr;
+    if (o == nullptr) {  // (a row past the page's: drawn empty)
+        name.clear();
+        value.clear();
+        return;
+    }
+    const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->monitors_));
+    name = o->label;
+    value = o->text != nullptr ? o->text(v, m->monitors_) : o->values[v - o->lo];
 }
 
+template <int P>
 void GraphicsMenu::step_fn(void* self, int i, int dir) {
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    step(m->shown_, m->monitors_, i, dir);  // (shown at once; the settings' own at sync)
-    m->steps_.emplace_back(i, dir);
+    step(m->shown_, m->monitors_, P, i, dir);  // (shown at once; the settings' own at sync)
+    m->steps_.push_back({P, i, dir});
+}
+
+template <int P>
+int GraphicsMenu::count_fn(void* self) {
+    auto* m = static_cast<GraphicsMenu*>(self);
+    std::lock_guard<std::mutex> lock(m->m_);
+    return page_rows(m->shown_, P);
 }
 
 bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     std::lock_guard<std::mutex> lock(m_);
     bool changed = false;
-    for (const auto& [i, dir] : steps_) changed |= step(settings_, monitors_, i, dir);
+    for (const Step& st : steps_) changed |= step(settings_, monitors_, st.page, st.row, st.dir);
     steps_.clear();
     shown_ = settings_;
     monitors_ = std::move(monitors);

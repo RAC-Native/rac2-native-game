@@ -439,10 +439,16 @@ def _options_menu(image, seg_words, log):
     # page's last row (its draw's 4th call after `li a0,0x31e4`: the text's lookup, its value's, the sprintf, the draw)
     # drawn empty, and the display list's 16:9 and Progressive Scan entries dropped as the list is set
     rows = [next(i for i in range(draw, draw + 0x400, 4) if word.get(i) == r) for r in _CAMERA_ROWS]
-    jals = [[i for i in range(r, r + 0x80, 4) if word.get(i, 0) >> 26 == 0x03][:4] for r in rows[2:]]
-    if len(jals[1]) != 4 or word[jals[1][3]] != word[jals[0][3]]:
+    jals = [[i for i in range(r, r + 0x80, 4) if word.get(i, 0) >> 26 == 0x03][:4] for r in rows]
+    if len(jals[3]) != 4 or len(jals[2]) != 4 or word[jals[3][3]] != word[jals[2][3]]:
         raise SystemExit("fixes: Options: the Camera page's 16:9 row's draw not found")
-    image.hooks[jals[1][3]] = "rc::menu_wide_row(c);"
+    image.hooks[jals[3][3]] = "rc::menu_wide_row(c);"
+    # our pages' rows past their count (the Graphics page when Original) drawn empty: each row's draw, the same call
+    for k in range(3):
+        if len(jals[k]) == 4 and word[jals[k][3]] == word[jals[3][3]]:
+            image.hooks[jals[k][3]] = "rc::menu_row(c, %d);" % k
+        else:
+            log("Options: the Camera page's row %d's draw not found: shown as \":\" past our rows" % k)
     display = []
     for seg in image.segments:
         d = seg.data

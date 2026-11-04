@@ -1,5 +1,6 @@
-// The graphics settings as a page of the game's own pause menu: Options > Graphics (runtime/recomp/rc_menu.h: the
-// entry, the page, how the game draws it). Its rows set the renderer (at the next start), the window (full screen, the
+// The graphics settings as two pages of the game's own pause menu, Options > Display and Options > Graphics
+// (runtime/recomp/rc_menu.h: the entries, the pages, how the game draws them). Graphics holds the switch Original /
+// Enhanced, a preset and the additions (rac1-native's Graphics page). Its rows set the renderer (at the next start), the window (full screen, the
 // monitor, its size, V-Sync, the frame-rate cap), the picture (the render resolution, the aspect ratio and fit, the
 // anti-aliasing, the HUD, the texture detail) and the vibration: rac1-native's Graphics page's display rows. The rows are a table (graphics_menu.cpp kOptions): a Settings
 // field and its values (or a function's: the monitors are the host's).
@@ -23,7 +24,7 @@ class GraphicsMenu {
 public:
     explicit GraphicsMenu(Settings& settings);
 
-    // The page shown in the game's menu (rc::menu_set_page), before the game runs.
+    // The pages shown in the game's menu (rc::menu_set_pages), before the game runs.
     void attach();
 
     // (host thread, once a frame) The player's changes applied to the settings: true when one changed (the caller
@@ -32,15 +33,22 @@ public:
     bool sync(std::vector<std::string> monitors);
 
 private:
+    template <int P>
     static void row_fn(void* self, int i, std::string& name, std::string& value);
+    template <int P>
     static void step_fn(void* self, int i, int dir);
+    template <int P>
+    static int count_fn(void* self);
 
+    struct Step {
+        int page, row, dir;
+    };
     Settings& settings_;
-    rc::MenuPage page_{};
+    rc::MenuPage pages_[2]{};  // Display, Graphics
     std::mutex m_;
     Settings shown_;  // (the game's thread's copy, sync's)
     std::vector<std::string> monitors_;
-    std::vector<std::pair<int, int>> steps_;  // (row, dir) the player's, for sync
+    std::vector<Step> steps_;  // the player's, for sync
 };
 
 }  // namespace rac2::host

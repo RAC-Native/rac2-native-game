@@ -38,10 +38,31 @@ struct Settings {
     int texture_detail = 0;
     // the ambient occlusion (rac1-native's MXAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half resolution); its
     // intensity, kAoIntensities[ao_intensity] percent of its strength
-    int ao = 0;
+    int ao = 1;
     int ao_intensity = 2;
     static constexpr int kAoIntensities[] = {25, 50, 75, 100, 125};
     int ao_intensity_value() const { return kAoIntensities[ao_intensity < 0 || ao_intensity > 4 ? 2 : ao_intensity]; }
+    // Options > Graphics (rac1-native's): 0 Original, the original's picture whatever the additions' rows hold (kept, not
+    // reset); 1 Enhanced, the additions as the rows have them. Every addition is applied through it (the *_applied values).
+    int graphics = 0;
+    int ao_applied() const { return graphics != 0 ? ao : 0; }
+    // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount
+    // (Custom) for none
+    struct Preset {
+        int ao, ao_intensity;
+    };
+    static constexpr Preset kPresets[] = {{0, 2}, {2, 2}, {1, 2}};
+    static constexpr int kPresetCount = static_cast<int>(sizeof kPresets / sizeof kPresets[0]);
+    int preset() const {
+        for (int i = 0; i < kPresetCount; ++i)
+            if (kPresets[i].ao == ao && kPresets[i].ao_intensity == ao_intensity) return i;
+        return kPresetCount;
+    }
+    void set_preset(int i) {
+        if (i < 0 || i >= kPresetCount) return;
+        ao = kPresets[i].ao;
+        ao_intensity = kPresets[i].ao_intensity;
+    }
     // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/moby_lod.cpp, world_lod.cpp): 0 the original,
     // 100 no limit; RAC2_LOD wins
     int lod = 0;

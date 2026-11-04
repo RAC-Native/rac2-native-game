@@ -1,7 +1,8 @@
 # The MRP's ambient occlusion (MXAO)
 
-Options > Graphics > **Ambient Occlusion**: Off (the default), **MXAO**, **MXAO 1/2**; **AO Intensity** 25 .. 125 % (75 %
-by default). Only on the MRP's frame (`RAC2_RENDERER=mrp`), on Vulkan. Metal's device keeps `GsDevice::ambient_occlusion`'s
+Options > Graphics (Graphics: Enhanced, docs/graphics.md) > **Ambient Occlusion**: Off, **MXAO** (the preset High's),
+**MXAO 1/2** (Medium's); **AO Intensity** 25 .. 125 % (75 % by default). With Graphics: Original none is drawn, whatever the
+rows hold. Only on the MRP's frame (`RAC2_RENDERER=mrp`), on Vulkan. Metal's device keeps `GsDevice::ambient_occlusion`'s
 default and draws none.
 
 The occlusion is rac1-native's MXAO (its `src/game/render/mrp_lighting.cpp` and `tools/gen_vk_shaders.py`, branch

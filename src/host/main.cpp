@@ -648,7 +648,7 @@ int run(const Options& opt) {
             std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
             auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures, &ambient_occlusion] {
                 if (full_textures) full_textures(settings.texture_detail == 0);
-                if (ambient_occlusion) ambient_occlusion(settings.ao, settings.ao_intensity_value());
+                if (ambient_occlusion) ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
                 const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -712,7 +712,7 @@ int run(const Options& opt) {
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
                         if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 5));
                         gpu_gs->set_full_textures(settings.texture_detail == 0);
-                        gpu_gs->set_ambient_occlusion(settings.ao, settings.ao_intensity_value());
+                        gpu_gs->set_ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
                     }
                     game->set_backend(gpu_gs.get());
                 }
