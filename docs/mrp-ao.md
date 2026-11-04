@@ -49,6 +49,16 @@ copies of it: the display's copy, its own reads) and before it is shown.
 It is applied **once a vsync**. On level 4 the game reads its 3D target twice a frame and draws more of its 3D in between: the
 second application darkened the occlusion twice, and the pass cost double.
 
+## Its images, a set per size
+
+The passes' images (the pyramid, the occlusion, the blur's copy) are kept a set per size, up to four
+(`vk_gs_device.cpp` `ao_imgs_`). More than one target takes the occlusion each vsync: on Aranos's opening, the ship's monitor
+that shows Fizzwidget is a 3D target of its own, 256 pixels wide, beside the game's 3D. With a single set, remade at every
+change of size, each vsync waited for the GPU twice and freed images the slot being recorded still drew with. At 5120 x 1440
+with MXAO 1/2 that was a GPUVM write fault and the device lost (`vkQueueSubmit` -4, the kernel's ring reset): the game froze
+as the monitor came into view. A set put out of use is freed `kGsSlots + 1` slot starts later, once no slot can still draw
+with it.
+
 ## Its cost
 
 Measured on level 4 with the scripted pad, 5120 x 1440 (32:9), host frames 4,201 .. 4,800, Radeon 890M, GPU ms a host frame

@@ -238,7 +238,21 @@ private:
     VkPipeline ao_pyr_pipe_ = VK_NULL_HANDLE, ao_mx_pipe_ = VK_NULL_HANDLE, ao_blur_pipe_ = VK_NULL_HANDLE, ao_mul_pipe_ = VK_NULL_HANDLE,
                ao_show_pipe_ = VK_NULL_HANDLE;
     VkSampler ao_near_ = VK_NULL_HANDLE, ao_lin_ = VK_NULL_HANDLE;
-    AoImg ao_pyr_, ao_occ_, ao_tmp_;
+    // the passes' images, a set per size: the game's 3D and a cutscene's smaller target both take the occlusion each vsync,
+    // and one set remade at each size change waited for the GPU twice a vsync and freed images the slot being recorded still
+    // drew with (a GPUVM fault, the device lost). A set put out of use is freed kGsSlots + 1 slot starts later.
+    struct AoSet {
+        AoImg pyr, occ, tmp;
+        std::uint64_t used = 0;
+    };
+    static constexpr int kAoSizes = 4;
+    std::array<AoSet, kAoSizes> ao_imgs_{};
+    std::uint64_t ao_use_ = 0;
+    struct AoDead {
+        AoImg img;
+        int starts;  // slot starts left before it is freed
+    };
+    std::vector<AoDead> ao_dead_;
     VkImageView ao_depth_view_ = VK_NULL_HANDLE;  // (the pass's: the depth image's view)
     static constexpr int kAoSets = 32;  // (a slot's: 4 a pass)
     std::array<std::array<VkDescriptorSet, kAoSets>, kGsSlots> ao_sets_{};
@@ -276,7 +290,9 @@ VkGsDevice::~VkGsDevice() {
     timer_.destroy();
     passes_.destroy();
     if (tfrag_on_) tfrag_.t.destroy();
-    for (AoImg* im : {&ao_pyr_, &ao_occ_, &ao_tmp_}) ao_free(*im);
+    for (AoSet& st : ao_imgs_)
+        for (AoImg* im : {&st.pyr, &st.occ, &st.tmp}) ao_free(*im);
+    for (AoDead& d : ao_dead_) ao_free(d.img);
     for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mul_pipe_, ao_show_pipe_})
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     for (VkShaderModule m : ao_mods_)
@@ -681,6 +697,14 @@ void VkGsDevice::begin_slot(int slot) {
     passes_.begin(s.cmd, slot);
     if (tfrag_on_) tfrag_.t.begin(slot);
     ao_next_[static_cast<std::size_t>(slot)] = 0;
+    for (size_t i = 0; i < ao_dead_.size();) {  // (the AO's images put out of use: freed once no slot can still draw with them)
+        if (--ao_dead_[i].starts > 0) {
+            ++i;
+            continue;
+        }
+        ao_free(ao_dead_[i].img);
+        ao_dead_.erase(ao_dead_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
     s.up_used = false;
     cmd_ = s.cmd;
     bound_pal_ = 0;
@@ -1020,9 +1044,9 @@ bool VkGsDevice::ao_init() {
 
 bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t mips) {
     if (im.image != VK_NULL_HANDLE && im.w == w && im.h == h && im.mips == mips) return true;
-    if (im.image != VK_NULL_HANDLE) {
-        wait_idle();  // (a new size: rare)
-        ao_free(im);
+    if (im.image != VK_NULL_HANDLE) {  // (another size: the old images freed once no slot draws with them)
+        ao_dead_.push_back({im, kGsSlots + 1});
+        im = AoImg{};
     }
     auto ici = vk_struct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
     ici.imageType = VK_IMAGE_TYPE_2D;
@@ -1139,6 +1163,15 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     std::uint32_t levels = 1;
     while (levels < 5 && (aw >> levels) >= 4 && (ah >> levels) >= 4) ++levels;
     const std::uint32_t pmips = std::max(1u, levels - 1);
+    // this size's set: the one made for it, else an unused one, else the one used longest ago
+    AoSet* set = nullptr;
+    for (AoSet& st : ao_imgs_)
+        if (st.occ.image != VK_NULL_HANDLE && st.occ.w == aw && st.occ.h == ah && st.tmp.w == ao.w && st.tmp.h == ao.h && st.pyr.mips == pmips) set = &st;
+    if (set == nullptr)
+        for (AoSet& st : ao_imgs_)
+            if (set == nullptr || (set->occ.image != VK_NULL_HANDLE && (st.occ.image == VK_NULL_HANDLE || st.used < set->used))) set = &st;
+    set->used = ++ao_use_;
+    AoImg &ao_pyr_ = set->pyr, &ao_occ_ = set->occ, &ao_tmp_ = set->tmp;
     if (!ao_image(ao_pyr_, VK_FORMAT_R16G16B16A16_SFLOAT, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) ||
         !ao_image(ao_occ_, VK_FORMAT_R8_UNORM, aw, ah, 1) || !ao_image(ao_tmp_, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1))
         return false;
