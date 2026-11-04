@@ -48,6 +48,88 @@ constexpr int kBoostCount = 10;
 constexpr std::uint32_t kItemsOwned = 0x1a7af8, kItems2 = 0x1a7b30;
 constexpr int kItemCount = 0x38;
 constexpr std::uint32_t kPlanets = 0x1a7be8;
+// The PAL disc's addresses (github.com/Programie/RCMemory, RC2.md) at the North American disc's: the save game's block
+// 0x88 lower, the weapons' tables 0x80 lower (each checked where a new game's dump shows it: the bolts, the items owned,
+// the Lancer's 200 shots going down as it fires, the variants' table 0, 1, 2, ...). The raritanium (the PS3 version's
+// too: the word after the bolts), the skill points (30 bytes), the nanotech's experience (its maximum grows with it)
+constexpr std::uint32_t kRaritanium = 0x1a79fc;
+constexpr std::uint32_t kHealthExp = 0x1a7a0c;
+constexpr std::uint32_t kSkillPoints = 0x1a7a60;
+constexpr int kSkillPointCount = 30;
+// by the item's number: the ammo (a word), the experience (a word: the weapon's own, its upgrade at its threshold), the
+// variant (a byte: the item it is now, its own number until it is upgraded: the Lancer 0x1e, the Heavy Lancer 60, the
+// Mega Heavy Lancer 79, the Ultra 80)
+constexpr std::uint32_t kAmmo = 0x139688, kWeaponExp = 0x139868, kVariant = 0x139568;
+constexpr int kVariantCount = 0x80;
+constexpr int kFillAmmo = 100;  // (the ammo Unlock everything gives the weapons with less)
+// the item the hero holds (0 put away: the Lancer's number while it fires, in the dump), its last weapon (the quick
+// select's: the Lancer's at a new game)
+constexpr std::uint32_t kInHand = 0x189e20 + 0x24b4, kLastWeapon = 0x18b068;
+
+// The items by number (the PAL notes' and the PS3 version's trainer's, racman RC2Unlocks.cs: the same numbers), the
+// names the game's own text gives them. A weapon's variants: upgraded (its V2 at its experience's threshold), Mega and
+// Ultra (the Challenge Mode's): the variant byte's values, 0 none.
+enum class Kind : std::uint8_t { Weapon, Gadget, Item };
+struct ItemInfo {
+    std::uint8_t id;
+    Kind kind;
+    const char* name;
+    const char* upgraded;  // (its upgraded name, the Mega's and the Ultra's after "Mega " / "Ultra ")
+    std::uint8_t up, mega, ultra;
+};
+constexpr ItemInfo kItemTable[] = {
+    {0x09, Kind::Weapon, "Clank Zapper", "Clank Shocker", 0, 73, 0},
+    {0x0c, Kind::Weapon, "Bomb Glove", nullptr, 0, 115, 0},
+    {0x0e, Kind::Weapon, "Visibomb Gun", nullptr, 0, 117, 0},
+    {0x10, Kind::Weapon, "Sheepinator", "Black Sheepinator", 72, 109, 110},
+    {0x11, Kind::Weapon, "Decoy Glove", nullptr, 0, 118, 0},
+    {0x12, Kind::Weapon, "Tesla Claw", nullptr, 0, 114, 0},
+    {0x16, Kind::Weapon, "Chopper", "Multi-Star", 65, 83, 84},
+    {0x17, Kind::Weapon, "Pulse Rifle", "Vaporizer", 66, 87, 88},
+    {0x18, Kind::Weapon, "Seeker Gun", "HK22 Gun", 67, 85, 86},
+    {0x19, Kind::Weapon, "Hoverbomb Gun", "Tetrabomb Gun", 70, 103, 104},
+    {0x1a, Kind::Weapon, "Blitz Gun", "Blitz Cannon", 68, 91, 92},
+    {0x1b, Kind::Weapon, "Minirocket Tube", "Megarocket Cannon", 69, 99, 100},
+    {0x1c, Kind::Weapon, "Plasma Coil", "Plasma Storm", 62, 101, 102},
+    {0x1d, Kind::Weapon, "Lava Gun", "Meteor Gun", 63, 95, 96},
+    {0x1e, Kind::Weapon, "Lancer", "Heavy Lancer", 60, 79, 80},
+    {0x1f, Kind::Weapon, "Synthenoid", "Kilonoid", 61, 93, 94},
+    {0x20, Kind::Weapon, "Spiderbot Glove", "Tankbot Glove", 78, 105, 106},
+    {0x25, Kind::Weapon, "Bouncer", "Heavy Bouncer", 76, 97, 98},
+    {0x29, Kind::Weapon, "Miniturret Glove", "Megaturret Glove", 64, 89, 90},
+    {0x2a, Kind::Weapon, "Gravity Bomb", "Mini-Nuke", 71, 81, 82},
+    {0x2b, Kind::Weapon, "Zodiac", nullptr, 0, 0, 0},
+    {0x2c, Kind::Weapon, "RYNO II", nullptr, 0, 0, 0},
+    {0x2d, Kind::Weapon, "Shield Charger", "Tesla Barrier", 77, 107, 108},
+    {0x35, Kind::Weapon, "Walloper", nullptr, 0, 116, 0},
+    {0x02, Kind::Gadget, "Heli-Pack", nullptr, 0, 0, 0},
+    {0x03, Kind::Gadget, "Thruster-Pack", nullptr, 0, 0, 0},
+    {0x0d, Kind::Gadget, "Swingshot", nullptr, 0, 0, 0},
+    {0x13, Kind::Gadget, "Gravity Boots", nullptr, 0, 0, 0},
+    {0x14, Kind::Gadget, "Grindboots", nullptr, 0, 0, 0},
+    {0x24, Kind::Gadget, "Dynamo", nullptr, 0, 0, 0},
+    {0x27, Kind::Gadget, "Thermanator", nullptr, 0, 0, 0},
+    {0x2e, Kind::Gadget, "Tractor Beam", nullptr, 0, 0, 0},
+    {0x36, Kind::Gadget, "Charge Boots", nullptr, 0, 0, 0},
+    {0x37, Kind::Gadget, "Hypnomatic", nullptr, 0, 0, 0},
+    {0x04, Kind::Item, "Hydro-Pack", nullptr, 0, 0, 0},
+    {0x05, Kind::Item, "Mapper", nullptr, 0, 0, 0},
+    {0x06, Kind::Item, "Commando Suit", nullptr, 0, 0, 0},
+    {0x07, Kind::Item, "Armor Magnetizer", nullptr, 0, 0, 0},
+    {0x08, Kind::Item, "Levitator", nullptr, 0, 0, 0},
+    {0x15, Kind::Item, "Glider", nullptr, 0, 0, 0},
+    {0x26, Kind::Item, "Electrolyzer", nullptr, 0, 0, 0},
+    {0x2f, Kind::Item, "Megacorp Helmet", nullptr, 0, 0, 0},
+    {0x30, Kind::Item, "Biker Helmet", nullptr, 0, 0, 0},
+    {0x31, Kind::Item, "Qwark Statuette", nullptr, 0, 0, 0},
+    {0x32, Kind::Item, "Box Breaker", nullptr, 0, 0, 0},
+    {0x33, Kind::Item, "Infiltrator", nullptr, 0, 0, 0},
+};
+const ItemInfo* item_info(int id) {
+    for (const ItemInfo& it : kItemTable)
+        if (it.id == id) return &it;
+    return nullptr;
+}
 // the hero (core, the same in every level: the levels' code reaches it as 0x190000 - 0x61e0): rac1's player block
 // (0x13f350 there) in another layout. +0x80 the position, +0x90 the angles (+0x98 the facing), +0xd0 / +0xe0 two
 // points above it, +0xf0 .. +0x140 the velocities, +0x1d90 the last 32 positions, +0x2290 the hero's moby, +0x24cc the
@@ -121,6 +203,8 @@ struct Holds {  // (set by the window, read on the game's thread)
     std::atomic<bool> bolts{false};  // the bolts held at a value
     std::atomic<int> bolts_value{0};
     std::atomic<bool> god{false};  // the nanotech held at its maximum
+    std::atomic<bool> ammo{false};  // each weapon's ammo held at the most it had since
+    std::atomic<int> bolt_mult{1};  // the bolts picked up multiplied
 } g_holds;
 
 // (testing) RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,...": the tabs' actions at those vsyncs, each said on stderr: `warp <level>`,
@@ -130,7 +214,7 @@ struct Holds {  // (set by the window, read on the game's thread)
 struct ScriptStep {
     std::uint64_t vsync;
     std::string cmd;
-    double arg;
+    double arg, arg2;
 };
 std::vector<ScriptStep> parse_script() {
     std::vector<ScriptStep> out;
@@ -144,9 +228,11 @@ std::vector<ScriptStep> parse_script() {
         const std::string one = s.substr(i, j - i);
         const std::size_t colon = one.find(':');
         if (colon != std::string::npos) {
-            ScriptStep st{std::strtoull(one.c_str(), nullptr, 10), one.substr(colon + 1), 0.0};
+            ScriptStep st{std::strtoull(one.c_str(), nullptr, 10), one.substr(colon + 1), 0.0, 0.0};
             if (const std::size_t sp = st.cmd.find(' '); sp != std::string::npos) {
-                st.arg = std::atof(st.cmd.c_str() + sp + 1);
+                char* end = nullptr;
+                st.arg = std::strtod(st.cmd.c_str() + sp + 1, &end);
+                if (end != nullptr) st.arg2 = std::strtod(end, nullptr);
                 st.cmd.resize(sp);
             }
             out.push_back(st);
@@ -164,6 +250,17 @@ void say(const char* what) {
 }
 void hero_teleport(const Vec3& p, const float* yaw = nullptr);
 void warp(int level);
+void unlock_everything();
+void items_section();
+void weapons_say() {
+    std::fprintf(stderr, "[devtools]   raritanium %d, in hand 0x%02x, last weapon 0x%02x; owned:", rd<std::int32_t>(kRaritanium),
+                 rd<std::uint8_t>(kInHand), rd<std::uint8_t>(kLastWeapon));
+    for (int id = 1; id < kItemCount; ++id)
+        if (rd<std::uint8_t>(kItemsOwned + static_cast<std::uint32_t>(id)) != 0)
+            std::fprintf(stderr, " %02x(ammo %d, exp %d, variant %d)", id, rd<std::int32_t>(kAmmo + 4u * static_cast<std::uint32_t>(id)),
+                         rd<std::int32_t>(kWeaponExp + 4u * static_cast<std::uint32_t>(id)), rd<std::uint8_t>(kVariant + static_cast<std::uint32_t>(id)));
+    std::fprintf(stderr, "\n");
+}
 void run_script(std::uint64_t vs) {
     static std::vector<ScriptStep> steps = parse_script();
     static std::size_t next = 0;
@@ -175,6 +272,11 @@ void run_script(std::uint64_t vs) {
         else if (st.cmd == "god") g_holds.god = st.arg != 0.0;
         else if (st.cmd == "tab") g_script_tab = static_cast<int>(st.arg);
         else if (st.cmd == "health") wr<std::int32_t>(kHealth, static_cast<std::int32_t>(st.arg));
+        else if (st.cmd == "unlock") unlock_everything();
+        else if (st.cmd == "variant") wr<std::uint8_t>(kVariant + static_cast<std::uint32_t>(st.arg), static_cast<std::uint8_t>(st.arg2));
+        else if (st.cmd == "ammo") wr<std::int32_t>(kAmmo + 4u * static_cast<std::uint32_t>(st.arg), static_cast<std::int32_t>(st.arg2));
+        else if (st.cmd == "infammo") g_holds.ammo = st.arg != 0.0;
+        else if (st.cmd == "mult") g_holds.bolt_mult = std::max(1, static_cast<int>(st.arg));
         else if (st.cmd == "boosts") for (int b = 0; b < kBoostCount; ++b) wr<std::uint8_t>(kBoosts + static_cast<std::uint32_t>(b), 1);
         else if (st.cmd == "hide") {  // (the Rendering tab's layers: 0 all shown, 1 the ties, 2 the shrubs, 3 the mobys, 4 the tfrags)
             static const std::uint64_t kHashes[] = {0xe69a22593ba80e82ull, 0x617e427100e072d3ull, 0x7cd6461a1108d0efull, 0xf42c16b8b9f7e9f8ull};
@@ -188,6 +290,7 @@ void run_script(std::uint64_t vs) {
             hero_teleport({p.x, p.y, p.z + static_cast<float>(st.arg)}, nullptr);
         }
         say(st.cmd.c_str());
+        if (st.cmd == "weapons" || st.cmd == "unlock") weapons_say();
         if (st.cmd == "hide") {
             std::fprintf(stderr, "[devtools]   %u VU1 programs, hidden %016llx; starts:", vu1::program_count(),
                          static_cast<unsigned long long>(vu1::g_layers_hidden.load()));
@@ -215,6 +318,26 @@ void game_hook(rc::Ctx& c) {
     if (loaded_level() < 0) return;
     if (g_holds.bolts) wr<std::int32_t>(kBolts, g_holds.bolts_value);
     if (g_holds.god && rd<std::int32_t>(kHealth) > 0) wr<std::int32_t>(kHealth, rd<std::int32_t>(kHealthMax));  // (not once dead)
+    // the bolts picked up since the last frame (what they grew by: a purchase lowers them) multiplied
+    static std::int32_t bolts_seen = -1;
+    const std::int32_t bolts = rd<std::int32_t>(kBolts);
+    if (const int k = g_holds.bolt_mult; k > 1 && bolts_seen >= 0 && bolts > bolts_seen && !g_holds.bolts) {
+        const std::int64_t more = std::min<std::int64_t>(static_cast<std::int64_t>(bolts) + static_cast<std::int64_t>(bolts - bolts_seen) * (k - 1), 99999999);
+        wr<std::int32_t>(kBolts, static_cast<std::int32_t>(more));
+    }
+    bolts_seen = rd<std::int32_t>(kBolts);
+    // each weapon's ammo held at the most it had since the hold began (a refill, a pickup raise it)
+    static std::array<std::int32_t, kItemCount> ammo_held{};
+    static bool ammo_was = false;
+    const bool ammo = g_holds.ammo;
+    for (int id = 1; ammo && id < kItemCount; ++id) {
+        const std::uint32_t a = kAmmo + 4u * static_cast<std::uint32_t>(id);
+        const std::int32_t v = rd<std::int32_t>(a);
+        std::int32_t& h = ammo_held[static_cast<std::size_t>(id)];
+        if (!ammo_was || v > h) h = v;
+        else if (v < h) wr<std::int32_t>(a, h);
+    }
+    ammo_was = ammo;
 }
 
 // A write to the game's memory: at once while the game is held (its thread waits between two vsyncs), else on its thread.
@@ -245,24 +368,26 @@ bool jobs_pending() {
 
 // --- the hero ---
 Vec3 hero_position() { return rv(kPos); }
+// (on the game's thread, or with the game held)
+void teleport_now(const Vec3& to, bool turn, float yaw) {
+    const Vec3 old = rv(kPos);
+    wv(kPos, to);
+    for (std::uint32_t above : {kPlayer + 0xd0u, kPlayer + 0xe0u}) {
+        Vec3 a = rv(above);
+        wv(above, {to.x, to.y, to.z + (a.z - old.z)});
+    }
+    for (std::uint32_t i = 0; i < 32; ++i) wv(kPosRing + i * 16, to);
+    for (std::uint32_t v : {0xf0u, 0x110u, 0x120u, 0x140u}) wv(kPlayer + v, {});
+    if (turn) wr<float>(kRot + 8, yaw);
+    if (const std::uint32_t m = rd<std::uint32_t>(kHeroMoby); m != 0) wv(m + 0x10, to);
+}
 // A teleport: the position (the hero's, the two points above it, the last 32, the moby's) set, the velocities cleared;
 // the game's next frame finds the ground (or makes him fall).
 void hero_teleport(const Vec3& p, const float* yaw) {
     const Vec3 to = p;
     const bool turn = yaw != nullptr;
     const float y = turn ? *yaw : 0.0f;
-    poke([to, turn, y] {
-        const Vec3 old = rv(kPos);
-        wv(kPos, to);
-        for (std::uint32_t above : {kPlayer + 0xd0u, kPlayer + 0xe0u}) {
-            Vec3 a = rv(above);
-            wv(above, {to.x, to.y, to.z + (a.z - old.z)});
-        }
-        for (std::uint32_t i = 0; i < 32; ++i) wv(kPosRing + i * 16, to);
-        for (std::uint32_t v : {0xf0u, 0x110u, 0x120u, 0x140u}) wv(kPlayer + v, {});
-        if (turn) wr<float>(kRot + 8, y);
-        if (const std::uint32_t m = rd<std::uint32_t>(kHeroMoby); m != 0) wv(m + 0x10, to);
-    });
+    poke([to, turn, y] { teleport_now(to, turn, y); });
 }
 
 struct SavedPos {
@@ -366,6 +491,18 @@ void tab_player(host::GameThread* game) {
         g_holds.bolts_value = rd<std::int32_t>(kBolts);
         g_holds.bolts = hold;
     }
+    int mult = g_holds.bolt_mult;
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::SliderInt("Bolt multiplier (the bolts picked up)", &mult, 1, 20)) g_holds.bolt_mult = mult;
+    int rari = rd<std::int32_t>(kRaritanium);
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::InputInt("Raritanium (0x1a79fc)", &rari, 10, 100)) {
+        const int v = std::clamp(rari, 0, 99999999);
+        poke([v] { wr<std::int32_t>(kRaritanium, v); });
+    }
+    ImGui::Text("In hand 0x%02x %s, last weapon 0x%02x %s", rd<std::uint8_t>(kInHand),
+                item_info(rd<std::uint8_t>(kInHand)) != nullptr ? item_info(rd<std::uint8_t>(kInHand))->name : "",
+                rd<std::uint8_t>(kLastWeapon), item_info(rd<std::uint8_t>(kLastWeapon)) != nullptr ? item_info(rd<std::uint8_t>(kLastWeapon))->name : "");
 
     ImGui::SeparatorText("Nanotech");
     int hp = rd<std::int32_t>(kHealth);
@@ -382,6 +519,12 @@ void tab_player(host::GameThread* game) {
     bool god = g_holds.god;
     if (ImGui::Checkbox("God mode (the nanotech held at its maximum)", &god)) g_holds.god = god;
     ImGui::TextDisabled("The maximum is the game's own sum (4, the experience's levels, the Nanotech Boosts: the Unlocks tab).");
+    int hexp = rd<std::int32_t>(kHealthExp);
+    ImGui::SetNextItemWidth(200.0f);
+    if (ImGui::InputInt("Nanotech experience (0x1a7a0c)", &hexp, 10, 100)) {
+        const int v = std::max(hexp, 0);
+        poke([v] { wr<std::int32_t>(kHealthExp, v); });
+    }
 
     ImGui::SeparatorText("Position");
     const Vec3 p = hero_position();
@@ -559,6 +702,9 @@ void tab_unlocks(host::GameThread* game) {
         ImGui::TextDisabled("No level running.");
         return;
     }
+    if (ImGui::Button("Unlock everything")) unlock_everything();
+    ImGui::SameLine();
+    ImGui::TextDisabled("(every weapon, gadget and item, %d ammo for each weapon with less, the boosts, every level on the map)", kFillAmmo);
     ImGui::SeparatorText("Nanotech Boosts (0x1a7a28: +1 to the nanotech's maximum each)");
     for (int i = 0; i < kBoostCount; ++i) {
         bool on = rd<std::uint8_t>(kBoosts + static_cast<std::uint32_t>(i)) != 0;
@@ -603,36 +749,203 @@ void tab_unlocks(host::GameThread* game) {
         ImGui::EndTable();
     }
 
-    ImGui::SeparatorText("Items (0x1a7af8: owned, a byte by the item's number)");
-    ImGui::TextWrapped("The items' numbers only: their names, their ammo and the item in hand are not known in Going Commando's memory "
-                       "yet (a new game owns 0x06, 0x1e, 0x2a and 0x2f). The second byte (0x1a7b30) is 1 for each item a new game starts "
-                       "with; Owned set here sets the second byte too, as a new game has them.");
-    if (ImGui::BeginTable("items", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 300))) {
-        ImGui::TableSetupColumn("Item");
+    ImGui::SeparatorText("Skill points (0x1a7a60: a byte each)");
+    int sp = 0;
+    for (int i = 0; i < kSkillPointCount; ++i) sp += rd<std::uint8_t>(kSkillPoints + static_cast<std::uint32_t>(i)) != 0 ? 1 : 0;
+    ImGui::Text("%d of %d", sp, kSkillPointCount);
+    ImGui::SameLine();
+    if (ImGui::Button("All skill points")) poke([] {
+        for (int i = 0; i < kSkillPointCount; ++i) wr<std::uint8_t>(kSkillPoints + static_cast<std::uint32_t>(i), 1);
+    });
+    ImGui::SameLine();
+    if (ImGui::Button("None##sp")) poke([] {
+        for (int i = 0; i < kSkillPointCount; ++i) wr<std::uint8_t>(kSkillPoints + static_cast<std::uint32_t>(i), 0);
+    });
+
+    items_section();
+}
+
+namespace {
+
+void set_owned(int id, bool owned) {
+    const std::uint32_t o = kItemsOwned + static_cast<std::uint32_t>(id), t = kItems2 + static_cast<std::uint32_t>(id);
+    const std::uint8_t v = owned ? 1 : 0;
+    poke([o, t, v] {
+        wr<std::uint8_t>(o, v);
+        if (v != 0 && rd<std::uint8_t>(t) == 0) wr<std::uint8_t>(t, 1);
+    });
+}
+// (on the game's thread)
+void own_now(std::uint32_t id) {
+    wr<std::uint8_t>(kItemsOwned + id, 1);
+    if (rd<std::uint8_t>(kItems2 + id) == 0) wr<std::uint8_t>(kItems2 + id, 1);
+}
+
+// a variant's name: the item's own, its upgraded one, Mega / Ultra, or the number alone (a cut one: the game's text names
+// the Platinum weapons, with no number known for them)
+std::string variant_name(const ItemInfo& it, int v) {
+    const std::string up = it.upgraded != nullptr ? it.upgraded : it.name;
+    char n[16];
+    std::snprintf(n, sizeof n, " (%d)", v);
+    if (v == it.id) return std::string(it.name) + n;
+    if (v == it.up && v != 0) return up + n;
+    if (v == it.mega && v != 0) return "Mega " + up + n;
+    if (v == it.ultra && v != 0) return "Ultra " + up + n;
+    return std::string("variant") + n;
+}
+
+void items_section() {
+    ImGui::SeparatorText("Weapons (by number: owned 0x1a7af8, ammo 0x139688, experience 0x139868, variant 0x139568)");
+    ImGui::TextWrapped("The variant is the weapon the item is now: its upgraded one (V2), Mega and Ultra (the Challenge Mode's). "
+                       "The game upgrades a weapon when its experience reaches the threshold; set here, it is that weapon at once.");
+    static int fill = kFillAmmo;
+    if (ImGui::Button("Every weapon")) poke([] {
+        for (const ItemInfo& it : kItemTable)
+            if (it.kind == Kind::Weapon) own_now(it.id);
+    });
+    ImGui::SameLine();
+    if (ImGui::Button("All upgraded")) poke([] {
+        for (const ItemInfo& it : kItemTable)
+            if (it.up != 0) wr<std::uint8_t>(kVariant + it.id, it.up);
+    });
+    ImGui::SameLine();
+    if (ImGui::Button("All Mega")) poke([] {
+        for (const ItemInfo& it : kItemTable)
+            if (it.mega != 0) wr<std::uint8_t>(kVariant + it.id, it.mega);
+    });
+    ImGui::SameLine();
+    if (ImGui::Button("All Ultra")) poke([] {
+        for (const ItemInfo& it : kItemTable)
+            if (it.ultra != 0) wr<std::uint8_t>(kVariant + it.id, it.ultra);
+    });
+    ImGui::SameLine();
+    if (ImGui::Button("All back to V1")) poke([] {
+        for (const ItemInfo& it : kItemTable)
+            if (it.kind == Kind::Weapon) wr<std::uint8_t>(kVariant + it.id, it.id);
+    });
+    if (ImGui::Button("Ammo of the owned to")) {
+        const int v = fill;
+        poke([v] {
+            for (const ItemInfo& it : kItemTable)
+                if (it.kind == Kind::Weapon && rd<std::uint8_t>(kItemsOwned + it.id) != 0) wr<std::int32_t>(kAmmo + 4u * it.id, v);
+        });
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::InputInt("##fill", &fill, 10, 100);
+    fill = std::clamp(fill, 0, 9999);
+    ImGui::SameLine();
+    bool inf = g_holds.ammo;
+    if (ImGui::Checkbox("Infinite ammo", &inf)) g_holds.ammo = inf;
+
+    if (ImGui::BeginTable("weapons", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 320))) {
         ImGui::TableSetupColumn("Owned");
-        ImGui::TableSetupColumn("Second byte");
+        ImGui::TableSetupColumn("Weapon", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Ammo");
+        ImGui::TableSetupColumn("Experience");
+        ImGui::TableSetupColumn("Variant");
+        ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
-        for (int id = 1; id < kItemCount; ++id) {
-            const std::uint32_t o = kItemsOwned + static_cast<std::uint32_t>(id), t = kItems2 + static_cast<std::uint32_t>(id);
-            ImGui::PushID(id);
+        for (const ItemInfo& it : kItemTable) {
+            if (it.kind != Kind::Weapon) continue;
+            const std::uint32_t id = it.id;
+            ImGui::PushID(static_cast<int>(id));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::Text("0x%02x", id);
+            bool owned = rd<std::uint8_t>(kItemsOwned + id) != 0;
+            if (ImGui::Checkbox("##own", &owned)) set_owned(static_cast<int>(id), owned);
             ImGui::TableNextColumn();
-            bool owned = rd<std::uint8_t>(o) != 0;
-            if (ImGui::Checkbox("##own", &owned)) {
-                const std::uint8_t v = owned ? 1 : 0;
-                poke([o, t, v] {
-                    wr<std::uint8_t>(o, v);
-                    if (v != 0 && rd<std::uint8_t>(t) == 0) wr<std::uint8_t>(t, 1);
-                });
+            ImGui::Text("%s  0x%02x", it.name, id);
+            ImGui::TableNextColumn();
+            int ammo = rd<std::int32_t>(kAmmo + 4u * id);
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::InputInt("##ammo", &ammo, 1, 10)) {
+                const int v = std::clamp(ammo, 0, 9999);
+                poke([id, v] { wr<std::int32_t>(kAmmo + 4u * id, v); });
             }
             ImGui::TableNextColumn();
-            ImGui::Text("%u", rd<std::uint8_t>(t));
+            int exp = rd<std::int32_t>(kWeaponExp + 4u * id);
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::InputInt("##exp", &exp, 10, 100)) {
+                const int v = std::max(exp, 0);
+                poke([id, v] { wr<std::int32_t>(kWeaponExp + 4u * id, v); });
+            }
+            ImGui::TableNextColumn();
+            const int cur = rd<std::uint8_t>(kVariant + id);
+            ImGui::SetNextItemWidth(220.0f);
+            if (ImGui::BeginCombo("##variant", variant_name(it, cur).c_str())) {
+                for (int v : {static_cast<int>(it.id), static_cast<int>(it.up), static_cast<int>(it.mega), static_cast<int>(it.ultra)}) {
+                    if (v == 0) continue;
+                    if (ImGui::Selectable(variant_name(it, v).c_str(), v == cur)) {
+                        const std::uint8_t b = static_cast<std::uint8_t>(v);
+                        poke([id, b] { wr<std::uint8_t>(kVariant + id, b); });
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            int raw = cur;
+            ImGui::SetNextItemWidth(80.0f);
+            if (ImGui::InputInt("##raw", &raw, 0, 0) && raw >= 0 && raw < kVariantCount) {
+                const std::uint8_t b = static_cast<std::uint8_t>(raw);
+                poke([id, b] { wr<std::uint8_t>(kVariant + id, b); });
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
+
+    for (Kind kind : {Kind::Gadget, Kind::Item}) {
+        ImGui::SeparatorText(kind == Kind::Gadget ? "Gadgets" : "Items");
+        if (ImGui::Button(kind == Kind::Gadget ? "Every gadget" : "Every item"))
+            poke([kind] {
+                for (const ItemInfo& it : kItemTable)
+                    if (it.kind == kind) own_now(it.id);
+            });
+        int col = 0;
+        for (const ItemInfo& it : kItemTable) {
+            if (it.kind != kind) continue;
+            ImGui::PushID(it.id);
+            if (col % 4 != 0) ImGui::SameLine(static_cast<float>(col % 4) * 180.0f + 8.0f);
+            ++col;
+            bool owned = rd<std::uint8_t>(kItemsOwned + it.id) != 0;
+            if (ImGui::Checkbox(it.name, &owned)) set_owned(it.id, owned);
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::SeparatorText("The other numbers (no name known: cut, or not items)");
+    ImGui::TextWrapped("The numbers no weapon, gadget or item of the final game has. Owning one may do nothing, or bring back what "
+                       "was cut.");
+    int col = 0;
+    for (int id = 1; id < kItemCount; ++id) {
+        if (item_info(id) != nullptr) continue;
+        ImGui::PushID(id);
+        if (col % 6 != 0) ImGui::SameLine(static_cast<float>(col % 6) * 110.0f + 8.0f);
+        ++col;
+        bool owned = rd<std::uint8_t>(kItemsOwned + static_cast<std::uint32_t>(id)) != 0;
+        char label[16];
+        std::snprintf(label, sizeof label, "0x%02x", id);
+        if (ImGui::Checkbox(label, &owned)) set_owned(id, owned);
+        ImGui::PopID();
+    }
 }
+
+// Every weapon, gadget and item of the final game owned (the weapons with less ammo given kFillAmmo), the ten Nanotech
+// Boosts, every level on the ship's map.
+void unlock_everything() {
+    poke([] {
+        for (const ItemInfo& it : kItemTable) {
+            own_now(it.id);
+            const std::uint32_t a = kAmmo + 4u * it.id;
+            if (it.kind == Kind::Weapon && rd<std::int32_t>(a) < kFillAmmo) wr<std::int32_t>(a, kFillAmmo);
+        }
+        for (int i = 0; i < kBoostCount; ++i) wr<std::uint8_t>(kBoosts + static_cast<std::uint32_t>(i), 1);
+        for (int l = 0; l < 27; ++l)
+            if (rd<std::uint8_t>(kPlanets + static_cast<std::uint32_t>(l)) == 0) wr<std::uint8_t>(kPlanets + static_cast<std::uint32_t>(l), 1);
+    });
+}
+
+}  // namespace
 
 }  // namespace rac2::devtools

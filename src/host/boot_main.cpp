@@ -7,7 +7,9 @@
 #include "host/game.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
-#include "host/progress.h"
+#ifdef RAC2_DEVTOOLS
+#include "_devtools/dev_game.h"
+#endif
 
 #include <formats/iso9660.h>
 #include <runtime/recomp/rc_game.h>
@@ -80,7 +82,9 @@ int main(int argc, char** argv) {
     }
 #endif
     if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
-    if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
+#ifdef RAC2_DEVTOOLS
+    if (std::getenv("RAC2_DEVTOOLS_SCRIPT") != nullptr) rac2::devtools::game_tools_install();  // (testing: the debug tools' actions)
+#endif
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);

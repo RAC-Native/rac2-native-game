@@ -25,14 +25,18 @@ that off (the pad to the game, the mouse and the keyboard to the window). Its ta
 - **Game** (`dev_menu.cpp`): the level and the overlay's code; the game's thread held between two vsyncs (Pause), one
   vsync at a time (Step), run as fast as it goes (No pacing) or at a speed (0.1x to 4x, on the game's clock); the game
   held while the window is open; the stats overlay (fps, vsyncs a second, the level, the sounds).
-- **Player** (`dev_game.cpp`): the bolts (set, +1000 / +100000, held), the nanotech (set, refill; **God mode** holds it at
-  its maximum), the hero's position (edited: a teleport; nudges; the facing), 8 saved positions (`devtools_positions.txt`
-  in the working directory, with their level).
+- **Player** (`dev_game.cpp`): the bolts (set, +1000 / +100000, held; the **bolt multiplier**: what the bolts picked up
+  add, multiplied), the raritanium, the item in hand, the nanotech (set, refill; **God mode** holds it at its maximum; its
+  experience), the hero's position (edited: a teleport; nudges; the facing), 8 saved positions (`devtools_positions.txt` in the working directory, with their level).
 - **Mobys**: the level's mobys by class (alive / all, the update function) and the ones near the hero (class, state,
   distance; Go to: the hero teleported there).
 - **Levels**: every level of the disc; Go to takes the game's own way there (the ship's travel's and the levels' exits'),
   in a level.
-- **Unlocks**: the ten Nanotech Boosts, each level's byte on the ship's map, the items owned (by their number).
+- **Unlocks**: **Unlock everything** (every weapon, gadget and item of the final game, 100 shots for each weapon with
+  less, the ten boosts, every level on the map); the ten Nanotech Boosts; each level's byte on the ship's map; the skill
+  points; the weapons by name (owned, ammo, experience, the **variant**: the weapon, its upgraded one, Mega, Ultra, or any
+  number; all upgraded / Mega / Ultra / back to V1 at once; the ammo of all set; **Infinite ammo**); the gadgets and the
+  items by name; the other numbers (no item of the final game: cut, or not items).
 - **Rendering**: the renderer (the GS replica or the MRP's frame, the software GS) and the MRP's paths (docs/mrp.md),
   each with this run's value and the next start's (they are read once, when the game starts: kept in
   `devtools_env.ini` beside `settings.ini` and set at the next start unless the environment has them); the **layers**,
@@ -64,12 +68,20 @@ generated C++ keeps each instruction as a comment) and checked in RAM dumps of a
 | the items owned | 0x1a7af8, a byte by the item's number | the quick select's and the vendor's checks; a new game owns 0x06, 0x1e, 0x2a, 0x2f |
 | a second byte per item | 0x1a7b30 | 1 for the same four at a new game |
 | the levels on the ship's map | 0x1a7be8 + the level | the level load writes 2 there |
+| the raritanium, the nanotech's experience, the skill points (30 bytes) | 0x1a79fc, 0x1a7a0c, 0x1a7a60 | the PAL disc's (below) |
+| the ammo, the experience (words), the variant (a byte), by the item's number | 0x139688, 0x139868, 0x139568 | the PAL disc's; the Lancer's 200 shots went down as it fired, the variants are 0, 1, 2, ... at a new game |
+| the item in hand, the last weapon | the hero + 0x24b4 (0x18c2d4), 0x18b068 | 0 then the Lancer's 0x1e as it fired; the Lancer's at a new game |
 | the hero (rac1's player block, another layout) | 0x189e20 | every level's code reaches it as 0x190000 - 0x61e0 |
 | the hero's position, angles | +0x80, +0x90 (+0x98 the facing) | the hero's moby's position, the same |
 | two points above him, the velocities | +0xd0, +0xe0; +0xf0 .. +0x140 | moving between two dumps |
 | the last 32 positions | +0x1d90 | rac1's stuck check's ring (0x13f350 + 0x1b00 there) |
 | the hero's moby | +0x2290 | a pointer to the level's first moby, class 0 |
 | the nanotech | +0x24cc | what a hit takes from (level 0's 0x2a4fb4), at 0 the death (0x360d30) |
+
+The PAL disc's addresses (github.com/Programie/RCMemory, `RC2.md`) are the North American disc's 0x88 higher in the
+save game's block and 0x80 higher in the weapons' tables; the items' numbers are those of the PS3 version's trainer
+(github.com/MichaelRelaxen/racman, `RC2Unlocks.cs`) and the names the game's own text (in RAM from 0x187ffd0: the
+Platinum weapons are named there too, cut, their numbers not known).
 
 Each level's code links the engine again: its own globals are at other addresses in each level.
 `tools/devtools/addresses.py build/gen > src/_devtools/rc2_addresses.inc` finds them by the code that uses them, for all
@@ -81,15 +93,21 @@ before; rac1's moby layout, 0x100 bytes, the class at +0xaa, docs/mrp-roadmap.md
 game's thread (`rc::pad_set_game_hook`: at the game's pad poll, once a frame, with the game's context, its gp for the
 exit's flag), or at once while the game is held.
 
-`RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,..."` (testing) runs the tabs' actions at those vsyncs, each said on stderr:
-`warp <level>`, `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>`, `boosts`, `hide <0..4>` (the layers: none, the
+`RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,..."` (testing; rac2-native, and rac2-boot when it is set) runs the tabs' actions at those vsyncs, each said on stderr:
+`warp <level>`, `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>`, `boosts`, `unlock` (Unlock everything), `variant <item> <n>`,
+`ammo <item> <n>`, `infammo <0|1>`, `mult <k>` (the bolt multiplier), `weapons` (what is owned, its ammo,
+experience and variant), `hide <0..4>` (the layers: none, the
 ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab, from 0), `say`.
 
 ## What rac1-native's tools have that rac2-native's do not (yet)
 
-- **Not found in Going Commando's memory yet**: the items' names (the game's text), their ammo and the item in hand; the
-  game camera's position (the free camera, moving the hero with the camera's heading); the language; the skill points,
-  the gold / platinum bolts and the cheats (rac1's Goodies). They come as the ports find them.
+- **Not found in Going Commando's memory yet**: the game camera's position (the free camera, moving the hero with the
+  camera's heading: fly mode goes by his facing); the language; the platinum bolts, the weapon mods, the ship's upgrades,
+  the Challenge Mode's switch; the Platinum weapons' numbers. They come as the ports find them.
+- **Moving the hero by hand** (rac1-native's: held in the air, every frame): placed by these tools each frame while
+  off the ground, the hero's update freezes the game within a few frames (level 0: its joints' copy to the scratchpad,
+  0x314080, waits for a transfer of 0 quadwords). It needs a hook in the hero's own update (a fix in
+  tools/recomp/fixes.py). One teleport, the hero falling back, is fine.
 - **Freezing and retiring mobys**: rac1-native's are hooks in its ported moby update loop; rac2-native runs the
   recompiled loop (a hook there is a fix in tools/recomp/fixes.py).
 - **The state snapshot** and **killing the hero**: not ported.
