@@ -149,9 +149,10 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     }
 }
 
-void GraphicsMenu::attach() {
-    const rc::MenuPage* pages[2] = {&pages_[0], &pages_[1]};
-    rc::menu_set_pages(pages, 2);
+void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more) {
+    std::vector<const rc::MenuPage*> pages = {&pages_[0], &pages_[1]};
+    pages.insert(pages.end(), more.begin(), more.end());
+    rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 
 template <int P>

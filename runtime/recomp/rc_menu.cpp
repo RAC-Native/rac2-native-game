@@ -10,7 +10,7 @@ namespace rac2::rc {
 namespace {
 
 // the EE RAM block (rc_menu.h): our pages, then our strings
-constexpr int kMaxPages = 2;
+constexpr int kMaxPages = 4;
 constexpr uint32_t kPage = 0x000f0000u;  // (page p at kPage + p * kPageSize)
 // (a page is more than its 0x100 bytes of boxes: the level's pages lie 0x138 .. 0x308 apart, and the menu reads past
 // 0x100 -- a second copy 0x100 after the first had the first's menu jump to nowhere. The Camera page's 0x200 copied)

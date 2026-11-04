@@ -5,6 +5,7 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "host/controls_menu.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
 #ifdef RAC2_DEVTOOLS
@@ -89,7 +90,12 @@ int main(int argc, char** argv) {
     rac2::host::Settings graphics_settings;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
-    if (graphics_page) graphics_menu.attach();
+    // (and Options > PC Controls: its file RAC2_CONTROLS_FILE, else the player's; no devices: a rebinding times out)
+    std::unique_ptr<rac2::host::ControlsMenu> controls_menu;
+    if (graphics_page) {
+        controls_menu = std::make_unique<rac2::host::ControlsMenu>();
+        graphics_menu.attach({controls_menu->page()});
+    }
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
         return 1;
@@ -101,6 +107,7 @@ int main(int argc, char** argv) {
         rac2::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);
         if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"}))
             std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d\n", f + 1,
                          graphics_settings.render_scale, graphics_settings.aspect, graphics_settings.fit, graphics_settings.hud,

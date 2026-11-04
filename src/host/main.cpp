@@ -1,11 +1,11 @@
 // rac2-native's entry point: the host shell (SDL3 window, the renderer, the event loop) and, given the player's ISO,
-// the recompiled game on its own thread (host/game.h): its picture drawn each frame, the keyboard and the first
-// gamepad as the DualShock 2 in port 1.
+// the recompiled game on its own thread (host/game.h): its picture drawn each frame, the keyboard, the mouse and the
+// gamepads as the DualShock 2 in port 1 (host/controls.h, docs/controls.md).
 //
 // usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]   (--frames: N of the game's vsyncs, then exit)
 //   without <iso>: RAC2_ISO, else the disc image the setup was given (assets/iso-path.txt); none: the host shell alone
-//   keyboard: WASD left stick, arrows right stick, Space cross, J square, L circle, I triangle,
-//             Left Shift R1, Left Ctrl L1, Q L2, E R2, Return or Esc start, Tab select, 1 2 3 4 d-pad up right down left
+//   the controls: controls.txt beside settings.ini, Options > PC Controls (by default WASD, the mouse, Space cross,
+//             F square, left click circle, E triangle: docs/controls.md)
 //   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools), F11 full screen
 #include "host/debug_overlay.h"
 #include "host/settings.h"
@@ -18,6 +18,8 @@
 #ifdef RAC2_HAVE_GAME
 #include "game/moby_draw.h"
 #include "host/game.h"
+#include "host/controls.h"
+#include "host/controls_menu.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
 #include "render/gs_renderer.h"
@@ -417,25 +419,49 @@ private:
 };
 
 #ifdef RAC2_HAVE_GAME
-// The controller from the keyboard and the first gamepad (either's presses count; a stick off centre wins).
+// The controller from the keyboard, the mouse and every gamepad, through the bindings (host/controls.h, Options > PC
+// Controls). The vibration goes to the pad last used.
 struct Input {
-    SDL_Gamepad* pad = nullptr;
+    std::vector<SDL_Gamepad*> pads;
+    SDL_Gamepad* pad = nullptr;  // the one last used (its vibration, its labels on the PC Controls page)
+    bool captured = false;       // the cursor captured (Mouse Look): its movement is the mouse's stick bindings
+    bool swallow_click = false;  // the click that captured it, not passed to the game until released
+    float mouse_x = 0.0f, mouse_y = 0.0f;  // the captured cursor's movement since the last frame (pixels)
 
-    void open_first() {
-        if (pad != nullptr) return;
+    void open_all() {
         int n = 0;
         SDL_JoystickID* ids = SDL_GetGamepads(&n);
-        if (ids != nullptr && n > 0) {
-            pad = SDL_OpenGamepad(ids[0]);
-            if (pad != nullptr) std::fprintf(stderr, "rac2-native: gamepad %s\n", SDL_GetGamepadName(pad));
+        for (int i = 0; ids != nullptr && i < n; ++i) {
+            bool have = false;
+            for (SDL_Gamepad* g : pads) have |= SDL_GetGamepadID(g) == ids[i];
+            if (have) continue;
+            if (SDL_Gamepad* g = SDL_OpenGamepad(ids[i])) {
+                std::fprintf(stderr, "rac2-native: gamepad %s\n", SDL_GetGamepadName(g));
+                pads.push_back(g);
+                if (pad == nullptr) pad = g;
+            }
         }
         SDL_free(ids);
     }
     void closed(SDL_JoystickID id) {
-        if (pad != nullptr && SDL_GetGamepadID(pad) == id) {
-            SDL_CloseGamepad(pad);
-            pad = nullptr;
-        }
+        for (size_t i = 0; i < pads.size(); ++i)
+            if (SDL_GetGamepadID(pads[i]) == id) {
+                if (pad == pads[i]) pad = nullptr;
+                SDL_CloseGamepad(pads[i]);
+                pads.erase(pads.begin() + static_cast<std::ptrdiff_t>(i));
+                break;
+            }
+        if (pad == nullptr && !pads.empty()) pad = pads.front();
+    }
+    controls::PadStyle style() const {
+        return pad != nullptr ? controls::pad_style(SDL_GetGamepadName(pad) != nullptr ? SDL_GetGamepadName(pad) : "") : controls::PadStyle::kPlayStation;
+    }
+
+    void capture(SDL_Window* window, bool on) {
+        if (captured == on) return;
+        SDL_SetWindowRelativeMouseMode(window, on);
+        captured = on;
+        mouse_x = mouse_y = 0.0f;
     }
 
     // The game's vibration on the gamepad: the DualShock's big motor (0..255) the low-frequency rumble, its small one (on / off) the
@@ -444,8 +470,15 @@ struct Input {
     rc::PadMotors motors;
     std::uint64_t rumble_at = 0, small_at = 0, big_at = 0;
     std::uint8_t big_held = 0;
+    SDL_Gamepad* rumbled = nullptr;
     void rumble(const rc::PadMotors& m, bool on) {
         if (pad == nullptr) return;
+        if (rumbled != nullptr && rumbled != pad) {  // (the pad changed: the old one stilled)
+            for (SDL_Gamepad* g : pads)
+                if (g == rumbled) SDL_RumbleGamepad(g, 0, 0, 0);
+            motors = rc::PadMotors{};
+        }
+        rumbled = pad;
         const std::uint64_t now = SDL_GetTicks();
         if (m.small) small_at = now;
         if (m.big != 0) {
@@ -464,53 +497,59 @@ struct Input {
         SDL_RumbleGamepad(pad, static_cast<Uint16>(want.big * 257), want.small ? 0xc000 : 0, want.small || want.big != 0 ? 250 : 0);
     }
 
-    static std::uint8_t axis(Sint16 v) { return static_cast<std::uint8_t>((static_cast<int>(v) + 32768) >> 8); }
-
-    rc::PadState state(bool keys_free) const {
-        rc::PadState s;
-        s.connected = true;
-        const bool* k = SDL_GetKeyboardState(nullptr);
-        auto key = [&](SDL_Scancode c) { return keys_free && k[c]; };
-        struct Map { SDL_Scancode c; std::uint16_t b; };
-        static const Map keys[] = {
-            {SDL_SCANCODE_SPACE, rc::kPadCross}, {SDL_SCANCODE_J, rc::kPadSquare}, {SDL_SCANCODE_L, rc::kPadCircle},
-            {SDL_SCANCODE_I, rc::kPadTriangle}, {SDL_SCANCODE_LSHIFT, rc::kPadR1}, {SDL_SCANCODE_LCTRL, rc::kPadL1},
-            {SDL_SCANCODE_Q, rc::kPadL2}, {SDL_SCANCODE_E, rc::kPadR2}, {SDL_SCANCODE_RETURN, rc::kPadStart},
-            {SDL_SCANCODE_ESCAPE, rc::kPadStart},
-            {SDL_SCANCODE_TAB, rc::kPadSelect}, {SDL_SCANCODE_1, rc::kPadUp}, {SDL_SCANCODE_2, rc::kPadRight},
-            {SDL_SCANCODE_3, rc::kPadDown}, {SDL_SCANCODE_4, rc::kPadLeft},
+    // The devices now (dt_ms since the last frame: the mouse's movement taken to a game frame's, 1/60 s). keys_free /
+    // mouse_free: the debug tools' window does not have them.
+    controls::HostState sample(bool keys_free, bool mouse_free, double dt_ms) {
+        controls::HostState s;
+        if (keys_free) {
+            int n = 0;
+            const bool* k = SDL_GetKeyboardState(&n);
+            for (int i = 0; i < n && i < static_cast<int>(s.keys.size()); ++i) s.keys[i] = k[i];
+        }
+        const SDL_MouseButtonFlags mb = SDL_GetMouseState(nullptr, nullptr);
+        if (swallow_click && mb == 0) swallow_click = false;
+        if (mouse_free && !swallow_click)
+            for (int i = 0; i < controls::kMouseButtonCodes; ++i) s.mouse_buttons[i] = (mb & SDL_BUTTON_MASK(i + 1)) != 0;
+        if (captured && dt_ms > 0.0) {
+            const float k = static_cast<float>((1000.0 / 60.0) / std::max(dt_ms, 1.0));
+            s.mouse_dx = mouse_x * k;
+            s.mouse_dy = mouse_y * k;
+        }
+        mouse_x = mouse_y = 0.0f;
+        static const SDL_GamepadButton kButtons[controls::kPadButtonCodes] = {
+            SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
+            SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_BACK,
+            SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_GUIDE, SDL_GAMEPAD_BUTTON_LEFT_STICK,
+            SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+            SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
         };
-        for (const Map& m : keys)
-            if (key(m.c)) s.buttons |= m.b;
-        auto stick = [](bool neg, bool pos) -> std::uint8_t { return neg == pos ? 0x80 : neg ? 0x00 : 0xff; };
-        s.lx = stick(key(SDL_SCANCODE_A), key(SDL_SCANCODE_D));
-        s.ly = stick(key(SDL_SCANCODE_W), key(SDL_SCANCODE_S));
-        s.rx = stick(key(SDL_SCANCODE_LEFT), key(SDL_SCANCODE_RIGHT));
-        s.ry = stick(key(SDL_SCANCODE_UP), key(SDL_SCANCODE_DOWN));
-        if (pad != nullptr) {
-            struct PMap { SDL_GamepadButton g; std::uint16_t b; };
-            static const PMap buttons[] = {
-                {SDL_GAMEPAD_BUTTON_SOUTH, rc::kPadCross}, {SDL_GAMEPAD_BUTTON_EAST, rc::kPadCircle},
-                {SDL_GAMEPAD_BUTTON_WEST, rc::kPadSquare}, {SDL_GAMEPAD_BUTTON_NORTH, rc::kPadTriangle},
-                {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, rc::kPadL1}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, rc::kPadR1},
-                {SDL_GAMEPAD_BUTTON_START, rc::kPadStart}, {SDL_GAMEPAD_BUTTON_BACK, rc::kPadSelect},
-                {SDL_GAMEPAD_BUTTON_LEFT_STICK, rc::kPadL3}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, rc::kPadR3},
-                {SDL_GAMEPAD_BUTTON_DPAD_UP, rc::kPadUp}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, rc::kPadRight},
-                {SDL_GAMEPAD_BUTTON_DPAD_DOWN, rc::kPadDown}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, rc::kPadLeft},
-            };
-            for (const PMap& m : buttons)
-                if (SDL_GetGamepadButton(pad, m.g)) s.buttons |= m.b;
-            if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000) s.buttons |= rc::kPadL2;
-            if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000) s.buttons |= rc::kPadR2;
-            auto merge = [](std::uint8_t& dst, Sint16 v) {
-                if (v > 6000 || v < -6000) dst = axis(v);  // (a dead zone: the keyboard's value otherwise)
-            };
-            merge(s.lx, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX));
-            merge(s.ly, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY));
-            merge(s.rx, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX));
-            merge(s.ry, SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY));
+        static const SDL_GamepadAxis kAxes[controls::kPadAxisCodes] = {
+            SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY,
+            SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+        };
+        for (SDL_Gamepad* g : pads) {
+            bool b[controls::kPadButtonCodes];
+            float a[controls::kPadAxisCodes];
+            for (int i = 0; i < controls::kPadButtonCodes; ++i) b[i] = SDL_GetGamepadButton(g, kButtons[i]);
+            for (int i = 0; i < controls::kPadAxisCodes; ++i) {
+                const float v = static_cast<float>(SDL_GetGamepadAxis(g, kAxes[i])) / 32767.0f;
+                a[i] = i >= controls::kAxisLeftTrigger ? std::clamp(v, 0.0f, 1.0f) * 2.0f - 1.0f : std::clamp(v, -1.0f, 1.0f);
+            }
+            if (controls::pad_held(b, a)) pad = g;  // (the one last used)
+            controls::merge_pad(s, b, a);
         }
         return s;
+    }
+
+    static rc::PadState to_pad(const controls::PadOutput& o) {
+        rc::PadState p;
+        p.connected = true;
+        p.buttons = o.held;
+        p.lx = controls::axis_byte(o.lx);
+        p.ly = controls::axis_byte(o.ly);
+        p.rx = controls::axis_byte(o.rx);
+        p.ry = controls::axis_byte(o.ry);
+        return p;
     }
 };
 #endif
@@ -687,6 +726,7 @@ int run(const Options& opt) {
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
+            ControlsMenu controls_menu;            // (Options > PC Controls: the same)
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
@@ -722,13 +762,13 @@ int run(const Options& opt) {
                 } else if (const std::filesystem::path d = platform::data_dir(); !d.empty()) {
                     progress_enable((d / "progress.json").string());
                 }
-                graphics_menu.attach();  // (Options > Graphics in the game's pause menu)
+                graphics_menu.attach({controls_menu.page()});  // (Options > Display, Graphics, PC Controls in the game's pause menu)
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
                     status = 1;
                     game.reset();
                 }
-                input.open_first();
+                input.open_all();
             }
             if (game) {  // the player's changes in the game's Options > Graphics, once a frame
                 overlay.add_draw_hook([&graphics_menu, apply_settings] {
@@ -820,8 +860,27 @@ int run(const Options& opt) {
                     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
                     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2); break;
 #ifdef RAC2_HAVE_GAME
-                    case SDL_EVENT_GAMEPAD_ADDED: input.open_first(); break;
+                    case SDL_EVENT_GAMEPAD_ADDED: input.open_all(); break;
                     case SDL_EVENT_GAMEPAD_REMOVED: input.closed(e.gdevice.which); break;
+                    case SDL_EVENT_MOUSE_MOTION:
+                        if (input.captured) {
+                            input.mouse_x += e.motion.xrel;
+                            input.mouse_y += e.motion.yrel;
+                        }
+                        break;
+                    case SDL_EVENT_MOUSE_BUTTON_DOWN: {  // Mouse Look: a click in the window captures the cursor (that click not the game's)
+                        const controls::Bindings& cb = controls_menu.bindings();
+                        bool tools = false;
+#ifdef RAC2_DEVTOOLS
+                        tools = devtools::open();
+#endif
+                        if (game && !input.captured && cb.mouse_look && controls::uses_mouse_axes(cb) && !tools && !ImGui::GetIO().WantCaptureMouse) {
+                            input.capture(window, true);
+                            input.swallow_click = true;
+                        }
+                        break;
+                    }
+                    case SDL_EVENT_WINDOW_FOCUS_LOST: input.capture(window, false); break;
 #endif
                     case SDL_EVENT_KEY_DOWN:
 #ifdef RAC2_DEVTOOLS
@@ -853,7 +912,18 @@ int run(const Options& opt) {
                 }
 #ifdef RAC2_HAVE_GAME
                 if (game) {
-                    rc::PadState pad = input.state(!ImGui::GetIO().WantCaptureKeyboard);
+                    static std::uint64_t last_ns = SDL_GetTicksNS();
+                    const std::uint64_t now_ns = SDL_GetTicksNS();
+                    const double dt_ms = static_cast<double>(now_ns - last_ns) / 1.0e6;
+                    last_ns = now_ns;
+                    bool tools = false;
+#ifdef RAC2_DEVTOOLS
+                    tools = devtools::open();
+#endif
+                    if (tools || !controls_menu.bindings().mouse_look) input.capture(window, false);  // (the debug tools take the cursor)
+                    const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms);
+                    const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
+                    rc::PadState pad = Input::to_pad(remapping ? controls::PadOutput{} : controls::compute(controls_menu.bindings(), hs));
 #ifdef RAC2_DEVTOOLS
                     if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};

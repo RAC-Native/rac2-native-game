@@ -11,6 +11,7 @@
 
 #include "host/settings.h"
 
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -24,8 +25,8 @@ class GraphicsMenu {
 public:
     explicit GraphicsMenu(Settings& settings);
 
-    // The pages shown in the game's menu (rc::menu_set_pages), before the game runs.
-    void attach();
+    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them, before the game runs.
+    void attach(std::initializer_list<const rc::MenuPage*> more = {});
 
     // (host thread, once a frame) The player's changes applied to the settings: true when one changed (the caller
     // applies and saves them). The settings as they are now, and the displays' names (the Monitor row's values), go to
