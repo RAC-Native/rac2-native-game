@@ -13,7 +13,7 @@ the original code in an R5900 interpreter (the oracle), can replace generated fu
 
 **Status:** the game is playable on macOS arm64, from the boot to every level, with audio and the FMV movies, at 1x
 to 4x resolution. Linux (arm64 and x86-64) builds and runs headless; the window on Linux is not tested yet. See
-[Plan](docs/plan.md).
+[Plan](docs/plan.md). On Windows, the GS Replica has pacing issues (main). The MRP Rendering branch (native-port-main) is stable with a few visual bugs and some inconsistencies with Slim Cognito mods, however the game is so far still finishable from start to end.
 
 ## Legal
 
