@@ -128,6 +128,15 @@ shrubs' far variants alone, `RAC2_LOD_PARTS=30`); Aranos (a corridor) 0.03 .. 0.
 The cost is on the CPU's side: more of the world's and the mobys' chains for the VU1 stage, the replica's register work and the
 drawing thread. (rac1-native's table, docs/rendering.md there: 5120 x 1440 at the highest level of detail, 40 to 60 fps.)
 
+**The packet buffer's room** (2026-11-06): the mobys' far meshes scaled with no check made the moby loop fill the frame's packet buffer
+to its own limit (64 KB before the end), the nearer meshes larger and their textures others to upload; the texture uploads' chain
+after it then ran past the buffer's end -- a DIRECT's IMAGE tag with its data never sent, the GIF reading what followed as pixels and
+the pixels as tags. Level 17 at Maximum (the ship's pad, vsync 3,034): the GS's memory garbage, then length_error; levels 3 and 6
+froze. The far meshes now keep the game's distances past the room the draw distance already kept (, 256 KB); levels 3, 6 and
+17 at Maximum run on (: on level 17, 30,786 far meshes scaled and 14,022 not, for the room, in 600 vsyncs). The GIF
+now keeps a tag in progress per path (: a VU1 kick, VIF1's DIRECT, the GIF channel), as the GIF does, and an upload
+whose bytes fall outside the memory is not handed to the drawing.
+
 ## The VU1 stage and the MRP reader (2026-11-02)
 
 In the MRP's frame the GS replica draws nothing: the GS stage's thread is the MRP's reader (the GIF data read by `chain_2d`, the

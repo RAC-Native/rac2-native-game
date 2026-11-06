@@ -263,16 +263,24 @@ public:
     // (host, the MRP) a tie instance's packet read as its template's plan says (mrp::TiePlan): the A+D writes, a primitive of
     // type 9 per group of strips. Only with the runs to a sink (set_batch_runs, set_primitive_sink): tie_ok().
     void tie_draw(const std::shared_ptr<const mrp::TieDraw>& d, uint32_t start);
-    bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && tag_left_ == 0; }
+    bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && (tag_path_ == 0 ? tag_left_ : path_tags_[0].left) == 0; }
     // (host, the MRP) a tfrag record's packets read as its layout says (mrp::TfragLayout): the texture switches' A+D writes and
     // the strips' PRIM, a primitive of type 10 per group (with tie_ok() only)
     void tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& d, uint32_t start);
     void gif_kicked(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
         vu_kick_ = vu;
         vu_start_ = start;
+        gif_path_ = !vu && start == kGifPath2 ? 1 : 2;
         gif(p, qwc);
+        gif_path_ = 2;
         vu_kick_ = false;
     }
+    // (GifOut's `start` for VIF1's DIRECT data: PATH2, not the GIF channel's PATH3)
+    static constexpr uint32_t kGifPath2 = 0xffffffffu;
+    // the GIF path the tag being read belongs to: 0 PATH1 (a VU1 program's kick), 1 PATH2 (VIF1's DIRECT), 2 PATH3 (the GIF channel).
+    // Each path has its own tag in progress, as on the GIF: a VU1 program's kick between a DIRECT's packets, or the GIF channel's,
+    // does not take over the tag another path left unfinished (one tag shared read the one's data as the other's)
+    int gif_tag_path() const { return vu_kick_ ? 0 : gif_path_; }
     // (host) a drawing changed the local memory's bytes [lo, hi): the textures read from them are decoded again
     void note_drawn(uint32_t lo, uint32_t hi);
     // A texel of the texture TEX0 `tex0` (CLUT applied, TEXA for 16/24 bit): RGBA, alpha raw (0x80 = 1).
@@ -362,6 +370,20 @@ private:
     // the GIF tag in progress (its data left: quadwords, or REGLIST double words)
     uint32_t tag_left_ = 0, tag_flg_ = 0, tag_nreg_ = 1, tag_reg_ = 0;
     uint64_t tag_regs_ = 0;
+    // (the tags of the paths not being read: tag_* above are path tag_path_'s; gif() swaps them)
+    struct PathTag {
+        uint32_t left = 0, flg = 0, nreg = 1, reg = 0;
+        uint64_t regs = 0;
+    };
+    PathTag path_tags_[3];
+    int tag_path_ = 2, gif_path_ = 2;
+    void gif_switch_path(int path) {
+        if (path == tag_path_) return;
+        path_tags_[tag_path_] = {tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_};
+        const PathTag& t = path_tags_[path];
+        tag_left_ = t.left, tag_flg_ = t.flg, tag_nreg_ = t.nreg, tag_reg_ = t.reg, tag_regs_ = t.regs;
+        tag_path_ = path;
+    }
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)

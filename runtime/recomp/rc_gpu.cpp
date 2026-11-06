@@ -634,6 +634,13 @@ void upload_bytes_handed() {
     UploadOpen& u = g_upload_open;
     if (!u.open) return;
     u.open = false;
+    if (u.hi <= u.lo || u.hi > 0x400000u) {  // (an empty or wrong range: nothing to hand on -- it threw length_error, level 17)
+        static int logged = 0;
+        if (logged++ < 4)
+            std::fprintf(stderr, "[gs] an upload's bytes %x..%x (bp %x bw %u psm %x at %u,%u %ux%u): not handed on\n", u.lo, u.hi, u.a[0], u.a[1], u.a[2],
+                         u.a[3], u.a[4], u.a[5], u.a[6]);
+        return;
+    }
     const uint8_t* mem = gs::gs_global().vram();
     if (!g_gs_thread.split()) {
         g_backend->upload_bytes(gs::gs_global(), u.lo, mem + u.lo, u.hi - u.lo);

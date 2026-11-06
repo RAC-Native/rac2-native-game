@@ -2069,6 +2069,7 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
 // GIF data, a quadword at a time: a tag and its data may arrive in separate transfers (an
 // IMAGE tag in a CNT, its pixels in the next REF), so the tag in progress is kept.
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
+    gif_switch_path(gif_tag_path());
     if (mirror_ != nullptr) mirror_->gif(p, qwc);
     if (world_gif_ != nullptr) world_gif_(p, qwc);
     reading_gif_ = true;
@@ -2200,8 +2201,13 @@ void Gs::vif_stream(const uint8_t* p, uint32_t n, bool) {
             const uint32_t q = imm == 0 ? 65536 : imm;
             i = (i + 15) & ~15u;
             const uint32_t take = std::min(q * 16, n - std::min(n, i));
-            if (gif_out_ != nullptr) gif_out_(p + i, take / 16, false, 0);
-            else gif(p + i, take / 16);
+            if (gif_out_ != nullptr) {
+                gif_out_(p + i, take / 16, false, kGifPath2);
+            } else {
+                gif_path_ = 1;
+                gif(p + i, take / 16);
+                gif_path_ = 2;
+            }
             i += q * 16;
         } else {  // the VU1 side (cycle, masks, UNPACK, MPG, double buffer, program starts)
             vu1::Vu1& vu = vu1::vu1_global();
@@ -2315,6 +2321,8 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
         std::vector<uint8_t> xpend;
         uint32_t tag_left, tag_flg, tag_nreg, tag_reg;
         uint64_t tag_regs;
+        PathTag paths[3];
+        int tag_path;
         uint32_t cl, wl;
     };
     std::unique_ptr<GsSaved> gs_saved;
@@ -2331,7 +2339,8 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
             vu_saved = vu1::vu1_global();
             vundo_.clear();
             vundo_on_ = true;
-            gs_saved.reset(new GsSaved{{}, cur_, queue_, xfer_, xx_, xy_, xpend_, tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_, vif_cl_, vif_wl_});
+            gs_saved.reset(new GsSaved{{}, cur_, queue_, xfer_, xx_, xy_, xpend_, tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_,
+                                       {path_tags_[0], path_tags_[1], path_tags_[2]}, tag_path_, vif_cl_, vif_wl_});
             std::memcpy(gs_saved->regs, regs_, sizeof regs_);
             in_sub = sub_wide_ = true;
             sub_prims0_ = prims_.size();
@@ -2359,6 +2368,8 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
             tag_nreg_ = g.tag_nreg;
             tag_reg_ = g.tag_reg;
             tag_regs_ = g.tag_regs;
+            for (int k = 0; k < 3; ++k) path_tags_[k] = g.paths[k];
+            tag_path_ = g.tag_path;
             vif_cl_ = g.cl;
             vif_wl_ = g.wl;
             in_sub = sub_wide_ = false;
@@ -2608,7 +2619,8 @@ std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t 
     const bool b16 = psm == 0x02 || psm == 0x0a;
     if (!(b32 || b16 || psm == 0x13 || psm == 0x14)) {  // (depth: by pages, 64 x 32 or 64 x 64 pixels)
         const uint32_t ph = psm == 0x32 || psm == 0x3a ? 64 : 32, ppr = std::max(1u, bw);
-        return {bp * 256 + y / ph * ppr * 8192, std::min(VRAM, bp * 256 + (y + h + ph - 1) / ph * ppr * 8192)};
+        // (both bounds inside the memory: a base past its end made the range end before it began)
+        return {std::min(VRAM, bp * 256 + y / ph * ppr * 8192), std::min(VRAM, bp * 256 + (y + h + ph - 1) / ph * ppr * 8192)};
     }
     // (a block: 8 x 8 pixels for 32 bits, 16 x 8 for 16, 16 x 16 for T8, 32 x 16 for T4)
     const uint32_t bwp = b32 ? 8 : b16 || psm == 0x13 ? 16 : 32, bhp = b32 || b16 ? 8 : 16;
@@ -2625,7 +2637,7 @@ std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t 
             lo = std::min(lo, a);
             hi = std::max(hi, a + 256);
         }
-    return {lo, hi};
+    return {std::min(lo, VRAM), std::min(hi, VRAM)};
 }
 
 void set_store_image_hook(StoreImageHook hook) { g_store_image_hook = hook; }

@@ -38,9 +38,11 @@ public:
         cur_ = gs::Vertex{};
         queue_.clear();
         left_ = 0;
+        for (PathTag& t : paths_) t = PathTag{};
     }
     void data(gs::Gs& gs, const uint8_t* p, uint32_t qwc, bool vu) override {
         vu_ = vu;
+        switch_path(gs.gif_tag_path());
         for (uint32_t i = 0; i < qwc; ++i) {
             const uint8_t* q = p + 16 * i;
             if (left_ == 0) {  // a tag: PRE's PRIM, the data's size (PACKED nloop x nreg quadwords, REGLIST double words, IMAGE quadwords)
@@ -256,6 +258,20 @@ private:
     std::vector<gs::Vertex> queue_;
     uint32_t left_ = 0, flg_ = 0, nreg_ = 1, reg_ = 0;
     uint64_t regs_list_ = 0;
+    // (each GIF path's tag in progress, as the replica's -- Gs::gif_tag_path --: left_ .. regs_list_ are path_'s)
+    struct PathTag {
+        uint32_t left = 0, flg = 0, nreg = 1, reg = 0;
+        uint64_t regs = 0;
+    };
+    PathTag paths_[3];
+    int path_ = 2;
+    void switch_path(int path) {
+        if (path == path_) return;
+        paths_[path_] = {left_, flg_, nreg_, reg_, regs_list_};
+        const PathTag& t = paths_[path];
+        left_ = t.left, flg_ = t.flg, nreg_ = t.nreg, reg_ = t.reg, regs_list_ = t.regs;
+        path_ = path;
+    }
     bool vu_ = false, record_ = false;
     gs::Primitive p_;
     std::vector<gs::Vertex> fv_;

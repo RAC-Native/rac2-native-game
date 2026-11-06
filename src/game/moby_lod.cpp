@@ -166,6 +166,14 @@ void moby_lod_reset() {
 // orig: (host) 0x30e198, after lbu at,0x62(s8): at the far mesh's distance, t7 the class levels' (+0x63, 0: none)
 void moby_lod_far(Ctx& c) {
     if (g_loop.s == 1.0f || (lod_parts() & 1u) == 0) return;
+    // (the nearer meshes are larger packets, and other textures to upload: past the room, the game's distances -- the loop
+    // stops 64 KB before the buffer's end, what the frame's texture uploads after it have; at Maximum on level 17 the mobys
+    // filled it and the uploads' chain ran past the buffer's end, the GIF data then garbage -- a freeze, then length_error)
+    const uint32_t cur = c.r32(29), limit = static_cast<uint32_t>(c.gpr[29].hi);  // (sp: the cursor, its high half the limit)
+    if (limit < cur || limit - cur < kRoom) {
+        ++g_st.room;
+        return;
+    }
     const int32_t at = static_cast<int32_t>(c.gpr[1].lo), t7 = static_cast<int32_t>(c.gpr[15].lo);
     // (0: the far mesh at any distance, kept)
     if (at > 0) c.gpr[1].lo = static_cast<uint64_t>(static_cast<int64_t>(scaled(at, g_loop.s)));
