@@ -164,8 +164,24 @@ bool world_asset_geometry(TieTemplate& t, WorldAssetRef& ref) {
     return true;
 }
 
+const formats::Texture* world_group_texture_find(const TieTemplate& t, uint32_t group, uint64_t& id);
+
 const formats::Texture* world_group_texture(const TieTemplate& t, uint32_t group, uint64_t& id) {
     if (group >= t.group_tex.size() || t.group_tex[group] == 0) return nullptr;
+    // (found once per template and group -- the textures are never freed --: the lock below each group drawn was 8 % of the drawing
+    // thread on level 1, shared with the templates' geometry the VU1 stage asks for)
+    if (t.group_tex_found.size() != t.group_tex.size()) t.group_tex_found.assign(t.group_tex.size(), {nullptr, UINT64_MAX});
+    auto& found = t.group_tex_found[group];
+    if (found.second != UINT64_MAX) {
+        id = found.second;
+        return static_cast<const formats::Texture*>(found.first);
+    }
+    const formats::Texture* tx = world_group_texture_find(t, group, id);
+    found = {tx, tx != nullptr ? id : 0};
+    return tx;
+}
+
+const formats::Texture* world_group_texture_find(const TieTemplate& t, uint32_t group, uint64_t& id) {
     const uint32_t k = t.group_tex[group] - 1;
     const uint16_t file = static_cast<uint16_t>(k >> 16);  // (kind << 8 | level)
     const uint32_t index = k & 0xffff;

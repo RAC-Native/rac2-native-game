@@ -117,6 +117,8 @@ struct TieTemplate {
     int32_t asset_class = -1;
     // (and per plan group its texture, the class's: (kind << 24 | level << 16 | the level's tie / shrub texture) + 1; 0 none)
     std::vector<uint32_t> group_tex;
+    // (world_group_texture's, found once per group: the texture and its id; id UINT64_MAX not looked up yet. The drawing's thread only)
+    mutable std::vector<std::pair<const void*, uint64_t>> group_tex_found;
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
@@ -160,8 +162,8 @@ struct TieDraw {
     // reference's, for the checks)
     std::shared_ptr<const MobyNativeChunk> native;
     std::shared_ptr<MobyLight> lit;  // (a moby chunk's lighting left to the GPU; null: `col` the colours)
-    // (the drawing's thread: `col`'s alphas' lowest | highest << 8, worked out by the first primitive that asks -- each of the instance's
-    // primitives asked again, 6 % of that thread; UINT32_MAX: not yet)
+    // (`col`'s alphas' lowest | highest << 8: the GS stage's, as it copies `col` in (rc_gpu.cpp tie_col_alpha), or the drawing's first
+    // primitive that asks; UINT32_MAX: not yet)
     mutable uint32_t col_alpha = UINT32_MAX;
 };
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on

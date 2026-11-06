@@ -436,11 +436,11 @@ void DrawStage::run() {
                 } else {
                     g_backend->draw(gs, p);
                 }
-                p.tex.reset();
-                for (auto& m : p.mip_tex) m.reset();
-                // (the instances' records are not let go here, on this thread, from the GS stage's heap -- a quarter of this thread's
-                // samples on level 1, the heap's lock between the two --: a TieDraw by tie_keep, a TfragDraw where the GS stage fills
-                // this item again, it.p = ...)
+                // (nothing let go here: the instances' records are not freed on this thread from the GS stage's heap -- a quarter of
+                // this thread's samples on level 1, the heap's lock between the two --, a TieDraw given back by tie_keep, a TfragDraw
+                // where the GS stage fills this item again, it.p = ...; nor the textures' counts taken down here that the GS stage took
+                // up -- the same count's cache line between the two threads, 16 % of this one on level 1 --: the GS stage's it.p = ...
+                // too)
                 break;
             }
             case kUpload: {
@@ -463,10 +463,12 @@ void DrawStage::run() {
                 break;
             }
             }
-            // (one more done: a transfer waiting for it woken)
+            // (one more done: a transfer waiting for it woken. A release store, not a full fence each item -- it waited for this item's
+            // writes into the GPU's buffers, 12 % of this thread on level 1: a waiter that sets want_ just as this reads it is woken
+            // at the batch's end instead, done_cv_ under m_ there)
             const uint64_t d = done_.load(std::memory_order_relaxed) + 1;
-            done_.store(d, std::memory_order_seq_cst);
-            if (const uint64_t w = want_.load(std::memory_order_seq_cst); w != 0 && d >= w) {
+            done_.store(d, std::memory_order_release);
+            if (const uint64_t w = want_.load(std::memory_order_acquire); w != 0 && d >= w) {
                 { std::lock_guard<std::mutex> lock(m_); }
                 done_cv_.notify_all();
             }
@@ -1025,6 +1027,17 @@ TieDrawPool& tie_draw_pool() {
     return *pool;
 }
 
+// the record's colours' alpha bounds (TieDraw::col_alpha), worked out here as they are copied in -- by the drawing's thread on its
+// first primitive, the colours cold there, it was 14 % of that thread on level 1
+void tie_col_alpha(mrp::TieDraw& d) {
+    uint32_t lo = 255, hi = 0;
+    for (const uint32_t c : d.col) {
+        lo = std::min(lo, c >> 24);
+        hi = std::max(hi, c >> 24);
+    }
+    d.col_alpha = lo | hi << 8;
+}
+
 TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     static uint64_t serial = 0;
     auto in = tie_draw_pool().get();
@@ -1041,6 +1054,7 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     const size_t nv = std::min(in->t->verts.size(), static_cast<size_t>(qwc - 5) * 4);
     in->col.assign(in->t->verts.size(), 0);
     std::memcpy(in->col.data(), d + 5 * 16, nv * 4);
+    tie_col_alpha(*in);
     return in;
 }
 
@@ -1109,6 +1123,7 @@ TieDrawPtr moby_get(const uint8_t* d) {
     std::memcpy(in->mv.data(), d + 8 * 16, n * 32);
     in->col.resize(n);
     std::memcpy(in->col.data(), d + 8 * 16 + n * 32, n * 4);
+    tie_col_alpha(*in);
     if (head[31] != 0) {
         const uint8_t* l = d + 8 * 16 + n * 32 + (n + 3) / 4 * 16;
         in->lit = std::make_shared<mrp::MobyLight>();
@@ -1332,8 +1347,13 @@ struct TieKept {
 std::deque<TieKept> g_tie_kept;
 void tie_keep(TieDrawPtr&& d) {
     if (!g_gs_thread.split()) return;  // (drawn as they were made)
-    const uint64_t done = g_gs_thread.draw_.done();
-    while (!g_tie_kept.empty() && g_tie_kept.front().made <= done) g_tie_kept.pop_front();
+    // (the drawing's count asked once in 256 records: it is written by the drawing's thread for each item, and asked for each record
+    // it went back and forth between the two threads' caches -- 13 % of the drawing's thread on level 1)
+    static uint32_t n = 0;
+    if ((++n & 255) == 0) {
+        const uint64_t done = g_gs_thread.draw_.done();
+        while (!g_tie_kept.empty() && g_tie_kept.front().made <= done) g_tie_kept.pop_front();
+    }
     g_tie_kept.push_back({g_gs_thread.draw_.made(), std::move(d)});
 }
 

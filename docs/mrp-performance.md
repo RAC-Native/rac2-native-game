@@ -386,3 +386,16 @@ control block); a primitive holds its record by a plain pointer (Primitive::tie)
 has drawn their items (`tie_keep`, by the items' count) and gives them back there; a record is emptied when it is taken again (one
 cache miss, not two). Level 1, the reader's samples: Gs::tie_draw 55 -> 33 %, the record's release 12 -> 3 %; the reader now waits
 15 % of the time. The pictures the same, byte for byte.
+
+**The drawing thread's shared lines** (2026-11-06, level 1's drawing thread, shares of its samples): what the two threads both
+wrote, each item or group, went back and forth between their caches. Cut:
+- the textures' counts: the GS stage counted a primitive's texture up, the drawing's thread down after drawing it (16 %): the item
+  keeps its references until the GS stage fills it again (`it.p = ...`), counted down there;
+- the item counter `done_`: stored with a full fence each item (12 %, the fence waiting for the item's writes into the GPU's
+  buffers) -- a release store now (a waiter missed is woken at the batch's end, under the lock) --, and read by `tie_keep` for each
+  record (13 %) -- now once in 256;
+- `world_group_texture`'s lock, each group (8 %, shared with the templates' geometry the VU1 stage loads): its texture found once per
+  template and group (`TieTemplate::group_tex_found`);
+- a record's colours' alpha bounds worked out by the GS stage as it copies them in (`tie_col_alpha`), not by the drawing's first
+  primitive.
+The pictures the same, byte for byte. (Times not measured: the machine was loaded by other projects' code generation, load 20 .. 29.)
