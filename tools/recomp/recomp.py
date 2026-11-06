@@ -735,6 +735,8 @@ def cop2_inline(w):
         return None
     u = w & 0x1ffffff
     fn = u & 63
+    if (fn & 0x3c) == 0x3c and ((u & 3) | ((u >> 4) & 0x7c)) == 0x2e:  # OPMULA: cop2_fast's, or rc::cop2
+        return cop2_fast(u)
     if (fn & 0x3c) == 0x3c:
         op2 = (u & 3) | ((u >> 4) & 0x7c)
         if op2 == 0x2f:  # VNOP
@@ -774,6 +776,18 @@ def cop2_fast(u):
     The lane-by-lane form was about a tenth of the game's thread (level 4: macw, status). RAC2_RECOMP_COP2_LANES=1: that form (testing)"""
     if os.environ.get("RAC2_RECOMP_COP2_LANES"):
         return None
+    dest, ft, fs, fd, fn = (u >> 21) & 15, (u >> 16) & 31, (u >> 11) & 31, (u >> 6) & 31, u & 63
+    op2 = (fd << 2) | (fn & 3)
+    # OPMSUB (fd.xyz = ACC - fs.yzx * ft.zxy, w's flags cleared) and OPMULA (ACC.xyz = fs.yzx * ft.zxy, w's flags kept): the cross
+    # product's halves, on four lanes too (OPMULA went through rc::cop2, OPMSUB lane by lane)
+    if dest == 0xe and ((fn == 0x2e and fd != 0) or ((fn & 0x3c) == 0x3c and op2 == 0x2e)):  # (OPMSUB to vf0: the old way)
+        a = "cop4(_mm_shuffle_epi32(ld4(s.vf[%d]), 0xc9))" % fs  # (y z x w)
+        b = "cop4(_mm_shuffle_epi32(ld4(s.vf[%d]), 0xd2))" % ft  # (z x y w)
+        if fn == 0x2e:
+            body = "const I4 a_ = %s; const I4 b_ = %s; const I4 c_ = cop4(ld4(s.acc)); const I4 r_ = fin_flags<7>(s, vsub(c_, vmul(a_, b_))); st4m<7>(s.vf[%d], r_);" % (a, b, fd)
+        else:
+            body = "const I4 a_ = %s; const I4 b_ = %s; const I4 r_ = fin_flags_keepw(s, vmul(a_, b_)); st4m<7>(s.acc, r_);" % (a, b)
+        return "{ VUState& s = rc::vu0_sync(); using namespace vun; %s }" % body
     import vu2cpp_fast
     out, _, _ = vu2cpp_fast.Gen.upper(None, u, set(), None, {}, 0, _FastBlock())
     if not out or out[0] != "{ // four lanes":

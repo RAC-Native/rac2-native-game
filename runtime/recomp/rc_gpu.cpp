@@ -527,14 +527,15 @@ public:
             wait_ns_ = drain_ns_ = 0;
         }
     }
-    void drain() {
+    // (draw: the drawing waited for too; not when what is read next is memory the drawing does not write)
+    void drain(bool draw = true) {
         if (!on_) return;
         RAC2_PROF_ZONE(kGameDrain);
         const auto t0 = std::chrono::steady_clock::now();
         first().flush();
         if (vu_on_) vu_.wait_idle();
         gs_.wait_idle();
-        if (draw_on_) draw_.wait_idle();
+        if (draw_on_ && draw) draw_.wait_idle();
         drain_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     }
     void stop() {
@@ -596,6 +597,9 @@ uint64_t hazard_item(const std::vector<Hazard>& v, uint32_t lo, uint32_t hi) {
 }
 std::vector<Target> g_targets;
 std::vector<Hazard> g_reread;  // (since the drawing was last idle) the textures and CLUTs it may read
+// (the GS stage's: whether the last image read from the memory -- the store hook -- was of rows the drawing may write; when not, the
+// game's read of it waits for the GS stage alone)
+std::atomic<bool> g_store_drawn{true};
 bool g_download = false;  // (since the drawing was last idle) it may download a target to the memory (one made or grown)
 uint64_t g_download_item = 0;  // (g_download) the last item that may
 std::vector<Hazard> g_dl_rows;  // (since the drawing was last idle) the targets' rows it may download for a texture
@@ -1912,6 +1916,17 @@ void gpu_install() {
                 return;
             }
             upload_bytes_handed();
+            // (a read of memory no target holds -- the depth the lens flares test, each frame --: the drawing writes nothing there, so
+            // neither it nor the GPU is waited for; the game's read of it then waits for this thread alone, link.read below. It
+            // waited for the drawing, the GPU too, each frame: 13 % of the game's thread on level 7)
+            const uint64_t pos = gs::gs_global().reg(0x51), trx = gs::gs_global().reg(0x52);
+            const auto [lo, hi] = gs::transfer_bytes(bp, bw, psm, static_cast<uint32_t>(pos & 0x7ff), static_cast<uint32_t>((pos >> 16) & 0x7ff),
+                                                     static_cast<uint32_t>(trx & 0xfff), static_cast<uint32_t>((trx >> 32) & 0xfff));
+            if (!in_target(lo, hi) && !g_download && hazard_item(g_dl_rows, lo, hi) == 0) {
+                g_store_drawn.store(false, std::memory_order_release);
+                return;
+            }
+            g_store_drawn.store(true, std::memory_order_release);
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kStore;
             it.a[0] = bp, it.a[1] = bw, it.a[2] = psm;
@@ -1996,11 +2011,12 @@ void gpu_install() {
         return gs::gs_global().finish_count();
     };
     link.read_pending = [] {
-        g_gs_thread.drain();
+        g_gs_thread.drain(g_store_drawn.load(std::memory_order_acquire));
         return gs::gs_global().image_read_pending();
     };
     link.read = [](uint8_t* dst, uint32_t qwc) {
-        g_gs_thread.drain();
+        g_gs_thread.drain(g_store_drawn.load(std::memory_order_acquire));
+        std::lock_guard<std::mutex> lock(g_mem_mu);  // (the drawing may be writing other rows of the memory meanwhile)
         return gs::gs_global().read_image(dst, qwc);
     };
     hw_set_gs_link(link);

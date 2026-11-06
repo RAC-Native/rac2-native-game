@@ -399,3 +399,13 @@ wrote, each item or group, went back and forth between their caches. Cut:
 - a record's colours' alpha bounds worked out by the GS stage as it copies them in (`tie_col_alpha`), not by the drawing's first
   primitive.
 The pictures the same, byte for byte. (Times not measured: the machine was loaded by other projects' code generation, load 20 .. 29.)
+
+**The game's thread on level 7** (2026-11-06, the machine idle): the last COP2 ops lane by lane -- OPMULA through rc::cop2, OPMSUB
+with `macw` -- now on four lanes too (`cop2_fast`; OPMULA keeps w's MAC flags, `fin_flags_keepw`; an OPMSUB into vf0 as before:
+the interpreter sets no flags there), proved against the interpreter (724 ops, 3,000 states each, 0 different at -O1 and -O2). And
+the image the game reads back each frame from the memory -- the lens flares' depth test, 16 x 8 of the Z buffer (`f_00126730`) --
+waited for the drawing and the GPU (the store hook, xfer_wait_idle) and again in the game's read (`drain`): memory no target
+holds is not the drawing's to write, so neither waits for it now (`g_store_drawn`); the game's thread waits for the GS stage alone
+(3.8 -> 3.4 ms a frame on level 7). The level's vsyncs a second the same within the machine's spread (56.0 both, three runs
+each); the pictures the same, byte for byte. Left on that thread: the GS stage's catch-up for that read, the DMA path, the
+hand ports' lane-by-lane VU0 code (`collision.cpp`, the world culls, `moby_joints.cpp`: `macw` / `status` 6 %), the skinning.
