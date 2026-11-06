@@ -55,6 +55,7 @@ constexpr std::uint64_t kMobyProgram = 0x7cd6461a1108d0efull, kMobyClipProgram =
 constexpr int kSlots = kGsSlots;
 constexpr int kPresent = 3;             // the published pictures' ring
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
+constexpr std::uint32_t kMrpRows = 512;   // an MRP target's (mrp_target)
 constexpr int kMaxScale = 5;            // the resolution's largest multiple (5: 3200 x 2240, 4K's rows covered)
 constexpr std::uint64_t kChunk = 4u << 20;
 enum : std::uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, Z32 = 0x30, Z24 = 0x31, Z16 = 0x32, Z16S = 0x3a };
@@ -835,7 +836,16 @@ Rt* GsCore::mrp_target(const Rt& like) {
     // (the 3D's targets at the Render Resolution; the 2D's at the window's)
     const float pc = !mrp_2d_native_ || mrp_3d_fbps_.count(like.fbp) != 0 ? mrp_pc_ : 1.0f;
     const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_ * pc)) : like.color->w;
-    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * pc * t.ky)) : like.color->h;
+    // (its rows: the game draws a frame buffer's first 448 at most -- the display's; 416 for the 3D, 256 for the ship's monitor --, so
+    // the MRP's target holds kMrpRows of the GS's 1024: half the memory -- 5120 x 3545 a target at 32:9 before, its copy and depth as
+    // large, the 2 GB of a Radeon 890M nearly full -- and of what a whole target's clear and copy cost. RAC2_MRP_ROWS=1024: as before)
+    static const std::uint32_t mrp_rows = [] {
+        const char* e = std::getenv("RAC2_MRP_ROWS");
+        return e != nullptr && std::atoi(e) > 0 ? std::min<std::uint32_t>(kRtRows, static_cast<std::uint32_t>(std::atoi(e))) : kMrpRows;
+    }();
+    // (the scale as the whole 1024 rows' image had it -- the same pixels --, the image only its first rows)
+    const std::uint32_t h_all = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * pc * t.ky)) : like.color->h;
+    const std::uint32_t h = mrp_sy_ > 0 ? (h_all * mrp_rows + kRtRows - 1) / kRtRows : h_all;
     if (t.rt == nullptr || t.rt->color->w != w || t.rt->color->h != h) {
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
@@ -856,7 +866,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
         t.rt->psm = like.psm;
         t.rt->rows = like.rows;
         t.rt->sx = static_cast<float>(w) / static_cast<float>(gw);
-        t.rt->sy = static_cast<float>(h) / static_cast<float>(kRtRows);
+        t.rt->sy = static_cast<float>(h_all) / static_cast<float>(kRtRows);
         t.rt->color = dev_->make_image(GsImageKind::MrpTarget, w, h);
         t.rt->copy = dev_->make_image(GsImageKind::Copy, std::max(w, gw), std::max(h, kRtRows));
         t.depth = dev_->make_image(caps_.ao ? GsImageKind::MrpDepth : GsImageKind::Depth, w, h);
@@ -2012,7 +2022,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     std::memset(&k, 0, sizeof k);
     GsPush& pu = k.push;
     pu.target[0] = 2.0f / static_cast<float>(fbw * 64);
-    pu.target[1] = 2.0f / static_cast<float>(kRtRows);
+    pu.target[1] = 2.0f * rt->sy / static_cast<float>(rt->color->h);  // (2 / the GS rows its image holds: an MRP target's fewer)
     pu.target[2] = zpsm == 0 ? 4294967295.0f : zpsm == 1 ? 16777215.0f : 65535.0f;
     k.tex = dummy_;
 

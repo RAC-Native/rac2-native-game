@@ -360,3 +360,10 @@ All levels but 18 (its GPU hang), the player's settings, the scripted pad, host 
 2 69.9, 3 62.5, 4 57.0, 5 77.8, 6 81.6, 7 56.1, 8 83.8, 9 61.6, 10 102.7, 11 60.7, 12 48.8, 13 63.4, 14 82.9, 15 96.6, 16 69.6,
 17 55.6, 19 54.7, 20 78.1, 21 58.1, 22 65.3, 23 94.1, 24 109.9, 25 145.7, 26 85.7 (level 1's after the change above, the rest
 before it; the machine not idle: another project's code generation beside the runs).
+
+**The MRP's targets: their first 512 GS rows** (`gs_core.cpp` `mrp_target`, 2026-11-06): a target was made as the GS's 1024 rows at
+the MRP's scale -- 5120 x 3545 at 32:9, its copy and its depth as large --, though the game draws a frame buffer's first 448 at most
+(416 the 3D, 256 the ship's monitor: levels 1, 17, Aranos). Now its image holds the first 512, at the same scale (the vertices'
+`target.y` from the image's rows). Level 4 at 5120 x 1440: this process's VRAM 879 -> 675 MB (the device's 1,792 -> 1,572 of 2,048);
+the GPU 14.72 -> 14.65 ms. The pictures: 0.002 .. 0.065 % of the pixels differ (the ambient occlusion's images' sizes), none visibly.
+`RAC2_MRP_ROWS=1024`: as before (testing).
