@@ -328,3 +328,14 @@ The four-lane COP2 ops were checked against the VU interpreter (`tools/recomp/co
 encoding, each dest mask, 3,000 random states with special floats each: 1,575 ops, 0 different, at -O1 and -O2). The pictures: the
 same, byte for byte, as the commit before (2560 x 720 at 32:9, LOD 100, AO 2: levels 1, 4, 22 every 300 vsyncs from 3,600, Aranos
 from 6,300; 15 of 15). Level 4 now: the drawing thread is the busiest (91 %), the GPU 14.7 ms, the game's code 12.0 ms.
+
+**The ties' templates' buffer, then** (`gs_core.cpp` `tie_base`): the world's templates on the GPU (`tie_tpl_`, 32 MB) were never
+taken out -- the templates are never freed, the levels' all add up --, and once it was full every template not in it was drawn on
+the CPU (`draw_tie_cpu`) for the rest of the session. Level 4 at LOD 100 filled it by vsync 3,900: its ties then made the drawing
+thread's spikes (that function 34 % of its samples between vsyncs 3,960 and 4,140, 6 % on average). Now 64 MB, and a slot that
+finds it full has it emptied at the next slot's start (the GPU idle, at most once in 120 slots). Level 4, host frames 3,601 ..
+4,200, the same load: 63.0 -> 69.0 vsyncs a second, the drawing's primitives 14.2 -> 12.4 ms (their worst frame 36.8 -> 28.4).
+`RAC2_MRP_TIE_TPL_MB=32 RAC2_MRP_TIE_TPL_EMPTY=0`: as before (its pictures the same as the commit before's, byte for byte). The
+pictures from vsync 3,900 on level 4 differ from before where those ties were the CPU's (6 .. 8 % of the pixels, by 16 or more
+0.01 .. 0.19 %: the thin edges' coverage); the other levels' are the same. A TieDraw's colours' alpha range is worked out once
+(`col_alpha`), not by each of its primitives.

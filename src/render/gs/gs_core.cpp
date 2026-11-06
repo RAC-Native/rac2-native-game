@@ -341,6 +341,22 @@ private:
     GsBuffer* tie_tpl_ = nullptr;
     std::uint64_t tie_tpl_off_ = 0;
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
+    // (tie_tpl_ holds every template drawn since it was last emptied -- they are never freed, the levels' all add up --: once full, a
+    // template not in it was drawn on the CPU for the rest of the session -- level 4 at LOD 100 filled it in 900 vsyncs, its ties then
+    // the drawing thread's spikes. Now a slot that found it full empties it at the next slot's start, the GPU idle, at most once
+    // in kTieTplEvery slots: a view whose templates do not fit still draws the rest on the CPU)
+    bool tie_tpl_full_ = false;
+    // (testing: RAC2_MRP_TIE_TPL_MB its size, 64 MB by default; RAC2_MRP_TIE_TPL_EMPTY=0 never emptied, as before)
+    static std::uint64_t tie_tpl_bytes() {
+        const char* e = std::getenv("RAC2_MRP_TIE_TPL_MB");
+        return static_cast<std::uint64_t>(e != nullptr && std::atoi(e) > 0 ? std::atoi(e) : 64) << 20;
+    }
+    const bool tie_tpl_empty_on_ = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_TPL_EMPTY");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    std::uint64_t tie_tpl_emptied_ = 0, st_tie_tpl_empties_ = 0;
+    static constexpr std::uint64_t kTieTplEvery = 120;
     struct TieGroupRef {
         std::uint32_t first = 0, n = 0;  // (first in vref, n triangles)
     };
@@ -561,7 +577,7 @@ bool GsCore::init(std::string& error) {
     tag_ = dev_->tag();
     pal_ok_ = caps_.palette;
     {
-        if (tie_gpu_ && (!caps_.tie || (tie_tpl_ = dev_->make_buffer(GsBufferKind::Storage, 32ull << 20)) == nullptr)) tie_gpu_ = false;
+        if (tie_gpu_ && (!caps_.tie || (tie_tpl_ = dev_->make_buffer(GsBufferKind::Storage, tie_tpl_bytes())) == nullptr)) tie_gpu_ = false;
         for (int i = 0; i < kSlots && tie_gpu_; ++i) {
             Slot& s = slots_[i];
             // (the moby chunks' records, RAC2_MRP_MOBY_DRAW=1 or 3: room for them too)
@@ -622,6 +638,14 @@ void GsCore::begin_slot() {
     for (GsImage*& im : s.trash) destroy_image(im);
     s.trash.clear();
     if (tie_verify_) tie_check(s);
+    if (tie_tpl_full_ && tie_tpl_empty_on_ && serial_ >= tie_tpl_emptied_ + kTieTplEvery) {  // (the templates' buffer emptied: no slot draws from it now)
+        dev_->wait_idle();
+        tie_bases_.clear();
+        tie_tpl_off_ = 0;
+        tie_tpl_emptied_ = serial_;
+        if (st_tie_tpl_empties_++ < 8) std::fprintf(stderr, "[%s] the ties' templates' buffer full: emptied\n", tag_);
+    }
+    tie_tpl_full_ = false;
     s.tie_off = 0;
     s.tie_serial = 0;
     s.moby_skins.clear();
@@ -1644,7 +1668,10 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     auto it = tie_bases_.find(&t);
     if (it != tie_bases_.end()) return it->second;
     const std::uint64_t bytes = t.verts.size() * 48;
-    if (tie_tpl_off_ + bytes > tie_tpl_->size) return UINT32_MAX;
+    if (tie_tpl_off_ + bytes > tie_tpl_->size) {
+        tie_tpl_full_ = true;
+        return UINT32_MAX;
+    }
     // (the operands: no denormals, no infinities; the position's w: 1 when it morphs)
     auto* q = reinterpret_cast<std::uint32_t*>(tie_tpl_->ptr + tie_tpl_off_);
     auto op = [](std::uint32_t u) {
@@ -2668,11 +2695,18 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             vlo = std::min<std::uint32_t>(vlo, p.v[i].a);
             vhi = std::max<std::uint32_t>(vhi, p.v[i].a);
         }
-        if (tie)  // (the instance's colours)
-            for (const std::uint32_t c : p.tie->col) {
-                vlo = std::min(vlo, c >> 24);
-                vhi = std::max(vhi, c >> 24);
+        if (tie) {  // (the instance's colours)
+            if (p.tie->col_alpha == UINT32_MAX) {
+                std::uint32_t clo = 255, chi = 0;
+                for (const std::uint32_t c : p.tie->col) {
+                    clo = std::min(clo, c >> 24);
+                    chi = std::max(chi, c >> 24);
+                }
+                p.tie->col_alpha = clo | chi << 8;
             }
+            vlo = std::min(vlo, p.tie->col_alpha & 0xffu);
+            vhi = std::max(vhi, p.tie->col_alpha >> 8);
+        }
         if (tfrag) vlo = 0, vhi = 255;  // (the GPU's colours: any)
         std::uint32_t lo = vlo, hi = vhi;
         const std::uint32_t tfx = bits(s.tex0, 35, 2);

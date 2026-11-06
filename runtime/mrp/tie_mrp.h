@@ -160,6 +160,9 @@ struct TieDraw {
     // reference's, for the checks)
     std::shared_ptr<const MobyNativeChunk> native;
     std::shared_ptr<MobyLight> lit;  // (a moby chunk's lighting left to the GPU; null: `col` the colours)
+    // (the drawing's thread: `col`'s alphas' lowest | highest << 8, worked out by the first primitive that asks -- each of the instance's
+    // primitives asked again, 6 % of that thread; UINT32_MAX: not yet)
+    mutable uint32_t col_alpha = UINT32_MAX;
 };
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
