@@ -438,8 +438,9 @@ void DrawStage::run() {
                 }
                 p.tex.reset();
                 for (auto& m : p.mip_tex) m.reset();
-                p.tie.reset();
-                p.tfrag.reset();
+                // (the instances' records -- a TieDraw, its MobyLight and vectors, a TfragDraw -- are not let go here but where the GS stage
+                // fills this item again (it.p = ...): made and freed on that thread, not freed on this one from the other's heap -- a
+                // quarter of this thread's samples on level 1, the heap's lock between the two)
                 break;
             }
             case kUpload: {
@@ -963,12 +964,26 @@ void tie_put(const mrp::TieInstance& in) {
 class TieDrawPool {
 public:
     std::shared_ptr<mrp::TieDraw> get() {
+        // (the GS stage's thread takes them; the ones it gives back -- the drawing's thread no longer lets them go, rc_gpu.cpp's
+        // DrawStage -- come back to its own list, no lock: the lock a take and a give were 14 % of that thread on level 1)
+        const std::thread::id me = std::this_thread::get_id();
+        std::thread::id none;
+        owner_.compare_exchange_strong(none, me, std::memory_order_relaxed);
         mrp::TieDraw* d = nullptr;
-        {
+        if (owner_.load(std::memory_order_relaxed) == me) {
+            if (local_.empty()) {
+                std::lock_guard<std::mutex> lock(m_);
+                local_.swap(shared_);
+            }
+            if (!local_.empty()) {
+                d = local_.back();
+                local_.pop_back();
+            }
+        } else {
             std::lock_guard<std::mutex> lock(m_);
-            if (!free_.empty()) {
-                d = free_.back();
-                free_.pop_back();
+            if (!shared_.empty()) {
+                d = shared_.back();
+                shared_.pop_back();
             }
         }
         if (d == nullptr) d = new mrp::TieDraw();
@@ -983,12 +998,19 @@ private:
         mv.clear();
         p->col = std::move(col);
         p->mv = std::move(mv);
+        if (std::this_thread::get_id() == owner_.load(std::memory_order_relaxed)) {
+            if (local_.size() < 65536) local_.push_back(p);
+            else delete p;
+            return;
+        }
         std::lock_guard<std::mutex> lock(m_);
-        if (free_.size() < 65536) free_.push_back(p);
+        if (shared_.size() < 65536) shared_.push_back(p);
         else delete p;
     }
+    std::atomic<std::thread::id> owner_{};  // (the first to take one)
+    std::vector<mrp::TieDraw*> local_;  // (the owner's thread only)
     std::mutex m_;
-    std::vector<mrp::TieDraw*> free_;
+    std::vector<mrp::TieDraw*> shared_;  // (given back on another thread)
 };
 TieDrawPool& tie_draw_pool() {
     static auto* pool = new TieDrawPool;  // (never destroyed: records may outlive the statics at exit)

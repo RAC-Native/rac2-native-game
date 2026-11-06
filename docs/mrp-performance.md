@@ -348,3 +348,15 @@ finds it full has it emptied at the next slot's start (the GPU idle, at most onc
 pictures from vsync 3,900 on level 4 differ from before where those ties were the CPU's (6 .. 8 % of the pixels, by 16 or more
 0.01 .. 0.19 %: the thin edges' coverage); the other levels' are the same. A TieDraw's colours' alpha range is worked out once
 (`col_alpha`), not by each of its primitives.
+
+**The instances' records let go where they are made** (2026-11-06): the drawing's thread released each primitive's TieDraw (its
+MobyLight, its vectors) and TfragDraw after drawing it, freeing on its own thread what the GS stage's thread had allocated: about a
+quarter of the drawing thread's samples on level 1 (`_int_free_chunk`, the shared pointers' counts, the pool's lock, the heap's lock
+between the two). They now stay in the item until the GS stage fills it again (`it.p = ...`), released on that thread; the pool of
+TieDraws keeps a list of its own for that thread, no lock. Level 1 at 5120 x 1440 (LOD 100, MXAO 1/2), host frames 2,401 .. 3,000:
+43.5 -> 48.8 vsyncs a second; every thread and the GPU now between 18 and 19.5 ms (the APU's shared power). The pictures the same.
+
+All levels but 18 (its GPU hang), the player's settings, the scripted pad, host frames 2,401 .. 3,000 (vsyncs a second): 1 48.8,
+2 69.9, 3 62.5, 4 57.0, 5 77.8, 6 81.6, 7 56.1, 8 83.8, 9 61.6, 10 102.7, 11 60.7, 12 48.8, 13 63.4, 14 82.9, 15 96.6, 16 69.6,
+17 55.6, 19 54.7, 20 78.1, 21 58.1, 22 65.3, 23 94.1, 24 109.9, 25 145.7, 26 85.7 (level 1's after the change above, the rest
+before it; the machine not idle: another project's code generation beside the runs).
