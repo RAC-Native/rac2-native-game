@@ -367,3 +367,13 @@ the MRP's scale -- 5120 x 3545 at 32:9, its copy and its depth as large --, thou
 `target.y` from the image's rows). Level 4 at 5120 x 1440: this process's VRAM 879 -> 675 MB (the device's 1,792 -> 1,572 of 2,048);
 the GPU 14.72 -> 14.65 ms. The pictures: 0.002 .. 0.065 % of the pixels differ (the ambient occlusion's images' sizes), none visibly.
 `RAC2_MRP_ROWS=1024`: as before (testing).
+
+**The tfrags' alpha test decided per group** (`tfrag_mrp.cpp` `tfrag_alpha_bounds`, 2026-11-06): a tfrag group's colours are
+mrp_tfrag.comp's, so `draw_inner` took their alpha as anything (0 .. 255): every group was drawn as the alpha test's two halves, the
+passing one able to discard, so never with the depth tested before the shader -- level 21 (indoors, rooms drawn behind rooms) shaded
+36.5 million fragments a frame for them, 6.9 ms of the GPU. Now `tfrag_layout` bounds the alphas: the records' own colours' (the
+morph mixes a vertex's and its parents' with factors f0, f0, f1 summing to 1 -- 0x29c / 0x29d's c and 0x29a / 0x29b's k checked to
+make it so, the colour scale 0x298 1); one less where a record's w meets a band's ramp (the mix's sum rounded under 1, its alpha
+truncated one under). With the texture's alphas known, a group's test then passes (or fails) whole: one half, its depth tested
+first. Level 21 at 5120 x 1440: the tfrags 6.9 -> 2.2 ms, 36.5 -> 16.4 million fragments, the GPU 17.2 -> 12.3 ms, 53 -> 65 vsyncs a
+second. The pictures the same, byte for byte (levels 1, 4, 22, Aranos, 21).

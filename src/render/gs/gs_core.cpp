@@ -2717,7 +2717,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             vlo = std::min(vlo, p.tie->col_alpha & 0xffu);
             vhi = std::max(vhi, p.tie->col_alpha >> 8);
         }
-        if (tfrag) vlo = 0, vhi = 255;  // (the GPU's colours: any)
+        if (tfrag) vlo = p.tfrag->l.alpha_lo, vhi = p.tfrag->l.alpha_hi;  // (the GPU's colours: their bounds, tfrag_layout)
         std::uint32_t lo = vlo, hi = vhi;
         const std::uint32_t tfx = bits(s.tex0, 35, 2);
         if (tme_reg && bits(s.tex0, 34, 1) != 0) {

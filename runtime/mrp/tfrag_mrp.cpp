@@ -359,9 +359,54 @@ bool tfrag_after(const TfragRecord& r, uint32_t* image) {
 
 // ---- The layout: tf_emit's walk without its arithmetic ----
 
+namespace {
+// TfragLayout's alpha_lo / alpha_hi: the records' alphas, when the colour scale (0x298) is 1 and the morph's bands mix (0x291's
+// bounds 0.5 and 1; per band, 0x29a / 0x29b's k and 0x29c / 0x29d's c with f1 = 1 - 2 f0: c1 = 1 - 2 c0, k1 = -2 k0, so that
+// 2 f0 + f1 = 1 however the bounds clamp them). Otherwise 0 .. 255.
+void tfrag_alpha_bounds(const TfragRecord& r, TfragLayout& out) {
+    out.alpha_lo = 0, out.alpha_hi = 255;
+    auto cf = [&](uint32_t q, int l) { return vun::f_of(r.consts[(q - 0x290) * 4 + static_cast<uint32_t>(l)]); };
+    if (cf(0x298, 3) != 1.0f || cf(0x291, 0) != 0.5f || cf(0x291, 1) != 1.0f) return;
+    // (k as the game's floats have it: within a millionth -- 2 f0 + f1 then 1 within ~1e-7 at the depths drawn, what the one less covers)
+    for (uint32_t b = 0; b < 2; ++b) {
+        const double c0 = cf(0x29c + b, 0), c1 = cf(0x29c + b, 1), k0 = cf(0x29a + b, 0), k1 = cf(0x29a + b, 1);
+        if (std::fabs(2.0 * c0 + c1 - 1.0) > 1e-6 || std::fabs(2.0 * k0 + k1) > 1e-6 * std::fabs(k1)) return;
+    }
+    const uint32_t* img = r.image;
+    auto u16 = [&](uint32_t q, int l) { return static_cast<uint32_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff); };
+    const uint32_t common = u16(0, 0), lod01 = u16(0, 2), lod0 = u16(1, 0), recs = u16(1, 2);
+    int32_t lo = 255, hi = 0;
+    for (uint32_t k = 0; k < common + lod01 + lod0; ++k) {
+        const uint32_t a = recs + 2 * k + 1;  // (the record's colour, integers)
+        if (a >= kTfragImageQw) return;
+        const int32_t w = static_cast<int32_t>(img[a * 4 + 3]);
+        if (w < 0 || w > 255) return;
+        lo = std::min(lo, w);
+        hi = std::max(hi, w);
+    }
+    if (lo > hi) return;
+    // (a mix's sum rounded may be a little under 1, its alpha one under: only where a band's factor is between its bounds. Past them
+    // both -- the records' w all clear of the bands' ramps --, the factors are 0, 0.5 or 1 exactly and the alphas the records'; the
+    // far starts mix nothing)
+    bool exact = r.start == 0x006 || r.start == 0x00c || r.start == 0x014;
+    double wl = 0, wh = 0;
+    if (!exact && tfrag_w_bounds(r, wl, wh)) {
+        exact = true;
+        for (uint32_t b = 0; b < 2 && exact; ++b) {
+            const double c0 = cf(0x29c + b, 0), k0 = cf(0x29a + b, 0);
+            const double fa = c0 + k0 * wl, fb = c0 + k0 * wh;
+            exact = (fa < -1e-3 && fb < -1e-3) || (fa > 0.5 + 1e-3 && fb > 0.5 + 1e-3);
+        }
+    }
+    out.alpha_lo = static_cast<uint8_t>(exact || lo == 0 ? lo : lo - 1);
+    out.alpha_hi = static_cast<uint8_t>(hi);
+}
+}  // namespace
+
 bool tfrag_layout(const TfragRecord& r, TfragLayout& out) {
     out.groups.clear();
     out.nverts = out.ntris = 0;
+    out.alpha_lo = 0, out.alpha_hi = 255;
     if (!tfrag_start_known(r.start) || (r.base != 0 && r.base != kTfragImageQw)) return false;
     const uint32_t* img = r.image;
     auto u16 = [&](uint32_t q, int l) { return static_cast<uint32_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff); };
@@ -405,7 +450,10 @@ bool tfrag_layout(const TfragRecord& r, TfragLayout& out) {
         }
         const int32_t eop = i16(si, 1), tz = i16(si, 2);
         ++si;
-        if (nx == 0) return true;
+        if (nx == 0) {
+            tfrag_alpha_bounds(r, out);
+            return true;
+        }
         n = nx + 0x80;
         if ((eop >= 0 || tz >= 0) && !group(tz)) return false;
     }

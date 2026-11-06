@@ -61,6 +61,10 @@ struct TfragLayout {
     uint64_t strip_prim = 0;         // the strips' tag's PRIM (its PRE)
     bool tex_pre = false;            // (the texture switches' tag writes PRIM too: tex_prim)
     uint64_t tex_prim = 0;
+    // the bounds of the alpha of the colours mrp_tfrag.comp works out (0 .. 255: not known): the records' own, as the morph (its
+    // factors f0 f0 f1 summing to 1) mixes them -- one less for the truncation of a mix. The alpha test is then known to pass or fail
+    // for a whole group whose texture's alphas are known too: one half, its depth tested before the shader (gs_core.cpp)
+    uint8_t alpha_lo = 0, alpha_hi = 255;
 };
 // false: a start or an image it does not stand for (tfrag_expand's), or tags the GS would read otherwise (the packets then)
 bool tfrag_layout(const TfragRecord& r, TfragLayout& out);
