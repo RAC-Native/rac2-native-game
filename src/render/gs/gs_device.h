@@ -52,6 +52,7 @@ constexpr std::uint32_t kGsPipeTie = 1u << 19;    // tie.vert (the vertices GsTi
 constexpr std::uint32_t kGsPipeMrp = 1u << 20;     // with kGsPipeTie mrp_tie.vert, else mrp_gs.vert: the depth from 1 / w
 constexpr std::uint32_t kGsPipeMrpZ = 1u << 21;    // mrp_gsz.vert: the depth from the GS's Z (through the frame's fit)
 constexpr std::uint32_t kGsPipeEarlyZ = 1u << 22;  // gs_early.frag: the depth tested before the shader (no pixel discarded)
+constexpr std::uint32_t kGsPipeSimple = 1u << 23;  // gs_simple.frag (with kGsPipeEarlyZ gs_simple_early.frag): the MRP's 3D, a texture of its own
 
 // (the numbers Vulkan's: a device maps them to its own)
 enum GsBlendOp : std::uint32_t { kGsAdd = 0, kGsSubtract = 1, kGsReverseSubtract = 2 };
@@ -136,6 +137,7 @@ struct GsCaps {
     bool moby_light = false;  // tie.vert lights a moby chunk's vertices from their normals (mrp::MobyLight)
     bool mrp = false;         // (init_mrp) the MRP's frame: its pipelines, MrpTarget images, the operations below
     bool early_z = false;     // kGsPipeEarlyZ
+    bool simple = false;      // kGsPipeSimple
     bool ao = false;          // ambient_occlusion
 };
 

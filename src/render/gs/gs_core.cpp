@@ -1965,7 +1965,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // tested against its depth, the water, the effects, still the 3D's)
         MrpTarget& mt = mrp_targets_[fbp];
         if (mrp_3d) {
-            mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || std::getenv("RAC2_AO") != nullptr);
+            static const bool ao_env = std::getenv("RAC2_AO") != nullptr;  // (once: a getenv a primitive was 3 % of this thread)
+            mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || ao_env);
             mt.ao_cx = 2048.0f - static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f;
             mt.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
         } else if (mt.ao_due && !(bits(s.test, 16, 1) != 0 && (bits(s.test, 17, 2) >= 2 || bits(s.zbuf, 32, 1) == 0))) {
@@ -2739,7 +2740,18 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         return e == nullptr || std::atoi(e) != 0;
     }();
     const std::uint32_t ez = early_z_on && caps_.early_z && (k.push.flags & 64u) == 0 && !fetch && !dstread ? kGsPipeEarlyZ : 0u;
-    k.pipe = pkey | ez | (mask1 << 13);
+    // (the MRP's precision, 27, and no frame read as a texture nor a T8 inside one -- 20, 21, 24 --, at scale 1: gs_simple.frag, the same
+    // pixels from a shader without those kinds. RAC2_MRP_SIMPLE_FRAG=0: gs.frag always, testing)
+    static const bool simple_on = [] {
+        const char* e = std::getenv("RAC2_MRP_SIMPLE_FRAG");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    constexpr std::int32_t kOne = 0x3f800000;  // (1.0f's bits: toff's scale)
+    const bool simple = simple_on && caps_.simple && !fetch && !dstread && (k.push.flags & (1u << 27)) != 0 &&
+                        (k.push.flags & ((1u << 20) | (1u << 21) | (1u << 24))) == 0 &&
+                        ((k.push.flags & 1u) == 0 || (k.push.toff[2] == kOne && k.push.toff[3] == kOne));
+    k.pipe = pkey | ez | (simple ? kGsPipeSimple : 0u) | (mask1 << 13);
+    if (two && simple) k2.pipe |= kGsPipeSimple;  // (AFAIL's other half: the same texture)
 
     static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
     // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here for the coverage, drawn

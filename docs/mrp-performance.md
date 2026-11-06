@@ -309,3 +309,22 @@ Aranos; before -> after these three cuts):
 
 Every tested level now runs well past 60 vsyncs a second at native `5120 x 1440` (`100 %` Render Resolution), with 4 .. 7 ms of GPU
 and CPU headroom per vsync.
+
+## The game's thread and the 3D's shader (2026-11-06)
+
+Measured at the player's settings (5120 x 1440, 32:9, Level of Detail 100, MXAO 1/2), the machine idle, level 4 host frames 3,001 ..
+3,600: about 60 vsyncs a second, every thread close to a vsync (the game's code 14.9 ms, the drawing 14.6, the GPU 15.3), and the
+game's thread the one whose frames ran to 25 ms (the 1 % low 30 .. 36 frames a second). Cut:
+
+| cut | where | before -> after |
+|---|---|---|
+| the chains' notes asked for each VIF1 transfer (the HUD's, the effects', the world's, the mobys'): a filter of the 1 KB pages they touch answers most at once, and the mobys' chain marked this vsync is remembered | `runtime/kernel/ee_page_filter.h`; `rc_game.cpp` `hud_side_at`, `fx_native.cpp`, `world_chain.cpp`, `src/game/moby_native.cpp` `at` | `vif1_sink` 20 -> 10 % of the game's thread |
+| the generated code at -O2 (as rac1-native's), not -O1: 13 against 11 s for a 3 MB file, the same memory | `CMakeLists.txt` | the game's code 14.9 -> 13.2 ms |
+| the EE's COP2 FMAC ops on four lanes (the fast VU ports' form, `fin_flags`), not lane by lane (`macw`, `status`: about a tenth of the game's thread) | `tools/recomp/recomp.py` `cop2_fast` | the game's code 13.2 -> 12.0 ms |
+| the ambient occlusion's `getenv` a primitive (3 % of the drawing thread) | `gs_core.cpp` | |
+| the MRP's 3D with a texture of its own image (or none) drawn by `gs_simple.frag`: the frames read as textures, the T8s inside them and the GS's integer steps compiled out (the SPIR-V 321 -> 105 KB). `RAC2_MRP_SIMPLE_FRAG=0`: `gs.frag` always (testing) | `gs_core.cpp`, `vk_gs_device.cpp` | the GPU 15.4 -> 14.7 ms |
+
+The four-lane COP2 ops were checked against the VU interpreter (`tools/recomp/cop2_check.py`'s harness on every FMAC op of the
+encoding, each dest mask, 3,000 random states with special floats each: 1,575 ops, 0 different, at -O1 and -O2). The pictures: the
+same, byte for byte, as the commit before (2560 x 720 at 32:9, LOD 100, AO 2: levels 1, 4, 22 every 300 vsyncs from 3,600, Aranos
+from 6,300; 15 of 15). Level 4 now: the drawing thread is the busiest (91 %), the GPU 14.7 ms, the game's code 12.0 ms.

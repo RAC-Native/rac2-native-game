@@ -189,6 +189,8 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/gs.vert
         src/render/vk/shaders/gs.frag
         src/render/vk/shaders/gs_early.frag
+        src/render/vk/shaders/gs_simple.frag
+        src/render/vk/shaders/gs_simple_early.frag
         src/render/vk/shaders/gs_fetch.frag
         src/render/vk/shaders/gs_dst.frag
         src/render/vk/shaders/tie.vert
@@ -262,9 +264,10 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB_RECURSE RAC2_GEN_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/*.cpp")
     add_library(rac2_gen STATIC ${RAC2_GEN_SOURCES})
     target_link_libraries(rac2_gen PUBLIC rac2_recomp)
-    # (generated code: no warnings; -O1 keeps the compile time of the huge functions in check; no debug info, which made
-    # its compile ~40% slower and its link and binaries several times larger: a backtrace still names f_<address>)
-    target_compile_options(rac2_gen PRIVATE -w -O1 -g0)
+    # (generated code: no warnings; -O2, as rac1-native's: about a fifth more compile time than -O1 (13 against 11 s for a 3 MB
+    # file, the same memory); no debug info, which made its compile ~40% slower and its link and binaries several times
+    # larger: a backtrace still names f_<address>)
+    target_compile_options(rac2_gen PRIVATE -w -O2 -g0)
     # (the VU micro programs, tools/codegen/gen_vu.py: the game's hottest code, optimised)
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")

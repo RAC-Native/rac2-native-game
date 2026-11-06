@@ -9,6 +9,7 @@
 #include "game/moby_native.h"
 
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/kernel/ee_page_filter.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
@@ -345,6 +346,11 @@ struct Entry {
     std::shared_ptr<const mrp::MobyNativeMoby> m;  // (from its skinning; null: none yet)
 };
 std::map<uint32_t, Entry> g_entries;  // by the chain's first address
+EePageFilter g_entry_pages;  // (the pages g_entries' chains touch)
+// (the entry at() last marked, this vsync: a chain's transfers come one after the other, each asking again; forgotten when the
+// entries change)
+uint32_t g_marked_first = 0, g_marked_end = 0;
+uint64_t g_marked_vs = 0;
 std::unordered_multimap<uint32_t, uint32_t> g_by_ring;  // this frame's: ring record -> chain's first address
 uint64_t g_frame = 0, g_serial = 0;
 MobyDrawObserver g_prev = nullptr;
@@ -360,6 +366,8 @@ void on_draw(const MobyDraw& d) {
     auto it = g_entries.lower_bound(b);
     if (it != g_entries.begin() && std::prev(it)->second.end > b) --it;
     while (it != g_entries.end() && it->first < e) it = g_entries.erase(it);
+    g_marked_end = 0;
+    g_entry_pages.add(b, e);
     Entry& en = g_entries[b];
     en.end = e;
     en.ring = d.ring;
@@ -370,16 +378,19 @@ void on_draw(const MobyDraw& d) {
 
 mrp::MobyNativeMoby* at(uint32_t a) {
     a &= 0x1ffffffu;
+    if (!g_entry_pages.maybe(a)) return nullptr;
+    const uint64_t vs = rc::kernel_vsyncs() + 1;
+    if (a >= g_marked_first && a < g_marked_end && g_marked_vs == vs) return nullptr;
     auto it = g_entries.upper_bound(a);
     if (it == g_entries.begin()) return nullptr;
     --it;
     Entry& e = it->second;
-    const uint64_t vs = rc::kernel_vsyncs() + 1;
     // (an entry of the frame before the last is not: the same packet buffer's, where this frame's chains are shorter -- a ref of
     // the hero's chain into that buffer's tail found a 9-part moby of two frames before, whose mark took the hero's place, the
     // hero's parts then drawn from records never skinned: a frame's flash of grey parts)
     if (a >= e.end || e.marked == vs || e.vsync + 4 < vs || e.frame + 1 < g_frame) return nullptr;
     e.marked = vs;
+    g_marked_first = it->first, g_marked_end = e.end, g_marked_vs = vs;
     auto* m = e.m != nullptr ? new mrp::MobyNativeMoby(*e.m) : new mrp::MobyNativeMoby();
     m->serial = ++g_serial;
     return m;
@@ -441,6 +452,9 @@ void moby_native_begin_frame() {
     ++g_frame;
     g_by_ring.clear();
     for (auto it = g_entries.begin(); it != g_entries.end();) it = it->second.frame + 2 < g_frame ? g_entries.erase(it) : std::next(it);
+    g_marked_end = 0;
+    g_entry_pages.clear();
+    for (const auto& [first, e] : g_entries) g_entry_pages.add(first, e.end);
 }
 
 namespace {

@@ -34,6 +34,12 @@ const std::uint32_t kGsFrag[] = {
 const std::uint32_t kGsEarlyFrag[] = {
 #include "gs_early.frag.spv.inc"
 };
+const std::uint32_t kGsSimpleFrag[] = {
+#include "gs_simple.frag.spv.inc"
+};
+const std::uint32_t kGsSimpleEarlyFrag[] = {
+#include "gs_simple_early.frag.spv.inc"
+};
 const std::uint32_t kMrpTieVert[] = {
 #include "mrp_tie.vert.spv.inc"
 };
@@ -211,7 +217,8 @@ private:
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkShaderModule vert_ = VK_NULL_HANDLE, frag_ = VK_NULL_HANDLE, fetch_frag_ = VK_NULL_HANDLE, dst_frag_ = VK_NULL_HANDLE,
-                   tie_vert_ = VK_NULL_HANDLE, early_frag_ = VK_NULL_HANDLE;
+                   tie_vert_ = VK_NULL_HANDLE, early_frag_ = VK_NULL_HANDLE,
+                   simple_frag_ = VK_NULL_HANDLE, simple_early_frag_ = VK_NULL_HANDLE;
     // (the MRP's frame) mrp_tie.vert, mrp_gs.vert (the depth from 1 / w), mrp_gsz.vert (from the GS's Z)
     VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE, mrp_gsz_vert_ = VK_NULL_HANDLE;
     VkGsTfrag tfrag_;
@@ -308,7 +315,8 @@ VkGsDevice::~VkGsDevice() {
     for (auto& [k, p] : pipes_)
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
-    for (VkShaderModule m : {vert_, frag_, fetch_frag_, dst_frag_, tie_vert_, early_frag_, mrp_tie_vert_, mrp_gs_vert_, mrp_gsz_vert_})
+    for (VkShaderModule m : {vert_, frag_, fetch_frag_, dst_frag_, tie_vert_, early_frag_, simple_frag_, simple_early_frag_, mrp_tie_vert_, mrp_gs_vert_,
+                           mrp_gsz_vert_})
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
     if (sampler_) vkDestroySampler(dev_, sampler_, nullptr);
     if (pool_) vkDestroyDescriptorPool(dev_, pool_, nullptr);
@@ -590,6 +598,17 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     }
     caps_.fetch = fetch_frag_ != VK_NULL_HANDLE;
     caps_.early_z = early_frag_ != VK_NULL_HANDLE;
+    {
+        auto sfs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        sfs.codeSize = sizeof kGsSimpleFrag;
+        sfs.pCode = kGsSimpleFrag;
+        if (vkCreateShaderModule(dev_, &sfs, nullptr, &simple_frag_) != VK_SUCCESS) simple_frag_ = VK_NULL_HANDLE;
+        sfs.codeSize = sizeof kGsSimpleEarlyFrag;
+        sfs.pCode = kGsSimpleEarlyFrag;
+        if (simple_frag_ != VK_NULL_HANDLE && vkCreateShaderModule(dev_, &sfs, nullptr, &simple_early_frag_) != VK_SUCCESS)
+            simple_early_frag_ = VK_NULL_HANDLE;
+    }
+    caps_.simple = simple_early_frag_ != VK_NULL_HANDLE;
     caps_.dst_read = dst_frag_ != VK_NULL_HANDLE;
     for (Slot& s : slots_) {
         auto cp = vk_struct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
@@ -1251,7 +1270,12 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     const VkShaderModule vs = (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_ : (key & kGsPipeMrp) != 0 ? (tie ? mrp_tie_vert_ : mrp_gs_vert_) : tie ? tie_vert_ : vert_;
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-                 (key & kGsPipeFetch) != 0 ? fetch_frag_ : (key & kGsPipeDst) != 0 ? dst_frag_ : (key & kGsPipeEarlyZ) != 0 ? early_frag_ : frag_, "main",
+                 (key & kGsPipeFetch) != 0 ? fetch_frag_
+                 : (key & kGsPipeDst) != 0 ? dst_frag_
+                 : (key & kGsPipeSimple) != 0 ? ((key & kGsPipeEarlyZ) != 0 ? simple_early_frag_ : simple_frag_)
+                 : (key & kGsPipeEarlyZ) != 0 ? early_frag_
+                                              : frag_,
+                 "main",
                  nullptr};
     if (vs == VK_NULL_HANDLE || stages[1].module == VK_NULL_HANDLE) {
         pipes_[key] = VK_NULL_HANDLE;

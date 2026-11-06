@@ -80,7 +80,11 @@ int wrap(int c, int size, int mode, int mn, int mx) {
 
 // (the MRP's 3D, flag 27: none of the GS's integer steps -- its bilinear's 4 fraction bits, its colours rounded at each
 // step --, which at a high resolution show as a faint pattern of blocks: the GPU's precision)
+#ifdef SIMPLE
+bool smooth_mrp() { return true; }
+#else
 bool smooth_mrp() { return (pc.flags & (1u << 27)) != 0u; }
+#endif
 vec4 qfloor(vec4 v) { return smooth_mrp() ? v : floor(v); }
 vec3 qfloor(vec3 v) { return smooth_mrp() ? v : floor(v); }
 float qfloor(float v) { return smooth_mrp() ? v : floor(v); }
@@ -92,6 +96,9 @@ float qfrac(float f) { return smooth_mrp() ? f : floor(f * 16.0) / 16.0; }
 vec4 texel_at(ivec2 cxy, vec2 sub) {
     int x = wrap(cxy.x, pc.tsize.x, pc.tsize.z, pc.region.x, pc.region.y);
     int y = wrap(cxy.y, pc.tsize.y, pc.tsize.w, pc.region.z, pc.region.w);
+#ifdef SIMPLE
+    vec2 s = vec2(1.0);
+#else
     vec2 s = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
     if ((pc.flags & (1u << 21)) != 0u) {  // the T8 texel's byte, found in the frame's pixels; its colour from the CLUT
         uint ux = uint(x), uy = uint(y);
@@ -121,9 +128,11 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
         uint e = pc.pal[idx];
         return vec4(float(e & 0xffu), float((e >> 8) & 0xffu), float((e >> 16) & 0xffu), float(e >> 24));
     }
+#endif
     ivec2 at = ivec2((vec2(x + pc.toff.x, y + pc.toff.y) + sub) * s);
     at = clamp(at, ivec2(0), textureSize(tex, 0) - 1);
     vec4 t = floor(texelFetch(tex, at, 0) * 255.0 + 0.5);
+#ifndef SIMPLE
     if ((pc.flags & (1u << 20)) != 0u) {  // a CT24 frame read as a texture: TEXA's alpha
         bool aem = (pc.texa & 0x100u) != 0u;
         t.a = (aem && t.r == 0.0 && t.g == 0.0 && t.b == 0.0) ? 0.0 : float(pc.texa & 0xffu);
@@ -134,6 +143,7 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
         if (t.a >= 128.0) t.a = float((pc.texa >> 16) & 0xffu);
         else t.a = (aem && t.r == 0.0 && t.g == 0.0 && t.b == 0.0) ? 0.0 : float(pc.texa & 0xffu);
     }
+#endif
     return t;
 }
 #endif
@@ -156,12 +166,16 @@ vec4 texel_mip(ivec2 cxy, int rel) {
 // (the MRP's precision, flag 27, and a texture of its own image: not a frame read as one, 20 / 24, nor a T8 inside one, 21) the
 // bilinear filter may be the GPU's (the descriptor's sampler is linear: texelFetch ignores it)
 bool gpu_bilinear() {
+#ifdef SIMPLE
+    return true;
+#endif
     return smooth_mrp() && (pc.flags & ((1u << 20) | (1u << 21) | (1u << 24))) == 0u && intBitsToFloat(pc.toff.z) == 1.0 && intBitsToFloat(pc.toff.w) == 1.0;
 }
 
 // one level at (u, v) (its texels): nearest or bilinear
 vec4 sample_level(vec2 uv, bool lin, int rel) {
     if (!lin) return rel == 0 ? texel_at(ivec2(floor(uv)), fract(uv)) : texel_mip(ivec2(floor(uv)), rel);
+#ifndef SIMPLE
     vec2 fs = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
     if (rel == 0 && fs != vec2(1.0) && (pc.flags & (1u << 21)) == 0u) {
         // a scaled frame read as a texture: bilinear between its own pixels (s to a texel), not the texels' first ones
@@ -177,6 +191,7 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         }
         return qfloor(mix(mix(q[0], q[1], hfr.x), mix(q[2], q[3], hfr.x), hfr.y));
     }
+#endif
     vec2 p = uv - 0.5;
     ivec2 i = ivec2(floor(p));
     if (gpu_bilinear() && (pc.flags & (1u << 30)) == 0u) {

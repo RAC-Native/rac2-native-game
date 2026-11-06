@@ -8,6 +8,7 @@
 #include <runtime/gs/gs_emu.h>
 #include <runtime/ipu/movie_hw.h>
 #include <runtime/mrp/mrp_view.h>
+#include <runtime/kernel/ee_page_filter.h>
 
 #include <algorithm>
 #include <array>
@@ -619,6 +620,7 @@ struct HudNote {
     uint64_t vsync;
 };
 std::vector<HudNote> g_hud_notes;
+EePageFilter g_hud_pages;  // (the pages g_hud_notes touch)
 // The elements being drawn, outermost first (a slot, a widget inside it): the side (an element with none inherits its
 // parent's) and the cursor before it. The outermost element with a side notes its packets with it; every other element
 // notes them as the HUD's (a note with a side wins where they overlap: hud_side_at).
@@ -642,6 +644,7 @@ void hud_note(uint32_t first, uint32_t end, uint8_t side) {
         g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
     else
         g_hud_notes.push_back({first, end, side, now});
+    g_hud_pages.add(first, end);
 }
 void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, float y = 0) {
     static const bool log = std::getenv("RAC2_HUD_LOG") != nullptr;  // (testing) each element with a side
@@ -732,9 +735,13 @@ void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
 uint8_t hud_side_at(uint32_t a) {
     if (g_hud_notes.empty()) return 0;
     const uint64_t now = kernel_vsyncs();
-    if (g_hud_notes.front().vsync + 2 < now)
+    if (g_hud_notes.front().vsync + 2 < now) {
         g_hud_notes.erase(std::remove_if(g_hud_notes.begin(), g_hud_notes.end(), [now](const HudNote& n) { return n.vsync + 2 < now; }),
                           g_hud_notes.end());
+        g_hud_pages.clear();
+        for (const HudNote& n : g_hud_notes) g_hud_pages.add(n.first, n.end);
+    }
+    if (!g_hud_pages.maybe(a)) return 0;
     uint8_t side = 0;
     for (const HudNote& n : g_hud_notes)
         if (a >= n.first && a < n.end) {

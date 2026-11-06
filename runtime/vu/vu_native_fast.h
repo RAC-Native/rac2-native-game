@@ -151,6 +151,18 @@ VUN_INLINE I4 fin_end(FlagRegs& f, const FinAcc& a, I4 v) {
     return r;
 }
 
+// fin on another holder of the MAC and status flags: VU0's own state, for the EE's inline COP2 macro ops (tools/recomp/recomp.py
+// cop2_fast)
+template <int M, class S>
+VUN_INLINE I4 fin_flags(S& s, I4 v) {
+    FlagRegs f;
+    f.statusflag = s.statusflag;
+    const I4 r = fin<M>(f, v);
+    s.macflag = f.macflag;
+    s.statusflag = f.statusflag;
+    return r;
+}
+
 }  // namespace rac2::vun
 
 #endif
