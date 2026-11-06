@@ -438,9 +438,9 @@ void DrawStage::run() {
                 }
                 p.tex.reset();
                 for (auto& m : p.mip_tex) m.reset();
-                // (the instances' records -- a TieDraw, its MobyLight and vectors, a TfragDraw -- are not let go here but where the GS stage
-                // fills this item again (it.p = ...): made and freed on that thread, not freed on this one from the other's heap -- a
-                // quarter of this thread's samples on level 1, the heap's lock between the two)
+                // (the instances' records are not let go here, on this thread, from the GS stage's heap -- a quarter of this thread's
+                // samples on level 1, the heap's lock between the two --: a TieDraw by tie_keep, a TfragDraw where the GS stage fills
+                // this item again, it.p = ...)
                 break;
             }
             case kUpload: {
@@ -959,11 +959,17 @@ void tie_put(const mrp::TieInstance& in) {
 }
 // (the GS stage's thread) a record of tie_put back as an instance
 // (the GS stage's records, tie_get / moby_get) the TieDraws used again, their vectors' storage kept: each record made three or four
-// allocations on the GS stage's thread, freed on the drawing's (a seventh of the GS stage on level 4). Given back by the last
-// reference's release (the drawing's thread, or the GS stage's), emptied there.
+// allocations on the GS stage's thread, freed on the drawing's (a seventh of the GS stage on level 4). Given back by its one owner's
+// release (tie_keep's, once drawn; a unique pointer: no shared pointer's control block made and counted for each), emptied there.
+class TieDrawPool;
+struct TieDrawBack {
+    TieDrawPool* pool = nullptr;
+    void operator()(mrp::TieDraw* p) const;
+};
+using TieDrawPtr = std::unique_ptr<mrp::TieDraw, TieDrawBack>;
 class TieDrawPool {
 public:
-    std::shared_ptr<mrp::TieDraw> get() {
+    TieDrawPtr get() {
         // (the GS stage's thread takes them; the ones it gives back -- the drawing's thread no longer lets them go, rc_gpu.cpp's
         // DrawStage -- come back to its own list, no lock: the lock a take and a give were 14 % of that thread on level 1)
         const std::thread::id me = std::this_thread::get_id();
@@ -986,18 +992,19 @@ public:
                 shared_.pop_back();
             }
         }
-        if (d == nullptr) d = new mrp::TieDraw();
-        return std::shared_ptr<mrp::TieDraw>(d, [this](mrp::TieDraw* p) { put(p); });
+        if (d == nullptr) {
+            d = new mrp::TieDraw();
+        } else {  // (emptied here, where it is written next anyway, not when given back: one cache miss for it, not two)
+            std::vector<uint32_t> col = std::move(d->col), mv = std::move(d->mv);
+            *d = mrp::TieDraw{};
+            col.clear();
+            mv.clear();
+            d->col = std::move(col);
+            d->mv = std::move(mv);
+        }
+        return TieDrawPtr(d, TieDrawBack{this});
     }
-
-private:
     void put(mrp::TieDraw* p) {
-        std::vector<uint32_t> col = std::move(p->col), mv = std::move(p->mv);
-        *p = mrp::TieDraw{};
-        col.clear();
-        mv.clear();
-        p->col = std::move(col);
-        p->mv = std::move(mv);
         if (std::this_thread::get_id() == owner_.load(std::memory_order_relaxed)) {
             if (local_.size() < 65536) local_.push_back(p);
             else delete p;
@@ -1012,12 +1019,13 @@ private:
     std::mutex m_;
     std::vector<mrp::TieDraw*> shared_;  // (given back on another thread)
 };
+void TieDrawBack::operator()(mrp::TieDraw* p) const { pool->put(p); }
 TieDrawPool& tie_draw_pool() {
     static auto* pool = new TieDrawPool;  // (never destroyed: records may outlive the statics at exit)
     return *pool;
 }
 
-std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
+TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     static uint64_t serial = 0;
     auto in = tie_draw_pool().get();
     uint32_t head[20];
@@ -1077,7 +1085,7 @@ void moby_put(const mrp::TieDraw& d) {
     g_gs_thread.gs_.put(Stage::kMoby, head, 8, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
 }
 // (the GS stage's thread) a record of moby_put back as a chunk
-std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
+TieDrawPtr moby_get(const uint8_t* d) {
     auto in = tie_draw_pool().get();
     uint32_t head[32];
     std::memcpy(head, d, sizeof head);
@@ -1315,6 +1323,20 @@ void world_vu_mark(bool begin) {
     vu.st.data_gen = gen + 1;  // (the MRP's caches of what VU1's memory holds: anew)
 }
 
+// (the GS stage's thread) the records whose primitives the drawing has not drawn yet: kept here until it has, then let go here, on the
+// thread that made them -- their primitives hold them by plain pointers (Primitive::tie)
+struct TieKept {
+    uint64_t made;  // (the drawing's items made once its primitives were)
+    TieDrawPtr d;
+};
+std::deque<TieKept> g_tie_kept;
+void tie_keep(TieDrawPtr&& d) {
+    if (!g_gs_thread.split()) return;  // (drawn as they were made)
+    const uint64_t done = g_gs_thread.draw_.done();
+    while (!g_tie_kept.empty() && g_tie_kept.front().made <= done) g_tie_kept.pop_front();
+    g_tie_kept.push_back({g_gs_thread.draw_.made(), std::move(d)});
+}
+
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
     if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
@@ -1380,7 +1402,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kMoby) {
-        std::shared_ptr<mrp::TieDraw> in = moby_get(d);
+        TieDrawPtr in = moby_get(d);
         if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {
@@ -1389,9 +1411,10 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             }
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             const uint64_t t = pass ? pass_now() : 0;
-            gs.tie_draw(in, start);
+            gs.tie_draw(in.get(), start);
             if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
             g_gs_lock = nullptr;
+            tie_keep(std::move(in));
             return;
         }
         // (its packets made here, then as the VU1's kicks)
@@ -1406,7 +1429,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kTie) {
-        std::shared_ptr<mrp::TieDraw> in = tie_get(d, qwc);
+        TieDrawPtr in = tie_get(d, qwc);
         if (in->t->plan.ok && gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {
@@ -1415,9 +1438,10 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             }
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             const uint64_t t = pass ? pass_now() : 0;
-            gs.tie_draw(in, start);
+            gs.tie_draw(in.get(), start);
             if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
             g_gs_lock = nullptr;
+            tie_keep(std::move(in));
             return;
         }
         // (its packet made here, then as the VU1's kick)

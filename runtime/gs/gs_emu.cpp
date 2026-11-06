@@ -1167,7 +1167,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
     queue_.assign(fv_.end() - keep, fv_.end());
 }
 
-void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start) {
+void Gs::tie_draw(const mrp::TieDraw* dp, uint32_t start) {
     const mrp::TieDraw& d = *dp;
     const mrp::TiePlan& pl = d.t->plan;
     if (mirror_ != nullptr) {  // (testing, RAC2_DUAL: the copy reads the packet)
@@ -1259,7 +1259,7 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         squeeze_2d(p);
         if (check) drawn.push_back(p);
         sink_prim(p);
-        p.tie.reset();
+        p.tie = nullptr;
     }
     queue_.clear();
     flush_run();

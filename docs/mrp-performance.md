@@ -377,3 +377,12 @@ make it so, the colour scale 0x298 1); one less where a record's w meets a band'
 truncated one under). With the texture's alphas known, a group's test then passes (or fails) whole: one half, its depth tested
 first. Level 21 at 5120 x 1440: the tfrags 6.9 -> 2.2 ms, 36.5 -> 16.4 million fragments, the GPU 17.2 -> 12.3 ms, 53 -> 65 vsyncs a
 second. The pictures the same, byte for byte (levels 1, 4, 22, Aranos, 21).
+
+**The tie records owned once, held by plain pointers** (2026-11-06): each tie or moby chunk's TieDraw was a shared pointer copied
+into every group's primitive (type 9) and counted down where the drawing's items were filled again, the record emptied on its way
+back to the pool -- cold memory the drawing's thread had last read, and a control block made per record: on level 1 about half of
+the GS stage's (the MRP reader's) samples were Gs::tie_draw's handing on. Now the pool hands out unique pointers (TieDrawPtr, no
+control block); a primitive holds its record by a plain pointer (Primitive::tie); the GS stage keeps the records until the drawing
+has drawn their items (`tie_keep`, by the items' count) and gives them back there; a record is emptied when it is taken again (one
+cache miss, not two). Level 1, the reader's samples: Gs::tie_draw 55 -> 33 %, the record's release 12 -> 3 %; the reader now waits
+15 % of the time. The pictures the same, byte for byte.

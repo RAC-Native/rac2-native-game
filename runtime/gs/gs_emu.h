@@ -89,7 +89,9 @@ struct Primitive {
     // (host, the MRP's sky: mrp/sky_native.h) the vertices in clip space: x and y the GS pixel (XYOFFSET out) times w, z w's bits; the
     // GPU clips them. S, T, Q as given (over w: the perspective's)
     bool clip = false;
-    std::shared_ptr<const mrp::TieDraw> tie;  // (type 9)
+    // (type 9) its record, by a plain pointer: whoever hands it to Gs::tie_draw keeps it until the primitive is drawn (rc_gpu.cpp
+    // tie_keep: a shared pointer's counts a primitive were most of the GS stage's handing on)
+    const mrp::TieDraw* tie = nullptr;
     uint32_t tie_group = 0;                   // (type 9, 10)
     std::shared_ptr<const mrp::TfragDraw> tfrag;  // (type 10)
 };
@@ -262,7 +264,7 @@ public:
     void set_gif_out(GifOut out) { gif_out_ = out; }
     // (host, the MRP) a tie instance's packet read as its template's plan says (mrp::TiePlan): the A+D writes, a primitive of
     // type 9 per group of strips. Only with the runs to a sink (set_batch_runs, set_primitive_sink): tie_ok().
-    void tie_draw(const std::shared_ptr<const mrp::TieDraw>& d, uint32_t start);
+    void tie_draw(const mrp::TieDraw* d, uint32_t start);
     bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && (tag_path_ == 0 ? tag_left_ : path_tags_[0].left) == 0; }
     // (host, the MRP) a tfrag record's packets read as its layout says (mrp::TfragLayout): the texture switches' A+D writes and
     // the strips' PRIM, a primitive of type 10 per group (with tie_ok() only)
