@@ -409,3 +409,11 @@ holds is not the drawing's to write, so neither waits for it now (`g_store_drawn
 (3.8 -> 3.4 ms a frame on level 7). The level's vsyncs a second the same within the machine's spread (56.0 both, three runs
 each); the pictures the same, byte for byte. Left on that thread: the GS stage's catch-up for that read, the DMA path, the
 hand ports' lane-by-lane VU0 code (`collision.cpp`, the world culls, `moby_joints.cpp`: `macw` / `status` 6 %), the skinning.
+
+**The hand ports' VU0 code on four lanes** (2026-11-08): the ports port_body.py wrote instruction for instruction (the world
+passes' culls and lighting, `world_shrub.cpp`, `world_tie.cpp`, `world_tfrag.cpp`; `moby_draw.cpp`, `moby_joints.cpp`,
+`collision.cpp`) kept the recompiler's lane-by-lane VU0 form (`macw`, `status`) from before cop2_fast. `tools/recomp/port_cop2.py`
+rewrites them: each statement's level01 word found from its comment (the delay slot's from its branch's), the statement checked
+to be what the recompiler emits lane by lane for that word, and replaced by its four-lane form -- 1,540 statements, none left;
+the generated code's own form, so the proof is cop2_check.py's. The port checker (docs/oracle.md) on levels 1 and 7 for the
+32 ports.
