@@ -202,6 +202,18 @@ GLOBALS = {
     0x001B2390: "sky_speeds",      # (gp+0x33a0, sky_render) the shells' rotation speeds
     0x001C3B80: "coll_hits",       # (segment_collide_v) the hits' list (rac1 HITS 0x177f00)
     0x001C4B80: "coll_sphere_buf", # (sphere_collide_v) its buffer
+    # (the game update's, docs/native-update.md)
+    0x001B2568: "moby_first",       # (gp+0x3578, moby_updates) the frame's first visible moby, the queue's head
+    0x001B2578: "moby_groups_n",    # (gp+0x3588, moby_visible_queue) the groups' count
+    0x001FB020: "moby_group_lists", # (moby_visible_queue) per group its list of moby indices (halfwords, the last with bit 15)
+    0x001FB3E0: "moby_queued_ids",  # (moby_visible_queue) the queued mobys with flag 0x1000 (addresses, 0-terminated)
+    0x001B2088: "anim_sound_frame", # (gp+0x3098, moby_anim_advance) the frame counter whose low bits pick a moby's sound quarter
+    0x001D9FC0: "anim_slot_roots",  # (moby_transform) the captured poses' root offsets (rac1 0x196d00)
+    0x001FAF60: "grid_bits",        # (grid_bits_free / alloc) the grid's cells' allocation bits
+    0x001DA0C0: "joint_mask",       # (moby_chain_pose) the joints flagged, +0x7f the count, +0x80 the chains' last joints (rac1 0x196e00)
+    0x001DA1C0: "joint_tags",       # (moby_pose_masked) the toSPR chain's tags (rac1 0x196f00)
+    0x001C3980: "grid_query_out",   # (mobys_in_sphere) the mobys found
+    0x001B2180: "coll_mesh",        # (gp+0x3190, sphere_mesh_collide) the collision mesh it tests (rac1's *(gp-0x75e8))
 }
 
 # a `lui` + `ori` that builds a constant below 0x2000000 rather than an address (port_body.py keeps it as it is): the same
@@ -265,6 +277,20 @@ FUNCTIONS = {
     0x00353080: "sky_shell_rotate", 0x002E4460: "angle_add", 0x002E3CF8: "mat4_rotate_xyz",
     0x003627F8: "tie_chain_sub1", 0x00362940: "tie_chain_sub2", 0x00362BF4: "tie_wait_from_spr",  # (world_tie_chain_a's
     # subroutines, which world_tie_chain_b calls too)
+    # (the game update's mobys, docs/native-update.md: the update loop (found by its call of the visible queue, CALL_AT), the
+    # visible queue, the animation step, the transform and its grid filing, rac1's 0x2648e0 / 0x250768 / 0x250480 / 0x250df8;
+    # the joint chains' matrices, rac1's 0x24f8f0 / 0x253fa0 / 0x254108; the whole pose, rac1's 0x254b58; the grid's query of
+    # the mobys near a point; found at their offsets from the moby pass and the skinning, AT_OFFSET)
+    0x00322828: "moby_updates", 0x00308290: "moby_visible_queue", 0x00307F98: "moby_anim_advance",
+    0x00308938: "moby_transform", 0x00308AD8: "moby_transform_kept", 0x00308658: "moby_grid_move",
+    0x00308578: "grid_bits_free", 0x003085D8: "grid_bits_alloc",
+    0x003072F0: "moby_chain_world", 0x00307390: "moby_chain_local", 0x00307418: "moby_chain_points",
+    0x003074B8: "moby_chains_world", 0x0030C000: "moby_chain_points_pose", 0x0030C158: "moby_chain_pose",
+    0x0030C2C0: "moby_pose_masked", 0x0030CD20: "moby_pose_local",
+    0x002D68B8: "mobys_in_sphere", 0x00306368: "moby_sound_update", 0x00355780: "sound_event_start",
+    0x002D59D0: "capsule_collide_v", 0x002D71E0: "sphere_mesh_collide",
+    # (their libvu0-like callees: the same code in every image)
+    0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
@@ -274,13 +300,25 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "world_tfrag_texture_packets", "world_tfrag_lighting", "world_tfrag_end", "world_tie_pass", "world_tie_cull",
            "world_tie_packets", "world_tie_texture_packets", "world_tie_stage_spr", "world_tie_chain_a", "world_tie_chain_b",
            "tie_chain_sub1", "tie_chain_sub2", "tie_wait_from_spr", "world_tie_lighting", "world_tie_end", "coll_tree_walk",
-           "segment_collide_v", "sphere_collide_v", "sky_shell_rotate")
+           "segment_collide_v", "sphere_collide_v", "sky_shell_rotate",
+           "moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_transform", "moby_transform_kept", "moby_grid_move",
+           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
+           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere",
+           "capsule_collide_v", "sphere_mesh_collide")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
-NOT_IN = {"front": ("sky_shell_rotate",)}
-NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds")
-NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz")
+# (the front end's moby code is laid out otherwise, AT_OFFSET does not reach it: the game update's ports serve the levels)
+UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_transform", "moby_transform_kept", "moby_grid_move",
+          "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
+          "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
+          "sphere_mesh_collide")
+NOT_IN = {"front": ("sky_shell_rotate",) + UPDATE}
+NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
+                  "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
+                  "coll_mesh")
+NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
+                    "sound_event_start") + UPDATE
 
 _WORDS = {}
 
@@ -308,12 +346,32 @@ EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x30912
           # (the tie pass's: hand-written stages with their own subroutines after their returns)
           "world_tie_cull": 0x362070 - 0x3611F8, "world_tie_chain_a": 0x362C20 - 0x362070, "world_tie_chain_b": 0x3634E8 - 0x362C20,
           "world_tie_stage_spr": 0x364060 - 0x363798, "world_tie_lighting": 0x365188 - 0x364060,
-          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0}
+          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0,
+          # (the game update's: hand-written, their out-of-line blocks after their first returns)
+          "moby_anim_advance": 0x308290 - 0x307F98, "moby_transform": 0x308AD8 - 0x308938, "moby_grid_move": 0x308938 - 0x308658,
+          "grid_bits_free": 0x3085D8 - 0x308578, "mobys_in_sphere": 0x2D71E0 - 0x2D68B8}
 
 # functions no call of the table's reaches, found at their offset from one that is (level01's: anchor, offset; the same in
 # every image, checked by their code compared as the callees')
 AT_OFFSET = {"coll_tree_walk": ("moby_skin", 0x2D3BE0 - 0x2D2818), "segment_collide_v": ("moby_skin", 0x2D3C80 - 0x2D2818),
-             "sphere_collide_v": ("moby_skin", 0x2D4CE0 - 0x2D2818), "sky_shell_rotate": ("world_shrub_lighting", 0x353080 - 0x352840)}
+             "sphere_collide_v": ("moby_skin", 0x2D4CE0 - 0x2D2818), "sky_shell_rotate": ("world_shrub_lighting", 0x353080 - 0x352840),
+             "mobys_in_sphere": ("moby_skin", 0x2D68B8 - 0x2D2818), "capsule_collide_v": ("moby_skin", 0x2D59D0 - 0x2D2818),
+             "sphere_mesh_collide": ("moby_skin", 0x2D71E0 - 0x2D2818)}
+for _n, _a, _anchor, _la in (
+        ("moby_visible_queue", 0x308290, "moby_pose", 0x309128), ("moby_anim_advance", 0x307F98, "moby_pose", 0x309128),
+        ("moby_transform", 0x308938, "moby_pose", 0x309128), ("moby_transform_kept", 0x308AD8, "moby_pose", 0x309128),
+        ("moby_grid_move", 0x308658, "moby_pose", 0x309128), ("grid_bits_free", 0x308578, "moby_pose", 0x309128),
+        ("grid_bits_alloc", 0x3085D8, "moby_pose", 0x309128), ("moby_chain_points_pose", 0x30C000, "moby_pose", 0x309128),
+        ("moby_chain_pose", 0x30C158, "moby_pose", 0x309128), ("moby_pose_masked", 0x30C2C0, "moby_pose", 0x309128),
+        ("moby_pose_local", 0x30CD20, "moby_pose", 0x309128),
+        ("moby_chain_world", 0x3072F0, "moby_anim_lerp_slots", 0x3071F0), ("moby_chain_local", 0x307390, "moby_anim_lerp_slots", 0x3071F0),
+        ("moby_chain_points", 0x307418, "moby_anim_lerp_slots", 0x3071F0),
+        ("moby_chains_world", 0x3074B8, "moby_anim_lerp_slots", 0x3071F0)):
+    AT_OFFSET[_n] = (_anchor, _a - _la)  # (the levels' moby code: laid out alike around these, checked; not the front end's)
+
+# functions found by a call they make: the one whose instruction at the offset calls the named function (level01's
+# layout; its code compared as the others', exactly one such call site in each image matching)
+CALL_AT = {"moby_updates": ("moby_visible_queue", 0x322834 - 0x322828)}
 
 
 def function(im, start, size=None):
@@ -374,6 +432,8 @@ def refs(ins, lui_of=None):
         val = None  # (a register written with an address)
         if i.name == "JAL":
             out.append((k, "call", i.jump_target))
+        elif i.name == "J" and not start <= i.jump_target < ins[-1].pc + 4 and _TAIL[0]:  # (a tail call: TAIL_CALLS)
+            out.append((k, "call", i.jump_target))
         elif i.name == "J":  # (a jump inside the function: its offset from the start, the same in every image)
             out.append((k, "jrel", (i.jump_target - start) & 0xFFFFFFFF))
         elif i.op in MEM_OPS or i.name in ("ADDIU", "ORI"):
@@ -425,8 +485,21 @@ def masked(i, ref_kinds, used):
     return i.w
 
 
+# functions whose jumps out of their extent are tail calls (their targets named as the callees'), not jumps at a fixed offset
+TAIL_CALLS = {"moby_anim_advance"}
+_TAIL = [False]
+
+
 def compare(name, a, b, a_im, b_im):
     """b's copy of a: the same words with the addresses masked, its refs at the same places. -> b's refs."""
+    _TAIL[0] = name in TAIL_CALLS
+    try:
+        return _compare(name, a, b, a_im, b_im)
+    finally:
+        _TAIL[0] = False
+
+
+def _compare(name, a, b, a_im, b_im):
     ra, ua = refs(a)
     rb, ub = refs(b)
     if len(a) != len(b):
@@ -490,6 +563,27 @@ def derive(iso):
                 anchor, off = AT_OFFSET[cname]
                 la_ = next(a for a, nm in FUNCTIONS.items() if nm == cname)
                 fns[la_] = fns[next(a for a, nm in FUNCTIONS.items() if nm == anchor)] + off
+            if cname in CALL_AT:
+                target, off = CALL_AT[cname]
+                la_ = next(a for a, nm in FUNCTIONS.items() if nm == cname)
+                ta = fns[next(a for a, nm in FUNCTIONS.items() if nm == target)]
+                jal = 0x0C000000 | ((ta >> 2) & 0x03FFFFFF)
+                ref = function(ims[REF], la_, EXTENT.get(cname))
+                found = []
+                for seg in ims[n].code_segments():
+                    w = words_of(seg)
+                    for k in range(len(w)):
+                        if w[k] != jal:
+                            continue
+                        cand = seg.addr + 4 * k - off
+                        try:
+                            compare(cname, ref, function(ims[n], cand, EXTENT.get(cname)), REF, n)
+                        except SystemExit:
+                            continue
+                        found.append(cand)
+                if len(found) != 1:
+                    raise SystemExit("image_table: %s: %s found %d times by its call" % (n, cname, len(found)))
+                fns[la_] = found[0]
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
             size = EXTENT.get(cname)
             fa = function(ims[REF], la, size)

@@ -1168,3 +1168,359 @@ level23 0x002e9e48  # the collision sphere test (rac1 0x1f0d60; its copies diffe
 level24 0x002de530  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
 level25 0x002f2630  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
 level26 0x002dfbb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
+# the game update's hand ports (docs/native-update.md; their copies differ in their globals; not the front end's)
+level00 0x0032d068  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level01 0x00322828  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level02 0x00333a90  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level03 0x0032e658  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level04 0x00350020  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level05 0x0033f820  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level06 0x0036d7d0  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level07 0x003237a8  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level08 0x0033b138  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level09 0x003297c0  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level10 0x00341580  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level11 0x00340990  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level12 0x00331ec8  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level13 0x00336918  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level14 0x00336e88  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level15 0x00345770  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level16 0x00325130  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level17 0x0032fd78  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level18 0x00348100  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level19 0x0032a400  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level20 0x00342548  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level21 0x0032dba8  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level22 0x00330500  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level23 0x00334c18  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level24 0x00324a98  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level25 0x003399c8  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level26 0x0032cb78  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
+level00 0x003124d0  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level01 0x00308290  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level02 0x00316518  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level03 0x00313798  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level04 0x00333828  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level05 0x0032a860  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level06 0x003523c8  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level07 0x00308840  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level08 0x0031f5d0  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level09 0x0030e7d0  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level10 0x0032cf68  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level11 0x00324858  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level12 0x00316048  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level13 0x0031c758  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level14 0x00319dd0  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level15 0x0032b088  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level16 0x0030bc48  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level17 0x00312f08  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level18 0x0032d4e0  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level19 0x003100b8  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level20 0x00327428  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level21 0x00318e48  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level22 0x00317a30  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level23 0x0031c148  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level24 0x00310750  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level25 0x00324b80  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level26 0x00312608  # the frame's visible mobys queued by class (rac1 0x250768): src/game/update_mobys.cpp
+level00 0x003121d8  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level01 0x00307f98  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level02 0x00316220  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level03 0x003134a0  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level04 0x00333530  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level05 0x0032a568  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level06 0x003520d0  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level07 0x00308548  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level08 0x0031f2d8  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level09 0x0030e4d8  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level10 0x0032cc70  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level11 0x00324560  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level12 0x00315d50  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level13 0x0031c460  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level14 0x00319ad8  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level15 0x0032ad90  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level16 0x0030b950  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level17 0x00312c10  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level18 0x0032d1e8  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level19 0x0030fdc0  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level20 0x00327130  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level21 0x00318b50  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level22 0x00317738  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level23 0x0031be50  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level24 0x00310458  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level25 0x00324888  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level26 0x00312310  # a moby's animation step (rac1 0x250480): src/game/update_mobys.cpp
+level00 0x00312b78  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level01 0x00308938  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level02 0x00316bc0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level03 0x00313e40  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level04 0x00333ed0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level05 0x0032af08  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level06 0x00352a70  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level07 0x00308ee8  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level08 0x0031fc78  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level09 0x0030ee78  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level10 0x0032d610  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level11 0x00324f00  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level12 0x003166f0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level13 0x0031ce00  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level14 0x0031a478  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level15 0x0032b730  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level16 0x0030c2f0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level17 0x003135b0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level18 0x0032db88  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level19 0x00310760  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level20 0x00327ad0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level21 0x003194f0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level22 0x003180d8  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level23 0x0031c7f0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level24 0x00310df8  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level25 0x00325228  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level26 0x00312cb0  # a moby's rotation rows and position (rac1 0x250df8): src/game/update_mobys.cpp
+level00 0x00312d18  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level01 0x00308ad8  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level02 0x00316d60  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level03 0x00313fe0  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level04 0x00334070  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level05 0x0032b0a8  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level06 0x00352c10  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level07 0x00309088  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level08 0x0031fe18  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level09 0x0030f018  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level10 0x0032d7b0  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level11 0x003250a0  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level12 0x00316890  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level13 0x0031cfa0  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level14 0x0031a618  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level15 0x0032b8d0  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level16 0x0030c490  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level17 0x00313750  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level18 0x0032dd28  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level19 0x00310900  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level20 0x00327c70  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level21 0x00319690  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level22 0x00318278  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level23 0x0031c990  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level24 0x00310f98  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level25 0x003253c8  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level26 0x00312e50  # the same, its rotation rows kept (rac1 0x250f98): src/game/update_mobys.cpp
+level00 0x00312898  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level01 0x00308658  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level02 0x003168e0  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level03 0x00313b60  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level04 0x00333bf0  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level05 0x0032ac28  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level06 0x00352790  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level07 0x00308c08  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level08 0x0031f998  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level09 0x0030eb98  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level10 0x0032d330  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level11 0x00324c20  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level12 0x00316410  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level13 0x0031cb20  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level14 0x0031a198  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level15 0x0032b450  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level16 0x0030c010  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level17 0x003132d0  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level18 0x0032d8a8  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level19 0x00310480  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level20 0x003277f0  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level21 0x00319210  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level22 0x00317df8  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level23 0x0031c510  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level24 0x00310b18  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level25 0x00324f48  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level26 0x003129d0  # a moby filed again in the grid's cells: src/game/update_pose.cpp
+level00 0x00316240  # the joint chains' points' pose: src/game/update_pose.cpp
+level01 0x0030c000  # the joint chains' points' pose: src/game/update_pose.cpp
+level02 0x0031a288  # the joint chains' points' pose: src/game/update_pose.cpp
+level03 0x00317508  # the joint chains' points' pose: src/game/update_pose.cpp
+level04 0x00337598  # the joint chains' points' pose: src/game/update_pose.cpp
+level05 0x0032e5d0  # the joint chains' points' pose: src/game/update_pose.cpp
+level06 0x00356138  # the joint chains' points' pose: src/game/update_pose.cpp
+level07 0x0030c5b0  # the joint chains' points' pose: src/game/update_pose.cpp
+level08 0x00323340  # the joint chains' points' pose: src/game/update_pose.cpp
+level09 0x00312540  # the joint chains' points' pose: src/game/update_pose.cpp
+level10 0x00330cd8  # the joint chains' points' pose: src/game/update_pose.cpp
+level11 0x003285c8  # the joint chains' points' pose: src/game/update_pose.cpp
+level12 0x00319db8  # the joint chains' points' pose: src/game/update_pose.cpp
+level13 0x003204c8  # the joint chains' points' pose: src/game/update_pose.cpp
+level14 0x0031db40  # the joint chains' points' pose: src/game/update_pose.cpp
+level15 0x0032edf8  # the joint chains' points' pose: src/game/update_pose.cpp
+level16 0x0030f9b8  # the joint chains' points' pose: src/game/update_pose.cpp
+level17 0x00316c78  # the joint chains' points' pose: src/game/update_pose.cpp
+level18 0x00331250  # the joint chains' points' pose: src/game/update_pose.cpp
+level19 0x00313e28  # the joint chains' points' pose: src/game/update_pose.cpp
+level20 0x0032b198  # the joint chains' points' pose: src/game/update_pose.cpp
+level21 0x0031cbb8  # the joint chains' points' pose: src/game/update_pose.cpp
+level22 0x0031b7a0  # the joint chains' points' pose: src/game/update_pose.cpp
+level23 0x0031feb8  # the joint chains' points' pose: src/game/update_pose.cpp
+level24 0x003144c0  # the joint chains' points' pose: src/game/update_pose.cpp
+level25 0x003288f0  # the joint chains' points' pose: src/game/update_pose.cpp
+level26 0x00316378  # the joint chains' points' pose: src/game/update_pose.cpp
+level00 0x00316398  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level01 0x0030c158  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level02 0x0031a3e0  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level03 0x00317660  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level04 0x003376f0  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level05 0x0032e728  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level06 0x00356290  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level07 0x0030c708  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level08 0x00323498  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level09 0x00312698  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level10 0x00330e30  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level11 0x00328720  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level12 0x00319f10  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level13 0x00320620  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level14 0x0031dc98  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level15 0x0032ef50  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level16 0x0030fb10  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level17 0x00316dd0  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level18 0x003313a8  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level19 0x00313f80  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level20 0x0032b2f0  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level21 0x0031cd10  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level22 0x0031b8f8  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level23 0x00320010  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level24 0x00314618  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level25 0x00328a48  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level26 0x003164d0  # the joint chains' matrices (rac1 0x253fa0): src/game/update_pose.cpp
+level00 0x00316500  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level01 0x0030c2c0  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level02 0x0031a548  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level03 0x003177c8  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level04 0x00337858  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level05 0x0032e890  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level06 0x003563f8  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level07 0x0030c870  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level08 0x00323600  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level09 0x00312800  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level10 0x00330f98  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level11 0x00328888  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level12 0x0031a078  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level13 0x00320788  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level14 0x0031de00  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level15 0x0032f0b8  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level16 0x0030fc78  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level17 0x00316f38  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level18 0x00331510  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level19 0x003140e8  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level20 0x0032b458  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level21 0x0031ce78  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level22 0x0031ba60  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level23 0x00320178  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level24 0x00314780  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level25 0x00328bb0  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level26 0x00316638  # the flagged joints' matrices (rac1 0x254108): src/game/update_pose.cpp
+level00 0x00316f60  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level01 0x0030cd20  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level02 0x0031afa8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level03 0x00318228  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level04 0x003382b8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level05 0x0032f2f0  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level06 0x00356e58  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level07 0x0030d2d0  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level08 0x00324060  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level09 0x00313260  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level10 0x003319f8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level11 0x003292e8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level12 0x0031aad8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level13 0x003211e8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level14 0x0031e860  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level15 0x0032fb18  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level16 0x003106d8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level17 0x00317998  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level18 0x00331f70  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level19 0x00314b48  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level20 0x0032beb8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level21 0x0031d8d8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level22 0x0031c4c0  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level23 0x00320bd8  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level24 0x003151e0  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level25 0x00329610  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level26 0x00317098  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
+level00 0x002e10e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level01 0x002d68b8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level02 0x002e4600  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level03 0x002e1c70  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level04 0x00301948  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level05 0x002f9888  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level06 0x003207d0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level07 0x002d7148  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level08 0x002ecf38  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level09 0x002dd1f8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level10 0x002fbd88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level11 0x002f2f50  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level12 0x002e4800  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level13 0x002ebbd8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level14 0x002e89e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level15 0x002f9e88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level16 0x002da3c8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level17 0x002e21a8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level18 0x002fb998  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level19 0x002deb90  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level20 0x002f50f0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level21 0x002e7fa0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level22 0x002e7340  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level23 0x002eba20  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level24 0x002e0108  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level25 0x002f4208  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level26 0x002e1788  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+same level01 0x002e3a48  # libvu0-like cos (VU0 micro 0x190), in every level and the front end: src/game/update_vu0.cpp
+same level01 0x002e3a60  # libvu0-like sin (VU0 micro 0x192): src/game/update_vu0.cpp
+same level01 0x002e3cb8  # the rotation rows from Euler angles (VU0 micro 0x1a3): src/game/update_vu0.cpp
+same level01 0x002e3cd8  # the same, with the fourth row: src/game/update_vu0.cpp
+level00 0x002e0200  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level01 0x002d59d0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level02 0x002e3718  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level03 0x002e0d88  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level04 0x00300a60  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level05 0x002f89a0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level06 0x0031f8e8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level07 0x002d6260  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level08 0x002ec050  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level09 0x002dc310  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level10 0x002faea0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level11 0x002f2068  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level12 0x002e3918  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level13 0x002eacf0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level14 0x002e7b00  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level15 0x002f8fa0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level16 0x002d94e0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level17 0x002e12c0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level18 0x002faab0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level19 0x002ddca8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level20 0x002f4208  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level21 0x002e70b8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level22 0x002e6458  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level23 0x002eab38  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level24 0x002df220  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level25 0x002f3320  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level26 0x002e08a0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
+level00 0x002e1a10  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level01 0x002d71e0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level02 0x002e4f28  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level03 0x002e2598  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level04 0x00302270  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level05 0x002fa1b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level06 0x003210f8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level07 0x002d7a70  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level08 0x002ed860  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level09 0x002ddb20  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level10 0x002fc6b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level11 0x002f3878  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level12 0x002e5128  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level13 0x002ec500  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level14 0x002e9310  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level15 0x002fa7b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level16 0x002dacf0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level17 0x002e2ad0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level18 0x002fc2c0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level19 0x002df4b8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level20 0x002f5a18  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level21 0x002e88c8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level22 0x002e7c68  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level23 0x002ec348  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level24 0x002e0a30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level25 0x002f4b30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level26 0x002e20b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp

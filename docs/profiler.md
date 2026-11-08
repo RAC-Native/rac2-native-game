@@ -66,6 +66,7 @@ the same lines with them on), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`, and the win
 | `RAC2_SAMPLE_PROF=<file>` | sample, every 0.5 ms of wall time (waits included), and write the stacks and `/proc/self/maps` to the file at exit |
 | `RAC2_SAMPLE_THREAD=<name>` | the thread, by its `prof::thread_name` ("drawing" by default; "game", "GS replica", "VU1 stage") |
 | `RAC2_SAMPLE_FROM=<vsync>` | only from that vsync on (in a level, not the boot) |
+| `RAC2_SAMPLE_CLOCK=cpu` | every 0.5 ms of the thread's own CPU time, not wall time (the samples then do not grow with other processes' load) |
 
 `tools/profile/sample_report.py <file> [--under FUNC] [--children FUNC] [--stacks N]` adds the samples up by function (self,
 total; `--children`: the samples under a function by the function it called, the dispatch's frames skipped);

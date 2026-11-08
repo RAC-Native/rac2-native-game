@@ -748,8 +748,20 @@ def cop2_inline(w):
                     parts.append("s.vf[%d].u[%d] = f[%d];" % (rt, k, k if op2 == 0x30 else (k + 1) % 4))
             return "{ VUState& s = rc::vu0_sync(); const uint32_t f[4] = {s.vf[%d].u[0], s.vf[%d].u[1], s.vf[%d].u[2], s.vf[%d].u[3]}; %s }" % (
                 rd, rd, rd, rd, " ".join(parts))
-        if op2 >= 0x20:  # (lower-type special2 ops: VDIV, VSQRT, VMTIR, VLQI, VWAITQ, ...)
-            return None
+        # the EFU (VDIV, VSQRT, VRSQRT: Q at once, as rc::cop2's interpreter in macro mode; runtime/vu/vu_native.h's, the micro
+        # programs' ports') and VWAITQ (only rc::cop2's wait for a running program): these went through rc::cop2, about 2 % of
+        # level 7's game thread (docs/native-update.md)
+        fsf, ftf = (u >> 21) & 3, (u >> 23) & 3
+        if op2 == 0x38:
+            return "{ VUState& s = rc::vu0_sync(); vun::vdiv(s, s.vf[%d].u[%d], s.vf[%d].u[%d]); }" % (rd, fsf, rt, ftf)
+        if op2 == 0x39:
+            return "{ VUState& s = rc::vu0_sync(); vun::vsqrt(s, s.vf[%d].u[%d]); }" % (rt, ftf)
+        if op2 == 0x3a:
+            return "{ VUState& s = rc::vu0_sync(); vun::vrsqrt(s, s.vf[%d].u[%d], s.vf[%d].u[%d]); }" % (rd, fsf, rt, ftf)
+        if op2 == 0x3b:
+            return "rc::vu0_sync();"
+        if op2 >= 0x30:  # (lower-type special2 ops: VMTIR, VLQI, VSQI, ...; 0x20 .. 0x2e are the upper ACC forms, VADDA ... VMSUBA,
+            return None  # which went through rc::cop2 too)
     elif fn >= 0x30:  # (VIADD ... : lower-type)
         return None
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "codegen"))
