@@ -28,7 +28,11 @@ const uint8_t* dma_ptr(uint32_t a) {
 }
 
 // --- (testing) RAC2_MRP_WORLD_DUMP=<vsync>: that vsync's world tags, their VIF codes -----------------------------------------
+// (RAC2_MRP_WORLD_DUMP=<vsync>[:<last>]: those vsyncs')
 const long g_dump_at = std::getenv("RAC2_MRP_WORLD_DUMP") != nullptr ? std::atol(std::getenv("RAC2_MRP_WORLD_DUMP")) : -1;
+const long g_dump_to = std::getenv("RAC2_MRP_WORLD_DUMP") != nullptr && std::strchr(std::getenv("RAC2_MRP_WORLD_DUMP"), ':') != nullptr
+                           ? std::atol(std::strchr(std::getenv("RAC2_MRP_WORLD_DUMP"), ':') + 1)
+                           : g_dump_at;
 
 const char* vif_name(uint32_t code) {
     const uint32_t cmd = (code >> 24) & 0x7f;
@@ -345,7 +349,13 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         a = r.next();
     }
     const uint32_t ntags = static_cast<uint32_t>(cls.size() + inst.size() * 3);
-    if (inst.size() <= kTieKept && !world_direct_shadow() && !dump) {  // (nothing to leave out: not even its key -- the class is learnt
+    // (a tag with IRQ stops the DMAC there -- the game takes the transfer's end and goes on later, a vsync later maybe: such a block
+    // is let through as it is)
+    bool irq = false;
+    for (const uint32_t at : inst)
+        irq = irq || ((tag_at(at).q[0] | tag_at(at + 16).q[0] | tag_at(at + 32).q[0]) & 0x80000000u) != 0;
+    if (irq) ++st.bad;
+    if ((inst.size() <= kTieKept || irq) && !world_direct_shadow() && !dump) {  // (nothing to leave out: not even its key -- the class is learnt
         ++st.forwarded;                                                 // from a block that has)
         g_let = ntags - 1;
         return tadr;
@@ -466,6 +476,13 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
         if (count(batch[skip]) > later) break;
         ++skip;
     }
+    bool irq = false;  // (a tag with IRQ: tie_block)
+    for (uint32_t i = 0; i < skip && !irq; ++i)
+        for (uint32_t t = 0; t < 2 + 2 * count(batch[i]); ++t) irq = irq || (tag_at(batch[i] + 16 * t).q[0] & 0x80000000u) != 0;
+    if (irq) {
+        ++st.bad;
+        skip = 0;
+    }
     if (skip == 0 && !world_direct_shadow() && !dump) {  // (nothing to leave out: not even its key)
         ++st.forwarded;
         g_let = ntags - 1;
@@ -556,7 +573,7 @@ uint32_t shrub_plan_run() {
 }  // namespace
 
 uint32_t world_direct_chain(uint32_t tadr) {
-    const bool dump = g_dump_at >= 0 && static_cast<long>(rc::kernel_vsyncs()) == g_dump_at;
+    const bool dump = g_dump_at >= 0 && static_cast<long>(rc::kernel_vsyncs()) >= g_dump_at && static_cast<long>(rc::kernel_vsyncs()) <= g_dump_to;
     if (g_let != 0) {
         --g_let;
         if (dump) dump_tag(tadr, "fwd");
@@ -570,7 +587,9 @@ uint32_t world_direct_chain(uint32_t tadr) {
         if (g_shrub_plan.at == tadr) return shrub_plan_run();
         g_shrub_plan.at = 0;
     }
-    const int kind = g_link.tie != nullptr ? range_of(tadr) : kNone;
+    // (only where the DMA's sink takes the data for the world's too -- world_chain_at: a chain sent more than 4 vsyncs after it was
+    // built, past a loading pause, is drawn as any other data, on VU1 itself)
+    const int kind = g_link.tie != nullptr && world_chain_at(tadr & 0x01ffffffu) ? range_of(tadr) : kNone;
     if (kind != g_in) {
         g_in = kind;
         if (g_link.key != nullptr) g_link.key(0);  // (no class pending past a pass's chain)

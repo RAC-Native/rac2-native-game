@@ -1350,9 +1350,20 @@ bool g_world_vu_made = false;
 void world_vu_hash(const vu1::Vu1& vu) {
     static FILE* const out = std::getenv("RAC2_MRP_WORLD_VU_HASH") != nullptr ? std::fopen(std::getenv("RAC2_MRP_WORLD_VU_HASH"), "w") : nullptr;
     static FILE* const ref = std::getenv("RAC2_MRP_WORLD_VU_REF") != nullptr ? std::fopen(std::getenv("RAC2_MRP_WORLD_VU_REF"), "r") : nullptr;
-    if (out == nullptr && ref == nullptr) return;
+    // (RAC2_MRP_WORLD_VU_DUMP=<run>:<file>: that run's world VU1 -- its data memory, then vf, vi, the VIF's state -- into the file)
+    static const char* const dump = std::getenv("RAC2_MRP_WORLD_VU_DUMP");
+    if (out == nullptr && ref == nullptr && dump == nullptr) return;
     static uint64_t run = 0;
     ++run;
+    if (dump != nullptr && std::strtoull(dump, nullptr, 10) == run && std::strchr(dump, ':') != nullptr)
+        if (FILE* f = std::fopen(std::strchr(dump, ':') + 1, "wb")) {
+            std::fwrite(vu.st.mem.data(), 1, vu.st.mem.size(), f);
+            std::fwrite(vu.st.vf.data(), 1, sizeof vu.st.vf, f);
+            std::fwrite(vu.st.vi.data(), 1, sizeof vu.st.vi, f);
+            const uint32_t vif[12] = {vu.cl, vu.wl, vu.mode, vu.mask, vu.base, vu.ofst, vu.tops, vu.top, vu.itops, vu.itop, vu.dbf ? 1u : 0u, vu.next_pc};
+            std::fwrite(vif, 1, sizeof vif, f);
+            std::fclose(f);
+        }
     uint64_t h = 0xcbf29ce484222325ull;
     auto mix = [&](const void* p, size_t n) {
         for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(p)[i]) * 0x100000001b3ull;
@@ -1363,12 +1374,14 @@ void world_vu_hash(const vu1::Vu1& vu) {
     const uint32_t vif[12] = {vu.cl, vu.wl, vu.mode, vu.mask, vu.base, vu.ofst, vu.tops, vu.top, vu.itops, vu.itop, vu.dbf ? 1u : 0u, vu.next_pc};
     mix(vif, sizeof vif);
     if (out != nullptr) {
-        std::fprintf(out, "%llu %016llx %016llx\n", static_cast<unsigned long long>(run), static_cast<unsigned long long>(hm), static_cast<unsigned long long>(h));
+        std::fprintf(out, "%llu %016llx %016llx vsync %llu\n", static_cast<unsigned long long>(run), static_cast<unsigned long long>(hm),
+                     static_cast<unsigned long long>(h), static_cast<unsigned long long>(kernel_vsyncs()));
         std::fflush(out);
     }
     if (ref != nullptr) {
         unsigned long long r = 0, a = 0, b = 0;
-        if (std::fscanf(ref, "%llu %llx %llx", &r, &a, &b) != 3) return;
+        char line[160];
+        if (std::fgets(line, sizeof line, ref) == nullptr || std::sscanf(line, "%llu %llx %llx", &r, &a, &b) != 3) return;
         if (a != hm || b != h) {
             std::fprintf(stderr, "[world-vu] run %llu (vsync %llu): the world's VU1 differs from the reference's (%s): stopped\n",
                          static_cast<unsigned long long>(run), static_cast<unsigned long long>(kernel_vsyncs()), a != hm ? "memory" : "registers");
@@ -1763,6 +1776,8 @@ bool g_in_world = false;
 void world_mark(bool world) {
     if (world == g_in_world) return;
     g_in_world = world;
+    static const bool log = std::getenv("RAC2_MRP_WORLD_MARK_LOG") != nullptr;  // (testing: each change, its vsync and tag)
+    if (log) std::fprintf(stderr, "[world-mark] %d vsync %llu tag %08x\n", world ? 1 : 0, static_cast<unsigned long long>(kernel_vsyncs()), hw_dma_tag());
     if (mrp::world_state_check() == 0 && mrp::world_chain_mode() == 0) return;
     if (world) ++g_wcheck_runs;
     if (g_gs_thread.vu()) {

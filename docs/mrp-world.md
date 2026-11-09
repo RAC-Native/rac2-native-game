@@ -227,7 +227,13 @@ Against `RAC2_MRP_WORLD_DIRECT=0`, the scripted run to vsync 3,000 (level 4 to 2
 | 17 | 2,856 | 683,871 | 973,315 | 137,741 ties (1,373), 56,903 shrubs (1,164) |
 | 22 | 2,814 | 865,009 | 85,210 | 39,727 ties (3,636), 108,336 shrubs (690) |
 
-(The counts are the walk's report at its last power of two; a tie block of two instances or fewer has nothing to leave out.) The
+(The counts are the walk's report at its last power of two; a tie block of two instances or fewer has nothing to leave out.)
+The other levels but 18 (2, 3, 5, 6, 8 .. 11, 13 .. 16, 19 .. 21, 23 .. 26), the same way to vsync 2,800: the same at every
+run's end. Level 14 first stopped at its fourth run: a chain built at vsync 2,048 and sent at 2,060, past a loading pause, is
+not the world's for the DMA's sink (`world_chain_at` keeps a range 4 vsyncs) and goes to VU1 itself; the walk now takes only what
+the sink takes for the world's too.
+The pictures (2560 x 720 at 32:9, levels 1, 4 and 22 every 300 vsyncs from 2,400 to 3,300): the same as the build before's, byte
+for byte, 12 of 12 -- what differs from `RAC2_RENDERER=replica` differed before, as above. The
 port checker's runs, the state check of level 1 (`RAC2_MRP_WORLD_STATE_CHECK=1`: every primitive and record the same, vsync by
 vsync, to 2,700, the ties straight from the chain) and the shadow comparison above agree.
 
