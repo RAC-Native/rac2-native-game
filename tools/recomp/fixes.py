@@ -472,6 +472,41 @@ def _options_menu(image, seg_words, log):
                                                                                         display[0], sets[0]))
 
 
+# The 2D from the game's calls (runtime/mrp/d2_native.h, runtime/recomp/rc_2d.cpp): the textured rectangle (level 1's 0x2dd870 --
+# a0 / a1 its first texel, a2 / a3 its texels across and down, t0 its four colours, t1 TEX0, f12 .. f15 its place and size), found
+# by its packet's register list (CLAMP_1, TEX0_1, PRIM, then RGBAQ / UV / XYZ2 four times, CLAMP_1: `ori s1,zero,0x8531`,
+# `dsll s1,s1,0x11`, `ori s1,s1,0xa62a`) and its PRIM (`li s0,0x15c`). A host call at its start and one at its return (its one
+# `jr ra` popping its frame) with the 2D packet cursor: its primitive made from its arguments.
+_D2_RECT = (0x34118531, 0x00118C78, 0x3631A62A)
+
+
+def _d2_rect(image, seg_words, log):
+    n = 0
+    cur = None
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_D2_RECT)):
+            if tuple(words[k:k + len(_D2_RECT)]) != _D2_RECT or 0x2410015C not in words[k:k + 12]:
+                continue
+            start = next((i for i in range(k, max(k - 120, -1), -1) if words[i] >> 16 == 0x27BD and words[i] & 0x8000), None)
+            if start is None:
+                raise SystemExit("fixes: the 2D rectangle at %08x: its start not found" % (seg.addr + k * 4))
+            frame = 0x10000 - (words[start] & 0xFFFF)
+            ret = next((i for i in range(k, min(k + 200, len(words) - 1)) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame), None)
+            if ret is None:
+                raise SystemExit("fixes: the 2D rectangle at %08x: its return not found" % (seg.addr + k * 4))
+            cur = cur or _hud_cursor(seg_words)
+            if cur is None:
+                raise SystemExit("fixes: the 2D rectangle at %08x: the packet cursor not found" % (seg.addr + k * 4))
+            if not any(w >> 26 == 0x23 and (w & 0xFFFF) == (cur & 0xFFFF) for w in words[start:ret]):
+                raise SystemExit("fixes: the 2D rectangle at %08x does not use the packet cursor %08x" % (seg.addr + start * 4, cur))
+            for a, call in ((start, "rc::d2_rect_in(c, 0x%08xu);" % cur), (ret, "rc::d2_rect_out(c, 0x%08xu);" % cur)):
+                addr = seg.addr + a * 4
+                image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+            n += 1
+    if n:
+        log("2D calls: %d textured rectangle(s) hooked (the packet cursor %08x)" % (n, cur))
+
+
 # (testing) RAC2_RECOMP_TRACE=<image>:<addr>,...: a host call at those functions' starts that prints the call
 # (rc::trace_call: its arguments and return address). Only for a run made for it: regenerate without it after.
 # The MRP's mobys (docs/mrp-roadmap.md, phase 2; runtime/recomp/rc_mrp.cpp): the moby skinning's loop (rac1-native's
@@ -516,6 +551,7 @@ def apply(image, log=print):
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

@@ -97,7 +97,10 @@ exit's flag), or at once while the game is held.
 `warp <level>`, `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>`, `boosts`, `unlock` (Unlock everything), `variant <item> <n>`,
 `ammo <item> <n>`, `infammo <0|1>`, `mult <k>` (the bolt multiplier), `weapons` (what is owned, its ammo,
 experience and variant), `hide <0..4>` (the layers: none, the
-ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab, from 0), `say`.
+ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab, from 0), `say`, `mobys <metres>` (the live mobys
+within that distance: class, position, distance, nearest first), `goto <x> <y> <z>` (a teleport), `near <class> <metres>` (a teleport
+that far short of the nearest live moby of that class, facing it: `near 11 2.5` puts the hero at a Gadgetron vendor, class 11 --
+docs/mrp-sky-fx-hud.md, "The screens in scripted runs").
 
 ## What rac1-native's tools have that rac2-native's do not (yet)
 

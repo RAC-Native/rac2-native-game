@@ -178,6 +178,10 @@ void hud_widget_in(Ctx& c, uint32_t cursor);
 void hud_widget_out(Ctx& c, uint32_t cursor);
 void hud_element_in(Ctx& c, uint32_t cursor, uint32_t side);
 void hud_element_out(Ctx& c, uint32_t cursor);
+// (fixes.py _d2_rect, rc_2d.cpp) the textured rectangle's 2D call starts, returns: its primitive made from its arguments, handed to
+// the MRP in its packet's place (runtime/mrp/d2_native.h)
+void d2_rect_in(Ctx& c, uint32_t cursor);
+void d2_rect_out(Ctx& c, uint32_t cursor);
 // (fixes.py _options_menu, rc_menu.cpp) Options > Graphics: the text lookup (true: answered, v0 set), the list widget's
 // set-lists and update, the Camera widget's update and draw (true: our page's, done)
 bool menu_text(Ctx& c);

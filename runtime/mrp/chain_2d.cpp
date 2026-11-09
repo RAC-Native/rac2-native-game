@@ -1,5 +1,6 @@
 // See chain_2d.h.
 #include <runtime/mrp/chain_2d.h>
+#include <runtime/mrp/d2_native.h>
 
 #include <runtime/gs/gs_emu.h>
 
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace rac2::mrp {
@@ -52,6 +54,13 @@ public:
                 nreg_ = bits(lo, 60, 4) == 0 ? 16 : bits(lo, 60, 4);
                 regs_list_ = hi;
                 reg_ = 0;
+                if (stats_on() && !vu) {  // (RAC2_MRP_2D_CALLS_STATS: the 2D still read from packets, by its tag's form)
+                    const uint32_t nl = bits(lo, 0, 15);
+                    const uint32_t qw = flg_ == 0 ? nl * nreg_ : flg_ == 1 ? (nl * nreg_ + 1) / 2 : nl;
+                    Form& f = forms_[static_cast<uint64_t>(flg_) << 62 ^ (bits(lo, 46, 12) << 40) ^ (static_cast<uint64_t>(nreg_) << 36) ^ (hi & 0xfffffffffull)];
+                    f.tags += 1, f.qw += 1 + qw, f.regs = hi, f.lo = lo & ~0x7fffull;
+                    read_qw_ += 1 + qw;
+                }
                 if (flg_ == 0 && bits(lo, 46, 1) != 0) write(gs, 0x00, bits(lo, 47, 11));
                 left_ = flg_ == 0 || flg_ == 1 ? nloop * nreg_ : nloop;
                 // (a VU1 program's ST, RGBAQ, XYZF2 triangles, all here: made at once, as the replica's packed_tris makes them)
@@ -87,8 +96,104 @@ public:
         write(gs, r, v);
         record_ = false;
     }
+    // (d2_native.h) a game call's textured rectangle: its state written, its two triangles drawn from its own vertices, the register file
+    // and the vertex queue left as its packet leaves them; `check`: kept, and compared with the reader's from the packet that follows
+    void quad(gs::Gs& gs, const D2Quad& q, bool check) {
+        if (check) {
+            expect_ = q;
+            expect_n_ = 2;
+            return;
+        }
+        native_qw_ += 9;
+        write(gs, 0x08, q.clamp);
+        write(gs, 0x06, q.tex0);
+        write(gs, 0x00, q.prim);
+        const uint64_t prim = bits(regs_[0x1a], 0, 1) != 0 ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+        const int ctx = static_cast<int>(bits(prim, 9, 1));
+        const uint64_t off = regs_[0x18 + ctx];
+        qv_.resize(4);
+        for (int i = 0; i < 4; ++i) {
+            write(gs, 0x01, q.rgba[i]);
+            write(gs, 0x03, q.uv[i]);
+            regs_[0x05] = q.xyz[i];
+            if (forward()) gs.parsed_reg(0x05, q.xyz[i]);
+            qv_[i] = quad_vertex(q, i, off);
+        }
+        if (!record_) {
+            emit(gs, prim, ctx, off, qv_.begin(), 3, 3, true);
+            emit(gs, prim, ctx, off, qv_.begin() + 1, 3, 3, true);
+        }
+        queue_.assign(qv_.begin() + 2, qv_.end());  // (a strip's last two)
+        write(gs, 0x08, q.clamp_after);
+    }
+    // (the check) the counts: triangles compared, different
+    uint64_t quad_n_[2] = {};
+    // (RAC2_MRP_2D_CALLS_STATS) the 2D's GIF data read from packets, by its tags' form; what the calls handed on instead
+    struct Form {
+        uint64_t tags = 0, qw = 0, regs = 0, lo = 0;
+    };
+    std::unordered_map<uint64_t, Form> forms_;
+    uint64_t read_qw_ = 0, native_qw_ = 0;
+    static bool stats_on() {
+        static const bool on = std::getenv("RAC2_MRP_2D_CALLS_STATS") != nullptr;
+        return on;
+    }
+    void stats_line() {
+        std::vector<Form> v;
+        for (const auto& [k, f] : forms_) v.push_back(f);
+        std::sort(v.begin(), v.end(), [](const Form& a, const Form& b) { return a.qw > b.qw; });
+        std::fprintf(stderr, "[mrp-2d-calls] the 2D's data: %llu quadwords read from packets, %llu handed on by the calls; the most read:", (unsigned long long)read_qw_,
+                     (unsigned long long)native_qw_);
+        for (size_t i = 0; i < v.size() && i < 12; ++i)
+            std::fprintf(stderr, " [tag %016llx regs %016llx: %llu tags, %llu qw]", (unsigned long long)v[i].lo, (unsigned long long)v[i].regs,
+                         (unsigned long long)v[i].tags, (unsigned long long)v[i].qw);
+        std::fprintf(stderr, "\n");
+        forms_.clear();
+        read_qw_ = native_qw_ = 0;
+    }
 
 private:
+    // a call's vertex i as a kick would queue it: the colour, Q and fog the registers have, its UV, its place less XYOFFSET
+    gs::Vertex quad_vertex(const D2Quad& q, int i, uint64_t off) const {
+        gs::Vertex v = cur_;
+        v.r = static_cast<uint8_t>(q.rgba[i]), v.g = static_cast<uint8_t>(q.rgba[i] >> 8), v.b = static_cast<uint8_t>(q.rgba[i] >> 16),
+        v.a = static_cast<uint8_t>(q.rgba[i] >> 24);
+        v.q = 0.0f;
+        v.u = static_cast<float>(bits(q.uv[i], 0, 14)) / 16.0f, v.v = static_cast<float>(bits(q.uv[i], 16, 14)) / 16.0f;
+        v.x = (static_cast<float>(bits(q.xyz[i], 0, 16)) - static_cast<float>(bits(off, 0, 16))) / 16.0f;
+        v.y = (static_cast<float>(bits(q.xyz[i], 16, 16)) - static_cast<float>(bits(off, 32, 16))) / 16.0f;
+        v.z = static_cast<uint32_t>(bits(q.xyz[i], 32, 32));
+        return v;
+    }
+    // (the check) the reader's triangle from the packet against the call's: the state the call's writes set, the vertices
+    void quad_check(uint64_t prim, uint64_t off, const gs::Primitive& p) {
+        const int t = 2 - expect_n_;
+        const D2Quad& q = expect_;
+        bool same = p.type == 3 && p.v.size() == 3 && regs_[0x08] == q.clamp && regs_[0x06] == q.tex0 && regs_[0x00] == q.prim;
+        for (int i = 0; i < 3 && same; ++i) {
+            const gs::Vertex w = quad_vertex(q, t + i, off), &v = p.v[static_cast<size_t>(i)];
+            same = v.x == w.x && v.y == w.y && v.z == w.z && v.u == w.u && v.v == w.v && v.r == w.r && v.g == w.g && v.b == w.b && v.a == w.a &&
+                   v.q == w.q && v.fog == w.fog;
+        }
+        ++quad_n_[0];
+        if (!same) {
+            ++quad_n_[1];
+            static int said = 0;
+            if (said++ < 20) {
+                std::fprintf(stderr, "[mrp-2d-calls] different: triangle %d, prim %llx/%llx clamp %llx/%llx tex0 %llx/%llx", t, (unsigned long long)regs_[0x00],
+                             (unsigned long long)q.prim, (unsigned long long)regs_[0x08], (unsigned long long)q.clamp, (unsigned long long)regs_[0x06],
+                             (unsigned long long)q.tex0);
+                for (int i = 0; i < 3 && i < static_cast<int>(p.v.size()); ++i) {
+                    const gs::Vertex w = quad_vertex(q, t + i, off), &v = p.v[static_cast<size_t>(i)];
+                    std::fprintf(stderr, " | %.4g,%.4g z%u uv %.4g,%.4g rgba %u %u %u %u q %g / %.4g,%.4g z%u uv %.4g,%.4g rgba %u %u %u %u q %g", v.x, v.y, v.z, v.u, v.v,
+                                 v.r, v.g, v.b, v.a, v.q, w.x, w.y, w.z, w.u, w.v, w.r, w.g, w.b, w.a, w.q);
+                }
+                std::fprintf(stderr, "\n");
+            }
+        }
+        (void)prim;
+        --expect_n_;
+    }
     void packed_tris(gs::Gs& gs, const uint8_t* q, uint32_t nloop) {
         const uint64_t prim = bits(regs_[0x1a], 0, 1) != 0 ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = static_cast<int>(bits(prim, 9, 1));
@@ -240,6 +345,7 @@ private:
             s.dthe = regs_[0x45];
             s.xyoffset = off;
             p.v.assign(v0, v0 + need);
+            if (expect_n_ > 0 && !vu_) quad_check(prim, off, p);
             gs.kick_textures(p, frame_hook);  // (the local memory: game state)
             if (bits(prim, 3, 1) == 0)  // flat: the last vertex's colour
                 for (gs::Vertex& w : p.v) w.r = p.v.back().r, w.g = p.v.back().g, w.b = p.v.back().b, w.a = p.v.back().a;
@@ -273,6 +379,9 @@ private:
         path_ = path;
     }
     bool vu_ = false, record_ = false;
+    D2Quad expect_;  // (the check: the call's rectangle the next two triangles are compared with)
+    int expect_n_ = 0;
+    std::vector<gs::Vertex> qv_;
     gs::Primitive p_;
     std::vector<gs::Vertex> fv_;
     std::vector<bool> fadc_;
@@ -299,7 +408,17 @@ void chain_2d_install(gs::Gs& gs) {
     gs.set_gif_reader(&g_reader, chain_2d_mode());
 }
 
+void chain_2d_quad(gs::Gs& gs, const D2Quad& q, bool check) {
+    g_reader.quad(gs, q, check);
+    static uint64_t n = 0;
+    if (check && ++n % 20000 == 0)
+        std::fprintf(stderr, "[mrp-2d-calls] check: %llu triangles of the calls' compared with the packets', %llu different\n",
+                     (unsigned long long)g_reader.quad_n_[0], (unsigned long long)g_reader.quad_n_[1]);
+}
+
 void chain_2d_vsync(gs::Gs& gs) {
+    static uint64_t vs = 0;
+    if (++vs % 600 == 0 && Reader::stats_on()) g_reader.stats_line();
     static uint64_t n = 0;
     if (chain_2d_mode() < 2 || ++n % 600 != 0) return;
     if (chain_2d_mode() == 3) {
