@@ -288,5 +288,116 @@ its cell's border now, as at 1:1.
 ### What is not rac1's yet
 
 - The records' state is still the replica's register file (written by the reader), not the reader's own.
-- The 2D is drawn by VkGs's MRP paths with rac1's additions (above), not by a drawer of its own.
+- The 2D is drawn by VkGs's MRP paths with rac1's additions (above and "The 2D at the window's resolution, natively"), not by a
+  drawer of its own.
 - The effects are the reader's primitives at their GS positions, not taken back to world space (see "The effects").
+
+## The 2D at the window's resolution, natively (2026-11-08)
+
+`RAC2_RENDERER=mrp` draws the HUD, the text, the menus and the fades with the reader above, at the window's resolution. Two
+changes make that drawing the GPU's own rather than the GS's one glyph at a time -- a string one draw, its letters crisp at the
+window's resolution --, and a third makes the game's thread's lookups for the 2D cheaper. `RAC2_RENDERER=replica` (and
+`RAC2_MRP_CHAIN=replica`) stay the reference.
+
+### Where the 2D comes from: the chain, not hooks in the 2D routines
+
+rac1-native reads its 2D from the frame's chain too (its docs/rendering.md, "The 2D"), and for the same reason it holds here: every
+2D routine of the game (the HUD's slots and widgets, the fonts' print, the menus, the fades, the Vendor-like panels) ends in GIF
+packets whose GS state -- the texture, its CLAMP and TEX1, the blending, the alpha test, the scissor, the target -- decides the
+picture. A hook in each routine would still need that state, and the reader has it already for every primitive, checked against
+the replica's (0 different, "The check"). What the game's own calls give that the packets do not is which HUD element a primitive
+belongs to: that is taken from the game's calls already (`fixes.py` `_hud_sides`, `rc::hud_slot_in` .. `hud_model_out`: the
+HUD's notes, docs/widescreen.md). There is no higher-resolution font or HUD art on the disc to draw from a hooked print routine:
+crisp text is a question of how the GS-resolution textures are sampled at the window's, below.
+
+### The glyph cells in the vertices: a string is one draw
+
+The glyph cells ("The 2D drawn as rac1-native's mrp_2d") were REGION_CLAMP bounds in each draw's push constants: every glyph, every
+piece of a HUD atlas, broke the batch (level 7's pause menu: 41 "region" batch breaks a vsync, `RAC2_GPU_STATS`). The cell is now
+in the vertices -- in the fog's place, which the 2D does not use (`GsVertex::fog`'s bits: MINU 10 bits, MINV 10, the width - 1 6,
+the height - 1 6) --, read by `gs_main.glsl` as a flat input (`v_cell`) when the push's `filter` has bit 30 (`GsCaps::cell_vertex`,
+Vulkan's). A run of glyphs of one state is one draw. A fogged primitive, a cell wider or taller than 64 texels, or a device without
+it (Metal) keep the cell in the push constants as before; `RAC2_MRP_CELL_VERTEX=0` (testing) too. The game's own REGION_CLAMP
+on both axes (the menus' fonts set one a glyph) goes into the vertices the same way. The pixels are the same (the same bounds, the
+same taps).
+
+### Crisp text and sprites at the window's resolution
+
+The 2D's textures are the GS's: a 16 x 16 glyph is drawn about 3.2 times larger at 1440 lines (3.75 across at 32:9 on a 5120-wide
+window), and the GS's bilinear filter blurred each texel's edge over three or four of the window's pixels; the nearest filter would
+show the texels' steps. `gs_main.glsl`'s `crisp()` (the push's `filter` bit 31) puts the bilinear's fraction through a smoothstep:
+the colour still goes from texel to texel without steps, but over about a third of the distance, so the letters' and the icons'
+edges are sharp. It is for the textures the game does not stretch -- at most 1.5 of its 4:3 frame's pixels a texel each way, the
+wide picture's narrowing undone -- that the target magnifies at least 1.25 times each way (`crisp_scale` in gs_core.cpp): the
+text, the HUD's numbers and icons, the menus' glyphs. A bar or a gradient stretched from a few texels keeps the plain bilinear
+ramp; a frame's copy, a texture read from a target, the 3D, the effects, are not touched. `RAC2_MRP_2D_CRISP=0` (testing): the
+bilinear as before.
+
+### The game's thread: the sink's marks from a cache
+
+The DMA's sink asks, for every VIF1 and GIF transfer, by its data's address and by its tag's, which HUD element, which effect
+producer and which sky record the data belongs to (`rc_gpu.cpp`'s `hud_mark`, `fx_mark`, `sky_mark`; `rc::hud_side_at`,
+`mrp::fx_at`, `mrp::sky_at`). Their own time was 0.22 .. 0.33 ms a vsync on level 7 (about 5 % of the game's thread's busy time).
+Each lookup asks its page filter first (the sky's notes have one now) -- most transfers are a moby's model data a ref tag points
+to, scattered, on pages no note touches --, then keeps its last answers on the notes' pages with the range of addresses they hold
+for (`runtime/mrp/mark_cache.h`: between the notes' bounds around the address), valid while the notes and the vsync are the same;
+an answer that rests on a note's first quadword being unchanged is checked again at each use. `fx_marks_on` and `sky_native_on`,
+asked for every transfer, are inline (made at the first call: the host sets `RAC2_RENDERER` from its settings in `main`).
+`RAC2_MRP_MARKS_CHECK=1` (testing) compares every cached answer with the scan's: levels 1, 7 and 22 to vsync 4,300 .. 4,500,
+the HUD's 0.5 million answers from the cache, the effects' and the sky's 7 .. 19 thousand, 0 different.
+
+A first version kept every answer, the scattered ones too: it missed nearly always and its bookkeeping cost more than it saved
+(the sink 0.71 -> 1.03 ms a vsync). The page filter had done most of the work already: what is left is the calls.
+
+### The costs, before and after
+
+Level 7, 5120 x 1440, the scripted run; the game's thread sampled from vsync 3,000 to 4,500 (`RAC2_SAMPLE_PROF`), polish's binary
+and this one run one after the other, four times (the machine's other sessions made the wall time 6.9 .. 12.7 ms a vsync, so each
+pair is compared within itself):
+
+| | polish | this |
+|---|---|---|
+| the marks' own time (hud_mark, fx_mark, the lookups, the filters, the switches), ms a vsync | 0.24, 0.23, 0.30, 0.33 | 0.19, 0.19, 0.26, 0.17 |
+| the sink (`vif1_sink`, all of it), ms a vsync | 0.63, 0.54, 0.68, 0.72 | 0.56, 0.54, 0.69, 0.46 |
+
+The 2D's draws (`RAC2_GPU_STATS`, the same run both ways; its GS threads off):
+
+| | polish | this |
+|---|---|---|
+| level 7's pause menu (vsyncs 4,680 .. 4,740), draws a vsync | 59 | 18 |
+| its "region" batch breaks a vsync | 41 | 0 |
+| the 60 vsyncs Start is pressed in (4,620 .. 4,680), draws | 20,471 | 18,290 |
+| level 7 in play (4,020 .. 4,260), draws a vsync | 2,600 .. 7,970 | 1 .. 5 fewer (the HUD's numbers) |
+
+In play the 2D is small: about 230 of level 7's 15,000 primitives a vsync, the rest the 3D's (its "region" breaks, 270 a vsync,
+are the world's textures with their own REGION_CLAMP, not the 2D's). The reader's thread (`MRP reader`) and the drawing thread do
+the same work per 2D primitive as before (the reader's `emit` 8 % of its samples, the VU1 programs' kicks included; the drawing
+thread's 2D one primitive in 65): what the 2D costs now is fewer draws and GPU state changes where there is text -- the menus, the
+hints, the saving warning.
+
+### The pictures
+
+The scripted run (`RAC2_VCLOCK=1`, a fresh copy of the saves, `RAC2_LOD=100 RAC2_AO=2`, 32:9), at 5120 x 1440 and 2560 x 720:
+level 1 at vsyncs 4,200 and 4,300 (the HUD, the "For a map press SELECT or R3" hint), level 7 at 4,200 .. 4,560 (the HUD) and
+4,680 (the pause menu: Start pressed at 4,620), level 22 at 4,200 and 4,300 (the saving warning's box), the boot from 600 to 1,700.
+The share of the pixels off by more than 8 of 255:
+
+| | 5120 x 1440 | 2560 x 720 |
+|---|---|---|
+| level 1, against polish's (the 2D before this) | 0.103 %, 0.028 % | 0.070 %, 0.019 % |
+| level 7, the HUD / the pause menu | 0.024 % / 0.169 % | 0.016 % / 0.089 % |
+| level 22, the saving warning | 0.382 % | 0.240 % |
+| the boot | 0 | 0 |
+| level 7, `RAC2_MRP_2D_CRISP=0` against polish's | 0 (all five pictures) | |
+| the replica's 2D (`RAC2_MRP_CHAIN=replica`) against this: level 7's pause menu, level 1 | 0.169 %, 0.103 % | 0.089 %, 0.070 % |
+| the replica's 2D against polish's: level 7, level 1 | 0, 66 pixels (the glyph cells' edges, above) | 0, 16 pixels |
+
+Every difference is the crisp filter: the letters' and the HUD's icons' edges, sharp where the bilinear spread them (crops in the
+session's notes, `crops/native-2d/`). Without it the pictures are polish's to the pixel: the cells in the vertices draw what the
+cells in the push constants drew. Nothing moved: the 2D's places, its 32:9 placement (docs/widescreen.md) and the HUD's sides are
+the reader's and the squeeze's, unchanged. At 2560 x 720 the window magnifies the 2D 1.6 times, so the filter changes less.
+
+The headless boot is no test of the front end's menus: its picture is the title's 3D from vsync 600 on, the same with the replica's
+2D and with `RAC2_MRP_2D=replica`, and the GS replica's own picture (`RAC2_RENDERER=replica`) is black there (the title's movie is
+skipped without a window); the menus' 2D is drawn into the frame (300 primitives a vsync once Start is pressed, `RAC2_GPU_STATS`)
+but not shown in a headless picture. The menus drawn in a level (the pause menu, its pages' fonts) are the same code.
