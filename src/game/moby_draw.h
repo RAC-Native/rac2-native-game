@@ -88,6 +88,7 @@ extern MobyPoseObserver g_moby_pose_observer;
 struct MobySkip {
     bool skinning = false, slots = false, verify = false;
     uint64_t ok = 0, bad = 0, unknown = 0;  // (verify: the next records right, wrong; records the scene did not know)
+    uint64_t skipped = 0, shadows = 0;      // (the records skipped, of them with a shadow mesh)
     uint32_t next(uint32_t rec);            // the record after `rec`, 0 when unknown (the skinning then runs)
     void checked(uint32_t predicted, uint32_t actual);
 };

@@ -66,9 +66,9 @@ void moby_native_matched() { ++g_part; }
 
 MobyNativeCounts& moby_native_counts() { return g_counts; }
 
-void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<uint32_t>& col) {
-    mv = d.mv;
-    col = d.col;
+namespace {
+// a native chunk's occurrences skinned (and, `colours`, lit) as the shader does it, into `mv` / `col` (TieDraw::mv's layout)
+void skin_into(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<uint32_t>& col, bool colours) {
     const MobyNativeChunk* c = d.native.get();
     if (c == nullptr || c->skin == nullptr || c->skin->normals == nullptr) return;
     const MobyNativeSkin& k = *c->skin;
@@ -103,6 +103,7 @@ void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<ui
             a = a + m[8 + l] * bp[2];
             mv[i * 8 + l] = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(static_cast<int32_t>(a + m[12 + l]))));
         }
+        if (!colours || i >= col.size()) continue;
         if (((g[3] >> 20) & 1) != 0) {
             col[i] = k.flat;
             continue;
@@ -141,6 +142,29 @@ void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<ui
     }
     _mm_setcsr(csr);
 }
+}  // namespace
+
+void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<uint32_t>& col) {
+    mv = d.mv;
+    col = d.col;
+    skin_into(d, mv, col, true);
+}
+
+void moby_native_fill(TieDraw& d) {
+    const MobyNativeChunk* c = d.native.get();
+    if (c == nullptr || c->skin == nullptr) return;
+    uint8_t lit = 0;
+    const bool alpha = light_alpha(c->skin->light, lit);
+    skin_into(d, d.mv, d.col, !alpha);  // (the colours lit only where the alpha depends on the normal: not met)
+    if (!alpha) return;
+    const size_t n = std::min(d.col.size(), c->geom.size() / 8);
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t g3 = c->geom[i * 8 + 3];
+        if ((g3 & MobyNativeSlot::kFromMemory) != 0) continue;  // (the record's own)
+        const uint32_t a = ((g3 >> 20) & 1) != 0 ? c->skin->flat >> 24 : lit;
+        d.col[i] = (d.col[i] & 0x00ffffffu) | a << 24;
+    }
+}
 
 void moby_native_report() {
     const MobyNativeCounts& c = g_counts;
@@ -149,13 +173,16 @@ void moby_native_report() {
     std::fprintf(stderr,
                  "[mrp-mobys] %llu marks; %llu chunks: %llu drawn natively (%llu of them clipping starts), left to the records: %llu outside a "
                  "marked moby, %llu of a moby without its pose (a shadow mesh's record, or not skinned), %llu past its parts, %llu a part not resolved, %llu no template; "
-                 "%llu occurrences not sent by their part (VU1's memory's); %llu not drawn (the skinning skipped, not resolved)\n",
+                 "%llu occurrences not sent by their part (VU1's memory's); %llu not drawn (the skinning skipped, not resolved); a skipped moby's chunks "
+                 "past its parts %llu, between them %llu; parts sent again %llu\n",
                  static_cast<unsigned long long>(c.marks.load()), static_cast<unsigned long long>(c.chunks.load()),
                  static_cast<unsigned long long>(c.native.load()), static_cast<unsigned long long>(c.clip.load()),
                  static_cast<unsigned long long>(c.no_moby.load()), static_cast<unsigned long long>(c.no_pose.load()),
                  static_cast<unsigned long long>(c.no_part.load()),
                  static_cast<unsigned long long>(c.unresolved.load()), static_cast<unsigned long long>(c.no_template.load()),
-                 static_cast<unsigned long long>(c.from_memory.load()), static_cast<unsigned long long>(c.dropped.load()));
+                 static_cast<unsigned long long>(c.from_memory.load()), static_cast<unsigned long long>(c.dropped.load()),
+                 static_cast<unsigned long long>(c.past_skipped.load()), static_cast<unsigned long long>(c.other_skipped.load()),
+                 static_cast<unsigned long long>(c.repeats.load()));
 }
 
 }  // namespace rac2::mrp
