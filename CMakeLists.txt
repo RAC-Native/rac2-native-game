@@ -97,6 +97,7 @@ add_library(rac2_runtime STATIC
     runtime/mrp/tfrag_assets.cpp
     runtime/mrp/tfrag_mrp.cpp
     runtime/mrp/moby_mrp.cpp
+    runtime/mrp/moby_direct.cpp
     runtime/mrp/moby_native.cpp
     runtime/mrp/texture_assets.cpp
     runtime/mrp/world_assets.cpp

@@ -1087,7 +1087,7 @@ void moby_check_report() {
 // entry's data: +0 the vertex count n, +4 / +8 the positions' and the colours' offsets in the output (from the scratchpad's
 // 0x3000), +0xc its size (bytes); from +0x10 the vertices, 16 bytes each: x y z (s16), the two normal angle bytes (+6, +7: the
 // normal table at 0x3800, as the parts'), the joints (+8 .. +0xa; +0xb: 0 / 1 one joint, 2 two, more three), the weights
-// (+0xc ..). Per vertex VU0's program (micro 0x121 two joints, 0x12d one, 0x111 three: never met) blends the joints' matrices
+// (+0xc ..). Per vertex VU0's program (micro 0x121 two joints, 0x12d one, 0x111 three) blends the joints' matrices
 // (the scratchpad's 0x40 each), transforms the position (truncated to integers) and the normal, lights it by the record's
 // rows (+0x40 .. +0x60 as vf25..vf27, +0x70 .. +0x90 times 0.25 as vf28..vf30, vf31 = 65536.875 x 3, w 65536.0078) and
 // takes the header's rows by the normal (vf3.xy + 1, FTOI12). Written: the position (3 x s16), the colour (the low bytes of
@@ -1114,7 +1114,7 @@ inline uint32_t u_of_f(float f) {
     return u;
 }
 
-// one vertex by VU0's program: false for three joints (0x111, never met)
+// one vertex by VU0's program
 // VU0's registers the phase leaves (after its last vertex: each entry ends with a vertex of zeros)
 struct ShadowRegs {
     float vf1[4], vf2[4], vf3[4], vf4[4], vf5z, vf7[4], vf8[4], vf9[4], vf10[4][4], vf14[4][4], vf18[4][4], acc[4];
@@ -1145,7 +1145,18 @@ bool shadow_vertex(const uint8_t* v, const float lr[3][4], const float lc[3][4],
                 for (int l = 0; l < 4; ++l) regs->vf14[r][l] = joint(v[9], r, l);
         }
     } else {
-        return false;
+        // three joints (micro 0x111: vf9 ITOF12, then per row MULA j0 w0, MADDA j1 w1, MADD j2 w2 into vf18 .. vf21)
+        float w[4];
+        for (int l = 0; l < 4; ++l) w[l] = static_cast<float>(static_cast<int32_t>(static_cast<uint32_t>(v[0xc + l]) << 4)) * (1.0f / 4096.0f);
+        const float w0 = w[0], w1 = w[1], w2 = w[2];
+        for (int r = 0; r < 4; ++r)
+            for (int l = 0; l < 4; ++l) m[r][l] = (joint(v[8], r, l) * w0 + joint(v[9], r, l) * w1) + joint(v[10], r, l) * w2;
+        if (regs != nullptr) {
+            regs->two = true, regs->vi11 = 0x111;
+            std::memcpy(regs->vf9, w, sizeof w);
+            for (int r = 0; r < 4; ++r)
+                for (int l = 0; l < 4; ++l) regs->vf14[r][l] = joint(v[9], r, l);
+        }
     }
     if (regs != nullptr)
         for (int r = 0; r < 4; ++r)

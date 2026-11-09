@@ -11,6 +11,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/kernel/ee_page_filter.h>
 #include <runtime/recomp/rc_kernel.h>
+#include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/vu/vu0.h>
@@ -448,6 +449,7 @@ struct Entry {
     uint64_t marked = 0;  // (the vsync its chain was last sent: a frame the game does not draw sends the one before again -- a
                           // pause's -- and the host's DMA sends a chain at once, within one vsync)
     std::shared_ptr<const mrp::MobyNativeMoby> m;  // (from its skinning; null: none yet)
+    std::vector<uint64_t> keys;  // (moby_direct.h: let through VU1, its parts' keys to learn)
 };
 std::map<uint32_t, Entry> g_entries;  // by the chain's first address
 EePageFilter g_entry_pages;  // (the pages g_entries' chains touch)
@@ -497,7 +499,41 @@ mrp::MobyNativeMoby* at(uint32_t a) {
     g_marked_first = it->first, g_marked_end = e.end, g_marked_vs = vs;
     auto* m = e.m != nullptr ? new mrp::MobyNativeMoby(*e.m) : new mrp::MobyNativeMoby();
     m->serial = ++g_serial;
+    m->direct_keys = std::move(e.keys);
+    e.keys.clear();
     return m;
+}
+
+// (moby_direct.h, the DMAC's walk) the moby whose chain begins at `tadr`, not marked yet, with its pose: a skipped moby's when every
+// part is resolved (drawn natively each), a moby skinned by the game's code's any (its chunks' vertices the chain's)
+mrp::MobyNativeMoby* direct_at(uint32_t tadr) {
+    const uint32_t a = tadr & 0x1ffffffu;
+    if ((tadr & 0x80000000u) != 0 || !g_entry_pages.maybe(a)) return nullptr;
+    const auto it = g_entries.find(a);
+    if (it == g_entries.end()) return nullptr;
+    const Entry& e = it->second;
+    const uint64_t vs = rc::kernel_vsyncs() + 1;
+    if (e.marked == vs || e.vsync + 4 < vs || e.frame + 1 < g_frame) return nullptr;
+    const mrp::MobyNativeMoby* m = e.m.get();
+    if (m == nullptr || m->skin == nullptr || m->part_count() == 0 || m->sent.size() != m->part_count()) return nullptr;
+    // (a skipped moby's parts drawn natively each: their chain's vertices never written)
+    if (m->skipped)
+        for (size_t k = 0; k < m->part_count(); ++k)
+            if (m->part(k) == nullptr || !m->part(k)->ok) return nullptr;
+    auto* c = new mrp::MobyNativeMoby(*m);
+    c->serial = ++g_serial;
+    c->chain_first = it->first, c->chain_end = e.end;
+    return c;
+}
+void direct_taken(uint32_t tadr) {
+    const auto it = g_entries.find(tadr & 0x1ffffffu);
+    if (it == g_entries.end()) return;
+    it->second.marked = rc::kernel_vsyncs() + 1;
+    g_marked_end = 0;
+}
+void direct_keys(uint32_t tadr, const std::vector<uint64_t>& keys) {
+    const auto it = g_entries.find(tadr & 0x1ffffffu);
+    if (it != g_entries.end()) it->second.keys = keys;
 }
 
 }  // namespace
@@ -515,6 +551,13 @@ void moby_native_init() {
     g_prev_pose = g_moby_pose_observer;
     g_moby_pose_observer = on_pose;
     mrp::g_moby_native_at = at;
+    if (mrp::moby_direct_on()) {  // (the mobys straight from the chain: mrp/moby_direct.h)
+        mrp::MobyDirectGame g;
+        g.at = direct_at;
+        g.taken = direct_taken;
+        g.keys = direct_keys;
+        mrp::moby_direct_install_game(g);
+    }
 }
 
 namespace {
@@ -634,6 +677,7 @@ void on_pose(uint32_t rec) {
             // (the chain: the positions' REF tag with its UNPACK V3-16 two quadwords before the colours)
             const uint32_t vp = rd_<uint32_t>(rd_<uint32_t>(rec + 0xc4 + 8 * k) - 0x20 + 12);
             m->sent.push_back(static_cast<uint16_t>(((vp >> 24) & 0x6f) == 0x69 ? (((vp >> 16) & 0xff) != 0 ? (vp >> 16) & 0xff : 256) : 0));
+            m->part_tags.push_back(rd_<uint32_t>(rec + 0xc4 + 8 * k) - 0x20);
         }
         const RecordParts* rp = record_parts(rec);
         m->parts = rp != nullptr ? rp->parts : std::make_shared<Parts>(count);  // (the index not built yet: each part drawn from its record)

@@ -9,6 +9,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/fx_native.h>
+#include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -95,7 +96,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1063,6 +1064,11 @@ TieDrawPool& tie_draw_pool() {
     static auto* pool = new TieDrawPool;  // (never destroyed: records may outlive the statics at exit)
     return *pool;
 }
+// (the VU1 stage's: the mobys' records it makes and hands on by their pointer, given back by the GS stage)
+TieDrawPool& moby_draw_pool() {
+    static auto* pool = new TieDrawPool;
+    return *pool;
+}
 
 // the record's colours' alpha bounds (TieDraw::col_alpha), worked out here as they are copied in -- by the drawing's thread on its
 // first primitive, the colours cold there, it was 14 % of that thread on level 1
@@ -1102,77 +1108,26 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
 // (eight quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword); with its lighting left to the
 // GPU (TieDraw::lit) then the light rows and the entries
 void moby_put(const mrp::TieDraw& d) {
-    alignas(16) uint32_t head[32] = {};
-    const uint64_t t = reinterpret_cast<uintptr_t>(d.t);
-    head[0] = static_cast<uint32_t>(t);
-    head[1] = static_cast<uint32_t>(t >> 32);
-    head[2] = d.num;
-    head[3] = d.fog;
-    head[4] = d.fog_adc;
-    head[5] = static_cast<uint32_t>(d.serial);
-    head[6] = static_cast<uint32_t>(d.serial >> 32);
-    head[7] = d.t->nocc;
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[8]), d.m.r0);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[12]), d.m.r1);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), d.m.r2);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[20]), d.m.r3c);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[24]), d.off);
-    if (d.native != nullptr) {
-        const uint64_t nat = reinterpret_cast<uintptr_t>(new std::shared_ptr<const mrp::MobyNativeChunk>(d.native));
-        head[28] = static_cast<uint32_t>(nat);
-        head[29] = static_cast<uint32_t>(nat >> 32);
-    }
-    const size_t ne = d.lit != nullptr ? d.lit->nrm.size() / 4 : 0;
-    head[30] = static_cast<uint32_t>(ne);
-    head[31] = d.lit != nullptr ? 1 : 0;
-    const size_t n = d.t->nocc;
-    const size_t cq = (n + 3) / 4 * 4;
-    thread_local std::vector<uint32_t> body;
-    body.assign(n * 8 + cq + (d.lit != nullptr ? 32 + ne * 4 : 0), 0);
-    std::memcpy(body.data(), d.mv.data(), n * 32);
-    std::memcpy(body.data() + n * 8, d.col.data(), n * 4);
-    if (d.lit != nullptr) {
-        std::memcpy(body.data() + n * 8 + cq, d.lit->light, 128);
-        std::memcpy(body.data() + n * 8 + cq + 32, d.lit->nrm.data(), ne * 16);
-    }
-    g_gs_thread.gs_.put(Stage::kMoby, head, 8, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+    // (by its pointer: a record from the VU1 stage's pool, its fields copied once; the GS stage gives it back when it is drawn -- the
+    // record's occurrences and colours were copied into the queue and out of it again, a tenth of the GS stage on level 1)
+    TieDrawPtr r = moby_draw_pool().get();
+    r->t = d.t;
+    r->num = d.num;
+    r->fog = d.fog;
+    r->fog_adc = d.fog_adc;
+    r->serial = d.serial;
+    r->m = d.m;
+    r->off = d.off;
+    r->native = d.native;
+    r->lit = d.lit;
+    r->mv.assign(d.mv.begin(), d.mv.begin() + std::min<size_t>(d.mv.size(), size_t{d.t->nocc} * 8));
+    r->col.assign(d.col.begin(), d.col.begin() + std::min<size_t>(d.col.size(), d.t->nocc));
+    r->mv.resize(size_t{d.t->nocc} * 8);
+    r->col.resize(d.t->nocc);
+    tie_col_alpha(*r);
+    alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(r.release()), 0};
+    g_gs_thread.gs_.put(Stage::kMobyPtr, q, 1, vu1::g_last_start | vu1::g_last_prog << 12);
 }
-// (the GS stage's thread) a record of moby_put back as a chunk
-TieDrawPtr moby_get(const uint8_t* d) {
-    auto in = tie_draw_pool().get();
-    uint32_t head[32];
-    std::memcpy(head, d, sizeof head);
-    in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
-    in->num = head[2];
-    in->fog = head[3];
-    in->fog_adc = head[4];
-    in->serial = head[5] | static_cast<uint64_t>(head[6]) << 32;
-    const size_t n = head[7];
-    in->m.r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[8]));
-    in->m.r1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[12]));
-    in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
-    in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[20]));
-    in->off = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[24]));
-    if (const uint64_t nat = head[28] | static_cast<uint64_t>(head[29]) << 32; nat != 0) {
-        auto* p = reinterpret_cast<std::shared_ptr<const mrp::MobyNativeChunk>*>(static_cast<uintptr_t>(nat));
-        in->native = std::move(*p);
-        delete p;
-    }
-    in->mv.resize(n * 8);
-    std::memcpy(in->mv.data(), d + 8 * 16, n * 32);
-    in->col.resize(n);
-    std::memcpy(in->col.data(), d + 8 * 16 + n * 32, n * 4);
-    tie_col_alpha(*in);
-    if (head[31] != 0) {
-        const uint8_t* l = d + 8 * 16 + n * 32 + (n + 3) / 4 * 16;
-        in->lit = std::make_shared<mrp::MobyLight>();
-        std::memcpy(in->lit->light, l, 128);
-        in->lit->nrm.resize(static_cast<size_t>(head[30]) * 4);
-        std::memcpy(in->lit->nrm.data(), l + 128, static_cast<size_t>(head[30]) * 16);
-    }
-    return in;
-}
-
 // (the MRP, mrp::g_tfrag_sink: the VU1 stage's thread) a tfrag start handed on as its record (docs/mrp-roadmap.md, phase 1): a
 // quadword {start, base}, the image, the constants
 // (RAC2_MRP_WORLD_TFRAG_SHADOW, testing: mrp/world_tfrag_direct.h) the records the walk made, compared with VU1's as they come: the
@@ -1599,8 +1554,10 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         gs.set_fx_kind(static_cast<uint8_t>(start));
         return;
     }
-    if (k == Stage::kMoby) {
-        TieDrawPtr in = moby_get(d);
+    if (k == Stage::kMobyPtr) {  // (moby_put's record, by its pointer)
+        uint64_t p = 0;
+        std::memcpy(&p, d, 8);
+        TieDrawPtr in(reinterpret_cast<mrp::TieDraw*>(static_cast<uintptr_t>(p)), TieDrawBack{&moby_draw_pool()});
         if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {
@@ -1793,6 +1750,10 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     }
     if (k == Stage::kShrubSkip) {  // (mrp/world_direct.h: shrub batches whose records the chain made, left out of VU1: their counts)
         if (mrp::g_shrub_skip != nullptr) mrp::g_shrub_skip(vu1::vu1_global(), reinterpret_cast<const uint32_t*>(d), start);
+        return;
+    }
+    if (k == Stage::kMobyDirect) {  // (mrp/moby_direct.h: a moby straight from the chain, its records made by the VU1 stage)
+        if (mrp::g_moby_direct_run != nullptr) mrp::g_moby_direct_run(vu1::vu1_global(), d, qwc);
         return;
     }
     if (k == Stage::kTieSkip) {  // (mrp/world_direct.h: tie instances whose records the chain made, left out of VU1)
@@ -2033,6 +1994,13 @@ void direct_tfrag_sync(const mrp::TfragSync& s, const uint32_t* q, bool shadow) 
     std::memcpy(body.data(), &s, sizeof s);
     if (q != nullptr) body.insert(body.end(), q, q + (s.nq + 3) / 4 * 4 + static_cast<size_t>(s.nq) * 4);
     g_gs_thread.put(Stage::kTfragSync, body.data(), static_cast<uint32_t>(body.size() / 4), shadow ? 1 : 0);
+}
+// (mrp/moby_direct.h) a moby straight from the chain, to the VU1 stage in the chain's place
+void moby_direct_put(const void* item, uint32_t qwc) { g_gs_thread.put(Stage::kMobyDirect, item, qwc, 0); }
+// the DMAC's walk of the VIF1 chain: the mobys straight from the chain, then the world's instances
+uint32_t vif1_chain(uint32_t tadr) {
+    const uint32_t on = mrp::moby_direct_chain(tadr);
+    return on != tadr ? on : mrp::world_direct_chain(tadr);
 }
 void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); }
 void direct_key(uint64_t key) {
@@ -2403,9 +2371,11 @@ void gpu_install() {
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
         if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
-        hw_set_vif1_chain_hook(mrp::world_direct_chain);  // (the world's instances straight from the chain: mrp/world_direct.h)
+        hw_set_vif1_chain_hook(vif1_chain);  // (the mobys' and the world's instances straight from the chain: mrp/moby_direct.h, world_direct.h)
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
+        if (g_gs_thread.vu() && mrp::g_moby_sink != nullptr && mrp::moby_native_on() && mrp::moby_direct_on())
+            mrp::moby_direct_install_put(moby_direct_put);
         if (g_gs_thread.vu() && mrp::world_direct_mode() != 0) {  // (the world's instances straight from the chain: mrp/world_direct.h)
             mrp::WorldDirectLink wl;
             wl.tie = direct_tie;

@@ -36,6 +36,7 @@ namespace {
 // (the VU1 stage's thread) the moby marked last and its next part
 std::shared_ptr<const MobyNativeMoby> g_current, g_next;
 uint32_t g_part = 0, g_before = 0;
+uint32_t g_chunk = 0;  // (the starts since the current moby's mark: its chunks in the chain's order)
 MobyNativeCounts g_counts;
 }  // namespace
 
@@ -43,6 +44,7 @@ void moby_native_mark(MobyNativeMoby* m) {
     if (g_next != nullptr) {  // (a mark before the one waiting started: that one now)
         g_current = std::move(g_next);
         g_part = 0;
+        g_chunk = 0;
     }
     g_before = m->starts_before;
     if (g_before != 0) {
@@ -50,6 +52,7 @@ void moby_native_mark(MobyNativeMoby* m) {
     } else {
         g_current.reset(m);
         g_part = 0;
+        g_chunk = 0;
     }
     g_counts.marks.fetch_add(1, std::memory_order_relaxed);
 }
@@ -58,9 +61,21 @@ const MobyNativeMoby* moby_native_start(uint32_t& part) {
     if (g_next != nullptr && g_before-- == 0) {
         g_current = std::move(g_next);
         g_part = 0;
+        g_chunk = 0;
     }
     part = g_part;
+    ++g_chunk;
     return g_current.get();
+}
+
+uint32_t moby_native_chunk() { return g_chunk - 1; }
+
+void moby_native_cursor(std::shared_ptr<const MobyNativeMoby> m, uint32_t part, uint32_t chunk) {
+    g_next.reset();
+    g_before = 0;
+    g_current = std::move(m);
+    g_part = part;
+    g_chunk = chunk;
 }
 
 void moby_native_matched() { ++g_part; }
@@ -78,9 +93,9 @@ void skin_into(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<uint32_t
     const unsigned csr = _mm_getcsr();
     _mm_setcsr((csr & ~0x6000u) | 0x6000u | 0x8040u);
     const uint32_t nj = static_cast<uint32_t>(k.joints.size() / 16);
-    const size_t n = std::min(mv.size() / 8, c->geom.size() / 8);
+    const size_t n = std::min(mv.size() / 8, c->geom().size() / 8);
     for (size_t i = 0; i < n; ++i) {
-        const uint32_t* g = &c->geom[i * 8];
+        const uint32_t* g = &c->geom()[i * 8];
         if ((g[3] & MobyNativeSlot::kFromMemory) != 0) continue;
         const uint32_t nn = (g[3] >> 16) & 15;
         const uint32_t jt[3] = {g[4] & 0xff, (g[4] >> 8) & 0xff, (g[4] >> 16) & 0xff};
@@ -176,9 +191,9 @@ void moby_native_fill(TieDraw& d) {
     }
     if (mip || !alpha) skin_into(d, d.mv, d.col, !alpha);  // (the colours lit only where the alpha depends on the normal: not met)
     if (!alpha) return;
-    const size_t n = std::min(d.col.size(), c->geom.size() / 8);
+    const size_t n = std::min(d.col.size(), c->geom().size() / 8);
     for (size_t i = 0; i < n; ++i) {
-        const uint32_t g3 = c->geom[i * 8 + 3];
+        const uint32_t g3 = c->geom()[i * 8 + 3];
         if ((g3 & MobyNativeSlot::kFromMemory) != 0) continue;  // (the record's own)
         const uint32_t a = ((g3 >> 20) & 1) != 0 ? c->skin->flat >> 24 : lit;
         d.col[i] = (d.col[i] & 0x00ffffffu) | a << 24;
@@ -197,9 +212,9 @@ void moby_native_fill_check(const TieDraw& d) {
     thread_local std::vector<uint32_t> mv, col;
     mv = d.mv, col = d.col;
     skin_into(d, mv, col, true);
-    const size_t n = std::min(mv.size() / 8, d.native->geom.size() / 8);
+    const size_t n = std::min(mv.size() / 8, d.native->geom().size() / 8);
     for (size_t i = 0; i < n; ++i) {
-        if ((d.native->geom[i * 8 + 3] & MobyNativeSlot::kFromMemory) != 0) continue;
+        if ((d.native->geom()[i * 8 + 3] & MobyNativeSlot::kFromMemory) != 0) continue;
         ++occ;
         if (std::memcmp(&mv[i * 8], &d.mv[i * 8], 12) != 0 || (i < col.size() && col[i] != d.col[i])) {
             if (bad++ < 10)

@@ -1760,7 +1760,7 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         // the moby's pose (below) and the geometry's places, bit 0 of its w a clipping chunk. Lit on the GPU instead -- caps_.moby_light,
         // a device without the MRP's native mobys --: the same bit, then the light rows and the entries)
         const mrp::MobyNativeChunk* nat = d.native.get();
-        if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom.size() < n * 8)) nat = nullptr;
+        if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom().size() < n * 8)) nat = nullptr;
         std::uint32_t skin_at = 0;
         if (nat != nullptr) {
             // (the normal table, 128 quadwords, once a slot; the pose once a moby: its 8 light rows, (flat colour, joints, the
@@ -1812,7 +1812,7 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         if (nat != nullptr) {
             // (the geometry's first quadword: a clipping chunk's clip scale; then two quadwords an occurrence)
             std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16, nat->clip_scale, 16);
-            std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16 + 16, nat->geom.data(), n * 32);
+            std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16 + 16, nat->geom().data(), n * 32);
             ++st_moby_native_;
         }
         if (lit) {
