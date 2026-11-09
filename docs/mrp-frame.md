@@ -410,9 +410,10 @@ would read vertices never written: the 40 GB runs). What it took:
 - **The chain's NOPs**: the skinning writes, after each part's positions and colours, the rest of their quadword (`moby_mrp`
   `pad_after`), which the VIF reads as its codes. Skipped, those bytes were the last frame's data, read as VIF commands: render
   targets out of nowhere, the process past 4 GB. `mrp::moby_skin_pads` writes them for each skipped record.
-- **What is still skinned** (`MobySkip::next`, `moby_native_record_drawable`): a record with a shadow mesh (+0x14: the skinning
-  writes that mesh into the chain too); a record with a part not resolved (it reads a VU0 matrix or a vertex the record before
-  wrote: level 4's crates' pieces), and the record before it; every record until the assets' index is read.
+- **What is still skinned** (`MobySkip::next`, `moby_native_record_drawable`): a record with a part not resolved (it reads a VU0
+  matrix or a vertex the record before wrote: level 4's crates' pieces), and the record before it; every record until the assets'
+  index is read; a record whose shadow mesh the reference does not do (+0x14: the skinning writes that mesh into the chain too; until
+  2026-11-09 every record with a shadow mesh: "Every record skipped", below).
 - **The shadow meshes' chunks**: they come between their record's parts. A chunk is a part's when its index block (the VIF list's
   V4-8 UNPACK at kHead, the asset's) is the part's (`MobyNativePart::head`); otherwise it is drawn from its record, without moving
   on to the next part. (Without this, the hero's parts after its shadow's chunks were drawn with the parts before them: the
@@ -473,10 +474,91 @@ a probe in level01's skinning: 1,294 of 1,294). The reference does both phases n
 - Pictures (`RAC2_DUMP_PICTURE`, against `RAC2_MRP_SHADOW=0`): levels 1, 4, 22 and level 4 at 32:9, 18 of 18 the same each.
 - Aranos's game thread: the game's skinning (with VU0's program on the interpreter: 0.94 ms) 1.76 ms a vsync -> 0; the reference
   0.28 -> 0.30; the overlay's main loop 8.07 -> 6.48.
-- **The skip** of those records (their parts not skinned, the shadow's chain data and the next record from the reference) is behind
-  `RAC2_MOBY_SKIP_SHADOW=1`: at 4:3 the pictures were the same (levels 1, 4, 22), but at 32:9 on level 4 the skipped hero broke from
-  vsync 4,500 (the screen covered by stretched polygons). Not found yet; with the reference doing the records it saves little more.
+- **The skip** of those records (their parts not skinned, the shadow's chain data and the next record from the reference): the default
+  since 2026-11-09 (`RAC2_MOBY_SKIP_SHADOW=0` skins them); below. The break once seen at 32:9 on level 4 (the screen covered by stretched
+  polygons from vsync 4,500) no longer shows on the same run: it was most likely the stale mark fixed since (a mark taking the hero's
+  place, above).
 
-Level 1 saves little: its biggest moby, the hero, has a shadow mesh and is skinned by the game's code (not the MRP's reference, which
-does not do those records) every frame. Modelling the shadow mesh (what it stores into VU0 between the parts) would let the hero be
-skipped too.
+### Every record skipped (2026-11-09)
+
+Before, the game's thread still skinned (by the MRP's reference, `moby_skin_record`: `skin_packet`, `skin_light`, `light_colour`) the
+records with a shadow mesh -- the hero's among them -- and the records with a part not among the assets, and the one before such a
+record. On level 7 that was 18 % of the frame's render (`f_002dc320`) and 6 % of the thread. Now every record is skipped but those of
+two kinds (the skip's report at exit, `[moby-skip] records skipped ...`, counts them):
+- **The shadow meshes' records** are skipped by default, their second phase written by the reference (`moby_shadow_prepare` /
+  `moby_shadow_commit`, as before). Its three-joint vertices (VU0's micro 0x111) are not the reference's: those records are still skinned
+  (level 22: 116 of 24,669 records to vsync 4,800, two records of 44 parts each, in both packet buffers; none on levels 1, 7, 17).
+- **The parts not among the assets** (level 7: 19,787 chunks to vsync 4,800, about 6 %: meshes the game makes or changes itself, the same
+  structure with other contents each time, not in `mobys.mrpm`) are decoded from EE memory (`skin_decode`, the reference's decoder, as
+  its skinning did each frame), by content (at most 4,096 kept; an address's part checked by its whole content's hash). Their index block
+  is not known, so a record with a shadow mesh -- whose parts must be told from the shadow's chunks -- leaves such a part to its record.
+  `RAC2_MRP_MOBYS_RAM=0` (testing) leaves them all to their records, as before.
+
+A record's parts are resolved once a frame by its place in the ring (`record_parts`; the skip asks for a record and the one after it, the
+pose observer for each), and a moby holds its record's parts by one shared pointer.
+
+**Three faults of the skip, there before this work** (found on level 17, at 32:9: a platform near the camera drawn as black and green
+spikes over the screen, `polish` e08f3a5 the same; the pictures without the skip were right):
+- **A part sent again.** Level 17's 5-part platform sends its 5 parts twice (a second pass of the same vertices, after the parts). The
+  second pass counted as chunks past the moby's parts, drawn from records never skinned. A chunk whose index block is an earlier part's
+  is now that part, drawn natively (`part_of_chunk`; `parts sent again` in the counts: 435 on level 17 to vsync 4,600, none on 1, 4, 7, 22).
+  The same function now tells which chunks get `fill_unwritten`'s pattern: a shadow mesh's chunk keeps the vertices the reference wrote.
+- **The mip levels.** The GS stage picks a moby group's mip levels by its vertices' Q (`mrp::moby_group_q`), which it works out from the
+  record's positions -- with the skinning skipped, VU1's memory's pattern. A far pod's texture one level too sharp or too blurred (about
+  a few hundred pixels a frame on level 17).
+- **The alpha test's half.** The GS stage bounds the alpha test by the record's colours' alphas (`TieDraw::col_alpha`, `gs_core`'s
+  "one half"; polish 2d2cb07 / fd2f78c): the pattern's 0x80, not the moby's alpha.
+
+`mrp::moby_native_fill` (the VU1 stage, a skipped moby's native chunk) makes the record's alphas the shader's (the light rows' alpha,
+rows 3..5's w zero in every record seen, or the flat colour's for the part's tail; else the vertices lit), and its positions where a
+group may be mipmapped (the chunk's A+D list writes TEX1 with MXL above 0, or its first group writes no TEX1): the shader's skinning,
+on four lanes, each lane the scalar operations in their order under the EE's rounding. `RAC2_MRP_MOBYS_FILL_CHECK=1` (with
+`RAC2_MOBY_SKIP=0`) compares them, positions and colours, with the skinning's: levels 1, 7, 22, 72.6 million occurrences, 0 different.
+
+**The port checker** (`RAC2_PORT_CHECK=moby_skin_all`, level 1, `RAC2_LOD=100`: 53 of 300 calls the same, the front end's menus' and the level's): the
+differing words are the chains' vertex colours (`80494b4b` against the port's stale `30000003`, ...) and VU0's data (the matrices the
+skinning stores): the generated function skins every record, the port skips it -- the skip's GS-only output, not the port's logic. The
+skip is now off when the checker checks a port the skinning runs in (`moby_skin_all`, `moby_joints`, `moby_pass`, `moby_pass_end`,
+`render_frame`; `RAC2_MOBY_SKIP=1` forces it): 300 of 300.
+
+**Proof** (`RAC2_VCLOCK=1`, the scripted run, 2560 x 720 at 32:9, `RAC2_LOD=100`, the MRP's picture every 100 vsyncs from 3,300, the
+skip against `RAC2_MOBY_SKIP=0`):
+
+| level | pictures | records skipped (of them with a shadow mesh) | checks with the skip off |
+|---|---|---|---|
+| 1 | 18 of 18 the same (and 26 of 26, every 50) | 39,408 (12,911) | |
+| 4 | 18 of 18 the same | 56,094 (9,550) | |
+| 7 | 18 of 18 the same | 90,241 (8,007) | `RAC2_MRP_TIE_VERIFY=1`: 418.6 million vertices, 0 different; `RAC2_MRP_MOBYS_CHECK=1`: 24.6 million slots, 0 different |
+| 17 (to vsync 4,600) | 14 of 14 the same (and 26 of 26, every 50; every 20 from 4,000) | 29,232 (4,626) | `RAC2_MRP_TIE_VERIFY=1`: 103.9 million vertices, 0 different |
+| 22 | 18 of 18 the same | 30,878 (4,756) | |
+
+Level 17, EE memory at vsyncs 3,990 and 4,010 (`RAC2_RAM_DUMP`): the skip against the skinning differs only in the two packet buffers'
+moby chains; every `rand` call (187,633 to vsync 4,030, `RAC2_RAND_LOG=1`) the same.
+
+Level 17 stops at vsync 4,650 on the scripted run (the game's thread and the VU1 stage spinning, the vsync never moving), `polish`'s
+build too: not this work's; its runs here stop at 4,600.
+
+**Time** (`polish` e08f3a5's build against this one; the test settings: `RAC2_VCLOCK=1 RAC2_GPU_GS=1 RAC2_RENDERER=mrp
+RAC2_MRP_OUTPUT=5120x1440 RAC2_ASPECT=3.5556 RAC2_LOD=100 RAC2_AO=2`, the scripted run, `RAC2_PROFILER_DUMP=600`, host frames 4,201 ..
+4,800 -- level 17 3,601 .. 4,200 --; three runs each, the builds taking turns; ms a vsync, the mean; the skinning's share of the game's
+thread from `RAC2_SAMPLE_PROF`, the same frames: `skin` and `moby_skin_record` below `moby_skin_all`):
+
+| level | vsyncs a second | game code | the skinning's share of the game's thread | VU1 stage | GS replica (MRP reader) | drawing | GPU |
+|---|---|---|---|---|---|---|---|
+| 1 | 58.7 -> 60.0 | 12.11 -> 11.31 | 5.0 % -> 0 | 12.70 -> 12.88 | 14.67 -> 14.22 | 12.93 -> 13.12 | 14.75 -> 14.70 |
+| 7 | 84.9 -> 84.5 | 8.53 -> 8.05 | 5.6 % -> 0 | 8.03 -> 8.43 | 7.26 -> 7.42 | 6.22 -> 6.21 | 10.55 -> 10.59 |
+| 17 | 127.4 -> 126.9 | 4.69 -> 4.44 | 4.4 % -> 0 | 4.07 -> 4.36 | 4.15 -> 3.99 | 3.42 -> 3.51 | 6.91 -> 6.89 |
+| 22 | 71.8 -> 71.8 | 7.32 -> 6.92 | 5.0 % -> 2.5 % | 8.16 -> 8.86 | 9.79 -> 9.97 | 8.50 -> 8.54 | 13.78 -> 13.78 |
+
+The game's code is 0.25 .. 0.8 ms a vsync lighter; the VU1 stage 0.2 .. 0.7 heavier (`moby_native_fill`: a skipped chunk's positions,
+most moby groups being mipmapped; on level 22 about 6 % of that thread before it went to four lanes). At 5120 x 1440 the GPU and the
+drawing set the pace, so the vsyncs a second do not move (the runs vary by +-3). Level 22's 2.5 % is its 116 records with three-joint
+shadow vertices, skinned by the game's own code (VU0's programs on the interpreter).
+
+What is left of the mobys' PS2 path in the MRP's frame: the draw loop still writes each moby's chain (the REF tags to its class's
+packets, the record), the DMA sends it to the VU1 stage, the VIF unpacks it and each chunk's template is looked up by its structure; the
+GIF packets the moby program would kick are not made (the records go to the GS stage instead), and nothing is skinned on the CPU. Drawing
+the mobys straight from the moby scene (rac1-native's `mrp_moby_renderer`: the parts and their textures from the assets, the poses and
+lights from the observers, the chain not walked for them) is the next step; what it must keep: the order of the mobys among the frame's
+other draws (the effects through the moby program, the shadows, the 2D), the class packets' GS state (TEX0 as the texture slots patch it,
+the alpha test and blend), the mip levels by Q, and VU1's state for the chunks still drawn by the program.

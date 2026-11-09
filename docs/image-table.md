@@ -195,7 +195,13 @@ runs of their own):
 | moby_pose (alone) | 24784 / 24784 | 31884 / 31884 | 23262 / 23262 |
 
 render_view_setup, projection_setup, moby_pass and the draw loop are called by the front end's menus too (807, about 5200 and 612
-calls before the level, vsync 3971): their front copies are checked. render_frame's DMA: VIF0 2060, the scratchpad's
+calls before the level, vsync 3971): their front copies are checked.
+
+These were checked before the skip became the default with the native mobys. With the skip on, the generated function skins every
+record and the port does not, so the chains' vertices and VU0's matrices differ (`moby_skin_all`, level 1: 53 of 300 the same): the
+skip is off when the checker checks a port the skinning runs in (`moby_skin_all`, `moby_joints`, `moby_pass`, `moby_pass_end`,
+`render_frame`; `RAC2_MOBY_SKIP=1` forces it), and `moby_skin_all` is again 300 of 300 (2026-11-09; docs/mrp-frame.md, "Every record
+skipped"). render_frame's DMA: VIF0 2060, the scratchpad's
 to / from about 650,000 transfers on L1.
 
 **Whole runs** against the generated code, the same input: `RAC2_VCLOCK=1` (a run is then the same run byte for byte),
