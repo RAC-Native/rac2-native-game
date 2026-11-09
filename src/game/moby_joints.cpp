@@ -88,7 +88,10 @@ void moby_skin_all(Ctx& c) {
         static const bool skip_shadow = std::getenv("RAC2_MOBY_SKIP_SHADOW") == nullptr || std::atoi(std::getenv("RAC2_MOBY_SKIP_SHADOW")) != 0;
         if (shadow && !skip_shadow) next = 0;
         uint32_t shadow_next = 0;
-        if (next != 0 && shadow && !mrp::moby_shadow_prepare(rec, mrp::moby_record_parts_end(rec), &shadow_next)) next = 0;
+        if (next != 0 && shadow && !mrp::moby_shadow_prepare(rec, mrp::moby_record_parts_end(rec), &shadow_next)) {
+            next = 0;
+            ++g_moby_skip.kept_shadow;
+        }
         if (next != 0 && shadow && shadow_next != next) {
             if (g_moby_skip.bad++ < 5) std::fprintf(stderr, "[moby-skip] a shadow mesh's next record: the draw loop's %08x, its header's %08x\n", next, shadow_next);
             next = 0;

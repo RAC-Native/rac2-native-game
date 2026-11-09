@@ -89,6 +89,7 @@ struct MobySkip {
     bool skinning = false, slots = false, verify = false;
     uint64_t ok = 0, bad = 0, unknown = 0;  // (verify: the next records right, wrong; records the scene did not know)
     uint64_t skipped = 0, shadows = 0;      // (the records skipped, of them with a shadow mesh)
+    uint64_t kept_drawable = 0, kept_shadow = 0;  // (the records skinned: the MRP cannot draw it or the one after; its shadow mesh not the reference's)
     uint32_t next(uint32_t rec);            // the record after `rec`, 0 when unknown (the skinning then runs)
     void checked(uint32_t predicted, uint32_t actual);
 };

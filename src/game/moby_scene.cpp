@@ -78,7 +78,10 @@ uint32_t MobySkip::next(uint32_t rec) {
             // (a record the MRP cannot draw without its skinning is skinned, and so is the one before a record it cannot draw: such
             // a record reads VU0 matrices or vertices the one before wrote -- level 4's crates' pieces)
             const uint32_t next = rec + g_building[i].draw.qwords * 16;
-            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) return 0;
+            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) {
+                ++kept_drawable;
+                return 0;
+            }
             if (!verify) moby_native_skipped(rec);
             return next;
         }
@@ -123,8 +126,11 @@ void moby_scene_init() {
                      g_moby_skip.slots && !g_moby_skip.verify ? "skipped" : "kept", g_moby_skip.verify ? " (verify: the skinning runs, its next record checked)" : "");
         if (g_moby_skip.verify) g_moby_skip.slots = false;
         std::atexit([] {
-            std::fprintf(stderr, "[moby-skip] records skipped %llu (%llu with a shadow mesh); next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n",
-                         static_cast<unsigned long long>(g_moby_skip.skipped), static_cast<unsigned long long>(g_moby_skip.shadows), static_cast<unsigned long long>(g_moby_skip.ok),
+            std::fprintf(stderr, "[moby-skip] records skipped %llu (%llu with a shadow mesh), skinned %llu (the MRP cannot draw it or the next) and %llu (its shadow mesh "
+                                 "not the reference's); next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n",
+                         static_cast<unsigned long long>(g_moby_skip.skipped), static_cast<unsigned long long>(g_moby_skip.shadows),
+                         static_cast<unsigned long long>(g_moby_skip.kept_drawable), static_cast<unsigned long long>(g_moby_skip.kept_shadow),
+                         static_cast<unsigned long long>(g_moby_skip.ok),
                          static_cast<unsigned long long>(g_moby_skip.bad), static_cast<unsigned long long>(g_moby_skip.unknown));
         });
     } else if (v == nullptr || *v == 0) {
