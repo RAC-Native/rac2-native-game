@@ -9,6 +9,7 @@
 #include <runtime/ipu/movie_hw.h>
 #include <runtime/mrp/mrp_view.h>
 #include <runtime/kernel/ee_page_filter.h>
+#include <runtime/mrp/mark_cache.h>
 
 #include <algorithm>
 #include <array>
@@ -621,6 +622,8 @@ struct HudNote {
 };
 std::vector<HudNote> g_hud_notes;
 EePageFilter g_hud_pages;  // (the pages g_hud_notes touch)
+uint64_t g_hud_gen = 0;    // (mrp/mark_cache.h: moved at each note made, grown or dropped)
+mrp::MarkCache g_hud_cache;
 // The elements being drawn, outermost first (a slot, a widget inside it): the side (an element with none inherits its
 // parent's) and the cursor before it. The outermost element with a side notes its packets with it; every other element
 // notes them as the HUD's (a note with a side wins where they overlap: hud_side_at).
@@ -640,6 +643,7 @@ bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f /
 uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 40.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
 void hud_note(uint32_t first, uint32_t end, uint8_t side) {
     const uint64_t now = kernel_vsyncs();
+    ++g_hud_gen;
     if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side)
         g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
     else
@@ -732,6 +736,22 @@ void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     g_hud_model_3d = 0;
 }
 
+namespace {
+// the scan (an address on a page the notes touch): the side of the notes covering `a` (a note with a side wins); `e` the range it
+// holds for (mrp/mark_cache.h)
+uint8_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
+    e.gen = g_hud_gen;
+    e.check = 0;
+    e.lo = 0, e.hi = 0x02000000u;
+    uint8_t side = 0;
+    for (const HudNote& n : g_hud_notes) {
+        mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);
+        if (a >= n.first && a < n.end && side != 1 && side != 2) side = n.side;
+    }
+    return side;
+}
+}  // namespace
+
 uint8_t hud_side_at(uint32_t a) {
     if (g_hud_notes.empty()) return 0;
     const uint64_t now = kernel_vsyncs();
@@ -740,15 +760,21 @@ uint8_t hud_side_at(uint32_t a) {
                           g_hud_notes.end());
         g_hud_pages.clear();
         for (const HudNote& n : g_hud_notes) g_hud_pages.add(n.first, n.end);
+        ++g_hud_gen;
     }
-    if (!g_hud_pages.maybe(a)) return 0;
-    uint8_t side = 0;
-    for (const HudNote& n : g_hud_notes)
-        if (a >= n.first && a < n.end) {
-            if (n.side != 3) return n.side;
-            side = 3;
+    a &= 0x01ffffffu;
+    if (!g_hud_pages.maybe(a)) return 0;  // (most transfers: a page no note touches)
+    if (const mrp::MarkCache::Entry* c = g_hud_cache.find(g_hud_gen, a)) {
+        if (mrp::marks_check_on()) {
+            mrp::MarkCache::Entry e;
+            mrp::marks_check(0, hud_scan(a, e) == c->val);
         }
-    return side;
+        return static_cast<uint8_t>(c->val);
+    }
+    mrp::MarkCache::Entry e;
+    e.val = hud_scan(a, e);
+    g_hud_cache.put(e);
+    return static_cast<uint8_t>(e.val);
 }
 
 void trace_call(Ctx& c, uint32_t addr) {

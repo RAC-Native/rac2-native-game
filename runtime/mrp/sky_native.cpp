@@ -4,6 +4,8 @@
 #include <formats/sky.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/kernel/ee_page_filter.h>
+#include <runtime/mrp/mark_cache.h>
 #include <runtime/mrp/texture_assets.h>
 
 #include <atomic>
@@ -38,6 +40,30 @@ struct Note {
 };
 std::vector<Note> g_notes;
 uint64_t g_serial = 0, g_vsync = 0;
+uint64_t g_gen = 0;    // (mark_cache.h: moved at each note, sent mark and vsync)
+MarkCache g_cache;     // (the addresses no note covers on the pages they touch)
+EePageFilter g_pages;  // (the pages g_notes touch: the sink's transfers outside them answered at once)
+void pages() {
+    g_pages.clear();
+    for (const Note& n : g_notes) g_pages.add(n.first, n.end);
+}
+
+// the scan: the newest note covering `addr` not sent, still in its vsyncs, its first quadword unchanged; `lo` / `hi` the range around
+// `addr` that no note's bounds cross
+const Note* sky_scan(uint32_t addr, uint32_t& lo, uint32_t& hi, bool& covered) {
+    lo = 0, hi = 0x02000000u;
+    covered = false;
+    const Note* found = nullptr;
+    for (auto it = g_notes.rbegin(); it != g_notes.rend(); ++it) {
+        mark_bounds(addr, it->first, it->end, lo, hi);
+        if (addr < it->first || addr >= it->end) continue;
+        covered = true;
+        if (found == nullptr && !it->sent && it->vsync + 4 >= g_vsync && ee_read<uint64_t>(it->first) == it->tag0 &&
+            ee_read<uint64_t>(it->first + 8) == it->tag1)
+            found = &*it;
+    }
+    return found;
+}
 
 // the level's sky.mrps, checked against the sky in memory at `sky` (its shells' clusters: the vertex and triangle counts and the
 // vertices' bytes): null when it is not that sky
@@ -105,14 +131,11 @@ int log2_up(int v) {
 
 }  // namespace
 
-bool sky_native_on() {
-    static const bool on = [] {
-        const char* r = std::getenv("RAC2_RENDERER");
-        if (r == nullptr || std::string(r) != "mrp") return false;
-        const char* e = std::getenv("RAC2_MRP_SKY");
-        return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
-    }();
-    return on;
+bool sky_native_env() {
+    const char* r = std::getenv("RAC2_RENDERER");
+    if (r == nullptr || std::string(r) != "mrp") return false;
+    const char* e = std::getenv("RAC2_MRP_SKY");
+    return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0");
 }
 
 bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sky) {
@@ -125,30 +148,48 @@ bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sk
         it = it->index < f.asset->sky.shells.size() ? it + 1 : f.shells.erase(it);
     auto p = std::make_shared<const SkyFrame>(std::move(f));
     ++g_serial;
+    ++g_gen;
     // (the packets are double-buffered: a note lasts while its memory is not written again, the last three frames)
     while (!g_notes.empty() && g_notes.front().serial + 3 <= g_serial) g_notes.erase(g_notes.begin());
     g_notes.push_back({first, end, g_serial, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8), false, std::move(p)});
+    pages();
     return true;
 }
 
 std::shared_ptr<const SkyFrame> sky_at(uint32_t addr) {
     addr &= 0x01ffffffu;
-    for (auto it = g_notes.rbegin(); it != g_notes.rend(); ++it)
-        if (addr >= it->first && addr < it->end && !it->sent && it->vsync + 4 >= g_vsync && ee_read<uint64_t>(it->first) == it->tag0 &&
-            ee_read<uint64_t>(it->first + 8) == it->tag1)
-            return it->f;
-    return nullptr;
+    if (!g_pages.maybe(addr)) return nullptr;
+    if (g_cache.find(g_gen, addr) != nullptr) {
+        if (marks_check_on()) {
+            uint32_t lo, hi;
+            bool covered;
+            marks_check(2, sky_scan(addr, lo, hi, covered) == nullptr);
+        }
+        return nullptr;
+    }
+    uint32_t lo, hi;
+    bool covered;
+    const Note* n = sky_scan(addr, lo, hi, covered);
+    if (!covered) {
+        MarkCache::Entry e;
+        e.gen = g_gen, e.lo = lo, e.hi = hi;
+        g_cache.put(e);
+    }
+    return n != nullptr ? n->f : nullptr;
 }
 
 void sky_done(const SkyFrame* f) {
     if (f == nullptr) return;
+    ++g_gen;
     for (Note& n : g_notes)
         if (n.f.get() == f) n.sent = true;
 }
 
 void sky_vsync() {
     ++g_vsync;
+    ++g_gen;
     while (!g_notes.empty() && g_notes.front().vsync + 4 < g_vsync) g_notes.erase(g_notes.begin());
+    pages();
 }
 
 void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::DrawState* flat, uint64_t xyoffset,

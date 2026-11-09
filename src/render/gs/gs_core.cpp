@@ -63,6 +63,15 @@ enum : std::uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, Z32 = 0x30, Z2
 std::uint32_t bits(std::uint64_t v, int lo, int n) { return static_cast<std::uint32_t>((v >> lo) & ((1ull << n) - 1)); }
 bool is32(std::uint32_t psm) { return psm == CT32 || psm == CT24 || psm == Z32 || psm == Z24; }
 bool is16(std::uint32_t psm) { return psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S; }
+// (the MRP's 2D, GsPush::filter's bits gs_main.glsl reads besides TEX1's) the primitive's glyph cells in its vertices' fog; the crisp
+// magnification
+constexpr std::uint32_t kCellVertex = 1u << 30, kCrisp = 1u << 31;
+// (the MRP's 2D) a glyph cell in a vertex (gs_main.glsl's v_cell): MINU 10 bits, MINV 10, the width - 1 6, the height - 1 6
+bool cell_fits(int x0, int x1, int y0, int y1) { return x0 < 1024 && y0 < 1024 && x1 - x0 < 64 && y1 - y0 < 64; }
+std::uint32_t cell_pack(int x0, int x1, int y0, int y1) {
+    return static_cast<std::uint32_t>(x0) | static_cast<std::uint32_t>(y0) << 10 | static_cast<std::uint32_t>(x1 - x0) << 20 |
+           static_cast<std::uint32_t>(y1 - y0) << 26;
+}
 
 // A frame of the local memory held by the GPU
 struct Rt {
@@ -2028,6 +2037,18 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
 
     // the texture
     bool cells = false;  // (the MRP's 2D: its triangles' texels each in their own rectangle -- a glyph's quad: below)
+    bool cell_vertex = false, crisp_on = false;  // (with cells: the cells in the vertices -- gs_main.glsl's v_cell --; the crisp filter)
+    std::uint32_t cell_code = 0;                  // (a sprite's cell, cell_pack: in its vertices' fog with kCellVertex)
+    std::uint32_t cell_bits = 0;                  // (kCellVertex, kCrisp: into the push's filter once TEX1's are in)
+    const float hud_k = gs::hud_squeeze();
+    float crisp_sx = 1.0f, crisp_sy = 1.0f;  // (the target's pixels a GS pixel: below)
+    // (gs_main.glsl's crisp(): a texture the game does not stretch -- at most 1.5 of its 4:3 frame's pixels a texel each way: a bar or
+    // a gradient stretched from a few texels keeps the bilinear's ramp --, magnified at least 1.25 times each way in the target)
+    auto crisp_scale = [hud_k, &crisp_sx, &crisp_sy](float dx, float dy, float du, float dv) {
+        if (!(du > 0.5f && dv > 0.5f)) return false;
+        const float gx = dx / du, gy = dy / dv;
+        return gx * hud_k <= 1.5f && gy <= 1.5f && gx * crisp_sx >= 1.25f && gy * crisp_sy >= 1.25f;
+    };
     std::shared_ptr<const gs::TexImage> redecoded;
     bool fetch = false;  // read from the target being drawn, pixel by pixel
     bool direct = false;  // (the MRP's) read from another target's own image, not its copy
@@ -2417,7 +2438,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // rectangle that leaves the texture or wraps)
         static const bool no_cells = std::getenv("RAC2_MRP_GLYPH_CELLS") != nullptr && std::atoi(std::getenv("RAC2_MRP_GLYPH_CELLS")) == 0;
         cells = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && !no_cells && pu.tsize[2] <= 1 && pu.tsize[3] <= 1;
-        if (cells && p.type == 6 && p.v.size() >= 2) {
+        // (the cells in the vertices, in the fog's place: not a fogged primitive's; testing, RAC2_MRP_CELL_VERTEX=0: in the draw's state)
+        static const bool cell_vertex_env = std::getenv("RAC2_MRP_CELL_VERTEX") == nullptr || std::atoi(std::getenv("RAC2_MRP_CELL_VERTEX")) != 0;
+        cell_vertex = cells && cell_vertex_env && caps_.cell_vertex && bits(s.prim, 5, 1) == 0;
+        // (the crisp magnification, gs_main.glsl's crisp(): the 2D's textures the game does not stretch, magnified by the window
+        // (crisp_scale). RAC2_MRP_2D_CRISP=0: the bilinear as the GS's)
+        static const bool crisp_env = std::getenv("RAC2_MRP_2D_CRISP") == nullptr || std::atoi(std::getenv("RAC2_MRP_2D_CRISP")) != 0;
+        const bool native2d = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && caps_.cell_vertex;
+        crisp_on = native2d && crisp_env;
+        crisp_sx = rt_sx(*rt), crisp_sy = rt_sy(*rt);
+        if ((cells || crisp_on) && p.type == 6 && p.v.size() >= 2) {
             const bool fst_c = bits(s.prim, 8, 1) != 0;
             float u[2], v[2];
             bool ok = true;
@@ -2435,11 +2465,41 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             if (ok) {
                 const int x0 = static_cast<int>(std::floor(std::min(u[0], u[1]) + 0.001f)), x1 = static_cast<int>(std::ceil(std::max(u[0], u[1]) - 0.001f)) - 1;
                 const int y0 = static_cast<int>(std::floor(std::min(v[0], v[1]) + 0.001f)), y1 = static_cast<int>(std::ceil(std::max(v[0], v[1]) - 0.001f)) - 1;
-                if (x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < pu.tsize[0] && y1 < pu.tsize[1] && pu.tsize[2] <= 1 && pu.tsize[3] <= 1) {
-                    pu.tsize[2] = pu.tsize[3] = 2;
-                    pu.region[0] = x0, pu.region[1] = x1, pu.region[2] = y0, pu.region[3] = y1;
+                if (cells && x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < pu.tsize[0] && y1 < pu.tsize[1] && pu.tsize[2] <= 1 && pu.tsize[3] <= 1) {
+                    if (cell_vertex && cell_fits(x0, x1, y0, y1)) {  // (in the vertices: the sprites of one state one draw)
+                        cell_code = cell_pack(x0, x1, y0, y1);
+                        cell_bits |= kCellVertex;
+                    } else {
+                        pu.tsize[2] = pu.tsize[3] = 2;
+                        pu.region[0] = x0, pu.region[1] = x1, pu.region[2] = y0, pu.region[3] = y1;
+                    }
                 }
+                if (crisp_on && crisp_scale(std::fabs(p.v[1].x - p.v[0].x), std::fabs(p.v[1].y - p.v[0].y), std::fabs(u[1] - u[0]), std::fabs(v[1] - v[0])))
+                    cell_bits |= kCrisp;
             }
+        }
+        // (the game's own REGION_CLAMP both ways -- the menus' fonts set it a glyph at a time --: in the vertices as a cell, the same
+        // bounds, so that a string of them is one draw too)
+        if (native2d && !cells && (cell_bits & kCellVertex) == 0 && cell_vertex_env && bits(s.prim, 5, 1) == 0 && (p.type == 6 || p.type == 3) &&
+            pu.tsize[2] == 2 && pu.tsize[3] == 2 && cell_fits(pu.region[0], pu.region[1], pu.region[2], pu.region[3]) && pu.region[1] >= pu.region[0] &&
+            pu.region[3] >= pu.region[2]) {
+            cell_code = cell_pack(pu.region[0], pu.region[1], pu.region[2], pu.region[3]);
+            cell_bits |= kCellVertex;
+            pu.tsize[2] = pu.tsize[3] = 0;
+            pu.region[0] = pu.region[1] = pu.region[2] = pu.region[3] = 0;
+        }
+        if (p.type == 3 && bits(s.prim, 8, 1) != 0 && crisp_on) {  // (a run of UV triangles -- a string's glyphs --: every one)
+            bool all = p.v.size() >= 3;
+            for (std::size_t t = 0; t + 3 <= p.v.size() && all; t += 3) {
+                const gs::Vertex* w = &p.v[t];
+                float xa = w[0].x, xb = w[0].x, ya = w[0].y, yb = w[0].y, ua = w[0].u, ub = w[0].u, va = w[0].v, vb = w[0].v;
+                for (int i = 1; i < 3; ++i) {
+                    xa = std::min(xa, w[i].x), xb = std::max(xb, w[i].x), ya = std::min(ya, w[i].y), yb = std::max(yb, w[i].y);
+                    ua = std::min(ua, w[i].u), ub = std::max(ub, w[i].u), va = std::min(va, w[i].v), vb = std::max(vb, w[i].v);
+                }
+                all = crisp_scale(xb - xa, yb - ya, ub - ua, vb - va);
+            }
+            if (all) cell_bits |= kCrisp;
         }
         pu.flags |= 1u;
         if (bits(s.prim, 8, 1) != 0) pu.flags |= 2u;
@@ -2462,6 +2522,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                      ((mmin_m == 3 || mmin_m == 5) ? 16u : 0u) | (mxl_m << 5);
             if (pu.filter == 0) pu.filter = (bits(t1, 0, 1) << 3) | (bits(t1, 19, 2) << 4) | (bits(t1, 32, 12) << 8);  // (the LOD's terms)
         }
+        pu.filter |= cell_bits;
     }
     if (bits(s.prim, 5, 1) != 0) {
         pu.flags |= 32u;
@@ -2835,7 +2896,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             o.t = v.t;
             o.q = v.q;
         }
-        o.fog = static_cast<float>(v.fog);
+        o.fog = (k.push.filter & kCellVertex) != 0 ? std::bit_cast<float>(cell_code) : static_cast<float>(v.fog);
     };
     if (tfrag) {  // (mrp_tfrag.comp: the record's triangles, the group's in order; GsVertex as gs.vert / mrp_gs.vert read them)
         const mrp::TfragDraw& d = *p.tfrag;
@@ -2951,14 +3012,22 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 const int x0 = static_cast<int>(std::floor(u0 + 0.001f)), x1 = static_cast<int>(std::ceil(u1 - 0.001f)) - 1;
                 const int y0 = static_cast<int>(std::floor(w0 + 0.001f)), y1 = static_cast<int>(std::ceil(w1 - 0.001f)) - 1;
                 GsDrawKey kt = k, k2t = k2;
-                if (x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < k.push.tsize[0] && y1 < k.push.tsize[1])
+                const bool in_tex = x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < k.push.tsize[0] && y1 < k.push.tsize[1];
+                if (in_tex && cell_vertex && cell_fits(x0, x1, y0, y1)) {  // (in the vertices: the run's glyphs one draw)
+                    cell_code = cell_pack(x0, x1, y0, y1);
+                    for (GsDrawKey* d : {&kt, &k2t}) d->push.filter |= kCellVertex;
+                } else if (in_tex) {
                     for (GsDrawKey* d : {&kt, &k2t}) {
                         d->push.tsize[2] = d->push.tsize[3] = 2;
                         d->push.region[0] = x0, d->push.region[1] = x1, d->push.region[2] = y0, d->push.region[3] = y1;
                     }
+                }
                 GsVertex* o = add(kt, two ? &k2t : nullptr, 3);
                 if (o == nullptr) return;
-                for (int i = 0; i < 3; ++i) put(o[i], v[i], flat ? v[2] : v[i]);
+                for (int i = 0; i < 3; ++i) {
+                    put(o[i], v[i], flat ? v[2] : v[i]);
+                    if ((kt.push.filter & kCellVertex) != 0) o[i].fog = std::bit_cast<float>(cell_code);
+                }
             }
             return;
         }

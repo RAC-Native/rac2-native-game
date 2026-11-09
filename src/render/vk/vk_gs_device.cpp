@@ -610,6 +610,7 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     }
     caps_.simple = simple_early_frag_ != VK_NULL_HANDLE;
     caps_.dst_read = dst_frag_ != VK_NULL_HANDLE;
+    caps_.cell_vertex = true;  // (gs_vert.glsl / gs_main.glsl's v_cell)
     for (Slot& s : slots_) {
         auto cp = vk_struct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
         cp.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
