@@ -503,6 +503,11 @@ spikes over the screen, `polish` e08f3a5 the same; the pictures without the skip
   second pass counted as chunks past the moby's parts, drawn from records never skinned. A chunk whose index block is an earlier part's
   is now that part, drawn natively (`part_of_chunk`; `parts sent again` in the counts: 435 on level 17 to vsync 4,600, none on 1, 4, 7, 22).
   The same function now tells which chunks get `fill_unwritten`'s pattern: a shadow mesh's chunk keeps the vertices the reference wrote.
+  (2026-11-09, later) A part decoded from EE memory has no index block of its own (its VIF list is not among the assets), so its second
+  pass was not told: level 22 with an empty memory card, vsync 3,900, a 1-part moby made by the game sends its part twice, and the second
+  pass was drawn from a record never skinned -- large stretched green triangles on the road. Such a part's chunk now leaves its index
+  block in the mark's copy (`MobyNativeMoby::heads_seen`), and a later chunk with it is that part's again: 452 parts sent again on
+  level 22 to vsync 3,900, the picture the same as `RAC2_MOBY_SKIP=0`'s.
 - **The mip levels.** The GS stage picks a moby group's mip levels by its vertices' Q (`mrp::moby_group_q`), which it works out from the
   record's positions -- with the skinning skipped, VU1's memory's pattern. A far pod's texture one level too sharp or too blurred (about
   a few hundred pixels a frame on level 17).
