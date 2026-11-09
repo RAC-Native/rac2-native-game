@@ -1,13 +1,13 @@
 // The DMA sink's lookups by address -- the HUD's notes (rc::hud_side_at), the effects' (fx_at), the sky's (sky_at) --: their last
 // answers and the addresses each holds for. The sink asks for every VIF1 and GIF transfer, by its data's address and by its tag's
-// (rc_gpu.cpp's hud_mark, fx_mark, sky_mark), and most of a chain's transfers follow one another through the same ranges: about 4 %
-// of the game's thread on level 7 went to these scans.
+// (rc_gpu.cpp's hud_mark, fx_mark, sky_mark), and a chain's transfers follow one another through the same ranges.
 //
-// An answer holds between the notes' bounds around the address asked (the notes that cover it are the same there), or over its
-// page when no note touches the page (EePageFilter), while the notes are the same: `gen`, which their owner moves at each note
-// made, dropped or changed, and wherever the answer depends on the time (a vsync). An answer taken from a note whose validity
-// depends on the memory (its first quadword unchanged since) is checked again at each use; an answer for an address that invalid
-// notes cover is not kept.
+// A transfer on a page no note touches is answered by the page filter first (EePageFilter: most of them, a moby's model data a ref
+// tag points to -- scattered, a cache of them missed nearly always and cost more than the filter). On the notes' pages an answer
+// holds between the notes' bounds around the address asked (the notes that cover it are the same there), while the notes are the
+// same: `gen`, which their owner moves at each note made, dropped or changed, and wherever the answer depends on the time (a
+// vsync). An answer taken from a note whose validity depends on the memory (its first quadword unchanged since) is checked again
+// at each use; an answer for an address that invalid notes cover is not kept.
 //
 // RAC2_MRP_MARKS_CHECK=1 (testing): every answer from the cache compared with the scan's; a line every 600 vsyncs.
 #ifndef RAC2_RUNTIME_MRP_MARK_CACHE_H

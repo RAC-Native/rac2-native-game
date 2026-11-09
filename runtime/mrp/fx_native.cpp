@@ -29,15 +29,13 @@ MarkCache g_cache;
 
 bool valid(const Note& n) { return n.vsync + 4 >= g_vsync && ee_read<uint64_t>(n.first) == n.tag0 && ee_read<uint64_t>(n.first + 8) == n.tag1; }
 
-// the scan: the producer of the first valid note covering `addr`; `e` the range the answer holds for and its note (mark_cache.h),
-// e.gen left ~0 when it is not to be kept
+// the scan (an address on a page the notes touch): the producer of the first valid note covering `addr`; `e` the range the answer
+// holds for and its note (mark_cache.h), e.gen ~0 when it is not to be kept
 uint8_t fx_scan(uint32_t addr, MarkCache::Entry& e) {
     e.gen = g_gen;
-    e.lo = addr & ~0x3ffu, e.hi = (addr | 0x3ffu) + 1;  // (no note on the page: the page)
+    e.lo = 0, e.hi = 0x02000000u;
     e.check = 0;
     e.val = 0;
-    if (!g_pages.maybe(addr)) return 0;
-    e.lo = 0, e.hi = 0x02000000u;
     int covering = 0;
     for (const auto* v : {&g_cur, &g_prev})
         for (const Note& n : *v) {
@@ -85,12 +83,9 @@ bool fx_native_on() {
     return on;
 }
 
-bool fx_marks_on() {
-    static const bool on = [] {
-        const char* r = std::getenv("RAC2_RENDERER");
-        return r != nullptr && std::string(r) == "mrp";
-    }();
-    return on;
+bool fx_marks_env() {
+    const char* r = std::getenv("RAC2_RENDERER");
+    return r != nullptr && std::string(r) == "mrp";
 }
 
 void fx_frame() {
@@ -112,6 +107,7 @@ void fx_note(uint8_t kind, uint32_t first, uint32_t end) {
 
 uint8_t fx_at(uint32_t addr) {
     addr &= 0x01ffffffu;
+    if (!g_pages.maybe(addr)) return 0;  // (most transfers: a page no note touches -- a moby's model data a ref tag points to)
     if (const MarkCache::Entry* c = g_cache.find(g_gen, addr);
         c != nullptr && (c->check == 0 || (ee_read<uint64_t>(c->check) == c->tag0 && ee_read<uint64_t>(c->check + 8) == c->tag1))) {
         if (marks_check_on()) {

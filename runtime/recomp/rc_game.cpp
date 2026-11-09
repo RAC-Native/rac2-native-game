@@ -737,12 +737,11 @@ void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
 }
 
 namespace {
-// the scan: the side of the notes covering `a` (a note with a side wins); `e` the range it holds for (mrp/mark_cache.h)
+// the scan (an address on a page the notes touch): the side of the notes covering `a` (a note with a side wins); `e` the range it
+// holds for (mrp/mark_cache.h)
 uint8_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     e.gen = g_hud_gen;
     e.check = 0;
-    e.lo = a & ~0x3ffu, e.hi = (a | 0x3ffu) + 1;  // (no note on the page: the page)
-    if (!g_hud_pages.maybe(a)) return 0;
     e.lo = 0, e.hi = 0x02000000u;
     uint8_t side = 0;
     for (const HudNote& n : g_hud_notes) {
@@ -764,6 +763,7 @@ uint8_t hud_side_at(uint32_t a) {
         ++g_hud_gen;
     }
     a &= 0x01ffffffu;
+    if (!g_hud_pages.maybe(a)) return 0;  // (most transfers: a page no note touches)
     if (const mrp::MarkCache::Entry* c = g_hud_cache.find(g_hud_gen, a)) {
         if (mrp::marks_check_on()) {
             mrp::MarkCache::Entry e;
