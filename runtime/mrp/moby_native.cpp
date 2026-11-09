@@ -155,7 +155,21 @@ void moby_native_fill(TieDraw& d) {
     if (c == nullptr || c->skin == nullptr) return;
     uint8_t lit = 0;
     const bool alpha = light_alpha(c->skin->light, lit);
-    skin_into(d, d.mv, d.col, !alpha);  // (the colours lit only where the alpha depends on the normal: not met)
+    // (the positions only where a group may be mipmapped -- the GS stage picks its levels by the vertices' Q --: the chunk's A+D list
+    // writes TEX1 with MXL above 0, or its first group's writes no TEX1 -- the state before the chunk's --)
+    bool mip = true;
+    if (d.t != nullptr && alpha && !d.t->plan.groups.empty()) {
+        const TieGroup& g0 = d.t->plan.groups[0];
+        bool first = false, mxl = false;
+        for (size_t i = 0; i < d.t->plan.ad.size(); ++i) {
+            const auto& [reg, v] = d.t->plan.ad[i];
+            if (reg != 0x14 && reg != 0x15) continue;
+            if (i >= g0.ad_first && i < g0.ad_first + g0.ad_n) first = true;
+            mxl = mxl || ((v >> 2) & 7) != 0;
+        }
+        mip = !first || mxl;
+    }
+    if (mip || !alpha) skin_into(d, d.mv, d.col, !alpha);  // (the colours lit only where the alpha depends on the normal: not met)
     if (!alpha) return;
     const size_t n = std::min(d.col.size(), c->geom.size() / 8);
     for (size_t i = 0; i < n; ++i) {
