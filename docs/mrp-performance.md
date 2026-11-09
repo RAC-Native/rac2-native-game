@@ -438,3 +438,12 @@ thread from vsync 2,300: `dma_send` 24.7 % -> 27.9 % before the walk kept a clas
 frame and left the blocks with nothing to leave out alone); the gain is VU1's, and the reader's where VU1 held it back. Left: a
 tie block of two instances or fewer goes to VU1 whole (about half of the blocks on levels 4, 7 and 17), the tfrags still go
 through VU1, and the walk still reads the chain the passes build.
+
+**The four native branches merged** (2026-11-09, polish 332fc33: native-update, native-world, native-mobys with its level 22
+fix, native-2d). The game's RAM outside the packet buffers the same as before at level 22's vsyncs 3,000 .. 3,900; the pictures
+the same with the moby skip as without it. Every level but 18, the machine idle (load 2), vsyncs a second 2401 .. 3000 against
+the sweep of 2026-11-07: 1 43.4 -> 51.3, 2 73.9 -> 82.7, 3 65.1 -> 75.7, 4 58.0 -> 67.4, 5 81.9 -> 93.3, 6 78.4 -> 86.7,
+7 47.7 -> 64.5, 8 79.1 -> 99.3, 9 55.2 -> 75.7, 10 96.8 -> 103.2, 11 57.7 -> 64.5, 12 44.4 -> 60.6, 13 59.3 -> 73.1,
+14 80.9 -> 91.2, 15 92.0 -> 99.8, 16 68.9 -> 75.5, 17 48.7 -> 68.1, 19 52.0 -> 58.6, 20 82.7 -> 80.7, 21 72.5 -> 70.1,
+22 60.8 -> 62.0, 23 79.6 -> 83.4, 24 91.3 -> 108.7, 25 136.2 -> 143.9, 26 83.3 -> 81.6 (the machine's spread about +-5).
+Left bound by: the MRP reader on 1, 7, 12, 19; the VU1 stage on 17; the GPU elsewhere.
