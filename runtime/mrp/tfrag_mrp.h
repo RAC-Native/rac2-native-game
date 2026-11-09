@@ -48,6 +48,13 @@ bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out);
 // what their unpacks do not write over): into `image` (kTfragImageQw quadwords); false as tfrag_expand
 bool tfrag_after(const TfragRecord& r, uint32_t* image);
 
+// The quadwords tfrag_expand reads or writes of the record's memory (`touched`: 0x400 flags by VU address, the image at r.base, the
+// constants at 0x290): what a record made elsewhere must hold as VU1's memory does (runtime/mrp/world_tfrag_direct.h)
+bool tfrag_touched(const TfragRecord& r, uint8_t* touched);
+// tfrag_after, and what the start reads or writes (its steps', then its emission's walk: the same quadwords as tfrag_touched, without
+// the emission's arithmetic); false as tfrag_after or a walk past the buffer
+bool tfrag_after_reads(const TfragRecord& r, uint32_t* image, uint8_t* touched);
+
 // What the GS reads of a record's packets that is not the program's arithmetic (the strip list, the texture table, the two GIF
 // tags), for the record drawn without its packets (the MRP's tfrags on the GPU, src/render/vk/vk_tfrag.cpp): the texture
 // switches and the strips' triangles. A group: the strips after a texture switch (its five A+D quadwords), up to the next one.

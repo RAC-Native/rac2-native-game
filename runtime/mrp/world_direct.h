@@ -30,6 +30,8 @@ extern void (*g_shrub_skip)(vu1::Vu1& vu, const uint32_t* counts, uint32_t n);
 void world_direct_tie_note(uint32_t first, uint32_t end);
 // (the game's thread, world_shrub.cpp) the shrub pass's cull wrote its chain in [first, end)
 void world_direct_shrub_note(uint32_t first, uint32_t end);
+// (the game's thread, world_tfrag.cpp) the tfrag pass wrote its chain in [first, end) (world_tfrag_direct.h)
+void world_direct_tfrag_note(uint32_t first, uint32_t end);
 // (the game's thread, rc_hw.cpp's DMAC) the tag at `tadr` of the VIF1 chain: where the walk goes on (tadr: nothing taken)
 uint32_t world_direct_chain(uint32_t tadr);
 

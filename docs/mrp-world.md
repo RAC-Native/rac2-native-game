@@ -244,9 +244,66 @@ hashed by the packets it draws, not its image's bytes).
 
 What it is not yet: the passes still build their chain (the culls and chain builders kept instruction for instruction), and
 the walk reads it back -- one pass over the tags, on the game's thread, where VU1's interpreter of the VIF codes and the hand
-ports' copies used to run; the tfrags still go through VU1 (a record is the program's whole input buffer, 0x148 quadwords, and
-reads VU1 memory its unpacks do not write: the walk would have to model the buffer as `mrp::tfrag_after` does on the VU1 stage);
+ports' copies used to run; the tfrags go through VU1 unless `RAC2_MRP_WORLD_TFRAG=1` (below, "The tfrags straight from the chain");
 the sky's and the far shrubs' chains likewise.
+
+## The tfrags straight from the chain (`runtime/mrp/world_tfrag_direct.h`, `RAC2_MRP_WORLD_TFRAG=1`, 2026-11-09)
+
+The walk above hands the tfrag pass's chain (its range noted by `world_tfrag_pass`: its reserved tag to the cursor at its end) to a
+VU1 of its own on the game's thread. What that chain holds (level 1, every frame):
+- the visible textures' uploads (DIRECT), the view unpacked at 5 and 0x14d, an MPG of the tfrag program (image c7b7978a49046dbd,
+  938 quadwords) ending in its start 0x000 (registers only: vi14, vi1, vf3, vf4 from 0x298), the constants at 0x290;
+- per piece three REFs whose data are VIF codes themselves (UNPACK V4-16 / V4-32 / V3-16 / V4-8 with STROW and STMOD 1's offsets,
+  the cycles 4/4 and 2/1) and a CNT with FLUSHA, MSCAL 0x006 .. 0x014;
+- then BASE 0, OFFSET 0 and an MPG of another program (5be2f08edb5dd722, 479 quadwords: the clipping program, for the pieces the
+  cull put in its clip list), its constants, and its pieces with MSCAL 0x002 -- whose program writes its output buffers (0x2a0 ..)
+  and kicks GS packets, drawn as before.
+
+The walk's VU1 takes the VIF codes as VU1 does (`vu1::vif1_command`; the starts' VIF part as `start_program`'s; the MPGs into its own
+micro memory, not counted in `g_micro_gen`, the VU1 stage's ports' key). At a start of the tfrag program -- while that micro memory
+holds its code as the hand port's registration checks it (`src/game/ports.cpp`: the program's range and the emitter's) -- the record
+is made from its memory as `vu1_tfrag` makes it, and the input buffer left as `tfrag_after` leaves it. The record goes into the VU1
+stage's queue (`Stage::kTfragRec`, on to the reader as `tfrag_put`'s), the tags the walk took are not handed on. Where the walk's
+records end -- it leaves the tfrag chain, the DMAC's chain stops (`rc_hw.h`: the hook asked once more with `kDmaChainEnd`), or a tag
+comes that the walk does not take -- what they wrote goes to the VU1 stage (`Stage::kTfragSync`: the quadwords, the VIF's fields
+their codes set, `data_gen`'s rise) and is applied there before anything after it. VU1 takes: the other program's starts, the tfrag
+program's 0x000 / 0x002, a tag with DIRECT or MPG among the walk's codes, more than one start in a tag; the walk then follows that tag
+(another program's start: nothing of the memory known any more). A record is made by the walk only when every quadword its expansion
+reads (`tfrag_after_reads`: the steps' accesses and the emission's walk without its arithmetic) was written in this run and lies in
+its image or the constants; otherwise VU1 makes it, what the walk wrote before handed on. The VIF's state before the run is not the
+walk's: the codes that need a field not set in the run (a cycle, BASE and OFFSET before a TOPS-relative unpack or a start) give the
+run to VU1; the run's first unpacks take STMOD 0, as the game's chain does (checked at each run's begin item).
+
+**What a record reads.** On levels 1 and 7 every record (31,396 and 22,091) reads only its own piece's unpacks, the view's four rows
+and the constants: a piece's record image is the level's data for it, the frame's view and the pass's constants -- nothing left in
+VU1's memory by the pieces before it or by other programs. (The tfrag reads of other programs' memory the world's own VU1 showed, in
+"The world's chain on a VU1 of its own" above, are of quadwords the expansion does not read.) The clipping program's pieces: at most
+9 a run on level 1, 7 on level 7 (its list holds 127; the cull drops the next ones).
+
+Checked:
+- `RAC2_MRP_WORLD_TFRAG_SHADOW=1` (testing: the chain sent to VU1 as before, the walk's records compared with VU1's -- their start and
+  base, their packets (`tfrag_expand`), the quadwords the expansion reads -- and each sync's quadwords and VIF fields with VU1's at that
+  point): levels 1 and 7 to vsync 3,000,
+  12, 17, 19, 22, 2, 9 and 14 to 2,600 -- 66,240 / 57,800 / 59,885 / 162,804 / 107,366 / 11,987 / 66,347 / 83,813 / 35,417 records,
+  0 different; 10,765 / 8,767 / 1,491 / 4,292 / 7,758 / 2,685 / 3,598 / 4,806 / 8,341 syncs, 0 different; none read a quadword the
+  run had not written. (Level 14's 18 VU1 records with none of the walk's: its chain sent past the loading pause, not the world's.)
+- the world's VU1 against the build before's (`RAC2_MRP_WORLD_VU_REF`, above): the same at every end of the world's chain -- levels 1 (2,856 runs), 4 (2,256), 7 (1,656), 12 (1,656),
+  14 (1,623), 17 (1,656), 22 (1,614); on level 17 the walk took 547,954 of the tfrag chain's 560,670 tags (to its 512th run), on level
+  1 139,596 of 191,578 (the rest: the textures' uploads, the MPGs, the clipping program's pieces). The first version did not hand
+  on the VIF's `next_pc` (MSCNT's address, the last MSCAL's): levels 12 and 22, whose runs end with a start of the walk's, differed
+  in it
+- the pictures (2560 x 720, every 300 vsyncs from 2,400 to 3,600, levels 1, 4, 22): the same as the build before's, byte for byte, 15
+  of 15; the EE's memory (level 1, vsyncs 2,200, 2,500, 2,700): the same, byte for byte
+
+**Why it is off.** Against the build before, at the player's settings (5120 x 1440, the scripted pad, host frames 2,401 .. 3,000, one pair
+a level, the machine shared): the game's thread +0.3 .. +2.0 ms a frame (levels 1, 7, 12, 19, 17: 14.4 -> 14.7, 14.3 -> 15.7, 13.3 ->
+15.0, 13.7 -> 15.8, 12.6 -> 14.5), the VU1 stage 0 .. -1.8 ms (12.7 -> 11.6, 12.4 -> 12.4, 12.2 -> 10.4, 11.1 -> 10.3, 15.1 -> 14.7), the
+vsyncs a second within the machine's spread. The walk does on the game's thread what the VU1 stage did -- the unpacks (STMOD 1's offsets take
+`unpack`'s general loop), the record's 0x148 quadwords copied, `tfrag_after` -- and adds its own (the reads checked, the sync): on level
+17 its game's thread spent about what the VU1 stage saved. What would cut the work rather than move it follows from what a record reads:
+the pieces' images kept per piece (the level's data do not change), the reader and the GPU given the piece, its start, the view and the
+constants each frame -- rac1-native's resident tfrag plans -- and the VU1 memory the run leaves (the sync) shown not to be read before
+it is left out.
 
 ## The tie cull against the original (the port checker's 148 of 300)
 
@@ -258,4 +315,37 @@ culls send an instance whose bounds cross only the sides of the PS2's guard band
 to the plain program instead of the clipping one, and the ties' also when list b (64 entries) is full -- the original drops those
 (5d7149b, "32:9 tie/tfrag culling": at 32:9 list b filled and ties at the sides vanished). The GPU clips them at the view's sides
 and the MRP's near plane, so they are drawn whole. `RAC2_MRP_WORLD_SIDES=0` (testing) puts the original's choice back; the
-checker then matches. Parts of the world that vanish are not from this change (it draws more, never less).
+checker then matches.
+
+**Which is right, from the code.** The generated code (the original's instructions, `world_tie.cpp` at L1 0x00361c44 .. 0x00361c4c):
+`or v1,v1,a0` gathers the clip flags of the instance's bounding box tests, `slti t6,v1,0x1` sets t6 -- the plain program, list a --
+only when no flag is set at all; with any flag set the instance goes to list b (0x10 bytes an entry: the 0x50 against 0x40). The
+port's three lines after it (`world_tie.cpp:826`) set t6 also when none of the flags is a near-plane one (0x820820: the -z bit of
+each of the four tests) or list b's cursor (0x70003f98) has reached its end (0x70003c00). So 0x50 is the original's choice and
+0x40 the change, by design: the port is not wrong against what it means to do, and the instance is drawn either way -- by the
+clipping program, or by the plain one with the GPU clipping it. For the ties that is all (their triangles are clipped in clip
+space, docs above). The tfrag cull's same change (`world_tfrag.cpp:658`) is not alike: a tfrag piece crossing the guard band's
+sides goes to the pieces the plain program draws, and one far enough for the far form (0x006 / 0x00c / 0x014) keeps that form's
+own clipping -- a triangle with a vertex past the guard band gets ADC and is not drawn (`mrp_tfrag.comp`) -- where the original's
+clipping program would have drawn its part inside. Counted (`RAC2_MRP_TFRAG_ADC_COUNT=1`, testing, with the walk's
+records in the shadow mode): levels 1 and 19 to vsync 3,000, every far-form record's vertices -- none with ADC, with the change and
+without it (31,396 and 93,806 records): it drops no terrain there.
+
+Other places where the original itself drops world pieces: the tfrag cull's clip list holds 127 pieces (0x70003d00 .. 0x70003efc;
+the next ones are not drawn): the most seen in a run were 21 (level 19), 19 (14), 11 (9), 9 (1), 7 (7), 6 (2, 17), 4 (22), 3 (12)
+-- never full. The tie cull's list b holds 64; past it the port draws the instance with the plain program (above). The pictures of
+level 1 with `RAC2_MRP_WORLD_SIDES=0` against the default (every 300 vsyncs from 2,400): 0 .. 0.10 % of the pixels off by more than
+8, in the hanging foliage and a vine (drawn by the clipping programs at the GS's positions with the original's choice), no part of
+the world missing in either.
+
+## The world passes as native code (not done)
+
+Asked for (2026-11-09): the culls and passes (`world_tie_cull`, the shrub and tfrag ones) rewritten for a modern CPU -- SoA, four
+lanes, no scratchpad round trips -- with the game's memory outside the packet buffers the same. Not done in this round. Measured
+first: on level 17 the game's thread spends 1 % of its time in `world_tie_cull` and 0.2 % in `world_tfrag_cull` (the hand ports'
+VU0 code already on four lanes, docs/mrp-performance.md); 43 % goes to `dma_send` -- the chain's data copied into the VU1 stage's
+queue -- which a native pass only shortens if it hands the MRP its visible lists instead of a chain. That is the step worth doing
+with it: the passes' lists (and the tfrag pieces with their starts) given to the MRP as records, the chain still built for the game's
+own state (the lighting lists, the end queue) but not sent through the DMA's sink. The port checker (`RAC2_PORT_CHECK`, docs/oracle.md)
+is the oracle for each rewritten function: level 1 now gives `world_tfrag_cull`, `world_tie_chain_a` and `world_tie_chain_b` 200 of
+200 calls and `world_tie_cull` 148 of 200 -- the guard-band change above, 200 of 200 with `RAC2_MRP_WORLD_SIDES=0`.

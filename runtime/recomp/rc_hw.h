@@ -29,6 +29,8 @@ void hw_set_dma_sink(int ch, DmaSink sink);
 // (the MRP's world, runtime/mrp/world_direct.h) asked at each VIF1 chain tag before the DMAC reads it: the tag address the walk goes on
 // from -- `tadr` itself when the hook takes nothing, else past the tags it took (their data handed on, or not, by the hook)
 using DmaChainHook = uint32_t (*)(uint32_t tadr);
+// (asked with it once more where the DMAC's chain stops: its end, or a tag's IRQ; what it returns then is not read)
+constexpr uint32_t kDmaChainEnd = 0xffffffffu;
 void hw_set_vif1_chain_hook(DmaChainHook hook);
 
 // The GS's side of what the EE reads back from it: CSR.FINISH (the FINISH register's writes) and the local -> host

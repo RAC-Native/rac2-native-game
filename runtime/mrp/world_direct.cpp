@@ -3,6 +3,8 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_tfrag_direct.h>
+#include <runtime/recomp/rc_hw.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu_interpreter.h>
 #include <runtime/vu/vu_native_fast.h>
@@ -90,8 +92,8 @@ struct Range {
 };
 // (the game's thread) per pass, the chain it wrote this frame and the frame before (the frame's packet buffers alternate: the one
 // before that is being written over)
-Range g_ranges[2][2];
-enum : int { kTie = 0, kShrub = 1, kNone = -1 };
+Range g_ranges[3][2];
+enum : int { kTie = 0, kShrub = 1, kTfrag = 2, kNone = -1 };
 
 bool in_range(int kind, uint32_t a) {
     a &= 0x01ffffffu;
@@ -105,7 +107,7 @@ bool in_range(int kind, uint32_t a) {
     return false;
 }
 bool in_tie_range(uint32_t a) { return in_range(kTie, a); }
-int range_of(uint32_t a) { return in_range(kTie, a) ? kTie : in_range(kShrub, a) ? kShrub : kNone; }
+int range_of(uint32_t a) { return in_range(kTie, a) ? kTie : in_range(kShrub, a) ? kShrub : in_range(kTfrag, a) ? kTfrag : kNone; }
 
 void note(int kind, uint32_t first, uint32_t end) {
     first &= 0x01ffffffu;
@@ -252,6 +254,7 @@ void world_direct_install(const WorldDirectLink& link) { g_link = link; }
 
 void world_direct_tie_note(uint32_t first, uint32_t end) { note(kTie, first, end); }
 void world_direct_shrub_note(uint32_t first, uint32_t end) { note(kShrub, first, end); }
+void world_direct_tfrag_note(uint32_t first, uint32_t end) { note(kTfrag, first, end); }
 
 uint64_t world_direct_pending_key() { return g_pending; }
 void world_direct_set_pending(uint64_t key) { g_pending = key; }
@@ -573,6 +576,11 @@ uint32_t shrub_plan_run() {
 }  // namespace
 
 uint32_t world_direct_chain(uint32_t tadr) {
+    if (tadr == rc::kDmaChainEnd) {  // (the DMAC's chain stopped: a tfrag run's writes handed on before anything else reaches VU1)
+        tfrag_direct_end();
+        g_in = kNone;
+        return tadr;
+    }
     const bool dump = g_dump_at >= 0 && static_cast<long>(rc::kernel_vsyncs()) >= g_dump_at && static_cast<long>(rc::kernel_vsyncs()) <= g_dump_to;
     if (g_let != 0) {
         --g_let;
@@ -589,14 +597,20 @@ uint32_t world_direct_chain(uint32_t tadr) {
     }
     // (only where the DMA's sink takes the data for the world's too -- world_chain_at: a chain sent more than 4 vsyncs after it was
     // built, past a loading pause, is drawn as any other data, on VU1 itself)
-    const int kind = g_link.tie != nullptr && world_chain_at(tadr & 0x01ffffffu) ? range_of(tadr) : kNone;
+    int kind = g_link.tie != nullptr && world_chain_at(tadr & 0x01ffffffu) ? range_of(tadr) : kNone;
+    if (kind == kTfrag && !tfrag_direct_on()) kind = kNone;
     if (kind != g_in) {
+        if (g_in == kTfrag) tfrag_direct_end();
         g_in = kind;
         if (g_link.key != nullptr) g_link.key(0);  // (no class pending past a pass's chain)
     }
     if (kind == kNone) {
         if (dump && world_chain_at(tadr & 0x01ffffffu)) dump_tag(tadr, "wld");
         return tadr;
+    }
+    if (kind == kTfrag) {
+        if (dump) dump_tag(tadr, "tfr");
+        return tfrag_direct_tag(tadr, dump);
     }
     const uint32_t on = kind == kTie ? tie_block(tadr, dump) : shrub_block(tadr, dump);
     if (dump && on == tadr && g_let == 0) dump_tag(tadr, kind == kTie ? "tie" : "shr");
