@@ -655,7 +655,7 @@ L_0035fc50:;
     ;  // 0035fdfc nop 
     br = B_EQ(c, 3, 0);  // 0035fe00 beq v1,zero,0x0035f944 /0035fe04 qmfc2 at,vf1
     { const VUState& s = rc::vu0_xfer(false); c.gpr[1].lo = (static_cast<uint64_t>(s.vf[1].u[1]) << 32) | s.vf[1].u[0]; c.gpr[1].hi = (static_cast<uint64_t>(s.vf[1].u[3]) << 32) | s.vf[1].u[2]; }
-    if (!br && mrp::world_native_on() && mrp::world_state_check() == 0 && (c.gpr[3].lo & 0x820820u) == 0 &&
+    if (!br && mrp::world_native_on() && mrp::world_state_check() == 0 && mrp::world_sides_on() && (c.gpr[3].lo & 0x820820u) == 0 &&
         (c.r32(17) == 0x70003efcu ||
          (rd<uint8_t>(c.r32(20) + 0x27u) == 0 && static_cast<int32_t>(c.gpr[1].lo) > rd<int32_t>(0x70003f00u))))
         br = true;

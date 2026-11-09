@@ -21,6 +21,7 @@
 #include "game/vu1_mrp.h"
 
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/mrp/world_direct.h>
 #include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_native_fast.h>
 
@@ -227,5 +228,52 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
     else kick(static_cast<uint16_t>(s.vi[1]));
     return true;
 }
+
+// (the MRP's world straight from the chain, runtime/mrp/world_direct.h) `n` instances of the class block in VU1's memory whose
+// records were made from the chain, left out: what their three tags and their start would leave besides memory -- the VIF's
+// double buffer (STMOD 0, the start's TOPS swap), the start's count of the data memory's writes, the instance draw's registers
+// (vu1_tie_instance's, the output buffers' and the records' rotation, the end markers). Their memory (the record's unpacks into the
+// double buffer) is written over by the block's last two instances, which run.
+void vu1_tie_skip(vu1::Vu1& vu, uint32_t n) {
+    VUState& s = vu.st;
+    for (uint32_t k = 0; k < n; ++k) {
+        vu.mode = 0;
+        vu.top = vu.tops;  // (vu1.cpp start_program)
+        vu.itop = vu.itops;
+        vu.dbf = !vu.dbf;
+        vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+        s.xtop = vu.top;
+        ++s.data_gen;
+        const VUVector o = s.vf[21];
+        const uint32_t out = o.u[1];
+        const int16_t d = static_cast<int16_t>(mtir(out) - s.vi[15]);
+        s.vf[21].u[0] = o.u[1];
+        s.vf[21].u[1] = o.u[2];
+        s.vf[21].u[2] = o.u[3];
+        s.vf[21].u[3] = o.u[0];
+        s.vi[15] = static_cast<int16_t>(s.vi[15] + d);
+        s.vi[4] = static_cast<int16_t>(s.vi[4] + d);
+        s.vi[6] = static_cast<int16_t>(s.vi[6] + d);
+        s.vi[7] = static_cast<int16_t>(s.vi[7] + d);
+        s.vi[8] = static_cast<int16_t>(s.vi[8] + d);
+        s.vi[9] = 0x80;
+        s.vi[1] = mtir(s.vf[21].u[0]);
+        s.vi[12] = mtir(s.vf[23].u[3]);
+        const VUVector g = s.vf[22];
+        s.vf[22].u[0] = g.u[1];
+        s.vf[22].u[1] = g.u[2];
+        s.vf[22].u[2] = g.u[3];
+        s.vf[22].u[3] = g.u[0];
+        s.vi[2] = 0x30;
+        s.vf[23].u[1] = 0;
+        s.vi[3] = mtir(s.vf[22].u[0]);
+    }
+}
+namespace {
+const bool g_tie_skip_set = [] {
+    mrp::g_tie_skip = vu1_tie_skip;
+    return true;
+}();
+}  // namespace
 
 }  // namespace rac2::game

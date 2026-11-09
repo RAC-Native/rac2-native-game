@@ -28,6 +28,7 @@ uint32_t& reg(uint32_t a) {
 }
 
 DmaSink g_sink[3];  // VIF0, VIF1, GIF
+DmaChainHook g_vif1_hook = nullptr;
 uint32_t g_chain_tag = 0;  // (hw_dma_tag) the tag of the chain's data being handed to a sink
 HwGsLink g_gs;
 uint64_t g_finish_seen = 0;  // the FINISH writes CSR.FINISH has shown
@@ -116,6 +117,13 @@ void dma_chain(int ch) {
     const bool tte = (chcr & 0x40u) != 0, tie = (chcr & 0x80u) != 0;
     const DmaSink& sink = g_sink[ch];
     for (int guard = 0; guard < 1000000; ++guard) {
+        if (ch == 1 && g_vif1_hook != nullptr && g_cap == nullptr && tte) {
+            const uint32_t on = g_vif1_hook(tadr);
+            if (on != tadr) {
+                tadr = on;
+                continue;
+            }
+        }
         uint64_t tag[2];
         std::memcpy(tag, dma_ptr(tadr), 16);
         const uint32_t qwc = static_cast<uint32_t>(tag[0] & 0xffff), id = static_cast<uint32_t>(tag[0] >> 28) & 7;
@@ -446,6 +454,8 @@ uint32_t hw_dma_tag() { return g_chain_tag; }
 void hw_set_dma_sink(int ch, DmaSink sink) {
     if (ch >= 0 && ch < 3) g_sink[ch] = std::move(sink);
 }
+
+void hw_set_vif1_chain_hook(DmaChainHook hook) { g_vif1_hook = hook; }
 
 void hw_install() {
     if (const char* e = std::getenv("RAC2_TRACE_DMA")) g_trace = g_trace || std::atoi(e) != 0;

@@ -417,3 +417,24 @@ rewrites them: each statement's level01 word found from its comment (the delay s
 to be what the recompiler emits lane by lane for that word, and replaced by its four-lane form -- 1,540 statements, none left;
 the generated code's own form, so the proof is cop2_check.py's. The port checker (docs/oracle.md) on levels 1 and 7 for the
 32 ports.
+
+**The world's instances straight from the chain** (2026-11-09, docs/mrp-world.md, "The instances straight from the chain"): the DMAC's
+walk makes the tie and shrub instances' records itself where their class's template is known; VU1 runs only each block's class
+and its last instances (what decides its memory), told how many it left out. Measured at the player's settings (5120 x 1440, 32:9,
+LOD 100, MXAO 1/2), the scripted pad, an empty memory card, host frames 2,401 .. 3,000, the build before against this one run
+after run (one pair a level, the second for level 7; the machine was shared with other sessions' runs and another project's game,
+so the vsyncs a second spread by several between identical runs -- the VU1 stage's time is the steadier figure), ms a host frame:
+
+| level | vsyncs a second | game's code | VU1 stage | MRP reader | drawing |
+|---|---|---|---|---|---|
+| 1 | 39.5 -> 41.7 | 17.6 -> 14.3 | 21.0 -> 12.1 | 24.3 -> 23.8 | 22.0 -> 21.7 |
+| 7 | 59.9 -> 56.1; 57.6 -> 60.4 | 12.2 -> 14.3; 13.1 -> 13.5 | 12.7 -> 11.8; 13.9 -> 10.1 | 12.3 -> 14.8; 13.2 -> 12.9 | 10.2 -> 12.0 |
+| 12 | 45.4 -> 56.0 | 15.9 -> 13.7 | 20.7 -> 10.8 | 19.5 -> 17.3 | 16.3 -> 15.5 |
+| 17 | 59.2 -> 69.6 | 13.0 -> 11.6 | 15.1 -> 12.5 | 15.8 -> 13.5 | 13.1 -> 11.0 |
+| 22 | 67.2 -> 69.8 | 13.1 -> 12.7 | 9.9 -> 8.0 | 11.8 -> 11.2 | 9.8 -> 9.2 |
+
+On the game's thread the walk costs about what the DMA no longer spends on the instances' tags (level 7, samples of the game's
+thread from vsync 2,300: `dma_send` 24.7 % -> 27.9 % before the walk kept a class's bytes to compare instead of hashing them each
+frame and left the blocks with nothing to leave out alone); the gain is VU1's, and the reader's where VU1 held it back. Left: a
+tie block of two instances or fewer goes to VU1 whole (about half of the blocks on levels 4, 7 and 17), the tfrags still go
+through VU1, and the walk still reads the chain the passes build.

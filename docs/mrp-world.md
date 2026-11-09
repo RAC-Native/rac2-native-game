@@ -54,7 +54,8 @@ frame is drawn), and the depth already 1 / w (docs/mrp-frame.md).
 
 ## What is not the MRP's yet
 
-- **The instances still come from the VU1 stage's records**: the passes' chains (`world_tie_chain_a / b`, the shrub and
+- **The instances still come from the VU1 stage's records** (written before 2026-11-09: the tie and shrub instances now come from
+  the chain itself, below, "The instances straight from the chain"): the passes' chains (`world_tie_chain_a / b`, the shrub and
   tfrag passes) are still sent to VU1, whose class unpacks (the tie program's starts 6 / 8, the shrubs' 0x11 / 0x15) run as
   the generated ports, and the hand ports of the instance starts hand their records on. The records are the passes' visible
   lists exactly (the chains are built from them), with the instances' rows, morph factors, fogs and lit colours as the
@@ -174,3 +175,87 @@ world's end:
 | 4 | 4,500 | 1,078,870 | 0 | 0 (1,584 ends) | the same |
 | 22 | 4,500 | 833,908 | 0 | 0 (1,542 ends) | the same |
 | Aranos | 7,000 | 2,474,792 | 0 | 0 (8,748 ends) | the same |
+
+## The instances straight from the chain (`runtime/mrp/world_direct.h`, 2026-11-09)
+
+The tie and shrub instances no longer go through VU1 to become the MRP's records. The DMAC's walk of the frame's VIF1 chain asks
+`world_direct_chain` at each tag (`rc_hw.h` `hw_set_vif1_chain_hook`); in the tie pass's `world_tie_chain_a` part and in the shrub
+pass's chain (their ranges noted by `world_tie_pass` and `world_shrub_pass`, each the frame's and the frame before's, checked by
+their first tag still being there) it reads a class's block whole:
+- **ties**: the class part up to its MSCAL 6 / 8 (the REFs of the class's LOD packet, unpacked), then its instances, three tags
+  each -- the matrix's REF (6 quadwords: the rows, +4.x the morph factor, +4.y the alpha, +5.w the fog), the colours' REF (V4-8, a
+  colour a vertex), the start's CNT (MSCAL 0);
+- **shrubs**: the class (a REF of its packet with BASE / OFFSET, a CNT with MSCAL 0x11 or 0x15), then its batches -- a CNT unpacking
+  the count, per instance the matrix's REF (5 quadwords, the fifth overwritten by colour 0, whose alpha is the instance's) and the
+  colours' REF, a CNT with MSCALF 0x63.
+
+A block's key is its class part's tags and the data they send (the ad-gifs hold run-time texture addresses). The first time a
+key is met its block goes to VU1 as before, the key ahead of it in the VU1 stage's queue (`Stage::kWorldKey`); the record the
+hand port makes for its first instance (`tie_put`) tells the key's template and start. From then on the walk makes that class's
+records itself -- the rows as operands (row 3 clamped), the morph factor, FTOI4 of the fog, the colours' bytes (a shrub's by the
+template's colour index, B's w; its fog worked out on the VU1 stage with the pass's constants, vf29 / vf30, `world_direct_shrub_fog`)
+-- and puts them in the VU1 stage's queue in the data's order (`Stage::kTie`, `Stage::kShrubRaw`), the tags of those instances
+not handed on at all. A block is left to VU1 whole when an instance is one the hand port does not draw as a record (a tie's alpha
+other than 0x80, a shrub class of 6 vertices, colours fewer than the vertices name).
+
+**VU1's memory stays the original's.** The first version left whole blocks out of VU1. Level 4 then differed at vsync 2,170 and
+the game's thread stopped at 2,172; with the shrubs too the GPU's ring timed out (`[gs-vk] vkQueueSubmit failed (-4)`). The
+records were right (`RAC2_MRP_WORLD_SHADOW=1`: each made from the chain and compared with the VU1 stage's for the same instance,
+the chain drawn as before -- level 4, 1,048,576 records, 0 different); what changed was what the programs after the world read of
+VU1's data memory: the next frame's first tfrag records read quadwords their unpacks do not write (docs/mrp-performance.md, "The
+VU1 stage and the MRP reader"), and a shrub class of 6 vertices one colour from outside its record. On VU1 those hold what the
+ties' and shrubs' unpacks and class programs left -- with them gone, other data, and with it a tfrag drawn from garbage. So a block
+still sends VU1 what decides its memory: the class part (the unpack and the class start, as before) and its last instances --
+a tie block's last two (the records' unpacks fill the VIF's double buffer, the last two both halves; an instance handed on as a
+record has no vertex written by the program), a shrub block's batches from the first whose record area a later batch of the same
+half does not write over whole (the areas alternate batch after batch) and at least its last two. The instances before them are
+records made by the walk, and VU1 is told how many it left out (`Stage::kTieSkip`, `Stage::kShrubSkip`): `vu1_tie_skip` /
+`vu1_shrub_skip` (src/game) apply what their tags and starts leave besides that memory -- the VIF's STMOD and TOPS double buffer,
+the data memory's write count (`data_gen`), the instance draw's registers (the output buffers' and records' rotation, the end
+markers; the shrubs' kick offsets and the record base at mem[1].y).
+
+`RAC2_MRP_WORLD_VU_HASH=<file>` writes, at each end of the world's chain, a hash of the world's VU1 -- its 16 KB of data memory,
+its registers, the VIF's state; `RAC2_MRP_WORLD_VU_REF=<file>` compares a run's with them and stops at the first that differs.
+Against `RAC2_MRP_WORLD_DIRECT=0`, the scripted run to vsync 3,000 (level 4 to 2,400), the same every time:
+
+| level | the world's runs compared | tie instances made by the walk | shrub instances | blocks left to VU1 whole (unknown classes among them) |
+|---|---|---|---|---|
+| 1 | 2,856 | 1,364,180 | 5,516,250 | 100,116 ties (923), 51,880 shrubs (12,369) |
+| 4 | 1,056 | 257,054 | 544,595 | 105,570 ties (2,730), 19,134 shrubs (778) |
+| 7 | 2,856 | 559,566 | 2,079,015 | 127,325 ties (2,311), 29,466 shrubs (2,457) |
+| 12 | 2,856 | 1,071,089 | 2,847,515 | 94,120 ties (921), 9,151 shrubs (307) |
+| 17 | 2,856 | 683,871 | 973,315 | 137,741 ties (1,373), 56,903 shrubs (1,164) |
+| 22 | 2,814 | 865,009 | 85,210 | 39,727 ties (3,636), 108,336 shrubs (690) |
+
+(The counts are the walk's report at its last power of two; a tie block of two instances or fewer has nothing to leave out.)
+The other levels but 18 (2, 3, 5, 6, 8 .. 11, 13 .. 16, 19 .. 21, 23 .. 26), the same way to vsync 2,800: the same at every
+run's end. Level 14 first stopped at its fourth run: a chain built at vsync 2,048 and sent at 2,060, past a loading pause, is
+not the world's for the DMA's sink (`world_chain_at` keeps a range 4 vsyncs) and goes to VU1 itself; the walk now takes only what
+the sink takes for the world's too.
+The pictures (2560 x 720 at 32:9, levels 1, 4 and 22 every 300 vsyncs from 2,400 to 3,300): the same as the build before's, byte
+for byte, 12 of 12 -- what differs from `RAC2_RENDERER=replica` differed before, as above. The
+port checker's runs, the state check of level 1 (`RAC2_MRP_WORLD_STATE_CHECK=1`: every primitive and record the same, vsync by
+vsync, to 2,700, the ties straight from the chain) and the shadow comparison above agree.
+
+Switches: `RAC2_MRP_WORLD_DIRECT` 3 (the default with the world drawn natively: ties and shrubs), 1 the ties only, 0 as before;
+`RAC2_MRP_WORLD_SHADOW=1` (testing, above); `RAC2_MRP_WORLD_DUMP=<vsync>` (testing: that vsync's world tags, their VIF codes, the
+blocks and what was done with them); `RAC2_MRP_WORLD_STATE_TFRAG=1` (testing, with `RAC2_MRP_WORLD_STATE_CHECK`: a tfrag's record
+hashed by the packets it draws, not its image's bytes).
+
+What it is not yet: the passes still build their chain (the culls and chain builders kept instruction for instruction), and
+the walk reads it back -- one pass over the tags, on the game's thread, where VU1's interpreter of the VIF codes and the hand
+ports' copies used to run; the tfrags still go through VU1 (a record is the program's whole input buffer, 0x148 quadwords, and
+reads VU1 memory its unpacks do not write: the walk would have to model the buffer as `mrp::tfrag_after` does on the VU1 stage);
+the sky's and the far shrubs' chains likewise.
+
+## The tie cull against the original (the port checker's 148 of 300)
+
+`RAC2_PORT_CHECK=world_tie_cull` on level 1 (the scripted pad, `RAC2_LOD=0`, an empty memory card: the level from vsync ~2,100)
+matched the original in 148 of 300 calls: list b (the instances for the clipping program, `tie_list_b_n` at L1 0x1b2bf8) one
+instance shorter (0x40 bytes against 0x50), that instance in list a. It is not the port's: the same run with
+`RAC2_MRP_WORLD=replica` matches 300 of 300 (fromSPR 3,983 transfers compared). With the world drawn natively the tie and tfrag
+culls send an instance whose bounds cross only the sides of the PS2's guard band (not the near plane: clip bits 0x820820 clear)
+to the plain program instead of the clipping one, and the ties' also when list b (64 entries) is full -- the original drops those
+(5d7149b, "32:9 tie/tfrag culling": at 32:9 list b filled and ties at the sides vanished). The GPU clips them at the view's sides
+and the MRP's near plane, so they are drawn whole. `RAC2_MRP_WORLD_SIDES=0` (testing) puts the original's choice back; the
+checker then matches. Parts of the world that vanish are not from this change (it draws more, never less).

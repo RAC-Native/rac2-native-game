@@ -21,6 +21,11 @@ void world_chain_vsync();
 // VU1 itself, as before. Proved by RAC2_MRP_WORLD_STATE_CHECK=1 (docs/mrp-world.md)
 int world_chain_mode();
 int world_state_check();
+// (with the world drawn natively) the tie and tfrag culls send an instance that crosses only the sides of the PS2's guard band (not
+// the near plane) to the plain program, not the clipping one: the GPU clips it (and the clipping list's 64 entries, full at 32:9,
+// no longer drop ties). The port checker sees it as a difference from the original (docs/mrp-world.md). RAC2_MRP_WORLD_SIDES=0
+// (testing): as the original
+bool world_sides_on();
 bool world_native_on();
 
 }  // namespace rac2::mrp

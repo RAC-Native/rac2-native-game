@@ -22,6 +22,8 @@
 #include "game/vu1_mrp.h"
 
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/mrp/world_direct.h>
+#include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_native_fast.h>
 
 #include <algorithm>
@@ -175,5 +177,42 @@ bool vu1_shrub_instances(VUState& s, const std::function<void(uint32_t)>& kick) 
     s.vf[22].u[3] = words(s, r + 5)[3];
     return true;
 }
+
+// (the MRP's world straight from the chain, runtime/mrp/world_direct.h) `n` batches of the class in VU1's memory, of `counts[i]`
+// instances each, whose records were made from the chain, left out: what their tags and starts would leave besides the records'
+// memory (which a later batch of the same half writes over, world_direct.cpp) -- the unpacks' and the start's count of the data
+// memory's writes, the VIF's double buffer, vu1_shrub_instances's registers and its record base at mem[1].y.
+void vu1_shrub_skip(vu1::Vu1& vu, const uint32_t* counts, uint32_t n) {
+    VUState& s = vu.st;
+    for (uint32_t b = 0; b < n; ++b) {
+        const uint32_t count = counts[b];
+        s.data_gen += 1 + 2 * count;  // (the count's and the instances' unpacks: absolute addresses)
+        vu.top = vu.tops;             // (vu1.cpp start_program)
+        vu.itop = vu.itops;
+        vu.dbf = !vu.dbf;
+        vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+        s.xtop = vu.top;
+        ++s.data_gen;
+        const int16_t base = static_cast<int16_t>(0x269 - static_cast<int16_t>(words(s, 1)[1] & 0xffff));
+        reinterpret_cast<uint32_t*>(&s.mem[1 * 16])[1] = static_cast<uint16_t>(base);  // ISW.y
+        for (uint32_t k = 0; k < count; ++k) {
+            const VUVector o = s.vf[17];
+            s.vf[17].u[0] = o.u[1];
+            s.vf[17].u[1] = o.u[2];
+            s.vf[17].u[2] = o.u[3];
+            s.vf[17].u[3] = o.u[0];
+            s.vf[28].u[0] = add1(0, s.vf[28].u[1]);
+        }
+        const uint32_t r = static_cast<uint16_t>(base + 28 * static_cast<int32_t>(count));
+        for (int i = 0; i < 4; ++i) st4(s.vf[18 + i], qload(s, r + 1 + static_cast<uint32_t>(i)));
+        s.vf[22].u[3] = words(s, r + 5)[3];
+    }
+}
+namespace {
+const bool g_shrub_skip_set = [] {
+    mrp::g_shrub_skip = vu1_shrub_skip;
+    return true;
+}();
+}  // namespace
 
 }  // namespace rac2::game
