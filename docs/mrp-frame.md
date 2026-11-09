@@ -567,3 +567,56 @@ the mobys straight from the moby scene (rac1-native's `mrp_moby_renderer`: the p
 lights from the observers, the chain not walked for them) is the next step; what it must keep: the order of the mobys among the frame's
 other draws (the effects through the moby program, the shadows, the 2D), the class packets' GS state (TEX0 as the texture slots patch it,
 the alpha test and blend), the mip levels by Q, and VU1's state for the chunks still drawn by the program.
+
+### The mobys straight from the chain (2026-11-09)
+
+`runtime/mrp/moby_direct.{h,cpp}`, `src/game/vu1_moby.cpp` (`direct_run`, `learn`). As the world's instances (docs/mrp-world.md, "The
+instances straight from the chain"), the DMAC's walk of the frame's VIF1 chain asks at each tag (`rc_gpu.cpp` `vif1_chain`: the mobys
+first, then the world's walk). At the first tag of a moby's chain (the draw observer's range, its mark not sent yet, its pose taken) it
+reads the whole chain of the moby and puts one item in the VU1 stage's queue in its place; none of its tags reaches the VIF:
+- **per chunk** (a start, in the chain's order): its template (learnt, below), its rows (the CNT's four quadwords, the last one unpacked
+  in its half of the VIF's double buffer), the A+D list its walk reads, and what the native draw needs -- which part it is, by the same
+  rule as the VU1 stage's `part_of_chunk` (its index block's hash from its class packet's V4-8 UNPACK): a part drawn natively (its
+  vertices the pose's; the record's positions VU1's memory's pattern, as for a skipped moby), a chunk drawn from the vertices the chain
+  holds (a shadow mesh's, the reference's; a record the game's code skins -- the V3-16 positions and V4-8 colours copied, the s t's too
+  when the chain sends them, a masked V2-16 whose q is the mask's), or a part VU1 would drop (native()'s `kNotDrawn` for a skipped moby);
+- **the tags that leave VU1 as it was**, in their place: waits (FLUSH, FLUSHA, NOP) and the GS's path 2 (a CNT's DIRECT of its own data);
+- **a clipping chunk the native draw does not draw** (a shadow mesh's chunk at 0x00a: the generated program clips it and kicks its
+  packets) is handed on to VU1 as the chain has it, the VU1 stage's moby cursor set before it as the moby's mark and its starts before
+  would have left it (`moby_native_cursor`). This is the hero's, and the mobys near the camera with a shadow mesh.
+
+The VU1 stage (`direct_run`) does per chunk the start's double buffer swap (`start_program`'s TOPS / TOP / XTOP / data_gen), writes the
+chunk's rows and its class packet's A+D lists where its UNPACKs would (what a chunk handed on to VU1 after it reads), and makes the record
+native() makes -- the same template, constants (B+647 .. 652 from VU1's memory, checked against the template's), geometry, positions and
+colours -- and hands it to the GS stage. What the starts would leave besides (the program's registers, the chunks' positions, colours,
+s t's and index blocks in VU1's memory) is not made: each start reads its own chunk, the records do not read the registers.
+
+**Learning.** A moby with a chunk whose key is not known goes through VU1 as before, its chunks' keys with its mark; the VU1 stage learns
+each from its chunk (`learn`: the template's packets, its occurrences, their s t q, which A+D quadwords its walk reads and where the
+packet holds their data). A key is the chunk's class packet's shape (its bytes, the A+D lists' data words as zero), the shape of the A+D
+lists this moby's class packets unpacked in the chunk's half (their places and register / chaining words), and its start. The texture
+words the game patches into the lists every frame (animated textures) are not in the key: the template's packet gets them (`variant`,
+its quadwords holding list data found when it was learnt -- a list holding the same data twice told apart by order: the program writes
+the list's quadwords into its packets in order --, the variant interned by `moby_intern`). A key whose walk reads an A+D quadword not
+this moby's (VU1's memory from before) is not taken.
+
+Three faults met on the way, each shown by the shadow check below: a key `mix(x, y)` with `y == x` (a chunk's own A+D list) is the
+same for every texture (the XOR cancels): the keys are seeded first; the A+D lists are not at one place (each class packet's V4-32 UNPACK
+lands right after its index block, `kHead + h0[1]`); and the texture words change every frame on animated classes (the shape keys and
+variants above).
+
+**The shadow meshes' three-joint vertices** (VU0's micro 0x111, the 116 records on level 22 left to the game's skinning). The micro
+image's code (07da7819d543e9c4, tools/codegen/vu/vu0.txt) is the boot ELF's `.vutext` from 0x818 for micro 0x100 on; 0x111 .. 0x120 was
+never in a capture run's cover. It does what 0x121 does for two joints, with a third: vf9 ITOF12, then per row MULA j0 w0, MADDA j1 w1,
+MADD j2 w2 into vf18 .. vf21 -- `shadow_vertex` now does it (`moby_mrp.cpp`). `RAC2_MRP_SHADOW_CHECK=1` (`RAC2_MRP_MOBY=3`,
+`RAC2_MOBY_SKIP=0`), level 22 to vsync 3,900: 15,904 records with a shadow mesh, none refused, 36.5 million bytes and VU0's registers
+the same as the game's skinning's. Every record's skinning is now skipped on level 22 too.
+
+**The records handed to the GS stage by their pointer** (`rc_gpu.cpp` `moby_put`): a moby's record was copied into the GS stage's queue
+(its occurrences and colours, 36 bytes an occurrence) and out of it into a pooled record again; it is now a record from the VU1 stage's
+own pool, its alpha bounds worked out there, given back by the GS stage once drawn.
+
+Switches: `RAC2_MRP_MOBYS_DIRECT=0` (as before); `RAC2_MRP_MOBYS_DIRECT_SHADOW=1` (testing: each moby's item made and its records kept by
+the VU1 stage, the moby drawn through VU1 as before and each of its records compared with the item's -- template, constants, rows,
+geometry, s t q, positions and colours); `RAC2_MRP_MOBYS_DIRECT_WHY=1` (testing: why a moby went through VU1; the keys learnt);
+`RAC2_MRP_MOBYS_DIRECT_MAX=<n>` (testing: the first n mobys only).
