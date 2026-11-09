@@ -84,6 +84,7 @@ void world_tie_register();
 void coll_tree_walk(Ctx& c);
 void segment_collide_v(Ctx& c);
 void sphere_collide_v(Ctx& c);
+void sphere_collide_v_kept(Ctx& c);  // (instruction for instruction: collision_native.cpp's for flags & 0x40)
 void collision_register();
 
 // All of them in place of the generated functions (after the images are registered).
