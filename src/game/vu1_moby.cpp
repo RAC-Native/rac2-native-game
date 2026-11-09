@@ -36,7 +36,6 @@
 #include <runtime/vu/vu_native_fast.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -628,6 +627,27 @@ void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const
 // resolved, no pose), drawn from the record -- or, with the skinning skipped (RAC2_MOBY_SKIP), not at all: its vertices were
 // never written
 enum NativeResult { kDrawn, kNotMoby, kNotDrawn };
+// Which of moby `m`'s parts the chunk at `b` is, the program's start being its part `part`'s turn: that part when its index block is
+// the part's (or not known); else the earlier part whose index block it is -- a part sent again after the parts, a second pass of
+// the same vertices (level 17's 5-part platform sends its 5 parts twice; with the skinning skipped the second pass was drawn from
+// records never skinned: spikes over the screen) --; -1 for none (a shadow mesh's chunk, an effect's after the last moby).
+// `repeat`: an earlier part's (the turn does not move on).
+int part_of_chunk(const VUState& s, uint32_t b, const mrp::MobyNativeMoby* m, uint32_t part, bool& repeat) {
+    repeat = false;
+    const mrp::MobyNativePart* p = part < m->part_count() ? m->part(part) : nullptr;
+    if (part < m->part_count() && (p == nullptr || p->head == 0)) return static_cast<int>(part);
+    uint32_t hw[12];
+    for (uint32_t q = 0; q < 3; ++q) std::memcpy(&hw[4 * q], qw(s, b + kHead + q), 16);
+    const uint64_t h = mrp::MobyNativePart::head_hash(hw);
+    if (p != nullptr && p->head == h) return static_cast<int>(part);
+    for (size_t k = 0; k < m->part_count() && k < part; ++k)
+        if (m->part(k) != nullptr && m->part(k)->head == h) {
+            repeat = true;
+            return static_cast<int>(k);
+        }
+    return -1;
+}
+
 NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Template& t, const mrp::MobyNativeMoby* m, uint32_t part, bool clip) {
     mrp::MobyNativeCounts& n = mrp::moby_native_counts();
     if (m == nullptr) {
@@ -638,19 +658,20 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
         ++n.no_pose;
         return kNotDrawn;
     }
-    if (part >= m->parts.size()) {
+    bool repeat = false;
+    const int pk = part_of_chunk(vs, vb, m, part, repeat);
+    if (pk < 0) {
         ++n.no_part;
+        if (m->skipped) ++(part >= m->part_count() ? n.past_skipped : n.other_skipped);
         return kNotMoby;
     }
-    const mrp::MobyNativePart* p = m->parts[part].get();
-    // (the chunk is this part's when its index block is: a shadow mesh's chunk between the parts is not)
-    uint32_t hw[12];
-    for (uint32_t q = 0; q < 3; ++q) std::memcpy(&hw[4 * q], qw(vs, vb + kHead + q), 16);
-    if (p != nullptr && p->head != 0 && p->head != mrp::MobyNativePart::head_hash(hw)) {
-        ++n.no_part;
-        return kNotMoby;
+    if (repeat) {
+        ++n.repeats;
+    } else {
+        mrp::moby_native_matched();
     }
-    mrp::moby_native_matched();
+    part = static_cast<uint32_t>(pk);
+    const mrp::MobyNativePart* p = m->part(part);
     if (p == nullptr || !p->ok) {
         ++n.unresolved;
         return kNotDrawn;
@@ -660,7 +681,7 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
     c->skin_serial = m->serial;
     c->part = part;
     c->skipped = m->skipped;
-    c->parts = static_cast<uint32_t>(m->parts.size());
+    c->parts = static_cast<uint32_t>(m->part_count());
     c->clip = clip;
     c->geom.resize(t.occ.size() * 8);
     for (size_t i = 0; i < t.occ.size(); ++i) {
@@ -676,6 +697,9 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
         }
     }
     d.native = std::move(c);
+    if (m->skipped) mrp::moby_native_fill(d);  // (the GS stage reads the record's vertices: the mip levels, the alpha test's bounds)
+    static const bool fill_check = std::getenv("RAC2_MRP_MOBYS_FILL_CHECK") != nullptr;
+    if (fill_check) mrp::moby_native_fill_check(d);
     ++n.native;
     if (clip) ++n.clip;
     return kDrawn;
@@ -689,7 +713,10 @@ Counts counts() { return {g_built.load(), g_drawn.load(), g_refused.load()}; }
 // templates' marked runs then refused them), and nothing drawn reads them -- the GPU skins the part. A fixed pattern in their
 // place (positions, colours), so that the chunk's template is made as with written ones
 static void fill_unwritten(VUState& s, uint32_t b, const mrp::MobyNativeMoby* m, uint32_t part) {
-    if (m == nullptr || !m->skipped || part >= m->parts.size()) return;
+    if (m == nullptr || !m->skipped) return;
+    // (only a part's chunk: a shadow mesh's chunk between the parts carries the vertices the reference wrote into the chain)
+    bool repeat = false;
+    if (part_of_chunk(s, b, m, part, repeat) < 0) return;
     for (uint32_t i = 1; i < kVerts; ++i) {
         uint32_t* p = qw(s, b + kPos + i);
         p[0] = i * 16, p[1] = i * 48, p[2] = 1000 + i * 8, p[3] = 0;

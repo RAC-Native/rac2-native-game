@@ -3,6 +3,7 @@
 #include "game/moby_native.h"
 
 #include <runtime/mrp/moby_native.h>
+#include <runtime/recomp/rc_port_check.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -77,7 +78,10 @@ uint32_t MobySkip::next(uint32_t rec) {
             // (a record the MRP cannot draw without its skinning is skinned, and so is the one before a record it cannot draw: such
             // a record reads VU0 matrices or vertices the one before wrote -- level 4's crates' pieces)
             const uint32_t next = rec + g_building[i].draw.qwords * 16;
-            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) return 0;
+            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) {
+                ++kept_drawable;
+                return 0;
+            }
             if (!verify) moby_native_skipped(rec);
             return next;
         }
@@ -98,7 +102,13 @@ void moby_scene_init() {
     // skinned vertices: with the skinning skipped it clipped stale ones, the picture full of huge polygons)
     const char* clip = std::getenv("RAC2_MRP_MOBYS_CLIP");
     const bool clip_off = clip != nullptr && std::atoi(clip) == 0;
-    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on() && !clip_off;
+    // (nor when the port checker checks a port that skinning runs inside: the skip leaves the chains' vertices unwritten, which the
+    // generated function writes -- the GS-only output, proved apart -- and the calls compared differed there: docs/image-table.md)
+    bool checked = false;
+    for (const char* f : {"moby_skin_all", "moby_joints", "moby_pass", "moby_pass_end", "render_frame"}) checked = checked || rc::port_check_wanted(f);
+    if (checked && (skip == nullptr || *skip == 0) && mrp::moby_native_on())
+        std::fprintf(stderr, "[moby-skip] the skinning kept: the port checker compares the skinning's output (RAC2_MOBY_SKIP=1 skips it anyway)\n");
+    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on() && !clip_off && !checked;
     if (by_default) skip = "1";
     if (skip != nullptr && *skip != 0 && std::strcmp(skip, "0") != 0) {
         const char* parts = std::getenv("RAC2_MOBY_SKIP_PARTS");
@@ -116,7 +126,11 @@ void moby_scene_init() {
                      g_moby_skip.slots && !g_moby_skip.verify ? "skipped" : "kept", g_moby_skip.verify ? " (verify: the skinning runs, its next record checked)" : "");
         if (g_moby_skip.verify) g_moby_skip.slots = false;
         std::atexit([] {
-            std::fprintf(stderr, "[moby-skip] next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n", static_cast<unsigned long long>(g_moby_skip.ok),
+            std::fprintf(stderr, "[moby-skip] records skipped %llu (%llu with a shadow mesh), skinned %llu (the MRP cannot draw it or the next) and %llu (its shadow mesh "
+                                 "not the reference's); next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n",
+                         static_cast<unsigned long long>(g_moby_skip.skipped), static_cast<unsigned long long>(g_moby_skip.shadows),
+                         static_cast<unsigned long long>(g_moby_skip.kept_drawable), static_cast<unsigned long long>(g_moby_skip.kept_shadow),
+                         static_cast<unsigned long long>(g_moby_skip.ok),
                          static_cast<unsigned long long>(g_moby_skip.bad), static_cast<unsigned long long>(g_moby_skip.unknown));
         });
     } else if (v == nullptr || *v == 0) {

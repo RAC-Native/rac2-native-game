@@ -76,7 +76,10 @@ struct MobyNativeMoby {
     uint32_t shadow = 0;  // (testing: the record's +0x14 | +0x16 << 16)
     bool skipped = false;  // its record's skinning skipped (RAC2_MOBY_SKIP): its vertices in the chain never written
     std::shared_ptr<const MobyNativeSkin> skin;
-    std::vector<std::shared_ptr<const MobyNativePart>> parts;  // (null: the part not drawn natively)
+    // its record's parts (null: the part not drawn natively), shared by every record of the same parts
+    std::shared_ptr<const std::vector<std::shared_ptr<const MobyNativePart>>> parts;
+    size_t part_count() const { return parts != nullptr ? parts->size() : 0; }
+    const MobyNativePart* part(size_t k) const { return k < part_count() ? (*parts)[k].get() : nullptr; }
     // per part the slots its chain sends to VU1 (the positions' UNPACK): a chunk's vertex past them is what VU1's memory held
     // (a chunk before's), drawn so by the game -- natively too, from the record's (geometry flag kFromMemory)
     std::vector<uint16_t> sent;
@@ -98,6 +101,15 @@ struct TieDraw;
 // here as the vertex shader does it, with the EE's rounding: their positions' integers into `mv` (TieDraw::mv's layout) and their
 // colours into `col`. With the skinning skipped the record's own are not written
 void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<uint32_t>& col);
+
+// (the VU1 stage: a native chunk of a moby whose skinning was skipped) its record's positions and colours' alphas made the shader's:
+// the record's are VU1's memory's, never written (moby_mrp's fixed pattern), and the GS stage reads them -- the mip levels a group
+// draws with by its vertices' Q (mrp::moby_group_q), the alpha test's bounds (TieDraw::col_alpha). The alpha is the light rows' (rows
+// 3..5's w zero), the flat colour's for the part's tail; else the colours lit here too
+void moby_native_fill(TieDraw& d);
+// (testing, RAC2_MRP_MOBYS_FILL_CHECK=1 with RAC2_MOBY_SKIP=0) what moby_native_fill makes, positions and colours, against the record's
+// (the skinning's), per occurrence
+void moby_native_fill_check(const TieDraw& d);
 
 // RAC2_MRP_MOBYS: native (the default in the MRP's frame, RAC2_RENDERER=mrp) or replica (the chunks' records with the CPU
 // reference's vertices, as before)
@@ -121,6 +133,8 @@ extern MobyNativeAt g_moby_native_at;
 // (testing) the counts: chunks native, left to the records, and why (RAC2_MRP_STATS / at exit)
 struct MobyNativeCounts {
     std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, from_memory{0}, dropped{0}, unresolved{0}, no_template{0};
+    std::atomic<uint64_t> past_skipped{0}, other_skipped{0};  // (of no_part: a skipped moby's chunks past its parts, and between them)
+    std::atomic<uint64_t> repeats{0};  // (chunks drawn natively as a part sent again: of native)
 };
 MobyNativeCounts& moby_native_counts();
 void moby_native_report();
