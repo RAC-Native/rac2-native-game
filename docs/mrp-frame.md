@@ -620,3 +620,40 @@ Switches: `RAC2_MRP_MOBYS_DIRECT=0` (as before); `RAC2_MRP_MOBYS_DIRECT_SHADOW=1
 the VU1 stage, the moby drawn through VU1 as before and each of its records compared with the item's -- template, constants, rows,
 geometry, s t q, positions and colours); `RAC2_MRP_MOBYS_DIRECT_WHY=1` (testing: why a moby went through VU1; the keys learnt);
 `RAC2_MRP_MOBYS_DIRECT_MAX=<n>` (testing: the first n mobys only).
+
+**Proof.** The scripted run, an empty memory card, `RAC2_MRP_ASSETS`, 2560 x 720 at 32:9, against polish (a712f87):
+- pictures (`RAC2_DUMP_PICTURE`): levels 1, 4, 7, 17 every 300 vsyncs from 600 to 3,600, level 22 to 3,900 (the vsync of the green
+  triangles among them), level 0 (Aranos, no warp) every 150 from 6,150 to 7,000: 62 of 62 the same, byte for byte;
+- `RAC2_MRP_MOBYS_DIRECT_SHADOW=1`: levels 1, 7, 17, 22 (and 1 with `RAC2_MOBY_SKIP=0`, every chunk's vertices the chain's): every
+  record made from the chain the same as VU1's (131,072 on level 22 to vsync 3,900, 0 different);
+- EE memory (`RAC2_RAM_DUMP`, level 22 at 3,000 / 3,300 / 3,600 / 3,900): different in the packet buffers (the moby chains, the
+  skinned positions and colours of the records the game's code no longer skins) and, at 3,000 .. 3,600, the two halfwords at 0x1b264c
+  the game's skinning of a shadow mesh writes (0x0080; the skip's, as above: the three-joint records are skipped now) -- the same
+  elsewhere.
+
+**Time** (5120 x 1440, 32:9, LOD 100, MXAO 1/2, the scripted pad, an empty memory card, host frames 2,401 .. 3,000,
+`RAC2_PROFILER_DUMP=600`; polish a712f87 against this, run after run, two pairs a level, the machine shared with other sessions' runs --
+level 19's vsyncs a second are low in both; ms a host frame):
+
+| level | VU1 stage | MRP reader | game's code | vsyncs a second |
+|---|---|---|---|---|
+| 1 | 12.21 -> 10.12 | 24.05 -> 22.63 | 13.69 -> 12.73 | 41.5 -> 44.1 |
+| 7 | 13.85 -> 11.50 | 15.15 -> 15.09 | 14.68 -> 14.21 | 55.1 -> 55.3 |
+| 12 | 13.12 -> 10.64 | 21.24 -> 21.30 | 14.67 -> 14.42 | 46.7 -> 46.7 |
+| 17 | 18.67 -> 12.25 | 18.70 -> 16.28 | 13.65 -> 13.47 | 50.8 -> 55.0 |
+| 19 | 10.53 -> 9.39 | 14.45 -> 14.43 | 12.50 -> 12.64 | 34.5 -> 33.6 |
+
+The VU1 stage is 1.1 .. 6.4 ms lighter (on level 17, which it bound, a third); the MRP reader, which binds levels 1, 7, 12 and 19, does
+the same work for the records as before (a record by its pointer saves its copies: level 1 about 1.4 ms, within the machine's spread
+elsewhere). On level 17 the moby work in the VU1 stage went from about half of it (the moby program's draw 41 %, the chains' unpacks) to
+a quarter (`direct_run`: the records, the positions for the mip levels, the geometry once per template and part).
+
+The share of the mobys straight from the chain: 98 .. 99.9 % (levels 0, 1, 4, 7, 17, 22); the rest are mobys met with a class packet not
+learnt yet (each class once, the next frame's are taken).
+
+What is left: the draw loop (`moby_draw.cpp`) is still the game's hand-written assembly kept instruction for instruction, and it still
+writes each moby's chain -- which the walk now reads back for the rows, the class packets and the texture words. Drawing from the
+moby scene itself (the draw loop as native code that hands the MRP the moby, its LOD's parts and its constants, no chain) needs that
+loop rewritten with its side effects kept (the skinning ring's records, the scratchpad, the zones and the deferred list): not done. The
+GS stage (the MRP reader) still turns each record into primitives through the GS replica's state (`Gs::tie_draw`: A+D writes, the
+texture lookup, the mip levels by Q); the levels it binds (1, 7, 12, 19) are not faster.

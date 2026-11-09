@@ -177,7 +177,11 @@ const MobyDirectTemplate* known(uint64_t key) {
 
 struct Stats {
     uint64_t mobys = 0, direct = 0, chunks = 0, unknown = 0, shape = 0;
-    uint64_t why[12] = {};  // (testing: the shapes refused, by reason)
+    // (testing, RAC2_MRP_MOBYS_DIRECT_WHY=1) by reason: 0 a tag with IRQ or of another kind, 2 a VIF code of another shape, 3 a tag that
+    // ends the chain, 4 a chunk without its start, or (a chunk not taken) its key not learnt, 5 its A+D list, 6 its vertices, 7 a part
+    // the native draw would read VU1's memory for, 8 a clipping chunk handed on to VU1 (taken), 9 the moby's chain past its starts, 10 a
+    // clipping chunk to hand on in a moby whose parts' index blocks VU1 tells itself
+    uint64_t why[12] = {};
 } g_stats;
 // (testing, RAC2_MRP_MOBYS_DIRECT_WHY=1) a refused shape's reason, counted; the first codes of each kind printed
 uint32_t refuse(int why, uint32_t tadr, const uint32_t* q = nullptr) {
@@ -190,8 +194,9 @@ uint32_t refuse(int why, uint32_t tadr, const uint32_t* q = nullptr) {
 }
 void report(bool at_exit = false) {
     const uint64_t n = g_stats.direct;
-    if (at_exit) {
-        std::fprintf(stderr, "[moby-direct] shapes refused:");
+    static const bool dbg = std::getenv("RAC2_MRP_MOBYS_DIRECT_WHY") != nullptr;
+    if (at_exit && dbg) {
+        std::fprintf(stderr, "[moby-direct] by reason:");
         for (int k = 0; k < 12; ++k) std::fprintf(stderr, " %d:%llu", k, static_cast<unsigned long long>(g_stats.why[k]));
         std::fprintf(stderr, "\n");
     }
