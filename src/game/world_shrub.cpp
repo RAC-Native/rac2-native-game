@@ -17,6 +17,7 @@
 #include "game/ports.h"
 #include "game/world_pass.h"
 
+#include <runtime/mrp/world_direct.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 #include <runtime/vu/vu_native_fast.h>
@@ -46,6 +47,7 @@ void world_shrub_pass(Ctx& c) {
     f.set(1, hi(G.tex_base)), f.set(2, cur + 0x10), f.set(3, base), f.set(4, 0);
     f.call(0x38, t.f.flush_cache);
     f.call(0x40, t.f.world_shrub_cull);
+    mrp::world_direct_shrub_note(cur + 0x10, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
     f.set(4, G.shrub_lights), f.set(5, 0x3200), f.set(6, 0x40);
     f.call(0x54, t.f.spr_to_ram);
     f.call(0x5c, t.f.world_shrub_packets);

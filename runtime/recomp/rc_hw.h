@@ -26,6 +26,10 @@ using DmaSink = std::function<void(const uint8_t* data, uint32_t qwc, bool tag)>
 // (a sink) the address of the chain tag whose data it is handed now (a ref's data are elsewhere); 0 outside a chain
 uint32_t hw_dma_tag();
 void hw_set_dma_sink(int ch, DmaSink sink);
+// (the MRP's world, runtime/mrp/world_direct.h) asked at each VIF1 chain tag before the DMAC reads it: the tag address the walk goes on
+// from -- `tadr` itself when the hook takes nothing, else past the tags it took (their data handed on, or not, by the hook)
+using DmaChainHook = uint32_t (*)(uint32_t tadr);
+void hw_set_vif1_chain_hook(DmaChainHook hook);
 
 // The GS's side of what the EE reads back from it: CSR.FINISH (the FINISH register's writes) and the local -> host
 // transfer's data (through the VIF1 FIFO: a VIF1 DMA towards memory, the FIFO register, VIF1_STAT.FQC).

@@ -1,0 +1,69 @@
+// The world's instances handed to the MRP without the PS2's packet round trip (docs/mrp-world.md, "The instances straight from
+// the passes"): the DMAC's walk of the frame's VIF1 chain asks this at every tag (rc_hw.h hw_set_vif1_chain_hook); in the tie
+// pass's part of it (world_tie_chain_a's, noted by world_tie_pass) and the shrub pass's the instances of a class whose template is known become the
+// MRP's records right there -- their rows, morph factor, fog and colours read from where the chain's tags point -- and their tags
+// are not handed to the VU1 stage at all. Anything else in the world's chain goes on as before.
+#ifndef RAC2_RUNTIME_MRP_WORLD_DIRECT_H
+#define RAC2_RUNTIME_MRP_WORLD_DIRECT_H
+
+namespace rac2 {
+struct VUState;
+}
+
+#include <cstdint>
+
+namespace rac2::vu1 {
+struct Vu1;
+}
+
+namespace rac2::mrp {
+
+struct TieTemplate;
+
+// (the VU1 stage's thread; src/game/vu1_tie.cpp) `n` tie instances whose records were made from the chain: their effects on VU1 and
+// the VIF besides memory, as their tags and starts would leave them
+extern void (*g_tie_skip)(vu1::Vu1& vu, uint32_t n);
+// (the same, src/game/vu1_shrub.cpp) shrub batches of `counts[i]` instances whose records were made from the chain
+extern void (*g_shrub_skip)(vu1::Vu1& vu, const uint32_t* counts, uint32_t n);
+
+// (the game's thread, world_tie.cpp) world_tie_chain_a wrote its chain in [first, end) of the packet buffer
+void world_direct_tie_note(uint32_t first, uint32_t end);
+// (the game's thread, world_shrub.cpp) the shrub pass's cull wrote its chain in [first, end)
+void world_direct_shrub_note(uint32_t first, uint32_t end);
+// (the game's thread, rc_hw.cpp's DMAC) the tag at `tadr` of the VIF1 chain: where the walk goes on (tadr: nothing taken)
+uint32_t world_direct_chain(uint32_t tadr);
+
+// What the walk needs from the stages (rc_gpu.cpp): the VIF1 data handed on as the DMAC hands them (the tag's codes, then its data),
+// a tie record put in the VU1 stage's queue (in the data's order), the world's mark
+struct WorldDirectLink {
+    void (*vif1)(uint32_t tag_addr, const uint8_t* codes, const uint8_t* data, uint32_t qwc) = nullptr;
+    void (*tie)(const TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) = nullptr;
+    void (*key)(uint64_t key) = nullptr;
+    // (a shrub's: `rec`'s fog word +4.w, its fog worked out on the VU1 stage with the pass's constants: world_direct_shrub_fog)
+    void (*shrub)(const TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) = nullptr;
+    // (RAC2_MRP_WORLD_SHADOW=1, testing) a record made here only to be compared with the VU1 stage's for the same instance (the
+    // block drawn as before), and a block's start
+    void (*shadow)(bool shrub, const TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) = nullptr;
+    void (*shadow_mark)() = nullptr;
+    // the VU1 stage told to leave out `n` tie instances (g_tie_skip) there, in the data's order
+    void (*tie_skip)(uint32_t n) = nullptr;
+    void (*shrub_skip)(const uint32_t* counts, uint32_t n) = nullptr;
+};
+void world_direct_install(const WorldDirectLink& link);
+// (the VU1 stage's thread, rc_gpu.cpp tie_put) the class key the game's thread sent last (0: none), and a record's template found
+// for it: the next walks draw that class's instances themselves
+uint64_t world_direct_pending_key();
+void world_direct_learn(const TieTemplate* t, uint32_t start);
+void world_direct_set_pending(uint64_t key);
+// (the VU1 stage's thread) a shrub instance's fog from its row 3's w, as the shrub program works it out: r3w * vf30.z + vf30.w, clamped
+// to [vf29.x, vf29.y], FTOI4 (src/game/vu1_shrub.cpp)
+uint32_t world_direct_shrub_fog(const VUState& s, uint32_t r3w);
+
+// RAC2_MRP_WORLD_DIRECT (with the world drawn natively): bit 1 the ties' instances as records from the chain, bit 2 the shrubs'; 3 by
+// default; 0 as before. RAC2_MRP_WORLD_SHADOW=1 (testing): the records made and compared with the VU1 stage's, the chain drawn as before
+int world_direct_mode();
+bool world_direct_shadow();
+
+}  // namespace rac2::mrp
+
+#endif

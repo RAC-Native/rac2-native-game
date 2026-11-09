@@ -101,6 +101,7 @@ add_library(rac2_runtime STATIC
     runtime/mrp/texture_assets.cpp
     runtime/mrp/world_assets.cpp
     runtime/mrp/world_chain.cpp
+    runtime/mrp/world_direct.cpp
     runtime/mrp/world_state.cpp
     runtime/mrp/sky_native.cpp
     runtime/mrp/fx_native.cpp

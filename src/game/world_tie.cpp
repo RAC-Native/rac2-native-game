@@ -25,6 +25,7 @@
 #include "game/world_pass.h"
 
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_direct.h>
 
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
@@ -59,7 +60,9 @@ void world_tie_pass(Ctx& c) {
     f.set(4, 0);
     f.call(0x44, t.f.flush_cache);
     f.call(0x4c, t.f.world_tie_stage_spr);
+    const uint32_t chain_a = rd<uint32_t>(G.packet_cursor);
     f.call(0x54, t.f.world_tie_chain_a);
+    mrp::world_direct_tie_note(chain_a, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
     f.call(0x5c, t.f.world_tie_chain_b);
     f.set(4, rd<uint32_t>(G.packet_cursor)), f.set(5, G.tie_tail), f.set(6, 0x20);
     f.call(0x74, t.f.copy_qwords);
@@ -820,7 +823,7 @@ L_00361a78:;
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[9])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[1], r_); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
     I_OR(c, 3, 3, 4);  // 00361c44 or v1,v1,a0
     I_SLTI(c, 14, 3, 1);  // 00361c48 j 0x003615b8 /00361c4c slti t6,v1,0x1
-    if (mrp::world_native_on() && mrp::world_state_check() == 0 &&
+    if (mrp::world_native_on() && mrp::world_state_check() == 0 && mrp::world_sides_on() &&
         ((c.gpr[3].lo & 0x820820u) == 0 || rd<uint32_t>(0x70003f98u) == 0x70003c00u))
         c.set32(14, 1);
     goto L_003615b8;

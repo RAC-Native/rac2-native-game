@@ -56,6 +56,11 @@ int world_chain_mode() {
     return mode;
 }
 
+bool world_sides_on() {
+    static const bool on = std::getenv("RAC2_MRP_WORLD_SIDES") == nullptr || std::atoi(std::getenv("RAC2_MRP_WORLD_SIDES")) != 0;
+    return on;
+}
+
 int world_state_check() {
     static const int mode = std::getenv("RAC2_MRP_WORLD_STATE_CHECK") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_STATE_CHECK")) : 0;
     return mode;
