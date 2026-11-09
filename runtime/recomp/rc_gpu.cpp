@@ -10,6 +10,7 @@
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/d2_native.h>
 #include <runtime/mrp/fx_native.h>
+#include <runtime/mrp/fx_particles.h>
 #include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
@@ -97,7 +98,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2 };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -952,6 +953,15 @@ const bool g_tie_prims = std::getenv("RAC2_MRP_TIE_PRIMS") == nullptr || std::at
 // (RAC2_MRP_WORLD_SHADOW, the VU1 stage's thread) the records the chain made, waiting for the VU1's
 std::deque<std::vector<uint8_t>> g_shadow;
 uint64_t g_shadow_n = 0, g_shadow_bad = 0, g_shadow_left = 0;
+// (mrp::g_particle_sink: the VU1 stage's thread) a particle batch's primitives handed on in place of its kick (mrp/fx_particles.h);
+// `check` in the start's bit 31
+void particles_put(const mrp::FxParticle* p, uint32_t n, bool check) {
+    if (n == 0) return;
+    g_gs_thread.gs_.put(Stage::kParticles, p, n * static_cast<uint32_t>(sizeof(mrp::FxParticle) / 16),
+                        (vu1::g_last_start | vu1::g_last_prog << 12) | (check ? 0x80000000u : 0u));
+}
+// (the GS stage, the particles' check) the next VU1 kick is the program's a checked batch's particles are compared with
+bool g_particles_kick_next = false;
 void tie_put(const mrp::TieInstance& in) {
     alignas(16) uint32_t head[20];
     const uint64_t t = reinterpret_cast<uintptr_t>(in.t);
@@ -1561,6 +1571,22 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         mrp::chain_2d_quad(gs, q, start != 0);
         return;
     }
+    if (k == Stage::kParticles) {  // (the particle program's batch, its primitives from the hand port's records: mrp/fx_particles.h)
+        const bool check = (start & 0x80000000u) != 0;
+        start &= 0x7fffffffu;
+        std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+        if (g_gs_thread.split()) {
+            lock.lock();
+            g_gs_lock = &lock;
+        }
+        const bool pass = g_pass_on.load(std::memory_order_relaxed);
+        const uint64_t t = pass ? pass_now() : 0;
+        mrp::chain_2d_particles(gs, reinterpret_cast<const mrp::FxParticle*>(d), qwc / static_cast<uint32_t>(sizeof(mrp::FxParticle) / 16), start, check);
+        if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+        g_gs_lock = nullptr;
+        if (check) g_particles_kick_next = true;
+        return;
+    }
     if (k == Stage::kMobyPtr) {  // (moby_put's record, by its pointer)
         uint64_t p = 0;
         std::memcpy(&p, d, 8);
@@ -1646,9 +1672,15 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     } else if (g_gs_thread.split()) {
         std::unique_lock<std::mutex> lock(g_mem_mu);
         g_gs_lock = &lock;
+        const bool fx_check = k == Stage::kVuKick && g_particles_kick_next;
+        if (fx_check) mrp::chain_2d_particles_kick(true);
         const bool pass = g_pass_on.load(std::memory_order_relaxed);
         const uint64_t t = pass ? pass_now() : 0;
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+        if (fx_check) {
+            mrp::chain_2d_particles_kick(false);
+            g_particles_kick_next = false;
+        }
         if (pass) {
             const uint64_t dt = pass_now() - t;
             g_pass[k == Stage::kVuKick ? std::min(start >> 12, vu1::kStatProgs - 1) : 0].gs_ns += dt;
@@ -1677,7 +1709,13 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         }
         g_gs_lock = nullptr;
     } else {
+        const bool fx_check = k == Stage::kVuKick && g_particles_kick_next;
+        if (fx_check) mrp::chain_2d_particles_kick(true);
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+        if (fx_check) {
+            mrp::chain_2d_particles_kick(false);
+            g_particles_kick_next = false;
+        }
     }
 }
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
@@ -2400,6 +2438,7 @@ void gpu_install() {
         // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
+        if (mrp::fx_particles_mode() != 0 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_particle_sink = particles_put;
         if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
         hw_set_vif1_chain_hook(vif1_chain);  // (the mobys' and the world's instances straight from the chain: mrp/moby_direct.h, world_direct.h)
@@ -2463,6 +2502,7 @@ void pass_report() {
 void gpu_stop() {
     g_gs_thread.stop();
     mrp::g_tie_sink = nullptr;
+    mrp::g_particle_sink = nullptr;
     mrp::g_tfrag_sink = nullptr;
     mrp::g_moby_sink = nullptr;
     gs::gs_global().set_gif_out(nullptr);

@@ -19,6 +19,36 @@ It covers the three kinds of models the VU1 programs draw most:
 (the VU1 stage's thread), its packets on the GS replica, its drawing (`GsCore`); `RAC2_VU1_DROP=<name text>` drops the
 kicks of the programs whose name holds the text (what a program is worth, at most).
 
+### Every VU1 program `RAC2_PASS_STATS` names (checked 2026-11-09)
+
+The pass table names a program by the hash of its code range (`vu1 <hash> 0x0..<last>`), not by what it draws. What each
+one is, found by dropping its kicks (`RAC2_VU1_DROP`, level 1's pictures at vsyncs 3,300 .. 4,200), by the game code that
+uploads its code (the `.vutext` offset its micro image's `fill` lines give, `tools/codegen/vu/vu1.txt`, + 0x100080: the
+address of the VIF packet a `ref` tag sends) and by its disassembly:
+
+| VU1 program | micro image(s) | starts | uploaded by | draws |
+|---|---|---|---|---|
+| `e69a22593ba80e82` | `884397c4944830c3` | 0x10, 6 / 8, 0 | the ties' pass | ties |
+| `736ffd33c9602310` | `524e0bb3b7cae3e4` | 0, 4, 6, 0xa, 0xc, 0xe, 0x10 (the ties' layout) | the ties' pass | ties, a clipping program (100 CLIPW / FCAND / FCOR in its image against the ties' 27): those near the camera (level 1's big tree trunk, rocks) |
+| `617e427100e072d3` | `0a0a7b2a73fe6325` | 0x11 / 0x15, 0x63 | the shrubs' pass | shrubs |
+| `202c265b05300479` | `367c030231d09959` / `b188434bad7ab3b9` | 0x11 / 0x15, 0x63 (the shrubs' layout) | the shrubs' pass | shrubs, the clipping program (35 clip ops; the shrubs' own, none): those near the camera (level 1's stepping stones in the water) |
+| `f42c16b8b9f7e9f8` | `c7b7978a49046dbd` | 2 .. 0x14 | `world_tfrag_cull` (level 1's 0x35f620: `.vutext` + 0x35f8, packet 0x103670) | tfrags (the terrain) |
+| `2a1b011291666a63` | `5be2f08edb5dd722` | 0, 2 | `world_tfrag_cull` (`.vutext` + 0x70a8, packet 0x107120) | tfrags, the second program (66 clip ops): the ground near the camera (level 1's water-textured ground) |
+| `7cd6461a1108d0ef` | `06ed22432b54ec4b` / `9292219a28496d1b` | 0, 0xa, 0xe | the mobys' pass | mobys |
+| `48fd86081bc380de` | (the moby images) | 0 | the mobys' pass | (2 words: a few primitives) |
+| `fe3067f86e1fab03` | `9c64d89c6204c25c` | 0, 0x15 | `particles_draw` (level 1's 0x325b58: `.vutext` + 0x10d8, packet 0x101150) | the particles: billboards, quads in the world, lines, streaks (docs/mrp-sky-fx-hud.md, "The particles from their records") |
+| `3dc739c28ad6ece5` | `7f15ab8117d72bbf` (and three more with other code beside it) | 0xc (no clipping) / 0xe (clipping) | a helper (level 1's 0x2dfa70) five level objects' draws call (0x3861c0, 0x396964, 0x3ae7cc, 0x3bb0bc, 0x3c45ac) | the EE's 3D strips (STQ, RGBA, XYZ triplets transformed in place, fogged): level 1's faint layer over the water; next to nothing elsewhere |
+
+Their cost (VU1 / GS replica / drawing, ms per vsync, polish b054b6c at 2560 x 720, the standard pad script, `RAC2_PASS_STATS=3000`):
+
+| | level 1 | level 4 | level 7 | level 21 |
+|---|---|---|---|---|
+| `202c265b` shrubs, clipping | 0.12 / 0.23 / 0.04 | 0.06 / 0.08 / 0.01 | 0.14 / 0.16 / 0.02 | — |
+| `736ffd33` ties, clipping | 0.15 / 0.09 / 0.01 | 0.17 / 0.10 / 0.03 | 0.47 / 0.18 / 0.03 | — |
+| `2a1b0112` tfrags, second | 0.03 / 0.03 / 0.01 | 0.05 / 0.05 / 0.03 | 0.08 / 0.07 / 0.02 | 0.06 / 0.08 / 0.02 |
+| `3dc739c2` EE 3D strips | 0.02 / 0.01 / 0.00 | ~0 | — | — |
+| `fe3067f8` particles | 0.02 / 0.11 / 0.06 | 0.00 / 0.01 / 0.00 | 0.01 / 0.04 / 0.02 | 0.00 / 0.02 / 0.01 |
+
 ## Hand ports of VU1 programs
 
 A VU1 program's generated port can be replaced, for one start, by a hand port (`src/game/vu1_*.cpp`):

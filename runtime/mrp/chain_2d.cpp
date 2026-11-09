@@ -1,6 +1,7 @@
 // See chain_2d.h.
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/d2_native.h>
+#include <runtime/mrp/fx_particles.h>
 
 #include <runtime/gs/gs_emu.h>
 
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -126,6 +128,31 @@ public:
         queue_.assign(qv_.begin() + 2, qv_.end());  // (a strip's last two)
         write(gs, 0x08, q.clamp_after);
     }
+    // (fx_particles.h) a particle batch's primitives, from the hand port's records: each record's register writes as its packet's
+    // quadwords would make them (packed()), with no packet; `check`: worked out without drawing or forwarding (the register file,
+    // the vertex queue put back), kept, and compared with the primitives the kick that follows makes
+    void particles(gs::Gs& gs, const FxParticle* ps, uint32_t n, bool check) {
+        vu_ = true;
+        switch_path(gs.gif_tag_path());
+        uint64_t saved[gs::Gs::kRegs];
+        gs::Vertex saved_cur;
+        std::vector<gs::Vertex> saved_queue;
+        if (check) {
+            std::memcpy(saved, regs_, sizeof regs_);
+            saved_cur = cur_;
+            saved_queue = queue_;
+            capture_ = true;
+        }
+        for (uint32_t k = 0; k < n; ++k) particle(gs, ps[k]);
+        if (check) {
+            std::memcpy(regs_, saved, sizeof regs_);
+            cur_ = saved_cur;
+            queue_ = std::move(saved_queue);
+            capture_ = false;
+        }
+    }
+    // (the particles' check) primitives compared, different; those of the kicks left without a native one
+    uint64_t fx_n_[3] = {};
     // (the check) the counts: triangles compared, different
     uint64_t quad_n_[2] = {};
     // (RAC2_MRP_2D_CALLS_STATS) the 2D's GIF data read from packets, by its tags' form; what the calls handed on instead
@@ -194,6 +221,73 @@ private:
         (void)prim;
         --expect_n_;
     }
+    // one particle's writes in its packet's order (fx_particles.h's kinds)
+    void particle(gs::Gs& gs, const FxParticle& p) {
+        alignas(16) uint32_t q[4];
+        auto ad = [&](uint64_t v, uint32_t r) {
+            q[0] = static_cast<uint32_t>(v), q[1] = static_cast<uint32_t>(v >> 32), q[2] = r, q[3] = 0;
+            packed(gs, reinterpret_cast<const uint8_t*>(q), 0xe);
+        };
+        auto one = [&](const uint32_t* w, uint32_t d) { packed(gs, reinterpret_cast<const uint8_t*>(w), d); };
+        write(gs, 0x00, p.prim);  // (the tag's PRE)
+        ad(p.alpha, p.alpha_reg);
+        switch (p.kind) {
+        case 0:
+            ad(p.tex0, p.tex0_reg);
+            one(p.rgba[0], 0x1);
+            for (int i = 0; i < 4; ++i) one(p.st[i], 0x2), one(p.xyz[i], 0x4);
+            break;
+        case 1:
+            ad(p.tex0, p.tex0_reg);
+            for (int i = 0; i < 4; ++i) one(p.st[i], 0x2), one(p.rgba[0], 0x1), one(p.xyz[i], 0x4);
+            break;
+        case -1:
+            one(p.rgba[0], 0x1), one(p.xyz[0], 0x4), one(p.rgba[1], 0x1), one(p.xyz[1], 0x4);
+            break;
+        default:
+            ad(p.tex0, p.tex0_reg);
+            one(p.rgba[0], 0x1), one(p.st[0], 0x2), one(p.xyz[0], 0x4), one(p.st[1], 0x2), one(p.xyz[1], 0x4);
+            one(p.rgba[1], 0x1), one(p.st[2], 0x2), one(p.xyz[2], 0x4), one(p.st[3], 0x2), one(p.xyz[3], 0x4);
+            break;
+        }
+    }
+    // (the particles' check) a kick's primitive against the native one made for it: the state emit sets, the vertices
+    static bool same_prim(const gs::Primitive& a, const gs::Primitive& b) {
+        const gs::DrawState &x = a.st, &y = b.st;
+        bool same = a.type == b.type && a.v.size() == b.v.size() && x.prim == y.prim && x.tex0 == y.tex0 && x.clamp == y.clamp && x.tex1 == y.tex1 &&
+                    x.miptbp1 == y.miptbp1 && x.alpha == y.alpha && x.test == y.test && x.scissor == y.scissor && x.fba == y.fba && x.frame == y.frame &&
+                    x.zbuf == y.zbuf && x.texa == y.texa && x.colclamp == y.colclamp && x.pabe == y.pabe && x.fogcol == y.fogcol && x.dthe == y.dthe &&
+                    x.xyoffset == y.xyoffset;
+        for (size_t i = 0; i < a.v.size() && same; ++i) {
+            const gs::Vertex &v = a.v[i], &w = b.v[i];
+            same = v.x == w.x && v.y == w.y && v.z == w.z && v.u == w.u && v.v == w.v && v.r == w.r && v.g == w.g && v.b == w.b && v.a == w.a &&
+                   std::memcmp(&v.s, &w.s, 4) == 0 && std::memcmp(&v.t, &w.t, 4) == 0 && std::memcmp(&v.q, &w.q, 4) == 0 && v.fog == w.fog;
+        }
+        return same;
+    }
+    void fx_check(const gs::Primitive& p) {
+        if (fx_expect_.empty()) {
+            ++fx_n_[2];
+            return;
+        }
+        ++fx_n_[0];
+        if (!same_prim(fx_expect_.front(), p)) {
+            ++fx_n_[1];
+            static int said = 0;
+            if (said++ < 12) {
+                const gs::Primitive& e = fx_expect_.front();
+                std::fprintf(stderr, "[mrp-fx-particles] different: type %d/%d prim %llx/%llx tex0 %llx/%llx alpha %llx/%llx", p.type, e.type,
+                             (unsigned long long)p.st.prim, (unsigned long long)e.st.prim, (unsigned long long)p.st.tex0, (unsigned long long)e.st.tex0,
+                             (unsigned long long)p.st.alpha, (unsigned long long)e.st.alpha);
+                for (size_t i = 0; i < p.v.size() && i < e.v.size(); ++i)
+                    std::fprintf(stderr, " | %.4g,%.4g z%u stq %g %g %g rgba %u %u %u %u / %.4g,%.4g z%u stq %g %g %g rgba %u %u %u %u", p.v[i].x, p.v[i].y, p.v[i].z,
+                                 p.v[i].s, p.v[i].t, p.v[i].q, p.v[i].r, p.v[i].g, p.v[i].b, p.v[i].a, e.v[i].x, e.v[i].y, e.v[i].z, e.v[i].s, e.v[i].t, e.v[i].q,
+                                 e.v[i].r, e.v[i].g, e.v[i].b, e.v[i].a);
+                std::fprintf(stderr, "\n");
+            }
+        }
+        fx_expect_.pop_front();
+    }
     void packed_tris(gs::Gs& gs, const uint8_t* q, uint32_t nloop) {
         const uint64_t prim = bits(regs_[0x1a], 0, 1) != 0 ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
         const int ctx = static_cast<int>(bits(prim, 9, 1));
@@ -260,7 +354,7 @@ private:
     }
     // whether the data's register writes and uploads go to the replica's register file and local memory (mode 1: the reader parses in
     // its place) or to the check's log (3)
-    bool forward() const { return !record_ && (chain_2d_mode() == 1 || chain_2d_mode() == 3); }
+    bool forward() const { return !record_ && !capture_ && (chain_2d_mode() == 1 || chain_2d_mode() == 3); }
     void write(gs::Gs& gs, uint32_t r, uint64_t v) {
         r &= 0x7f;
         regs_[r] = v;
@@ -345,6 +439,11 @@ private:
             s.dthe = regs_[0x45];
             s.xyoffset = off;
             p.v.assign(v0, v0 + need);
+            if (capture_) {  // (the particles' check: the native primitive kept, not drawn)
+                fx_expect_.push_back(p);
+                return;
+            }
+            if (vu_ && fx_checking_) fx_check(p);
             if (expect_n_ > 0 && !vu_) quad_check(prim, off, p);
             gs.kick_textures(p, frame_hook);  // (the local memory: game state)
             if (bits(prim, 3, 1) == 0)  // flat: the last vertex's colour
@@ -379,6 +478,11 @@ private:
         path_ = path;
     }
     bool vu_ = false, record_ = false;
+    bool capture_ = false;  // (the particles' check: their primitives worked out, kept in fx_expect_)
+public:
+    bool fx_checking_ = false;  // (the particles' check: the kicks of the particle program compared, gs_stage's)
+private:
+    std::deque<gs::Primitive> fx_expect_;
     D2Quad expect_;  // (the check: the call's rectangle the next two triangles are compared with)
     int expect_n_ = 0;
     std::vector<gs::Vertex> qv_;
@@ -416,7 +520,34 @@ void chain_2d_quad(gs::Gs& gs, const D2Quad& q, bool check) {
                      (unsigned long long)g_reader.quad_n_[0], (unsigned long long)g_reader.quad_n_[1]);
 }
 
+FxParticleSink g_particle_sink = nullptr;
+
+int fx_particles_mode() {
+    static const int mode = [] {
+        // (the 2D reader drawing; or the hand port's verify: its packets compared with the generated port's)
+        if (chain_2d_mode() != 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) return 0;
+        const char* e = std::getenv("RAC2_MRP_FX_PARTICLES");
+        if (e == nullptr) return 1;
+        if (std::string(e) == "check") return chain_2d_mode() == 1 ? 2 : 0;
+        return std::atoi(e) != 0 ? 1 : 0;
+    }();
+    return mode;
+}
+
+void chain_2d_particles(gs::Gs& gs, const FxParticle* p, uint32_t n, uint32_t start, bool check) {
+    gs.vu_native(start, [&] { g_reader.particles(gs, p, n, check); });
+}
+
+// (the particles' check, gs_stage) the particle program's kicks compared with the native primitives kept for them
+void chain_2d_particles_kick(bool on) { g_reader.fx_checking_ = on; }
+
 void chain_2d_vsync(gs::Gs& gs) {
+    if (fx_particles_mode() == 2) {
+        static uint64_t fv = 0;
+        if (++fv % 600 == 0)
+            std::fprintf(stderr, "[mrp-fx-particles] check: %llu primitives of the kicks compared with the particles', %llu different, %llu without one\n",
+                         (unsigned long long)g_reader.fx_n_[0], (unsigned long long)g_reader.fx_n_[1], (unsigned long long)g_reader.fx_n_[2]);
+    }
     static uint64_t vs = 0;
     if (++vs % 600 == 0 && Reader::stats_on()) g_reader.stats_line();
     static uint64_t n = 0;
