@@ -76,6 +76,8 @@ void dump_tag(uint32_t tadr, const char* what) {
 struct Range {
     uint32_t first = 0, end = 0;
     uint64_t tag0 = 0, tag1 = 0;  // (its first tag when noted: the range is the chain's while the memory still holds it)
+    uint64_t seen = UINT64_MAX;   // (the vsync it was last looked at, and what was found)
+    bool ok = false;
     bool live() const {
         uint64_t t[2];
         std::memcpy(t, dma_ptr(first), 16);
@@ -89,8 +91,13 @@ enum : int { kTie = 0, kShrub = 1, kNone = -1 };
 
 bool in_range(int kind, uint32_t a) {
     a &= 0x01ffffffu;
-    for (const Range& r : g_ranges[kind])
-        if (a >= r.first && a < r.end && r.live()) return true;
+    for (Range& r : g_ranges[kind])
+        if (a >= r.first && a < r.end) {
+            // (its first tag looked at once a vsync: the chain is sent once)
+            const uint64_t vs = rc::kernel_vsyncs();
+            if (r.seen != vs) r.seen = vs, r.ok = r.live();
+            if (r.ok) return true;
+        }
     return false;
 }
 bool in_tie_range(uint32_t a) { return in_range(kTie, a); }
@@ -178,16 +185,46 @@ void report(int kind) {
 // (start 0x063)
 uint64_t kind_key(uint64_t h, int kind) { return kind == kShrub ? h | 3 : (h | 1) & ~2ull; }
 Known known(uint64_t key) {
+    // (the game's thread's copy of what it has asked: a key once known stays known -- the lock only for the keys it has not seen)
+    static std::unordered_map<uint64_t, Known> mine;
+    const auto at = mine.find(key);
+    if (at != mine.end()) return at->second;
     std::lock_guard<std::mutex> lock(g_known_mu);
     const auto it = g_known.find(key);
-    return it != g_known.end() ? it->second : Known{nullptr, 0};
+    if (it == g_known.end()) return Known{nullptr, 0};
+    mine.emplace(key, it->second);
+    return it->second;
 }
+// A block's class part as a key: its tags, and the data they send. The data are mostly the class's packet as it was the frame
+// before (the same LOD packet, its texture addresses the same): each tag sequence keeps the bytes it hashed last and its key, and a
+// comparison with them stands for the hash when nothing changed (the hash was a sixth of the DMA's time on level 1).
 uint64_t class_hash(const Tag* t, size_t n) {
-    uint64_t key = 0x243f6a8885a308d3ull;
+    uint64_t sig = 0x243f6a8885a308d3ull;
+    size_t bytes = 0;
     for (size_t i = 0; i < n; ++i) {
-        key = mix_bytes(key, reinterpret_cast<const uint8_t*>(t[i].q), 16);
-        if (t[i].qwc() != 0) key = mix_bytes(key, dma_ptr(t[i].data()), t[i].qwc() * 16u);
+        sig = mix_bytes(sig, reinterpret_cast<const uint8_t*>(t[i].q), 16);
+        bytes += t[i].qwc() * 16u;
     }
+    struct Seen {
+        std::vector<uint8_t> data;
+        uint64_t key = 0;
+    };
+    static std::unordered_map<uint64_t, Seen> seen;  // (the game's thread)
+    Seen& e = seen[sig];
+    bool same = e.key != 0 && e.data.size() == bytes;
+    for (size_t i = 0, off = 0; i < n && same; off += t[i].qwc() * 16u, ++i)
+        same = t[i].qwc() == 0 || std::memcmp(e.data.data() + off, dma_ptr(t[i].data()), t[i].qwc() * 16u) == 0;
+    if (same) return e.key;
+    e.data.resize(bytes);
+    uint64_t key = sig;
+    for (size_t i = 0, off = 0; i < n; off += t[i].qwc() * 16u, ++i) {
+        if (t[i].qwc() == 0) continue;
+        std::memcpy(e.data.data() + off, dma_ptr(t[i].data()), t[i].qwc() * 16u);
+        key = mix_bytes(key, e.data.data() + off, t[i].qwc() * 16u);
+    }
+    key |= 1;
+    e.key = key;
+    if (seen.size() > 65536) seen.clear();  // (a level's classes are a few thousand)
     return key;
 }
 
@@ -308,6 +345,11 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         a = r.next();
     }
     const uint32_t ntags = static_cast<uint32_t>(cls.size() + inst.size() * 3);
+    if (inst.size() <= kTieKept && !world_direct_shadow() && !dump) {  // (nothing to leave out: not even its key -- the class is learnt
+        ++st.forwarded;                                                 // from a block that has)
+        g_let = ntags - 1;
+        return tadr;
+    }
     const uint64_t key = kind_key(class_hash(cls.data(), cls.size()), kTie);
     const Known k = known(key);
     // the instances drawn here only when each is one the hand port draws as a record: its colours' count the template's, alpha 0x80
@@ -415,6 +457,20 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
     }
     const auto count = [](uint32_t at) { return tag_at(at).q[3]; };
     const uint32_t ntags = 2 + static_cast<uint32_t>(batch.size()) * 2 + ninst * 2;
+    // the batches that may be left out: a first run of them whose records' memory a later batch of the same half (the program's
+    // record areas alternate, batch after batch) writes over whole -- at least as many instances --, the last two batches left to VU1
+    uint32_t skip = 0;
+    while (skip + 2 < batch.size()) {
+        uint32_t later = 0;
+        for (size_t j = skip + 2; j < batch.size(); j += 2) later = std::max(later, count(batch[j]));
+        if (count(batch[skip]) > later) break;
+        ++skip;
+    }
+    if (skip == 0 && !world_direct_shadow() && !dump) {  // (nothing to leave out: not even its key)
+        ++st.forwarded;
+        g_let = ntags - 1;
+        return tadr;
+    }
     const Tag cls[2] = {c0, c1};
     const uint64_t key = kind_key(class_hash(cls, 2), kShrub);
     const Known k = known(key);
@@ -429,16 +485,6 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
                     native = false;
                     ++st.bad;
                 }
-    // the batches left out: a first run of them whose records' memory a later batch of the same half (the program's record areas
-    // alternate, batch after batch) writes over whole -- at least as many instances -- with the last two batches left to VU1
-    uint32_t skip = 0;
-    if (native && !world_direct_shadow())
-        while (skip + 2 < batch.size()) {
-            uint32_t later = 0;
-            for (size_t j = skip + 2; j < batch.size(); j += 2) later = std::max(later, count(batch[j]));
-            if (count(batch[skip]) > later) break;
-            ++skip;
-        }
     if (dump)
         std::fprintf(stderr, "[world-dump] shrub block %08x: %zu batches, %u instances, key %016llx, %s, %u batches left out\n", tadr, batch.size(), ninst,
                      static_cast<unsigned long long>(key), native ? "drawable" : k.t != nullptr ? "let through (known)" : "let through", skip);
