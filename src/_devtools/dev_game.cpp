@@ -210,11 +210,12 @@ struct Holds {  // (set by the window, read on the game's thread)
 // (testing) RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,...": the tabs' actions at those vsyncs, each said on stderr: `warp <level>`,
 // `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>` (a teleport that high above the hero), `boosts` (all ten),
 // `hide <0..4>` (the layers: none, the ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab), `say` (the level, the hero's position,
-// nanotech, bolts)
+// nanotech, bolts), `mobys <metres>` (the live mobys that near the hero: class, position, distance), `goto <x> <y> <z>` (a teleport there),
+// `near <class> <metres>` (a teleport that far short of the nearest live moby of that class, facing it)
 struct ScriptStep {
     std::uint64_t vsync;
     std::string cmd;
-    double arg, arg2;
+    double arg, arg2, arg3;
 };
 std::vector<ScriptStep> parse_script() {
     std::vector<ScriptStep> out;
@@ -228,11 +229,12 @@ std::vector<ScriptStep> parse_script() {
         const std::string one = s.substr(i, j - i);
         const std::size_t colon = one.find(':');
         if (colon != std::string::npos) {
-            ScriptStep st{std::strtoull(one.c_str(), nullptr, 10), one.substr(colon + 1), 0.0, 0.0};
+            ScriptStep st{std::strtoull(one.c_str(), nullptr, 10), one.substr(colon + 1), 0.0, 0.0, 0.0};
             if (const std::size_t sp = st.cmd.find(' '); sp != std::string::npos) {
                 char* end = nullptr;
                 st.arg = std::strtod(st.cmd.c_str() + sp + 1, &end);
-                if (end != nullptr) st.arg2 = std::strtod(end, nullptr);
+                if (end != nullptr) st.arg2 = std::strtod(end, &end);
+                if (end != nullptr) st.arg3 = std::strtod(end, nullptr);
                 st.cmd.resize(sp);
             }
             out.push_back(st);
@@ -249,6 +251,8 @@ void say(const char* what) {
                  static_cast<double>(p.z), rd<std::int32_t>(kHealth), rd<std::int32_t>(kHealthMax), rd<std::int32_t>(kBolts));
 }
 void hero_teleport(const Vec3& p, const float* yaw = nullptr);
+void mobys_say(double metres);
+bool moby_near(int cls, double metres, Vec3& to, float& yaw);
 void warp(int level);
 void unlock_everything();
 void items_section();
@@ -288,9 +292,17 @@ void run_script(std::uint64_t vs) {
         } else if (st.cmd == "up") {
             const Vec3 p = rv(kPos);
             hero_teleport({p.x, p.y, p.z + static_cast<float>(st.arg)}, nullptr);
+        } else if (st.cmd == "goto") {
+            hero_teleport({static_cast<float>(st.arg), static_cast<float>(st.arg2), static_cast<float>(st.arg3)}, nullptr);
+        } else if (st.cmd == "near") {
+            Vec3 to{};
+            float yaw = 0.0f;
+            if (moby_near(static_cast<int>(st.arg), st.arg2, to, yaw)) hero_teleport(to, &yaw);
+            else std::fprintf(stderr, "[devtools]   no live moby of class %d\n", static_cast<int>(st.arg));
         }
         say(st.cmd.c_str());
         if (st.cmd == "weapons" || st.cmd == "unlock") weapons_say();
+        if (st.cmd == "mobys") mobys_say(st.arg);
         if (st.cmd == "hide") {
             std::fprintf(stderr, "[devtools]   %u VU1 programs, hidden %016llx; starts:", vu1::program_count(),
                          static_cast<unsigned long long>(vu1::g_layers_hidden.load()));
@@ -606,6 +618,46 @@ void for_each_moby(F&& f) {
 }
 bool moby_live(std::uint32_t m) { return static_cast<std::int8_t>(rd<std::uint8_t>(m + 0x20)) >= 0; }
 int moby_class(std::uint32_t m) { return rd<std::int16_t>(m + 0xaa); }
+
+namespace {
+// (RAC2_DEVTOOLS_SCRIPT's `mobys <metres>`) the live mobys within that distance of the hero, nearest first
+void mobys_say(double metres) {
+    const Vec3 h = rv(kPos);
+    std::vector<std::pair<float, std::uint32_t>> near;
+    for_each_moby([&](std::uint32_t m) {
+        if (!moby_live(m)) return;
+        const Vec3 p = rv(m + 0x10);
+        const float d = std::sqrt((p.x - h.x) * (p.x - h.x) + (p.y - h.y) * (p.y - h.y) + (p.z - h.z) * (p.z - h.z));
+        if (d <= metres) near.emplace_back(d, m);
+    });
+    std::sort(near.begin(), near.end());
+    std::fprintf(stderr, "[devtools]   %zu live mobys within %.0f m:", near.size(), metres);
+    for (const auto& [d, m] : near) {
+        const Vec3 p = rv(m + 0x10);
+        std::fprintf(stderr, " [%08x class %d at %.1f %.1f %.1f, %.1f m]", m, moby_class(m), static_cast<double>(p.x), static_cast<double>(p.y),
+                     static_cast<double>(p.z), static_cast<double>(d));
+    }
+    std::fprintf(stderr, "\n");
+}
+// (`near <class> <metres>`) the place that far short of the nearest live moby of that class, on the line from the hero, and the
+// facing toward it
+bool moby_near(int cls, double metres, Vec3& to, float& yaw) {
+    const Vec3 h = rv(kPos);
+    float best = 1e30f;
+    Vec3 at{};
+    for_each_moby([&](std::uint32_t m) {
+        if (!moby_live(m) || moby_class(m) != cls) return;
+        const Vec3 p = rv(m + 0x10);
+        const float d = (p.x - h.x) * (p.x - h.x) + (p.y - h.y) * (p.y - h.y);
+        if (d < best) best = d, at = p;
+    });
+    if (best >= 1e30f) return false;
+    const float dx = at.x - h.x, dy = at.y - h.y, l = std::max(1e-3f, std::sqrt(dx * dx + dy * dy));
+    to = {at.x - dx / l * static_cast<float>(metres), at.y - dy / l * static_cast<float>(metres), at.z + 0.5f};
+    yaw = std::atan2(dy, dx);
+    return true;
+}
+}  // namespace
 
 void tab_mobys(host::GameThread* game) {
     g_game = game;

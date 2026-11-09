@@ -397,7 +397,54 @@ session's notes, `crops/native-2d/`). Without it the pictures are polish's to th
 cells in the push constants drew. Nothing moved: the 2D's places, its 32:9 placement (docs/widescreen.md) and the HUD's sides are
 the reader's and the squeeze's, unchanged. At 2560 x 720 the window magnifies the 2D 1.6 times, so the filter changes less.
 
-The headless boot is no test of the front end's menus: its picture is the title's 3D from vsync 600 on, the same with the replica's
-2D and with `RAC2_MRP_2D=replica`, and the GS replica's own picture (`RAC2_RENDERER=replica`) is black there (the title's movie is
-skipped without a window); the menus' 2D is drawn into the frame (300 primitives a vsync once Start is pressed, `RAC2_GPU_STATS`)
-but not shown in a headless picture. The menus drawn in a level (the pause menu, its pages' fonts) are the same code.
+(When this was written the headless front end showed the title's background from vsync 500 on and `RAC2_RENDERER=replica`'s
+pictures were black: a fault of the Vulkan GS's own targets, found and fixed in the next section.)
+
+## The front end and the menus, checked (2026-11-09)
+
+### The GS's own targets drew nothing
+
+The headless front end stayed on the title's background from vsync 500 (the menus never appeared), and `RAC2_RENDERER=replica`'s
+pictures were black, on every level. One cause: since 09543a6 (the MRP targets' first 512 rows) a primitive's vertical scale was
+`2 * rt->sy / image height`, and a target that is not the MRP's -- the GS's own, at the scale `scale_` -- has `sy` 0: every vertex at
+the top row, nothing drawn. On the title the game uploads its background into 0x1e80 every frame, darkens it and draws the menus
+there, then copies 0x1e80 onto the shown buffer: the upload landed, the darkening and the menus did not. In a level the MRP draws
+nearly everything into its own targets, so the levels' scripted pictures did not show it. The scale is `rt_sy` now (`scale_` for a GS target), as `rt_sx` already was. The software GS
+(`RAC2_GPU_GS=0`) had the menus all along: it was the reference here.
+
+### The screens in scripted runs
+
+Each with an empty memory card (a fresh empty `RAC2_SAVE_DIR`), `RAC2_MRP_ASSETS`, 2560 x 720 at 32:9:
+
+| Screen | How | Pictures |
+|---|---|---|
+| the title's menu (New Game, Load, Options) | no warp, the scripted run's pad: from vsync 500 | 500 .. 1,000 |
+| the memory card's questions | the scripted run's cross at 1,000, triangle at 1,200 | 1,050 .. 1,400 |
+| Options (its pages, Controls) | `tools/test/pad_front_end.txt`: down, down, cross at 700, its rows | 725 .. 1,150 |
+| the pause menu | `tools/test/pad_pause_map.txt` with `RAC2_WARP=1`: Start at 3,600 | 3,625 .. 3,800 |
+| the map | the same: Select at 3,900 | 3,925 .. 4,000 |
+| the vendor | `tools/test/pad_vendor.txt`, `RAC2_WARP=1`, `RAC2_DEVTOOLS_SCRIPT="2900:near 11 2.5"` (a teleport in front of level 1's vendor, moby class 11), triangle at 2,950, its rows | 3,000 .. 3,250 |
+
+`near <class> <metres>`, `goto <x> <y> <z>` and `mobys <metres>` are the debug tools' script commands (src/_devtools/README.md);
+class 11 is the Gadgetron vendor on every level that has one.
+
+### Native 2D against `RAC2_MRP_2D=replica`
+
+The share of the pixels off by more than 8 of 255 (2560 x 720):
+
+| | |
+|---|---|
+| the title's menu | 1.6 .. 1.7 % |
+| the memory card's questions | 3.5 .. 3.8 % |
+| Options | 2.5 .. 2.7 % |
+| the pause menu | 0.09 % |
+| the map | 0.20 % |
+| the vendor | 0.10 .. 0.15 % |
+| the level, menus closed | 0.03 % |
+
+Every difference is the text and the icons: on the title and in Options the game draws its menus into 0x1e80, a GS target, which
+`RAC2_MRP_2D=replica` draws at the 3D's scale and then stretches -- its letters smeared, the button icons' shapes lost --, the
+native 2D at the window's height (`RAC2_MRP_RT_SCALE`'s rule) with the crisp filter. Places, colours and the 32:9 placement are the
+same. The pause menu, the map and the vendor are drawn onto the shown buffer itself: there the difference is the crisp filter's
+edges alone.
+
