@@ -83,6 +83,9 @@ struct MobyNativeMoby {
     // per part the slots its chain sends to VU1 (the positions' UNPACK): a chunk's vertex past them is what VU1's memory held
     // (a chunk before's), drawn so by the game -- natively too, from the record's (geometry flag kFromMemory)
     std::vector<uint16_t> sent;
+    // (the VU1 stage, this mark's copy) per part whose index block is not known -- decoded from EE memory --: its chunk's index block
+    // as drawn, 0 none yet; a part sent again is told by it
+    mutable std::vector<uint64_t> heads_seen;
 };
 
 // A chunk's native data, with its record (TieDraw::native): the moby's pose, and per occurrence its slot's geometry (8 words)

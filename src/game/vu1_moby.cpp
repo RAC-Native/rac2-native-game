@@ -635,13 +635,20 @@ enum NativeResult { kDrawn, kNotMoby, kNotDrawn };
 int part_of_chunk(const VUState& s, uint32_t b, const mrp::MobyNativeMoby* m, uint32_t part, bool& repeat) {
     repeat = false;
     const mrp::MobyNativePart* p = part < m->part_count() ? m->part(part) : nullptr;
-    if (part < m->part_count() && (p == nullptr || p->head == 0)) return static_cast<int>(part);
+    if (part < m->part_count() && p == nullptr) return static_cast<int>(part);
     uint32_t hw[12];
     for (uint32_t q = 0; q < 3; ++q) std::memcpy(&hw[4 * q], qw(s, b + kHead + q), 16);
     const uint64_t h = mrp::MobyNativePart::head_hash(hw);
+    if (part < m->part_count() && p->head == 0) {  // (a part decoded from EE memory: its index block as its chunk has it, for a repeat)
+        if (m->heads_seen.size() < m->part_count()) m->heads_seen.resize(m->part_count());
+        m->heads_seen[part] = h;
+        return static_cast<int>(part);
+    }
     if (p != nullptr && p->head == h) return static_cast<int>(part);
+    // (level 22: a 1-part moby decoded from EE memory sends its part twice; its second pass, not told, was drawn from a record never
+    // skinned: stretched triangles on the road)
     for (size_t k = 0; k < m->part_count() && k < part; ++k)
-        if (m->part(k) != nullptr && m->part(k)->head == h) {
+        if (m->part(k) != nullptr && (m->part(k)->head != 0 ? m->part(k)->head == h : k < m->heads_seen.size() && m->heads_seen[k] == h)) {
             repeat = true;
             return static_cast<int>(k);
         }
