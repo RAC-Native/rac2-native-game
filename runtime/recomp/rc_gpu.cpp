@@ -8,6 +8,7 @@
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/chain_2d.h>
+#include <runtime/mrp/d2_native.h>
 #include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
@@ -94,7 +95,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kD2 };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1516,6 +1517,12 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         gs.set_fx_kind(static_cast<uint8_t>(start));
         return;
     }
+    if (k == Stage::kD2) {  // (a game call's 2D primitive in its packet's place, or ahead of it to be compared: mrp/d2_native.h)
+        mrp::D2Quad q;
+        std::memcpy(&q, d, sizeof q);
+        mrp::chain_2d_quad(gs, q, start != 0);
+        return;
+    }
     if (k == Stage::kMoby) {
         TieDrawPtr in = moby_get(d);
         if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
@@ -1739,6 +1746,29 @@ void fx_mark(const uint8_t* data) {
     else gs::gs_global().set_fx_kind(kind);
 }
 
+// (the MRP's 2D from the game's calls, mrp/d2_native.h) a transfer whose data a call's primitive was noted for -- a DMA tag's DIRECT of
+// the call's packet, nothing else in the tag's codes --: the primitive handed on in its place (true: the data not sent), or ahead of
+// it for the check
+bool d2_mark(const uint8_t* data, uint32_t qwc) {
+    if (mrp::d2_mode() == 0 || !g_tag_pending || qwc == 0) return false;
+    const uint8_t* ram = ee_detail::g_ram;
+    if (data < ram || data >= ram + 0x2000000) return false;
+    uint32_t c0, c1;
+    std::memcpy(&c0, g_tag + 8, 4);
+    std::memcpy(&c1, g_tag + 12, 4);
+    if (c0 != 0 || ((c1 >> 24) & 0x7f) != 0x50 || (c1 & 0xffff) != qwc) return false;
+    const mrp::D2Quad* q = mrp::d2_at(static_cast<uint32_t>(data - ram), qwc);
+    if (q == nullptr) return false;
+    const bool check = mrp::d2_mode() == 2;
+    static_assert(sizeof(mrp::D2Quad) % 16 == 0);
+    if (g_gs_thread.on()) g_gs_thread.put(Stage::kD2, q, sizeof(mrp::D2Quad) / 16, check ? 1u : 0u);
+    else mrp::chain_2d_quad(gs::gs_global(), *q, check);
+    if (check) return false;
+    mrp::d2_sent();
+    g_tag_pending = false;
+    return true;
+}
+
 // (the MRP's native mobys, runtime/mrp/moby_native.h) the data of a moby's chain, the first sent: its mark ahead of it, to the VU1
 // stage (or VU1 itself, on this thread)
 void moby_mark(const uint8_t* data, uint32_t qwc) {
@@ -1874,6 +1904,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     hud_mark(data);
     fx_mark(data);
     moby_mark(data, qwc);
+    if (d2_mark(data, qwc)) return;
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
@@ -2296,6 +2327,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::sky_vsync();
     mrp::world_chain_vsync();
     mrp::fx_vsync();
+    mrp::d2_vsync();
     if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);

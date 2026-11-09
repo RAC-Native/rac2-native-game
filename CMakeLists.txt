@@ -106,6 +106,7 @@ add_library(rac2_runtime STATIC
     runtime/mrp/sky_native.cpp
     runtime/mrp/fx_native.cpp
     runtime/mrp/chain_2d.cpp
+    runtime/mrp/d2_native.cpp
     runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp
@@ -247,6 +248,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
+    runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
     runtime/recomp/rc_pad.cpp
