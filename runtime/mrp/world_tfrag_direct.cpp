@@ -3,6 +3,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_direct.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu1.h>
 
@@ -39,9 +40,15 @@ bool tfrag_direct_shadow() {
     static const bool on = std::getenv("RAC2_MRP_WORLD_TFRAG_SHADOW") != nullptr && std::atoi(std::getenv("RAC2_MRP_WORLD_TFRAG_SHADOW")) != 0;
     return on;
 }
+bool tfrag_direct_lean() {
+    static const bool on = tfrag_mode() == 1 && !tfrag_direct_shadow() && (world_resident_mode() & 2) != 0 &&
+                           !(std::getenv("RAC2_MRP_WORLD_TFRAG") != nullptr && std::atoi(std::getenv("RAC2_MRP_WORLD_TFRAG")) == 0);
+    return on;
+}
 bool tfrag_direct_on() {
     static const bool on = tfrag_mode() == 1 &&
-                           (tfrag_direct_shadow() || (std::getenv("RAC2_MRP_WORLD_TFRAG") != nullptr && std::atoi(std::getenv("RAC2_MRP_WORLD_TFRAG")) != 0));
+                           (tfrag_direct_shadow() || tfrag_direct_lean() ||
+                            (std::getenv("RAC2_MRP_WORLD_TFRAG") != nullptr && std::atoi(std::getenv("RAC2_MRP_WORLD_TFRAG")) != 0));
     return on;
 }
 
@@ -297,8 +304,20 @@ bool tfrag_start(Model& m, uint32_t start, bool shadow) {
     rec.base = base;
     std::memcpy(rec.image, &vu.st.mem[base * 16], sizeof rec.image);
     std::memcpy(rec.consts, &vu.st.mem[0x290 * 16], sizeof rec.consts);
-    uint8_t touched[0x400];
     static int said = 0;
+    if (tfrag_direct_lean()) {  // (the world off VU1: a record reads only its piece's unpacks, the view and the constants -- the
+                                // reads checked by the model below, docs/mrp-world.md -- and nothing reads what the start leaves)
+        if (base != 0 && base != kTfragImageQw) return false;
+        ++m.piece;
+        start_vif(vu, start);
+        ++m.gen;
+        m.set |= kTfragSetStart;
+        m.known |= kTfragSetStart;
+        ++g_st.records;
+        if (g_link.record != nullptr) g_link.record(rec, nullptr, false);
+        return true;
+    }
+    uint8_t touched[0x400];
     if ((base != 0 && base != kTfragImageQw) || !tfrag_after_reads(rec, after.image, touched)) {
         if (said++ < 8) std::fprintf(stderr, "[tfrag-direct] start %03x base %03x: no record\n", start, base);
         return false;

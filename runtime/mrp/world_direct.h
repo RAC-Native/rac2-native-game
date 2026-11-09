@@ -66,6 +66,12 @@ uint32_t world_direct_shrub_fog(const VUState& s, uint32_t r3w);
 int world_direct_mode();
 bool world_direct_shadow();
 
+// RAC2_MRP_WORLD_RESIDENT (with the walk above; docs/mrp-world.md, "The world off VU1"): bit 1 a known class's block taken whole --
+// its class part and every instance, nothing of it on VU1 (the class's geometry the template the GPU keeps: per frame only the
+// instances' records) --, bit 2 the tfrag pieces' records made by the walk without keeping VU1's memory the original's
+// (world_tfrag_direct.h); 3 by default; 0 as before (the world's VU1 kept quadword for quadword the original's)
+int world_resident_mode();
+
 }  // namespace rac2::mrp
 
 #endif

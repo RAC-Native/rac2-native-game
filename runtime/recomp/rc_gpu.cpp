@@ -1249,7 +1249,15 @@ void world_check_prim_body(const gs::Primitive& p) {
         const mrp::TieDraw& d = *p.tie;
         wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.tie_group, 4);
         if (d.t != nullptr) wmix(&d.t->hash, 8);
-        if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
+        // (RAC2_MRP_WORLD_STATE_SHRUB6=1: a 6-vertex shrub's vertex 3 colour left out -- the program reads it from outside the record,
+        // memory the world off VU1 leaves otherwise: docs/mrp-world.md, "The world off VU1")
+        static const bool shrub6 = std::getenv("RAC2_MRP_WORLD_STATE_SHRUB6") != nullptr;
+        if (shrub6 && d.col.size() == 6 && d.t != nullptr && !d.t->moby) {
+            uint32_t c[6];
+            std::memcpy(c, d.col.data(), sizeof c);
+            c[3] = 0;
+            wmix(c, sizeof c);
+        } else if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
         if (!d.mv.empty()) wmix(d.mv.data(), d.mv.size() * 4);
         wmix(&d.num, 4), wmix(&d.fog_adc, 4), wmix(&d.off, 16);
     }

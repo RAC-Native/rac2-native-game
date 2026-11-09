@@ -244,10 +244,10 @@ hashed by the packets it draws, not its image's bytes).
 
 What it is not yet: the passes still build their chain (the culls and chain builders kept instruction for instruction), and
 the walk reads it back -- one pass over the tags, on the game's thread, where VU1's interpreter of the VIF codes and the hand
-ports' copies used to run; the tfrags go through VU1 unless `RAC2_MRP_WORLD_TFRAG=1` (below, "The tfrags straight from the chain");
+ports' copies used to run; the tfrags went through VU1 (below, "The tfrags straight from the chain" and "The world off VU1");
 the sky's and the far shrubs' chains likewise.
 
-## The tfrags straight from the chain (`runtime/mrp/world_tfrag_direct.h`, `RAC2_MRP_WORLD_TFRAG=1`, 2026-11-09)
+## The tfrags straight from the chain (`runtime/mrp/world_tfrag_direct.h`, 2026-11-09)
 
 The walk above hands the tfrag pass's chain (its range noted by `world_tfrag_pass`: its reserved tag to the cursor at its end) to a
 VU1 of its own on the game's thread. What that chain holds (level 1, every frame):
@@ -295,7 +295,7 @@ Checked:
 - the pictures (2560 x 720, every 300 vsyncs from 2,400 to 3,600, levels 1, 4, 22): the same as the build before's, byte for byte, 15
   of 15; the EE's memory (level 1, vsyncs 2,200, 2,500, 2,700): the same, byte for byte
 
-**Why it is off.** Against the build before, at the player's settings (5120 x 1440, the scripted pad, host frames 2,401 .. 3,000, one pair
+**Why it was off** (now on by default in its lean form, without `tfrag_after` and the reads' check: "The world off VU1" below). Against the build before, at the player's settings (5120 x 1440, the scripted pad, host frames 2,401 .. 3,000, one pair
 a level, the machine shared): the game's thread +0.3 .. +2.0 ms a frame (levels 1, 7, 12, 19, 17: 14.4 -> 14.7, 14.3 -> 15.7, 13.3 ->
 15.0, 13.7 -> 15.8, 12.6 -> 14.5), the VU1 stage 0 .. -1.8 ms (12.7 -> 11.6, 12.4 -> 12.4, 12.2 -> 10.4, 11.1 -> 10.3, 15.1 -> 14.7), the
 vsyncs a second within the machine's spread. The walk does on the game's thread what the VU1 stage did -- the unpacks (STMOD 1's offsets take
@@ -304,6 +304,65 @@ vsyncs a second within the machine's spread. The walk does on the game's thread 
 the pieces' images kept per piece (the level's data do not change), the reader and the GPU given the piece, its start, the view and the
 constants each frame -- rac1-native's resident tfrag plans -- and the VU1 memory the run leaves (the sync) shown not to be read before
 it is left out.
+
+## The world off VU1 (`RAC2_MRP_WORLD_RESIDENT`, 3 by default, 2026-11-09)
+
+The two sections above kept the world's VU1 the original's quadword for quadword: a tie block still sent VU1 its class part and its
+last two instances, a shrub block its class and its last batches, and the walk's tfrag records stayed off (their game-thread cost).
+That exactness was for what reads VU1's memory later -- and what reads it is now known: every tfrag record reads only its own piece's
+unpacks, the view and the constants (above), and nothing after the world reads what it leaves ("The world's chain: does anything after
+it read the state it leaves?"). So the world's programs need not run at all for what the walk draws itself:
+- **bit 1, the ties' and shrubs' blocks taken whole** (the ties' from the last block VU1 draws in the frame on, below): a block of a known class (its key learnt once, at its first sight, from the
+  record VU1's hand port makes -- the template that from then on lies in the GPU's template buffer, `tie_tpl_`) becomes its instances'
+  records and nothing else: no class unpack, no class start, no instance start on VU1; per frame only the instances (rows, morph
+  factor, fog, colours) go to the MRP, the vertices worked out by `tie.vert` from the resident template. A block with few instances
+  is taken too (before, a tie block of two instances or fewer and a shrub block with no batch to leave out went to VU1 whole);
+- **bit 2, the tfrag records made by the walk "lean"** (`world_tfrag_direct.h` `tfrag_direct_lean`): the walk's VU1 takes the codes as
+  before and makes each start's record from its memory, but without `tfrag_after` (what a start leaves in its input buffer: nothing
+  reads it) and without checking the record's reads; the memory the walk wrote is still handed on before a tag VU1 takes (the clipping
+  program's pieces read their own unpacks there), and the VIF's state at every start. `RAC2_MRP_WORLD_TFRAG=0` turns the walk's tfrags off.
+
+0 is the path before (the world's VU1 the original's, the tfrags through VU1).
+
+**What a skipped class still owes VU1.** VU1 draws what the walk does not take: a class not learnt yet, a shrub class of 6 vertices,
+an instance the hand port does not draw as a record. Those read registers the classes before them leave:
+- the shrub program's class start (0x011 / 0x015, `vu1_shrub.cpp` `vu1_shrub_class_skip`) swaps its class buffer, `vi11 = 0x7a -
+  vi11` (0x002 / 0x078), while the chain picks the buffer the class is unpacked into by its BASE (BASE then OFFSET 0: TOPS = BASE at
+  once) -- the two alternate together. With classes left out and nothing told, the next class VU1 drew looked for its header in the
+  other buffer: a count from another class's data, the generated port looping on it, the stage's queue growing to 7 GB in two
+  seconds (level 1, vsync 2,051). Each class taken whole now sends the VU1 stage an entry (in `Stage::kShrubSkip`'s counts: bit
+  31, the start and the BASE) that does what the class start leaves for the next: the VIF's BASE, OFFSET and start, vi11 swapped,
+  vf17's x and z (the output buffers: `vf0 - vf17.x - vf17.y + vf30.x`, the VU's arithmetic), the record base at mem[1].y (0x17b /
+  0x0ee) -- and its batches' entries as before (the record areas' alternation, vf17's rotation). The rest the next class start sets
+  anew (vf28, vi12, vi13; vf29 / vf30, the fog's constants, are the pass's: start 0x000);
+- the tie program's class start (0x006 / 0x008) turns its output buffers too: vf21 from (x, y, x, y) to (y, t, y, t), t = vf23.x - x -
+  y, three buffers (0x162, 0x22e, 0x2fa), the rest set from the class's header (measured on level 7: every register a class start
+  changed, before and after). With classes left out and nothing told, level 7 hung at vsync 2,048 (a class VU1 drew after them looping
+  on the VU1 stage's thread). A block taken whole sends `Stage::kTieSkip` its class part's starts besides its instances (bit 31,
+  `vu1_tie_skip`): their VIF part and vf21 turned. And the tie chain is taken whole only **after the last block VU1 must draw** in the
+  frame (`tie_scan`, at the chain's first block: a class not learnt yet -- the keys hold the frame's texture addresses, so a class is
+  learnt anew now and then --, an instance not a record, a tag that starts the program outside a block): the blocks up to it go as
+  before, VU1's state the original's. `world_tie_chain_b`'s chain, after it, runs the same program on what chain a left;
+- **the blended ties**: some classes are preceded by a sequence of their own -- MSCAL 0x004, MSCALF 0x00c, a CNT of data, MSCAL
+  0x00e (alpha 0x68: ties drawn blended over others) --, which the walk took for part of the next class part; learnt with it, the
+  class's block taken whole left those draws out (level 7: 7 primitives a frame). A class part is now only REFs and the starts
+  0x004 and 0x006 / 0x008; any other start makes the tag one VU1 draws;
+- **the program**: the shrub chain loads a second program midway (an MPG of 202c265b05300479, image 367c030231d09959, no hand port:
+  its instances drawn by the generated port, the far shrubs' pixels), whose classes are the same data and tags as the first
+  program's. A class key now holds the program the walk last passed an MPG of (`note_program`); without it the walk drew 202c's
+  blocks as 617e's records (level 1: 17 primitives a frame different).
+
+**What still differs: a 6-vertex shrub's vertex 3.** The shrub program draws a class of 6 vertices on a path that adds the record's
+base twice to vertex 3's colour index (`vu1_shrub.cpp`: the hand port does the same): that colour is read from VU1 memory outside the
+record -- 2r + 10 + i, in the other record area or the output buffers, what earlier classes' records and packets left there. With
+those classes no longer on VU1 the quadword there is another stale one, so that one vertex's colour differs from the original's.
+Level 1, vsync 2,060: 46 of the 70 such records. `RAC2_MRP_WORLD_STATE_SHRUB6=1` (testing, with `RAC2_MRP_WORLD_STATE_CHECK`)
+leaves that colour out of the hash.
+
+**Checked** (`RAC2_MRP_WORLD_STATE_CHECK=1`, `RAC2_MRP_WORLD_STATE_TFRAG=1`, `RAC2_MRP_WORLD_STATE_SHRUB6=1`, `RAC2_MRP_WORLD_RESIDENT=3`
+against `=0`, every primitive and record per vsync, the scripted run): CHECK_RESULTS
+
+**Measured** (`RAC2_PASS_STATS=2400`, vsyncs 2,400 .. 3,010, VU1 ms a vsync, polish b054b6c against this): PASS_RESULTS
 
 ## The tie cull against the original (the port checker's 148 of 300)
 
