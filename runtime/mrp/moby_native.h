@@ -86,6 +86,11 @@ struct MobyNativeMoby {
     // (the VU1 stage, this mark's copy) per part whose index block is not known -- decoded from EE memory --: its chunk's index block
     // as drawn, 0 none yet; a part sent again is told by it
     mutable std::vector<uint64_t> heads_seen;
+    // (moby_direct.h) per part its positions' REF tag in the chain, and -- a moby let through VU1 for a class not learnt yet -- its
+    // chunk's key (0: none), learnt from the chunk
+    std::vector<uint32_t> part_tags;
+    std::vector<uint64_t> direct_keys;
+    uint32_t chain_first = 0, chain_end = 0;  // (its chain parts in the packet buffer, as the draw observer gave them)
 };
 
 // A chunk's native data, with its record (TieDraw::native): the moby's pose, and per occurrence its slot's geometry (8 words)

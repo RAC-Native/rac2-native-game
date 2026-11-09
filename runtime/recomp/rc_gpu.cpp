@@ -9,6 +9,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/fx_native.h>
+#include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -94,7 +95,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kMobyDirect };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1639,6 +1640,10 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         if (mrp::g_shrub_skip != nullptr) mrp::g_shrub_skip(vu1::vu1_global(), reinterpret_cast<const uint32_t*>(d), start);
         return;
     }
+    if (k == Stage::kMobyDirect) {  // (mrp/moby_direct.h: a moby straight from the chain, its records made by the VU1 stage)
+        if (mrp::g_moby_direct_run != nullptr) mrp::g_moby_direct_run(vu1::vu1_global(), d, qwc);
+        return;
+    }
     if (k == Stage::kTieSkip) {  // (mrp/world_direct.h: tie instances whose records the chain made, left out of VU1)
         if (mrp::g_tie_skip != nullptr) mrp::g_tie_skip(vu1::vu1_global(), start);
         return;
@@ -1850,6 +1855,13 @@ void direct_shrub_skip(const uint32_t* counts, uint32_t n) {
     g_gs_thread.put(Stage::kShrubSkip, q.data(), static_cast<uint32_t>(q.size() / 4), n);
 }
 void direct_tie_skip(uint32_t n) { g_gs_thread.put(Stage::kTieSkip, nullptr, 0, n); }
+// (mrp/moby_direct.h) a moby straight from the chain, to the VU1 stage in the chain's place
+void moby_direct_put(const void* item, uint32_t qwc) { g_gs_thread.put(Stage::kMobyDirect, item, qwc, 0); }
+// the DMAC's walk of the VIF1 chain: the mobys straight from the chain, then the world's instances
+uint32_t vif1_chain(uint32_t tadr) {
+    const uint32_t on = mrp::moby_direct_chain(tadr);
+    return on != tadr ? on : mrp::world_direct_chain(tadr);
+}
 void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); }
 void direct_key(uint64_t key) {
     alignas(16) uint64_t q[2] = {key, 0};
@@ -2219,9 +2231,11 @@ void gpu_install() {
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
         if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
-        hw_set_vif1_chain_hook(mrp::world_direct_chain);  // (the world's instances straight from the chain: mrp/world_direct.h)
+        hw_set_vif1_chain_hook(vif1_chain);  // (the mobys' and the world's instances straight from the chain: mrp/moby_direct.h, world_direct.h)
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
+        if (g_gs_thread.vu() && mrp::g_moby_sink != nullptr && mrp::moby_native_on() && mrp::moby_direct_on())
+            mrp::moby_direct_install_put(moby_direct_put);
         if (g_gs_thread.vu() && mrp::world_direct_mode() != 0) {  // (the world's instances straight from the chain: mrp/world_direct.h)
             mrp::WorldDirectLink wl;
             wl.tie = direct_tie;

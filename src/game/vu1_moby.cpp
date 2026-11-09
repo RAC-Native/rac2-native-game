@@ -30,12 +30,17 @@
 #include "game/vu1_moby.h"
 #include "game/moby_draw.h"
 
+#include <runtime/gs/gs_emu.h>
+#include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/moby_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_native_fast.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -44,6 +49,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace rac2::game::moby {
@@ -530,9 +536,10 @@ const bool g_clip_original = [] {
 }();
 
 // a chunk as its record (mrp::g_moby_sink): the template's, the constants, per occurrence its integers and its colour
+thread_local uint64_t g_record_serial = 0;  // (the records' serials: the chunks' and the mobys' straight from the chain)
 const mrp::TieDraw& record(const VUState& s, uint32_t b, const Template& t, const Consts& cs) {
     thread_local mrp::TieDraw d;
-    thread_local uint64_t serial = 0;
+    uint64_t& serial = g_record_serial;
     d.t = t.mt;
     d.native.reset();
     d.m = {cs.r0, cs.r1, cs.r2, cs.r3c};
@@ -627,6 +634,120 @@ void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const
 // resolved, no pose), drawn from the record -- or, with the skinning skipped (RAC2_MOBY_SKIP), not at all: its vertices were
 // never written
 enum NativeResult { kDrawn, kNotMoby, kNotDrawn };
+// (testing, RAC2_MRP_MOBYS_DIRECT_SHADOW=1) the records a moby straight from the chain would have, compared with VU1's as they come
+struct ShadowRec {
+    const mrp::TieTemplate* t;
+    uint32_t num, fog, fog_adc, part;
+    uint32_t rows[16], off[4];
+    std::vector<uint32_t> geom, stq;
+    bool clip;
+};
+thread_local std::vector<ShadowRec> g_shadow_recs;
+thread_local size_t g_shadow_at = 0;
+std::atomic<uint64_t> g_shadow_n{0}, g_shadow_bad{0};
+void shadow_compare(const mrp::TieDraw& d) {
+    if (g_shadow_at >= g_shadow_recs.size()) return;
+    const ShadowRec& r = g_shadow_recs[g_shadow_at++];
+    ++g_shadow_n;
+    uint32_t rows[16], off[4];
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(&rows[0]), d.m.r0);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(&rows[4]), d.m.r1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(&rows[8]), d.m.r2);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(&rows[12]), d.m.r3c);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(off), d.off);
+    std::vector<uint32_t> stq;
+    for (size_t i = 0; i < d.mv.size() / 8; ++i) stq.insert(stq.end(), {d.mv[i * 8 + 3], d.mv[i * 8 + 4], d.mv[i * 8 + 5], d.mv[i * 8 + 6]});
+    const char* what = d.t != r.t ? "template" : r.num != d.num ? "num" : r.fog != d.fog || r.fog_adc != d.fog_adc ? "fog"
+                       : std::memcmp(rows, r.rows, 64) != 0 ? "rows" : std::memcmp(off, r.off, 16) != 0 ? "offset"
+                       : d.native == nullptr ? "not native" : d.native->part != r.part ? "part" : d.native->geom != r.geom ? "geometry"
+                       : stq != r.stq ? "flags/stq" : d.native->clip != r.clip ? "clip" : nullptr;
+    if (what != nullptr && g_shadow_bad.fetch_add(1) < 20) {
+        std::fprintf(stderr, "[moby-direct] shadow: a record differs from the chain's (%s; part %u, template %u / %u occurrences; vsync %llu)\n", what,
+                     r.part, d.t != nullptr ? d.t->nocc : 0, r.t != nullptr ? r.t->nocc : 0, static_cast<unsigned long long>(rc::kernel_vsyncs()));
+        if (d.t != r.t && d.t != nullptr && r.t != nullptr)
+            for (const mrp::TieTemplate* x : {d.t, r.t}) {
+                std::fprintf(stderr, "    %s: packets %zu groups %zu strips %zu ad %zu gv %zu skel %zu:", x == d.t ? "VU1's " : "learnt", x->packets.size(), x->plan.groups.size(),
+                             x->plan.strips.size(), x->plan.ad.size(), x->gv.size(), x->skel.size());
+                for (const auto& [reg, v] : x->plan.ad) std::fprintf(stderr, " %02x=%016llx", reg, static_cast<unsigned long long>(v));
+                for (const auto& g : x->plan.groups) std::fprintf(stderr, " prim %llx", static_cast<unsigned long long>(g.prim));
+                std::fprintf(stderr, "\n");
+            }
+    }
+    const uint64_t n = g_shadow_n.load();
+    if ((n & (n - 1)) == 0 && n >= 1024)
+        std::fprintf(stderr, "[moby-direct] shadow: %llu records compared, %llu different\n", static_cast<unsigned long long>(n),
+                     static_cast<unsigned long long>(g_shadow_bad.load()));
+}
+// (mrp/moby_direct.h) a chunk of a moby let through VU1 with its parts' keys: its template learnt for its key -- the packets, the
+// occurrences, their s t q as the class packet unpacked them. A key whose A+D list is none of its moby's (bit 0) is learnt only
+// when the chunk reads no A+D list beyond its index block's end
+uint64_t consts_hash(const VUState& s, uint32_t b) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (uint32_t q = 0; q < 6; ++q)
+        for (int l = 0; l < 4; ++l) h = (h ^ qw(s, b + kAdTag + q)[l]) * 0x100000001b3ull;
+    return h;
+}
+std::atomic<uint64_t> g_learn[6];  // (testing: learnt, and not: no packets, the walk; asked)
+void learn(const VUState& s, uint32_t b, const Template& t, uint64_t key, uint32_t start) {
+    static const bool once = (std::atexit([] {
+                                  std::fprintf(stderr, "[moby-direct] learning: %llu chunks with keys, %llu keys learnt; not: %llu no packets, %llu the walk\n",
+                                               (unsigned long long)g_learn[5].load(), (unsigned long long)g_learn[0].load(), (unsigned long long)g_learn[1].load(),
+                                               (unsigned long long)g_learn[2].load());
+                              }),
+                              true);
+    (void)once;
+    ++g_learn[5];
+    thread_local std::unordered_set<uint64_t> done;
+    if (t.mt == nullptr) return (void)++g_learn[1];
+    if (!done.insert(key).second) return;
+    Walk w;
+    if (!walk(s, b, w)) return (void)++g_learn[2];
+    // (a chunk whose walk reads an A+D list beyond its index block: the list's place past TOPS and its quadwords -- the walk checks, as the
+    // chunk is taken from the chain, that its moby's class packets unpacked each of them)
+    ++g_learn[0];
+    auto dt = std::make_shared<mrp::MobyDirectTemplate>();
+    if (w.nad > 1) {
+        dt->ad = true;
+        dt->ad0 = (w.ad0 - s.xtop) & 0x3ff;
+        dt->nad = w.nad;
+        dt->ad_seen.resize(size_t{w.nad} * 4);
+        for (uint32_t q = 0; q < w.nad; ++q) std::memcpy(&dt->ad_seen[4 * q], qw(s, w.ad0 + q), 16);
+        // where the packet holds the list's data words: a quadword no vertex writes whose first two words are a list quadword's. The
+        // program writes the list's quadwords into its packets in their order (four at each texture change), so a quadword whose data the
+        // list holds more than once is the first of them after the one before it (from the list's start again when there is none)
+        const mrp::TieTemplate& mt = *t.mt;
+        uint32_t next = 0;
+        for (size_t q = 0; q < mt.skel.size() / 16 && q < mt.slot.size(); ++q) {
+            if (mt.slot[q] != -1) continue;
+            uint32_t x[2];
+            std::memcpy(x, mt.skel.data() + q * 16, 8);
+            int first = -1, after = -1;
+            for (uint32_t j = 0; j < w.nad; ++j)
+                if (x[0] == dt->ad_seen[4 * j] && x[1] == dt->ad_seen[4 * j + 1]) {
+                    if (first < 0) first = static_cast<int>(j);
+                    if (after < 0 && j >= next) after = static_cast<int>(j);
+                }
+            const int j = after >= 0 ? after : first;
+            if (j < 0) continue;
+            dt->ad_at.insert(dt->ad_at.end(), {static_cast<uint32_t>(q), 1, static_cast<uint32_t>(j)});
+            next = static_cast<uint32_t>(j) + 1;
+        }
+    }
+    dt->mt = t.mt;
+    dt->start = start;
+    dt->vert.reserve(t.occ.size());
+    dt->flags.reserve(t.occ.size());
+    dt->stq.reserve(t.occ.size() * 3);
+    for (const Occ& o : t.occ) {
+        dt->vert.push_back(o.vert);
+        dt->flags.push_back(o.flags);
+        const uint32_t* q = qw(s, b + kStq + o.vert);
+        dt->stq.insert(dt->stq.end(), {q[0], q[1], q[2]});
+        dt->max_vert = std::max<uint32_t>(dt->max_vert, o.vert);
+    }
+    dt->consts = consts_hash(s, b);
+    mrp::moby_direct_learn(key, std::move(dt));
+}
 // Which of moby `m`'s parts the chunk at `b` is, the program's start being its part `part`'s turn: that part when its index block is
 // the part's (or not known); else the earlier part whose index block it is -- a part sent again after the parts, a second pass of
 // the same vertices (level 17's 5-part platform sends its 5 parts twice; with the skinning skipped the second pass was drawn from
@@ -704,6 +825,8 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
         }
     }
     d.native = std::move(c);
+    if (!repeat && part < m->direct_keys.size() && m->direct_keys[part] != 0) learn(vs, vb, t, m->direct_keys[part], clip ? 0x00au : 0x00eu);
+    if (!g_shadow_recs.empty()) shadow_compare(d);
     if (m->skipped) mrp::moby_native_fill(d);  // (the GS stage reads the record's vertices: the mip levels, the alpha test's bounds)
     static const bool fill_check = std::getenv("RAC2_MRP_MOBYS_FILL_CHECK") != nullptr;
     if (fill_check) mrp::moby_native_fill_check(d);
@@ -711,6 +834,153 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
     if (clip) ++n.clip;
     return kDrawn;
 }
+
+}  // namespace
+
+namespace {
+
+// (mrp/moby_direct.h, the VU1 stage's thread) a moby straight from the chain: per chunk its start's double buffer swap, its rows in
+// VU1's memory where its CNT unpacked them, and its record -- the learnt template's, the moby's pose, the part's slots -- as native()
+// makes it for a chunk of a skipped moby (the positions and colours VU1's memory would hold: fill_unwritten's pattern). What else
+// the chunks' VIF codes and starts leave is not made: the program's registers (each start reads its chunk), the chunks' data in
+// VU1's memory (each chunk unpacks its own)
+std::atomic<uint64_t> g_direct_consts_bad{0};
+void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
+    uint64_t mp;
+    uint32_t n, shadow_flag;
+    std::memcpy(&mp, item, 8);
+    std::memcpy(&n, item + 8, 4);
+    std::memcpy(&shadow_flag, item + 12, 4);
+    std::shared_ptr<const mrp::MobyNativeMoby> m(reinterpret_cast<mrp::MobyNativeMoby*>(static_cast<uintptr_t>(mp)));
+    // the entries: a chunk, or VIF codes and data handed on as the VIF would take them (waits, the GS's path 2)
+    thread_local std::vector<mrp::MobyDirectChunk> chunks;
+    thread_local std::vector<const uint32_t*> chunk_ad;  // (each chunk's A+D list, after it in the item)
+    chunks.clear();
+    chunk_ad.clear();
+    struct Vif {
+        size_t at, qwc, before;  // (its payload's offset and size; the chunks before it)
+    };
+    thread_local std::vector<Vif> vifs;
+    vifs.clear();
+    size_t at = 16;
+    for (uint32_t e = 0; e < n; ++e) {
+        uint32_t h[4];
+        if (at + 16 > size_t{qwc} * 16) return;
+        std::memcpy(h, item + at, 16);
+        at += 16;
+        if (at + size_t{h[1]} * 16 > size_t{qwc} * 16) return;
+        if (h[0] == 0) {
+            mrp::MobyDirectChunk ch;
+            std::memcpy(&ch, item + at, sizeof ch);
+            chunks.push_back(ch);
+            chunk_ad.push_back(reinterpret_cast<const uint32_t*>(item + at + sizeof ch));
+        } else {
+            vifs.push_back({at, h[1], chunks.size()});
+        }
+        at += size_t{h[1]} * 16;
+    }
+    if (shadow_flag != 0) {  // (testing: kept to be compared with VU1's records; the moby comes through VU1 with its own mark)
+        g_shadow_recs.clear();
+        g_shadow_at = 0;
+        vu1::Vu1 v2 = vu;
+        for (size_t ci = 0; ci < chunks.size(); ++ci) {
+            const mrp::MobyDirectChunk& ch = chunks[ci];
+            const auto* dt = reinterpret_cast<const mrp::MobyDirectTemplate*>(static_cast<uintptr_t>(ch.t));
+            v2.top = v2.tops;
+            v2.dbf = !v2.dbf;
+            v2.tops = (v2.base + (v2.dbf ? v2.ofst : 0)) & 0x3ff;
+            v2.st.xtop = v2.top;
+            const uint32_t b = (v2.st.xtop - 0x164) & 0xffff;
+            for (uint32_t r = 0; r < 4; ++r) std::memcpy(qw(v2.st, b + kRows + r), &ch.rows[4 * r], 16);
+            const Consts cs = consts(v2.st, b);
+            ShadowRec r;
+            r.t = dt->ad && ch.nad == dt->nad ? dt->variant(chunk_ad[ci]) : dt->mt;
+            r.num = cs.num, r.fog = cs.fog, r.fog_adc = cs.fog_adc, r.part = ch.part, r.clip = ch.start == 0x00a;
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[0]), cs.r0);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[4]), cs.r1);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[8]), cs.r2);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[12]), cs.r3c);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(r.off), cs.off);
+            r.geom.resize(dt->vert.size() * 8);
+            for (size_t k = 0; k < dt->vert.size(); ++k) {
+                m->part(ch.part)->slots[dt->vert[k] - 1u].geom(&r.geom[k * 8]);
+                r.stq.insert(r.stq.end(), {dt->flags[k], dt->stq[k * 3], dt->stq[k * 3 + 1], dt->stq[k * 3 + 2]});
+            }
+            g_shadow_recs.push_back(std::move(r));
+        }
+        return;
+    }
+    mrp::MobyNativeCounts& counts = mrp::moby_native_counts();
+    VUState& s = vu.st;
+    vu.cl = 4, vu.wl = 4;  // (the moby's CNTs: STCYCL 4, 4)
+    thread_local mrp::TieDraw d;
+    size_t vi = 0;
+    auto vif_upto = [&](size_t before) {
+        for (; vi < vifs.size() && vifs[vi].before <= before; ++vi) gs::gs_global().vif1_packet(item + vifs[vi].at, static_cast<uint32_t>(vifs[vi].qwc * 16));
+    };
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        vif_upto(i);
+        const mrp::MobyDirectChunk& ch = chunks[i];
+        const auto* dt = reinterpret_cast<const mrp::MobyDirectTemplate*>(static_cast<uintptr_t>(ch.t));
+        // the start's double buffer swap (vu1.cpp start_program)
+        ++s.data_gen;
+        vu.top = vu.tops;
+        vu.itop = vu.itops;
+        vu.dbf = !vu.dbf;
+        vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+        s.xtop = vu.top;
+        const uint32_t b = (s.xtop - 0x164) & 0xffff;
+        for (uint32_t r = 0; r < 4; ++r) std::memcpy(qw(s, b + kRows + r), &ch.rows[4 * r], 16);
+        if (dt->consts != consts_hash(s, b) && g_direct_consts_bad.fetch_add(1) < 10)
+            std::fprintf(stderr, "[moby-direct] a chunk's tags and constants (B+647 .. 652) not those its template was learnt with\n");
+        ++counts.chunks;
+        const Consts cs = consts(s, b);
+        d.t = dt->ad && ch.nad == dt->nad ? dt->variant(chunk_ad[i]) : dt->mt;
+        if (d.t == nullptr) d.t = dt->mt;  // (not met: the walk lets such a moby through)
+        d.m = {cs.r0, cs.r1, cs.r2, cs.r3c};
+        d.off = cs.off;
+        d.num = cs.num;
+        d.fog = cs.fog;
+        d.fog_adc = cs.fog_adc;
+        d.factor = 0;
+        d.serial = 1ull << 63 | ++g_record_serial;
+        d.lit = nullptr;
+        d.col_alpha = UINT32_MAX;
+        const size_t no = dt->vert.size();
+        d.mv.resize(no * 8);
+        d.col.assign(no, 0x80808080u);
+        auto c = std::make_shared<mrp::MobyNativeChunk>();
+        c->skin = m->skin;
+        c->skin_serial = m->serial;
+        c->part = ch.part;
+        c->skipped = true;
+        c->parts = static_cast<uint32_t>(m->part_count());
+        c->clip = ch.start == 0x00a;
+        c->geom.resize(no * 8);
+        const mrp::MobyNativePart* p = m->part(ch.part);
+        for (size_t k = 0; k < no; ++k) {
+            const uint32_t v = dt->vert[k];
+            uint32_t* o = &d.mv[k * 8];
+            o[0] = v * 16, o[1] = v * 48, o[2] = 1000 + v * 8;  // (fill_unwritten's)
+            o[3] = dt->flags[k];
+            o[4] = dt->stq[k * 3], o[5] = dt->stq[k * 3 + 1], o[6] = dt->stq[k * 3 + 2];
+            o[7] = 0;
+            p->slots[v - 1u].geom(&c->geom[k * 8]);
+        }
+        if (c->clip) std::memcpy(c->clip_scale, qw(s, b + 650), 16);
+        d.native = std::move(c);
+        mrp::moby_native_fill(d);
+        ++counts.native;
+        if (ch.start == 0x00a) ++counts.clip;
+        mrp::g_moby_sink(d);
+        g_records.fetch_add(1, std::memory_order_relaxed);
+    }
+    vif_upto(SIZE_MAX);
+}
+const bool g_direct_set = [] {
+    mrp::g_moby_direct_run = direct_run;
+    return true;
+}();
 
 }  // namespace
 
