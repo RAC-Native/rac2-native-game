@@ -51,6 +51,8 @@ struct TfragDirectLink {
     void (*record)(const TfragRecord& r, const uint8_t* own, bool shadow) = nullptr;
     // the memory and state the records made here left (`q`: the nq addresses, padded to a quadword, then the nq quadwords)
     void (*sync)(const TfragSync& s, const uint32_t* q, bool shadow) = nullptr;
+    // (lean) a record straight from the walk's VU1 memory (16 KB): its image at `base`, the constants at 0x290
+    void (*record_raw)(uint32_t start, uint32_t base, const uint8_t* mem) = nullptr;
 };
 void tfrag_direct_install(const TfragDirectLink& link);
 
