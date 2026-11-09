@@ -3,11 +3,11 @@
 // transform (moby_update_transform 0x250df8), rewritten from RC2's generated code with rac1-native's ports (ovl/moby_update.cpp,
 // ovl/ovl_24_25.cpp) as the map. One port for every level's copy through the images' table (image_table.h).
 //
-// They leave EE memory as the originals do, the stack frames included, and the registers a caller can see: the saved ones,
-// v0 where a value is returned, and, for the hand-written animation step and transform, the temporaries and FPU registers as
-// they end (a later function's frame can keep one). VU0: the transform's registers are the original's (the angle program's
-// rows, update_vu0.cpp, and the macro code after it, flags included); the queue's distance test leaves vf2..vf4 and ACC
-// unwritten (its callers, compiled C, read none of VU0's registers).
+// They leave EE memory as the originals do, the stack frames included, and the registers a caller can see: the saved ones, v0
+// where a value is returned, a0 .. a2 for the animation step's and the transform's tail calls; not the temporaries their
+// callers (compiled C, and the update loop) do not read (the whole runs' RAM, docs/native-update.md, the same byte for byte).
+// VU0: the transform's registers are the original's (the angle program's rows, update_vu0.cpp, and the macro code after it,
+// flags included); the queue's distance test leaves vf2..vf4 and ACC unwritten (its callers read none of VU0's registers).
 #include "game/fpu.h"
 #include "game/image_table.h"
 #include "game/update.h"
@@ -521,6 +521,7 @@ void update_register() {
     update_vu0_register();
     update_mobys_register();
     update_pose_register();
+    register_update_copies([](const ImageTable& t) { return t.f.moby_pose_masked; }, moby_pose_masked, "moby_pose_masked");
 }
 
 }  // namespace rac2::game

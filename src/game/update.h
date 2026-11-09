@@ -30,8 +30,9 @@ void moby_transform(rc::Ctx& c);
 void moby_transform_kept(rc::Ctx& c);
 void update_mobys_register();
 
-// update_pose.cpp: the joints' poses, the grid's filing and query (hand-written VU0 code kept instruction for instruction)
+// update_joints.cpp: the joint chains' pose (native)
 void moby_pose_masked(rc::Ctx& c);
+// update_pose.cpp: the joints' local pose and chains, the grid's filing, the collision tests (kept instruction for instruction)
 void moby_pose_local(rc::Ctx& c);
 void moby_chain_pose(rc::Ctx& c);
 void moby_chain_points_pose(rc::Ctx& c);
