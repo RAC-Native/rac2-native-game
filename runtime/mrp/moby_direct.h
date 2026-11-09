@@ -31,6 +31,7 @@ struct MobyDirectTemplate {
     std::vector<uint16_t> vert;
     std::vector<uint8_t> flags;
     std::vector<uint32_t> stq;  // three words an occurrence
+    bool q_same = false;        // (every occurrence's q the same: the mask's, as an UNPACK of s t from the chain leaves it)
     uint64_t consts = 0;        // (the chunk's tags and constants, B+647 .. 652, when it was learnt: testing)
     // (a chunk whose walk reads an A+D list beyond its index block: the list's quadwords -- `nad` from `ad0`, past TOPS -- as they were
     // when it was learnt, and where the template's packet holds their data: per quadword of `mt->skel` whose first two words a list
@@ -67,14 +68,34 @@ extern void (*g_moby_direct_run)(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc
 
 // The item: a header quadword (the mark, a MobyNativeMoby* owned by the item, the entries' count), then its entries, each a quadword
 // (its kind, its quadwords) and those: a chunk -- its template (a MobyDirectTemplate* the known table keeps), its start, its part,
-// its rows, then its A+D list as unpacked --, or VIF codes and data handed on as they are (waits, the GS's path 2)
+// its rows, then its A+D list as unpacked --, or VIF codes and data handed on as they are (waits, the GS's path 2; a chunk VU1 draws itself), or the cursor before such a chunk
+enum : uint32_t {
+    kDirectPart = 0,     // a part's chunk drawn natively (its vertices the pose's)
+    kDirectData = 1,     // a chunk drawn from its vertices as the chain has them (a shadow mesh's: the reference wrote them)
+    kDirectDropped = 2,  // a skipped moby's part the native draw cannot draw (VU1's way: not drawn either)
+};
 struct MobyDirectChunk {
     uint64_t t;
     uint32_t start, part;
-    uint32_t nad, pad[3];  // (its A+D list's quadwords, after it: the template's ad0 / nad, as the moby's class packets unpacked them)
+    uint32_t nad;     // (its A+D list's quadwords, after it: the template's ad0 / nad, as the moby's class packets unpacked them)
+    uint32_t kind;    // (kDirect...)
+    uint32_t nverts;  // (its vertices as the chain has them, after the A+D list -- 0: none, the skinning skipped --, a quadword each:
+                      // the position's integers, the colour's bytes)
+    uint32_t repeat;  // (a part sent again)
     uint32_t rows[16];
+    uint32_t nstq;    // (its s t's as the chain has them -- a masked V2-16 of the moby's own, q the template's --, after the vertices: two
+                      // words a vertex, four vertices a quadword; 0: the class packet's)
+    uint32_t nown;    // (its class packet's A+D lists as it unpacks them into VU1's memory, last: per quadword its address past TOPS, then
+                      // the quadwords -- a chunk handed on to VU1 reads them)
+    uint32_t pad[2];
 };
-static_assert(sizeof(MobyDirectChunk) == 96, "six quadwords a chunk, then its A+D list");
+static_assert(sizeof(MobyDirectChunk) == 112, "seven quadwords a chunk, then its A+D list, its vertices, its s t's, its own lists");
+
+// (an item's entry of kind 2, before a chunk handed on to VU1 as the chain has it -- a clipping start the native draw does not draw, which
+// the generated program clips --: the moby, its next part and chunk, as the VU1 stage's cursor must have them for that start)
+struct MobyDirectCursor {
+    uint32_t part, chunk, pad[2];
+};
 
 // RAC2_MRP_MOBYS_DIRECT: 1 (the default with the native mobys and the skinning skipped) the mobys straight from the chain; 0 as before
 bool moby_direct_on();

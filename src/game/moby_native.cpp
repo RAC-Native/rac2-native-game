@@ -504,8 +504,8 @@ mrp::MobyNativeMoby* at(uint32_t a) {
     return m;
 }
 
-// (moby_direct.h, the DMAC's walk) the moby whose chain begins at `tadr`, not marked yet, when it is one drawn natively whole: its
-// skinning skipped, no shadow mesh (whose chunks come between the parts), every part resolved and its chain place known
+// (moby_direct.h, the DMAC's walk) the moby whose chain begins at `tadr`, not marked yet, with its pose: a skipped moby's when every
+// part is resolved (drawn natively each), a moby skinned by the game's code's any (its chunks' vertices the chain's)
 mrp::MobyNativeMoby* direct_at(uint32_t tadr) {
     const uint32_t a = tadr & 0x1ffffffu;
     if ((tadr & 0x80000000u) != 0 || !g_entry_pages.maybe(a)) return nullptr;
@@ -515,11 +515,11 @@ mrp::MobyNativeMoby* direct_at(uint32_t tadr) {
     const uint64_t vs = rc::kernel_vsyncs() + 1;
     if (e.marked == vs || e.vsync + 4 < vs || e.frame + 1 < g_frame) return nullptr;
     const mrp::MobyNativeMoby* m = e.m.get();
-    if (m == nullptr || !m->skipped || m->shadow != 0 || m->skin == nullptr || m->part_count() == 0 || m->part_tags.size() != m->part_count() ||
-        m->sent.size() != m->part_count())
-        return nullptr;
-    for (size_t k = 0; k < m->part_count(); ++k)
-        if (m->part(k) == nullptr || !m->part(k)->ok) return nullptr;
+    if (m == nullptr || m->skin == nullptr || m->part_count() == 0 || m->sent.size() != m->part_count()) return nullptr;
+    // (a skipped moby's parts drawn natively each: their chain's vertices never written)
+    if (m->skipped)
+        for (size_t k = 0; k < m->part_count(); ++k)
+            if (m->part(k) == nullptr || !m->part(k)->ok) return nullptr;
     auto* c = new mrp::MobyNativeMoby(*m);
     c->serial = ++g_serial;
     c->chain_first = it->first, c->chain_end = e.end;

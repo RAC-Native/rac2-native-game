@@ -91,6 +91,11 @@ struct MobyNativeMoby {
     std::vector<uint32_t> part_tags;
     std::vector<uint64_t> direct_keys;
     uint32_t chain_first = 0, chain_end = 0;  // (its chain parts in the packet buffer, as the draw observer gave them)
+    bool has_ram_head() const {  // (a part whose index block is not known: decoded from EE memory)
+        for (size_t k = 0; k < part_count(); ++k)
+            if (part(k) != nullptr && part(k)->head == 0) return true;
+        return false;
+    }
 };
 
 // A chunk's native data, with its record (TieDraw::native): the moby's pose, and per occurrence its slot's geometry (8 words)
@@ -101,7 +106,12 @@ struct MobyNativeChunk {
     bool skipped = false;          // (its record's skinning skipped: the record's vertices never written)
     bool clip = false;  // (the clipping start 0x00a's chunk: its vertices may lie behind the camera, clipped by the GPU)
     uint32_t clip_scale[4] = {};  // (a clipping chunk's: B+650, the clip vector's scale -- 0x00a clips |x k.x|, |y k.y|, |z k.z| to |w k.w|)
-    std::vector<uint32_t> geom;
+    // per occurrence its slot's geometry (MobyNativeSlot::geom), shared by the chunks of a part drawn with the same template
+    std::shared_ptr<const std::vector<uint32_t>> geom_shared;
+    const std::vector<uint32_t>& geom() const {
+        static const std::vector<uint32_t> none;
+        return geom_shared != nullptr ? *geom_shared : none;
+    }
 };
 
 struct TieDraw;
@@ -133,6 +143,12 @@ void moby_native_mark(MobyNativeMoby* m);
 // that is not (a shadow mesh's chunk, between the parts) is drawn from its record
 const MobyNativeMoby* moby_native_start(uint32_t& part);
 void moby_native_matched();
+// (the VU1 stage's thread) the chunk the last start is of its moby's, in the chain's order (moby_direct.h: a moby let through VU1's
+// keys are per chunk)
+uint32_t moby_native_chunk();
+// (the VU1 stage's thread, moby_direct.h) a moby straight from the chain hands a chunk on to VU1: the cursor set as the moby's mark and
+// its starts before would have left it
+void moby_native_cursor(std::shared_ptr<const MobyNativeMoby> m, uint32_t part, uint32_t chunk);
 
 // The game's side's entry points (src/game/moby_native.cpp sets them)
 using MobyNativeAt = MobyNativeMoby* (*)(uint32_t a);

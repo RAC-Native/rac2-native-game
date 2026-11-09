@@ -640,7 +640,8 @@ struct ShadowRec {
     uint32_t num, fog, fog_adc, part;
     uint32_t rows[16], off[4];
     std::vector<uint32_t> geom, stq;
-    bool clip;
+    bool clip, native;
+    std::vector<uint32_t> pos, col;  // (a chunk drawn from its vertices: the chain's)
 };
 thread_local std::vector<ShadowRec> g_shadow_recs;
 thread_local size_t g_shadow_at = 0;
@@ -657,10 +658,16 @@ void shadow_compare(const mrp::TieDraw& d) {
     _mm_storeu_si128(reinterpret_cast<__m128i*>(off), d.off);
     std::vector<uint32_t> stq;
     for (size_t i = 0; i < d.mv.size() / 8; ++i) stq.insert(stq.end(), {d.mv[i * 8 + 3], d.mv[i * 8 + 4], d.mv[i * 8 + 5], d.mv[i * 8 + 6]});
+    std::vector<uint32_t> pos, col;
+    if (!r.native) {
+        for (size_t i = 0; i < d.mv.size() / 8; ++i) pos.insert(pos.end(), {d.mv[i * 8], d.mv[i * 8 + 1], d.mv[i * 8 + 2]});
+        col = d.col;
+    }
     const char* what = d.t != r.t ? "template" : r.num != d.num ? "num" : r.fog != d.fog || r.fog_adc != d.fog_adc ? "fog"
-                       : std::memcmp(rows, r.rows, 64) != 0 ? "rows" : std::memcmp(off, r.off, 16) != 0 ? "offset"
-                       : d.native == nullptr ? "not native" : d.native->part != r.part ? "part" : d.native->geom != r.geom ? "geometry"
-                       : stq != r.stq ? "flags/stq" : d.native->clip != r.clip ? "clip" : nullptr;
+                       : std::memcmp(rows, r.rows, 64) != 0 ? "rows" : std::memcmp(off, r.off, 16) != 0 ? "offset" : stq != r.stq ? "flags/stq"
+                       : !r.native ? (d.native != nullptr ? "native" : pos != r.pos ? "positions" : col != r.col ? "colours" : nullptr)
+                       : d.native == nullptr ? "not native" : d.native->part != r.part ? "part" : d.native->geom() != r.geom ? "geometry"
+                       : d.native->clip != r.clip ? "clip" : nullptr;
     if (what != nullptr && g_shadow_bad.fetch_add(1) < 20) {
         std::fprintf(stderr, "[moby-direct] shadow: a record differs from the chain's (%s; part %u, template %u / %u occurrences; vsync %llu)\n", what,
                      r.part, d.t != nullptr ? d.t->nocc : 0, r.t != nullptr ? r.t->nocc : 0, static_cast<unsigned long long>(rc::kernel_vsyncs()));
@@ -745,8 +752,15 @@ void learn(const VUState& s, uint32_t b, const Template& t, uint64_t key, uint32
         dt->stq.insert(dt->stq.end(), {q[0], q[1], q[2]});
         dt->max_vert = std::max<uint32_t>(dt->max_vert, o.vert);
     }
+    dt->q_same = true;
+    for (size_t k = 1; k < t.occ.size(); ++k) dt->q_same = dt->q_same && dt->stq[k * 3 + 2] == dt->stq[2];
     dt->consts = consts_hash(s, b);
     mrp::moby_direct_learn(key, std::move(dt));
+}
+// (a moby let through VU1 with its chunks' keys) the chunk's template learnt for its key
+void learn_chunk(const VUState& s, uint32_t b, const Template& t, const mrp::MobyNativeMoby* m, uint32_t start) {
+    const uint32_t ci = mrp::moby_native_chunk();
+    if (ci < m->direct_keys.size() && m->direct_keys[ci] != 0) learn(s, b, t, m->direct_keys[ci], start);
 }
 // Which of moby `m`'s parts the chunk at `b` is, the program's start being its part `part`'s turn: that part when its index block is
 // the part's (or not known); else the earlier part whose index block it is -- a part sent again after the parts, a second pass of
@@ -811,22 +825,21 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
     c->skipped = m->skipped;
     c->parts = static_cast<uint32_t>(m->part_count());
     c->clip = clip;
-    c->geom.resize(t.occ.size() * 8);
+    auto geom = std::make_shared<std::vector<uint32_t>>(t.occ.size() * 8);
     for (size_t i = 0; i < t.occ.size(); ++i) {
         const uint32_t s = t.occ[i].vert - 1u;
         if (s >= p->slots.size()) {  // (not this part's chunk)
             ++n.unresolved;
             return kNotDrawn;
         }
-        p->slots[s].geom(&c->geom[i * 8]);
+        p->slots[s].geom(&(*geom)[i * 8]);
         if (part >= m->sent.size() || s >= m->sent[part]) {  // (not sent: VU1's memory as it was, the record's)
-            c->geom[i * 8 + 3] |= mrp::MobyNativeSlot::kFromMemory;
+            (*geom)[i * 8 + 3] |= mrp::MobyNativeSlot::kFromMemory;
             ++n.from_memory;
         }
     }
+    c->geom_shared = std::move(geom);
     d.native = std::move(c);
-    if (!repeat && part < m->direct_keys.size() && m->direct_keys[part] != 0) learn(vs, vb, t, m->direct_keys[part], clip ? 0x00au : 0x00eu);
-    if (!g_shadow_recs.empty()) shadow_compare(d);
     if (m->skipped) mrp::moby_native_fill(d);  // (the GS stage reads the record's vertices: the mip levels, the alpha test's bounds)
     static const bool fill_check = std::getenv("RAC2_MRP_MOBYS_FILL_CHECK") != nullptr;
     if (fill_check) mrp::moby_native_fill_check(d);
@@ -845,6 +858,41 @@ namespace {
 // the chunks' VIF codes and starts leave is not made: the program's registers (each start reads its chunk), the chunks' data in
 // VU1's memory (each chunk unpacks its own)
 std::atomic<uint64_t> g_direct_consts_bad{0};
+// a template's occurrences as a record's (TieDraw::mv): the positions VU1's memory would hold (fill_unwritten's), the flags, the s t q
+const std::vector<uint32_t>& direct_mv(const mrp::MobyDirectTemplate& dt) {
+    thread_local std::unordered_map<const mrp::MobyDirectTemplate*, std::vector<uint32_t>> made;
+    std::vector<uint32_t>& mv = made[&dt];
+    if (mv.empty()) {
+        mv.resize(dt.vert.size() * 8);
+        for (size_t k = 0; k < dt.vert.size(); ++k) {
+            const uint32_t v = dt.vert[k];
+            uint32_t* o = &mv[k * 8];
+            o[0] = v * 16, o[1] = v * 48, o[2] = 1000 + v * 8;
+            o[3] = dt.flags[k];
+            o[4] = dt.stq[k * 3], o[5] = dt.stq[k * 3 + 1], o[6] = dt.stq[k * 3 + 2];
+            o[7] = 0;
+        }
+    }
+    return mv;
+}
+// the geometry of a part's occurrences in a template's order, made once a template and part (the VU1 stage's thread: the parts a
+// template met, by their record's resolution -- a part freed is told by its weak pointer)
+std::shared_ptr<const std::vector<uint32_t>> direct_geom(const mrp::MobyDirectTemplate& dt, const std::shared_ptr<const mrp::MobyNativePart>& part) {
+    struct Made {
+        std::weak_ptr<const mrp::MobyNativePart> part;
+        std::shared_ptr<const std::vector<uint32_t>> geom;
+    };
+    thread_local std::unordered_map<const mrp::MobyDirectTemplate*, std::vector<Made>> made;
+    std::vector<Made>& list = made[&dt];
+    for (const Made& x : list)
+        if (!x.part.owner_before(part) && !part.owner_before(x.part) && !x.part.expired()) return x.geom;
+    auto g = std::make_shared<std::vector<uint32_t>>(dt.vert.size() * 8);
+    for (size_t k = 0; k < dt.vert.size(); ++k) part->slots[dt.vert[k] - 1u].geom(&(*g)[k * 8]);
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Made& x) { return x.part.expired(); }), list.end());
+    if (list.size() >= 16) list.erase(list.begin());
+    list.push_back({part, g});
+    return g;
+}
 void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
     uint64_t mp;
     uint32_t n, shadow_flag;
@@ -854,14 +902,16 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
     std::shared_ptr<const mrp::MobyNativeMoby> m(reinterpret_cast<mrp::MobyNativeMoby*>(static_cast<uintptr_t>(mp)));
     // the entries: a chunk, or VIF codes and data handed on as the VIF would take them (waits, the GS's path 2)
     thread_local std::vector<mrp::MobyDirectChunk> chunks;
-    thread_local std::vector<const uint32_t*> chunk_ad;  // (each chunk's A+D list, after it in the item)
+    thread_local std::vector<const uint32_t*> chunk_ad, chunk_verts;  // (each chunk's A+D list and vertices, after it in the item)
     chunks.clear();
     chunk_ad.clear();
-    struct Vif {
-        size_t at, qwc, before;  // (its payload's offset and size; the chunks before it)
+    chunk_verts.clear();
+    struct Entry {
+        uint32_t kind;  // (0 a chunk: chunks[index]; 1 VIF codes and data: the payload at `at`, `qwc`; 2 the cursor: at `at`)
+        size_t index, at, qwc;
     };
-    thread_local std::vector<Vif> vifs;
-    vifs.clear();
+    thread_local std::vector<Entry> order;
+    order.clear();
     size_t at = 16;
     for (uint32_t e = 0; e < n; ++e) {
         uint32_t h[4];
@@ -872,10 +922,12 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
         if (h[0] == 0) {
             mrp::MobyDirectChunk ch;
             std::memcpy(&ch, item + at, sizeof ch);
+            order.push_back({0, chunks.size(), at, h[1]});
             chunks.push_back(ch);
             chunk_ad.push_back(reinterpret_cast<const uint32_t*>(item + at + sizeof ch));
+            chunk_verts.push_back(reinterpret_cast<const uint32_t*>(item + at + sizeof ch + size_t{ch.nad} * 16));
         } else {
-            vifs.push_back({at, h[1], chunks.size()});
+            order.push_back({h[0], 0, at, h[1]});
         }
         at += size_t{h[1]} * 16;
     }
@@ -883,28 +935,52 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
         g_shadow_recs.clear();
         g_shadow_at = 0;
         vu1::Vu1 v2 = vu;
-        for (size_t ci = 0; ci < chunks.size(); ++ci) {
+        for (const Entry& en : order) {
+            if (en.kind == 1) {  // (a chunk VU1 draws itself: its start's swap)
+                uint32_t codes[4];
+                std::memcpy(codes, item + en.at, 16);
+                for (int k = 2; k < 4; ++k)
+                    if ((codes[k] >> 24) == 0x14) {
+                        v2.top = v2.tops;
+                        v2.dbf = !v2.dbf;
+                        v2.tops = (v2.base + (v2.dbf ? v2.ofst : 0)) & 0x3ff;
+                        v2.st.xtop = v2.top;
+                    }
+            }
+            if (en.kind != 0) continue;
+            const size_t ci = en.index;
             const mrp::MobyDirectChunk& ch = chunks[ci];
             const auto* dt = reinterpret_cast<const mrp::MobyDirectTemplate*>(static_cast<uintptr_t>(ch.t));
             v2.top = v2.tops;
             v2.dbf = !v2.dbf;
             v2.tops = (v2.base + (v2.dbf ? v2.ofst : 0)) & 0x3ff;
             v2.st.xtop = v2.top;
+            if (ch.kind == mrp::kDirectDropped) continue;
             const uint32_t b = (v2.st.xtop - 0x164) & 0xffff;
             for (uint32_t r = 0; r < 4; ++r) std::memcpy(qw(v2.st, b + kRows + r), &ch.rows[4 * r], 16);
             const Consts cs = consts(v2.st, b);
             ShadowRec r;
             r.t = dt->ad && ch.nad == dt->nad ? dt->variant(chunk_ad[ci]) : dt->mt;
             r.num = cs.num, r.fog = cs.fog, r.fog_adc = cs.fog_adc, r.part = ch.part, r.clip = ch.start == 0x00a;
+            r.native = ch.kind == mrp::kDirectPart;
             _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[0]), cs.r0);
             _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[4]), cs.r1);
             _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[8]), cs.r2);
             _mm_storeu_si128(reinterpret_cast<__m128i*>(&r.rows[12]), cs.r3c);
             _mm_storeu_si128(reinterpret_cast<__m128i*>(r.off), cs.off);
-            r.geom.resize(dt->vert.size() * 8);
-            for (size_t k = 0; k < dt->vert.size(); ++k) {
-                m->part(ch.part)->slots[dt->vert[k] - 1u].geom(&r.geom[k * 8]);
-                r.stq.insert(r.stq.end(), {dt->flags[k], dt->stq[k * 3], dt->stq[k * 3 + 1], dt->stq[k * 3 + 2]});
+            const uint32_t* cst = ch.nstq != 0 ? chunk_verts[ci] + (ch.nverts != 0 ? size_t{ch.nverts} * 4 : 0) : nullptr;
+            for (size_t k = 0; k < dt->vert.size(); ++k)
+                r.stq.insert(r.stq.end(), {dt->flags[k], cst != nullptr ? cst[(dt->vert[k] - 1u) * 2] : dt->stq[k * 3],
+                                           cst != nullptr ? cst[(dt->vert[k] - 1u) * 2 + 1] : dt->stq[k * 3 + 1], dt->stq[k * 3 + 2]});
+            if (r.native) {
+                r.geom.resize(dt->vert.size() * 8);
+                for (size_t k = 0; k < dt->vert.size(); ++k) m->part(ch.part)->slots[dt->vert[k] - 1u].geom(&r.geom[k * 8]);
+            } else {
+                for (size_t k = 0; k < dt->vert.size(); ++k) {
+                    const uint32_t* v = chunk_verts[ci] + (dt->vert[k] - 1u) * 4;
+                    r.pos.insert(r.pos.end(), {v[0], v[1], v[2]});
+                    r.col.push_back(v[3]);
+                }
             }
             g_shadow_recs.push_back(std::move(r));
         }
@@ -914,12 +990,18 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
     VUState& s = vu.st;
     vu.cl = 4, vu.wl = 4;  // (the moby's CNTs: STCYCL 4, 4)
     thread_local mrp::TieDraw d;
-    size_t vi = 0;
-    auto vif_upto = [&](size_t before) {
-        for (; vi < vifs.size() && vifs[vi].before <= before; ++vi) gs::gs_global().vif1_packet(item + vifs[vi].at, static_cast<uint32_t>(vifs[vi].qwc * 16));
-    };
-    for (size_t i = 0; i < chunks.size(); ++i) {
-        vif_upto(i);
+    for (const Entry& en : order) {
+        if (en.kind == 1) {
+            gs::gs_global().vif1_packet(item + en.at, static_cast<uint32_t>(en.qwc * 16));
+            continue;
+        }
+        if (en.kind == 2) {
+            mrp::MobyDirectCursor cur;
+            std::memcpy(&cur, item + en.at, sizeof cur);
+            mrp::moby_native_cursor(m, cur.part, cur.chunk);
+            continue;
+        }
+        const size_t i = en.index;
         const mrp::MobyDirectChunk& ch = chunks[i];
         const auto* dt = reinterpret_cast<const mrp::MobyDirectTemplate*>(static_cast<uintptr_t>(ch.t));
         // the start's double buffer swap (vu1.cpp start_program)
@@ -931,9 +1013,18 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
         s.xtop = vu.top;
         const uint32_t b = (s.xtop - 0x164) & 0xffff;
         for (uint32_t r = 0; r < 4; ++r) std::memcpy(qw(s, b + kRows + r), &ch.rows[4 * r], 16);
+        if (ch.nown != 0) {  // (its class packet's A+D lists where it unpacks them)
+            const uint32_t* own = chunk_verts[i] + (ch.nverts != 0 ? size_t{ch.nverts} * 4 : 0) + (ch.nstq != 0 ? (size_t{ch.nstq} * 2 + 3) / 4 * 4 : 0);
+            const uint32_t* data = own + (size_t{ch.nown} + 3) / 4 * 4;
+            for (uint32_t k = 0; k < ch.nown; ++k) std::memcpy(qw(s, s.xtop + own[k]), data + 4 * k, 16);
+        }
         if (dt->consts != consts_hash(s, b) && g_direct_consts_bad.fetch_add(1) < 10)
             std::fprintf(stderr, "[moby-direct] a chunk's tags and constants (B+647 .. 652) not those its template was learnt with\n");
         ++counts.chunks;
+        if (ch.kind == mrp::kDirectDropped) {  // (native()'s kNotDrawn for a skipped moby: not drawn)
+            ++counts.dropped;
+            continue;
+        }
         const Consts cs = consts(s, b);
         d.t = dt->ad && ch.nad == dt->nad ? dt->variant(chunk_ad[i]) : dt->mt;
         if (d.t == nullptr) d.t = dt->mt;  // (not met: the walk lets such a moby through)
@@ -946,36 +1037,46 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
         d.serial = 1ull << 63 | ++g_record_serial;
         d.lit = nullptr;
         d.col_alpha = UINT32_MAX;
+        d.native.reset();
         const size_t no = dt->vert.size();
-        d.mv.resize(no * 8);
-        d.col.assign(no, 0x80808080u);
-        auto c = std::make_shared<mrp::MobyNativeChunk>();
-        c->skin = m->skin;
-        c->skin_serial = m->serial;
-        c->part = ch.part;
-        c->skipped = true;
-        c->parts = static_cast<uint32_t>(m->part_count());
-        c->clip = ch.start == 0x00a;
-        c->geom.resize(no * 8);
-        const mrp::MobyNativePart* p = m->part(ch.part);
-        for (size_t k = 0; k < no; ++k) {
-            const uint32_t v = dt->vert[k];
-            uint32_t* o = &d.mv[k * 8];
-            o[0] = v * 16, o[1] = v * 48, o[2] = 1000 + v * 8;  // (fill_unwritten's)
-            o[3] = dt->flags[k];
-            o[4] = dt->stq[k * 3], o[5] = dt->stq[k * 3 + 1], o[6] = dt->stq[k * 3 + 2];
-            o[7] = 0;
-            p->slots[v - 1u].geom(&c->geom[k * 8]);
+        d.mv = direct_mv(*dt);
+        if (ch.nverts != 0) {  // (the chain's vertices: the record's positions and colours, as record() reads them from VU1's memory)
+            d.col.resize(no);
+            const uint32_t* vx = chunk_verts[i];
+            for (size_t k = 0; k < no; ++k) {
+                const uint32_t* v = vx + (dt->vert[k] - 1u) * 4;
+                std::memcpy(&d.mv[k * 8], v, 12);
+                d.col[k] = v[3];
+            }
+        } else {
+            d.col.assign(no, 0x80808080u);
         }
-        if (c->clip) std::memcpy(c->clip_scale, qw(s, b + 650), 16);
-        d.native = std::move(c);
-        mrp::moby_native_fill(d);
-        ++counts.native;
-        if (ch.start == 0x00a) ++counts.clip;
+        if (ch.nstq != 0) {  // (s t from the chain, q the template's: the mask's)
+            const uint32_t* st = chunk_verts[i] + (ch.nverts != 0 ? size_t{ch.nverts} * 4 : 0);
+            for (size_t k = 0; k < no; ++k) {
+                d.mv[k * 8 + 4] = st[(dt->vert[k] - 1u) * 2];
+                d.mv[k * 8 + 5] = st[(dt->vert[k] - 1u) * 2 + 1];
+            }
+        }
+        if (ch.kind == mrp::kDirectPart) {
+            auto c = std::make_shared<mrp::MobyNativeChunk>();
+            c->skin = m->skin;
+            c->skin_serial = m->serial;
+            c->part = ch.part;
+            c->skipped = m->skipped;
+            c->parts = static_cast<uint32_t>(m->part_count());
+            c->clip = ch.start == 0x00a;
+            c->geom_shared = direct_geom(*dt, (*m->parts)[ch.part]);
+            if (c->clip) std::memcpy(c->clip_scale, qw(s, b + 650), 16);
+            d.native = std::move(c);
+            if (m->skipped) mrp::moby_native_fill(d);
+            ++counts.native;
+            if (ch.repeat != 0) ++counts.repeats;
+            if (ch.start == 0x00a) ++counts.clip;
+        }
         mrp::g_moby_sink(d);
         g_records.fetch_add(1, std::memory_order_relaxed);
     }
-    vif_upto(SIZE_MAX);
 }
 const bool g_direct_set = [] {
     mrp::g_moby_direct_run = direct_run;
@@ -1073,6 +1174,7 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
         if (lit) resolve_lit(s, b);
         return false;
     }
+    if (nm != nullptr && !nm->direct_keys.empty()) learn_chunk(s, b, t, nm, 0x00e);
     g_drawn.fetch_add(1, std::memory_order_relaxed);
     const Consts cs = consts(s, b);
     // (the MRP: the chunk handed on as its record; the vertices' words left as they were in VU memory -- the GS reads them from
@@ -1094,6 +1196,7 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
         if (r == kNotDrawn && nm != nullptr && nm->skipped) {
             ++mrp::moby_native_counts().dropped;
         } else {
+            if (!g_shadow_recs.empty()) shadow_compare(d);
             mrp::g_moby_sink(d);
             g_records.fetch_add(1, std::memory_order_relaxed);
         }
@@ -1202,6 +1305,7 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
         ++n.no_template;
         return false;
     }
+    if (!nm->direct_keys.empty()) learn_chunk(s, b, t, nm, 0x00a);
     mrp::TieDraw& d = const_cast<mrp::TieDraw&>(record(s, b, t, consts(s, b)));
     const NativeResult r = native(s, b, d, t, nm, part, true);
     if (r == kNotDrawn && nm->skipped) {  // (its vertices never written: not drawn)
@@ -1211,6 +1315,7 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
     }
     if (r != kDrawn) return false;
     std::memcpy(const_cast<uint32_t*>(d.native->clip_scale), qw(s, b + 650), 16);
+    if (!g_shadow_recs.empty()) shadow_compare(d);
     mrp::g_moby_sink(d);
     g_records.fetch_add(1, std::memory_order_relaxed);
     // (VU1's state: with the skinning skipped, 0x00e's template's -- the generated 0x00a would clip the fixed pattern of

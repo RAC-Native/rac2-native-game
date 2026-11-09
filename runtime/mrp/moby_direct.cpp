@@ -89,6 +89,7 @@ struct ClassSeen {
         uint32_t addr, num, at;  // (the UNPACK's address past TOPS, its quadwords, its data in `data`)
     };
     std::vector<Ad> ad;  // (its UNPACK V4-32s: the A+D lists the walks read beyond the index blocks)
+    uint64_t head = 0;   // (its index block's first three quadwords as VU1 holds them, MobyNativePart::head_hash; 0 none)
 };
 std::unordered_map<uint64_t, ClassSeen> g_classes;  // (the game's thread) by address and size
 const ClassSeen& class_of(uint32_t addr, uint32_t qwc) {
@@ -98,6 +99,7 @@ const ClassSeen& class_of(uint32_t addr, uint32_t qwc) {
     if (e.key != 0 && e.data.size() == n && std::memcmp(e.data.data(), p, n) == 0) return e;
     e.data.assign(p, p + n);
     e.ad.clear();
+    e.head = 0;
     // its VIF codes: UNPACKs only (the s t q's V2-16, the index block's V4-8, the A+D lists' V4-32), each with FLG
     static const uint8_t kSize[16] = {4, 2, 1, 0, 8, 4, 2, 0, 12, 6, 3, 0, 16, 8, 4, 2};
     bool ok = true;
@@ -111,6 +113,12 @@ const ClassSeen& class_of(uint32_t addr, uint32_t qwc) {
             const uint32_t nb = (kSize[cmd & 0xf] * num + 3) / 4 * 4;
             if ((code & 0x8000u) == 0) ok = false;
             if ((cmd & 0x6f) == 0x6c && i + nb <= n) e.ad.push_back({code & 0x3ff, num, static_cast<uint32_t>(i)});
+            if ((cmd & 0x6f) == 0x6e && (code & 0x3ff) == 0x12d && num >= 3 && i + 12 <= n) {  // (the index block: V4-8, a byte a lane)
+                const bool usn = (code & 0x4000u) != 0;
+                uint32_t w[12];
+                for (int k = 0; k < 12; ++k) w[k] = usn ? p[i + k] : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(p[i + k])));
+                e.head = MobyNativePart::head_hash(w);
+            }
             i += nb;
         } else if (cmd != 0) {
             ok = false;
@@ -169,14 +177,14 @@ const MobyDirectTemplate* known(uint64_t key) {
 
 struct Stats {
     uint64_t mobys = 0, direct = 0, chunks = 0, unknown = 0, shape = 0;
-    uint64_t why[8] = {};  // (testing: the shapes refused, by reason)
+    uint64_t why[12] = {};  // (testing: the shapes refused, by reason)
 } g_stats;
 // (testing, RAC2_MRP_MOBYS_DIRECT_WHY=1) a refused shape's reason, counted; the first codes of each kind printed
 uint32_t refuse(int why, uint32_t tadr, const uint32_t* q = nullptr) {
     ++g_stats.shape;
     ++g_stats.why[why];
     static const bool dbg = std::getenv("RAC2_MRP_MOBYS_DIRECT_WHY") != nullptr;
-    static int said[8] = {};
+    static int said[12] = {};
     if (dbg && q != nullptr && said[why]++ < 6) std::fprintf(stderr, "[moby-direct] refused (%d): tag %08x %08x codes %08x %08x\n", why, q[0], q[1], q[2], q[3]);
     return tadr;
 }
@@ -184,7 +192,7 @@ void report(bool at_exit = false) {
     const uint64_t n = g_stats.direct;
     if (at_exit) {
         std::fprintf(stderr, "[moby-direct] shapes refused:");
-        for (int k = 0; k < 8; ++k) std::fprintf(stderr, " %d:%llu", k, static_cast<unsigned long long>(g_stats.why[k]));
+        for (int k = 0; k < 12; ++k) std::fprintf(stderr, " %d:%llu", k, static_cast<unsigned long long>(g_stats.why[k]));
         std::fprintf(stderr, "\n");
     }
     if (at_exit || ((n & (n - 1)) == 0 && n >= 1024))
@@ -256,15 +264,13 @@ uint32_t moby_direct_chain(uint32_t tadr) {
     // (testing, RAC2_MRP_MOBYS_DIRECT_MAX=<n>: at most n mobys straight from the chain, the first n met)
     static const long max_direct = std::getenv("RAC2_MRP_MOBYS_DIRECT_MAX") != nullptr ? std::atol(std::getenv("RAC2_MRP_MOBYS_DIRECT_MAX")) : -1;
     const size_t parts = m->part_count();
-    thread_local std::vector<MobyDirectChunk> chunks;
     thread_local std::vector<uint64_t> keys;
-    chunks.assign(parts, MobyDirectChunk{});
-    keys.assign(parts, 0);
+    keys.clear();
     // the item's entries after its header: per entry a quadword (its kind -- 0 a chunk, 1 VIF codes and data handed on --, its
-    // quadwords), then those: a chunk (MobyDirectChunk), or the tag's quadword (its two codes) and its data
+    // quadwords), then those: a chunk (MobyDirectChunk, its A+D list, its vertices), or the tag's quadword (its two codes) and its data
     thread_local std::vector<uint8_t> item;
     item.assign(16, 0);
-    uint32_t entries = 0;
+    uint32_t entries = 0, nchunks = 0;
     auto add_vif = [&](const Tag& t) {
         const uint32_t h[4] = {1, 1 + t.qwc(), 0, 0};
         const size_t at = item.size();
@@ -275,13 +281,14 @@ uint32_t moby_direct_chain(uint32_t tadr) {
         std::memcpy(item.data() + at + 32, dma_ptr(t.data()), size_t{t.qwc()} * 16);
         ++entries;
     };
-    auto add_chunk = [&](const MobyDirectChunk& ch, const std::vector<uint32_t>& ad) {
-        const uint32_t h[4] = {0, static_cast<uint32_t>(sizeof(MobyDirectChunk) / 16 + ad.size() / 4), 0, 0};
+    auto add_chunk = [&](const MobyDirectChunk& ch, const std::vector<uint32_t>& ad, const std::vector<uint32_t>& verts) {
+        const uint32_t h[4] = {0, static_cast<uint32_t>(sizeof(MobyDirectChunk) / 16 + ad.size() / 4 + verts.size() / 4), 0, 0};
         const size_t at = item.size();
-        item.resize(at + 16 + sizeof ch + ad.size() * 4);
+        item.resize(at + 16 + sizeof ch + ad.size() * 4 + verts.size() * 4);
         std::memcpy(item.data() + at, h, 16);
         std::memcpy(item.data() + at + 16, &ch, sizeof ch);
         if (!ad.empty()) std::memcpy(item.data() + at + 16 + sizeof ch, ad.data(), ad.size() * 4);
+        if (!verts.empty()) std::memcpy(item.data() + at + 16 + sizeof ch + ad.size() * 4, verts.data(), verts.size() * 4);
         ++entries;
     };
     // (per half of the VIF's double buffer, relative to the moby's first chunk: the rows its last CNT unpacked there, the A+D lists its
@@ -289,24 +296,39 @@ uint32_t moby_direct_chain(uint32_t tadr) {
     const uint32_t* rows[2] = {nullptr, nullptr};
     thread_local Half halves[2];
     halves[0].q.clear(), halves[1].q.clear();
+    // (part_of_chunk's, vu1_moby.cpp, as the VU1 stage would tell the chunks: the next part, the index blocks seen of the parts whose own
+    // is not known)
+    uint32_t next_part = 0;
+    thread_local std::vector<uint64_t> heads_seen;
+    heads_seen.assign(parts, 0);
     bool all = true;
     uint32_t a = tadr;
-    for (size_t i = 0; i < parts; ++i) {
+    auto in_chain = [&](uint32_t x) { return (x & 0x1ffffff0u) >= m->chain_first && (x & 0x1ffffff0u) < m->chain_end; };
+    thread_local std::vector<Tag> chunk_tags;  // (the chunk's tags, to hand on to VU1 as they are)
+    for (uint32_t i = 0; in_chain(a); ++i) {
         const int half = static_cast<int>(i & 1);
-        uint32_t nverts = 0, cls = 0, cls_qwc = 0, start = 0;
-        bool pos = false, col = false;
-        for (int n = 0; n < 12 && start == 0; ++n) {
+        uint32_t nverts = 0, cls = 0, cls_qwc = 0, start = 0, pos_at = 0, col_at = 0, stq_at = 0;
+        bool pos = false, col = false, stq = false;
+        const size_t item_before = item.size();
+        const uint32_t entries_before = entries;
+        chunk_tags.clear();
+        for (int n = 0; n < 12 && start == 0 && in_chain(a); ++n) {
             const Tag t = tag_at(a);
+            chunk_tags.push_back(t);
             const uint32_t c2 = t.q[2], c3 = t.q[3], id = t.id();
             if ((t.q[0] & 0x80000000u) != 0 || (id != 1 && id != 2 && id != 3)) return refuse(0, tadr, t.q);  // (IRQ: the DMAC stops there)
             if (c2 == 0x01000404u && c3 == 0x6c048129u && id == 1 && t.qwc() == 4) {
                 rows[half] = reinterpret_cast<const uint32_t*>(dma_ptr(t.data()));
-            } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x69008000u) {  // (the positions: UNPACK V3-16 at 0)
-                if (i >= m->part_tags.size() || (t.at & 0x1ffffff0u) != (m->part_tags[i] & 0x1ffffff0u)) return refuse(1, tadr, t.q);
+            } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x69008000u && !pos) {  // (the positions: UNPACK V3-16 at 0)
                 nverts = (c3 >> 16) & 0xff;
                 pos = true;
-            } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x6e00c061u && ((c3 >> 16) & 0xff) == nverts) {  // (the colours: V4-8 at 0x61)
+                pos_at = t.data();
+            } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x6e00c061u && ((c3 >> 16) & 0xff) == nverts && !col) {  // (the colours: V4-8 at 0x61)
                 col = true;
+                col_at = t.data();
+            } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x750080c2u && ((c3 >> 16) & 0xff) == nverts && pos && !stq) {  // (s t: masked V2-16 at 0xc2)
+                stq = true;
+                stq_at = t.data();
             } else if (c2 == 0 && c3 == 0 && id == 3 && t.qwc() != 0) {
                 cls = t.data(), cls_qwc = t.qwc();
             } else if (passthrough(t)) {
@@ -319,15 +341,32 @@ uint32_t moby_direct_chain(uint32_t tadr) {
             a = t.next();
             if (a == 0) return refuse(3, tadr, t.q);
         }
+        if (start == 0 && !pos && !col && cls == 0) break;  // (the chain's end: tags that leave VU1 as it was)
         if (start == 0 || !pos || !col || cls == 0 || rows[half] == nullptr) return refuse(start == 0 ? 4 : rows[half] == nullptr ? 5 : 6, tadr);
         const ClassSeen& c = class_of(cls, cls_qwc);
         if (c.key == 0) return refuse(6, tadr);
         Half& hf = halves[half];
         for (const ClassSeen::Ad& u : c.ad)
             for (uint32_t q = 0; q < u.num; ++q) hf.put((u.addr + q) & 0x3ff, c.data.data() + u.at + 16 * q);
+        // which part the VU1 stage would take the chunk for (part_of_chunk), and whether the native draw would draw it (native())
+        int pk = -1;
+        bool repeat = false;
+        if (next_part < parts && m->part(next_part) == nullptr) {
+            pk = static_cast<int>(next_part);
+        } else if (next_part < parts && m->part(next_part)->head == 0) {
+            heads_seen[next_part] = c.head;
+            pk = static_cast<int>(next_part);
+        } else if (next_part < parts && m->part(next_part)->head == c.head) {
+            pk = static_cast<int>(next_part);
+        } else {
+            for (uint32_t k = 0; k < parts && k < next_part && pk < 0; ++k)
+                if (m->part(k) != nullptr && (m->part(k)->head != 0 ? m->part(k)->head == c.head : heads_seen[k] == c.head)) pk = static_cast<int>(k), repeat = true;
+        }
+        if (pk >= 0 && !repeat) ++next_part;
         // the chunk's key: its class packet's shape, its half's A+D lists' shape, its start
         const uint64_t key = mix(mix(mix(0x452821e638d01377ull, c.key), hf.shape()), start);
-        keys[i] = key;
+        keys.push_back(key);
+        ++nchunks;
         const MobyDirectTemplate* dt = known(key);
         // (its template's A+D list: each quadword this moby's -- one VU1's memory held from before is not known here)
         bool ad_ok = dt != nullptr;
@@ -339,45 +378,86 @@ uint32_t moby_direct_chain(uint32_t tadr) {
             adw.insert(adw.end(), x, x + 4);
         }
         if (ad_ok && dt->ad) ad_ok = dt->variant_ok(adw.data());
-        if (dt == nullptr || !ad_ok || dt->max_vert > nverts || (i < m->sent.size() && dt->max_vert > m->sent[i])) {
+        if (dt == nullptr || !ad_ok || dt->max_vert > nverts || (stq && !dt->q_same)) {
             ++g_stats.why[dt == nullptr ? 4 : !ad_ok ? 5 : 6];  // (testing: a chunk not taken -- its key, its A+D list, its vertices)
             all = false;
             continue;
         }
-        MobyDirectChunk& ch = chunks[i];
+        MobyDirectChunk ch{};
         ch.t = reinterpret_cast<uintptr_t>(dt);
         ch.start = start;
-        ch.part = static_cast<uint32_t>(i);
+        ch.part = pk >= 0 ? static_cast<uint32_t>(pk) : 0;
+        ch.repeat = repeat ? 1 : 0;
         std::memcpy(ch.rows, rows[half], sizeof ch.rows);
         ch.nad = dt->ad ? dt->nad : 0;
-        add_chunk(ch, adw);
+        // the native draw's (native()): a part resolved whose slots the occurrences name, sent by its chunk; else the record's vertices
+        const MobyNativePart* p = pk >= 0 ? m->part(static_cast<size_t>(pk)) : nullptr;
+        const bool native = m->skin != nullptr && p != nullptr && p->ok && dt->max_vert <= p->slots.size();
+        if (native && static_cast<size_t>(pk) < m->sent.size() && dt->max_vert > m->sent[static_cast<size_t>(pk)]) return refuse(7, tadr);  // (VU1's memory's)
+        ch.kind = native ? kDirectPart : pk >= 0 && m->skipped ? kDirectDropped : kDirectData;
+        // (a clipping start not drawn natively: the generated program clips it on VU1 -- the chunk handed on as the chain has it, the
+        // VU1 stage's cursor set before it as the moby's mark and its starts before would have left it)
+        if (start == 0x00a && ch.kind == kDirectData) {
+            if (++g_stats.why[8], m->has_ram_head()) return refuse(10, tadr);  // (part_of_chunk's index blocks seen: VU1's own)
+            item.resize(item_before);
+            entries = entries_before;
+            const uint32_t cur[8] = {2, 1, 0, 0, next_part, i, 0, 0};
+            const size_t at = item.size();
+            item.resize(at + 32);
+            std::memcpy(item.data() + at, cur, 32);
+            ++entries;
+            for (const Tag& t : chunk_tags) add_vif(t);
+            continue;
+        }
+        thread_local std::vector<uint32_t> verts;
+        verts.clear();
+        if (ch.kind == kDirectData || (ch.kind == kDirectPart && !m->skipped)) {
+            // its vertices as the chain has them (the skinning's, or the reference's for a shadow mesh): V3-16 positions, V4-8 colours
+            ch.nverts = nverts;
+            const uint8_t* pp = dma_ptr(pos_at);
+            const uint8_t* cp = dma_ptr(col_at);
+            verts.resize(size_t{nverts} * 4);
+            for (uint32_t v = 0; v < nverts; ++v) {
+                int16_t xyz[3];
+                std::memcpy(xyz, pp + v * 6, 6);
+                verts[v * 4] = static_cast<uint32_t>(static_cast<int32_t>(xyz[0]));
+                verts[v * 4 + 1] = static_cast<uint32_t>(static_cast<int32_t>(xyz[1]));
+                verts[v * 4 + 2] = static_cast<uint32_t>(static_cast<int32_t>(xyz[2]));
+                std::memcpy(&verts[v * 4 + 3], cp + v * 4, 4);
+            }
+        }
+        if (stq) {  // (its s t's: V2-16, signed)
+            ch.nstq = nverts;
+            const uint8_t* sp = dma_ptr(stq_at);
+            const size_t at = verts.size();
+            verts.resize(at + (size_t{nverts} * 2 + 3) / 4 * 4);
+            for (uint32_t v = 0; v < nverts; ++v) {
+                int16_t st[2];
+                std::memcpy(st, sp + v * 4, 4);
+                verts[at + v * 2] = static_cast<uint32_t>(static_cast<int32_t>(st[0]));
+                verts[at + v * 2 + 1] = static_cast<uint32_t>(static_cast<int32_t>(st[1]));
+            }
+        }
+        // its class packet's A+D lists, unpacked into VU1's memory (a chunk handed on to VU1 may read them): addresses, then quadwords
+        uint32_t nown = 0;
+        for (const ClassSeen::Ad& u : c.ad) nown += u.num;
+        if (nown != 0) {
+            ch.nown = nown;
+            const size_t at = verts.size();
+            verts.resize(at + (size_t{nown} + 3) / 4 * 4 + size_t{nown} * 4);
+            size_t k = 0;
+            for (const ClassSeen::Ad& u : c.ad)
+                for (uint32_t q = 0; q < u.num; ++q, ++k) {
+                    verts[at + k] = (u.addr + q) & 0x3ff;
+                    std::memcpy(&verts[at + (size_t{nown} + 3) / 4 * 4 + k * 4], c.data.data() + u.at + 16 * q, 16);
+                }
+        }
+        add_chunk(ch, adw, verts);
     }
-    // (after the last part's start, within the moby's chain: tags that leave VU1 as it was)
-    for (int n = 0; n < 8 && (a & 0x1ffffff0u) >= m->chain_first && (a & 0x1ffffff0u) < m->chain_end; ++n) {
-        const Tag t = tag_at(a);
-        if (!passthrough(t) || (t.q[0] & 0x80000000u) != 0) break;
-        if (t.qwc() != 0) add_vif(t);
-        a = t.next();
-    }
-    // (the moby's chain ends after its last part's start: chunks after it -- a second pass, an effect's -- read what the parts' left in
-    // VU1's memory)
-    if ((a & 0x1ffffff0u) >= m->chain_first && (a & 0x1ffffff0u) < m->chain_end) return refuse(7, tadr, tag_at(a).q);
+    if (in_chain(a)) return refuse(9, tadr, tag_at(a).q);
     if (all && max_direct >= 0 && g_stats.direct >= static_cast<uint64_t>(max_direct)) return tadr;
     if (!all) {
         ++g_stats.unknown;
-        static const bool why = std::getenv("RAC2_MRP_MOBYS_DIRECT_WHY") != nullptr;
-        if (why) {
-            static std::unordered_map<uint64_t, uint64_t> seen;
-            static const bool once = (std::atexit([] {
-                                          uint64_t once_ = 0;
-                                          for (const auto& [k, n] : seen) once_ += n == 1;
-                                          std::fprintf(stderr, "[moby-direct] unknown keys: %zu distinct, %llu met once\n", seen.size(), (unsigned long long)once_);
-                                      }),
-                                      true);
-            (void)once;
-            for (size_t i = 0; i < parts; ++i)
-                if (chunks[i].t == 0) ++seen[keys[i]];
-        }
         if (g_game.keys != nullptr) g_game.keys(tadr, keys);
         return tadr;
     }
@@ -399,7 +479,7 @@ uint32_t moby_direct_chain(uint32_t tadr) {
     g_put(item.data(), static_cast<uint32_t>(item.size() / 16));
     if (g_game.taken != nullptr) g_game.taken(tadr);
     ++g_stats.direct;
-    g_stats.chunks += parts;
+    g_stats.chunks += nchunks;
     report();
     return a;
 }
