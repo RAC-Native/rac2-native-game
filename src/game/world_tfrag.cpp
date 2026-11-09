@@ -14,6 +14,7 @@
 #include "game/world_pass.h"
 
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_direct.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 #include <runtime/vu/vu_native_fast.h>
@@ -66,6 +67,7 @@ void world_tfrag_pass(Ctx& c) {
     f.call(0xac, t.f.world_tfrag_packets);
     f.set(4, G.tfrag_lights), f.set(5, 0x3000), f.set(6, 0x40);
     f.call(0xc0, t.f.spr_to_ram);
+    mrp::world_direct_tfrag_note(cur, rd<uint32_t>(G.packet_cursor));  // (host: its records made on the walk, world_tfrag_direct.h)
     c.gpr[16].lo = s0, c.gpr[31].lo = ra;
     c.set32(29, static_cast<int32_t>(sp + 0x50));
 }

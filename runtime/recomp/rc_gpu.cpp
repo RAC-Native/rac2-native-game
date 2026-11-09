@@ -14,6 +14,7 @@
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_direct.h>
+#include <runtime/mrp/world_tfrag_direct.h>
 #include <runtime/mrp/world_state.h>
 #include <runtime/vu/vu1_instead.h>
 #include <runtime/mrp/tfrag_mrp.h>
@@ -94,7 +95,7 @@ uint64_t pass_area(const gs::Primitive& p) {
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1088,8 +1089,10 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
     in->serial = ++serial;
     const size_t nv = std::min(in->t->verts.size(), static_cast<size_t>(qwc - 5) * 4);
-    in->col.assign(in->t->verts.size(), 0);
-    std::memcpy(in->col.data(), d + 5 * 16, nv * 4);
+    // (the colours copied, only the ones past the record's zeroed: the whole vector filled first was a tenth of the reader's samples)
+    const uint32_t* src = reinterpret_cast<const uint32_t*>(d + 5 * 16);
+    in->col.assign(src, src + nv);
+    in->col.resize(in->t->verts.size(), 0);
     tie_col_alpha(*in);
     return in;
 }
@@ -1172,7 +1175,87 @@ TieDrawPtr moby_get(const uint8_t* d) {
 
 // (the MRP, mrp::g_tfrag_sink: the VU1 stage's thread) a tfrag start handed on as its record (docs/mrp-roadmap.md, phase 1): a
 // quadword {start, base}, the image, the constants
+// (RAC2_MRP_WORLD_TFRAG_SHADOW, testing: mrp/world_tfrag_direct.h) the records the walk made, compared with VU1's as they come: the
+// quadwords the expansion reads (tfrag_touched), told apart by whether the walk's run wrote them; the VIF's state at a run's start
+struct TfragShadow {
+    mrp::TfragRecord r;
+    uint8_t own[mrp::kTfragImageQw];
+};
+std::deque<TfragShadow> g_tf_shadow;
+struct TfragShadowStats {
+    uint64_t compared = 0, unmatched = 0, start_bad = 0, base_bad = 0, packets_bad = 0, reads_stale = 0, own_bad = 0, stale_bad = 0, consts_bad = 0;
+    uint64_t begins = 0, begin_bad = 0, syncs = 0, sync_bad = 0, left = 0;
+} g_tfs;
+void tfrag_shadow_report() {
+    const TfragShadowStats& t = g_tfs;
+    std::fprintf(stderr, "[tfrag-shadow] %llu left to VU1; %llu records compared (%llu with none), start %llu / base %llu different, packets different %llu; reading quadwords "
+                 "the run did not write %llu (different there %llu), different where it wrote %llu, constants %llu; VIF at %llu starts: %llu "
+                 "different, syncs %llu: %llu different\n", (unsigned long long)t.left, (unsigned long long)t.compared, (unsigned long long)t.unmatched, (unsigned long long)t.start_bad,
+                 (unsigned long long)t.base_bad, (unsigned long long)t.packets_bad, (unsigned long long)t.reads_stale, (unsigned long long)t.stale_bad,
+                 (unsigned long long)t.own_bad, (unsigned long long)t.consts_bad, (unsigned long long)t.begins, (unsigned long long)t.begin_bad,
+                 (unsigned long long)t.syncs, (unsigned long long)t.sync_bad);
+}
+bool tfrag_vif_same(const mrp::TfragVif& a, const mrp::TfragVif& b, char* why, size_t n) {
+    const uint32_t* x = reinterpret_cast<const uint32_t*>(&a);
+    const uint32_t* y = reinterpret_cast<const uint32_t*>(&b);
+    static const char* const names[] = {"cl", "wl", "mode", "mask", "row0", "row1", "row2", "row3", "col0", "col1", "col2", "col3",
+                                        "base", "ofst", "tops", "top", "itops", "itop", "dbf", "xtop"};
+    size_t at = 0;
+    bool same = true;
+    for (size_t i = 0; i < sizeof(mrp::TfragVif) / 4; ++i)
+        if (x[i] != y[i]) {
+            same = false;
+            if (at + 32 < n) at += static_cast<size_t>(std::snprintf(why + at, n - at, " %s %x/%x", names[i], x[i], y[i]));
+        }
+    return same;
+}
+void tfrag_shadow_compare(const mrp::TfragRecord& r) {
+    TfragShadowStats& t = g_tfs;
+    if (g_tf_shadow.empty()) {
+        ++t.unmatched;
+        return;
+    }
+    const TfragShadow m = std::move(g_tf_shadow.front());
+    g_tf_shadow.pop_front();
+    if (m.r.start == 0xfff) {  // (a start the walk left to VU1)
+        ++t.left;
+        return;
+    }
+    ++t.compared;
+    const bool start_bad = m.r.start != r.start, base_bad = m.r.base != r.base;
+    t.start_bad += start_bad, t.base_bad += base_bad;
+    thread_local std::vector<mrp::TfragPacket> pa, pb;
+    const bool ea = mrp::tfrag_expand(r, pa), eb = mrp::tfrag_expand(m.r, pb);
+    bool same = ea == eb && pa.size() == pb.size();
+    for (size_t i = 0; same && i < pa.size(); ++i) same = pa[i].q == pb[i].q;
+    t.packets_bad += !same;
+    uint8_t touched[0x400];
+    mrp::tfrag_touched(r, touched);
+    bool stale = false, stale_bad = false, own_bad = false, consts_bad = false;
+    char where[256];
+    size_t at = 0;
+    for (uint32_t q = 0; q < mrp::kTfragImageQw; ++q) {
+        if (touched[(r.base + q) & 0x3ff] == 0) continue;
+        const bool differ = std::memcmp(&r.image[q * 4], &m.r.image[q * 4], 16) != 0;
+        if (m.own[q] == 0) stale = true;
+        if (differ) {
+            (m.own[q] != 0 ? own_bad : stale_bad) = true;
+            if (at + 16 < sizeof where) at += static_cast<size_t>(std::snprintf(where + at, sizeof where - at, " %03x%s", q, m.own[q] != 0 ? "" : "s"));
+        }
+    }
+    for (uint32_t q = 0; q < mrp::kTfragConstQw; ++q)
+        if (touched[0x290 + q] != 0 && std::memcmp(&r.consts[q * 4], &m.r.consts[q * 4], 16) != 0) consts_bad = true;
+    t.reads_stale += stale, t.stale_bad += stale_bad, t.own_bad += own_bad, t.consts_bad += consts_bad;
+    static int said = 0;
+    if ((start_bad || base_bad || !same || own_bad || consts_bad) && said++ < 12)
+        std::fprintf(stderr, "[tfrag-shadow] vsync %llu record %llu: start %03x/%03x base %03x/%03x, packets %s, constants %s, different at%s\n",
+                     static_cast<unsigned long long>(kernel_vsyncs()), static_cast<unsigned long long>(t.compared), r.start, m.r.start, r.base,
+                     m.r.base, same ? "same" : "different", consts_bad ? "different" : "same", where);
+    if ((t.compared & (t.compared - 1)) == 0 && t.compared >= 1024) tfrag_shadow_report();
+}
+
 void tfrag_put(const mrp::TfragRecord& r) {
+    if (mrp::tfrag_direct_shadow()) tfrag_shadow_compare(r);
     alignas(16) const uint32_t head[4] = {r.start, r.base, 0, 0};
     thread_local std::vector<uint32_t> body;
     body.resize(sizeof r.image / 4 + sizeof r.consts / 4);
@@ -1635,6 +1718,79 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
 }
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kWorld) world_vu_mark(start != 0);  // (and on to the GS stage, below)
+    if (k == Stage::kTfragBegin) {  // (mrp/world_tfrag_direct.h: a run of the walk's tfrag records begins)
+        mrp::TfragVif v;
+        std::memcpy(&v, d, sizeof v);
+        const vu1::Vu1& vu = vu1::vu1_global();
+        ++g_tfs.begins;
+        if (vu.mode != v.mode) {  // (the walk takes the tfrag chain's first unpacks with no row added, as the game does)
+            ++g_tfs.begin_bad;
+            static int said = 0;
+            if (said++ < 8) std::fprintf(stderr, "[tfrag-direct] vsync %llu: a run begins with VU1's STMOD %u (the walk's %u)\n",
+                                         static_cast<unsigned long long>(kernel_vsyncs()), vu.mode, v.mode);
+        }
+        if (start != 0) {
+            if (!g_tf_shadow.empty()) g_tfs.unmatched += g_tf_shadow.size();
+            g_tf_shadow.clear();
+        }
+        return;
+    }
+    if (k == Stage::kTfragSync) {  // (mrp/world_tfrag_direct.h: what the walk's records wrote and set: applied, or compared)
+        mrp::TfragSync sy;
+        std::memcpy(&sy, d, sizeof sy);
+        const uint32_t* q = reinterpret_cast<const uint32_t*>(d + sizeof sy);
+        const uint32_t* data = q + (sy.nq + 3) / 4 * 4;
+        vu1::Vu1& vu = vu1::vu1_global();
+        if (start != 0) {  // (the shadow: VU1 has done it all itself)
+            ++g_tfs.syncs;
+            mrp::TfragVif real;
+            mrp::tfrag_vif_of(vu, real);
+            mrp::TfragVif want = real;
+            thread_local vu1::Vu1 tmp;
+            mrp::tfrag_vif_to(real, ~0u, tmp);
+            mrp::tfrag_vif_to(sy.vif, sy.set, tmp);
+            mrp::tfrag_vif_of(tmp, want);
+            char why[256] = "";
+            bool same = tfrag_vif_same(want, real, why, sizeof why);
+            if ((sy.set & mrp::kTfragSetStart) != 0 && sy.next_pc != vu.next_pc) same = false;
+            uint32_t bad = 0;
+            size_t at = std::strlen(why);
+            for (uint32_t i = 0; i < sy.nq; ++i)
+                if (std::memcmp(&vu.st.mem[(q[i] & 0x3ff) * 16], data + i * 4, 16) != 0) {
+                    ++bad;
+                    if (at + 12 < sizeof why) at += static_cast<size_t>(std::snprintf(why + at, sizeof why - at, " @%03x", q[i] & 0x3ff));
+                }
+            if (!same || bad != 0) {
+                ++g_tfs.sync_bad;
+                static int said = 0;
+                if (said++ < 12)
+                    std::fprintf(stderr, "[tfrag-shadow] vsync %llu: a sync of %u quadwords: %u different from VU1's; the VIF (walk / VU1):%s\n",
+                                 static_cast<unsigned long long>(kernel_vsyncs()), sy.nq, bad, why);
+            }
+            return;
+        }
+        for (uint32_t i = 0; i < sy.nq; ++i) std::memcpy(&vu.st.mem[(q[i] & 0x3ff) * 16], data + i * 4, 16);
+        mrp::tfrag_vif_to(sy.vif, sy.set, vu);
+        if ((sy.set & mrp::kTfragSetStart) != 0) vu.next_pc = sy.next_pc;
+        vu.st.data_gen += sy.gen;
+        return;
+    }
+    if (k == Stage::kTfragRec) {  // (mrp/world_tfrag_direct.h: a record the walk made)
+        TfragShadow m;
+        uint32_t head[4];
+        std::memcpy(head, d, 16);
+        m.r.start = head[0];
+        m.r.base = head[1];
+        std::memcpy(m.r.image, d + 16, sizeof m.r.image);
+        std::memcpy(m.r.consts, d + 16 + sizeof m.r.image, sizeof m.r.consts);
+        if (start != 0) {
+            std::memcpy(m.own, d + 16 + sizeof m.r.image + sizeof m.r.consts, sizeof m.own);
+            g_tf_shadow.push_back(std::move(m));
+            return;
+        }
+        tfrag_put(m.r);
+        return;
+    }
     if (k == Stage::kShrubSkip) {  // (mrp/world_direct.h: shrub batches whose records the chain made, left out of VU1: their counts)
         if (mrp::g_shrub_skip != nullptr) mrp::g_shrub_skip(vu1::vu1_global(), reinterpret_cast<const uint32_t*>(d), start);
         return;
@@ -1850,6 +2006,34 @@ void direct_shrub_skip(const uint32_t* counts, uint32_t n) {
     g_gs_thread.put(Stage::kShrubSkip, q.data(), static_cast<uint32_t>(q.size() / 4), n);
 }
 void direct_tie_skip(uint32_t n) { g_gs_thread.put(Stage::kTieSkip, nullptr, 0, n); }
+// (the game's thread, mrp/world_tfrag_direct.h) the walk's tfrag runs: their VIF state, their records, what they wrote
+void direct_tfrag_begin(const mrp::TfragVif& v) {
+    world_mark(true);
+    static_assert(sizeof(mrp::TfragVif) == 80);
+    alignas(16) uint32_t q[20] = {};
+    std::memcpy(q, &v, sizeof v);
+    g_gs_thread.put(Stage::kTfragBegin, q, 5, mrp::tfrag_direct_shadow() ? 1 : 0);
+}
+void direct_tfrag_record(const mrp::TfragRecord& r, const uint8_t* own, bool shadow) {
+    world_mark(true);
+    alignas(16) const uint32_t head[4] = {r.start, r.base, 0, 0};
+    thread_local std::vector<uint32_t> body;
+    constexpr size_t kOwnWords = (mrp::kTfragImageQw + 15) / 16 * 4;
+    body.resize(sizeof r.image / 4 + sizeof r.consts / 4 + (shadow ? kOwnWords : 0));
+    std::memcpy(body.data(), r.image, sizeof r.image);
+    std::memcpy(body.data() + sizeof r.image / 4, r.consts, sizeof r.consts);
+    if (shadow) std::memcpy(body.data() + sizeof r.image / 4 + sizeof r.consts / 4, own, mrp::kTfragImageQw);
+    g_gs_thread.put(Stage::kTfragRec, head, 1, shadow ? 1 : 0, body.data(), static_cast<uint32_t>(body.size() / 4));
+}
+void direct_tfrag_sync(const mrp::TfragSync& s, const uint32_t* q, bool shadow) {
+    world_mark(true);
+    static_assert(sizeof(mrp::TfragSync) == 96);
+    thread_local std::vector<uint32_t> body;
+    body.assign(24, 0);
+    std::memcpy(body.data(), &s, sizeof s);
+    if (q != nullptr) body.insert(body.end(), q, q + (s.nq + 3) / 4 * 4 + static_cast<size_t>(s.nq) * 4);
+    g_gs_thread.put(Stage::kTfragSync, body.data(), static_cast<uint32_t>(body.size() / 4), shadow ? 1 : 0);
+}
 void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); }
 void direct_key(uint64_t key) {
     alignas(16) uint64_t q[2] = {key, 0};
@@ -2232,6 +2416,12 @@ void gpu_install() {
             wl.tie_skip = direct_tie_skip;
             wl.shrub_skip = direct_shrub_skip;
             mrp::world_direct_install(wl);
+            mrp::TfragDirectLink tl;
+            tl.begin = direct_tfrag_begin;
+            tl.record = direct_tfrag_record;
+            tl.sync = direct_tfrag_sync;
+            mrp::tfrag_direct_install(tl);
+            if (mrp::tfrag_direct_shadow()) std::atexit(tfrag_shadow_report);
         }
         std::atexit(gpu_stop);
     }

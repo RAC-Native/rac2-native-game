@@ -168,7 +168,10 @@ void dma_chain(int ch) {
         reg(base + 0x20) = 0;
         if (!end) tadr = next;
         reg(base + 0x30) = tadr;
-        if (end || (tie && (tag[0] >> 31) & 1)) return;
+        if (end || (tie && (tag[0] >> 31) & 1)) {
+            if (ch == 1 && g_vif1_hook != nullptr && g_cap == nullptr && tte) g_vif1_hook(kDmaChainEnd);
+            return;
+        }
     }
     std::fprintf(stderr, "[hw] %s DMA chain at %08x does not end\n", kChannelName[ch], tadr);
 }

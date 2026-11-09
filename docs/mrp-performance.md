@@ -447,3 +447,33 @@ the sweep of 2026-11-07: 1 43.4 -> 51.3, 2 73.9 -> 82.7, 3 65.1 -> 75.7, 4 58.0 
 14 80.9 -> 91.2, 15 92.0 -> 99.8, 16 68.9 -> 75.5, 17 48.7 -> 68.1, 19 52.0 -> 58.6, 20 82.7 -> 80.7, 21 72.5 -> 70.1,
 22 60.8 -> 62.0, 23 79.6 -> 83.4, 24 91.3 -> 108.7, 25 136.2 -> 143.9, 26 83.3 -> 81.6 (the machine's spread about +-5).
 Left bound by: the MRP reader on 1, 7, 12, 19; the VU1 stage on 17; the GPU elsewhere.
+
+**Where the bounds' time goes, and the tfrags straight from the chain** (2026-11-09, after the four branches merged; samples of
+the thread's own CPU time, host frames 2,401 .. 3,000 at the player's settings):
+- the MRP reader (the bound on levels 1, 7, 12, 19): `Gs::tie_draw` 31 / 38 / 36 % (the ties' records and the moby chunks', type 9:
+  their primitives' state, textures' counts, mip levels, w bounds), the GIF path (`Reader::data`, `Gs::gif`: the 2D, the effects,
+  the uploads) 15 .. 20 %, the tfrags 1.5 .. 3 % (`Gs::tfrag_draw`, `tfrag_layout`, the record's copy);
+- the VU1 stage on level 17: the mobys about 60 % (`moby::draw_e`, their unpacks), the world about 15 % (`vu1_tfrag` 3.4 %, the tie
+  and shrub hand ports, the class programs);
+- the game's thread on level 17: `dma_send` 43 % (`vif1_sink`, `Stage::put`, the copies into the stages' queues), the walk
+  (`world_direct_chain`) 9 %, `world_tie_cull` 1 %, `world_tfrag_cull` 0.2 % -- the world passes' culls are not where that thread's
+  time goes; the DMA's copies of the chain are.
+
+The tfrags' records made on the game's thread (docs/mrp-world.md, "The tfrags straight from the chain", `RAC2_MRP_WORLD_TFRAG=1`) are
+exact but move the work rather than cut it: the game's thread +0.3 .. +2.0 ms a frame, the VU1 stage 0 .. -1.8 ms (levels 1, 7, 12,
+19, 17), the vsyncs a second within the machine's spread -- off by default. A tie record's colours are no longer zero-filled whole
+before being copied (`tie_get`). The build against the one before, both with the walk's tfrags off (one pair a level, the machine
+shared by other sessions' runs), ms a host frame:
+
+| level | vsyncs a second | game's code | VU1 stage | MRP reader | drawing |
+|---|---|---|---|---|---|
+| 1 | 45.6 -> 46.8 | 14.1 -> 13.9 | 13.0 -> 13.3 | 21.5 -> 21.2 | 20.2 -> 19.5 |
+| 7 | 51.2 -> 51.6 | 14.8 -> 15.4 | 13.3 -> 12.9 | 15.1 -> 16.2 | 13.0 -> 12.7 |
+| 12 | 48.9 -> 48.5 | 15.0 -> 13.9 | 13.9 -> 11.4 | 19.7 -> 20.4 | 17.6 -> 17.9 |
+| 19 | 53.1 -> 54.7 | 13.8 -> 14.3 | 10.5 -> 11.4 | 18.5 -> 16.8 | 13.2 -> 12.7 |
+| 17 | 55.8 -> 52.9 | 12.1 -> 11.8 | 15.6 -> 14.9 | 16.1 -> 17.6 | 11.5 -> 12.9 |
+
+No change beyond the spread. What would move the reader: the tie and moby chunks' primitives (a primitive per group, each with its
+state and texture references, made and copied per record); what would move the VU1 stage on level 17: the mobys; what would cut the
+tfrags' share everywhere: their pieces' images resident (a record reads only its own piece's data, the view and the constants).
+
