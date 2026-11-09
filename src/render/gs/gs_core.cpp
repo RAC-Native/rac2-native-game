@@ -2031,7 +2031,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     std::memset(&k, 0, sizeof k);
     GsPush& pu = k.push;
     pu.target[0] = 2.0f / static_cast<float>(fbw * 64);
-    pu.target[1] = 2.0f * rt->sy / static_cast<float>(rt->color->h);  // (2 / the GS rows its image holds: an MRP target's fewer)
+    pu.target[1] = 2.0f * rt_sy(*rt) / static_cast<float>(rt->color->h);  // (2 / the GS rows its image holds: an MRP target's fewer; a GS target's scale is scale_, its sy 0)
     pu.target[2] = zpsm == 0 ? 4294967295.0f : zpsm == 1 ? 16777215.0f : 65535.0f;
     k.tex = dummy_;
 
