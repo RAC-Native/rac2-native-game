@@ -109,6 +109,9 @@ ops' flags and clamps, not in the dispatch).
 
 ### The poses and the collision tests kept as they are (`src/game/update_pose.cpp`)
 
+(The second round, below, made `moby_pose_local`, `mobys_in_sphere`, `sphere_mesh_collide` and collision.cpp's segment and
+sphere tests native; `moby_chain_pose`, `moby_chain_points_pose`, `moby_grid_move` and `capsule_collide_v` are still these.)
+
 Hand-written VU0 code (registers parked in 128-bit halves, the scratchpad's DMA started by its registers and waited for on a
 sentinel word, the EFU's normalisations), kept instruction for instruction by `tools/recomp/port_body.py` as the collision tests
 and the world passes are: one body each instead of the recompiler's split functions and their tail calls through the dispatch,
@@ -196,16 +199,143 @@ The profiler's "Game code (EE vsync)" (wall time, 600-vsync windows) moved withi
 8.02 / 9.47 ms, level 22 7.60 / 14.24 -> 7.30 / 12.16, level 1 11.54 / 12.17 -> 13.76 / 12.42; the update is a sixth of the game
 thread at most, the rest (the frame's drawing, the DMA waits) did not change.
 
+## Second round: the collision tests and the local pose, native (on polish a712f87)
+
+### Where the game thread's time is now
+
+Polish a712f87 (the four native branches merged: the world, the mobys, the 2D, this one), the scripted run and the test settings
+as above, the game thread sampled by its own CPU time (`RAC2_SAMPLE_CLOCK=cpu`) from vsync 4,300 to 6,000. Share of the samples,
+and the thread's CPU a vsync:
+
+| | level 1 | level 7 | level 12 | level 22 |
+|---|---|---|---|---|
+| the thread's CPU, ms a vsync | 7.21 | 6.01 | 6.09 | 7.27 |
+| the frame's drawing (render_frame) | 49.0 % | 50.4 % | 45.7 % | 54.6 % |
+| dma_send | 29.6 % | 23.6 % | 30.9 % | 21.5 % |
+| the update driver | 18.5 % | 22.7 % | 19.7 % | 11.7 % |
+| of which the collision tests and moby_pose_local | 4.7 % | 5.5 % | 5.2 % | 4.4 % |
+
+(The profiler's "Game code" is 13 .. 15 ms of wall time a vsync on all four: the rest of it is the thread waiting, for the VU1
+stage and the GS threads. At 5,120 x 1,440 the GPU is the busiest, 92 .. 99 % of the time: 54, 64, 61, 48 vsyncs a second.)
+
+**What is under the update and not drawing.** Below the update driver the generated code is a long tail: the hero's update (L7
+0x2a6e48, 5.3 %), the camera's (0x2cfbd0, 3.2 %, most of it level code at 0x422c38), the moby classes' update functions (the
+levels' own code: L7 0x3e61e0 3.7 %, 0x391a68 2.4 %), a particle update (0x3265d0, 1 %), the sound emitters (0x354258, 1.2 %).
+Inside every one of them the time goes to the same few engine routines, the collision queries and the local pose: in the camera's
+3.2 % on level 7, mobys_in_sphere 0.80, sphere_collide_v 0.51, segment_collide_v 0.21; in the hero's 5.3 %, moby_pose_local 0.65,
+segment_collide_v 0.56, sphere_mesh_collide 0.14, capsule_collide_v 0.11; each function of their own code is below 0.15 %. Those
+routines (hand-written VU0 macro code, kept instruction for instruction so far) are what this round makes native: 4.4 .. 5.5 % of
+the thread on every level, where the per-level code is spread over hundreds of functions.
+
+**The generated parts of render_frame** that are not the world's or the mobys' passes are drawing too, the other sessions':
+moby_shadows (L7 0x307d98, 4.0 %: its packets), sky_render (0x2f2c00, 2.3 %), the HUD's callbacks (0x3033a0, 2.4 %: level code),
+particles_draw (0x326660). On level 22 the moby skinning (0x2e32a0) is still generated: 10.3 % of the thread.
+
+**dma_send.** Its CPU (21 .. 31 % of the thread) is the frame's VIF1 chain going through the hardware layer, under the DMA end
+interrupt's handler (L7 0x371e98, generated, whose own code is nothing): `GsThreads::put` handing the data to the GS threads
+(6.9 % of level 7's thread, 7.4 % of level 1's), the MRP's direct world chain (`world_direct_chain`, 1.8 / 3.9 %), the VIF1 sink, the
+hardware register writes, the MRP's marks for the effects, the HUD and the sky. All of it is the drawing's transport
+(runtime/recomp/rc_hw.cpp, runtime/mrp): nothing the game sends through it is anything but the frame's drawing, and no generated
+code under it is worth a port.
+
+### What is native now (`src/game/collision_native.cpp`, `src/game/update_joints.cpp`)
+
+| port | L1 | rac1-native's map | |
+|---|---|---|---|
+| `segment_collide_v` | 0x2d3c80 | segment_collide_v 0x1efc70 | the level's 4-unit cells along the segment (their chunks double-buffered by toSPR), then the mobys' grid cells: bounding sphere, triangles posed by the scaled rows, primitives (spheres, joint spheres, capsules along the moby's z or between two joints); the hit record |
+| `sphere_collide_v` | 0x2d4ce0 | sphere_collide_v 0x1f0d60 | the 4-unit cells of the sphere's box, the triangles' nearest points (the radius shrunk x 0.999 by each hit), the mobys' as mobys_in_sphere's; flags & 0x40 (every triangle listed in coll_sphere_buf) goes to the instruction-for-instruction port, kept as `sphere_collide_v_kept` |
+| `mobys_in_sphere` | 0x2d68b8 | mobys_in_sphere_v 0x1f2868 | the moby part of the sphere test, each moby touched listed (grid_query_out), their hit records |
+| `sphere_mesh_collide` | 0x2d71e0 | 0x1f3170 | coll_mesh in 1/64 units, the sphere test's triangles |
+| `moby_pose_local` | 0x30cd20 | moby_pose_eval 0x254b58 | the whole local pose: bind pose, key frames A and B by three toSPR transfers, the blend, the layers, the overrides (moby_pose_masked's, without the matrices) |
+
+RC2's code differs from rac1's in places the maps do not show: the moby fields (+0x98 the collision data, +0x9c the primitives'
+mask, its sign skipping the triangles, +0xa0 the query stamp, +0xac the pose key), primitive type 3 a capsule along the moby's z
+(rac1: a vertical cylinder), the sphere test's primitives as sphere-against-sphere, its box of cells, the hit records' bits ORed.
+The four-lane arithmetic is `src/game/vu_lanes.h` (operands and results clamped as `vu_native_fast.h`'s, the EFU through
+`vun::vdiv` / `vsqrt` / `vrsqrt`, no flags: the code reads the signs it branches on from the lanes).
+
+What they keep of VU0's registers: the original's contact registers vf24 .. vf31 (the next test may store from them), and vf3's w
+lane. The latter showed in the whole runs: the camera builds its rows with `vec3_cross` (L7 0x2e4440), which computes vf3.xyz and
+stores vf3 whole, so a row's fourth word is whatever vf3.w the last collision test left: the last moby's bounding radius squared, a
+vertex's outcode word, a primitive's radius, or, from the segment test's cell crossings, the upper word of `$a1`'s upper half
+clamped by `$a2`'s (it takes `$a1` whole with QMTC2). The camera's copy at 0x1bb410 (L7) kept it: 8 bytes of RAM apart until the
+ports kept vf3.w as well. `moby_pose_local` leaves vf1 .. vf3 its constants, (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0). Where the
+original stores a lane it took from a GPR's upper half (the sphere test's flags & 0x40 list: vf3.w from `$v0`'s), the port is
+the instruction-for-instruction one.
+
+### How they were proved
+
+The port checker, one call in 2, up to 4,000 (3,000) a port, vsyncs 3,900 .. 5,200, every call's memory, scratchpad, toSPR
+transfers and registers compared:
+
+| port | level 1 | level 7 | level 12 | level 22 |
+|---|---|---|---|---|
+| segment_collide_v | 4000 / 4000, 3000 / 3000 | 4000 / 4000 (twice), 3000 / 3000 | 4000 / 4000 (twice) | 3948 / 3948 (twice) |
+| sphere_collide_v | 4000 / 4000, 3000 / 3000 | 4000 / 4000, 3000 / 3000 | 4000 / 4000 | 2165 / 2165 (twice) |
+| mobys_in_sphere | 1794 / 1794 (twice) | 1191 / 1191 | 1182 / 1182 | 555 / 555 |
+| sphere_mesh_collide | 657 / 657 | 430 / 430 | | |
+| moby_pose_local | 1844 / 1844 | 1818 / 1818 | | |
+
+(toSPR transfers compared in those runs: 2,582 .. 7,576 a run.)
+
+**Whole runs** against polish a712f87, `RAC2_RAM_DUMP` at 4,400, 5,000 and 5,600: levels 1, 7, 12 and 22, the RAM the same byte
+for byte at every dump. (Before vf3.w was kept: 8 bytes apart on levels 1, 7, 22 and 28 on level 12, every one a vec3_cross
+result's fourth word, below; the published pictures, every 100 vsyncs from 4,000, 17 of 17 the same on all four even then.)
+
+### Their time
+
+The game thread's CPU time (`RAC2_SAMPLE_CLOCK=cpu`), vsyncs 4,300 .. 5,600, polish's binary against this one in the whole runs
+above, ms a vsync (the samples whose stack holds the function, its callees included):
+
+| | level 1 | level 7 | level 22 |
+|---|---|---|---|
+| segment_collide_v | 0.126 -> 0.069 | 0.105 -> 0.068 | 0.058 -> 0.029 |
+| sphere_collide_v | 0.052 -> 0.026 | 0.057 -> 0.025 | 0.068 -> 0.032 |
+| mobys_in_sphere | 0.030 -> 0.023 | 0.035 -> 0.026 | 0.038 -> 0.025 |
+| sphere_mesh_collide | 0.024 -> 0.012 | 0.009 -> 0.003 | not called |
+| moby_pose_local | 0.050 -> 0.018 | 0.039 -> 0.014 | not called |
+| the five together | 0.282 -> 0.148 | 0.245 -> 0.136 | 0.164 -> 0.086 |
+
+A run with the build before vf3.w was kept (the same code otherwise) gave 0.282 -> 0.117 and 0.245 -> 0.108 for the five on
+levels 1 and 7; the update driver 1.176 -> 0.983 and 1.102 -> 0.927 there. Between separate runs the thread's other parts move
+as much (render_frame, untouched, 2.43 -> 2.83 on level 7 between the two): the thread's totals are in the back-to-back runs
+below.
+
+Back to back (polish's binary, then this one, one after the other, vsyncs 4,300 .. 6,000, no dumps), ms of CPU a vsync:
+
+| | level 1 | level 7 | level 12 | level 22 |
+|---|---|---|---|---|
+| segment_collide_v | 0.131 -> 0.061 | 0.142 -> 0.049 | 0.126 -> 0.053 | 0.076 -> 0.026 |
+| sphere_collide_v | 0.056 -> 0.020 | 0.072 -> 0.024 | 0.064 -> 0.019 | 0.170 -> 0.059 |
+| mobys_in_sphere | 0.039 -> 0.022 | 0.043 -> 0.020 | 0.044 -> 0.016 | 0.047 -> 0.022 |
+| sphere_mesh_collide | 0.026 -> 0.011 | 0.009 -> 0.002 | 0.010 -> 0.005 | |
+| moby_pose_local | 0.048 -> 0.021 | 0.032 -> 0.013 | 0.043 -> 0.019 | |
+| **the five** | **0.300 -> 0.135** | **0.298 -> 0.108** | **0.287 -> 0.112** | **0.293 -> 0.107** |
+| the update driver | 1.277 -> 1.106 (-13 %) | 1.201 -> 1.061 (-12 %) | 1.151 -> 0.984 (-14 %) | 0.780 -> 0.538 |
+| the game thread | 6.98 -> 6.81 | 5.70 -> 5.13 | 6.06 -> 5.92 | 6.95 -> 5.50 |
+| render_frame (untouched) | 3.29 -> 3.26 | 2.84 -> 2.54 | 2.80 -> 2.75 | 4.46 -> 3.45 |
+| vsyncs a second (4,801 .. 5,400) | 56.4 -> 58.7 | 39.6 -> 70.3 | 60.9 -> 59.7 | 48.9 -> 27.3 |
+
+The five routines cost 0.17 .. 0.19 ms of the game thread's CPU less a vsync on every level, about a third of what they did; the
+update driver 12 .. 14 % less where the run's other parts held still (levels 1 and 12: render_frame, untouched, within 2 %). On
+levels 7 and 22 the machine's load moved everything (render_frame 11 and 23 %, the vsyncs a second from 40 to 70 and from 49 to
+27): their totals are the load's, not this work's. The vsyncs a second are the GPU's (busiest 92 .. 99 % of the time at
+5,120 x 1,440), and the game thread spends half of its "Game code" waiting for the VU1 stage and the GS threads: a few tenths of a
+millisecond of its CPU do not show in them.
+
 ## Not done
 
-- The four kept instruction for instruction (`moby_pose_local`, `mobys_in_sphere`, `capsule_collide_v`, `sphere_mesh_collide`) are
-  no faster than the generated code: their time is in the VU0 macro ops' flags and clamps, as `moby_pose_masked`'s was. They
-  want what it got, a native rewrite (rac1-native's moby_pose_eval, mobys_in_sphere_v and capsule_collide_v are the maps).
+- `capsule_collide_v` (L1 0x2d59d0; rac1's capsule_collide_v 0x1f19a0) is still instruction for instruction: the sphere test's
+  structure, but an upright capsule's radius and height in vf30 and its own triangle test (some 340 of its 870 instructions
+  differ). 0.1 .. 0.3 % of the thread.
+- The native tests clamp every operand as the generated code does; most of their operands are earlier results, already clamped
+  (rac1-native's `RAC1_PERF_VU_CLAMP`: clamped once, as they are read). Their time is now mostly those clamps.
 - The angle program on level 1 gains nothing yet: its native form still does every op's flags lane by lane; four lanes with the
   flags computed once per op (vu_native_fast.h's `fin`) would be the next step. The transform's macro ops likewise.
 - The class update functions (the levels' own code: level 7's 0x3e61e0 and 0x391a68 are most of its update loop), the hero's
-  update and the camera's: game logic per level, each its own port.
-- The libvu0-like helpers (atan2, the matrix product, the rotation) are tiny and called from everywhere: a port reached through
-  the dispatch costs more than the generated function reached by a direct call. They want the recompiler to call a native helper
-  directly instead.
+  update and the camera's: game logic per level, each its own port; after this round no function of theirs is above 0.2 % of the
+  thread.
+- The libvu0-like helpers (atan2, the matrix product, the rotation, vec3_add / vec3_cross) are tiny and called from everywhere: a
+  port reached through the dispatch costs more than the generated function reached by a direct call. They want the recompiler to
+  call a native helper directly instead.
 - The front end's copies (its moby code is laid out otherwise: the table does not find them).
