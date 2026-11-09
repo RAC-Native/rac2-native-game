@@ -107,6 +107,9 @@ void moby_native_cpu(const TieDraw& d, std::vector<uint32_t>& mv, std::vector<ui
 // draws with by its vertices' Q (mrp::moby_group_q), the alpha test's bounds (TieDraw::col_alpha). The alpha is the light rows' (rows
 // 3..5's w zero), the flat colour's for the part's tail; else the colours lit here too
 void moby_native_fill(TieDraw& d);
+// (testing, RAC2_MRP_MOBYS_FILL_CHECK=1 with RAC2_MOBY_SKIP=0) what moby_native_fill makes, positions and colours, against the record's
+// (the skinning's), per occurrence
+void moby_native_fill_check(const TieDraw& d);
 
 // RAC2_MRP_MOBYS: native (the default in the MRP's frame, RAC2_RENDERER=mrp) or replica (the chunks' records with the CPU
 // reference's vertices, as before)

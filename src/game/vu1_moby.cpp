@@ -698,6 +698,8 @@ NativeResult native(const VUState& vs, uint32_t vb, mrp::TieDraw& d, const Templ
     }
     d.native = std::move(c);
     if (m->skipped) mrp::moby_native_fill(d);  // (the GS stage reads the record's vertices: the mip levels, the alpha test's bounds)
+    static const bool fill_check = std::getenv("RAC2_MRP_MOBYS_FILL_CHECK") != nullptr;
+    if (fill_check) mrp::moby_native_fill_check(d);
     ++n.native;
     if (clip) ++n.clip;
     return kDrawn;
