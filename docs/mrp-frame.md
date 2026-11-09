@@ -657,3 +657,24 @@ moby scene itself (the draw loop as native code that hands the MRP the moby, its
 loop rewritten with its side effects kept (the skinning ring's records, the scratchpad, the zones and the deferred list): not done. The
 GS stage (the MRP reader) still turns each record into primitives through the GS replica's state (`Gs::tie_draw`: A+D writes, the
 texture lookup, the mip levels by Q); the levels it binds (1, 7, 12, 19) are not faster.
+
+**EE memory against the game's own skinning** (2026-11-09, polish b054b6c; empty memory card, scripted pad, 5120 x 1440, `RAC2_RAM_DUMP`
+at 3,000 / 3,600 / 3,900, the packet buffers 0x480000 .. 0x540000 and 0x640000 .. 0x700000 left out):
+- `RAC2_MRP_MOBY=0 RAC2_MOBY_SKIP=0` (the game's skinning everywhere) against a712f87 run the same way: the same on levels 1, 7, 22
+  (level 22 at 3,600 but 5 stack bytes at 0x1fffc3b); level 17 cannot run so -- the process passes 12 GB by vsync 2,900 on a712f87 too.
+- The default against a712f87's default: the same on levels 1, 7, 17; on level 22 different only where the three-joint shadow records,
+  which a712f87 left to the game's skinning and which are now skipped, no longer run the game's code (below).
+- The reference (`RAC2_MRP_MOBY=1`, the MRP's default) against the game's code, both without the skip, and the skip against the game's
+  code: the reference never wrote these, a712f87's neither (its `RAC2_MRP_MOBY=0` and `=1` runs differ in the same places):
+  - **the skinning's staging buffer**, 0x2000 bytes before the frame's skinning ring (level 22 0x5ea000 / 0x7aa000, level 1
+    0x5ac000 / 0x72c000, level 7 0x584000): each vertex's skinned position and colour, a quadword each, which the game's skinning
+    writes at the start of each record and packs into the chain -- written before it is read within the call, by every call;
+  - **the positions' padding**: a part whose vertex count is 4 modulo 8 leaves 8 bytes after its V3-16 positions in the quadword;
+    the game leaves there 01 00 ..., zeros or the bytes that were there, by its packing registers. They are VIF codes after the
+    UNPACK's data (NOP for the first two), never read by the EE;
+  - the chains' colour arrays outside the packet buffers (level 22 0x8ede30 .., 0x916d.., REF'd by the chain: VU1's data), a 32-byte
+    field of some ring records (level 22 0x5ac140 .. every 0x220, level 1 0x5650.., not written within the skinning call), the two
+    halfwords a shadow mesh's skinning sets (level 22 0x1b264c, level 7 0x1b280c), stack bytes.
+  In every run pair the values there differ for the whole run (from the level's first frame, 2,000 vsyncs and more) while the rest of
+  EE memory stays byte for byte the same and the pictures are the same: no read of them reaches the game's state. Writing them would
+  mean skinning the skipped records on the game's thread again (0.4 .. 0.8 ms a vsync, "Every record skipped" above).
