@@ -477,3 +477,43 @@ No change beyond the spread. What would move the reader: the tie and moby chunks
 state and texture references, made and copied per record); what would move the VU1 stage on level 17: the mobys; what would cut the
 tfrags' share everywhere: their pieces' images resident (a record reads only its own piece's data, the view and the constants).
 
+
+## The second round merged (2026-11-09)
+
+polish d32231b: the four branches' second round -- the collision tests and the local pose native (native-update 3a003c0), the
+tfrags straight from the chain, off by default (native-world 1a06b26), the mobys straight from the chain with no VU1 unpacks nor
+moby microcode, the shadow meshes' three-joint vertices by the reference (native-mobys 466a779 .. 0c8a6d3), the GS's own targets
+drawn again, the front end in scripted runs, the textured rectangle from the game's calls (native-2d 6cc97d5 .. cc49b96).
+
+Checks (an empty memory card, the scripted pad, 5120 x 1440, LOD 100):
+- EE memory outside the packet buffers (0x480000 .. 0x540000, 0x640000 .. 0x700000) at vsyncs 3,000 / 3,600 / 3,900: levels 1 and 7
+  the same as a712f87's. Level 22: 919 .. 5,908 bytes differ, all in what the reference's skinning writes in the game's place -- the
+  skinned positions and colours (0x5ea020.., 0x7aa020..), two V4-8 colour arrays the chain points at (0x8ede88, 0x916df8), the two
+  halfwords at 0x1b264c, the skinning's stack. With the game's own skinning everywhere (`RAC2_MRP_MOBY=0 RAC2_MOBY_SKIP=0`) both
+  builds are the same but for 5 bytes of the stack at 3,600; `RAC2_MRP_SHADOW=0` does not take the differences away, so the
+  reference's records differ from the game's skinning beyond the shadow meshes. a712f87 run twice: the same.
+- Pictures (2560 x 720, levels 1, 4, 22 from 3,600 and Aranos from 6,300, every 300): 15 of 16 the same as a712f87's; level 4 at
+  4,500 the same as the first round's merge (1e95896), a frame that differed between the earlier builds too.
+- The front end (`tools/test/pad_front_end.txt`, Options) and the pause menu and map (`tools/test/pad_pause_map.txt`) against
+  `RAC2_MRP_2D=replica`: 2.5 .. 2.7 % and 0.03 .. 0.20 % of the pixels off by more than 8, as docs/mrp-sky-fx-hud.md has them.
+
+Vsyncs a second, host frames 2,401 .. 3,000, the idle machine (load 2 .. 3), a712f87 -> d32231b, and the busiest thread now:
+
+| level | | busiest | level | | busiest |
+|---|---|---|---|---|---|
+| 1 | 51.3 -> 52.5 | MRP reader | 14 | 91.2 -> 92.1 | GPU |
+| 2 | 82.7 -> 88.4 | GPU | 15 | 99.8 -> 100.0 | GPU |
+| 3 | 75.7 -> 79.2 | GPU | 16 | 75.5 -> 77.6 | GPU |
+| 4 | 67.4 -> 68.5 | GPU | 17 | 68.1 -> 74.8 | GPU |
+| 5 | 93.3 -> 89.4 | GPU | 19 | 58.6 -> 66.2 | GPU |
+| 6 | 86.7 -> 87.5 | GPU | 20 | 80.7 -> 90.7 | GPU |
+| 7 | 64.5 -> 62.8 | GPU | 21 | 70.1 -> 80.2 | VU1 stage |
+| 8 | 99.3 -> 100.0 | GPU | 22 | 62.0 -> 67.6 | GPU |
+| 9 | 75.7 -> 78.6 | game | 23 | 83.4 -> 96.6 | GPU |
+| 10 | 103.2 -> 103.3 | GPU | 24 | 108.7 -> 111.3 | GPU |
+| 11 | 64.5 -> 64.7 | GPU | 25 | 143.9 -> 147.0 | GPU |
+| 12 | 60.6 -> 57.7 | MRP reader | 26 | 81.6 -> 90.6 | GPU |
+| 13 | 73.1 -> 74.6 | GPU | | | |
+
+The VU1 stage is no longer the bound on level 17, the MRP reader no longer on 7 and 19; the 1 % lows rose on most levels (level 22
+39.5 -> 52.9, 19 35.8 -> 47.9). Levels 1 and 12 are still the MRP reader's (`Gs::tie_draw`, the ties' and mobys' primitives).
