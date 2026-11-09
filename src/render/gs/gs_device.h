@@ -139,6 +139,7 @@ struct GsCaps {
     bool early_z = false;     // kGsPipeEarlyZ
     bool simple = false;      // kGsPipeSimple
     bool ao = false;          // ambient_occlusion
+    bool cell_vertex = false;  // (the MRP's 2D) a glyph cell in the vertices' fog (gs_main.glsl's v_cell) and the crisp filter: GsPush::filter bits 30, 31
 };
 
 // (the MRP's tfrags, a device's: their records worked out on the GPU before the slot's drawing, mrp_tfrag.comp) runtime/mrp/tfrag_mrp.h

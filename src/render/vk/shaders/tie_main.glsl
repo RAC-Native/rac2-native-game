@@ -32,6 +32,7 @@ layout(push_constant) uniform Push {
 layout(location = 0) noperspective out vec4 v_color;
 layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
+layout(location = 3) flat out uint v_cell;  // (gs_main.glsl's: none here)
 #ifdef MRP
 out float gl_ClipDistance[6];  // (a native moby's clipping chunk: 0x00a's planes)
 #endif
@@ -359,6 +360,7 @@ void main() {
     v_color = unpackUnorm4x8(col) * 255.0;
     v_stq = uintBitsToFloat(st.xyz);
     v_fog = float(fog);
+    v_cell = 0u;
 #ifdef CHECK
     if (in_ref.z != 0u) {
         chk[(in_ref.z - 1u) * 2u] = uvec4(floatBitsToUint(p.x), floatBitsToUint(p.y), z, fog);
