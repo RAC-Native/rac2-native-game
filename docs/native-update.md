@@ -1,0 +1,211 @@
+# The game update, native
+
+The per-frame game update (the level's update driver, level 7's 0x365500, level 1's 0x3656a8: everything the game does in a
+frame but draw it) still ran as recompiled code. This is the first cut at it: the part of it that is the engine's own (the
+mobys' update loop and what it spends its time in), ported by hand for every level's copy, and the two reasons recompiled VU0
+macro code fell back to the VU interpreter. What is left is mostly the levels' own code (each moby class's update function).
+
+## Where the time went
+
+`rac2-boot`, the scripted run (`tools/test/pad_scripted_run.txt`, `RAC2_VCLOCK=1`, a fresh copy of the saves), the test settings
+(`RAC2_GPU_GS=1 RAC2_RENDERER=mrp RAC2_MRP_OUTPUT=5120x1440 RAC2_ASPECT=3.5556 RAC2_LOD=100 RAC2_AO=2`), the game thread sampled
+from vsync 4,300 to 6,600 (`RAC2_SAMPLE_PROF`, `RAC2_SAMPLE_THREAD="game (rac2-boot)"`, `RAC2_SAMPLE_FROM=4300`; a sample every
+0.5 ms; `tools/profile/sample_report.py --children / --under`). Level 7, the update driver 16.9 % of the thread's samples:
+
+| under the update | level 7 (0x...) | what (level 1's copy; rac1-native's name) |
+|---|---|---|
+| 8.7 % | 0x3237a8 | the visible mobys' update loop (L1 0x322828; rac1 0x264848): per moby its animation step, its class's update function, its transform. The class functions (the level's own code) are 4.7 % of it |
+| 3.8 % | 0x2a6e48 | the hero's update (its states; level code) |
+| 2.0 % | 0x2cfbd0 | the camera's update (level 7's 0x422c38 under it) |
+
+and the self time under it, by function:
+
+| self | level 7 | what |
+|---|---|---|
+| 9.3 % | 0x30c870 | the joint chains' pose (L1 0x30c2c0; rac1's moby_pose_matrices_masked 0x254108): hand-written VU0 code, the joints a moby's chain needs (a hand, a weapon's muzzle) posed on the scratchpad |
+| 7.3 % | VU0 micro 0x190..0x1ed | VU0's angle program: cos, sin, and the rotation of Euler angles; run by the micro program's cycle-by-cycle port |
+| 2.6 % | 0x308840 | the visible mobys' queue (L1 0x308290; rac1 0x250768) |
+| 2.6 % | `execute_cop2_instruction` | the VU interpreter, for COP2 macro ops the recompiler did not write inline (below) |
+| 2.5 % | 0x2d7148 | the mobys a sphere reaches (L1 0x2d68b8; rac1's mobys_in_sphere 0x1f2868) |
+| 2.3 % | 0x30d2d0 | a moby's whole local pose (L1 0x30cd20; rac1's moby_pose_eval 0x254b58) |
+| 1.7 / 1.4 / 1.2 % | 0x2e49c8 / 0x2e4f08 / 0x2e4bb0 | libvu0-like atan2, matrix product, rotation (called from everywhere) |
+| 1.5 % | 0x308f40 | the moby transform's second half (L1 0x308938's; rac1 0x250df8) |
+
+Level 1 (15.6 % in its update driver) and level 22 (14.6 %) look alike: level 1 has the angle program at 5.8 %, the poses at 3.6 %
+and 3.3 %, the interpreter at 2.8 %, mobys_in_sphere 2.6 %, the queue 2.4 %, and two more collision tests next to the ones
+already ported (collision.cpp): 0x2d71e0 1.8 % and 0x2d59d0 1.5 %.
+
+**Why `execute_cop2_instruction`.** `tools/recomp/recomp.py`'s `cop2_inline` wrote the VU0 macro ops inline except the
+special2 group from 0x20 up, which it sent to `rc::cop2` (the interpreter) whole: that group holds the lower ops (VMOVE ...
+VWAITQ, 0x30 up), the EFU's VDIV / VSQRT / VRSQRT (0x38 .. 0x3a) among them, and also the upper ops' ACC forms with Q, I or
+no broadcast (VADDA, VSUBA, VMULA, VMADDA ..., 0x20 .. 0x2e), which the four-lane form (`cop2_fast`) already does. The EFU's
+quaternion normalisations (VRSQRT + VWAITQ) in the pose code, the distance tests' VSQRT, the divisions: 2 to 3 % of the thread.
+
+## What is native now
+
+### The recompiler: the EFU and the ACC forms inline
+
+`cop2_inline` writes VDIV / VSQRT / VRSQRT as `runtime/vu/vu_native.h`'s `vdiv` / `vsqrt` / `vrsqrt` on VU0's registers (Q at
+once, as the interpreter does them in macro mode; the micro programs' ports use the same functions), VWAITQ as the wait for a
+running micro program `rc::cop2` did before it (`rc::vu0_sync`), and lets the ACC forms (0x20 .. 0x2e) through to the four-lane
+form. The proof is `tools/recomp/cop2_check.py` (every distinct such word of the generated code, 3,000 random VU0 states each,
+special floats among them, the inline code against the interpreter): it now compares Q too and includes the four-lane header;
+88 forms (74 EFU, 14 ACC), 0 differ; with one VSQRT deliberately replaced by a VRSQRT it finds that one. Level 7's fn_003.cpp:
+52 `rc::cop2` calls before, 1 after; in all the images what remains is CFC2 / CTC2 and VSQI (1,599 sites, rare at run time).
+
+### VU0's angle program as C++ (`src/game/update_vu0.cpp`)
+
+The micro program at 0x190 .. 0x1ed (its code's hash 115121753a51f441, the same in every micro image the game uploads) has three
+entries: 0x190 cos(vf1.x), 0x192 sin(vf1.x) (the angle folded into [-pi/2, pi/2] by MINI / MAX against +-pi minus itself, then
+x + c3 x^3 + c5 x^5 + c7 x^7 + c9 x^9), and 0x1a3 the rotation rows vf20 .. vf22 (vf23 = vf0) of the Euler angles vf1.xyz: the
+identity, then x's rotation written in (the sin / cos subroutine at 0x1c4), y's and z's multiplied in (the subroutine at 0x1e5),
+an angle whose MAC Z flag is set (a zero) skipped. The generated port runs it instruction by instruction with VU0's pipeline
+(stalls, the MAC flags' 4-cycle delay, the branches' delay slots) because the EE runs beside it; but every EE caller waits for
+its end (QMFC2.I, or a macro op, which waits) before reading what it wrote, and touches none of its registers meanwhile, so
+running it at once at the VCALLMS gives the same result. `vu0_sin_cos` / `vu0_euler_rows` do its operations in its order with
+the same operand and result rules, the branch delay slots' ops included, the flags kept in locals (each op's MAC flag, the OR of
+all of them for the status flag's sticky bits) and written once at the end, and leave every register it writes (vf, vi10 ..
+vi15, ACC, I) and the MAC and status flags as it does (a first form that updated VU0's flags in memory op by op was slower than
+the generated program): `RAC2_UPDATE_VU0_CHECK=1` runs the
+generated program too from the same state on every call and compares the whole register file and the flags.
+
+Its callers, ported over every image's copy (they have no globals: `same` lines): `vu0_cos` (L1 0x2e3a48, the images' table's
+`vu0_tan`, which projection_setup calls), `vu0_sin` (0x2e3a60), `euler_rows` / `euler_matrix` (0x2e3cb8 / 0x2e3cd8), and the moby
+transform (below).
+
+### The mobys' update (`src/game/update_mobys.cpp`)
+
+Rewritten from RC2's generated code with rac1-native's ports as the map (its ovl/moby_update.cpp and ovl/ovl_24_25.cpp: the same
+functions with other offsets in the moby, +0x40.. instead of +0x50..):
+
+- `moby_updates` (L1 0x322828): the queue, its head kept (`moby_first`), then per moby with state >= 0 the animation step unless
+  flag 0x40, the class's update function (+0x64) through the dispatch, the transform unless flag 4. Its stack frame, `s0` and the
+  return addresses as the original's (a class function sees them).
+- `moby_visible_queue` (0x308290): the scratchpad's class chains and group marks, the draw-distance test (VU0's ops as it rounds
+  them), the groups' lists, the flagged mobys' addresses, the chains linked in class order.
+- `moby_anim_advance` (0x307f98): the frame position, the frames stepped forward or backward through the animation, the sound
+  events (tail calls to `sound_event_start` / `moby_sound_update` with the original's arguments). The EE FPU's ops as the
+  generated code rounds them (`rc::ps2d` / `ps2in`, `fpu::div`).
+- `moby_transform` (0x308938) and `moby_transform_kept` (0x308ad8, the rows kept): the angle program at once, the root offset
+  (blended, captured, or cached at +0x80), the rows stored (row 1 mirrored with flag 0x8000), the position, the frame counter, and
+  the moby filed again in the grid when its cell rectangle changed. Its VU0 ops on four lanes with their flags (`vu_native_fast.h`),
+  so VU0's registers are the original's at the end.
+
+They call each other straight, not through the dispatch (`RAC2_GENERATED` naming one sends its calls back through it).
+
+### The joint chains' pose (`src/game/update_joints.cpp`)
+
+`moby_pose_masked` (L1 0x30c2c0; rac1's moby_pose_matrices_masked 0x254108, the map), hand-written VU0 code of about 660
+instructions, rewritten as C++ on four lanes: the toSPR chain of the bind pose and the two key frames (the same tags and DMA
+registers written, the same sentinel waits), every joint's scale and bind translation on the scratchpad, frame A's and B's rotation
+and translation records linked into two lists and blended by +0x44, the key quaternions blended two at a time (linearly when the
+animation does not change, else along the shorter arc and normalised by VRSQRT), the layers (+0x50: each one's records brought by
+their own toSPR transfer, blended by its weight) and the overrides (+0x54: composed, or blended), then each flagged joint's
+quaternion made a matrix (scaled when its +0x1c is set) under its parent's. The VU's arithmetic kept lane by lane (operands and
+results clamped, a multiply-add's product rounded first, the EFU as `vun::vrsqrt`), so the scratchpad is the original's bit for
+bit; VU0's registers and flags are its scratch and not kept (its callers, the chain ports, reload what they read). Kept
+instruction for instruction it was barely faster than the generated function (one function already, its time in the VU0 macro
+ops' flags and clamps, not in the dispatch).
+
+### The poses and the collision tests kept as they are (`src/game/update_pose.cpp`)
+
+Hand-written VU0 code (registers parked in 128-bit halves, the scratchpad's DMA started by its registers and waited for on a
+sentinel word, the EFU's normalisations), kept instruction for instruction by `tools/recomp/port_body.py` as the collision tests
+and the world passes are: one body each instead of the recompiler's split functions and their tail calls through the dispatch,
+and now with the EFU and the ACC forms inline. Their calls to `moby_pose_masked` go straight to the native port. Measured,
+they are no faster than the generated code (below): proved, they wait for the native rewrite `moby_pose_masked` got.
+
+| port | L1 | rac1-native |
+|---|---|---|
+| `moby_pose_local` | 0x30cd20 | moby_pose_eval 0x254b58 |
+| `moby_chain_pose` / `moby_chain_points_pose` | 0x30c158 / 0x30c000 | moby_chain_matrices 0x253fa0 |
+| `moby_grid_move` (+ `grid_bits_free` / `grid_bits_alloc`, its subroutines) | 0x308658 (0x308578 / 0x3085d8) | (moby_grid_move64) |
+| `mobys_in_sphere` | 0x2d68b8 | mobys_in_sphere_v 0x1f2868 |
+| `capsule_collide_v` | 0x2d59d0 | capsule_collide_v 0x1f19a0 |
+| `sphere_mesh_collide` | 0x2d71e0 | 0x1f3170 |
+
+`collision.cpp`'s three tests (ported the same way before) had their EFU and ACC ops still through `rc::cop2` in their source:
+written inline now as well (56 ops; the same forms `cop2_check.py` proves). It was the last of the interpreter under the update.
+
+### The images' table
+
+`tools/recomp/image_table.py` finds them in every level (the front end's moby code is laid out otherwise: they are 0 in its row,
+`NOT_IN`, and not ported there): at their offset from `moby_pose`, `moby_anim_lerp_slots` or `moby_skin` (`AT_OFFSET`, checked by
+their code compared as the other callees'), and `moby_updates` by its call of the queue (`CALL_AT`: the one function in each image
+whose instruction at +0xc calls `moby_visible_queue` and whose code matches level 1's). `TAIL_CALLS` names the functions whose
+jumps out of their extent are tail calls (`moby_anim_advance`'s two), their targets named as callees. 24 functions (the ports',
+their callees') and 11 globals more (`moby_first`, `moby_groups_n`, `moby_group_lists`, `moby_queued_ids`, `anim_sound_frame`, `anim_slot_roots`, `grid_bits`,
+`joint_mask`, `joint_tags`, `grid_query_out`, `coll_mesh`): 136 functions, 178 globals, all found, one address each.
+
+## How they were proved
+
+The scripted run, `RAC2_VCLOCK=1`, the test settings, a fresh copy of the saves each run, the port checker
+(docs/oracle.md, `RAC2_PORT_CHECK`; one call in 3, up to 3,000 cases a port, vsyncs 3,900 .. 5,200; memory, registers, the
+scratchpad's DMA and VU0's memory compared). A port called inside a checked call runs unchecked, and the ports call one another
+straight (not through the checker's trampoline), so they were checked in groups, with `RAC2_GENERATED` keeping the callers that
+would otherwise hide them (the update loop for the queue; the chain ports and the transform for the joints' pose and the grid):
+
+| port | level 1 | level 7 | level 22 |
+|---|---|---|---|
+| moby_updates | 410 / 410 | 1979 / 1979 (every call) | 230 / 230 |
+| moby_visible_queue | 410 / 410 | 405 / 405 | 230 / 230 |
+| moby_anim_advance, moby_transform | 3000 / 3000 each | 3000 / 3000 each | 3000 / 3000 each |
+| moby_transform_kept | 3000 / 3000 | 3000 / 3000 | 685 / 685 |
+| moby_pose_masked (native; toSPR compared) | 2667 / 2667 | 3000 / 3000 | 907 / 907 |
+| moby_chain_pose | 2667 / 2667 | 3000 / 3000 | 907 / 907 |
+| moby_pose_local | 1229 / 1229 | 1212 / 1212 | 237 / 237 |
+| moby_grid_move | 370 / 370 | 468 / 468 | 268 / 268 |
+| mobys_in_sphere | 1196 / 1196 | 794 / 794 | 370 / 370 |
+| capsule_collide_v | 438 / 438 | 287 / 287 | not called |
+| sphere_mesh_collide | 438 / 438 | 287 / 287 | 230 / 230 |
+| vu0_cos, vu0_sin, euler_rows, euler_matrix | 3000 / 3000 each | 3000 / 3000 each | 3000 / 3000 each |
+| coll_tree_walk, segment_collide_v, sphere_collide_v (their EFU inline) | 3000 / 3000 each | 3000 / 3000 each | 3000, 2448, 1442 / as many |
+| moby_chain_points_pose | not called | not called | not called |
+
+The angle program: `RAC2_UPDATE_VU0_CHECK=1`, level 7 to vsync 5,000: more than 524,288 calls (the front end's and the level's),
+every register and flag the same as the generated program's.
+
+**Whole runs** against the build before this work (the same source but for it: the generated copies everywhere, and the
+recompiler's `rc::cop2` for the EFU and ACC forms), `RAC2_RAM_DUMP` at vsyncs 4,400, 5,000 and 5,600 and the published picture
+every 100 vsyncs from 4,000 (`RAC2_DUMP_PICTURE`): levels 1, 7 and 22, the RAM the same byte for byte at every dump and 17 of 17
+pictures the same on each. This covers what the port checker cannot switch off: the recompiler's inline EFU and ACC forms.
+
+## Their time
+
+The game thread's CPU time (`RAC2_SAMPLE_CLOCK=cpu`, new: a sample every 0.5 ms of the thread's own CPU time; with wall time the
+machine's other work, four sessions' builds and runs, made two runs of the same binary differ by a quarter), vsyncs 4,300 ..
+6,000, the samples whose stack holds the level's update driver (L1 0x3656a8, L7 0x365500, L22 0x372c08), the generated copies
+(`RAC2_GENERATED` naming every port of this work) against the ports, in the same binary. Ms of CPU a vsync:
+
+| | level 1 | level 7 | level 22 |
+|---|---|---|---|
+| the update, generated | 1.132 | 1.309 | 0.799 |
+| the update, ported | 1.083 (-4 %) | 1.004 (-23 %) | 0.660 (-17 %) |
+| its mobys' update loop | 0.426 -> 0.379 | 0.687 -> 0.467 | 0.478 -> 0.387 |
+| moby_pose_masked | 0.046 -> 0.021 | 0.155 -> 0.044 | 0.026 -> 0.010 |
+| the angle program (its callers' share) | 0.071 -> 0.070 | 0.117 -> 0.077 | 0.081 -> 0.055 |
+| moby_visible_queue | 0.036 -> 0.018 | 0.040 -> 0.015 | 0.017 -> 0.003 |
+| moby_pose_local, mobys_in_sphere, the two collision tests (kept as they are) | about the same | about the same | about the same |
+
+Both columns already have the recompiler's EFU and ACC forms inline. Before them (the old build, sampled by wall time) the
+interpreter was 4.0 % of level 7's update (503 of 12,481 samples) and 2.8 % of level 1's: the update's whole cut is that much more.
+(Sample counts per function need `addr2line -i`: an inlined callee is otherwise attributed to its own name only, and a port's
+helpers then look like no port's time.)
+
+The profiler's "Game code (EE vsync)" (wall time, 600-vsync windows) moved within the machine's spread: level 7 9.96 / 11.99 ->
+8.02 / 9.47 ms, level 22 7.60 / 14.24 -> 7.30 / 12.16, level 1 11.54 / 12.17 -> 13.76 / 12.42; the update is a sixth of the game
+thread at most, the rest (the frame's drawing, the DMA waits) did not change.
+
+## Not done
+
+- The four kept instruction for instruction (`moby_pose_local`, `mobys_in_sphere`, `capsule_collide_v`, `sphere_mesh_collide`) are
+  no faster than the generated code: their time is in the VU0 macro ops' flags and clamps, as `moby_pose_masked`'s was. They
+  want what it got, a native rewrite (rac1-native's moby_pose_eval, mobys_in_sphere_v and capsule_collide_v are the maps).
+- The angle program on level 1 gains nothing yet: its native form still does every op's flags lane by lane; four lanes with the
+  flags computed once per op (vu_native_fast.h's `fin`) would be the next step. The transform's macro ops likewise.
+- The class update functions (the levels' own code: level 7's 0x3e61e0 and 0x391a68 are most of its update loop), the hero's
+  update and the camera's: game logic per level, each its own port.
+- The libvu0-like helpers (atan2, the matrix product, the rotation) are tiny and called from everywhere: a port reached through
+  the dispatch costs more than the generated function reached by a direct call. They want the recompiler to call a native helper
+  directly instead.
+- The front end's copies (its moby code is laid out otherwise: the table does not find them).

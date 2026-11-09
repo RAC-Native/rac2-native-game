@@ -96,7 +96,11 @@ void sample_thread_named(const char* name) {
     ev.sigev_notify = SIGEV_THREAD_ID;
     ev.sigev_signo = SIGPROF;
     ev._sigev_un._tid = static_cast<pid_t>(syscall(SYS_gettid));
-    if (timer_create(CLOCK_MONOTONIC, &ev, &g_timer) != 0) {
+    // (RAC2_SAMPLE_CLOCK=cpu: every 0.5 ms of the thread's own CPU time instead of wall time, so that other processes' load does not
+    // weigh in: docs/native-update.md's measures)
+    const char* clk = std::getenv("RAC2_SAMPLE_CLOCK");
+    const bool cpu = clk != nullptr && std::strcmp(clk, "cpu") == 0;
+    if (timer_create(cpu ? CLOCK_THREAD_CPUTIME_ID : CLOCK_MONOTONIC, &ev, &g_timer) != 0) {
         std::fprintf(stderr, "[sample] timer_create failed\n");
         return;
     }
@@ -105,7 +109,8 @@ void sample_thread_named(const char* name) {
     its.it_value.tv_nsec = 500000;
     timer_settime(g_timer, 0, &its, nullptr);
     std::atexit(write_out);
-    std::fprintf(stderr, "[sample] sampling the thread \"%s\" every 0.5 ms from vsync %llu into %s\n", name, static_cast<unsigned long long>(g_from), path);
+    std::fprintf(stderr, "[sample] sampling the thread \"%s\" every 0.5 ms (%s) from vsync %llu into %s\n", name, cpu ? "of its CPU time" : "of wall time",
+                 static_cast<unsigned long long>(g_from), path);
 }
 #else
 void sample_thread_named(const char*) {}
