@@ -1524,3 +1524,51 @@ level23 0x002ec348  # the sphere against the collision mesh (rac1 0x1f3170): src
 level24 0x002e0a30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
 level25 0x002f4b30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
 level26 0x002e20b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+same level01 0x002e3470  # vec3_add, in every level and the front end: src/game/vu0_helpers.cpp
+same level01 0x002e3488  # vec3_add into a1: src/game/vu0_helpers.cpp
+same level01 0x002e34a0  # vec3_sub: src/game/vu0_helpers.cpp
+same level01 0x002e34b8  # vec3_lerp: src/game/vu0_helpers.cpp
+same level01 0x002e34e0  # vec3_scale: src/game/vu0_helpers.cpp
+same level01 0x002e34f8  # vec3_scale into a1: src/game/vu0_helpers.cpp
+same level01 0x002e3510  # vec4_scale: src/game/vu0_helpers.cpp
+same level01 0x002e3528  # vec4_mul: src/game/vu0_helpers.cpp
+same level01 0x002e3540  # vec3_div: src/game/vu0_helpers.cpp
+same level01 0x002e3560  # vec3_dot: src/game/vu0_helpers.cpp
+same level01 0x002e3588  # vec3_cross: src/game/vu0_helpers.cpp
+same level01 0x002e35a0  # vec3_length: src/game/vu0_helpers.cpp
+same level01 0x002e35d0  # vec2_length: src/game/vu0_helpers.cpp
+same level01 0x002e35f8  # vec3_length_sq: src/game/vu0_helpers.cpp
+same level01 0x002e3618  # vec3_dist: src/game/vu0_helpers.cpp
+same level01 0x002e3650  # vec2_dist: src/game/vu0_helpers.cpp
+same level01 0x002e3918  # mat4_apply: src/game/vu0_helpers.cpp
+same level01 0x002e3940  # mat4_apply4: src/game/vu0_helpers.cpp
+front 0x00283248  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level00 0x002ee7a8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level01 0x002e3b10  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level02 0x002f2648  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level03 0x002ef670  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level04 0x0030f468  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level05 0x00306cd0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level06 0x0032dc80  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level07 0x002e49c8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level08 0x002fa490  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level09 0x002eab28  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level10 0x003091e8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level11 0x00300bd0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level12 0x002f2000  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level13 0x002f8df8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level14 0x002f62f0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level15 0x003072d0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level16 0x002e7b60  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level17 0x002ef590  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level18 0x00308fb0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level19 0x002ebfe0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level20 0x00302920  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level21 0x002f5508  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level22 0x002f4138  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level23 0x002f8818  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level24 0x002ecee8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level25 0x003012a0  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+level26 0x002ee9c8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+same level01 0x002e4000  # mat3_mul: src/game/vu0_helpers.cpp
+same level01 0x002e4050  # mat4_mul: src/game/vu0_helpers.cpp

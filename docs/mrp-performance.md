@@ -598,3 +598,31 @@ RAC1 builds alongside: the absolute numbers are lower than the idle sweep above;
 The VU1 stage is the busiest thread on no level any more (level 21 was its). What binds now: the MRP reader on levels 1, 3, 4, 12, 17,
 the game's thread on 2, 5, 6, 9, 21, the GPU on the rest. Single runs on a loaded machine: drops like level 14's are within its noise
 (the round-2 sweep's pairs moved by as much).
+
+## The game's thread on levels 2, 5, 9, 21: the update's VU0 code native (2026-11-10)
+
+On the levels where the game's thread is the busiest (above), its own CPU (`RAC2_SAMPLE_CLOCK=cpu`, vsyncs 4,300 .. 5,410) is
+4.9 .. 5.4 ms a vsync: the frame's drawing 47 .. 60 % (render_frame), the DMA end handler's transport 13 .. 38 % (dma_send; on
+level 5 most of it runtime/mrp's tfrag_direct_tag and world_direct_chain, about 3 % of the thread vectors resized and
+zero-filled), the update 10 .. 24 %. (The profiler's "busy" for that thread, 9 .. 12 ms, is wall time: the thread is preempted on
+the loaded machine.) The update's hottest generated code was VU0 code: the angle program's Euler rows (0.7 .. 3.1 % of the
+thread), the engine's small VU0 helpers (vector length, add, sub, scale, matrix times vector, matrix product, atan2: 2.4 .. 5.9 %,
+the drawing's calls included), the capsule test. docs/native-update.md, "Fourth round": the angle program on four lanes, the
+capsule and 21 helpers native (proved against the generated code call by call; EE memory and pictures the same as polish's on
+levels 1, 7, 21 at 3,000 / 3,600 / 3,900, EE memory on levels 2 and 5 at 4,600 / 5,000).
+
+Back to back, polish 52625d5 -> this branch (5120 x 1440, the scripted run; the machine loaded):
+
+| | level 2 | level 5 | level 9 | level 21 |
+|---|---|---|---|---|
+| the game thread's CPU, ms a vsync | 5.39 -> 5.49 | 5.26 -> 5.15 | 5.33 -> 4.74 | 5.50 -> 5.80 |
+| of it the ported code (euler rows, helpers, capsule) | 0.364 -> 0.277 | 0.386 -> 0.266 | 0.264 -> 0.172 | 0.120 -> 0.102 |
+| the update driver | 1.322 -> 1.222 | 0.527 -> 0.430 | 1.045 -> 0.915 | 0.792 -> 0.852 |
+| the game thread busy (profiler, ms a host frame), 4,801 .. 5,400 | 11.0 -> 10.4 | 11.5 -> 11.5 | 10.6 -> 9.3 | 12.1 -> 12.6 |
+| vsyncs a second, 4,201 .. 4,800 | 75.9 -> 74.7 | 65.1 -> 77.2 | 66.5 -> 75.7 | 54.7 -> 56.2 |
+| vsyncs a second, 4,801 .. 5,400 | 74.2 -> 85.4 | 65.8 -> 73.2 | 56.2 -> 78.3 | 47.3 -> 49.3 |
+
+The ported code is 0.09 .. 0.12 ms a vsync cheaper on levels 2, 5, 9 (2 % of the thread); the totals and the vsyncs a second move
+more than that between the two runs of a pair (the untouched dma_send by up to 13 %): within the load's noise. What is left of the
+thread is the drawing's: the next cuts there are the MRP's (moby_skin_all 12 .. 20 %, the DMA end transport, world_tie_lighting
+with VU0's micro program interpreted under it on level 2).

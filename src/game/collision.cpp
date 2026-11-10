@@ -5,7 +5,7 @@
 // Hand-written VU0 macro code with its own register conventions (the tree walk keeps its state in t8, v0, v1; the tests use the
 // scratchpad, its DMA registers and VU0's registers across their blocks), kept instruction for instruction from RC2's generated
 // code (tools/recomp/port_body.py): the same results bit for bit. The tests themselves are C++ on four lanes now
-// (collision_native.cpp); what is left here: the tree walk (capsule_collide_v's, update_pose.cpp) and the sphere test as it was,
+// (collision_native.cpp); what is left here: the tree walk (coll_tree_walk's) and the sphere test as it was,
 // for its flags & 0x40 calls (every triangle touched listed: their stores keep registers the native one does not).
 #include "game/image_table.h"
 #include "game/ports.h"
