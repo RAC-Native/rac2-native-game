@@ -1,6 +1,8 @@
 // The moby program's draw without clipping (docs/mrp.md): VU1, program 7cd6461a1108d0ef (micro images 06ed22432b54ec4b /
 // 9292219a28496d1b), start 0x00e (B 0x25c .. 0x399, the end 0x0e5 .. 0x0ed). Proved by RAC2_VU1_HAND_VERIFY=1 against the
-// generated port of the original.
+// generated port of the original -- with the skinning run (RAC2_MOBY_SKIP=0, or the replica's frame): with it skipped, a skipped
+// moby's part gets fill_unwritten's fixed pattern in place of its vertices, never written, before the template (level 1 to vsync
+// 1,500: 527 of 1,958 runs differ, in those positions and colours and the packets made from them; 0 with the skinning run).
 //
 // A moby is sent to VU1 as chunks. A chunk (at B = XTOP - 0x164 in the program's addressing) holds:
 //
@@ -755,6 +757,7 @@ void learn(const VUState& s, uint32_t b, const Template& t, uint64_t key, uint32
     dt->q_same = true;
     for (size_t k = 1; k < t.occ.size(); ++k) dt->q_same = dt->q_same && dt->stq[k * 3 + 2] == dt->stq[2];
     dt->consts = consts_hash(s, b);
+    dt->winding = qw(s, b + kHead)[0];
     mrp::moby_direct_learn(key, std::move(dt));
 }
 // (a moby let through VU1 with its chunks' keys) the chunk's template learnt for its key
@@ -893,6 +896,69 @@ std::shared_ptr<const std::vector<uint32_t>> direct_geom(const mrp::MobyDirectTe
     list.push_back({part, g});
     return g;
 }
+// (a clipping chunk drawn from its record's vertices) occurrence k's flags as 0x00a works it out: its first two vertices row 3 first, x y z
+// after; the others x y z, row 3 last; s t q times Q once
+inline uint8_t clip_flags(size_t k) { return k < 2 ? mrp::kMobyXyzFirst : mrp::kMobyRow3Last; }
+// (a clipping chunk drawn from its record's vertices, moby_direct.h kDirectData at 0x00a) the triangles 0x00a does not draw, a bit each in
+// the order of the template's plan's triangles (gs_core's references): with a winding that never culls by facing, 0x00a draws a strip's
+// triangle as 0x00e does unless a vertex of it lies outside the box B+650 scales the clip vector to (CLIP against its w); then its clipper
+// takes it, and rejects it when its three vertices lie outside one plane of the box B+649 scales that to -- the others it clips and
+// draws, as the GPU clips them here. Each occurrence worked out as the program does (clip_flags). True when any is culled (`cull` empty
+// otherwise); `inside`: no vertex outside the B+650 box (none clipped either)
+bool clip_culled(const mrp::TieDraw& d, const uint32_t* k21, const uint32_t* k28, std::vector<uint32_t>& cull, bool& inside) {
+    cull.clear();
+    inside = true;
+    const mrp::TieTemplate& mt = *d.t;
+    const mrp::TiePlan& pl = mt.plan;
+    const size_t n = std::min<size_t>(mt.nocc, d.mv.size() / 8);
+    thread_local std::vector<uint8_t> f21, f28;
+    f21.assign(n, 0);
+    f28.assign(n, 0);
+    const I4 s21 = cop4(_mm_loadu_si128(reinterpret_cast<const __m128i*>(k21)));
+    const I4 s28 = cop4(_mm_loadu_si128(reinterpret_cast<const __m128i*>(k28)));
+    auto clip = [](I4 v) {  // (CLIP's judgment: +x -x +y -y +z -z against |w|)
+        const float w = std::fabs(cop(mrp::tie_lane(v, 3)));
+        uint8_t f = 0;
+        for (int l = 0; l < 3; ++l) {
+            const float x = cop(mrp::tie_lane(v, l));
+            if (x > w) f |= static_cast<uint8_t>(1u << (2 * l));
+            if (x < -w) f |= static_cast<uint8_t>(2u << (2 * l));
+        }
+        return f;
+    };
+    bool any = false;
+    for (size_t k = 0; k < n; ++k) {
+        float q;
+        const I4 pp = mrp::moby_through(d.m, d.num, clip_flags(k), _mm_loadu_si128(reinterpret_cast<const __m128i*>(&d.mv[k * 8])), q);
+        const I4 c = mrp::tie_clampv(vmul(cop4(pp), s21));
+        f21[k] = clip(c);
+        if (f21[k] != 0) {
+            f28[k] = clip(mrp::tie_clampv(vmul(cop4(c), s28)));
+            any = true;
+        }
+    }
+    if (!any) return false;
+    inside = false;
+    bool culled = false;
+    uint32_t tri = 0;
+    for (const mrp::TieGroup& g : pl.groups) {
+        const bool strip = (g.prim & 7) == 4;
+        for (uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) {
+            const mrp::TieStrip& sp = pl.strips[si];
+            const uint16_t* ix = &pl.vidx[sp.first];
+            const uint32_t ntri = strip ? sp.n - 2 : sp.n / 3;
+            for (uint32_t t = 0; t < ntri; ++t, ++tri) {
+                const uint32_t i = strip ? t : 3 * t;
+                const uint32_t a = ix[i] & 0x7fffu, b = ix[i + 1] & 0x7fffu, e = ix[i + 2] & 0x7fffu;
+                if (a >= n || b >= n || e >= n || (f21[a] | f21[b] | f21[e]) == 0 || (f28[a] & f28[b] & f28[e]) == 0) continue;
+                if (cull.size() <= tri / 32) cull.resize(tri / 32 + 1, 0);
+                cull[tri / 32] |= 1u << (tri % 32);
+                culled = true;
+            }
+        }
+    }
+    return culled;
+}
 void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
     uint64_t mp;
     uint32_t n, shadow_flag;
@@ -970,7 +1036,7 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
             _mm_storeu_si128(reinterpret_cast<__m128i*>(r.off), cs.off);
             const uint32_t* cst = ch.nstq != 0 ? chunk_verts[ci] + (ch.nverts != 0 ? size_t{ch.nverts} * 4 : 0) : nullptr;
             for (size_t k = 0; k < dt->vert.size(); ++k)
-                r.stq.insert(r.stq.end(), {dt->flags[k], cst != nullptr ? cst[(dt->vert[k] - 1u) * 2] : dt->stq[k * 3],
+                r.stq.insert(r.stq.end(), {ch.start == 0x00a && !r.native ? clip_flags(k) : dt->flags[k], cst != nullptr ? cst[(dt->vert[k] - 1u) * 2] : dt->stq[k * 3],
                                            cst != nullptr ? cst[(dt->vert[k] - 1u) * 2 + 1] : dt->stq[k * 3 + 1], dt->stq[k * 3 + 2]});
             if (r.native) {
                 r.geom.resize(dt->vert.size() * 8);
@@ -1073,6 +1139,28 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
             ++counts.native;
             if (ch.repeat != 0) ++counts.repeats;
             if (ch.start == 0x00a) ++counts.clip;
+        } else if (ch.start == 0x00a) {  // (a clipping chunk drawn from the chain's vertices: no pose; as 0x00a draws it, clip_culled)
+            auto c = std::make_shared<mrp::MobyNativeChunk>();
+            c->part = ch.part;
+            c->parts = static_cast<uint32_t>(m->part_count());
+            c->clip = true;
+            std::memcpy(c->clip_scale, qw(s, b + 650), 16);
+            c->fog_vertex = true;
+            c->fog_least = qw(s, b + kAdTag)[0];
+            for (size_t k = 0; k < no; ++k) d.mv[k * 8 + 3] = clip_flags(k);
+            if (clip_culled(d, qw(s, b + 650), qw(s, b + 649), c->cull, c->inside)) ++counts.clip_culled;
+            if (!c->inside) ++counts.clip_clipped;
+            d.native = std::move(c);
+            ++counts.clip_data;
+            // (the records after it tagged as VU1's start of 0x00a left them: moby_put stamps each with the program started last, and
+            // the GS stage's runs are told apart by it)
+            static const uint32_t prog = [] {
+                for (uint32_t k = 0; k < vu1::kStatProgs; ++k)
+                    if (vu1::program_hash(k) == 0x7cd6461a1108d0efull) return k;
+                return 0u;
+            }();
+            vu1::g_last_start = 0x00a;
+            if (prog != 0) vu1::g_last_prog = prog;
         }
         mrp::g_moby_sink(d);
         g_records.fetch_add(1, std::memory_order_relaxed);

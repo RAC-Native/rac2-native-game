@@ -170,15 +170,21 @@ struct TieDraw {
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
 const std::vector<uint32_t>& tie_col(const TieDraw& d);
 // A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
-// rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)
-// times Q -- twice when `flags` & 2. The rows as operands, row 3 clamped (TieRows), `off` an operand.
-enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2 };
+// rows (x y z first when `flags` & 1, else z y x; `flags` & 4: x y z, row 3 last -- the clipping program 0x00a's, past a chunk's first
+// two vertices), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12) times Q -- twice when `flags` & 2. The rows
+// as operands, row 3 clamped (TieRows), `off` an operand.
+enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2, kMobyRow3Last = 4 };
 // (moby_vertex's first half: the position through the rows, Q = num / w)
 inline vun::I4 moby_through(const TieRows& m, uint32_t num, uint8_t flags, vun::I4 pos, float& q) {
     using namespace vun;
     const I4 p = cop4(tie_clampv(_mm_castps_si128(_mm_cvtepi32_ps(pos))));
     I4 acc = m.r3c, pp;
-    if ((flags & kMobyXyzFirst) != 0) {
+    if ((flags & kMobyRow3Last) != 0) {
+        acc = tie_clampv(vmul(m.r0, VUN_BC(p, 0)));
+        acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
+        acc = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+        pp = tie_clampv(vadd(acc, m.r3c));
+    } else if ((flags & kMobyXyzFirst) != 0) {
         acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
         acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
         pp = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));

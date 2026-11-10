@@ -233,7 +233,7 @@ void moby_native_report() {
                  "[mrp-mobys] %llu marks; %llu chunks: %llu drawn natively (%llu of them clipping starts), left to the records: %llu outside a "
                  "marked moby, %llu of a moby without its pose (a shadow mesh's record, or not skinned), %llu past its parts, %llu a part not resolved, %llu no template; "
                  "%llu occurrences not sent by their part (VU1's memory's); %llu not drawn (the skinning skipped, not resolved); a skipped moby's chunks "
-                 "past its parts %llu, between them %llu; parts sent again %llu\n",
+                 "past its parts %llu, between them %llu; parts sent again %llu; clipping chunks drawn from the chain's vertices %llu (%llu with a vertex to clip, %llu with triangles 0x00a's clipper rejects)\n",
                  static_cast<unsigned long long>(c.marks.load()), static_cast<unsigned long long>(c.chunks.load()),
                  static_cast<unsigned long long>(c.native.load()), static_cast<unsigned long long>(c.clip.load()),
                  static_cast<unsigned long long>(c.no_moby.load()), static_cast<unsigned long long>(c.no_pose.load()),
@@ -241,7 +241,8 @@ void moby_native_report() {
                  static_cast<unsigned long long>(c.unresolved.load()), static_cast<unsigned long long>(c.no_template.load()),
                  static_cast<unsigned long long>(c.from_memory.load()), static_cast<unsigned long long>(c.dropped.load()),
                  static_cast<unsigned long long>(c.past_skipped.load()), static_cast<unsigned long long>(c.other_skipped.load()),
-                 static_cast<unsigned long long>(c.repeats.load()));
+                 static_cast<unsigned long long>(c.repeats.load()), static_cast<unsigned long long>(c.clip_data.load()), static_cast<unsigned long long>(c.clip_clipped.load()),
+                 static_cast<unsigned long long>(c.clip_culled.load()));
 }
 
 }  // namespace rac2::mrp
