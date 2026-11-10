@@ -106,6 +106,11 @@ struct MobyNativeChunk {
     bool skipped = false;          // (its record's skinning skipped: the record's vertices never written)
     bool clip = false;  // (the clipping start 0x00a's chunk: its vertices may lie behind the camera, clipped by the GPU)
     uint32_t clip_scale[4] = {};  // (a clipping chunk's: B+650, the clip vector's scale -- 0x00a clips |x k.x|, |y k.y|, |z k.z| to |w k.w|)
+    // (a clipping chunk drawn from the chain's vertices, moby_direct.h: 0x00a's fog per vertex -- its w plus the offset's, between B+647.x,
+    // `fog_least`, and 255 -- and the triangles 0x00a does not draw, a bit each in the order of its template's plan's triangles -- empty: none)
+    bool fog_vertex = false;
+    uint32_t fog_least = 0;
+    std::vector<uint32_t> cull;
     // per occurrence its slot's geometry (MobyNativeSlot::geom), shared by the chunks of a part drawn with the same template
     std::shared_ptr<const std::vector<uint32_t>> geom_shared;
     const std::vector<uint32_t>& geom() const {
@@ -159,6 +164,7 @@ struct MobyNativeCounts {
     std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, from_memory{0}, dropped{0}, unresolved{0}, no_template{0};
     std::atomic<uint64_t> past_skipped{0}, other_skipped{0};  // (of no_part: a skipped moby's chunks past its parts, and between them)
     std::atomic<uint64_t> repeats{0};  // (chunks drawn natively as a part sent again: of native)
+    std::atomic<uint64_t> clip_data{0}, clip_culled{0};  // (clipping chunks drawn from the chain's vertices, moby_direct.h: not of native; with triangles culled)
 };
 MobyNativeCounts& moby_native_counts();
 void moby_native_report();

@@ -1760,6 +1760,9 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         // the moby's pose (below) and the geometry's places, bit 0 of its w a clipping chunk. Lit on the GPU instead -- caps_.moby_light,
         // a device without the MRP's native mobys --: the same bit, then the light rows and the entries)
         const mrp::MobyNativeChunk* nat = d.native.get();
+        // (a clipping chunk drawn from its record's vertices -- moby_direct.h kDirectData at 0x00a: native data without a pose --: its
+        // clip scale in a quadword of its own, after the rest)
+        const mrp::MobyNativeChunk* clip = nat != nullptr && nat->clip ? nat : nullptr;
         if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom().size() < n * 8)) nat = nullptr;
         std::uint32_t skin_at = 0;
         if (nat != nullptr) {
@@ -1792,7 +1795,8 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         }
         const bool lit = nat == nullptr && d.lit != nullptr && caps_.moby_light;
         const std::size_t ne = lit ? d.lit->nrm.size() / 4 : 0;
-        const std::uint64_t bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 1 + 2 * n : 0) + (lit ? 8 + ne : 0)) * 16;
+        const bool clip_own = clip != nullptr && nat == nullptr;  // (then its fog's least after the scale)
+        const std::uint64_t bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 1 + 2 * n : 0) + (lit ? 8 + ne : 0) + (clip_own ? 2 : 0)) * 16;
         if (s.tie_off + bytes > s.tie_inst->size || d.mv.size() < n * 8 || d.col.size() < n) return UINT32_MAX;
         const std::vector<std::uint32_t>& col = lit || nat != nullptr ? d.col : mrp::tie_col(d);
         std::uint8_t* q = s.tie_inst->ptr + s.tie_off;
@@ -1802,8 +1806,10 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 48), d.m.r3c);
         const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
         const std::uint32_t geom_at = static_cast<std::uint32_t>(index + 7 + 2 * n + (n + 3) / 4);  // (natively: the geometry; lit: the light rows)
+        const std::uint32_t clip_at = static_cast<std::uint32_t>(geom_at + (lit ? 8 + ne : 0));  // (clip_own: the clip scale)
         const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u | (nat != nullptr || lit ? 0x40000000u : 0u), static_cast<std::uint32_t>((index + 7 + 2 * n) * 4),
-                                    d.fog_adc, nat != nullptr ? skin_at : lit ? geom_at : 0, nat != nullptr ? geom_at : 0, nat != nullptr && nat->clip ? 1u : 0u};
+                                    d.fog_adc, nat != nullptr ? skin_at : lit ? geom_at : 0, nat != nullptr ? geom_at : clip_own ? clip_at : 0,
+                                    clip != nullptr ? 1u | (clip_own && clip->fog_vertex ? 2u : 0u) : 0u};
         std::memcpy(q + 64, h, 16);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
         std::memcpy(q + 96, h + 4, 16);
@@ -1819,6 +1825,11 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
             std::uint8_t* l = s.tie_inst->ptr + static_cast<std::uint64_t>(geom_at) * 16;
             std::memcpy(l, d.lit->light, 128);
             std::memcpy(l + 128, d.lit->nrm.data(), ne * 16);
+        }
+        if (clip_own) {
+            const std::uint32_t least[4] = {clip->fog_least, 0, 0, 0};
+            std::memcpy(s.tie_inst->ptr + std::size_t{clip_at} * 16, clip->clip_scale, 16);
+            std::memcpy(s.tie_inst->ptr + std::size_t{clip_at} * 16 + 16, least, 16);
         }
         s.tie_off += bytes;
         s.tie_serial = d.serial;
@@ -2945,8 +2956,31 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         }
         // vertices [v0, v1) handed on, written in place (false: no room): per vertex its instance's record and its vertex (a moby
         // chunk's: its occurrence | ADC << 15) | its colour's << 16
+        // (a clipping chunk drawn from its record's vertices: the triangles 0x00a's clipper rejects, MobyNativeChunk::cull, left out)
+        const std::vector<std::uint32_t>* cull = d.native != nullptr && !d.native->cull.empty() ? &d.native->cull : nullptr;
+        const std::uint32_t tri0 = gr.first / 3;
+        auto culled = [&](std::uint32_t t) {
+            const std::uint32_t x = tri0 + t;
+            return x / 32 < cull->size() && (((*cull)[x / 32] >> (x % 32)) & 1u) != 0;
+        };
         auto emit = [&](std::uint32_t v0, std::uint32_t v1) {
             if (v1 <= v0) return true;
+            if (cull != nullptr) {
+                std::uint32_t kept = 0;
+                for (std::uint32_t v = v0; v < v1; v += 3) kept += culled(v / 3) ? 0 : 3;
+                if (kept == 0) return true;
+                auto* cb = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, kept, unit));
+                if (cb == nullptr) return false;
+                for (std::uint32_t v = v0; v < v1; v += 3) {
+                    if (culled(v / 3)) continue;
+                    for (std::uint32_t j = v; j < v + 3; ++j) {
+                        const std::uint32_t r[3] = {ib, vr[j], chk ? static_cast<std::uint32_t>(chk0 + j + 1) : 0u};
+                        std::memcpy(cb, r, unit);
+                        cb += unit;
+                    }
+                }
+                return true;
+            }
             auto* ob = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, v1 - v0, unit));
             if (ob == nullptr) return false;
             if (unit == 8) {

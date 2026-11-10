@@ -33,6 +33,9 @@ struct MobyDirectTemplate {
     std::vector<uint32_t> stq;  // three words an occurrence
     bool q_same = false;        // (every occurrence's q the same: the mask's, as an UNPACK of s t from the chain leaves it)
     uint64_t consts = 0;        // (the chunk's tags and constants, B+647 .. 652, when it was learnt: testing)
+    // (its index block's B+657.x: 0x00a's winding -- 0 or 2, or a positive even value its A+D list's entries bring there, culls the strips'
+    // triangles by their facing on the screen; a negative one never does)
+    uint32_t winding = 0;
     // (a chunk whose walk reads an A+D list beyond its index block: the list's quadwords -- `nad` from `ad0`, past TOPS -- as they were
     // when it was learnt, and where the template's packet holds their data: per quadword of `mt->skel` whose first two words a list
     // quadword's were, those quadwords (one or more: the list may hold the same data twice). A list of the same shape whose data are
@@ -99,6 +102,10 @@ struct MobyDirectCursor {
 
 // RAC2_MRP_MOBYS_DIRECT: 1 (the default with the native mobys and the skinning skipped) the mobys straight from the chain; 0 as before
 bool moby_direct_on();
+// RAC2_MRP_MOBYS_CLIP_DIRECT: 1 (the default) a clipping chunk not drawn natively (kDirectData at start 0x00a: a shadow mesh's, a record
+// the game's code skins) whose winding never culls by facing drawn from the chain's vertices with 0x00e's template, as 0x00a draws it: its
+// fog per vertex, the triangles its clipper rejects not drawn, the others clipped by the GPU; 0 handed on to VU1 (the cursor), as before
+bool moby_direct_clip_on();
 
 }  // namespace rac2::mrp
 

@@ -250,6 +250,11 @@ bool moby_direct_on() {
     return on;
 }
 
+bool moby_direct_clip_on() {
+    static const bool on = std::getenv("RAC2_MRP_MOBYS_CLIP_DIRECT") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBYS_CLIP_DIRECT")) != 0;
+    return on;
+}
+
 void moby_direct_install_game(const MobyDirectGame& g) { g_game = g; }
 void moby_direct_install_put(void (*put)(const void* item, uint32_t qwc)) { g_put = put; }
 
@@ -313,6 +318,7 @@ uint32_t moby_direct_chain(uint32_t tadr) {
     for (uint32_t i = 0; in_chain(a); ++i) {
         const int half = static_cast<int>(i & 1);
         uint32_t nverts = 0, cls = 0, cls_qwc = 0, start = 0, pos_at = 0, col_at = 0, stq_at = 0;
+        int pos_tag = -1, col_tag = -1;  // (their tags, of chunk_tags)
         bool pos = false, col = false, stq = false;
         const size_t item_before = item.size();
         const uint32_t entries_before = entries;
@@ -328,9 +334,11 @@ uint32_t moby_direct_chain(uint32_t tadr) {
                 nverts = (c3 >> 16) & 0xff;
                 pos = true;
                 pos_at = t.data();
+                pos_tag = static_cast<int>(chunk_tags.size()) - 1;
             } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x6e00c061u && ((c3 >> 16) & 0xff) == nverts && !col) {  // (the colours: V4-8 at 0x61)
                 col = true;
                 col_at = t.data();
+                col_tag = static_cast<int>(chunk_tags.size()) - 1;
             } else if (c2 == 0 && (c3 & 0xff00ffffu) == 0x750080c2u && ((c3 >> 16) & 0xff) == nverts && pos && !stq) {  // (s t: masked V2-16 at 0xc2)
                 stq = true;
                 stq_at = t.data();
@@ -400,9 +408,11 @@ uint32_t moby_direct_chain(uint32_t tadr) {
         const bool native = m->skin != nullptr && p != nullptr && p->ok && dt->max_vert <= p->slots.size();
         if (native && static_cast<size_t>(pk) < m->sent.size() && dt->max_vert > m->sent[static_cast<size_t>(pk)]) return refuse(7, tadr);  // (VU1's memory's)
         ch.kind = native ? kDirectPart : pk >= 0 && m->skipped ? kDirectDropped : kDirectData;
-        // (a clipping start not drawn natively: the generated program clips it on VU1 -- the chunk handed on as the chain has it, the
-        // VU1 stage's cursor set before it as the moby's mark and its starts before would have left it)
-        if (start == 0x00a && ch.kind == kDirectData) {
+        // (a clipping start not drawn natively -- a shadow mesh's chunk, a record the game's code skins --: drawn from the chain's
+        // vertices as 0x00e's are, as 0x00a draws them (moby_direct_clip_on), when its winding never culls by facing; else the generated
+        // program clips it on VU1 -- the chunk handed on as the chain has it, the VU1 stage's cursor set before it as the moby's mark and
+        // its starts before would have left it)
+        if (start == 0x00a && ch.kind == kDirectData && (!moby_direct_clip_on() || static_cast<int16_t>(dt->winding) >= 0)) {
             if (++g_stats.why[8], m->has_ram_head()) return refuse(10, tadr);  // (part_of_chunk's index blocks seen: VU1's own)
             item.resize(item_before);
             entries = entries_before;
@@ -413,6 +423,14 @@ uint32_t moby_direct_chain(uint32_t tadr) {
             ++entries;
             for (const Tag& t : chunk_tags) add_vif(t);
             continue;
+        }
+        // (a clipping chunk drawn from the chain's vertices: VU1's memory as before, when VU1 drew it -- its positions and colours unpacked
+        // there, which a moby after it through VU1 reads for a vertex its part does not send, MobyNativeSlot::kFromMemory)
+        const bool clip_data = start == 0x00a && ch.kind == kDirectData;
+        if (clip_data) {
+            if (m->has_ram_head()) return refuse(10, tadr);  // (part_of_chunk's index blocks seen: VU1's own, as before)
+            add_vif(chunk_tags[static_cast<size_t>(pos_tag)]);
+            add_vif(chunk_tags[static_cast<size_t>(col_tag)]);
         }
         thread_local std::vector<uint32_t> verts;
         verts.clear();
@@ -458,6 +476,15 @@ uint32_t moby_direct_chain(uint32_t tadr) {
                 }
         }
         add_chunk(ch, adw, verts);
+        // (and the VU1 stage's moby cursor after it as VU1's start of it left it: the starts after the moby through VU1 -- the effects the
+        // draw lists send through the moby program -- are told by it)
+        if (clip_data) {
+            const uint32_t cur[8] = {2, 1, 0, 0, next_part, i + 1, 0, 0};
+            const size_t at = item.size();
+            item.resize(at + 32);
+            std::memcpy(item.data() + at, cur, 32);
+            ++entries;
+        }
     }
     if (in_chain(a)) return refuse(9, tadr, tag_at(a).q);
     if (all && max_direct >= 0 && g_stats.direct >= static_cast<uint64_t>(max_direct)) return tadr;
