@@ -133,6 +133,74 @@ of the pixels off by more than 8; in every crop of the worst tiles the differenc
 of smoke where the replica's were flat (the blaster's muzzle flash on level 1, the lamps' halos on level 4, an explosion's fire and
 smoke on Aranos at 6,150 and 6,450). Nothing moved; level 22's frames have no billboards in view.
 
+## The particles from their records (2026-11-09)
+
+`RAC2_MRP_FX_PARTICLES=1` (the default with the MRP's 2D reader) / `0` (the particle program's generated port, as before) /
+`check` (testing). `runtime/mrp/fx_particles.h`, `src/game/vu1_particles.cpp`, the reader's side in `runtime/mrp/chain_2d.cpp`.
+
+### The particle program
+
+`particles_draw` (level 1's 0x325b58) culls the particles (64-byte records), sorts them into depth buckets on the scratchpad and
+writes, per particle, a record of 4 to 6 quadwords for the particle VU1 program (`fe3067f86e1fab03`, micro image
+`9c64d89c6204c25c`: docs/mrp.md's table), in batches of up to 0x700 bytes (each a DMA tag with an UNPACK, then MSCAL 0x15). The
+program's start 0 loads its constants (the projection's rows, the depth scale, the screen's centre, the billboards' aspect, the
+corners' STQ, a GIF tag per kind, the ALPHA / TEX0 A+D writes); start 0x15 draws a batch: per record a GIF packet, the batch's
+packets kicked at once. A record's kind is its first quadword's w:
+
+| kind | record | the program's packet |
+|---|---|---|
+| 0, a billboard | place, colour, half sizes (Q already in), TEX0 + ALPHA | ALPHA, TEX0, RGBAQ, a strip of 4 ST / XYZF2: the projected place ± the sizes (y by the aspect) and ± their quarter turn |
+| 1, a quad in the world | place, colour, an offset, TEX0 + ALPHA | ALPHA, TEX0, 4 ST(Q) / RGBAQ / XYZF2: the place ± the offset and its quarter turn, each corner projected (perspective-correct STQ) |
+| -1, a line | two places, two colours | ALPHA 0x44, 2 RGBAQ / XYZF2 |
+| -2, a streak | two places, an offset (scaled by the second place's w), two colours, TEX0 + ALPHA | ALPHA, TEX0, RGBAQ, 2 ST / XYZF2, RGBAQ, 2 ST / XYZF2 |
+
+There is no clipping in the program: the EE's cull leaves only particles whose place is in front.
+
+### What the native path does
+
+A hand port of start 0x15 (`vu1_particles`, docs/mrp.md's "Hand ports") reads the batch's records in VU memory where the VIF
+unpacked them and works each particle's vertices out with the VU's arithmetic (`vu_lanes.h`: operands and results clamped,
+single rounding, no fused multiply-add; the divisions as the EFU's), leaving every register as the program leaves it. With the
+MRP's 2D reader it builds no packet and kicks nothing: it hands the batch's particles (`mrp::FxParticle`: the PRIM, the ALPHA and
+TEX0 writes, the colours, ST and XYZF2 words) to the GS stage (`Stage::kParticles`), where the reader makes each particle's register
+writes in its packet's order through the code that reads a packet's quadwords (`packed()`), with the kick's marks (PATH1, the
+program's start, the effect producer). The primitives are the kick's, so everything after them is as before: the wide view's
+billboards (`Gs::sink_prim`), the textures, the drawing.
+
+What still runs: particles_draw itself (the game's code, its records and buckets), the VIF's unpack of the records into VU memory
+(the batches' DMA), start 0 (the constants, once a frame). Without the reader (`RAC2_RENDERER=replica`, `RAC2_MRP_CHAIN=replica`)
+the generated port runs as before; with `RAC2_VU1_HAND_VERIFY=1` the hand port writes the program's packet and kicks it, for the
+verify.
+
+### How it was checked
+
+All against polish b054b6c's build, 2560 x 720, the standard pad script (vsyncs 3,300 .. 4,500: level 1's blaster fire, then the
+warp's level):
+
+- **The hand port** (`RAC2_VU1_HAND_VERIFY=1`, level 1 to vsync 4,300): 8,037 batches, the packet, the data memory, every vi and
+  every vf register the same as the generated port's: 0 different.
+- **The reader's side** (`RAC2_MRP_FX_PARTICLES=check`, level 1): the 242,106 primitives the reader made from the program's kicks
+  compared with those of the particles' records (the state emit gives them, their vertices): 0 different. (Its first run found the
+  packets' vertex register: XYZF2, the tags' descriptor 4, not XYZ2 -- Z is the word's bits 4 and up.)
+- **The pictures**: levels 1, 4, 7 and 21, every 150 vsyncs from 3,300 to 4,500 (level 1 to 4,200): 34 pictures, the same byte for
+  byte.
+- **The EE's memory** (`RAC2_RAM_DUMP`): the same at level 1's 4,200 and level 7's 4,400. At 3,000 (both runs still on level 1) 18
+  to 36 bytes differ, in 9 particle records at 0x1c5280 (their bytes 1 and 9) -- and they differ the same way between two runs of
+  polish's build: not this.
+
+The times (`RAC2_PASS_STATS=3000`, ms a vsync, VU1 / the GS stage's reader / the drawing, the particle program's line):
+
+| | level 1 | level 4 | level 7 | level 21 |
+|---|---|---|---|---|
+| particles a vsync (primitives) | 286 | 25 | 62 | 57 |
+| polish | 0.04 / 0.15 / 0.07 | 0.00 / 0.00 / 0.00 | 0.00 / 0.02 / 0.01 | 0.00 / 0.02 / 0.01 |
+| native | 0.02 / 0.12 / 0.07 | 0.00 / 0.01 / 0.00 | 0.00 / 0.02 / 0.01 | 0.00 / 0.02 / 0.01 |
+
+The VU1 stage's samples (`RAC2_SAMPLE_THREAD="VU1 stage"`, CPU clock, level 1 from 3,300): the program's generated port 1.0 % of
+the thread, the hand port 1.0 % (its batch arithmetic 0.2 %; the samples are few, ~30 each). The particles were never a cost: at most
+~0.2 ms a vsync, on level 1 while the blaster fires. What the native path gives is the particles drawn from their records, with
+no VU1 program and no GIF packet between them and the reader.
+
 ## The 2D and the HUD
 
 `RAC2_MRP_2D=native` (the default with `RAC2_RENDERER=mrp`; the debug menu's Rendering tab, "2D: at the window's resolution");

@@ -277,6 +277,15 @@ public:
         gif_path_ = 2;
         vu_kick_ = false;
     }
+    // (host, the MRP: mrp/fx_particles.h) a VU1 program's primitives handed on in place of its kick, read by `f` as the kick's would
+    // be (PATH1, the program's start)
+    template <class F>
+    void vu_native(uint32_t start, F&& f) {
+        vu_kick_ = true;
+        vu_start_ = start;
+        f();
+        vu_kick_ = false;
+    }
     // (GifOut's `start` for VIF1's DIRECT data: PATH2, not the GIF channel's PATH3)
     static constexpr uint32_t kGifPath2 = 0xffffffffu;
     // the GIF path the tag being read belongs to: 0 PATH1 (a VU1 program's kick), 1 PATH2 (VIF1's DIRECT), 2 PATH3 (the GIF channel).

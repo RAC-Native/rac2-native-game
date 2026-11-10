@@ -52,6 +52,8 @@ void ports_register() {
         vu1::register_hand_port(0xf42c16b8b9f7e9f8ull, start, 0x45d, 192, 0x8c2ea778b9cb01ceull, 0, vu1_tfrag, "tfrag");
     for (const uint32_t start : {0x006u, 0x00cu, 0x014u})
         vu1::register_hand_port(0xf42c16b8b9f7e9f8ull, start, 0x5fd, 334, 0x1618b07132bac539ull, 0, vu1_tfrag, "tfrag far");
+    // (the particles' batch draw, runtime/mrp/fx_particles.h: every register as the program leaves it)
+    vu1::register_hand_port(0xfe3067f86e1fab03ull, 0x015, 0, 0, 0, 0, vu1_particles, "particles", ~0u);
 }
 
 }  // namespace rac2::game
