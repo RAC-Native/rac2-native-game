@@ -585,6 +585,68 @@ the VU1 stage binds no level. This round went to the game's thread, which binds.
 - The tie and shrub stats (instances drawn, classes let through) the same apart from the classes learnt a frame earlier or later.
 
 
+## The ties' and shrubs' GPU pass (2026-11-10, sixth round)
+
+The world's ties and shrubs are the GS's biggest pass on most levels (`RAC2_GPU_PASSES`). Where its time goes, level 4 (vsyncs
+2,400 .. 3,000, 5120 x 1440; 3.98 ms a vsync, 1,700 draws, 967 K vertices, 314 K triangles, 13.6 M fragments): the GPU's clocks move
+between runs with the machine's load (every pass by 10 .. 20 %), so each run's pass is read against a pass of fixed work in the same
+run, the game's untextured full-screen sprites (`EE full-screen, untextured`: 96 vertices, 7.4 M fragments), as a ratio:
+
+| testing variant (not kept), level 4 | ties / reference | |
+|---|---|---|
+| as it was | 7.20 | |
+| no rasterization (the pipeline's rasterizer discard): the vertices and draws alone | 1.22 | 17 % |
+| untextured | 5.45 | the texture reads 24 % |
+| the depth test before the shader for every draw (the alpha-tested too, wrong) | 6.48 | the alpha test's late depth 10 % |
+| AFAIL's second half not drawn (wrong) | 6.08 | 16 % (134 draws, 1.5 M fragments) |
+
+The vertices' share differs by level: level 1 31 % (2.29 M vertices a vsync, 742 K triangles), level 22 5 % (362 K).
+
+**Kept** (each with its switch, the old path at 0):
+- **The world's ties and shrubs drawn indexed** (`RAC2_MRP_TIE_INDEXED`, 1 by default). They were drawn as triangle lists, every
+  triangle's corner a vertex of its own: tie.vert ran up to three times for one vertex of a strip. Now each template group keeps its
+  distinct references (`TiePlanRef::uref`, gouraud and flat apart: a flat triangle's corner carries its third vertex's colour) and the
+  triangles' indices into them (`uidx`); an instance's group puts its distinct references and the indices (32 bits, a batch's own
+  buffer, `Slot::idx`) and a batch is one `vkCmdDrawIndexed`. The same triangles in the same order, their corners in the same order.
+  The coverage, check and moby paths as before; Metal draws as before (`GsCaps::indexed`).
+- **tie.vert's world vertex without the GS's position** (`RAC2_MRP_TIE_VS_FAST`, 1 by default; flag 29 for a world tie): the world drawn
+  natively takes its position from the clip vector, so the GS's position (Q times the clip vector, FTOI4, 16 bits, Z) is not worked
+  out (its outputs the same; about 1 % of level 1's pass).
+
+**Tried, not kept**: the depth tested before the shader for draws that discard but write no depth (AFAIL's failing half: the depth
+test early is exact there) -- the fragments shaded the same (the failing half covers the pixels the passing half has just drawn at the
+same depth), no time gained; each batch's instances nearest first (by their origin's w) -- the same fragments shaded, level 1's pass
+slower.
+
+**Measured** against polish 8c79917, the scripted run, 5120 x 1440, vsyncs 2,400 .. 3,000, two pairs per level (the machine loaded:
+load 5 .. 9, another project on the same GPU), the ties' pass as its ratio to the fixed pass (ms a vsync in brackets):
+
+| level | 1st pair | 2nd pair | vertices a vsync |
+|---|---|---|---|
+| 1 | 9.94 -> 9.49 (5.48 -> 5.64) | 9.55 -> 8.90 (5.20 -> 4.87) | 2.29 M |
+| 4 | 7.17 -> 6.51 (3.92 -> 3.45) | 6.82 -> 6.77 (3.64 -> 3.59) | 0.97 M |
+| 7 | 7.23 -> 6.65 (3.74 -> 3.37) | 7.44 -> 6.63 (3.66 -> 3.37) | 1.24 M |
+| 11 | 8.77 -> 8.83 (4.58 -> 4.65) | | 0.55 M |
+| 22 | 7.39 -> 7.41 (3.85 -> 3.87) | | 0.36 M |
+
+5 .. 11 % where the vertices weigh (levels 1, 4, 7), nothing where they do not (11, 22: their pass is fragments -- 30 M on level
+11). The drawing thread's CPU (samples of its own CPU time, level 1): 10,517 -> 10,492 samples, the same. Vsyncs a second moved with
+the load, both ways, by up to 7 % (L1 65.4 -> 61.2 with the game's thread slower too; L4 71.5 -> 66.7, L7 52.4 -> 43.8 with 6 ms a frame
+waiting for the shared GPU): not read as anything; none of these levels is GPU-bound on these runs (the drawing thread on 1, the
+game's on 4, 7, 11).
+
+**Checked**: the pictures (2560 x 720 at 32:9, every 300 vsyncs from 2,400 to 3,600) on levels 1, 4, 7, 11, 22 the same as polish's,
+byte for byte (and level 1 with each switch at 0 against both on); EE memory on levels 1 and 7 at 2,200, 2,500, 2,700 the same.
+
+**What is left in the pass** (level 4's split above): the texture reads (24 %: `gs_main.glsl`'s two mip levels blended, each one
+`textureLod` -- or four reads at a wrap, an edge, a region --, from the mip atlases), AFAIL's second half (16 %), the alpha test's late
+depth (10 %), rasterization. A depth pre-pass gains nothing for the alpha-tested classes (they decide their depth in the shader) and the
+opaque ones are depth-tested before the shader already; the textures' cost wants the mip levels as the GPU's own (one trilinear fetch:
+the pictures would change by the GPU's 8-bit weights), and the second half wants its pixels known without drawing the primitive again.
+
+**The leftovers** (templates at the level's load from `world.mrpw`, the classes seen only near the camera, the tfrags' clipping program
+2a1b0112): not done this round either; the reasons are those in "The ties and shrubs batched" above.
+
 ## The tie cull against the original (the port checker's 148 of 300)
 
 `RAC2_PORT_CHECK=world_tie_cull` on level 1 (the scripted pad, `RAC2_LOD=0`, an empty memory card: the level from vsync ~2,100)
