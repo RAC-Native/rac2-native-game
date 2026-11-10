@@ -77,6 +77,14 @@ bool world_direct_shadow();
 // world's VU1 kept quadword for quadword the original's)
 int world_resident_mode();
 
+// RAC2_MRP_WALK_FAST (docs/mrp-world.md, "The world's walk on the game's thread"): bit 1 the walk's bookkeeping cheaper on the game's
+// thread -- a class's key, template and vertex count found in one flat table, the instances' tags read once, the records written
+// straight into the VU1 stage's batch --; bit 2 (with the lean tfrag walk) the tfrag pieces' unpacks and records on the VU1 stage,
+// the game's thread handing on the tags as they are (world_tfrag_direct.h); 3 by default, 0 as before. The same records, the same
+// order.
+int world_walk_fast_mode();
+bool world_walk_fast();
+
 }  // namespace rac2::mrp
 
 #endif

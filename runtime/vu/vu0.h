@@ -44,6 +44,8 @@ int replay_releases(const char* path);
 // The EE waits for the program's end (interlocked transfers, macro ops while it runs).
 void drain();
 bool running();
+// A count that changes whenever the micro memory may have (an MPG that changed a word, a port registered, a state put back)
+uint64_t micro_gen();
 // Testing (RAC2_VU0_CHAIN=1): the hash of the VU0 state at the points where the program stopped (see vu0.cpp).
 uint64_t chain_hash();
 // Testing (RAC2_VU_FALLBACK=1): the programs that ran on the interpreter (no port for their code), per start and micro image (stderr).

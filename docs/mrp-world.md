@@ -483,6 +483,108 @@ layout done natively (the next step for both: a near-only class then learnt from
 pieces mapped to the plain program's starts. With the VU1 stage the bound on no level, they would cut VU1 time only (0.1 .. 1.0 ms a
 vsync: 736ffd33 on level 4, 2a1b0112 0.1 .. 0.3).
 
+## The world's walk on the game's thread (`RAC2_MRP_WALK_FAST`, 3 by default, 2026-11-10)
+
+With the reader cheap (above) the game's thread binds levels 2, 3, 7, 9, 12, 17, 26. Sampled on its own CPU time (`RAC2_SAMPLE_THREAD=
+"game (rac2-boot)"`, `RAC2_SAMPLE_CLOCK=cpu`, vsyncs 2,400 .. 3,010, polish b3b3aac) and put on source lines (addr2line -i, the first
+frame in the walk's files): `world_direct_chain` was 24 % of the thread on level 5 and 12 % on level 2, `tfrag_direct_tag` 2 .. 4 %,
+the lighting's VU0 micro program (`world_tie_lighting`'s three VCALLMS) 1.6 .. 2.4 %. The walk's lines that cost were misses of the
+cache, not arithmetic:
+- per tie block and frame, `class_hash`'s map (`seen[sig]`), `known`'s map (`mine.find`) and the template's vertex count
+  (`k.t->verts.size()`): three lookups in node-based maps and a pointer chase, 7.5 % of level 5's thread; the class data compared
+  with last frame's (`memcmp`), 3 %;
+- the instances' tags read twice (the parse, then the IRQ test and the records), the class part's starts counted again per block;
+- each shrub block's template walked for the colours its vertices name (`need`), and per instance the vertices' colour indices read
+  52 bytes apart;
+- `direct_tie` / `direct_shrub`: a colour vector filled with zeros, copied in, then copied again by `Stage::put`, whose own resize
+  zero-filled every record's bytes before they were written (the "vectors resized and zero-filled");
+- the lean tfrag walk unpacking every piece into its own VU1 (`fast_unpack`, 5 KB written a piece) to copy the 5.2 KB record into
+  the VU1 stage's queue, which copied it again into the GS stage's.
+
+Bit 1 (the ties and shrubs):
+- one flat open-addressed table per class signature (`ClassSlot`, 32,768 slots, the data last hashed in one arena): its key (the
+  same keys as `class_hash`'s), the template the VU1 stage learnt for its kind's key, the template's vertex count and the shrubs'
+  colour count -- one probe a block;
+- `tie_parse` keeps each instance's matrix and colour addresses, the colour counts and the least matrix size as it reads the tags; the
+  whole block's records and the VU1 skip are made from those;
+- a template's colour indices kept as one list (by template, they live as long as the GS);
+- the records written straight into the VU1 stage's batch (`Stage::put_open`); the stages' batches no longer zero-filled (an
+  allocator that leaves a resize's bytes as they are -- `rc_gpu.cpp`, shared, small).
+
+Bit 2 (with the lean tfrag walk, `world_resident_mode` bit 2): the game's thread keeps only the VIF's state of the walk's VU1 (the
+unpacks' registers, the starts' double buffer) and hands each tag it takes or follows on as it is, with that state before it
+(`Stage::kTfragRaw`, a new kind at the enum's end); the VU1 stage keeps a VU1 of the walk's of its own, replays the tags on it (the
+same `fast_unpack` / `vif1_command`) and makes each start's record from its memory as `record_raw` did. The same records in the same
+places of the data; the game's thread copies a tag's packed data (V4-16 / V3-16 / V4-8) instead of 5.2 KB a piece.
+
+`RAC2_MRP_WALK_FAST=1`: bit 1 only; `0`: as before.
+
+### The lighting's VU0 program native (`src/game/world_tie_light.cpp`)
+
+`world_tie_lighting` (the ties' lighting lists) calls VU0's micro 0x058 and 0x084 for four instances each, in a software-pipelined
+loop, and 0x0b0 for the last one. 0x058 and 0x084 ran on the generated program's fast form with its cycle-by-cycle pipeline; 0x0b0 has no fast entry and its
+run goes past the generated program's range (0x0b1 .. 0x0c8): the interpreter (`execute_cop2_instruction` in the samples). All three are straight runs (no
+branch; 0x0b0's an RSQRT whose Q the run reads later). They are now C++ on four lanes, transcribed from `vu2cpp.py`'s
+instruction-by-instruction form of the image (fce451ebf0c49264) -- one statement an instruction, its address beside it -- with
+vun's operand / result clamping (`cop4`, `fin`), no fused multiply-add, the MAC flag the last FMAC op's and the status flag's sticky
+bits every op's (`vun::FinAcc`), RSQRT's flags at its issue. `vu0::call` runs a program to its end at the VCALLMS; this does the same.
+It runs only while VU0's micro memory holds those 113 instructions (checked each call), else `vu0::call`.
+`RAC2_TIE_LIGHT_CHECK=1` runs both from the same state and compares every register, ACC, I, Q and the flags;
+`RAC2_TIE_LIGHT_SELFTEST=<n>` (testing) puts n random states per entry (zeros, denormals, Inf / NaN, integers, floats of every size)
+through both at the first call; `RAC2_GENERATED=world_tie_light` runs VU0's program instead.
+
+Checked: level 2 to vsync 2,700, 262,144 calls (0x058 133,989, 0x084 128,155), 0 differ; level 5 to 2,900, 262,144+ calls, 0
+differ; the self-test, 20,000 random states per entry, 0 differ -- 0x0b0 there only: no call of it on level 2 or 5 (the loop around it
+is another list's, per vertex).
+
+Time a call (the self-test's 200,000 states per entry, one after the other): 0x058 104 -> 78 ns, 0x084 106 -> 77, 0x0b0 1,971 -> 49.
+A first version clamped every operand and compared the micro memory with the expected code at every call (904 bytes): it was slower
+than the generated program (116 ns a call before the comparison). Now the code is compared only when VU0's micro memory may have
+changed (`vu0::micro_gen()`, a count the MPGs already kept for `port_for`: a one-line accessor in `runtime/vu/vu0.{h,cpp}`, shared) and
+an operand one of the run's own ops wrote is not clamped again (the generated fast form's rule).
+
+**Measured** against polish b3b3aac, the scripted run, 5120 x 1440. The game's thread's own CPU (`RAC2_SAMPLE_CLOCK=cpu`, a sample every
+0.5 ms of it, vsyncs 2,400 .. 3,010; ms a vsync; one run each -- CPU time, so the machine's load moves it little):
+
+| level | the thread | dma_send | world_direct_chain | tfrag_direct_tag | world_tie_lighting |
+|---|---|---|---|---|---|
+| 2 | 5.90 -> 5.79 | 1.73 -> 1.36 | 0.71 -> 0.46 | 0.25 -> 0.11 | 0.15 -> 0.13 |
+| 3 | 6.80 -> 6.44 | 2.25 -> 1.89 | 0.74 -> 0.50 | 0.36 -> 0.15 | 0.01 -> 0.01 |
+| 5 | 5.08 -> 4.25 | 1.90 -> 1.34 | 1.06 -> 0.65 | 0.09 -> 0.03 | 0.10 -> 0.06 |
+| 7 | 6.44 -> 6.09 | 2.13 -> 1.85 | 1.11 -> 0.83 | 0.14 -> 0.07 | 0.03 -> 0.01 |
+| 12 | 6.58 -> 6.22 | 2.50 -> 2.10 | 1.46 -> 1.16 | 0.37 -> 0.14 | 0.01 -> 0.01 |
+
+Vsyncs a second and the game's thread busy (the profiler, ms a host frame, wall time), host frames 2,401 .. 3,000, the two builds
+back to back, twice (the build before the lighting's last speed-up; the machine loaded: load 6, another project's runs):
+
+| level | vsyncs a second, 1st pair | 2nd pair | game busy, 1st pair | 2nd pair | busiest after |
+|---|---|---|---|---|---|
+| 2 | 83.0 -> 75.4 | 82.4 -> 85.4 | 11.2 -> 12.7 | 12.0 -> 11.6 | game |
+| 3 | 76.8 -> 72.0 | 76.2 -> 71.0 | 12.5 -> 13.4 | 12.7 -> 13.6 | game |
+| 5 | 94.2 -> 86.9 | 94.0 -> 96.4 | 9.6 -> 10.7 | 9.9 -> 9.2 | game / GPU |
+| 7 | 62.7 -> 69.8 | 62.1 -> 68.0 | 13.7 -> 12.9 | 13.7 -> 13.1 | game |
+| 12 | 65.3 -> 66.5 | 65.8 -> 63.1 | 13.2 -> 12.9 | 13.2 -> 12.5 | GPU |
+
+Level 7 gains in both pairs; 2 and 5 move both ways; level 3 is lower in both: its thread's busy wall time up 0.9 ms while its CPU
+time went down 0.36 ms, so it waited for a core more (perhaps the VU1 stage's added work -- the tfrag pieces' unpacks moved there --
+competing on a loaded machine). Not understood further; an idle sweep would tell.
+
+**Still not done** (the leftovers, asked again): the templates at the level's load from `world.mrpw`, the classes seen only near the
+camera (level 4), the tfrags' clipping program 2a1b0112. Unchanged from "The ties and shrubs batched" above: each needs what VU1
+makes of a class or a piece made without VU1 (the class start's GIF layout; the clipping pieces' plain-program start and view), and
+the VU1 stage binds no level. This round went to the game's thread, which binds.
+
+**Checked**:
+- Pictures (2560 x 720 at 32:9, every 300 vsyncs from 2,400 to 3,600, an empty memory card) against polish's: levels 1, 2, 7, 12, 17,
+  22 the same, byte for byte; level 5 the same but at 2,400: 0.93 % of the pixels off by exactly 1, spread over a cutscene's blurred
+  cockpit. Not the records': every tfrag record the same (their running hash), and bit 2's items sent to the VU1 stage and ignored
+  there (the records still made on the game's thread) give the same difference -- the MRP's picture depends on where the VU1 stage's
+  batches are cut (256 KB of items; more bytes in the queue move the cuts). Bit 1 alone: level 5 the same at every vsync.
+- `RAC2_MRP_WALK_FAST=0` against the default: levels 1, 2, 5, 7 to 3,000 the same (level 5's 2,400 as above).
+- EE memory on levels 1, 7, 22 at vsyncs 2,200, 2,500, 2,700: the same.
+- The tie and shrub stats (instances drawn, classes let through) the same apart from the classes learnt a frame earlier or later.
+
+
 ## The tie cull against the original (the port checker's 148 of 300)
 
 `RAC2_PORT_CHECK=world_tie_cull` on level 1 (the scripted pad, `RAC2_LOD=0`, an empty memory card: the level from vsync ~2,100)

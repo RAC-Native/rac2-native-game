@@ -264,6 +264,75 @@ uint64_t class_hash(const Tag* t, size_t n) {
     return key;
 }
 
+// (RAC2_MRP_WALK_FAST) class_hash's table flat, with what the walk asks of a class next -- its kind's key, the template the VU1 stage
+// learnt for it, the template's vertex count --: one probe of a table where class_hash's map, known's map and the template were
+// three misses of the cache a block (half the walk's time on level 5). The keys class_hash's.
+struct ClassSlot {
+    uint64_t sig = 0, hash = 0, kkey = 0;  // (hash 0: empty; kkey: the kind's key `k` was looked up for)
+    uint32_t off = 0, bytes = 0;           // (the data last hashed, in g_class_data)
+    Known k{nullptr, 0};
+    uint32_t nv = 0, need = 1;  // (need: a shrub's colours its vertices name -- B's w -- , shrub_block's)
+};
+constexpr size_t kClassSlots = 1u << 15;
+std::vector<ClassSlot> g_class_slots;  // (the game's thread)
+std::vector<uint8_t> g_class_data;
+size_t g_class_used = 0;
+ClassSlot& class_slot(const Tag* t, size_t n) {
+    if (g_class_slots.empty()) g_class_slots.resize(kClassSlots);
+    uint64_t sig = 0x243f6a8885a308d3ull;
+    uint32_t bytes = 0;
+    for (size_t i = 0; i < n; ++i) {
+        sig = mix_bytes(sig, reinterpret_cast<const uint8_t*>(t[i].q), 16);
+        bytes += t[i].qwc() * 16u;
+    }
+    const auto probe = [&] {
+        size_t at = (sig * 0x9e3779b97f4a7c15ull) >> 49;
+        while (g_class_slots[at].hash != 0 && g_class_slots[at].sig != sig) at = (at + 1) & (kClassSlots - 1);
+        return &g_class_slots[at];
+    };
+    ClassSlot* e = probe();
+    if (e->hash != 0 && e->bytes == bytes) {
+        bool same = true;
+        for (size_t i = 0, off = e->off; i < n && same; off += t[i].qwc() * 16u, ++i)
+            same = t[i].qwc() == 0 || std::memcmp(g_class_data.data() + off, dma_ptr(t[i].data()), t[i].qwc() * 16u) == 0;
+        if (same) return *e;
+    }
+    if (e->hash == 0 && (g_class_used >= kClassSlots / 2 || g_class_data.size() + bytes > (32u << 20))) {  // (full: begun anew)
+        std::fill(g_class_slots.begin(), g_class_slots.end(), ClassSlot{});
+        g_class_data.clear();
+        g_class_used = 0;
+        e = probe();
+    }
+    if (e->hash == 0) ++g_class_used;
+    if (e->hash == 0 || e->bytes != bytes) {
+        e->off = static_cast<uint32_t>(g_class_data.size());
+        g_class_data.resize(g_class_data.size() + bytes);
+    }
+    e->sig = sig;
+    e->bytes = bytes;
+    uint64_t key = sig;  // (class_hash's: the tags, then the data)
+    for (size_t i = 0, off = e->off; i < n; off += t[i].qwc() * 16u, ++i) {
+        if (t[i].qwc() == 0) continue;
+        std::memcpy(g_class_data.data() + off, dma_ptr(t[i].data()), t[i].qwc() * 16u);
+        key = mix_bytes(key, g_class_data.data() + off, t[i].qwc() * 16u);
+    }
+    e->hash = key | 1;
+    e->kkey = 0;
+    e->k = Known{nullptr, 0};
+    e->nv = 0;
+    return *e;
+}
+// the slot's kind's key, its template once the VU1 stage learnt it
+void class_known(ClassSlot& e, uint64_t kkey) {
+    if (e.kkey == kkey && e.k.t != nullptr) return;
+    e.kkey = kkey;
+    e.k = known(kkey);
+    e.nv = e.k.t != nullptr ? static_cast<uint32_t>(e.k.t->verts.size()) : 0;
+    e.need = 1;
+    if (e.k.t != nullptr)
+        for (const TieVertex& v : e.k.t->verts) e.need = std::max(e.need, (v.stq[3] & 0x7fffu) + 1);
+}
+
 // (the game's thread) the walk's state: tags to let through as they are
 uint32_t g_let = 0;
 
@@ -309,6 +378,11 @@ int world_direct_mode() {
     static const int mode = !world_native_on() ? 0 : std::getenv("RAC2_MRP_WORLD_DIRECT") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_DIRECT")) : 3;
     return mode;
 }
+int world_walk_fast_mode() {
+    static const int mode = std::getenv("RAC2_MRP_WALK_FAST") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WALK_FAST")) : 3;
+    return mode;
+}
+bool world_walk_fast() { return (world_walk_fast_mode() & 1) != 0; }
 int world_resident_mode() {
     static const int mode = world_direct_mode() == 0 || world_direct_shadow() ? 0
                             : std::getenv("RAC2_MRP_WORLD_RESIDENT") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_RESIDENT"))
@@ -352,9 +426,9 @@ void tie_b_viewport(const Tag& t) {
 
 // the tie instance's record whose tags are at `at`: the morph factor (+4.x, an operand), the fog (FTOI4 of +5.w), the rows (chain b's
 // turned to chain a's: x' = x * scale + w * centre, y' likewise -- the GPU then clips them as chain a's)
-void tie_record(uint32_t at, uint32_t rec[24]) {
+void tie_record_m(uint32_t mat, uint32_t rec[24]) {
     using namespace vun;
-    const uint32_t* w = reinterpret_cast<const uint32_t*>(dma_ptr(tag_at(at).data()));
+    const uint32_t* w = reinterpret_cast<const uint32_t*>(dma_ptr(mat));
     rec[0] = u_of(cop(w[16]));
     rec[1] = ftoi(w[23], 16.0f);
     if (g_tie_kind == kTieB) {
@@ -365,6 +439,7 @@ void tie_record(uint32_t at, uint32_t rec[24]) {
     }
     rows(w, &rec[2]);
 }
+void tie_record(uint32_t at, uint32_t rec[24]) { tie_record_m(tag_at(at).data(), rec); }
 // A block's last instances left to VU1: its memory as the block leaves it (the records' unpacks fill the VIF's double buffer, the
 // last two of them both halves; the program writes no vertex of an instance handed on as a record)
 constexpr uint32_t kTieKept = 2;
@@ -394,6 +469,9 @@ struct TieParse {
     uint32_t at = 0, end = 0;  // (its first tag; the tag after its last)
     std::vector<Tag> cls;
     std::vector<uint32_t> inst;  // (each instance's first tag)
+    std::vector<uint32_t> mat, col;  // (RAC2_MRP_WALK_FAST: each instance's matrix and colours, the tags read once)
+    uint32_t starts = 0;             // (its class part's MSCALs / MSCALFs)
+    uint32_t ncol = 0, mqwc = 0;     // (fast: the instances' colour count, ~0 if they differ; their matrices' least qwc)
     bool irq = false, keyed = false, native = false;
     uint64_t key = 0;
     Known k{nullptr, 0};
@@ -401,9 +479,14 @@ struct TieParse {
 };
 // the block at `tadr` (false: not a class -- the tag let through); its key and template when `keyed` asks or its instances are many
 bool tie_parse(uint32_t tadr, TieParse& p, bool keyed) {
+    const bool fast = world_walk_fast();
     p.at = tadr;
     p.cls.clear();
     p.inst.clear();
+    p.mat.clear();
+    p.col.clear();
+    p.starts = 0;
+    p.ncol = 0, p.mqwc = 0xffff;
     p.irq = p.keyed = p.native = false;
     p.k = Known{nullptr, 0};
     p.nv = 0;
@@ -415,6 +498,7 @@ bool tie_parse(uint32_t tadr, TieParse& p, bool keyed) {
         for (const uint32_t c : {t.q[2], t.q[3]}) {
             const uint32_t cmd = (c >> 24) & 0x7f, imm = c & 0xffff;
             if ((cmd == 0x14 || cmd == 0x15 || cmd == 0x17) && !(cmd == 0x14 && (imm == 4 || imm == 6 || imm == 8))) return false;
+            p.starts += cmd == 0x14 || cmd == 0x15;
         }
         p.cls.push_back(t);
         if (has_code(t, 0x14000006u) || has_code(t, 0x14000008u)) break;
@@ -442,15 +526,49 @@ bool tie_parse(uint32_t tadr, TieParse& p, bool keyed) {
             r.q[3] != pat.run_c3)
             break;
         p.inst.push_back(a);
+        if (fast) {
+            p.mat.push_back(m.data());
+            p.col.push_back(c.data());
+            p.irq = p.irq || ((m.q[0] | c.q[0] | r.q[0]) & 0x80000000u) != 0;
+            const uint32_t nc = (c.q[3] >> 16) & 0xff;
+            p.ncol = p.inst.size() == 1 || p.ncol == nc ? nc : ~0u;
+            p.mqwc = std::min(p.mqwc, m.qwc());
+        }
         a = r.next();
     }
     p.end = a;
     // (a tag with IRQ stops the DMAC there -- the game takes the transfer's end and goes on later, a vsync later maybe: such a block
     // is let through as it is)
-    for (const uint32_t at : p.inst)
-        p.irq = p.irq || ((tag_at(at).q[0] | tag_at(at + 16).q[0] | tag_at(at + 32).q[0]) & 0x80000000u) != 0;
+    if (!fast)
+        for (const uint32_t at : p.inst)
+            p.irq = p.irq || ((tag_at(at).q[0] | tag_at(at + 16).q[0] | tag_at(at + 32).q[0]) & 0x80000000u) != 0;
     if (!keyed && (p.irq || p.inst.size() <= kTieKept)) return true;
     p.keyed = true;
+    if (fast) {
+        const Tag* ct = p.cls.data();
+        size_t cn = p.cls.size();
+        thread_local std::vector<Tag> a_part;
+        if (g_tie_kind == kTieB) {  // (as below)
+            a_part.clear();
+            for (const Tag& t : p.cls)
+                if (!(((t.q[3] >> 24) & 0x7f) >= 0x60 && (t.q[3] & 0x3ff) == 0x01e)) a_part.push_back(t);
+            ct = a_part.data(), cn = a_part.size();
+        }
+        ClassSlot& e = class_slot(ct, cn);
+        p.key = kind_key(e.hash, kTie);
+        class_known(e, p.key);
+        p.k = e.k;
+        p.native = p.k.t != nullptr && !p.inst.empty() && (world_direct_mode() & 1) != 0;
+        p.nv = p.native ? e.nv : 0;
+        p.native = p.native && p.ncol == p.nv && p.mqwc >= 6;
+        if (p.native)
+            for (const uint32_t m : p.mat)
+                if ((reinterpret_cast<const uint32_t*>(dma_ptr(m))[17] & 0xffff) != 0x80) {
+                    p.native = false;
+                    break;
+                }
+        return true;
+    }
     if (g_tie_kind == kTieB) {  // (chain b's class part holds one REF more, the clipping program's: V4-8 at 0x01e -- the key without it)
         thread_local std::vector<Tag> a_part;
         a_part.clear();
@@ -559,6 +677,17 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
             const TieParse& p = *pp;
             ++st.blocks;
             ++st.native;
+            if (!p.mat.empty()) {  // (RAC2_MRP_WALK_FAST: the tags as the parse read them)
+                for (size_t i = 0; i < p.mat.size(); ++i) {
+                    alignas(16) uint32_t rec[24];
+                    tie_record_m(p.mat[i], rec);
+                    g_link.tie(p.k.t, p.k.start, rec, dma_ptr(p.col[i]), p.nv);
+                }
+                st.insts += p.mat.size();
+                if (g_tie_kind == kTie) g_link.tie_skip(0x80000000u | std::min(p.starts, 0x7fu) << 24 | static_cast<uint32_t>(p.inst.size()));
+                report(kTie);
+                return p.end;
+            }
             for (const uint32_t at : p.inst) {
                 alignas(16) uint32_t rec[24];
                 tie_record(at, rec);
@@ -722,12 +851,17 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
     // of its class, taken whole only: that program has no hand port to learn from, nor to leave its instances to)
     const bool second = g_prog_first != 0 && g_prog[kShrub] != g_prog_first;
     const bool near = (world_resident_mode() & 4) != 0;  // (the second program's blocks the walk's)
-    const uint64_t h = class_hash(cls, 2);
+    const bool fast = world_walk_fast();
+    ClassSlot* slot = fast ? &class_slot(cls, 2) : nullptr;
+    const uint64_t h = fast ? slot->hash : class_hash(cls, 2);
     const uint64_t key = kind_key(h, kShrub);
-    const Known k = known(second && whole ? kind_key_p(h, kShrub, g_prog_first) : key);
+    const uint64_t kk = second && whole ? kind_key_p(h, kShrub, g_prog_first) : key;
+    if (fast) class_known(*slot, kk);
+    const Known k = fast ? slot->k : known(kk);
     bool native = k.t != nullptr && !batch.empty() && (world_direct_mode() & 2) != 0 && k.t->verts.size() > 6 && (!second || (near && whole && !irq && g_svp_ok));
     uint32_t need = 1;  // (the colours the vertices name: B's w)
-    if (native)
+    if (native && fast) need = slot->need;
+    else if (native)
         for (const TieVertex& v : k.t->verts) need = std::max(need, (v.stq[3] & 0x7fffu) + 1);
     if (native)
         for (const uint32_t b : batch)
@@ -784,6 +918,20 @@ uint32_t shrub_plan_run() {
     thread_local std::vector<uint32_t> col, counts;
     col.resize(nv);
     counts.clear();
+    // (RAC2_MRP_WALK_FAST) the colour each vertex names, a template's list once (a vertex is 52 bytes: its B's w a stride apart)
+    const uint16_t* cidx = nullptr;
+    if (world_walk_fast()) {
+        static std::unordered_map<const TieTemplate*, std::vector<uint16_t>> lists;  // (the game's thread; templates live as long as the GS)
+        static const TieTemplate* last_t = nullptr;
+        static const std::vector<uint16_t>* last = nullptr;
+        if (t != last_t) {
+            auto [it, fresh] = lists.try_emplace(t);
+            if (fresh)
+                for (const TieVertex& v : t->verts) it->second.push_back(static_cast<uint16_t>((v.stq[3] & 0x7fffu) * 4));
+            last_t = t, last = &it->second;
+        }
+        cidx = last->data();
+    }
     for (const uint32_t b : g_shrub_plan.batch) {
         const uint32_t n = tag_at(b).q[3];
         counts.push_back(n);
@@ -802,6 +950,13 @@ uint32_t shrub_plan_run() {
                 rows(w, &rec[2]);
             }
             const uint32_t alpha = static_cast<uint32_t>(cb[3]) << 24;  // (colour 0's: +5.w)
+            if (cidx != nullptr)
+                for (size_t j = 0; j < nv; ++j) {
+                    uint32_t x;
+                    std::memcpy(&x, cb + cidx[j], 4);
+                    col[j] = (x & 0x00ffffffu) | alpha;
+                }
+            else
             for (size_t j = 0; j < nv; ++j) {
                 const uint8_t* x = cb + (t->verts[j].stq[3] & 0x7fffu) * 4;
                 col[j] = x[0] | static_cast<uint32_t>(x[1]) << 8 | static_cast<uint32_t>(x[2]) << 16 | alpha;
