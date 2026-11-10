@@ -470,7 +470,18 @@ The profiler, host frames 2,401 .. 3,000, 5120 x 1440, one run each on the share
 | 12 | 24.47 -> 14.11 | 20.83 -> 13.17 | 40.5 -> 57.6 |
 | 17 | 15.82 -> 15.05 | 14.85 -> 13.29 | 47.1 -> 50.0 |
 
-On levels 3, 4 and 17 the ties were a small part of the reader (the mobys', the 2D's): they move with the machine there.
+On levels 3, 4 and 17 the ties were a small part of the reader (the mobys', the 2D's): they move with the machine there. Level 4
+again, two pairs interleaved: 42.3 -> 45.9 and 46.0 -> 47.4 vsyncs a second (the reader 17.1 / 19.5 -> 14.9 / 14.2 ms, the drawing
+17.0 / 20.4 -> 12.7 / 12.4), the GPU its bound now.
+
+**Still not done** (asked in the same round): the templates at the level's load from `world.mrpw`, the classes seen only near the
+camera, the tfrags' clipping program. All three need what VU1 makes of a class or a piece without VU1: `world.mrpw` holds a class's
+geometry (what `world_asset_geometry` puts into a template), but a template is also its GIF packet as the class start writes it into
+the output buffers (the skeleton, the vertex slots, the groups' A+D writes and strips: `TieTemplate::skel`, `slot`, `plan`) -- made
+today by the tie program on VU1 at a class's first sight. Making it from the class's packet in EE memory means the class start's
+layout done natively (the next step for both: a near-only class then learnt from chain b's own data); the clipping tfrags need their
+pieces mapped to the plain program's starts. With the VU1 stage the bound on no level, they would cut VU1 time only (0.1 .. 1.0 ms a
+vsync: 736ffd33 on level 4, 2a1b0112 0.1 .. 0.3).
 
 ## The tie cull against the original (the port checker's 148 of 300)
 
