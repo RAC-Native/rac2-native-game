@@ -517,3 +517,21 @@ Vsyncs a second, host frames 2,401 .. 3,000, the idle machine (load 2 .. 3), a71
 
 The VU1 stage is no longer the bound on level 17, the MRP reader no longer on 7 and 19; the 1 % lows rose on most levels (level 22
 39.5 -> 52.9, 19 35.8 -> 47.9). Levels 1 and 12 are still the MRP reader's (`Gs::tie_draw`, the ties' and mobys' primitives).
+
+## The world off VU1 (2026-11-10)
+
+docs/mrp-world.md, "The world off VU1" (`RAC2_MRP_WORLD_RESIDENT`, 3 by default, 0 the path before): the known tie and shrub classes'
+blocks taken whole by the walk (no class unpack or class start on VU1: per frame only the instances' records, the templates the GPU's
+already), the tfrag records made by the walk lean (no `tfrag_after`, nothing of the pieces' memory handed on). Polish b054b6c against it,
+two interleaved runs a level, the shared machine, the VU1 stage's ms a frame and the world's programs' VU1 ms a vsync:
+
+| level | VU1 stage | shrubs | ties | tfrags | the game's thread |
+|---|---|---|---|---|---|
+| 1 | 10.67 -> 7.56 | 1.40 -> 0.15 | 0.92 -> 0.08 | 0.11 -> 0.00 | 13.20 -> 13.11 |
+| 7 | 11.35 -> 9.07 | 0.88 -> 0.04 | 2.18 -> 1.37 | 0.09 -> 0.00 | 14.25 -> 14.55 |
+| 21 | 14.64 -> 9.98 | 0.29 -> 0.01 | 0.72 -> 0.18 | 1.77 -> 0.00 | 10.04 -> 11.05 |
+| 4 | 11.46 -> 8.41 | 1.02 -> 0.08 | 2.96 -> 1.93 | 0.12 -> 0.00 | 13.72 -> 13.54 |
+| 22 | 8.31 -> 6.79 | 1.15 -> 0.01 | 1.32 -> 1.19 | 0.05 -> 0.00 | 11.00 -> 10.56 |
+
+Level 21, the VU1 stage's in the idle sweep above, 64.0 -> 67.5 vsyncs a second on the shared machine; the others are bound by the MRP
+reader or the GPU and moved with the machine. Pictures (levels 1, 4, 7, 21, 22) and the EE's memory (1, 7) the same as polish's.

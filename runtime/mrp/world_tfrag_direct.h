@@ -66,8 +66,10 @@ void tfrag_direct_end();
 // only compared with VU1's (the chain sent as before)
 bool tfrag_direct_on();
 bool tfrag_direct_shadow();
-// (world_direct.h world_resident_mode bit 2, the default) the records made by the walk without tfrag_after: what a start leaves in
-// VU1's memory nothing reads (docs/mrp-world.md, "The world off VU1"); RAC2_MRP_WORLD_TFRAG=0 turns the walk's tfrags off
+// (world_direct.h world_resident_mode bit 2, the default) the records made by the walk lean: the run's setup VU1's (and followed), the
+// pieces the walk's alone -- no tfrag_after, nothing of their memory handed on (nothing reads it), each record put straight from the
+// walk's VU1 memory (TfragDirectLink::record_raw) --, the clipping program's part VU1's (docs/mrp-world.md, "The world off VU1");
+// RAC2_MRP_WORLD_TFRAG=0 turns the walk's tfrags off
 bool tfrag_direct_lean();
 
 }  // namespace rac2::mrp

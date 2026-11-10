@@ -317,10 +317,15 @@ it read the state it leaves?"). So the world's programs need not run at all for 
   records and nothing else: no class unpack, no class start, no instance start on VU1; per frame only the instances (rows, morph
   factor, fog, colours) go to the MRP, the vertices worked out by `tie.vert` from the resident template. A block with few instances
   is taken too (before, a tie block of two instances or fewer and a shrub block with no batch to leave out went to VU1 whole);
-- **bit 2, the tfrag records made by the walk "lean"** (`world_tfrag_direct.h` `tfrag_direct_lean`): the walk's VU1 takes the codes as
-  before and makes each start's record from its memory, but without `tfrag_after` (what a start leaves in its input buffer: nothing
-  reads it) and without checking the record's reads; the memory the walk wrote is still handed on before a tag VU1 takes (the clipping
-  program's pieces read their own unpacks there), and the VIF's state at every start. `RAC2_MRP_WORLD_TFRAG=0` turns the walk's tfrags off.
+- **bit 2, the tfrag records made by the walk "lean"** (`world_tfrag_direct.h` `tfrag_direct_lean`, `lean_tag`): a run's setup --
+  the textures' uploads, the view, the MPG of the tfrag program and its start 0x000, the constants -- goes to VU1 as before and the
+  walk's VU1 follows it; from the run's first piece on the pieces' tags are the walk's alone: their unpacks into the walk's VU1 (the
+  pieces' formats -- V4-16 / V4-32 / V3-16 / V4-8, STMOD 1's row added, the cycles 4/4 and 2/1 -- on a loop per format, `fast_unpack`,
+  the words `vu1.cpp`'s `unpack` writes), each start's record put in the VU1 stage's queue straight from that memory (its image and the
+  constants: one copy on each thread, `Stage::kTfragRec` with bit 30) -- no `tfrag_after`, no check of the reads, and nothing of the
+  pieces' memory handed on (nothing reads it), only the VIF's state before anything VU1 takes (one `Stage::kTfragSync` a run). From an
+  MPG of another program on (the clipping program, after the pieces) the run is VU1's, the walk not following. `RAC2_MRP_WORLD_TFRAG=0`
+  turns the walk's tfrags off.
 
 0 is the path before (the world's VU1 the original's, the tfrags through VU1).
 
@@ -357,12 +362,43 @@ base twice to vertex 3's colour index (`vu1_shrub.cpp`: the hand port does the s
 record -- 2r + 10 + i, in the other record area or the output buffers, what earlier classes' records and packets left there. With
 those classes no longer on VU1 the quadword there is another stale one, so that one vertex's colour differs from the original's.
 Level 1, vsync 2,060: 46 of the 70 such records. `RAC2_MRP_WORLD_STATE_SHRUB6=1` (testing, with `RAC2_MRP_WORLD_STATE_CHECK`)
-leaves that colour out of the hash.
+leaves that colour out of the hash. The pictures below show none of it (25 of 25 the same).
+
+**Not done**: the shrub chain's second program (202c265b05300479: no hand port, its instances drawn by the generated port, 0.15 ..
+1.06 ms of VU1 a vsync on levels 4, 7, 1) and the tie chain b (the clipping program's ties) still run on VU1; the ties' blocks before a
+frame's last VU1 block too (above). The templates are learnt at a class's first sight, not at the level's load: the class keys hold
+the frame's texture addresses, which the level's data do not.
 
 **Checked** (`RAC2_MRP_WORLD_STATE_CHECK=1`, `RAC2_MRP_WORLD_STATE_TFRAG=1`, `RAC2_MRP_WORLD_STATE_SHRUB6=1`, `RAC2_MRP_WORLD_RESIDENT=3`
-against `=0`, every primitive and record per vsync, the scripted run): CHECK_RESULTS
+against `=0`, every primitive and record per vsync, the scripted run): levels 1, 7, 21 and 22 to vsync 2,800 (level 21 also to 3,310), level 4 to 2,400 -- **the same, every vsync**. Taken whole by the walk
+on those runs (its reports at their last power of two): level 1 904,866 tie and 4,205,458 shrub instances, 31,396 tfrag records; level 21
+290,627 / 507,904 / 709,632; level 22 873,643 / 467,023 / 11,259; level 4 395,797 / 852,984 / 12,702. The tie chains taken whole from
+their first block: level 7, 182 of 512 (the rest from after their last block VU1 draws: the blended ties are on screen in most frames).
+- The pictures (2560 x 720 at 32:9, every 300 vsyncs from 2,400 to 3,600, an empty memory card): levels 1, 4, 7, 21, 22 the same as
+  polish b054b6c's, byte for byte, 25 of 25 -- once, level 21 at 3,300 differed in 2.9 % of its pixels by 8 at most, with the state
+  check the same to 3,310; the same binary again: 5 of 5 the same (the drawing's, not the world's data).
+- The EE's memory (levels 1 and 7, vsyncs 2,200, 2,500, 2,700): the same as polish's, byte for byte.
+- Tried and dropped (every known tie block taken whole wherever it lies, VU1 told of the skipped class starts' vf21):
+  level 7 hung at vsync 2,051 -- a tie class start leaves more than vf21 that a later VU1 block reads; hence the split above.
 
-**Measured** (`RAC2_PASS_STATS=2400`, vsyncs 2,400 .. 3,010, VU1 ms a vsync, polish b054b6c against this): PASS_RESULTS
+**Measured** (polish b054b6c against this; `RAC2_PASS_STATS=2400`, vsyncs 2,400 .. 3,010, and the profiler in the same runs; the scripted run, 5120 x 1440, two runs a level interleaved, the
+machine shared with other sessions' builds and runs (the VU1 stage's time is the profiler's, host frames 2,401 .. 3,000):
+
+| level | VU1 stage, ms a frame | all VU1 programs | shrubs (617e) | ties (e69a) | tfrags (f42c) | the game's thread | vsyncs a second |
+|---|---|---|---|---|---|---|---|
+| 1 | 10.67 -> 7.56 | 6.05 -> 4.03 | 1.40 -> 0.15 | 0.92 -> 0.08 | 0.11 -> 0.00 | 13.20 -> 13.11 | 42.5 -> 39.0 |
+| 7 | 11.35 -> 9.07 | 6.56 -> 4.94 | 0.88 -> 0.04 | 2.18 -> 1.37 | 0.09 -> 0.00 | 14.25 -> 14.55 | 52.7 -> 52.0 |
+| 21 | 14.64 -> 9.98 | 8.31 -> 5.70 | 0.29 -> 0.01 | 0.72 -> 0.18 | 1.77 -> 0.00 | 10.04 -> 11.05 | 64.0 -> 67.5 |
+| 4 | 11.46 -> 8.41 | 6.66 -> 4.63 | 1.02 -> 0.08 | 2.96 -> 1.93 | 0.12 -> 0.00 | 13.72 -> 13.54 | 57.6 -> 57.5 |
+| 22 | 8.31 -> 6.79 | 4.43 -> 3.16 | 1.15 -> 0.01 | 1.32 -> 1.19 | 0.05 -> 0.00 | 11.00 -> 10.56 | 51.6 -> 57.4 |
+
+(The programs' column: `RAC2_PASS_STATS`, the VU1 time a vsync; the VU1 stage's other time is the VIF's codes and the records' items.)
+What is left of the ties on levels 4, 7 and 22 is the blocks before the frame's last block VU1 draws (the blended ties, above). Level
+21 was the VU1 stage's (docs/mrp-performance.md's idle sweep): its tfrags are now the walk's, the game's thread +1.0 ms for them
+(the lean walk first cost +4.0: the run's memory handed on, three copies of each record, `vu1.cpp`'s general unpack loop for STMOD 1
+-- now the setup VU1's, one copy, a loop per format). The other levels are the MRP reader's or the GPU's; their vsyncs a second move
+with the machine (level 1: the reader's time, the bound there, varied 22.6 .. 27.0 ms between runs of either build; sampled, its
+functions' shares are the same in both).
 
 ## The tie cull against the original (the port checker's 148 of 300)
 
