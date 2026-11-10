@@ -960,3 +960,35 @@ vsyncs a second:
 rest of the thread is the drawing (the MRP's skinning records, the world's passes and the DMA end handler's MRP transport: the
 other sessions') and a flat update of level code, its generated functions each below 1 % (docs/native-update.md, "Where the game
 thread's time is now", fifth round, and "Not done").
+
+## The fifth round merged (2026-11-10)
+
+Polish 986ccb1: the world's walk and the ties' lighting cheaper on the game's thread (`RAC2_MRP_WALK_FAST`; the stage batches without
+their zero-fill: the world's `NoFill` allocator kept, the update branch's `StageBytes` doing the same left out at the merge), the mobys'
+bookkeeping (`RAC2_MRP_MOBYS_FAST_RECORDS`) and one item a moby (`RAC2_MRP_MOBY_BATCH`), the game's full-screen passes and copies
+(`RAC2_MRP_NEVER_HALF`, `RAC2_MRP_DATE_BOX`, `RAC2_MRP_SELF_PASS`, `RAC2_MRP_PRESENT_VIEW`), the sky's and shadows' VU0 routines native.
+
+Checks, against polish b3b3aac (round 4): EE memory on levels 1, 7, 22 at 3,000, 3,600, 3,900 the same; the 15 pictures (levels 1,
+4, 22, Aranos) the same byte for byte, with the new switches on and with them all off.
+
+Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level, the machine quieter than for rounds 3 and 4 (load
+3 .. 4):
+
+| level | round 4 -> 5 | busiest (5) | level | round 4 -> 5 | busiest (5) |
+|---|---|---|---|---|---|
+| 1 | 66.5 -> 66.9 | drawing | 14 | 95.6 -> 116.4 | GPU |
+| 2 | 87.5 -> 103.9 | game | 15 | 105.3 -> 134.3 | GPU |
+| 3 | 79.7 -> 89.4 | game | 16 | 81.2 -> 102.4 | GPU |
+| 4 | 74.2 -> 88.5 | GPU | 17 | 75.5 -> 95.9 | drawing |
+| 5 | 102.9 -> 126.2 | GPU | 19 | 67.2 -> 86.9 | GPU |
+| 6 | 95.0 -> 109.4 | game | 20 | 88.2 -> 116.5 | GPU |
+| 7 | 66.5 -> 74.9 | GPU | 21 | 88.3 -> 110.0 | drawing |
+| 8 | 93.7 -> 114.1 | GPU | 22 | 67.5 -> 82.0 | GPU |
+| 9 | 70.9 -> 99.2 | game | 23 | 99.0 -> 121.6 | GPU |
+| 10 | 108.6 -> 133.9 | GPU | 24 | 116.4 -> 156.3 | GPU |
+| 11 | 64.2 -> 84.8 | GPU | 25 | 138.2 -> 201.3 | GPU |
+| 12 | 64.0 -> 77.3 | drawing | 26 | 93.7 -> 119.1 | GPU |
+| 13 | 78.9 -> 88.5 | GPU | | | |
+
+Every level but 1 is 10 .. 45 % faster; every level now runs above 66 vsyncs a second at 5120 x 1440 on this run. What binds: the GPU on
+most, the game's thread on 2, 3, 6, 9, and a new one, the drawing thread (the Vulkan recording), on 1, 12, 17, 21.
