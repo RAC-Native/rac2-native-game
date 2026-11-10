@@ -77,6 +77,7 @@ GifStat g_gif_image, g_gif_hud, g_gif_sprite, g_gif_rest;
 // (RAC2_PASS_STATS) the records the GS stage turns into primitives (Gs::tie_draw): the mobys' (kMobyPtr) and the ties' and shrubs' (kTie),
 // whatever program tag they carry -- ns, records, their groups (packets: records; qw: groups)
 GifStat g_rec_moby, g_rec_tie;
+GifStat g_draw_moby, g_draw_tie;  // (the drawing thread's side of them: ns, primitives -- a group each)
 uint64_t g_pass_vsyncs = 0;
 uint64_t pass_now() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -470,7 +471,12 @@ void DrawStage::run() {
                     const uint64_t t = pass_now();
                     g_backend->draw(gs, p);
                     PassStat& ps = g_pass[std::min(p.vu_start >> 12, vu1::kStatProgs - 1)];
-                    ps.draw_ns += pass_now() - t;
+                    const uint64_t dt = pass_now() - t;
+                    ps.draw_ns += dt;
+                    if (p.type == 9 && p.tie != nullptr && p.tie->t != nullptr) {  // (the records' primitives, by kind: the drawing's side)
+                        GifStat& g = p.tie->t->moby ? g_draw_moby : g_draw_tie;
+                        g.ns += dt, ++g.packets;
+                    }
                     ps.prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
                     ps.pixels += pass_area(p);
                 } else {
@@ -2691,6 +2697,9 @@ void pass_report() {
     for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"mobys", g_rec_moby}, {"ties and shrubs", g_rec_tie}})
         std::fprintf(stderr, "[pass] records, %-15s GS %.2f ms, %.0f records, %.0f groups a vsync\n", name, static_cast<double>(g.ns) * per,
                      static_cast<double>(g.packets) / g_pass_vsyncs, static_cast<double>(g.qw) / g_pass_vsyncs);
+    for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"mobys", g_draw_moby}, {"ties and shrubs", g_draw_tie}})
+        std::fprintf(stderr, "[pass] records, %-15s drawing %.2f ms, %.0f primitives a vsync\n", name, static_cast<double>(g.ns) * per,
+                     static_cast<double>(g.packets) / g_pass_vsyncs);
     std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
     for (const Row& r : rows) {
         const PassStat& ps = g_pass[r.prog];
