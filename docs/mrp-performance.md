@@ -992,3 +992,65 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level
 
 Every level but 1 is 10 .. 45 % faster; every level now runs above 66 vsyncs a second at 5120 x 1440 on this run. What binds: the GPU on
 most, the game's thread on 2, 3, 6, 9, and a new one, the drawing thread (the Vulkan recording), on 1, 12, 17, 21.
+
+## The back faces of the clipping chunks, the mobys on the drawing thread (2026-11-10, sixth round)
+
+**0x00a's back faces** (`RAC2_MRP_MOBYS_BACKFACE`, 0: as before, such a chunk handed on to VU1). A clipping chunk whose winding
+(B+657.x, `vi10`) is 0 or 2 culls a strip's triangle by the status flag `fsand vi1,2` reads at 0x08a. That flag is visible four cycles
+after the FMAC that set it (the generated port's fast form: `c0 + 4 <= c1 ? ss0 : rc3 + 4 <= c1 ? sw3 : ...`), so which result it
+is depends on the loop's timing: where nothing stalls, the cross product's `MSUBy` (the screen area's sign); after a kick's or an A+D
+list's stalls, another FMAC's (the add of `vf22`). The rule kept per template: once a key, the VU1 stage runs the generated 0x00a twice
+on copies of the chunk handed on -- the vertices as they are, and the rows' x negated (every area's sign the other way, no clip flag
+changed) -- and keeps a class per triangle of the template's plan: never, always, if the area is negative, if positive; the walk then
+takes such a chunk and `direct_run` culls by the class and the area worked out with VU1's roundings (`plan_signs`).
+`RAC2_MRP_MOBYS_CULL_CHECK=1` (testing): every such chunk through VU1, its classes checked against the run's.
+
+Not exact, so off by default. The branch at 0x08d (`vi1 != vi10`) skips 0x08f (the ADC bit's add) for a culled triangle, so every cull
+moves the next triangles' timing by a cycle, and with it which FMAC's status the next `fsand` reads: the flag's source follows the
+vertices through the culls before it, which a class per triangle cannot hold. Checked: level 1 to vsync 3,600, 370,822 triangles,
+3,148 differing (in 193 of 13,653 chunks); level 7, 3,915 of 24,346 (257 of 259 chunks). Exact would mean the loop's cycles simulated
+per chunk -- the generated program's work. Left on VU1 (the generated 0x00a, `RAC2_MRP_MOBYS_DIRECT_WHY=1`, reason 8): level 1 13,592
+chunks to vsync 3,600 (3.8 a vsync), level 7 260 (0.07 a vsync), levels 21 and 22 none.
+
+**The mobys on the drawing thread.** `RAC2_PASS_STATS` now times the records' primitives on the drawing thread by kind (the drawing
+side of `[pass] records`): vsyncs 2,400 .. 3,010,
+
+| level | mobys drawing | primitives a vsync | drawing busy | mobys on the reader |
+|---|---|---|---|---|
+| 1 | 0.80 ms | 372 | 12.45 ms | 0.29 ms |
+| 12 | 1.16 | 632 | 12.37 | 0.44 |
+| 17 | 2.98 | 1,710 | 10.79 | 1.31 |
+| 21 | 1.32 | 596 | 9.49 | 0.53 |
+
+The mobys are 6 .. 28 % of the drawing thread; the rest is the world, the 2D and the passes (the 2D session's). Level 17's drawing
+(`RAC2_SAMPLE_PROF`, the drawing thread): `GsCore::tie_record` 18.7 % (two thirds `memcpy`: each record's matrices, colours and
+geometry into the frame's instance buffer), `draw_split` 18 %, the recording ~10 %, `VkGsDevice::draw` ~10 %. Its core stats over 60
+vsyncs: 287,969 primitives -> 186,707 draws; what breaks a batch, the descriptor set (the texture) 95,811 times, the pipeline 5,400.
+
+Tried, kept out (no gain): the mobys' matrices and the clip-free chunks' geometry uploaded once a moby part and shared by its records
+(the shader reading the block's offset from the record's header) -- level 17's pictures the same to 3,600, its mobys' drawing 3.33 ->
+3.54 ms: the copies saved are small next to the per-record bookkeeping. Instanced draws per class: one item a moby already batches a
+moby's records (batches of 23 records on level 17), and what splits them is the texture each group binds; consecutive records of one
+template (what could share an instanced draw without reordering, which the GS order forbids across textures and blending): level 17
+to vsync 2,410, 7,433 runs holding 19,358 of 310,979 records (6 %). Instancing per class needs the draws reordered across classes --
+a depth-sorted or bindless path for opaque mobys --, not a change on the mobys' own path; not done.
+
+Checks against polish 8c79917, everything off by default (the default path changed only by the walk's look at the winding and the
+cursor's key): EE memory on levels 1 and 7 at 3,000 and 3,600 the same; the pictures (levels 1, 7, 12, 21 to 3,600, 22 to 3,900, every
+300 vsyncs) the same byte for byte but level 21 at 3,000 in one run (37,675 pixels by at most 2), which a second run of the same build
+did not show (the ambient occlusion's, as before).
+
+Vsyncs a second and the threads busy (ms), host frames 3,601 .. 4,200, 5120 x 1440, back to back per level -- the machine busy with
+another session's build (load 8 .. 11), so the vsyncs a second move by up to 25 % from run to run:
+
+| level | vsyncs a second, 8c79917 -> round 6 | game | VU1 stage | MRP reader | drawing | GPU |
+|---|---|---|---|---|---|---|
+| 1 | 76.5 -> 78.8 | 11.0 -> 10.0 | 6.4 -> 5.7 | 10.2 -> 9.3 | 11.7 -> 12.0 | 10.7 -> 10.8 |
+| 12 | 69.2 -> 65.6 | 10.0 -> 9.7 | 5.6 -> 5.6 | 9.8 -> 9.4 | 10.9 -> 10.2 | 10.1 -> 10.3 |
+| 17 | 103.1 -> 97.9 | 8.9 -> 8.5 | 7.3 -> 7.3 | 5.4 -> 5.8 | 7.8 -> 8.5 | 9.1 -> 8.9 |
+| 21 (3 pairs) | 120.9 -> 93.7 (125/129/109 -> 79/104/99) | 7.2 -> 7.1 | 5.4 -> 5.8 | 4.7 -> 5.1 | 6.5 -> 7.0 | 7.8 -> 7.9 |
+
+Nothing on the default path is meant to be faster this round; the threads' busy times are the same within the runs' spread. Level
+21's vsyncs a second came out lower in all three pairs while no thread's busy time moved by more than 0.5 ms, and level 21's walk
+does not take the new branch (no chunk there has a winding that culls); to be measured again on a quiet machine before reading
+anything into it.
