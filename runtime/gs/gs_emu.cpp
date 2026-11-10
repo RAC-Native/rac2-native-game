@@ -1267,6 +1267,91 @@ void Gs::tie_draw(const mrp::TieDraw* dp, uint32_t start) {
     if (check) moby_check(d, drawn, made);
 }
 
+void Gs::tie_draw_batch(const mrp::TieDraw* dp, uint32_t start) {
+    const mrp::TieDraw& d = *dp;
+    const mrp::TiePlan& pl = d.t->plan;
+    const uint32_t n = static_cast<uint32_t>(d.batch.size());
+    vu_kick_ = true;
+    vu_start_ = start;
+    thread_local std::vector<std::pair<int, int>> lv;  // (per instance the mip levels its vertices' Q may pick: tie_draw's)
+    for (uint32_t gi = 0; gi < pl.groups.size(); ++gi) {
+        const mrp::TieGroup& g = pl.groups[gi];
+        for (uint32_t k = g.ad_first; k < g.ad_first + g.ad_n; ++k) write_reg(pl.ad[k].first, pl.ad[k].second);
+        write_reg(0x00, g.prim);
+        DrawState ws;  // (the group's state: the template's, the same for each instance)
+        if (world_group_ != nullptr) world_group_(&d, nullptr, gi, ws);
+        if (g.strip_n == 0) continue;
+        const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+        const int ctx = bits(prim, 9, 1);
+        Primitive& p = kick_;
+        p.tex_frame = false;
+        fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
+        if (world_group_ != nullptr) p.st = ws;
+        p.type = 9;
+        p.v.clear();
+        const bool tme = bits(prim, 4, 1) != 0, mip = tme && mipmapped(p.st);
+        lv.assign(n, {0, 0});
+        if (mip) {
+            const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
+            for (uint32_t i = 0; i < n; ++i) {
+                int lo = 0, hi = mxl;
+                double wlo, whi;
+                if (mrp::tie_w_bounds(*d.batch[i], g, wlo, whi)) {
+                    const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;
+                    const float qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
+                    lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
+                    hi = mip_level(p.st.tex1, qmin);
+                    if (mip_two(p.st.tex1)) ++hi;
+                }
+                lv[i] = {lo, hi};
+            }
+        }
+        // a primitive per run of instances whose levels are the same (the textures as each instance's own primitive has them; the
+        // state as the group's, each: the sink takes the primitive, squeeze_2d changes it)
+        const DrawState st0 = p.st;
+        for (uint32_t i0 = 0; i0 < n;) {
+            uint32_t i1 = i0 + 1;
+            while (i1 < n && lv[i1] == lv[i0]) ++i1;
+            p.st = st0;
+            p.type = 9;
+            p.v.clear();
+            p.tex_frame = false;
+            p.tex.reset();
+            p.mip_lo = p.mip_n = 0;
+            for (int l = 0; l < 3; ++l) {
+                p.mip_tex0[l] = 0;
+                p.mip_tex[l].reset();
+            }
+            if (tme) {
+                if (mip) mip_textures(p, lv[i0].first, lv[i0].second);
+                p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+            }
+            p.vu = true;
+            p.vu_start = start;
+            p.moby = moby_kick_;
+            p.sub = sub_wide_ ? 1 : sub_drop_ ? 2 : 0;
+            p.wide = sub_wide_;
+            if (sub_drop_) ++sub_dropped_;
+            p.fx = fx_now_;
+            p.fx_id = fx_id_;
+            const bool one = i1 - i0 == 1;
+            p.tie = one ? d.batch[i0] : dp;
+            p.tie_n = i1 - i0;
+            p.tie_b0 = one ? 0 : i0;
+            p.tie_group = gi;
+            squeeze_2d(p);
+            sink_prim(p);
+            i0 = i1;
+        }
+        p.tie = nullptr;
+        p.tie_n = 1;
+        p.tie_b0 = 0;
+    }
+    queue_.clear();
+    flush_run();
+    vu_kick_ = false;
+}
+
 // (testing, RAC2_MRP_MOBY_DRAW=3) the primitives a moby chunk's packets make, kicked here (the registers, the queue, the
 // counters and the sink put back after)
 void Gs::moby_kicks(const mrp::TieDraw& d, std::vector<Primitive>& out) {

@@ -165,6 +165,8 @@ struct TieDraw {
     // (`col`'s alphas' lowest | highest << 8: the GS stage's, as it copies `col` in (rc_gpu.cpp tie_col_alpha), or the drawing's first
     // primitive that asks; UINT32_MAX: not yet)
     mutable uint32_t col_alpha = UINT32_MAX;
+    // (the first of a batch, gs::Gs::tie_draw_batch: the batch's instances, itself first; whoever keeps it keeps them too)
+    std::vector<const TieDraw*> batch;
 };
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
