@@ -776,3 +776,40 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, the two builds back to
 The MRP reader is the busiest thread on no level any more (level 1: 42 -> 67). Single runs on a busy machine move by 15 .. 20 % either
 way (level 5's round-3 run was 78 in the round-3 sweep, 86 here); the drops on 5, 17, 20, 21, 26 want an idle sweep before they are
 read as anything. What binds now: the GPU on most levels, the game's thread on 2, 3, 7, 9, 12, 17, 26.
+
+## The mobys on the game's thread, one item a moby, the back-face clipping chunks (2026-11-10, fifth round)
+
+**moby_skin_all on the game's thread.** Its own CPU (`RAC2_SAMPLE_PROF`, `RAC2_SAMPLE_THREAD="game (rac2-boot)"`,
+`RAC2_SAMPLE_CLOCK=cpu`): level 7, vsyncs 2,000 .. 3,010, 4.9 % of the thread; level 9, vsyncs 4,300 .. 5,410, 4.2 % (the 12 .. 20 %
+above is the profiler's wall time). With the skinning skipped the posing is a small part of it: half of it was the host's bookkeeping --
+`MobySkip::next` asks `record_parts`, whose `part_of` hashed (FNV, a byte at a time) the whole of every part decoded from EE memory each
+frame --, the allocations a record (the moby's copy to mark it skipped, its vectors), and the shadow meshes' reference skinning (the
+real work left, about 0.6 % of the thread). The skinning itself is not done for the records the MRP draws, so it has nothing left to
+move to the GPU or to workers. `RAC2_MRP_MOBYS_FAST_RECORDS` (0: as before): such a part checked by its bytes (`memcmp` against a copy),
+a skipped record's moby marked in place. Level 9: `MobySkip::next` 2.3 -> 1.1 % of the thread, `moby_skin_all` 4.2 -> 3.7 %. EE memory on
+levels 1, 7, 22 (3,000, 3,600, 3,900) the same as polish b3b3aac's; pictures (levels 1, 7, 9 to 3,600, 22 to 3,900, every 300 vsyncs)
+the same but level 22 at 2,700 in one run (331,123 pixels by at most 6, the ambient occlusion's), which a second run of the same build
+did not show. The game thread busy and the vsyncs a second (host frames 3,601 .. 4,200, one pair a level, back to back): level 2 12.4 ->
+9.1 ms, 72 -> 103; level 7 9.6 -> 9.2, 92 -> 94; level 9 11.3 -> 11.6, 82 -> 81; level 12 9.4 -> 10.2, 83 -> 83; level 17 10.3 -> 9.4,
+84 -> 85 -- the pairs move more than the 0.1 ms saved; the thread's time is elsewhere (render_frame, dma_send).
+
+**One item a moby** (`RAC2_MRP_MOBY_BATCH`, 0: one item a record): `direct_run` gathers a moby's records and hands them on as one stage
+item (`Stage::kMobyBatch`), drawn under one lock of the memory. `RAC2_PASS_STATS` (vsyncs 2,400 .. 3,010), the mobys' records on the
+reader: level 17 1.39 -> 1.38 ms, level 1 0.33 -> 0.32, level 12 0.51 -> 0.49 -- nothing: the reader's cost is per group (the A+D
+list into the replica's registers, the group's state, its texture and mip levels, a primitive handed to the drawing), not per record.
+One primitive a moby would have to carry every group's state and textures and have the drawing loop over them (the notes of the
+fourth round); with the reader binding no level now (the fourth round's merge) and the mobys 0.3 .. 1.4 ms of it, not done.
+
+**The clipping chunks 0x00a culls back faces in** (level 1 13,592 to vsync 3,600: still the generated 0x00a). The check mode (kept
+outside the branch: the generated 0x00a's packets as the kick tap hands them to the GS, against a rule per triangle of the template's
+plan, x and y checked equal slot by slot: every one of 690,495 triangles), level 1 to vsync 2,400, winding 0 chunks (79,370
+triangles; their meshes are triangles each its own strip):
+- in the chunk's first packet (before the first kick, its first A+D list) 0x00a's rule is the screen area's sign against `vi10` (0)
+  with the processing slot's parity: 95.6 % of the triangles agree, the others tiny (|area| 0.1 .. 2 pixels: the products' rounding,
+  to be done with VU1's operations);
+- after it 0x00a leaves out 94.8 % (second packet) and 100 % (third) of the triangles, whatever their sign: neither `vi10` 0 nor 2 nor
+  either parity explains it (about 50 %). The A+D list entries flip `vi10` (0x0fc .. 0x0fe), but what culls everything there is
+  something else -- the status flag `fsand` reads after the kick's and the list's paths, whose stalls change which FMAC result it sees, is
+  the lead. A native rule needs that cycle timing worked out (the generated port's `status_ring` / `rc*` bookkeeping in those paths);
+- winding -2 chunks: 20 % left out in every packet; drawn natively since round 3 with the pictures the same.
+Not done: an exact rule needs the pipeline's timing of that status flag, not a sign and a parity.
