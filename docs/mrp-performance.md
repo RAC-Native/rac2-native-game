@@ -742,3 +742,37 @@ The ported code is 0.09 .. 0.12 ms a vsync cheaper on levels 2, 5, 9 (2 % of the
 more than that between the two runs of a pair (the untouched dma_send by up to 13 %): within the load's noise. What is left of the
 thread is the drawing's: the next cuts there are the MRP's (moby_skin_all 12 .. 20 %, the DMA end transport, world_tie_lighting
 with VU0's micro program interpreted under it on level 2).
+
+## The fourth round merged (2026-11-10)
+
+Polish c0a4c05: the ties and shrubs batched for the MRP reader (`RAC2_MRP_TIE_BATCH`), the mobys' groups' |Q| on the VU1 stage
+(`RAC2_MRP_MOBY_GROUP_Q`), the ambient occlusion's blur at the occlusion's size (`RAC2_AO_BLUR_FULL=1`: as before), the update's VU0
+code native (capsule_collide_v and the rest: `RAC2_GENERATED=<name>`).
+
+Checks, against polish 52625d5 (round 3):
+- EE memory on levels 1, 7, 22 at vsyncs 3,000, 3,600, 3,900: the same.
+- Pictures (levels 1, 4, 22 every 300 vsyncs from 3,600, Aranos from 6,300, 2560 x 720): 0.6 .. 29 % of the pixels off, 0 .. 0.16 %
+  by more than 8 -- the ambient occlusion's blur, faint and everywhere. With `RAC2_AO_BLUR_FULL=1 RAC2_MRP_TIE_BATCH=0` all 15 the
+  same byte for byte; with the blur alone back (`RAC2_AO_BLUR_FULL=1`) 0 .. 0.03 % off (the batches' order of groups).
+
+Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, the two builds back to back per level, the machine busy (load 3 .. 10):
+
+| level | round 3 -> 4 | busiest (4) | level | round 3 -> 4 | busiest (4) |
+|---|---|---|---|---|---|
+| 1 | 42.2 -> 67.1 | GPU | 14 | 69.4 -> 72.9 | GPU |
+| 2 | 77.0 -> 80.7 | game | 15 | 97.3 -> 102.2 | GPU |
+| 3 | 62.8 -> 62.9 | game | 16 | 67.6 -> 72.9 | GPU |
+| 4 | 56.0 -> 55.2 | GPU | 17 | 69.1 -> 57.8 | game |
+| 5 | 85.9 -> 69.2 | GPU | 19 | 53.6 -> 69.8 | GPU |
+| 6 | 53.3 -> 86.5 | GPU | 20 | 89.4 -> 74.0 | GPU |
+| 7 | 45.3 -> 56.0 | game | 21 | 80.8 -> 67.7 | GPU |
+| 8 | 72.6 -> 96.4 | GPU | 22 | 42.9 -> 42.4 | GPU |
+| 9 | 60.2 -> 65.2 | game | 23 | 81.7 -> 88.0 | GPU |
+| 10 | 67.0 -> 89.3 | GPU | 24 | 105.1 -> 100.3 | GPU |
+| 11 | 37.4 -> 38.3 | GPU | 25 | 135.4 -> 154.4 | GPU |
+| 12 | 45.0 -> 44.1 | game | 26 | 81.7 -> 65.4 | game |
+| 13 | 53.9 -> 79.0 | GPU | | | |
+
+The MRP reader is the busiest thread on no level any more (level 1: 42 -> 67). Single runs on a busy machine move by 15 .. 20 % either
+way (level 5's round-3 run was 78 in the round-3 sweep, 86 here); the drops on 5, 17, 20, 21, 26 want an idle sweep before they are
+read as anything. What binds now: the GPU on most levels, the game's thread on 2, 3, 7, 9, 12, 17, 26.
