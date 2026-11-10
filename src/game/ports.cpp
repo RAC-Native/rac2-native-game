@@ -15,6 +15,7 @@ void ports_register() {
     rc::register_port("core", 0x001163b0u, rand_, "rand", Ret::Int);
     rc::register_port("level22", 0x002f3d60u, vec3_set_length, "vec3_set_length", Ret::None);
     vu0_helpers_register();
+    draw_vu0_register();
     rc::register_port("core", 0x00127220u, dma_send, "dma_send", Ret::Int);
     rc::register_port("core", 0x00126108u, gif_send, "gif_send", Ret::Int);
     rc::register_port("level01", 0x003712d8u, vif0_send, "vif0_send", Ret::None);
