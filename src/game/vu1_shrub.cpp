@@ -182,9 +182,42 @@ bool vu1_shrub_instances(VUState& s, const std::function<void(uint32_t)>& kick) 
 // instances each, whose records were made from the chain, left out: what their tags and starts would leave besides the records'
 // memory (which a later batch of the same half writes over, world_direct.cpp) -- the unpacks' and the start's count of the data
 // memory's writes, the VIF's double buffer, vu1_shrub_instances's registers and its record base at mem[1].y.
+//
+// An entry with bit 31 is a class left out whole (the world off VU1, world_direct.h world_resident_mode): its start (0x011 / 0x015,
+// bits 0..11) and the BASE its tag sets (bits 12..21). What the class start leaves that the next class VU1 draws reads: the VIF's
+// BASE, OFFSET 0 (TOPS = BASE, DBF 0) and the start; vi11, the class buffer, swapped (0x002 / 0x078: the chain's BASEs alternate with
+// it); vf17's x and z, the output buffers (vf0 - vf17.x, less vf17.y, plus vf30.x); the record base at mem[1].y (0x17b / 0x0ee). The
+// rest it sets the next class start sets anew.
+static void vu1_shrub_class_skip(vu1::Vu1& vu, uint32_t start, uint32_t base) {
+    VUState& s = vu.st;
+    vu.base = base & 0x3ff;
+    vu.ofst = 0;
+    vu.dbf = false;
+    vu.tops = vu.base;
+    vu.top = vu.tops;  // (vu1.cpp start_program)
+    vu.itop = vu.itops;
+    vu.dbf = !vu.dbf;
+    vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+    s.xtop = vu.top;
+    s.data_gen += 2;  // (the class's unpack, the start)
+    vu.next_pc = start;
+    s.vi[11] = static_cast<int16_t>(122 - s.vi[11]);
+    const uint32_t x0 = s.vf[17].u[0];
+    uint32_t x = fin1(cop(s.vf[0].u[0]) - cop(x0)), z = fin1(cop(s.vf[0].u[2]) - cop(x0));
+    x = fin1(cop(x) - cop(s.vf[17].u[1]));
+    z = fin1(cop(z) - cop(s.vf[17].u[1]));
+    s.vf[17].u[0] = add1(x, s.vf[30].u[0]);
+    s.vf[17].u[2] = add1(z, s.vf[30].u[0]);
+    s.vi[13] = static_cast<int16_t>(start == 0x011 ? 379 : 238);
+    reinterpret_cast<uint32_t*>(&s.mem[1 * 16])[1] = static_cast<uint16_t>(s.vi[13]);  // ISW.y
+}
 void vu1_shrub_skip(vu1::Vu1& vu, const uint32_t* counts, uint32_t n) {
     VUState& s = vu.st;
     for (uint32_t b = 0; b < n; ++b) {
+        if ((counts[b] >> 31) != 0) {
+            vu1_shrub_class_skip(vu, counts[b] & 0xfff, (counts[b] >> 12) & 0x3ff);
+            continue;
+        }
         const uint32_t count = counts[b];
         s.data_gen += 1 + 2 * count;  // (the count's and the instances' unpacks: absolute addresses)
         vu.top = vu.tops;             // (vu1.cpp start_program)

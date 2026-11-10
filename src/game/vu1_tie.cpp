@@ -234,8 +234,31 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
 // double buffer (STMOD 0, the start's TOPS swap), the start's count of the data memory's writes, the instance draw's registers
 // (vu1_tie_instance's, the output buffers' and the records' rotation, the end markers). Their memory (the record's unpacks into the
 // double buffer) is written over by the block's last two instances, which run.
+//
+// With bit 31 (the world off VU1, world_direct.h world_resident_mode: the block's class part left out too) its class part's starts
+// first (bits 24..30: its MSCALs, 4 then 6 or 8): their VIF part, and what the class start leaves that the next class reads -- the
+// output buffers vf21 turned, (x, y, x, y) to (y, t, y, t) with t = vf23.x - x - y (three buffers: 0x162, 0x22e, 0x2fa); the rest
+// it sets from the class's header (RAC2_DBG_TIESTART's measure, level 7).
 void vu1_tie_skip(vu1::Vu1& vu, uint32_t n) {
     VUState& s = vu.st;
+    if ((n >> 31) != 0) {
+        const uint32_t starts = (n >> 24) & 0x7f;
+        n &= 0xffffffu;
+        for (uint32_t k = 0; k < starts; ++k) {
+            vu.top = vu.tops;  // (vu1.cpp start_program)
+            vu.itop = vu.itops;
+            vu.dbf = !vu.dbf;
+            vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+            s.xtop = vu.top;
+            s.data_gen += 2;  // (the class's unpacks, the start)
+        }
+        vu.mode = 0;
+        const uint32_t x = s.vf[21].u[0], y = s.vf[21].u[1];
+        const uint32_t t = vun::u_of(vun::cop(tie_lane(tie_clampv(_mm_set1_epi32(static_cast<int>(vun::u_of(vun::cop(s.vf[23].u[0]) - vun::cop(x))))), 0)) -
+                                     vun::cop(y));
+        const uint32_t tc = tie_lane(tie_clampv(_mm_set1_epi32(static_cast<int>(t))), 0);
+        s.vf[21].u[0] = y, s.vf[21].u[1] = tc, s.vf[21].u[2] = y, s.vf[21].u[3] = tc;
+    }
     for (uint32_t k = 0; k < n; ++k) {
         vu.mode = 0;
         vu.top = vu.tops;  // (vu1.cpp start_program)

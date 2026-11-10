@@ -32,6 +32,8 @@ void world_direct_tie_note(uint32_t first, uint32_t end);
 void world_direct_shrub_note(uint32_t first, uint32_t end);
 // (the game's thread, world_tfrag.cpp) the tfrag pass wrote its chain in [first, end) (world_tfrag_direct.h)
 void world_direct_tfrag_note(uint32_t first, uint32_t end);
+// (the game's thread, world_tie.cpp) world_tie_chain_b wrote its chain in [first, end) (the world off VU1: world_resident_mode)
+void world_direct_tie_b_note(uint32_t first, uint32_t end);
 // (the game's thread, rc_hw.cpp's DMAC) the tag at `tadr` of the VIF1 chain: where the walk goes on (tadr: nothing taken)
 uint32_t world_direct_chain(uint32_t tadr);
 
@@ -65,6 +67,15 @@ uint32_t world_direct_shrub_fog(const VUState& s, uint32_t r3w);
 // default; 0 as before. RAC2_MRP_WORLD_SHADOW=1 (testing): the records made and compared with the VU1 stage's, the chain drawn as before
 int world_direct_mode();
 bool world_direct_shadow();
+
+// RAC2_MRP_WORLD_RESIDENT (with the walk above; docs/mrp-world.md, "The world off VU1"): bit 1 a known class's block taken whole --
+// its class part and every instance, nothing of it on VU1 (the class's geometry the template the GPU keeps: per frame only the
+// instances' records) --, bit 2 the tfrag pieces' records made by the walk without keeping VU1's memory the original's
+// (world_tfrag_direct.h); bit 4 (with bit 1) the near-camera variants too -- world_tie_chain_b's ties (the clipping program
+// 736ffd33c9602310) and the shrub chain's second program's blocks (202c265b05300479) drawn with the classes' templates, their rows
+// turned from the view's clip space to the GS's by the programs' viewport, the GPU clipping them; 7 by default; 0 as before (the
+// world's VU1 kept quadword for quadword the original's)
+int world_resident_mode();
 
 }  // namespace rac2::mrp
 

@@ -539,3 +539,27 @@ Level 21, 5120 x 1440 at 32:9, the scripted pad, an empty memory card, polish b0
 The chunks handed to VU1 at 0x00a (`RAC2_MRP_MOBYS_DIRECT_WHY=1`, to vsync 3,600; level 22 3,900): level 21 102,188 -> 0, level 22
 36,186 -> 0, level 7 15,198 -> 260, level 1 31,039 -> 13,592 -- the ones left have a winding 0x00a culls back faces with, which the
 native draw does not do (the next step for level 1).
+
+## The world off VU1 (2026-11-10)
+
+docs/mrp-world.md, "The world off VU1" (`RAC2_MRP_WORLD_RESIDENT`, 3 by default, 0 the path before): the known tie and shrub classes'
+blocks taken whole by the walk (no class unpack or class start on VU1: per frame only the instances' records, the templates the GPU's
+already), the tfrag records made by the walk lean (no `tfrag_after`, nothing of the pieces' memory handed on). Polish b054b6c against it,
+two interleaved runs a level, the shared machine, the VU1 stage's ms a frame and the world's programs' VU1 ms a vsync:
+
+| level | VU1 stage | shrubs | ties | tfrags | the game's thread |
+|---|---|---|---|---|---|
+| 1 | 10.67 -> 7.56 | 1.40 -> 0.15 | 0.92 -> 0.08 | 0.11 -> 0.00 | 13.20 -> 13.11 |
+| 7 | 11.35 -> 9.07 | 0.88 -> 0.04 | 2.18 -> 1.37 | 0.09 -> 0.00 | 14.25 -> 14.55 |
+| 21 | 14.64 -> 9.98 | 0.29 -> 0.01 | 0.72 -> 0.18 | 1.77 -> 0.00 | 10.04 -> 11.05 |
+| 4 | 11.46 -> 8.41 | 1.02 -> 0.08 | 2.96 -> 1.93 | 0.12 -> 0.00 | 13.72 -> 13.54 |
+| 22 | 8.31 -> 6.79 | 1.15 -> 0.01 | 1.32 -> 1.19 | 0.05 -> 0.00 | 11.00 -> 10.56 |
+
+Level 21, the VU1 stage's in the idle sweep above, 64.0 -> 67.5 vsyncs a second on the shared machine; the others are bound by the MRP
+reader or the GPU and moved with the machine. Pictures (levels 1, 4, 7, 21, 22) and the EE's memory (1, 7) the same as polish's.
+
+Then the near-camera variants (bit 4, the default 7): world_tie_chain_b's ties (736ffd33c9602310) and the near shrubs (202c265b05300479)
+drawn as the plain programs' records, their clip-space rows turned to the GS's by the programs' viewport, the GPU clipping them. VU1 ms a
+vsync, polish -> this: level 1 736ffd33 0.81 -> 0.11, 202c265b 0.98 -> 0.39, the VU1 stage 10.49 -> 6.34 ms a frame; level 7 1.35 ->
+0.27, 0.48 -> 0.00, 11.51 -> 7.56; level 4 1.08 -> 1.02, 0.17 -> 0.15, 13.32 -> 8.87. The tfrags' clipping program (2a1b011291666a63,
+0.08 .. 0.34 ms) is still VU1's. The pictures differ on the nearest objects only (docs/mrp-world.md).

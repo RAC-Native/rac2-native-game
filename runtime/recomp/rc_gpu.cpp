@@ -1210,6 +1210,11 @@ void tfrag_shadow_compare(const mrp::TfragRecord& r) {
     if ((t.compared & (t.compared - 1)) == 0 && t.compared >= 1024) tfrag_shadow_report();
 }
 
+// (the walk's lean records, mrp/world_tfrag_direct.h) a record's image and constants as one run of quadwords, handed on as tfrag_put's
+void tfrag_put_raw(uint32_t start, uint32_t base, const uint8_t* image_consts) {
+    alignas(16) const uint32_t head[4] = {start, base, 0, 0};
+    g_gs_thread.gs_.put(Stage::kTfrag, head, 1, start | vu1::g_last_prog << 12, image_consts, mrp::kTfragImageQw + mrp::kTfragConstQw);
+}
 void tfrag_put(const mrp::TfragRecord& r) {
     if (mrp::tfrag_direct_shadow()) tfrag_shadow_compare(r);
     alignas(16) const uint32_t head[4] = {r.start, r.base, 0, 0};
@@ -1249,7 +1254,15 @@ void world_check_prim_body(const gs::Primitive& p) {
         const mrp::TieDraw& d = *p.tie;
         wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.tie_group, 4);
         if (d.t != nullptr) wmix(&d.t->hash, 8);
-        if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
+        // (RAC2_MRP_WORLD_STATE_SHRUB6=1: a 6-vertex shrub's vertex 3 colour left out -- the program reads it from outside the record,
+        // memory the world off VU1 leaves otherwise: docs/mrp-world.md, "The world off VU1")
+        static const bool shrub6 = std::getenv("RAC2_MRP_WORLD_STATE_SHRUB6") != nullptr;
+        if (shrub6 && d.col.size() == 6 && d.t != nullptr && !d.t->moby) {
+            uint32_t c[6];
+            std::memcpy(c, d.col.data(), sizeof c);
+            c[3] = 0;
+            wmix(c, sizeof c);
+        } else if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
         if (!d.mv.empty()) wmix(d.mv.data(), d.mv.size() * 4);
         wmix(&d.num, 4), wmix(&d.fog_adc, 4), wmix(&d.off, 16);
     }
@@ -1740,6 +1753,10 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kTfragRec) {  // (mrp/world_tfrag_direct.h: a record the walk made)
+        if ((start >> 30) == 1) {  // (lean: its image, then its constants; the start and the base in `start`)
+            tfrag_put_raw(start & 0xfff, (start >> 12) & 0x3ff, d);
+            return;
+        }
         TfragShadow m;
         uint32_t head[4];
         std::memcpy(head, d, 16);
@@ -2004,6 +2021,11 @@ void direct_tfrag_begin(const mrp::TfragVif& v) {
     alignas(16) uint32_t q[20] = {};
     std::memcpy(q, &v, sizeof v);
     g_gs_thread.put(Stage::kTfragBegin, q, 5, mrp::tfrag_direct_shadow() ? 1 : 0);
+}
+void direct_tfrag_record_raw(uint32_t start, uint32_t base, const uint8_t* mem) {
+    world_mark(true);
+    g_gs_thread.put(Stage::kTfragRec, mem + base * 16, mrp::kTfragImageQw, 1u << 30 | (base & 0x3ff) << 12 | (start & 0xfff), mem + 0x290 * 16,
+                    mrp::kTfragConstQw);
 }
 void direct_tfrag_record(const mrp::TfragRecord& r, const uint8_t* own, bool shadow) {
     world_mark(true);
@@ -2421,6 +2443,7 @@ void gpu_install() {
             tl.begin = direct_tfrag_begin;
             tl.record = direct_tfrag_record;
             tl.sync = direct_tfrag_sync;
+            tl.record_raw = direct_tfrag_record_raw;
             mrp::tfrag_direct_install(tl);
             if (mrp::tfrag_direct_shadow()) std::atexit(tfrag_shadow_report);
         }

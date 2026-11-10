@@ -51,6 +51,8 @@ struct TfragDirectLink {
     void (*record)(const TfragRecord& r, const uint8_t* own, bool shadow) = nullptr;
     // the memory and state the records made here left (`q`: the nq addresses, padded to a quadword, then the nq quadwords)
     void (*sync)(const TfragSync& s, const uint32_t* q, bool shadow) = nullptr;
+    // (lean) a record straight from the walk's VU1 memory (16 KB): its image at `base`, the constants at 0x290
+    void (*record_raw)(uint32_t start, uint32_t base, const uint8_t* mem) = nullptr;
 };
 void tfrag_direct_install(const TfragDirectLink& link);
 
@@ -64,6 +66,11 @@ void tfrag_direct_end();
 // only compared with VU1's (the chain sent as before)
 bool tfrag_direct_on();
 bool tfrag_direct_shadow();
+// (world_direct.h world_resident_mode bit 2, the default) the records made by the walk lean: the run's setup VU1's (and followed), the
+// pieces the walk's alone -- no tfrag_after, nothing of their memory handed on (nothing reads it), each record put straight from the
+// walk's VU1 memory (TfragDirectLink::record_raw) --, the clipping program's part VU1's (docs/mrp-world.md, "The world off VU1");
+// RAC2_MRP_WORLD_TFRAG=0 turns the walk's tfrags off
+bool tfrag_direct_lean();
 
 }  // namespace rac2::mrp
 

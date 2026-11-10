@@ -63,7 +63,9 @@ void world_tie_pass(Ctx& c) {
     const uint32_t chain_a = rd<uint32_t>(G.packet_cursor);
     f.call(0x54, t.f.world_tie_chain_a);
     mrp::world_direct_tie_note(chain_a, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
+    const uint32_t chain_b = rd<uint32_t>(G.packet_cursor);
     f.call(0x5c, t.f.world_tie_chain_b);
+    mrp::world_direct_tie_b_note(chain_b, rd<uint32_t>(G.packet_cursor));  // (host: the world off VU1, world_direct.h)
     f.set(4, rd<uint32_t>(G.packet_cursor)), f.set(5, G.tie_tail), f.set(6, 0x20);
     f.call(0x74, t.f.copy_qwords);
     const uint32_t cur = rd<uint32_t>(G.packet_cursor) + 0x20;
