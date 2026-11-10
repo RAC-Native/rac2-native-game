@@ -61,6 +61,61 @@ constexpr std::uint64_t kChunk = 4u << 20;
 enum : std::uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, Z32 = 0x30, Z24 = 0x31, Z16 = 0x32, Z16S = 0x3a };
 
 std::uint32_t bits(std::uint64_t v, int lo, int n) { return static_cast<std::uint32_t>((v >> lo) & ((1ull << n) - 1)); }
+
+// (the drawing thread's own costs: RAC2_MRP_DRAW_FAST=0 the code before, testing)
+bool draw_fast() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_DRAW_FAST");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+
+// A copy into the GPU's buffers (host-visible, write-combined): non-temporal stores, 16 bytes at a time -- glibc's memcpy takes
+// `rep movsb` past a size, slow into write-combined memory (the ties' colours were 20 % of the drawing thread on level 1). The stores
+// are ordered before the slot's submit (GsCore::submit_slot's fence)
+void copy_wc(std::uint8_t* dst, const void* src_v, std::size_t n) {
+    const auto* src = static_cast<const std::uint8_t*>(src_v);
+    if (n < 256 || !draw_fast()) {
+        std::memcpy(dst, src, n);
+        return;
+    }
+    const std::size_t head = (16 - (reinterpret_cast<std::uintptr_t>(dst) & 15)) & 15;
+    std::memcpy(dst, src, head);
+    dst += head, src += head, n -= head;
+    std::size_t i = 0;
+    for (; i + 64 <= n; i += 64) {
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)), b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i + 16));
+        const __m128i c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i + 32)), d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i + 48));
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i), a);
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i + 16), b);
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i + 32), c);
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i + 48), d);
+    }
+    for (; i + 16 <= n; i += 16) _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i), _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)));
+    std::memcpy(dst + i, src + i, n - i);
+}
+
+// the least and the largest alpha (the top byte) of n colours: lo | hi << 8
+std::uint32_t col_alpha_range(const std::uint32_t* c, std::size_t n) {
+    std::uint32_t lo = 255, hi = 0;
+    std::size_t i = 0;
+    if (draw_fast() && n >= 8) {  // (16-bit lanes: the alpha in the low half, the high half 0 for the largest, 255 for the least)
+        __m128i vlo = _mm_set1_epi16(255), vhi = _mm_setzero_si128();
+        const __m128i up = _mm_set1_epi32(0x00ff0000);
+        for (; i + 4 <= n; i += 4) {
+            const __m128i a = _mm_srli_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(c + i)), 24);
+            vhi = _mm_max_epi16(vhi, a);
+            vlo = _mm_min_epi16(vlo, _mm_or_si128(a, up));
+        }
+        alignas(16) std::int16_t l[8], h[8];
+        _mm_store_si128(reinterpret_cast<__m128i*>(l), vlo);
+        _mm_store_si128(reinterpret_cast<__m128i*>(h), vhi);
+        for (int j = 0; j < 8; ++j) lo = std::min(lo, static_cast<std::uint32_t>(l[j])), hi = std::max(hi, static_cast<std::uint32_t>(h[j]));
+    }
+    for (; i < n; ++i) lo = std::min(lo, c[i] >> 24), hi = std::max(hi, c[i] >> 24);
+    return lo | hi << 8;
+}
 bool is32(std::uint32_t psm) { return psm == CT32 || psm == CT24 || psm == Z32 || psm == Z24; }
 bool is16(std::uint32_t psm) { return psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S; }
 // (the MRP's 2D, GsPush::filter's bits gs_main.glsl reads besides TEX1's) the primitive's glyph cells in its vertices' fog; the crisp
@@ -698,6 +753,7 @@ void GsCore::begin_slot() {
 void GsCore::submit_slot() {
     flush_batch();
     end_rendering();
+    _mm_sfence();  // (copy_wc's stores before the GPU reads them)
     st_lock_us_ += dev_->submit_slot(slot_i_);
     slots_[slot_i_].submitted = true;
 }
@@ -1853,12 +1909,12 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         std::memcpy(q + 64, h, 16);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
         std::memcpy(q + 96, h + 4, 16);
-        std::memcpy(q + 112, d.mv.data(), n * 32);
-        std::memcpy(q + 112 + n * 32, col.data(), n * 4);
+        copy_wc(q + 112, d.mv.data(), n * 32);
+        copy_wc(q + 112 + n * 32, col.data(), n * 4);
         if (nat != nullptr) {
             // (the geometry's first quadword: a clipping chunk's clip scale; then two quadwords an occurrence)
             std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16, nat->clip_scale, 16);
-            std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16 + 16, nat->geom().data(), n * 32);
+            copy_wc(s.tie_inst->ptr + std::size_t{geom_at} * 16 + 16, nat->geom().data(), n * 32);
             ++st_moby_native_;
         }
         if (lit) {
@@ -1886,7 +1942,7 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
     const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
     const std::uint32_t h[4] = {d.factor, d.fog, base, (index + 5) * 4};
     std::memcpy(q + 64, h, 16);
-    std::memcpy(q + 80, d.col.data(), d.col.size() * 4);
+    copy_wc(q + 80, d.col.data(), d.col.size() * 4);
     s.tie_off += bytes;
     s.tie_serial = d.serial;
     s.tie_index = index;
@@ -2930,14 +2986,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (tie) {  // (the instance's colours; a batch's, all its instances')
             for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
                 const mrp::TieDraw* e = p.tie_n > 1 ? p.tie->batch[p.tie_b0 + bi] : p.tie;
-                if (e->col_alpha == UINT32_MAX) {
-                    std::uint32_t clo = 255, chi = 0;
-                    for (const std::uint32_t c : e->col) {
-                        clo = std::min(clo, c >> 24);
-                        chi = std::max(chi, c >> 24);
-                    }
-                    e->col_alpha = clo | chi << 8;
-                }
+                if (draw_fast() && bi + 8 < p.tie_n) _mm_prefetch(reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + bi + 8]) + offsetof(mrp::TieDraw, col_alpha), _MM_HINT_T0);
+                if (e->col_alpha == UINT32_MAX) e->col_alpha = col_alpha_range(e->col.data(), e->col.size());
                 vlo = std::min(vlo, e->col_alpha & 0xffu);
                 vhi = std::max(vhi, e->col_alpha >> 8);
             }
@@ -3090,7 +3140,26 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 }
                 hs.swap(left);
             } else if (!low_val) {
-                hs.push_back(p.type == 6 && ix1 > ix0 && iy1 > iy0 ? std::array<int, 4>{ix0, iy0, ix1, iy1} : std::array<int, 4>{bx0, by0, bx1 + 1, by1 + 1});
+                const std::array<int, 4> r = p.type == 6 && ix1 > ix0 && iy1 > iy0 ? std::array<int, 4>{ix0, iy0, ix1, iy1} : std::array<int, 4>{bx0, by0, bx1 + 1, by1 + 1};
+                // (inside one already: nothing new; too many: it joins the one whose box it adds the fewest pixels to -- the pairs'
+                // search a primitive, the world's thousands, was 8 % of the drawing thread)
+                bool in = false;
+                if (draw_fast())
+                    for (const auto& h : hs) in = in || inside(h, r[0], r[1], r[2], r[3]);
+                if (!in) hs.push_back(r);
+                if (draw_fast() && hs.size() > 32) {
+                    auto area = [](const std::array<int, 4>& a) { return static_cast<long>(a[2] - a[0]) * (a[3] - a[1]); };
+                    long best = LONG_MAX;
+                    std::size_t bi = 0;
+                    for (std::size_t i = 0; i + 1 < hs.size(); ++i) {
+                        const auto& h = hs[i];
+                        const long c = area({std::min(h[0], r[0]), std::min(h[1], r[1]), std::max(h[2], r[2]), std::max(h[3], r[3])}) - area(h);
+                        if (c < best) best = c, bi = i;
+                    }
+                    auto& h = hs[bi];
+                    h = {std::min(h[0], r[0]), std::min(h[1], r[1]), std::max(h[2], r[2]), std::max(h[3], r[3])};
+                    hs.pop_back();
+                }
             }
             while (hs.size() > 32) {  // (too many: the two whose box adds the fewest pixels, one)
                 auto area = [](const std::array<int, 4>& r) { return static_cast<long>(r[2] - r[0]) * (r[3] - r[1]); };
@@ -3177,6 +3246,19 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
         for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
             const mrp::TieDraw* e = p.tie->batch[p.tie_b0 + bi];
+            // (the instances ahead on their way -- their records and colours written by another thread, not in this core's caches: the
+            // copy of the colours waited for them, 20 % of the drawing thread on level 1): the record 4 ahead, the colours 2 ahead
+            if (draw_fast() && bi + 4 < p.tie_n) {
+                const char* r = reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + bi + 4]);
+                _mm_prefetch(r, _MM_HINT_T0);
+                _mm_prefetch(r + 64, _MM_HINT_T0);
+            }
+            if (draw_fast() && bi + 2 < p.tie_n) {
+                const mrp::TieDraw* f = p.tie->batch[p.tie_b0 + bi + 2];
+                const char* c = reinterpret_cast<const char*>(f->col.data());
+                const std::size_t nb = std::min<std::size_t>(f->col.size() * 4, 512);
+                for (std::size_t o = 0; o < nb; o += 64) _mm_prefetch(c + o, _MM_HINT_T0);
+            }
             const std::uint32_t ib = tie_record(*e, base);
             auto* ob = ib == UINT32_MAX ? nullptr : static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, nv, unit));
             if (ob == nullptr) {  // (no room: the rest one by one, as tie_record's and add_units's failures are)
