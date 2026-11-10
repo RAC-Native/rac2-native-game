@@ -658,6 +658,7 @@ bool VkGsDevice::init_mrp(bool tie_verify, std::string& error) {
     }
     caps_.mrp = true;
     caps_.ao = true;  // (its objects made at its first use: ao_init)
+    caps_.present_view = true;  // (vk_renderer.cpp's picture.vert / picture.frag: GpuPicture::v1)
     // (the MRP's tfrags: their records worked out by a compute shader, vk_tfrag.h; RAC2_MRP_TFRAG_GPU=0 their packets on the CPU)
     if (mrp::tfrag_mode() == 1 && (std::getenv("RAC2_MRP_TFRAG_GPU") == nullptr || std::atoi(std::getenv("RAC2_MRP_TFRAG_GPU")) != 0)) {
         tfrag_on_ = tfrag_.t.init(c_.physical, dev_, kGsSlots);

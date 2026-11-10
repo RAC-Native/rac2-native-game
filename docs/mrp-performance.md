@@ -776,3 +776,112 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, the two builds back to
 The MRP reader is the busiest thread on no level any more (level 1: 42 -> 67). Single runs on a busy machine move by 15 .. 20 % either
 way (level 5's round-3 run was 78 in the round-3 sweep, 86 here); the drops on 5, 17, 20, 21, 26 want an idle sweep before they are
 read as anything. What binds now: the GPU on most levels, the game's thread on 2, 3, 7, 9, 12, 17, 26.
+
+## The game's full-screen passes and the copies (2026-11-10, round 5)
+
+What every frame of a level does, after its 3D (one vsync of level 11, every primitive traced in order; the same on levels 1, 7, 14,
+22, 24):
+1. the last frame's 3D copied onto the display's buffer: 16 sprites 32 GS pixels wide, 416 rows onto 448, tinted (its vertices'
+   colour 176, 240, 240 modulating the texels);
+2. the 3D's clear: 16 untextured sprites, its colour (54, 42, 54) and Z, every pixel;
+3. the sky, the world, the mobys, the effects;
+4. its alpha 127 everywhere: 16 sprites blended to the frame's own colour (C FIX 0), writing only their alpha in effect;
+5. the shadows' volumes: triangles writing the alpha alone (the frame's colour masked), 130 for their front faces and 127 for their
+   back faces, modulated by the alpha already there, so a pixel inside a shadow's volume ends at 128 or above;
+6. the darkening: 16 untextured sprites with DATE on the alpha's top bit 1, the colour times 0.75 (C FIX 0x20);
+7. the 3D copied onto itself, 416 rows onto 415, decal (texel and alpha the texture's), the alpha test NEVER with AFAIL FB_ONLY;
+8. the HUD's few 3D pieces (the glows), then the next vsync's 1.
+
+`RAC2_GPU_PASSES` gives those sprites kinds of their own ("EE full-screen": untextured, blended, DATE, textured: a sprite the frame's
+height), and a batch is now timed as its own kind (before, a batch drawn when the next primitive arrived went to the next one's kind:
+the self-copy's 1.7 ms were half under "EE, not sprites, blended").
+
+The cuts (the pictures against all four switches off: levels 1, 7, 11, 14, 24 byte for byte the same, vsyncs 4,200 .. 5,400 every 300,
+25 pictures at 5120 x 1440; level 22 below):
+- **The alpha test NEVER drawn as its failing half only** (`RAC2_MRP_NEVER_HALF=0`: both). A primitive whose texture's alpha range is
+  not known -- a frame read as a texture -- was drawn as both halves of AFAIL, the passing one a whole screen of fragments all
+  discarded. The self-copy (7.) 1.37 .. 1.55 -> 0.72 .. 0.80 ms.
+- **The darkening only where an alpha may be 128 or above** (`RAC2_MRP_DATE_BOX=0`: the whole sprite). Each target keeps a rectangle
+  every pixel of which a sprite set to an alpha below 128 (4., per strip, joined) and inside it the rectangles written since with an
+  alpha that may not be (5.: up to 32, the two whose box adds the fewest pixels joined). A DATE sprite on the top bit 1 inside the
+  first (the pixels a sprite covers: their centres inside it) is drawn only over the second's box with it, not at all where none: 0.30
+  .. 0.64 -> 0.01 .. 0.02 ms.
+- **The self-copy without the copy** (`RAC2_MRP_SELF_PASS=0`: the copy). The 3D's sprites reading their own target a texel a pixel
+  across (U the same as X at both corners), writing every pixel they cover whatever was there (no blending, no channel masked, no
+  DATE, the depth test always passing, the alpha test's failing half writing the colour), draw into the target's copy image while
+  reading the target: at the pass's first sprite the two swap images, so the reads see the target as it was -- as the copy made for
+  the pass's first strip did --, and at its end (any other state, a download, an upload, the vsync) the pixels the strips did not
+  cover are copied in from the image they read. Which pixels a sprite covers is known exactly: their centres from (x + 0.5) times the
+  scale (`gs_vert.glsl`) up to the far edge's, no centre within 0.001 of an edge or the pass is not taken. At 5120 x 1440 the strips
+  cover columns 5 .. 5,119 and rows 2 .. 1,437: the border copied is 5 columns and 4 rows. The whole target's copy, 0.4 .. 0.6 ms, gone
+  (level 22 keeps one: an effect's triangles read the 3D too). An MRP target's copy image is now an MrpTarget image when it is as large
+  as the target (the 3D's and the 2D's are: 5120 x 1,773).
+  **Level 22 changes, for the better**: 0.01 .. 0.9 % of the pixels, up to 255 -- a red light's glow on the wall above it. The glow is
+  an effect drawn onto the 3D from a smaller buffer (the 3D copied into block 3160 and drawn back, `fx`) just before the self-copy.
+  The copy the self-copy read before missed it (stale where the glow was drawn), so the self-copy wrote the 3D back without it; reading
+  the target itself, the glow stays. The GS replica (`RAC2_RENDERER=replica`, the same vsync) shows the glow.
+- **The picture shown without its copy** (`RAC2_MRP_PRESENT_VIEW=0`: copied). When the MRP's 2D target holds the picture at its place
+  and width, its image itself is published (`GsCore::present_view`): the target takes the image of the next of a ring of 3 holders --
+  published 3 pictures ago, as a copy would overwrite it now -- at its next draw, which clears it as before; until then the target and
+  the picture share its image (the game may read its picture back: an upload into it first copies the picture into the image it
+  takes). The image is the target's
+  height (1,646 rows to the picture's 1,440): `GpuPicture::v1` is the picture's share, the window's `picture.vert` maps the quad to
+  those rows and `picture.frag` keeps every sample (FXAA's, the supersampling's) above the last row's centre, as an image of the
+  picture's height would clamp them; the picture dumps write the top rows. Only on Vulkan (`GsCaps::present_view`); Metal copies, as
+  before. 0.55 .. 0.62 -> 0.01 ms. In the window (3440 x 1440, the front end), the swapchain's image the same byte for byte with and
+  without it.
+
+Looked at, not kept: the blended alpha pass (4.) drawn with the colour masked and no blending (a blend whose colour is Cd whatever the
+source): 0.38 -> 0.37 ms, nothing.
+
+Times, all four switches off -> on (the same build back to back per level, vsyncs 4,201 .. 5,400, `RAC2_GPU_PASSES`, ms a vsync; the
+GPU and the vsyncs a second the profiler's, host frames 4,201 .. 5,400, 5120 x 1440 headless; the machine shared, load 6 .. 9: pairs
+compare, absolute vsyncs a second do not):
+
+| pass | level 11 | level 14 | level 22 | level 24 | level 1 | level 7 |
+|---|---|---|---|---|---|---|
+| the world's ties and shrubs | 3.26 -> 3.06 | 0.43 -> 0.44 | 4.18 -> 3.77 | 0.87 -> 0.70 | 3.36 -> 3.38 | 2.29 -> 2.18 |
+| the tfrags | 0.12 -> 0.12 | 0.56 -> 0.57 | 0.27 -> 0.26 | 0.09 -> 0.08 | 0.40 -> 0.42 | 0.26 -> 0.25 |
+| the mobys | 0.53 -> 0.57 | 0.70 -> 0.70 | 0.57 -> 0.54 | 0.22 -> 0.24 | 0.41 -> 0.47 | 0.32 -> 0.37 |
+| the sky | 0.82 -> 0.86 | 1.22 -> 1.33 | 2.00 -> 2.29 | 1.40 -> 1.25 | 0.35 -> 0.38 | 0.94 -> 0.94 |
+| the ambient occlusion | 1.96 -> 1.97 | 1.73 -> 1.83 | 2.16 -> 2.08 | 1.96 -> 1.83 | 1.95 -> 2.06 | 1.77 -> 1.86 |
+| full-screen: the clear (2.) | 0.48 -> 0.47 | 0.42 -> 0.42 | 0.53 -> 0.46 | 0.45 -> 0.39 | 0.46 -> 0.47 | 0.43 -> 0.43 |
+| full-screen: the alpha (4.) | 0.38 -> 0.39 | 0.26 -> 0.28 | 0.57 -> 0.57 | 0.27 -> 0.26 | 0.33 -> 0.34 | 0.24 -> 0.24 |
+| full-screen: the darkening (6.) | 0.55 -> 0.01 | 0.53 -> 0.02 | 0.30 -> 0.01 | 0.64 -> 0.01 | 0.54 -> 0.02 | 0.43 -> 0.01 |
+| full-screen: the self-copy (7.) | 1.54 -> 0.80 | 1.40 -> 0.74 | 1.50 -> 0.79 | 1.55 -> 0.74 | 1.43 -> 0.79 | 1.37 -> 0.72 |
+| the EE's 3D, the rest | 0.23 -> 0.13 | 0.28 -> 0.20 | 0.26 -> 0.18 | 0.29 -> 0.14 | 0.28 -> 0.16 | 0.14 -> 0.10 |
+| the effects, the other VU1 programs' | 0.61 -> 0.59 | 0.73 -> 0.75 | 0.21 -> 0.20 | 1.26 -> 1.08 | 1.12 -> 1.18 | 0.38 -> 0.38 |
+| the replica's targets | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.31 -> 0.30 | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.00 -> 0.00 |
+| the 2D target: the 3D copied onto it (1.) | 0.80 -> 0.80 | 0.70 -> 0.79 | 0.69 -> 0.75 | 0.82 -> 0.87 | 0.70 -> 0.93 | 0.67 -> 0.76 |
+| the 2D target: the HUD | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.01 -> 0.01 |
+| the 3D's copy for its own reads | 0.58 -> 0.00 | 0.39 -> 0.00 | 0.58 -> 0.56 | 0.37 -> 0.00 | 0.50 -> 0.00 | 0.43 -> 0.00 |
+| the picture shown (its copy) | 0.62 -> 0.01 | 0.55 -> 0.01 | 0.59 -> 0.01 | 0.56 -> 0.01 | 0.58 -> 0.01 | 0.56 -> 0.01 |
+| the rest outside an instance | 0.02 -> 0.04 | 0.02 -> 0.04 | 0.35 -> 0.34 | 0.04 -> 0.04 | 0.02 -> 0.05 | 0.02 -> 0.04 |
+| **all** | 12.50 -> 9.82 | 9.93 -> 8.12 | 15.07 -> 13.13 | 10.79 -> 7.64 | 12.44 -> 10.64 | 10.28 -> 8.30 |
+| GPU, profiler (ms a host frame) | 12.52 -> 9.84 | 9.95 -> 8.14 | 15.08 -> 13.14 | 10.81 -> 7.66 | 12.46 -> 10.67 | 10.30 -> 8.32 |
+| vsyncs a second | 50.4 -> 55.6 | 60.1 -> 66.6 | 41.7 -> 50.2 | 49.3 -> 62.1 | 48.3 -> 53.0 | 58.1 -> 64.2 |
+
+The GPU 1.8 .. 3.1 ms a vsync less on every level (the effects' and the world's rows move by 0.1 .. 0.4 between two runs of a pair
+where nothing changed). What every level still pays, about 4.5 ms: the ambient occlusion 1.8 .. 2.1, the self-copy's draw 0.7 .. 0.8,
+the 3D copied onto the display's buffer 0.75 .. 0.95, the clear 0.4 .. 0.5, the alpha pass 0.25 .. 0.6.
+
+**The window's pass** (`rac2-native`, its GPU time "GPU: the window": the picture onto the swapchain and the UI). No display is
+reachable from the sessions' shell here (X reports 0 x 0, Wayland no output), so not at 5120 x 1440 full screen: a 3440 x 1440 window
+on X11 (`SDL_VIDEO_DRIVER=x11`, the user's settings copied, `fps_cap=0`), the front end -- the movies play in `rac2-native`
+and its pace is the display's, so the scripted pad does not reach a level; the window's pass does not depend on what the picture
+shows. Host frames 1 .. 1,200, ms a host frame:
+
+| | the window | the GS |
+|---|---|---|
+| AA off (the user's), the picture shown as is | 0.32 .. 0.33 | 1.22 .. 1.45 |
+| AA off, `RAC2_MRP_PRESENT_VIEW=0` (copied) | 0.44 | 2.65 .. 3.01 |
+| FXAA on | 1.07 .. 1.12 | 1.85 .. 2.14 |
+
+At 5120 x 1440 (1.49 times the pixels) about 0.5 ms with AA off, 1.6 with FXAA. The swapchain's image read back (a test build) at
+the same host frame with and without `RAC2_MRP_PRESENT_VIEW`: the same byte for byte.
+
+Not done: the sky's overdraw (0.35 .. 2.3 ms, its shells 2.5 .. 5.3 fragments a pixel; "The overdraw" above still holds: drawn first
+and blended, nothing culls it without changing the picture), the clear as a clear (its depth the EE's Z through the frame's fit:
+the value a draw would write is not known here), the self-copy's draw (0.75 ms: the general shader's path for a frame read as a
+texture, its own bilinear).
+
