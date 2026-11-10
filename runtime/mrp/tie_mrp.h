@@ -167,6 +167,9 @@ struct TieDraw {
     mutable uint32_t col_alpha = UINT32_MAX;
     // (the first of a batch, gs::Gs::tie_draw_batch: the batch's instances, itself first; whoever keeps it keeps them too)
     std::vector<const TieDraw*> batch;
+    // (a moby chunk's, worked out where the record is handed on -- moby_groups_q, the VU1 stage's thread --: per group of its plan
+    // moby_group_q's least and greatest |Q|, the greatest below the least when it draws no vertex; empty: worked out when drawn)
+    std::vector<float> group_q;
 };
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
@@ -246,6 +249,11 @@ void tie_expand(const TieInstance& in, uint8_t* out);
 // its pixels may pick lie between those the two pick (a pixel's Q between its triangle's vertices'; the level falls as |Q| grows).
 // false: no vertices
 bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax);
+// (a moby chunk's) moby_group_q's for every group, two floats each (the least, the greatest), into `out` (TieDraw::group_q)
+void moby_groups_q(const TieDraw& d, std::vector<float>& out);
+// RAC2_MRP_MOBY_GROUP_Q: 1 (the default) the groups' |Q| worked out once a record, where it is handed on (the VU1 stage); 0 where it is
+// drawn (the GS stage), group by group, as before
+bool moby_group_q_early();
 
 // group `group` of `d`'s triangles as the GS makes them from its packet (three vertices each; flat: the third's colour),
 // XYOFFSET `xyoffset` taken off, into `out`

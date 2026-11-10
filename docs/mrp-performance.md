@@ -606,3 +606,50 @@ template drawn as one type-9 primitive per group (and run of instances with the 
 reader / the drawing in ms a frame, vsyncs a second: level 1 30.8 / 25.1 -> 13.8 / 11.6, 32.1 -> 59.6; level 12 24.5 / 20.8 -> 14.1 /
 13.2, 40.5 -> 57.6; level 4 (two pairs) 17.1 / 17.0 -> 14.9 / 12.7, 42.3 -> 45.9 and 19.5 / 20.4 -> 14.2 / 12.4, 46.0 -> 47.4 (the
 GPU its bound now); levels 3 and 17, where the ties were little of the reader, within the machine's spread.
+
+## The mobys on the MRP reader (2026-11-10, fourth round)
+
+**Where the reader goes.** `RAC2_PASS_STATS` now has a line per kind of record the GS stage turns into primitives (`Gs::tie_draw`),
+whatever program tag they carry (`moby_put` stamps a moby's record with the program VU1 ran last, so the per-program rows put most of them
+under the shrubs'). Polish 52625d5, vsyncs 2,400 .. 3,010, ms a vsync:
+
+| level | the MRP reader | the mobys' records | the ties' and shrubs' |
+|---|---|---|---|
+| 1 | 14.95 | 1.06 (330 records, 447 groups) | 10.70 (15,513 records, 17,571 groups) |
+| 12 | 13.00 | 1.84 (477, 770) | 8.55 (11,952, 14,959) |
+| 17 | 11.48 | 5.09 (1,216, 2,129) | 3.77 (4,867, 6,813) |
+
+A moby's group cost the reader four times a tie's (2.4 against 0.55 us on level 17): `moby_group_q` -- the mip levels a group may pick,
+by its vertices' |Q|, every occurrence of the chunk through the rows -- was about a quarter of the reader there (`RAC2_SAMPLE_PROF`,
+`RAC2_SAMPLE_THREAD="MRP reader"`, `RAC2_SAMPLE_CLOCK=cpu`).
+
+**The groups' |Q| where the record is handed on.** `moby_put` (the VU1 stage's thread) works out every group's bounds once a record
+(`moby_groups_q`, the same arithmetic) into `TieDraw::group_q`, for a template a group of which can be mipmapped (`moby_native_fill`'s
+rule); `moby_group_q` reads them. `RAC2_MRP_MOBY_GROUP_Q=0`: on the GS stage, as before. The mobys' records on the reader
+(`RAC2_PASS_STATS`): level 1 1.06 -> 0.35 ms, level 12 1.84 -> 0.64, level 17 5.48 -> 1.49 (the reader 12.41 -> 8.25 there). The
+work moved to the VU1 stage, which has room: level 17 (one pair, the profiler, ms a host frame) the reader 16.2 -> 13.0, the VU1
+stage 6.7 -> 11.2, 57.5 -> 66.6 vsyncs a second; levels 1 and 12 within the machine's spread in single pairs (the per-kind lines above
+are the measure there). Pictures every 300 vsyncs from 600 (levels 1, 4, 7, 12, 17, 21 to 3,600, 22 to 3,900) the same as polish's
+but level 7 at 3,600: 50 pixels, which two runs of polish's own binary differ by as well. EE memory on levels 1 and 7 (3,000, 3,600)
+the same.
+
+**What one record a moby still needs** (not done: at most the 0.35 / 0.64 ms above on levels 1 and 12, the rest is the ties'). Per group
+the reader still writes the template's A+D list into the replica's registers, makes the group's state (`fill_state`), looks up its
+texture and mip levels, and hands the drawing thread a primitive (`note_target`, `note_reread`, the item's copy). One record a moby would
+take: a primitive kind carrying every group of a chunk (or of the moby) with its state and textures, made once; the drawing thread's
+`tie_record` / references loop over the groups from it; the replica's registers left as the last group's writes leave them (the EE's
+GIF data after the moby reads them). The GPU side is there already: the template's references and the record's instance data
+(`tie_main.glsl`) are resident per template and per record.
+
+**The clipping chunks 0x00a culls back faces in** (B+657.x 0 or 2: level 1 13,592 to vsync 3,600, still the generated 0x00a). Not done.
+A check mode (the generated 0x00a's packets, as `vu1.cpp`'s kick tap hands them to the GS, against a rule per triangle of the
+template's plan) showed, level 1 to vsync 2,400:
+- winding -2 chunks too: 0x00a leaves 127,408 of 611,125 strip triangles undrawn (ADC) that 0x00e's template draws -- every one with a
+  vertex outside about the screen (2,433 of 2,447 on level 21's sample; no drawn triangle has one). Drawing them changes no picture
+  (the round-3 chunks are drawn so). Where 0x00a sets their ADC is not found: the generated port's counters put the ADC adds of
+  0x00a's fast path (0x08f, 0x0a1, 0x0b3, 0x0c5) at 0 and its clipper's (0x1cf ..) at about 4,000 on level 21, against far more
+  triangles; the B+650 box (CLIP) leaves those vertices inside (a guard band of about +-1,200 pixels);
+- winding 0 chunks: 58,876 of 79,370 undrawn; the screen-area sign against `vi10` with the strip's parity agrees on 57,696 (73 %),
+  the rest mixed with the off-screen ones above.
+The rule needs those two separated first (where the off-screen triangles' ADC comes from), then the parity per processing slot (the
+kicks' two copies, the A+D list entries that flip `vi10`). The check code is kept outside the branch.

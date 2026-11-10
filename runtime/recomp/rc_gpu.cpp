@@ -73,6 +73,9 @@ struct GifStat {
     uint64_t ns = 0, packets = 0, qw = 0;
 };
 GifStat g_gif_image, g_gif_hud, g_gif_sprite, g_gif_rest;
+// (RAC2_PASS_STATS) the records the GS stage turns into primitives (Gs::tie_draw): the mobys' (kMobyPtr) and the ties' and shrubs' (kTie),
+// whatever program tag they carry -- ns, records, their groups (packets: records; qw: groups)
+GifStat g_rec_moby, g_rec_tie;
 uint64_t g_pass_vsyncs = 0;
 uint64_t pass_now() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -1047,11 +1050,14 @@ public:
             d = new mrp::TieDraw();
         } else {  // (emptied here, where it is written next anyway, not when given back: one cache miss for it, not two)
             std::vector<uint32_t> col = std::move(d->col), mv = std::move(d->mv);
+            std::vector<float> gq = std::move(d->group_q);
             *d = mrp::TieDraw{};
             col.clear();
             mv.clear();
+            gq.clear();
             d->col = std::move(col);
             d->mv = std::move(mv);
+            d->group_q = std::move(gq);
         }
         return TieDrawPtr(d, TieDrawBack{this});
     }
@@ -1137,6 +1143,7 @@ void moby_put(const mrp::TieDraw& d) {
     r->mv.resize(size_t{d.t->nocc} * 8);
     r->col.resize(d.t->nocc);
     tie_col_alpha(*r);
+    if (mrp::moby_group_q_early()) mrp::moby_groups_q(*r, r->group_q);  // (here, not on the GS stage's thread: a quarter of it on level 17)
     alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(r.release()), 0};
     g_gs_thread.gs_.put(Stage::kMobyPtr, q, 1, vu1::g_last_start | vu1::g_last_prog << 12);
 }
@@ -1648,7 +1655,11 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             const uint64_t t = pass ? pass_now() : 0;
             gs.tie_draw(in.get(), start);
-            if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+            if (pass) {
+                const uint64_t dt = pass_now() - t;
+                g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += dt;
+                g_rec_moby.ns += dt, ++g_rec_moby.packets, g_rec_moby.qw += in->t->plan.groups.size();
+            }
             g_gs_lock = nullptr;
             tie_keep(std::move(in));
             return;
@@ -1683,7 +1694,11 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             const uint64_t t = pass ? pass_now() : 0;
             gs.tie_draw(in.get(), start);
-            if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+            if (pass) {
+                const uint64_t dt = pass_now() - t;
+                g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += dt;
+                g_rec_tie.ns += dt, ++g_rec_tie.packets, g_rec_tie.qw += in->t->plan.groups.size();
+            }
             g_gs_lock = nullptr;
             tie_keep(std::move(in));
             return;
@@ -2556,6 +2571,9 @@ void pass_report() {
                                    {"sprites (copies, 2D)", g_gif_sprite}, {"the rest", g_gif_rest}})
         std::fprintf(stderr, "[pass] EE GIF path, %-16s GS %.2f ms, %.0f packets, %.0f quadwords a vsync\n", name,
                      static_cast<double>(g.ns) * per, static_cast<double>(g.packets) / g_pass_vsyncs, static_cast<double>(g.qw) / g_pass_vsyncs);
+    for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"mobys", g_rec_moby}, {"ties and shrubs", g_rec_tie}})
+        std::fprintf(stderr, "[pass] records, %-15s GS %.2f ms, %.0f records, %.0f groups a vsync\n", name, static_cast<double>(g.ns) * per,
+                     static_cast<double>(g.packets) / g_pass_vsyncs, static_cast<double>(g.qw) / g_pass_vsyncs);
     std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
     for (const Row& r : rows) {
         const PassStat& ps = g_pass[r.prog];

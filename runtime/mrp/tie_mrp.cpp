@@ -434,33 +434,29 @@ bool tie_w_bounds(const TieDraw& d, const TieGroup& g, double& lo, double& hi) {
     return lo > 0.0 || hi < 0.0;
 }
 
-bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax) {
+namespace {
+// a moby chunk's occurrences' |Q| (ST's q only; a NaN as infinity)
+void moby_occ_q(const TieDraw& d, std::vector<float>& oq) {
     const TieTemplate& t = *d.t;
-    const TiePlan& pl = t.plan;
-    if (!t.moby || group >= pl.groups.size()) return false;
-    // (the occurrences' |Q|, once per chunk: ST's q only)
-    thread_local uint64_t last = 0;
-    thread_local std::vector<float> oq;
-    if (last != d.serial || oq.size() != t.nocc) {
-        last = d.serial;
-        oq.assign(t.nocc, 0.0f);
-        for (size_t i = 0; i < t.nocc && i * 8 + 8 <= d.mv.size(); ++i) {
-            const uint32_t* v = &d.mv[i * 8];
-            const uint8_t fl = static_cast<uint8_t>(v[3]);
-            float q;
-            moby_through(d.m, d.num, fl, _mm_loadu_si128(reinterpret_cast<const __m128i*>(v)), q);
-            const float a = std::fabs(vun::f_of(moby_stq_q(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + 4)), fl, q)));
-            oq[i] = std::isnan(a) ? std::numeric_limits<float>::infinity() : a;
-        }
+    oq.assign(t.nocc, 0.0f);
+    for (size_t i = 0; i < t.nocc && i * 8 + 8 <= d.mv.size(); ++i) {
+        const uint32_t* v = &d.mv[i * 8];
+        const uint8_t fl = static_cast<uint8_t>(v[3]);
+        float q;
+        moby_through(d.m, d.num, fl, _mm_loadu_si128(reinterpret_cast<const __m128i*>(v)), q);
+        const float a = std::fabs(vun::f_of(moby_stq_q(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + 4)), fl, q)));
+        oq[i] = std::isnan(a) ? std::numeric_limits<float>::infinity() : a;
     }
-    const TieGroup& g = pl.groups[group];
+}
+// group `g`'s least and greatest of `oq`; false: no vertices
+bool group_q(const TiePlan& pl, const TieGroup& g, const std::vector<float>& oq, float& amin, float& amax) {
     float lo = std::numeric_limits<float>::infinity(), hi = 0.0f;
     bool any = false;
     for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s) {
         const TieStrip& sp = pl.strips[s];
         for (uint32_t k = sp.first; k < sp.first + sp.n; ++k) {
             const uint32_t o = pl.vidx[k] & 0x7fffu;
-            if (o >= t.nocc) continue;
+            if (o >= oq.size()) continue;
             lo = std::min(lo, oq[o]);
             hi = std::max(hi, oq[o]);
             any = true;
@@ -468,6 +464,52 @@ bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax) {
     }
     amin = lo, amax = hi;
     return any;
+}
+}  // namespace
+
+bool moby_group_q_early() {
+    static const bool on = std::getenv("RAC2_MRP_MOBY_GROUP_Q") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_GROUP_Q")) != 0;
+    return on;
+}
+
+void moby_groups_q(const TieDraw& d, std::vector<float>& out) {
+    out.clear();
+    if (d.t == nullptr || !d.t->moby || d.t->plan.groups.empty()) return;
+    // (none when no group can be mipmapped -- its A+D list writes TEX1 for its first group and MXL 0 in every TEX1 --: the GS stage then
+    // never asks; moby_native_fill's rule)
+    const TiePlan& tp = d.t->plan;
+    bool first = false, mxl = false;
+    for (size_t i = 0; i < tp.ad.size(); ++i) {
+        const auto& [reg, v] = tp.ad[i];
+        if (reg != 0x14 && reg != 0x15) continue;
+        if (i >= tp.groups[0].ad_first && i < tp.groups[0].ad_first + tp.groups[0].ad_n) first = true;
+        mxl = mxl || ((v >> 2) & 7) != 0;
+    }
+    if (first && !mxl) return;
+    thread_local std::vector<float> oq;
+    moby_occ_q(d, oq);
+    const TiePlan& pl = d.t->plan;
+    out.resize(pl.groups.size() * 2);
+    for (size_t g = 0; g < pl.groups.size(); ++g)
+        if (!group_q(pl, pl.groups[g], oq, out[g * 2], out[g * 2 + 1])) out[g * 2] = 1.0f, out[g * 2 + 1] = 0.0f;
+}
+
+bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax) {
+    const TieTemplate& t = *d.t;
+    const TiePlan& pl = t.plan;
+    if (!t.moby || group >= pl.groups.size()) return false;
+    if (d.group_q.size() == pl.groups.size() * 2) {  // (worked out where the record was handed on)
+        amin = d.group_q[group * 2], amax = d.group_q[group * 2 + 1];
+        return amax >= amin;
+    }
+    // (the occurrences' |Q|, once per chunk)
+    thread_local uint64_t last = 0;
+    thread_local std::vector<float> oq;
+    if (last != d.serial || oq.size() != t.nocc) {
+        last = d.serial;
+        moby_occ_q(d, oq);
+    }
+    return group_q(pl, pl.groups[group], oq, amin, amax);
 }
 
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
