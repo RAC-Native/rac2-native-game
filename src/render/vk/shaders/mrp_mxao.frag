@@ -3,7 +3,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 layout(location = 0) in vec2 vUv;
-layout(location = 0) out float FragAo;
+layout(location = 0) out vec2 FragAo;  // the occlusion; the distance (MXAO 1/2's blur: its g)
 #include "mrp_ao_common.glsl"
 #include "mrp_mxao_head.glsl"
 // level 0's distance from a depth, and bilinear at uv (as a texture's tap): at full resolution the four depths one gather, at half
@@ -28,7 +28,7 @@ void main() {
     vec3 fdx = dFdx(s0.P), fdy = dFdy(s0.P);  // (before any return: derivatives in non-uniform control flow are undefined)
     vec4 c0 = q16(face(s0, fdx, fdy));
     float dist = c0.a;
-    if (dist > 50000.0 || dot(c0.rgb, c0.rgb) < 0.25) { FragAo = 1.0; return; }
+    if (dist > 50000.0 || dot(c0.rgb, c0.rgb) < 0.25) { FragAo = vec2(1.0, dist); return; }
     vec3 Nf = normalize(c0.rgb);
     vec3 dir0 = ray(vUv);
     vec3 P = dir0 * dist;
@@ -38,7 +38,7 @@ void main() {
     // the reach on the screen, in pixels of level 0 (its distance along the view's axis is the point's z; capped: 12 % of the view)
     float rpx = R / dist * uProj.z / g_dpp.x;
     rpx = min(rpx, 0.12 / tx.y);
-    if (rpx < 1.5) { FragAo = 1.0; return; }
+    if (rpx < 1.5) { FragAo = vec2(1.0, dist); return; }
     // the smooth normal: the face's averaged with the pyramid's coarser levels around the point, each weighted by how well it continues
     // this surface (its normal within about 60 degrees of the face's, its point near the face's plane and within the reach)
     float s1 = clamp(rpx * 0.25, 4.0, 64.0);
@@ -85,5 +85,5 @@ void main() {
     }
     float vis = clamp(1.0 - uParam.y * occ / max(wsum, 1.0), 0.0, 1.0);
     vis = mix(vis, vis / (vis * 0.6 + 0.4), uParam2.x);  // (the optional bounce)
-    FragAo = vis;
+    FragAo = vec2(vis, dist);
 }

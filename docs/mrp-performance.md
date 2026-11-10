@@ -598,3 +598,64 @@ RAC1 builds alongside: the absolute numbers are lower than the idle sweep above;
 The VU1 stage is the busiest thread on no level any more (level 21 was its). What binds now: the MRP reader on levels 1, 3, 4, 12, 17,
 the game's thread on 2, 5, 6, 9, 21, the GPU on the rest. Single runs on a loaded machine: drops like level 14's are within its noise
 (the round-2 sweep's pairs moved by as much).
+
+## The GPU's frame at 5120 x 1440 (2026-11-10)
+
+At the user's settings (`RAC2_MRP_OUTPUT=5120x1440`, `RAC2_ASPECT=3.5556`, `RAC2_LOD=100`, `RAC2_AO=2`) the GPU binds most levels.
+Where its time goes, by `RAC2_GPU_PASSES` (Vulkan timestamps, `vk_gpu_timer.h` `GpuPassTimer`), which now gives the ambient occlusion's
+passes a segment each (its pyramid, the occlusion, the blur across and down, the upsample: they were inside "outside an instance").
+Vsyncs 4,201 .. 5,400 of the scripted run, the base (polish 52625d5 with the passes' marks) and this branch run back to back per level,
+ms a vsync:
+
+| pass | level 11 | level 14 | level 22 | level 24 | level 1 | level 7 |
+|---|---|---|---|---|---|---|
+| the world's ties and shrubs | 3.46 -> 3.63 | 0.43 -> 0.46 | 3.55 -> 3.84 | 0.69 -> 0.75 | 4.94 -> 4.55 | 2.24 -> 2.16 |
+| the tfrags | 0.23 -> 0.23 | 0.75 -> 0.78 | 0.66 -> 0.65 | 0.18 -> 0.20 | 0.58 -> 0.58 | 0.37 -> 0.36 |
+| the mobys | 1.04 -> 1.04 | 1.20 -> 1.21 | 0.82 -> 0.84 | 0.71 -> 0.72 | 0.98 -> 0.94 | 0.74 -> 0.73 |
+| the sky | 1.13 -> 1.11 | 1.39 -> 1.37 | 2.19 -> 2.06 | 1.47 -> 1.50 | 0.67 -> 0.64 | 1.25 -> 1.21 |
+| **the ambient occlusion (MXAO 1/2)** | **2.35 -> 1.89** | **2.23 -> 1.72** | **2.47 -> 2.08** | **2.21 -> 1.86** | **2.45 -> 1.98** | **2.37 -> 1.76** |
+| the EE's 3D (the game's full-screen passes, the water, the Z clears) | 2.39 -> 2.34 | 2.08 -> 2.06 | 1.78 -> 1.81 | 2.07 -> 2.04 | 2.49 -> 2.32 | 2.06 -> 1.99 |
+| the EE's sprites on the 3D | 0.01 -> 0.01 | 0.16 -> 0.16 | 0.81 -> 0.83 | 0.04 -> 0.04 | 0.05 -> 0.05 | 0.03 -> 0.03 |
+| the effects, the other VU1 programs' | 0.57 -> 0.59 | 0.73 -> 0.75 | 0.21 -> 0.22 | 1.06 -> 1.15 | 0.99 -> 0.97 | 0.33 -> 0.32 |
+| the replica's targets | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.45 -> 0.47 | 0.00 -> 0.00 | 0.00 -> 0.00 | 0.00 -> 0.00 |
+| the 2D target (the 3D copied onto it, then the HUD) | 0.71 -> 0.66 | 0.70 -> 0.68 | 0.77 -> 0.71 | 0.72 -> 0.69 | 0.76 -> 0.70 | 0.76 -> 0.68 |
+| the 3D's copy for its own reads | 0.63 -> 0.61 | 0.57 -> 0.57 | 0.62 -> 0.63 | 0.57 -> 0.56 | 0.65 -> 0.60 | 0.59 -> 0.57 |
+| the picture shown (its copy) | 0.61 -> 0.60 | 0.54 -> 0.55 | 0.58 -> 0.59 | 0.55 -> 0.56 | 0.63 -> 0.58 | 0.59 -> 0.57 |
+| the rest outside an instance | 0.02 -> 0.02 | 0.02 -> 0.02 | 0.30 -> 0.33 | 0.02 -> 0.02 | 0.02 -> 0.02 | 0.02 -> 0.02 |
+| **all** | 13.14 -> 12.74 | 10.81 -> 10.33 | 15.24 -> 15.06 | 10.29 -> 10.09 | 15.22 -> 13.93 | 11.38 -> 10.41 |
+
+The machine was shared: rac1-native and rac3-native ran beside these runs on the same GPU, outside the runs' lock. The passes' times
+move by 0.1 .. 0.3 ms between the two runs of a pair where nothing changed (the world's ties); only the ambient occlusion's change is
+the code's, and it is the same on every level. The vsyncs a second of those runs (28 .. 51) say more about the other programs than
+about these; on the quieter machine earlier the same day the base ran levels 11, 14, 22, 24 at 64 .. 67, 74 .. 82, 57 .. 62, 69 .. 88
+vsyncs a second, the GPU 10.3 .. 15.6 ms a vsync. The GPU is the bottleneck there: 0.4 .. 0.6 ms less of 10 .. 15 is 3 .. 5 % more
+vsyncs a second where it binds. The window's own pass (the picture onto the swapchain with FXAA, the UI) is not in these runs
+(headless): its time is the profiler's "GPU: the window" in `rac2-native` with `RAC2_PROFILER_DUMP`.
+
+**What every level pays**, whatever it draws, about 6.5 ms of the 10 .. 15: the ambient occlusion (2.2 .. 2.5 before), the game's
+full-screen passes over its 3D (1.8 .. 2.5: the frame's clear, an alpha written over all of it, the DATE darkening, a copy of the 3D
+onto itself stretched 416 rows onto 415 -- sprites 32 GS pixels wide, each a full-screen pass at 7.4 million pixels), the 3D's copy for
+that last pass (0.6), the 3D copied onto the display's buffer (0.7), the picture shown copied for the window (0.6). Then the world
+(ties and shrubs up to 4.9 on level 1), the sky (0.7 .. 2.2, its shells 2.5 .. 5.3 fragments a pixel), the mobys (0.7 .. 1.2).
+
+**The cut: the ambient occlusion's blur at its own size** (docs/mrp-ao.md; `RAC2_AO_BLUR_FULL=1` as before). Its two passes ran at
+the target's size, each reading the depth 9 times a pixel: 1.3 of its 2.4 ms. Now the occlusion's pass writes the pixel's distance
+beside the occlusion (RG16F), the blur's two passes run at the occlusion's size reading only that, and one upsample multiplies the
+target. Level 22 with the two by turns in one run (`RAC2_AO_BLUR_FULL=2`): 1.34 -> 0.90 ms an application; the series above, 0.35 ..
+0.61 ms a vsync on every level. The pictures (levels 1, 7, 11, 14, 22, 24, vsyncs 4,200 .. 5,400 every 300, 30 pictures): 0 .. 0.12 %
+of the pixels off by more than 8 (max 44), all of them a line 1 .. 3 pixels wide along silhouettes where the occlusion's darkening
+meets a nearer surface: the half-size texels straddle the edge and the upsample's weights, from the distances at those texels, not
+at each of the target's pixels, place the edge of the darkening a pixel or two apart. Elsewhere 3 .. 27 % of the pixels off by 1 or
+2 (0 .. 1.9 % by more than 2): the reach down 8 of the target's rows, as across, not 4, and the distances in 16 bits. `RAC2_AO_BLUR_FULL=1`: the pictures before's, byte for byte.
+
+Looked at, not kept:
+- **The 3D's copy for its own reads** (0.6 ms): one copy of the whole 3D a vsync, for the game's pass that copies the 3D onto itself
+  416 rows onto 415. The pass reads other rows than its own pixel's, so the target cannot be read in place; the copy is needed.
+- **A texture that cannot change what is written** (alpha 0 modulated, the blend's C that alpha): drawn untextured it would skip the
+  copy. It caught only faded glows on level 22, not that pass (its blending off: the texture is what it writes). Not kept.
+- **The ambient occlusion's multiply skipped where the occlusion is 1** (no read nor write of those pixels): the same 0.74 ms, by
+  turns in one run. The pass is bound by its reads, not by its writes. Not kept.
+- **The picture shown without its copy** (0.6 ms on every level): the 2D target's image handed to the window and a ring image put in
+  its place, cleared at its next first draw as now. The target is 1,646 rows to the picture's 1,440, so the window (Vulkan and Metal)
+  and the picture dumps would sample a part of the image. Left for later.
+- **The sky and the world's overdraw**: the earlier section ("The overdraw") still holds; the world's renderer is the other sessions'.

@@ -231,6 +231,7 @@ private:
         VkDeviceMemory mem = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE, view0 = VK_NULL_HANDLE;
         std::uint32_t w = 0, h = 0, mips = 0;
+        VkFormat fmt = VK_FORMAT_UNDEFINED;
         VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     bool ao_init();
@@ -244,6 +245,7 @@ private:
     VkShaderModule ao_mods_[4] = {};
     VkPipeline ao_pyr_pipe_ = VK_NULL_HANDLE, ao_mx_pipe_ = VK_NULL_HANDLE, ao_blur_pipe_ = VK_NULL_HANDLE, ao_mul_pipe_ = VK_NULL_HANDLE,
                ao_show_pipe_ = VK_NULL_HANDLE;
+    VkPipeline ao_mx2_pipe_ = VK_NULL_HANDLE, ao_blur2_pipe_ = VK_NULL_HANDLE;  // (MXAO 1/2's: RG16F, the occlusion and its distance)
     VkSampler ao_near_ = VK_NULL_HANDLE, ao_lin_ = VK_NULL_HANDLE;
     // the passes' images, a set per size: the game's 3D and a cutscene's smaller target both take the occlusion each vsync,
     // and one set remade at each size change waited for the GPU twice a vsync and freed images the slot being recorded still
@@ -261,7 +263,7 @@ private:
     };
     std::vector<AoDead> ao_dead_;
     VkImageView ao_depth_view_ = VK_NULL_HANDLE;  // (the pass's: the depth image's view)
-    static constexpr int kAoSets = 32;  // (a slot's: 4 a pass)
+    static constexpr int kAoSets = 32;  // (a slot's: 4 an application, MXAO 1/2's 5)
     std::array<std::array<VkDescriptorSet, kAoSets>, kGsSlots> ao_sets_{};
     std::array<int, kGsSlots> ao_next_{};
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
@@ -300,7 +302,7 @@ VkGsDevice::~VkGsDevice() {
     for (AoSet& st : ao_imgs_)
         for (AoImg* im : {&st.pyr, &st.occ, &st.tmp}) ao_free(*im);
     for (AoDead& d : ao_dead_) ao_free(d.img);
-    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mul_pipe_, ao_show_pipe_})
+    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mx2_pipe_, ao_blur2_pipe_, ao_mul_pipe_, ao_show_pipe_})
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     for (VkShaderModule m : ao_mods_)
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
@@ -1046,7 +1048,8 @@ bool VkGsDevice::ao_init() {
     };
     if (!make(ao_mods_[1], VK_FORMAT_R16G16B16A16_SFLOAT, false, ao_pyr_pipe_) || !make(ao_mods_[2], VK_FORMAT_R8_UNORM, false, ao_mx_pipe_) ||
         !make(ao_mods_[3], VK_FORMAT_R8_UNORM, false, ao_blur_pipe_) || !make(ao_mods_[3], kColorFormat, true, ao_mul_pipe_) ||
-        !make(ao_mods_[3], kColorFormat, false, ao_show_pipe_))
+        !make(ao_mods_[3], kColorFormat, false, ao_show_pipe_) || !make(ao_mods_[2], VK_FORMAT_R16G16_SFLOAT, false, ao_mx2_pipe_) ||
+        !make(ao_mods_[3], VK_FORMAT_R16G16_SFLOAT, false, ao_blur2_pipe_))
         return false;
     for (auto& sets : ao_sets_) {
         std::array<VkDescriptorSetLayout, kAoSets> l;
@@ -1063,7 +1066,7 @@ bool VkGsDevice::ao_init() {
 }
 
 bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t mips) {
-    if (im.image != VK_NULL_HANDLE && im.w == w && im.h == h && im.mips == mips) return true;
+    if (im.image != VK_NULL_HANDLE && im.w == w && im.h == h && im.mips == mips && im.fmt == fmt) return true;
     if (im.image != VK_NULL_HANDLE) {  // (another size: the old images freed once no slot draws with them)
         ao_dead_.push_back({im, kGsSlots + 1});
         im = AoImg{};
@@ -1096,6 +1099,7 @@ bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_
     im.w = w;
     im.h = h;
     im.mips = mips;
+    im.fmt = fmt;
     im.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return true;
 }
@@ -1179,6 +1183,17 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     if (!ao_init() || ao.w < 8 || ao.h < 8) return false;
     VkImg &color = *img(gc), &depth = *img(gd);
     const std::uint32_t aw = ao.half ? std::max(4u, ao.w / 2) : ao.w, ah = ao.half ? std::max(4u, ao.h / 2) : ao.h;
+    // (MXAO 1/2: the blur at the occlusion's size, the distance beside the occlusion, then the upsample onto the target -- the blur's two
+    // passes at the target's size, each reading the depth 9 times a pixel, were 1.3 of its 2.4 ms at 5120 x 1440. RAC2_AO_BLUR_FULL=1: the
+    // blur at the target's size, as before; 2 (testing) the two by turns)
+    static const int blur_full = [] {
+        const char* e = std::getenv("RAC2_AO_BLUR_FULL");
+        return e != nullptr ? std::atoi(e) : 0;
+    }();
+    static unsigned turn = 0;
+    const bool small = ao.half && (blur_full == 0 || (blur_full == 2 && (++turn & 1) != 0));
+    const std::uint32_t tw = small ? aw : ao.w, th = small ? ah : ao.h;
+    const VkFormat ofmt = small ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R8_UNORM;
     // the pyramid: levels 1 to 4 of the occlusion's size (fewer for a small one)
     std::uint32_t levels = 1;
     while (levels < 5 && (aw >> levels) >= 4 && (ah >> levels) >= 4) ++levels;
@@ -1186,16 +1201,24 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     // this size's set: the one made for it, else an unused one, else the one used longest ago
     AoSet* set = nullptr;
     for (AoSet& st : ao_imgs_)
-        if (st.occ.image != VK_NULL_HANDLE && st.occ.w == aw && st.occ.h == ah && st.tmp.w == ao.w && st.tmp.h == ao.h && st.pyr.mips == pmips) set = &st;
+        if (st.occ.image != VK_NULL_HANDLE && st.occ.w == aw && st.occ.h == ah && st.occ.fmt == ofmt && st.tmp.w == tw && st.tmp.h == th &&
+            st.pyr.mips == pmips)
+            set = &st;
     if (set == nullptr)
         for (AoSet& st : ao_imgs_)
             if (set == nullptr || (set->occ.image != VK_NULL_HANDLE && (st.occ.image == VK_NULL_HANDLE || st.used < set->used))) set = &st;
     set->used = ++ao_use_;
     AoImg &ao_pyr_ = set->pyr, &ao_occ_ = set->occ, &ao_tmp_ = set->tmp;
     if (!ao_image(ao_pyr_, VK_FORMAT_R16G16B16A16_SFLOAT, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) ||
-        !ao_image(ao_occ_, VK_FORMAT_R8_UNORM, aw, ah, 1) || !ao_image(ao_tmp_, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1))
+        !ao_image(ao_occ_, ofmt, aw, ah, 1) || !ao_image(ao_tmp_, ofmt, tw, th, 1))
         return false;
     ao_depth_view_ = depth.view;
+    // (RAC2_GPU_PASSES: the passes apart -- the caller's segment, outside kind 3, is the pyramid's; 4 the occlusion, 5 and 6 the blur at the
+    // target's size, 8 and 9 at the occlusion's, 7 the upsample)
+    const std::uint64_t pass_base = passes_.key() & ~(15ull << 58);
+    auto pass_sub = [&](std::uint64_t kind) {
+        if (passes_.on() && (pass_base >> 62) == 1) passes_.mark(cmd_, slot_i_, pass_base | kind << 58, false);
+    };
     to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);  // (the pyramid's pass's second binding: unread)
     struct Push {
@@ -1239,18 +1262,33 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
         ao_layout(ao_pyr_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     // the occlusion
+    pass_sub(4);
     ao_layout(ao_occ_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    ao_pass(ao_occ_.view0, VK_FORMAT_R8_UNORM, aw, ah, ao_mx_pipe_, ao_pyr_.view, &pu);
+    ao_pass(ao_occ_.view0, ofmt, aw, ah, small ? ao_mx2_pipe_ : ao_mx_pipe_, ao_pyr_.view, &pu);
     ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    // the blur: across into the copy (at the region's size: MXAO 1/2's upsample), then down multiplying the target's region
+    // the blur: across into the copy (at the region's size: MXAO 1/2's upsample), then down multiplying the target's region; MXAO 1/2,
+    // across into the copy and down into the occlusion's image (read by the pass before, done) at the occlusion's size -- a texel a step
+    // both ways --, then the upsample multiplying the target's region
+    pass_sub(small ? 8 : 5);
     pu.blur[0] = 1.0f / static_cast<float>(aw);
+    pu.lin[1] = small ? 1.0f : 0.0f;
     ao_layout(ao_tmp_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    ao_pass(ao_tmp_.view0, VK_FORMAT_R8_UNORM, ao.w, ao.h, ao_blur_pipe_, ao_occ_.view, &pu);
+    ao_pass(ao_tmp_.view0, ofmt, tw, th, small ? ao_blur2_pipe_ : ao_blur_pipe_, ao_occ_.view, &pu);
     ao_layout(ao_tmp_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     pu.blur[0] = 0.0f;
-    pu.blur[1] = 1.0f / static_cast<float>(ao.h);
+    pu.blur[1] = 1.0f / static_cast<float>(th);
+    pass_sub(small ? 9 : 6);
+    if (small) {
+        ao_layout(ao_occ_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        ao_pass(ao_occ_.view0, ofmt, aw, ah, ao_blur2_pipe_, ao_tmp_.view, &pu);
+        ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        pu.blur[1] = 0.0f;
+        pu.blur[3] = 1.0f;
+        pu.lin[1] = 0.0f;
+        pass_sub(7);
+    }
     to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, ao_tmp_.view, &pu);
+    ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, small ? ao_occ_.view : ao_tmp_.view, &pu);
     return true;
 }
 

@@ -834,7 +834,9 @@ void GsCore::mrp_ao(MrpTarget& t) {
     static const int env_radius = std::getenv("RAC2_AO_RADIUS") != nullptr ? std::atoi(std::getenv("RAC2_AO_RADIUS")) : -1;  // (testing: percent of a unit)
     if (env_radius > 0) a.radius = static_cast<float>(env_radius) / 100.0f;
     a.strength = 2.8f * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
+    pass_outside(3, &r);
     if (dev_->ambient_occlusion(r.color, t.depth, a)) r.copy_valid = false;
+    pass_outside(0, nullptr);
 }
 
 // (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown
@@ -3523,11 +3525,15 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
         [](std::uint64_t k) {
             static const char* const kinds[] = {"?", "world ties, shrubs", "mobys", "tfrags", "VU1, other", "effects", "EE, not sprites", "EE sprites", "sky",
                                                 "EE, not sprites, the depth only", "EE, not sprites, DATE", "EE, not sprites, blended"};
-            static const char* const outside[] = {"?", "the copy its textures read", "the picture shown (cleared, copied), the vsync's rest"};
+            static const char* const outside[] = {"?", "the copy its textures read", "the picture shown (cleared, copied), the vsync's rest",
+                                                  "the ambient occlusion: its pyramid", "the ambient occlusion: the occlusion",
+                                                  "the ambient occlusion: the blur across", "the ambient occlusion: the blur down, onto the target",
+                                                  "the ambient occlusion: the upsample onto the target", "the ambient occlusion: the blur across, small",
+                                                  "the ambient occlusion: the blur down, small"};
             char b[128];
             if ((k >> 63) == 0) {
                 std::snprintf(b, sizeof b, "outside: block %04x %llu x %llu, %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned long long>((k >> 24) & 0xfffff),
-                              static_cast<unsigned long long>((k >> 44) & 0x3fff), outside[std::min<std::uint64_t>((k >> 58) & 15, 2)]);
+                              static_cast<unsigned long long>((k >> 44) & 0x3fff), outside[std::min<std::uint64_t>((k >> 58) & 15, 9)]);
                 return std::string(b);
             }
             std::snprintf(b, sizeof b, "block %04x psm %02x %llu x %llu, %s: %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned>((k >> 14) & 0x3f),
