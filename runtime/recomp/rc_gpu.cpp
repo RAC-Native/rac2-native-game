@@ -123,7 +123,7 @@ struct NoFill : std::allocator<T> {
 using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1158,6 +1158,8 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
 // occurrences' count, rows and offset, its native data (a pointer to a copy of TieDraw::native, or 0), the lighting's entries
 // (eight quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword); with its lighting left to the
 // GPU (TieDraw::lit) then the light rows and the entries
+thread_local bool g_moby_batch_open = false;
+thread_local std::vector<uint64_t> g_moby_batch_q;
 void moby_put(const mrp::TieDraw& d) {
     // (by its pointer: a record from the VU1 stage's pool, its fields copied once; the GS stage gives it back when it is drawn -- the
     // record's occurrences and colours were copied into the queue and out of it again, a tenth of the GS stage on level 1)
@@ -1177,8 +1179,25 @@ void moby_put(const mrp::TieDraw& d) {
     r->col.resize(d.t->nocc);
     tie_col_alpha(*r);
     if (mrp::moby_group_q_early()) mrp::moby_groups_q(*r, r->group_q);  // (here, not on the GS stage's thread: a quarter of it on level 17)
+    const uint32_t start = vu1::g_last_start | vu1::g_last_prog << 12;
+    if (g_moby_batch_open) {  // (a moby's: gathered, handed on with the rest of it)
+        g_moby_batch_q.insert(g_moby_batch_q.end(), {reinterpret_cast<uintptr_t>(r.release()), start});
+        return;
+    }
     alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(r.release()), 0};
-    g_gs_thread.gs_.put(Stage::kMobyPtr, q, 1, vu1::g_last_start | vu1::g_last_prog << 12);
+    g_gs_thread.gs_.put(Stage::kMobyPtr, q, 1, start);
+}
+// (mrp::g_moby_batch) a moby's records gathered, then handed on as one item: per record a quadword, its pointer and its start
+bool moby_batch_on() {
+    static const bool on = std::getenv("RAC2_MRP_MOBY_BATCH") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_BATCH")) != 0;
+    return on;
+}
+void moby_batch(bool begin) {
+    if (!g_moby_batch_q.empty()) {
+        g_gs_thread.gs_.put(Stage::kMobyBatch, g_moby_batch_q.data(), static_cast<uint32_t>(g_moby_batch_q.size() / 2), 0);
+        g_moby_batch_q.clear();
+    }
+    g_moby_batch_open = begin && moby_batch_on();
 }
 // (the MRP, mrp::g_tfrag_sink: the VU1 stage's thread) a tfrag start handed on as its record (docs/mrp-roadmap.md, phase 1): a
 // quadword {start, base}, the image, the constants
@@ -1673,6 +1692,36 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
         g_gs_lock = nullptr;
         if (check) g_particles_kick_next = true;
+        return;
+    }
+    if (k == Stage::kMobyBatch) {  // (a moby's records, moby_batch: each as kMobyPtr's, under one lock)
+        const uint64_t* e = reinterpret_cast<const uint64_t*>(d);
+        if (gs.tie_ok() && g_tie_prims) {
+            std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+            if (g_gs_thread.split()) {
+                lock.lock();
+                g_gs_lock = &lock;
+            }
+            const bool pass = g_pass_on.load(std::memory_order_relaxed);
+            for (uint32_t i = 0; i < qwc; ++i) {
+                TieDrawPtr in(reinterpret_cast<mrp::TieDraw*>(static_cast<uintptr_t>(e[2 * i])), TieDrawBack{&moby_draw_pool()});
+                const uint32_t st = static_cast<uint32_t>(e[2 * i + 1]);
+                const uint64_t t = pass ? pass_now() : 0;
+                gs.tie_draw(in.get(), st);
+                if (pass) {
+                    const uint64_t dt = pass_now() - t;
+                    g_pass[std::min(st >> 12, vu1::kStatProgs - 1)].gs_ns += dt;
+                    g_rec_moby.ns += dt, ++g_rec_moby.packets, g_rec_moby.qw += in->t->plan.groups.size();
+                }
+                tie_keep(std::move(in));
+            }
+            g_gs_lock = nullptr;
+            return;
+        }
+        for (uint32_t i = 0; i < qwc; ++i) {  // (each on its own)
+            alignas(16) const uint64_t q[2] = {e[2 * i], 0};
+            gs_stage(Stage::kMobyPtr, reinterpret_cast<const uint8_t*>(q), 1, static_cast<uint32_t>(e[2 * i + 1]));
+        }
         return;
     }
     if (k == Stage::kMobyPtr) {  // (moby_put's record, by its pointer)
@@ -2586,7 +2635,7 @@ void gpu_install() {
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
         if (mrp::fx_particles_mode() != 0 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_particle_sink = particles_put;
-        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
+        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put, mrp::g_moby_batch = moby_batch;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
         hw_set_vif1_chain_hook(vif1_chain);  // (the mobys' and the world's instances straight from the chain: mrp/moby_direct.h, world_direct.h)
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
@@ -2657,6 +2706,7 @@ void gpu_stop() {
     mrp::g_particle_sink = nullptr;
     mrp::g_tfrag_sink = nullptr;
     mrp::g_moby_sink = nullptr;
+    mrp::g_moby_batch = nullptr;
     gs::gs_global().set_gif_out(nullptr);
     if (g_pass_on.exchange(false)) pass_report();
     mrp::moby_native_report();

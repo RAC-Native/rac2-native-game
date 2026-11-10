@@ -139,7 +139,14 @@ struct AddrEntry {
     uint64_t index_head = 0;
     bool ram = false;   // (decoded from EE memory: not among the assets)
     uint64_t full = 0;  // (then its content's hash: such a part may change anywhere)
+    std::vector<uint8_t> bytes;  // (fast_records: then its content, compared whole -- memcmp -- in place of the hash each frame)
 };
+// RAC2_MRP_MOBYS_FAST_RECORDS: 1 (the default) the game thread's bookkeeping of the frame's records cheaper -- a part decoded from EE
+// memory checked by its bytes, not hashed every frame; a skipped record's moby marked in place, not copied --; 0 as before
+bool fast_records() {
+    static const bool on = std::getenv("RAC2_MRP_MOBYS_FAST_RECORDS") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBYS_FAST_RECORDS")) != 0;
+    return on;
+}
 std::unordered_map<uint64_t, uint64_t> g_index_head;  // a decoded part (its content's hash) -> its chunk's index block's hash
 // the index block's first three quadwords as VU1 holds them (the VIF list's V4-8 UNPACK, each byte a lane, sign-extended unless
 // USN; asset_check.cpp's add_moby_packet), hashed (MobyNativePart::head_hash); 0: none
@@ -188,7 +195,8 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64
     const size_t nh = std::min<size_t>(64, n);
     auto it = g_by_addr.find(vd);
     if (it != g_by_addr.end() && it->second.qwc == qwc && std::memcmp(it->second.head, b, nh) == 0 && std::memcmp(it->second.tail, b + n - 16, 16) == 0 &&
-        (!it->second.ram || fnv(b, n) == it->second.full)) {
+        (!it->second.ram ||
+         (it->second.bytes.size() == n ? std::memcmp(it->second.bytes.data(), b, n) == 0 : fnv(b, n) == it->second.full))) {
         if (head != nullptr) *head = it->second.index_head;
         if (from_ram != nullptr) *from_ram = it->second.ram;
         return it->second.pk;
@@ -201,6 +209,7 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64
     e.pk.reset();
     e.ram = false;
     e.index_head = 0;
+    e.bytes.clear();
     const uint64_t h = fnv(b, n);
     auto d = g_decoded.find(h);
     if (d != g_decoded.end()) {
@@ -215,6 +224,8 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64
         if (!ram_parts()) return nullptr;
         e.ram = true;
         e.full = h;
+        if (fast_records()) e.bytes.assign(b, b + n);
+        else e.bytes.clear();
         if (from_ram != nullptr) *from_ram = true;
         auto found = g_ram_decoded.find(h);
         if (found != g_ram_decoded.end()) return e.pk = found->second;
@@ -628,6 +639,10 @@ void moby_native_skipped(uint32_t rec) {
     for (auto it = range.first; it != range.second; ++it) {
         auto e = g_entries.find(it->second);
         if (e == g_entries.end() || e->second.ring != rec || e->second.m == nullptr) continue;
+        if (fast_records()) {  // (made by on_pose for this record just now, held by this frame's entries only: the walk and at() copy it)
+            const_cast<mrp::MobyNativeMoby*>(e->second.m.get())->skipped = true;
+            continue;
+        }
         auto m = std::make_shared<mrp::MobyNativeMoby>(*e->second.m);
         m->skipped = true;
         e->second.m = std::move(m);
@@ -673,6 +688,8 @@ void on_pose(uint32_t rec) {
         }
         skin->normals = g_normals;
         m->skin = skin;
+        m->sent.reserve(count);
+        m->part_tags.reserve(count);
         for (uint32_t k = 0; k < count; ++k) {
             // (the chain: the positions' REF tag with its UNPACK V3-16 two quadwords before the colours)
             const uint32_t vp = rd_<uint32_t>(rd_<uint32_t>(rec + 0xc4 + 8 * k) - 0x20 + 12);

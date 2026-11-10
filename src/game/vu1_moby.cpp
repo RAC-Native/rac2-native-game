@@ -1056,8 +1056,13 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
     VUState& s = vu.st;
     vu.cl = 4, vu.wl = 4;  // (the moby's CNTs: STCYCL 4, 4)
     thread_local mrp::TieDraw d;
+    // (the moby's records handed on together, mrp::g_moby_batch: the VIF codes it hands on as they are -- the GS's path 2 -- after the
+    // records before them)
+    const mrp::MobyBatch batch = mrp::g_moby_batch;
+    if (batch != nullptr) batch(true);
     for (const Entry& en : order) {
         if (en.kind == 1) {
+            if (batch != nullptr) batch(true);
             gs::gs_global().vif1_packet(item + en.at, static_cast<uint32_t>(en.qwc * 16));
             continue;
         }
@@ -1165,6 +1170,7 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
         mrp::g_moby_sink(d);
         g_records.fetch_add(1, std::memory_order_relaxed);
     }
+    if (batch != nullptr) batch(false);
 }
 const bool g_direct_set = [] {
     mrp::g_moby_direct_run = direct_run;
