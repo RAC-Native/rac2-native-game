@@ -598,3 +598,11 @@ RAC1 builds alongside: the absolute numbers are lower than the idle sweep above;
 The VU1 stage is the busiest thread on no level any more (level 21 was its). What binds now: the MRP reader on levels 1, 3, 4, 12, 17,
 the game's thread on 2, 5, 6, 9, 21, the GPU on the rest. Single runs on a loaded machine: drops like level 14's are within its noise
 (the round-2 sweep's pairs moved by as much).
+
+## The ties and shrubs batched for the MRP reader (2026-11-10)
+
+docs/mrp-world.md, "The ties and shrubs batched for the MRP reader" (`RAC2_MRP_TIE_BATCH`, 1 by default): consecutive records of one
+template drawn as one type-9 primitive per group (and run of instances with the same mip levels). Polish 52625d5 -> this, the MRP
+reader / the drawing in ms a frame, vsyncs a second: level 1 30.8 / 25.1 -> 13.8 / 11.6, 32.1 -> 59.6; level 12 24.5 / 20.8 -> 14.1 /
+13.2, 40.5 -> 57.6; level 4 (two pairs) 17.1 / 17.0 -> 14.9 / 12.7, 42.3 -> 45.9 and 19.5 / 20.4 -> 14.2 / 12.4, 46.0 -> 47.4 (the
+GPU its bound now); levels 3 and 17, where the ties were little of the reader, within the machine's spread.

@@ -93,6 +93,9 @@ struct Primitive {
     // tie_keep: a shared pointer's counts a primitive were most of the GS stage's handing on)
     const mrp::TieDraw* tie = nullptr;
     uint32_t tie_group = 0;                   // (type 9, 10)
+    // (type 9, Gs::tie_draw_batch) the instances drawn by this group: 1, `tie`'s; more, tie->batch[tie_b0 ..] (consecutive instances of
+    // one template, the group drawn for each in turn)
+    uint32_t tie_n = 1, tie_b0 = 0;
     std::shared_ptr<const mrp::TfragDraw> tfrag;  // (type 10)
 };
 
@@ -265,6 +268,9 @@ public:
     // (host, the MRP) a tie instance's packet read as its template's plan says (mrp::TiePlan): the A+D writes, a primitive of
     // type 9 per group of strips. Only with the runs to a sink (set_batch_runs, set_primitive_sink): tie_ok().
     void tie_draw(const mrp::TieDraw* d, uint32_t start);
+    // (host, the MRP's world: RAC2_MRP_TIE_BATCH) `d`'s batch -- `d` and the instances after it of the same template, in d->batch -- as
+    // one primitive of type 9 per group, its state and textures worked out once (the groups in turn, each for every instance)
+    void tie_draw_batch(const mrp::TieDraw* d, uint32_t start);
     bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && (tag_path_ == 0 ? tag_left_ : path_tags_[0].left) == 0; }
     // (host, the MRP) a tfrag record's packets read as its layout says (mrp::TfragLayout): the texture switches' A+D writes and
     // the strips' PRIM, a primitive of type 10 per group (with tie_ok() only)

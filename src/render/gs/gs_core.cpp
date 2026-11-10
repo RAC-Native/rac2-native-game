@@ -1924,6 +1924,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             const Rt* src = rt_at(bits(p.st.tex0, 0, 14) * 256);
             from_rt = src != nullptr && src->fbp == bits(p.st.frame, 0, 9) * 32;
         }
+        if (p.tie_n > 1 && (!tie_gpu_ || from_rt || tie_verify_ || tie_base(*p.tie->t) == UINT32_MAX)) {
+            // (a batch, gs::Gs::tie_draw_batch, drawn otherwise than by tie.vert's batch loop: as its instances one by one)
+            gs::Primitive one = p;
+            one.tie_n = 1, one.tie_b0 = 0;
+            for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+                one.tie = p.tie->batch[p.tie_b0 + bi];
+                draw_inner(gs, one);
+            }
+            return;
+        }
         if (!tie_gpu_ || from_rt || tie_base(*p.tie->t) == UINT32_MAX) {
             ++st_tie_why_[tie_gpu_ && !from_rt ? 1 : 0];
             ++st_tie_cpu_why_[p.tie->t != nullptr && p.tie->t->moby ? 1 : 0][0];
@@ -2777,17 +2787,20 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             vlo = std::min<std::uint32_t>(vlo, p.v[i].a);
             vhi = std::max<std::uint32_t>(vhi, p.v[i].a);
         }
-        if (tie) {  // (the instance's colours)
-            if (p.tie->col_alpha == UINT32_MAX) {
-                std::uint32_t clo = 255, chi = 0;
-                for (const std::uint32_t c : p.tie->col) {
-                    clo = std::min(clo, c >> 24);
-                    chi = std::max(chi, c >> 24);
+        if (tie) {  // (the instance's colours; a batch's, all its instances')
+            for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+                const mrp::TieDraw* e = p.tie_n > 1 ? p.tie->batch[p.tie_b0 + bi] : p.tie;
+                if (e->col_alpha == UINT32_MAX) {
+                    std::uint32_t clo = 255, chi = 0;
+                    for (const std::uint32_t c : e->col) {
+                        clo = std::min(clo, c >> 24);
+                        chi = std::max(chi, c >> 24);
+                    }
+                    e->col_alpha = clo | chi << 8;
                 }
-                p.tie->col_alpha = clo | chi << 8;
+                vlo = std::min(vlo, e->col_alpha & 0xffu);
+                vhi = std::max(vhi, e->col_alpha >> 8);
             }
-            vlo = std::min(vlo, p.tie->col_alpha & 0xffu);
-            vhi = std::max(vhi, p.tie->col_alpha >> 8);
         }
         if (tfrag) vlo = p.tfrag->l.alpha_lo, vhi = p.tfrag->l.alpha_hi;  // (the GPU's colours: their bounds, tfrag_layout)
         std::uint32_t lo = vlo, hi = vhi;
@@ -2927,6 +2940,49 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         flush_batch();
         record(k, tfrag_->out(slot_i_), first, 3 * g.ntri);
         if (two) record(k2, tfrag_->out(slot_i_), first, 3 * g.ntri);
+        return;
+    }
+    if (tie && p.tie_n > 1 && tie_cov) {  // (a batch whose triangles are checked for their coverage: one by one)
+        gs::Primitive one = p;
+        one.tie_n = 1, one.tie_b0 = 0;
+        for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+            one.tie = p.tie->batch[p.tie_b0 + bi];
+            draw_inner(gs, one);
+        }
+        return;
+    }
+    if (tie && p.tie_n > 1) {  // (a batch: the group's vertices for each instance in turn, tie.vert's as one's)
+        const TiePlanRef& pr = tie_plan_ref(*p.tie->t);
+        const TieGroupRef& gr = pr.groups[p.tie_group];
+        const std::uint32_t nv = 3 * gr.n, unit = tie_unit(), base = tie_base(*p.tie->t);
+        const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
+        for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+            const mrp::TieDraw* e = p.tie->batch[p.tie_b0 + bi];
+            const std::uint32_t ib = tie_record(*e, base);
+            auto* ob = ib == UINT32_MAX ? nullptr : static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, nv, unit));
+            if (ob == nullptr) {  // (no room: the rest one by one, as tie_record's and add_units's failures are)
+                gs::Primitive one = p;
+                one.tie_n = 1, one.tie_b0 = 0;
+                for (; bi < p.tie_n; ++bi) {
+                    one.tie = p.tie->batch[p.tie_b0 + bi];
+                    draw_inner(gs, one);
+                }
+                return;
+            }
+            const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
+            std::uint32_t i = 0;
+            if (unit == 8)
+                for (; i + 4 <= nv; i += 4, ob += 32) {
+                    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(vr + i));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(ob), _mm_unpacklo_epi32(vib, v));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(ob + 16), _mm_unpackhi_epi32(vib, v));
+                }
+            for (; i < nv; ++i, ob += unit) {
+                const std::uint32_t r[3] = {ib, vr[i], 0u};
+                std::memcpy(ob, r, unit);
+            }
+        }
+        st_tie_gpu_ += p.tie_n;
         return;
     }
     if (tie) {  // (tie.vert: per vertex its instance's record and its template's vertex)

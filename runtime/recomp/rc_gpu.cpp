@@ -1105,6 +1105,7 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[12]));
     in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
     in->serial = ++serial;
+    in->batch.clear();
     const size_t nv = std::min(in->t->verts.size(), static_cast<size_t>(qwc - 5) * 4);
     // (the colours copied, only the ones past the record's zeroed: the whole vector filled first was a tenth of the reader's samples)
     const uint32_t* src = reinterpret_cast<const uint32_t*>(d + 5 * 16);
@@ -1514,8 +1515,42 @@ void tie_keep(TieDrawPtr&& d) {
     g_tie_kept.push_back({g_gs_thread.draw_.made(), std::move(d)});
 }
 
+// (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
+// batch -- gs::Gs::tie_draw_batch, a primitive per group for all of them --; 0 each as before. Not with the testing that reads each
+// primitive: the world's state check, RAC2_DUAL)
+bool tie_batch_on() {
+    static const bool on = mrp::world_native_on() && mrp::world_state_check() == 0 && std::getenv("RAC2_DUAL") == nullptr &&
+                           (std::getenv("RAC2_MRP_TIE_BATCH") == nullptr || std::atoi(std::getenv("RAC2_MRP_TIE_BATCH")) != 0);
+    return on;
+}
+std::vector<TieDrawPtr> g_tie_batch;  // (the GS stage's thread: the batch being gathered)
+uint32_t g_tie_batch_start = 0;
+void tie_batch_flush(gs::Gs& gs) {
+    if (g_tie_batch.empty()) return;
+    std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+    if (g_gs_thread.split()) {
+        lock.lock();
+        g_gs_lock = &lock;
+    }
+    const bool pass = g_pass_on.load(std::memory_order_relaxed);
+    const uint64_t t = pass ? pass_now() : 0;
+    mrp::TieDraw& first = *g_tie_batch.front();
+    if (g_tie_batch.size() == 1) {
+        gs.tie_draw(&first, g_tie_batch_start);
+    } else {
+        first.batch.clear();
+        for (const TieDrawPtr& e : g_tie_batch) first.batch.push_back(e.get());
+        gs.tie_draw_batch(&first, g_tie_batch_start);
+    }
+    if (pass) g_pass[std::min(g_tie_batch_start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+    g_gs_lock = nullptr;
+    for (TieDrawPtr& e : g_tie_batch) tie_keep(std::move(e));
+    g_tie_batch.clear();
+}
+
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
+    if (k != Stage::kTie && !g_tie_batch.empty()) tie_batch_flush(gs);
     if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
         world_gs_mark(gs, start != 0);
         return;
@@ -1631,6 +1666,14 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     }
     if (k == Stage::kTie) {
         TieDrawPtr in = tie_get(d, qwc);
+        if (tie_batch_on() && in->t->plan.ok && !in->t->moby && ((in->fog >> 15) & 1) == 0 && gs.tie_ok() && g_tie_prims) {
+            if (!g_tie_batch.empty() && (g_tie_batch.front()->t != in->t || g_tie_batch_start != start || g_tie_batch.size() >= 256))
+                tie_batch_flush(gs);
+            g_tie_batch_start = start;
+            g_tie_batch.push_back(std::move(in));
+            return;
+        }
+        if (!g_tie_batch.empty()) tie_batch_flush(gs);
         if (in->t->plan.ok && gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {

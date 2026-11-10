@@ -433,6 +433,56 @@ What is left of the ties on levels 4, 7 and 22 is the blocks before the frame's 
 with the machine (level 1: the reader's time, the bound there, varied 22.6 .. 27.0 ms between runs of either build; sampled, its
 functions' shares are the same in both).
 
+## The ties and shrubs batched for the MRP reader (`RAC2_MRP_TIE_BATCH`, 1 by default, 2026-11-10)
+
+With the world off VU1 the MRP reader bound levels 1, 3, 4, 12 and 17; sampled on level 1 (`RAC2_SAMPLE_THREAD="MRP reader"`,
+polish 52625d5), `Gs::tie_draw` held 40 % of its time and the records' intake (`tie_get`: the record, its colours copied) another 15
+.. 20 %. Its cost is per primitive -- one per group of each instance: the group's A+D writes and state, the mip levels from the
+instance's |w| bounds, the texture's lookup, the primitive copied to the drawing's queue with its textures' shared pointers (their
+atomic counts 12 % of tie_draw), the GS memory's lock per record. The GPU already draws them from the templates it keeps (`tie.vert`:
+per vertex its instance's record and its template's vertex).
+
+Now the GS stage gathers the world's records of one template that come one after another (`gs_stage`: up to 256, the same start,
+not a moby chunk, not ADC'd) and hands them to `Gs::tie_draw_batch` at once: per group its state worked out once (the template's),
+the instances' mip levels each, and one primitive of type 9 per run of instances whose levels are the same (`Primitive::tie_n`,
+`tie_b0`: the instances in the first record's `TieDraw::batch`). The drawing (`GsCore::draw_inner`, shared code: a loop) writes the
+group's vertex references for each instance in turn -- its record in `tie_inst`, then (instance, vertex) per vertex, as before --,
+and takes a batch apart into its instances wherever one instance's own path is needed (drawn on the CPU, a texture inside its
+target, the coverage checks, the vertex check). So the order changes within a batch only: a template's groups each for every
+instance, where the PS2 drew every group of one instance, then the next. `RAC2_MRP_TIE_BATCH=0` draws each record as before; the
+world's state check and `RAC2_DUAL` turn it off (they read each primitive).
+
+A first try took the batch's mip levels together (one primitive per group): the uploaded levels' base moved, the texels 1 .. 2 off on
+every tie (21 % of the pixels on level 1). A second reused the primitive the sink had taken: blurred textures, foliage missing.
+
+Checked against polish 52625d5 (2560 x 720, every 300 vsyncs from 2,400 to 3,600): levels 3, 17, 22 the same, byte for byte; level 1
+0.007 .. 0.08 % of the pixels off (0 .. 0.014 % by more than 8: the hanging moss, alpha-blended, its groups in another order), 4 and 7
+0.001 .. 0.011 %, 12 0.03 .. 0.06 % and at 3,600 2.6 % by 8 at most (edges where coplanar groups meet). EE memory on levels 1 and 7
+(vsyncs 2,200, 2,500, 2,700): the same.
+
+The profiler, host frames 2,401 .. 3,000, 5120 x 1440, one run each on the shared machine, polish -> this:
+
+| level | MRP reader, ms a frame | drawing | vsyncs a second |
+|---|---|---|---|
+| 1 | 30.84 -> 13.80 | 25.11 -> 11.61 | 32.1 -> 59.6 |
+| 3 | 13.71 -> 12.57 | 12.33 -> 9.94 | 65.1 -> 61.0 |
+| 4 | 15.12 -> 13.81 | 15.01 -> 12.21 | 56.4 -> 48.1 |
+| 12 | 24.47 -> 14.11 | 20.83 -> 13.17 | 40.5 -> 57.6 |
+| 17 | 15.82 -> 15.05 | 14.85 -> 13.29 | 47.1 -> 50.0 |
+
+On levels 3, 4 and 17 the ties were a small part of the reader (the mobys', the 2D's): they move with the machine there. Level 4
+again, two pairs interleaved: 42.3 -> 45.9 and 46.0 -> 47.4 vsyncs a second (the reader 17.1 / 19.5 -> 14.9 / 14.2 ms, the drawing
+17.0 / 20.4 -> 12.7 / 12.4), the GPU its bound now.
+
+**Still not done** (asked in the same round): the templates at the level's load from `world.mrpw`, the classes seen only near the
+camera, the tfrags' clipping program. All three need what VU1 makes of a class or a piece without VU1: `world.mrpw` holds a class's
+geometry (what `world_asset_geometry` puts into a template), but a template is also its GIF packet as the class start writes it into
+the output buffers (the skeleton, the vertex slots, the groups' A+D writes and strips: `TieTemplate::skel`, `slot`, `plan`) -- made
+today by the tie program on VU1 at a class's first sight. Making it from the class's packet in EE memory means the class start's
+layout done natively (the next step for both: a near-only class then learnt from chain b's own data); the clipping tfrags need their
+pieces mapped to the plain program's starts. With the VU1 stage the bound on no level, they would cut VU1 time only (0.1 .. 1.0 ms a
+vsync: 736ffd33 on level 4, 2a1b0112 0.1 .. 0.3).
+
 ## The tie cull against the original (the port checker's 148 of 300)
 
 `RAC2_PORT_CHECK=world_tie_cull` on level 1 (the scripted pad, `RAC2_LOD=0`, an empty memory card: the level from vsync ~2,100)
