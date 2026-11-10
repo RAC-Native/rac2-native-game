@@ -111,6 +111,7 @@ struct MobyNativeChunk {
     bool fog_vertex = false;
     uint32_t fog_least = 0;
     std::vector<uint32_t> cull;
+    bool inside = false;  // (and every vertex of it inside the B+650 box: nothing to clip, drawn as 0x00e's records are -- not homogeneous)
     // per occurrence its slot's geometry (MobyNativeSlot::geom), shared by the chunks of a part drawn with the same template
     std::shared_ptr<const std::vector<uint32_t>> geom_shared;
     const std::vector<uint32_t>& geom() const {
@@ -164,7 +165,8 @@ struct MobyNativeCounts {
     std::atomic<uint64_t> marks{0}, chunks{0}, native{0}, clip{0}, no_moby{0}, no_pose{0}, no_part{0}, from_memory{0}, dropped{0}, unresolved{0}, no_template{0};
     std::atomic<uint64_t> past_skipped{0}, other_skipped{0};  // (of no_part: a skipped moby's chunks past its parts, and between them)
     std::atomic<uint64_t> repeats{0};  // (chunks drawn natively as a part sent again: of native)
-    std::atomic<uint64_t> clip_data{0}, clip_culled{0};  // (clipping chunks drawn from the chain's vertices, moby_direct.h: not of native; with triangles culled)
+    // (clipping chunks drawn from the chain's vertices, moby_direct.h: not of native; with a vertex outside the B+650 box; with triangles culled)
+    std::atomic<uint64_t> clip_data{0}, clip_clipped{0}, clip_culled{0};
 };
 MobyNativeCounts& moby_native_counts();
 void moby_native_report();

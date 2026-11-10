@@ -1761,7 +1761,7 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         // a device without the MRP's native mobys --: the same bit, then the light rows and the entries)
         const mrp::MobyNativeChunk* nat = d.native.get();
         // (a clipping chunk drawn from its record's vertices -- moby_direct.h kDirectData at 0x00a: native data without a pose --: its
-        // clip scale in a quadword of its own, after the rest)
+        // clip scale and its fog's least in quadwords of their own, after the rest; homogeneous, clipped, only with a vertex to clip)
         const mrp::MobyNativeChunk* clip = nat != nullptr && nat->clip ? nat : nullptr;
         if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom().size() < n * 8)) nat = nullptr;
         std::uint32_t skin_at = 0;
@@ -1809,7 +1809,7 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         const std::uint32_t clip_at = static_cast<std::uint32_t>(geom_at + (lit ? 8 + ne : 0));  // (clip_own: the clip scale)
         const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u | (nat != nullptr || lit ? 0x40000000u : 0u), static_cast<std::uint32_t>((index + 7 + 2 * n) * 4),
                                     d.fog_adc, nat != nullptr ? skin_at : lit ? geom_at : 0, nat != nullptr ? geom_at : clip_own ? clip_at : 0,
-                                    clip != nullptr ? 1u | (clip_own && clip->fog_vertex ? 2u : 0u) : 0u};
+                                    clip != nullptr ? (clip_own && clip->inside ? 0u : 1u) | (clip_own && clip->fog_vertex ? 2u : 0u) : 0u};
         std::memcpy(q + 64, h, 16);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
         std::memcpy(q + 96, h + 4, 16);

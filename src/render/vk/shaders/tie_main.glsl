@@ -257,7 +257,8 @@ void main() {
             }
             nat = true;
         }
-        // (a clipping chunk's: its clip scale at h2.z -- the geometry's first quadword natively, else a quadword of its own)
+        // (a clipping chunk's: its clip scale at h2.z -- the geometry's first quadword natively, else a quadword of its own; bit 0 of w
+        // homogeneous and clipped, bit 1 its fog per vertex)
         uvec4 hc = inst[ib + 6u];
         nclip = (hc.w & 1u) != 0u;
         if (nclip) nclipk = uintBitsToFloat(inst[hc.z]);

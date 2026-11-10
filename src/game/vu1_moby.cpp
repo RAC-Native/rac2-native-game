@@ -902,9 +902,10 @@ inline uint8_t clip_flags(size_t k) { return k < 2 ? mrp::kMobyXyzFirst : mrp::k
 // triangle as 0x00e does unless a vertex of it lies outside the box B+650 scales the clip vector to (CLIP against its w); then its clipper
 // takes it, and rejects it when its three vertices lie outside one plane of the box B+649 scales that to -- the others it clips and
 // draws, as the GPU clips them here. Each occurrence worked out as the program does (clip_flags). True when any is culled (`cull` empty
-// otherwise).
-bool clip_culled(const mrp::TieDraw& d, const uint32_t* k21, const uint32_t* k28, std::vector<uint32_t>& cull) {
+// otherwise); `inside`: no vertex outside the B+650 box (none clipped either)
+bool clip_culled(const mrp::TieDraw& d, const uint32_t* k21, const uint32_t* k28, std::vector<uint32_t>& cull, bool& inside) {
     cull.clear();
+    inside = true;
     const mrp::TieTemplate& mt = *d.t;
     const mrp::TiePlan& pl = mt.plan;
     const size_t n = std::min<size_t>(mt.nocc, d.mv.size() / 8);
@@ -935,6 +936,7 @@ bool clip_culled(const mrp::TieDraw& d, const uint32_t* k21, const uint32_t* k28
         }
     }
     if (!any) return false;
+    inside = false;
     bool culled = false;
     uint32_t tri = 0;
     for (const mrp::TieGroup& g : pl.groups) {
@@ -1144,7 +1146,8 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
             c->fog_vertex = true;
             c->fog_least = qw(s, b + kAdTag)[0];
             for (size_t k = 0; k < no; ++k) d.mv[k * 8 + 3] = clip_flags(k);
-            if (clip_culled(d, qw(s, b + 650), qw(s, b + 649), c->cull)) ++counts.clip_culled;
+            if (clip_culled(d, qw(s, b + 650), qw(s, b + 649), c->cull, c->inside)) ++counts.clip_culled;
+            if (!c->inside) ++counts.clip_clipped;
             d.native = std::move(c);
             ++counts.clip_data;
             // (the records after it tagged as VU1's start of 0x00a left them: moby_put stamps each with the program started last, and
