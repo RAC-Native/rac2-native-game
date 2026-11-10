@@ -474,7 +474,18 @@ bool moby_group_q_early() {
 
 void moby_groups_q(const TieDraw& d, std::vector<float>& out) {
     out.clear();
-    if (d.t == nullptr || !d.t->moby) return;
+    if (d.t == nullptr || !d.t->moby || d.t->plan.groups.empty()) return;
+    // (none when no group can be mipmapped -- its A+D list writes TEX1 for its first group and MXL 0 in every TEX1 --: the GS stage then
+    // never asks; moby_native_fill's rule)
+    const TiePlan& tp = d.t->plan;
+    bool first = false, mxl = false;
+    for (size_t i = 0; i < tp.ad.size(); ++i) {
+        const auto& [reg, v] = tp.ad[i];
+        if (reg != 0x14 && reg != 0x15) continue;
+        if (i >= tp.groups[0].ad_first && i < tp.groups[0].ad_first + tp.groups[0].ad_n) first = true;
+        mxl = mxl || ((v >> 2) & 7) != 0;
+    }
+    if (first && !mxl) return;
     thread_local std::vector<float> oq;
     moby_occ_q(d, oq);
     const TiePlan& pl = d.t->plan;
