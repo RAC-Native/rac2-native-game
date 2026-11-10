@@ -563,3 +563,38 @@ drawn as the plain programs' records, their clip-space rows turned to the GS's b
 vsync, polish -> this: level 1 736ffd33 0.81 -> 0.11, 202c265b 0.98 -> 0.39, the VU1 stage 10.49 -> 6.34 ms a frame; level 7 1.35 ->
 0.27, 0.48 -> 0.00, 11.51 -> 7.56; level 4 1.08 -> 1.02, 0.17 -> 0.15, 13.32 -> 8.87. The tfrags' clipping program (2a1b011291666a63,
 0.08 .. 0.34 ms) is still VU1's. The pictures differ on the nearest objects only (docs/mrp-world.md).
+
+## The third round merged (2026-11-10)
+
+Polish 59c85ce: the mobys' clipping chunks from the chain (`RAC2_MRP_MOBYS_CLIP_DIRECT`), the world off VU1 with its near-camera
+variants (`RAC2_MRP_WORLD_RESIDENT`, 7 by default), the particles from their records (`RAC2_MRP_FX_PARTICLES`).
+
+Checks, against polish b054b6c (round 2):
+- EE memory on levels 1, 7, 22 at vsyncs 3,000, 3,600, 3,900: the same (outside the packet buffers).
+- Pictures (levels 1, 4, 22 every 300 vsyncs from 3,600, Aranos from 6,300, 2560 x 720): Aranos the same; levels 1, 4, 22
+  0 .. 13 % of the pixels off, 0 .. 0.27 % by more than 8 -- level 22 at 3,600 67 % off by 1, the camera against a tie wall. With
+  `RAC2_MRP_WORLD_RESIDENT=3` (the near-camera variants off) all 12 the same byte for byte: the differences are the GPU's clipping of
+  the nearest ties and shrubs, nothing else.
+
+Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, the two builds run back to back per level on a **busy** machine (load 7 .. 11,
+RAC1 builds alongside: the absolute numbers are lower than the idle sweep above; compare the pairs only):
+
+| level | round 2 -> 3 | busiest (3) | level | round 2 -> 3 | busiest (3) |
+|---|---|---|---|---|---|
+| 1 | 36.6 -> 38.0 | MRP reader | 14 | 74.2 -> 61.6 | GPU |
+| 2 | 63.3 -> 70.5 | game | 15 | 76.3 -> 87.8 | GPU |
+| 3 | 44.8 -> 51.7 | MRP reader | 16 | 58.4 -> 63.4 | GPU |
+| 4 | 48.2 -> 51.9 | MRP reader | 17 | 59.4 -> 62.8 | MRP reader |
+| 5 | 64.1 -> 78.1 | game | 19 | 53.8 -> 53.8 | GPU |
+| 6 | 72.1 -> 73.4 | game | 20 | 76.4 -> 75.4 | GPU |
+| 7 | 50.1 -> 57.2 | GPU | 21 | 64.6 -> 71.8 | game |
+| 8 | 72.6 -> 78.3 | GPU | 22 | 56.9 -> 53.7 | GPU |
+| 9 | 58.6 -> 56.0 | game | 23 | 64.9 -> 78.0 | GPU |
+| 10 | 79.9 -> 90.1 | GPU | 24 | 97.3 -> 95.1 | GPU |
+| 11 | 58.2 -> 54.7 | GPU | 25 | 122.1 -> 123.8 | GPU |
+| 12 | 46.7 -> 49.0 | MRP reader | 26 | 71.8 -> 72.6 | GPU |
+| 13 | 61.3 -> 65.0 | GPU | | | |
+
+The VU1 stage is the busiest thread on no level any more (level 21 was its). What binds now: the MRP reader on levels 1, 3, 4, 12, 17,
+the game's thread on 2, 5, 6, 9, 21, the GPU on the rest. Single runs on a loaded machine: drops like level 14's are within its noise
+(the round-2 sweep's pairs moved by as much).
