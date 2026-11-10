@@ -124,7 +124,7 @@ private:
         vkDeviceWaitIdle(device_);
     }
     // the picture pipeline's quad over `set`'s w x h image, `aspect` boxed in the frame
-    void draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h);
+    void draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h, float v1 = 1.0f);
     int aa_mode_ = 0;  // set_antialias's
     bool vsync_ = true;  // set_vsync's
     // One frame slot: what frame N needs until the GPU has finished with it.
@@ -800,7 +800,7 @@ bool VulkanRenderer::create_picture_pipeline(std::string& error) {
         error = "picture: descriptor set layout";
         return false;
     }
-    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
+    VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
     auto lci = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
     lci.setLayoutCount = 1;
     lci.pSetLayouts = &picture_set_layout_;
@@ -1005,10 +1005,10 @@ void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
         wr.pImageInfo = &di;
         vkUpdateDescriptorSets(device_, 1, &wr, 0, nullptr);
     }
-    draw_picture_quad(set, aspect, pic.w, pic.h);
+    draw_picture_quad(set, aspect, pic.w, pic.h, pic.v1);
 }
 
-void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h) {
+void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect, int w, int h, float v1) {
     Frame& f = frames_[frame_index_];
     begin_rendering();
     // the largest `aspect` box in the frame, centred
@@ -1019,7 +1019,9 @@ void VulkanRenderer::draw_picture_quad(VkDescriptorSet set, float aspect, int w,
     // the vertex shader's placement, then the fragment shader's anti-aliasing: FXAA on, the picture's pixels a screen
     // pixel spans (the larger axis), 1 / the picture's size
     const float span = std::max(static_cast<float>(w) / (sx * fw), static_cast<float>(h) / (sy * fh));
-    const float push[8] = {sx, sy, 0.0f, 0.0f, aa_mode_ != 0 ? 1.0f : 0.0f, span, 1.0f / static_cast<float>(w), 1.0f / static_cast<float>(h)};
+    // (v1: the picture the image's top rows -- the texel's height the image's, the samples kept above the picture's last row's centre)
+    const float th = v1 / static_cast<float>(h);
+    const float push[12] = {sx, sy, 0.0f, 0.0f, aa_mode_ != 0 ? 1.0f : 0.0f, span, 1.0f / static_cast<float>(w), th, v1, v1 - 0.5f * th, 0.0f, 0.0f};
     VkCommandBuffer cmd = f.cmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_pipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picture_layout_, 0, 1, &set, 0, nullptr);

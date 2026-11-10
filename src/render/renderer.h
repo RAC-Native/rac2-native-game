@@ -22,6 +22,7 @@ struct Color {
 struct GpuPicture {
     const void* handle = nullptr;
     int w = 0, h = 0;
+    float v1 = 1.0f;  // (the picture the image's top rows only: their share of its height -- the MRP's target shown as it is)
 };
 
 // One frame is begin_frame(), then any number of clear() / draw calls, then end_frame(), which submits and
