@@ -1277,4 +1277,552 @@ void sphere_mesh_collide(Ctx& c) {
     return finish(1);
 }
 
+namespace {
+
+// The registers the capsule test keeps across its parts (VU0's, as locals; a3, vf2.w, vf3.w, vf5 and $at's top word: what
+// the original stores of them or branches on)
+struct Cap {
+    uint32_t flags = 0;
+    I4 p{};              // vf31: the capsule's bottom (1/1024 units)
+    I4 v30{};            // vf30: (radius, -, height, -), 1/1024 units
+    I4 r2{};             // vf24 (x): the radius squared, shrunk to each hit's distance
+    I4 v25{}, v26{}, v27{}, v28{}, v29{};
+    I4 v5{};             // vf5 (its y read by the mobys' test when its z is +0; its w by $at)
+    uint32_t s5 = 0, s6 = 0;
+    uint32_t a3 = 0;     // $a3's low word (the joints ring keeps it)
+    uint32_t v2w = 0;    // vf2.w (stored with the pushed-out point)
+    uint32_t v3w = 0;    // vf3.w (left to vec3_cross, which stores vf3 whole)
+    uint32_t at3 = 0;    // $at's top word (vf3.w after a hit: the scale's qmtc2)
+};
+
+// (the triangle list's loop leaves $at = pextlh of 0x0700 and the word at its end, pextlb'd with 0x020202)
+uint32_t at3_after(uint32_t tend) { return 0x07000000u | (tend - SPR < 0x4000u ? *spr_ptr(tend + 3) : rd<uint8_t>(tend + 3)); }
+
+// The triangles [tri, tend) (vertices at SPR + 0x2000) against the upright capsule: rel its bottom relative to org; the
+// axis point nearest the triangle's plane (where the axis crosses it, else the nearer end), its distance to the triangle
+// (the plane, else the nearest edge); each hit inside the radius shrinks it (x 0.999).
+void cap_tri_scan(Cap& g, uint32_t tri, uint32_t tend, I4 rel, I4 org, uint32_t obj) {
+    const I4 zero = _mm_setzero_si128();
+    const I4 shrink = splat(0x3f7fdf3bu);
+    for (; tri != tend;) {
+        const uint32_t w = rd<uint32_t>(tri);
+        const uint32_t p0 = SPR + 0x2000 + (w & 0xff) * 16, p1 = SPR + 0x2000 + ((w >> 8) & 0xff) * 16,
+                       p2 = SPR + 0x2000 + ((w >> 16) & 0xff) * 16;
+        const uint32_t tf = w >> 24;
+        tri += 4;
+        g.a3 = spr32(p1 + 0xc);
+        if ((spr32(p0 + 0xc) & g.a3 & spr32(p2 + 0xc)) != 0) continue;
+        const I4 v1 = ldq(p0), w1 = ldq(p1), w2 = ldq(p2);
+        g.v2w = lane<3>(w1);
+        g.v3w = lane<3>(w2);
+        if ((g.flags & 0x80 & tf) != 0) continue;
+        const I4 e2 = sub(w1, v1), e3 = sub(w2, v1);
+        const I4 b = sub(rel, v1);                     // vf4: the bottom
+        const I4 tp = lanes<4>(b, add(b, g.v30));      // vf5: the top
+        g.v5 = lanes<7>(g.v5, tp);
+        g.a3 = ((g.flags >> 8) ^ tf) & 0x1f;
+        const I4 n = cross(e3, e2);
+        if ((g.flags & 0x20) != 0 && g.a3 == 0) continue;
+        const I4 db = dot3(b, n), dt = dot3(tp, n);    // vf8.x, vf9.x
+        if ((g.flags & 0x10) == 0) {
+            g.a3 = x_of(dt);
+            if (((x_of(db) & x_of(dt)) & 0x80000000u) != 0) continue;  // both ends behind the face
+        }
+        I4 ax;  // vf13: the axis point nearest the plane
+        I4 nq;  // vf8: n times its distance
+        uint32_t z7 = 0;  // vf7.z: a point of the plane's height
+        bool towards = true;
+        if ((lane<2>(n) & 0x7fffffffu) >= ONE) {
+            // a face more level than not: where the axis crosses the plane, unless both ends lie on one side of the triangle's
+            // heights
+            const I4 q1 = div_q(x_of(db), lane<2>(mul(g.v30, n)));
+            const uint32_t zb = lane<2>(b) | lane<2>(sub(b, e2)) | lane<2>(sub(b, e3));
+            const uint32_t zt = lane<2>(tp) & lane<2>(sub(tp, e2)) & lane<2>(sub(tp, e3));
+            if ((zb & 0x80000000u) == 0 || (zt & 0x80000000u) != 0) {
+                const bool above = (zb & 0x80000000u) == 0;
+                ax = above ? b : tp;
+                nq = mul(n, div_q(x_of(above ? db : dt), x_of(dot3(n, n))));
+                towards = false;
+            } else {
+                const I4 pr = lanes<4>(b, sub(b, mul(g.v30, q1)));  // (x, y the bottom's; z less the height times Q)
+                g.v5 = lanes<7>(g.v5, pr);
+                const I4 m7 = mul(cross(pr, e2), n), m8 = mul(cross(e3, pr), n), m9 = mul(cross(sub(pr, e2), sub(e3, e2)), n);
+                const I4 s7 = sum3_y(m7), s8 = sum3_y(m8), s9 = sum3_y(m9);
+                g.a3 = lane<0>(m7);
+                I4 p7 = pr;
+                if (neg(s7) || neg(s8) || neg(s9)) {
+                    I4 a, bb;
+                    if (neg(s7)) {
+                        a = add(zero, zero);
+                        bb = add(e2, zero);
+                    } else if (neg(s8)) {
+                        a = add(e3, zero);
+                        bb = add(zero, zero);
+                    } else {
+                        a = add(e2, zero);
+                        bb = add(e3, zero);
+                    }
+                    const I4 ab = sub(bb, a);
+                    const I4 t = clamp01(add(zero, div_q(x_of(dot3(sub(pr, a), ab)), x_of(dot3(ab, ab)))));
+                    p7 = madd(add(a, zero), ab, bc<0>(t));
+                }
+                z7 = lane<2>(p7);
+            }
+        }
+        if (towards) {
+            // the axis point of that height (clamped to the capsule's), then its distance to the plane
+            I4 zc = sub(splat(z7), b);
+            zc = vmax(vmin(zc, g.v30), zero);
+            ax = lanes<4>(b, add(zc, b));
+            nq = mul(n, div_q(x_of(dot3(ax, n)), x_of(dot3(n, n))));
+        }
+        I4 d2 = sum3_x(mul(nq, nq));
+        g.v5 = lanes<1>(g.v5, d2);
+        I4 pt = sub(ax, nq);  // vf4: its foot on the plane
+        if (neg(sub(g.r2, d2))) {
+            g.a3 = 0;
+            continue;
+        }
+        const I4 m7 = mul(cross(pt, e2), n), m8 = mul(cross(e3, pt), n), m9 = mul(cross(sub(pt, e2), sub(e3, e2)), n);
+        const I4 s7 = sum3_y(m7), s8 = sum3_y(m8), s9 = sum3_y(m9);
+        g.a3 = lane<0>(m7);
+        if (neg(s7) || neg(s8) || neg(s9)) {
+            // outside an edge: the nearest point of that edge
+            I4 a, bb;
+            if (neg(s7)) {
+                a = add(zero, zero);
+                bb = add(e2, zero);
+            } else if (neg(s8)) {
+                a = add(e3, zero);
+                bb = add(zero, zero);
+            } else {
+                a = add(e2, zero);
+                bb = add(e3, zero);
+            }
+            const I4 ab = sub(bb, a);
+            const I4 t = clamp01(add(zero, div_q(x_of(dot3(sub(pt, a), ab)), x_of(dot3(ab, ab)))));
+            pt = madd(add(a, zero), ab, bc<0>(t));
+            const I4 e = sub(pt, ax);
+            d2 = sum3_x(mul(e, e));
+            g.v5 = lanes<1>(g.v5, d2);
+            if (neg(sub(g.r2, d2))) continue;
+        }
+        const I4 wv1 = add(v1, org);
+        g.s5 = obj;
+        g.s6 = tf + 0x1000;
+        g.r2 = lanes<1>(g.r2, mul(d2, shrink));
+        g.v26 = lanes<7>(g.v26, add(n, zero));
+        g.v25 = lanes<7>(g.v25, add(pt, wv1));
+        g.v27 = lanes<7>(g.v27, add(zero, wv1));
+        g.v28 = lanes<7>(g.v28, add(e2, wv1));
+        g.v29 = lanes<7>(g.v29, add(e3, wv1));
+    }
+    g.at3 = at3_after(tend);
+}
+
+// The capsule's mobys (sphere_collide_v's walk, sph_mobys, with the capsule's tests): the grid cells x0..x1, y0..y1 listed
+// at SPR + 0x3800, each moby once a query: its bounding sphere against the capsule's height and its circle, its triangles
+// (posed by its scaled rows), its primitives (each a sphere, its centre the nearest of its axis for the capsules)
+void cap_mobys(Ctx& c, Cap& g, MobyWalk& w) {
+    const ImageTable& t = *w.t;
+    const uint32_t OUTB = t.g.coll_out, GRID = t.g.coll_grid;
+    const I4 zero = _mm_setzero_si128();
+    const I4 one = splat(ONE);
+    const I4 k1024 = splat(0x44800000u);
+    const I4 r = g.v30;
+    const uint32_t query = w.query;
+    g.a3 = GRID;
+    g.s5 = 0;
+    const uint32_t mobys = rd<uint32_t>(t.g.moby_list);
+    {
+        uint32_t out = SPR + 0x3800;
+        for (uint32_t y = w.y0;; ++y) {
+            for (uint32_t x = w.x0;; ++x) {
+                const uint32_t cell = (x << 2) + (y << 8) + GRID;
+                const uint32_t start = (static_cast<uint32_t>(rd<uint16_t>(cell)) << 5) + GRID + 0x4000;
+                spr32(out, start);
+                spr32(out + 4, start + static_cast<uint32_t>(rd<uint8_t>(cell + 2)) * 2);
+                out += 8;
+                if (x == w.x1) break;
+            }
+            if (y == w.y1) break;
+        }
+        spr32(out, 0);
+        spr32(out + 4, 0);
+    }
+    uint32_t s0 = SPR;
+    for (uint32_t ce = SPR + 0x3800;; ce += 8) {
+        uint32_t id = spr32(ce);
+        if (id == 0) break;
+        const uint32_t cend = spr32(ce + 4);
+        for (; id != cend; id += 2) {
+            const uint32_t m = (static_cast<uint32_t>(rd<uint16_t>(id)) << 8) + mobys;
+            if (m == w.ignore) continue;
+            const I4 cm = ldq(m);
+            const I4 sr = add(r, bc<3>(cm));  // (x)
+            const I4 d = sub(cm, g.p);
+            const uint32_t col = rd<uint32_t>(m + 0x98);
+            const I4 lo = sub(sub(sub(cm, bc<0>(sr)), g.p), g.v30);  // (z) the sphere's bottom above the top
+            const I4 hi = sub(add(cm, bc<0>(sr)), g.p);              // (z) its top above the bottom
+            g.v5 = lanes<4>(g.v5, hi);
+            const I4 d2 = mul(d, d);
+            const I4 ov = madd(sub(d2, mul(sr, sr)), one, bc<1>(d2));
+            g.at3 = g.v2w;
+            if (rd<uint32_t>(m + 0xa0) == query) continue;
+            if (col == 0) continue;
+            if (pos(ov)) continue;
+            // (blez on the 64 bits of vf5's z and y)
+            const int64_t top = static_cast<int64_t>((static_cast<uint64_t>(lane<2>(g.v5)) << 32) | lane<1>(g.v5));
+            if (top <= 0) continue;
+            if ((lane<2>(lo) & 0x80000000u) == 0) continue;
+            const uint32_t nj = rd<uint16_t>(col + ((g.flags & 4) == 0 ? 2u : 0u));
+            const int32_t vb = rd<int32_t>(col + 0xc);
+            wr<uint32_t>(m + 0xa0, query);
+            if (nj != 0) {
+                if (static_cast<int32_t>((g.flags & 2) == 0 ? 1 : 0) == vb) continue;
+                const uint32_t key = rd<uint32_t>(m + 0xac);
+                const uint32_t ring = rd<uint32_t>(OUTB + 8);
+                uint32_t buf = rd<uint32_t>(OUTB + 4);
+                bool cached = false;
+                for (uint32_t i = 0; i < 8; ++i, buf += 0x800) {
+                    if (rd<uint32_t>(ring + i * 8) == key) {
+                        cached = true;
+                        break;
+                    }
+                }
+                s0 = buf;
+                if (!cached) {
+                    // the joints posed into the ring's next buffer (coll_moby_test)
+                    const uint32_t slot = rd<uint32_t>(OUTB + 0xc);
+                    const uint32_t bufs = rd<uint32_t>(OUTB + 4);
+                    wr<uint32_t>(OUTB + 0xc, (slot + 1) & 7);
+                    const uint32_t rp = rd<uint32_t>(OUTB + 8) + slot * 8;
+                    wr<uint32_t>(rp, key);
+                    wr<uint32_t>(rp + 4, g.a3);
+                    c.set32(4, static_cast<int32_t>(m));
+                    c.set64(5, nj);
+                    c.set32(6, static_cast<int32_t>(bufs + (slot << 11)));
+                    c.set32(7, static_cast<int32_t>(g.a3));
+                    c.set32(24, static_cast<int32_t>(m));
+                    c.set32(25, static_cast<int32_t>(ce));
+                    c.set32(31, static_cast<int32_t>(w.ra));
+                    rc::call(c, t.f.coll_moby_test);
+                    g.a3 = c.r32(7);
+                    s0 = SPR;
+                }
+            }
+            const I4 mp = mul(ldq(m + 0x10), k1024);  // vf15
+            const I4 R0 = ldq(m + 0xc0), R1 = ldq(m + 0xd0), R2 = ldq(m + 0xe0);
+            const I4 sc = splat(rd<uint32_t>(m + 0x2c));
+            const uint32_t vbytes = rd<uint32_t>(col + 0xc);
+            if (vbytes != 0 && rd<int32_t>(m + 0x9c) >= 0) {
+                const I4 rel = sub(g.p, mp);  // vf22
+                const I4 S0 = mul(R0, sc), S1 = mul(R1, sc), S2 = mul(R2, sc);
+                g.v5 = lanes<7>(g.v5, S2);
+                const I4 vlo = sub(rel, bc<0>(r));
+                const I4 vhi = lanes<4>(add(rel, bc<0>(r)), add(add(rel, bc<0>(r)), r));
+                const uint32_t vbase = col + rd<uint32_t>(col + 4) + 0x10;
+                uint32_t dst = SPR + 0x1fe0;
+                uint32_t va = vbase;
+                for (int32_t left = static_cast<int32_t>(vbytes); left > 0; left -= 0x10) {
+                    dst += 0x20;
+                    for (uint32_t hh = 0; hh < 2; ++hh, va += 8) {
+                        const I4 v = itof0(_mm_srai_epi32(_mm_unpacklo_epi16(zero, _mm_cvtsi64_si128(static_cast<long long>(rd<uint64_t>(va)))), 16));
+                        const I4 wv = rot(S0, S1, S2, v);
+                        const uint32_t below = signs3(sub(wv, vlo)), above = signs3(sub(vhi, wv));
+                        const uint32_t oc = (below & 1) | (above & 1) << 1 | ((below >> 1) & 1) << 8 | ((above >> 1) & 1) << 9 |
+                                            ((below >> 2) & 1) << 16 | ((above >> 2) & 1) << 17;
+                        stq(dst + hh * 0x10, lanes<7>(splat(oc), wv));
+                        if (hh == 0) g.a3 = (above & 1) << 1;
+                    }
+                }
+                // (vf2: the pair after the last, read ahead)
+                g.v2w = static_cast<uint32_t>(static_cast<int32_t>(rd<int16_t>(va + 8 + 6)));
+                const uint32_t t0 = vbase + vbytes;
+                cap_tri_scan(g, t0, t0 + rd<uint32_t>(col + 8), rel, mp, m);
+            }
+            // the primitives: each a sphere (posed), its nearest point to the capsule's axis
+            if ((g.flags & 2) != 0 || rd<uint32_t>(col + 4) == 0) continue;
+            const uint32_t want = (g.flags & 4) == 0 ? 2u : 1u;
+            uint32_t mask = rd<uint32_t>(m + 0x9c);
+            int32_t more = 0;
+            for (uint32_t pr = col + 0x10; more >= 0; pr += 0x20) {
+                const uint32_t off = mask & 1;
+                mask >>= 1;
+                more = rd<int16_t>(pr + 2);
+                const int32_t type = rd<int8_t>(pr);
+                if (off != 0 || (want & static_cast<uint32_t>(more)) == 0) continue;
+                I4 pc;  // the centre (xyz) and the radius (w)
+                if (type == 1) {
+                    const I4 v = mul(ldq(pr + 0x10), sc);
+                    pc = lanes<7>(v, madd(rot(R0, R1, R2, v), mp, one));
+                } else if (type == 2) {
+                    const I4 rec = ldq(pr);
+                    g.v2w = lane<3>(rec);
+                    g.v3w = rd<uint32_t>(pr + 0x1c);
+                    const I4 j = ldq(s0 + (rd<uint32_t>(pr + 4) << 4));
+                    const I4 v = mul(lanes<7>(rec, add(j, ldq(pr + 0x10))), sc);
+                    pc = lanes<7>(v, madd(rot(R0, R1, R2, v), mp, one));
+                } else {
+                    // a capsule (base wa, axis ax, radius rad): its axis point nearest to the capsule's axis
+                    I4 wa, ax;
+                    uint32_t rad;
+                    if (type == 3) {  // along the moby's z, its height
+                        const I4 rec = ldq(pr);
+                        g.v2w = lane<3>(rec);
+                        const I4 v = mul(ldq(pr + 0x10), sc);
+                        wa = madd(rot(R0, R1, R2, v), mp, one);
+                        ax = mul(R2, mul(bc<1>(rec), sc));
+                        rad = lane<3>(v);
+                    } else {  // between two joints
+                        const I4 jb = ldq(s0 + (static_cast<uint32_t>(static_cast<int32_t>(rd<int16_t>(pr + 6))) << 4));
+                        g.v2w = lane<3>(jb);
+                        const I4 j1 = mul(ldq(s0 + (static_cast<uint32_t>(static_cast<int32_t>(rd<int16_t>(pr + 4))) << 4)), sc);
+                        const I4 j2 = mul(jb, sc);
+                        rad = lane<3>(mul(ldq(pr), sc));
+                        wa = madd(rot(R0, R1, R2, j1), mp, one);
+                        ax = sub(madd(rot(R0, R1, R2, j2), mp, one), wa);
+                    }
+                    g.v3w = rad;
+                    g.a3 = 0;
+                    const I4 pw = sub(g.p, wa);
+                    const I4 h6 = mul(pw, ax), h7 = mul(ax, ax);
+                    const I4 lxy = add(h7, bc<1>(h7));
+                    const I4 q = div_q(x_of(add(h6, bc<1>(h6))), x_of(lxy));
+                    I4 cp;
+                    if (!neg(sub(one, splat(x_of(lxy) & 0x7fffffffu)))) {
+                        // (nearly upright: the capsule's height clamped into the axis's)
+                        const I4 end = add(ax, wa);
+                        cp = lanes<4>(wa, vmin(end, vmax(wa, g.p)));
+                    } else {
+                        const I4 tt = clamp01(add(zero, q));
+                        cp = madd(add(wa, zero), ax, bc<0>(tt));
+                    }
+                    pc = lanes<7>(splat(rad), cp);
+                }
+                // the sphere (pc, pc.w) against the capsule: the axis point of its height, its surface point nearest that
+                const I4 sr = add(r, bc<3>(pc));
+                const I4 zc = vmax(vmin(sub(pc, g.p), g.v30), zero);
+                const I4 A = lanes<4>(g.p, add(g.p, zc));
+                const I4 dd = sub(pc, A);
+                const I4 dsq = dot3(dd, dd);
+                const I4 room = sub(mul(sr, sr), dsq);
+                g.v5 = lanes<1>(g.v5, room);
+                const I4 dist = add(zero, sqrt_q(x_of(dsq)));
+                g.at3 = lane<3>(g.v5);
+                if (neg(room)) continue;
+                const I4 inv = add(zero, div_q(ONE, x_of(dist)));
+                const I4 reach = vmin(mul(dist, one), bc<3>(pc));
+                const I4 push = mul(mul(sub(A, pc), bc<0>(inv)), bc<0>(reach));
+                g.v5 = lanes<7>(g.v5, push);
+                const I4 cp = add(pc, push);
+                const I4 e = sub(cp, A);
+                const I4 d2n = dot3(e, e);
+                if (neg(sub(g.r2, d2n))) continue;
+                g.s5 = m;
+                g.s6 = 0u - pr;
+                g.r2 = lanes<1>(g.r2, mul(d2n, one));
+                g.v25 = lanes<7>(g.v25, add(zero, cp));
+                g.v26 = lanes<7>(g.v26, add(zero, push));
+            }
+        }
+    }
+}
+
+}  // namespace
+
+// The capsule test (rac1's capsule_collide_v): the upright capsule with its bottom at a0, radius f12, height f13 (inside
+// [0, 1024)), against the level's collision (the chunks of the 4-unit cells its bottom's sphere touches, fetched
+// double-buffered) and the mobys' (their grid cells under it), flags a1, the moby a2 left out. The nearest contact to coll_out
+// as sphere_collide_v's (+0x30 the axis point pushed out to the radius) and 1, else 0.
+// orig: L1:0x002d59d0
+void capsule_collide_v(Ctx& c) {
+    const ImageTable& t = image_row("capsule_collide_v");
+    const ImageTable::Globals& G = t.g;
+    const uint32_t OUTB = G.coll_out;
+    uint64_t saved[9];
+    for (int k = 0; k < 8; ++k) saved[k] = c.gpr[16 + k].lo;
+    saved[8] = c.gpr[31].lo;
+    VUState& vu = rc::vu0_sync();
+    const I4 zero = _mm_setzero_si128();
+    const I4 one = splat(ONE);
+    const I4 k1024 = splat(0x44800000u);
+    Cap g;
+    g.flags = c.r32(5);
+    const uint32_t ignore = c.r32(6);
+    g.r2 = ldv(vu.vf[24]);
+    g.v25 = ldv(vu.vf[25]);
+    g.v26 = ldv(vu.vf[26]);
+    g.v27 = ldv(vu.vf[27]);
+    g.v28 = ldv(vu.vf[28]);
+    g.v29 = ldv(vu.vf[29]);
+    g.v5 = ldv(vu.vf[5]);
+    g.v2w = vu.vf[2].u[3];
+    g.v3w = vu.vf[3].u[3];
+    uint32_t rb, hb;
+    std::memcpy(&rb, &c.fpr[12], 4);
+    std::memcpy(&hb, &c.fpr[13], 4);
+    const I4 p0 = ldq(c.r32(4));
+    // (vf30: f12 and f13 as mfc1 leaves them, sign-extended, pcpyld'd)
+    const I4 v30u = quad(rb, static_cast<int32_t>(rb) < 0 ? ~0u : 0u, hb, static_cast<int32_t>(hb) < 0 ? ~0u : 0u);
+    const I4 r0 = bc<0>(v30u);
+    const I4 lo0 = sub(p0, r0);                                    // vf19 (units)
+    const I4 hi0 = lanes<4>(add(p0, r0), add(add(p0, r0), v30u));  // vf20: the top's z
+    g.p = lanes<7>(p0, mul(p0, k1024));
+    g.v30 = lanes<5>(v30u, mul(v30u, k1024));
+    auto finish = [&](int32_t ret) {
+        stv(vu.vf[24], g.r2);
+        stv(vu.vf[25], g.v25);
+        stv(vu.vf[26], g.v26);
+        stv(vu.vf[27], g.v27);
+        stv(vu.vf[28], g.v28);
+        stv(vu.vf[29], g.v29);
+        stv(vu.vf[30], g.v30);
+        stv(vu.vf[31], g.p);
+        vu.vf[2].u[3] = g.v2w;
+        vu.vf[3].u[3] = g.v3w;
+        vu.vf[5].u[3] = lane<3>(g.v5);
+        for (int k = 0; k < 8; ++k) c.gpr[16 + k] = u128{saved[k], 0};
+        c.gpr[31] = u128{saved[8], 0};
+        c.set32(2, ret);
+    };
+    const int32_t q0 = rd<int32_t>(OUTB + 0x10);
+    if (q0 < 0) return finish(0);
+    const uint32_t query = static_cast<uint32_t>(q0 + 1);
+    const I4 rr = mul(g.v30, g.v30);
+    g.r2 = lanes<1>(g.r2, rr);
+    wr<uint32_t>(OUTB + 0x10, query);
+    g.v3w = 0;  // (vftoi0.xyzw vf3, vf19: its w 0)
+    if (signs3(sub(lo0, zero)) != 0) return finish(0);
+    const uint32_t tree = rd<uint32_t>(OUTB);
+    if (static_cast<int32_t>(rb) <= 0) return finish(0);
+    if (signs3(sub(hi0, k1024)) != 7) return finish(0);
+    if (static_cast<int32_t>(hb) <= 0) return finish(0);
+    alignas(16) int32_t ilo[4], ihi[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(ilo), ftoi0(lo0));
+    _mm_store_si128(reinterpret_cast<__m128i*>(ihi), ftoi0(hi0));
+    const I4 lo = mul(lo0, k1024), hi = mul(hi0, k1024);  // vf19 / vf20 (1/1024 units)
+    const I4 negr2 = sub(zero, bc<0>(rr));                 // vf14.y
+    g.r2 = lanes<1>(g.r2, mul(g.r2, splat(0x3f7fdf3bu)));
+    if ((g.flags & 1) == 0) {
+        // the 4-unit cells of the capsule's box: those its bottom's sphere touches with a chunk listed at SPR + 0x3800
+        // (centre, chunk), the first fetched to SPR + 0
+        const uint32_t x0 = static_cast<uint32_t>(ilo[0]) >> 2, y0 = static_cast<uint32_t>(ilo[1]) >> 2, z0 = static_cast<uint32_t>(ilo[2]) >> 2;
+        const uint32_t x1 = static_cast<uint32_t>(ihi[0]) >> 2, y1 = static_cast<uint32_t>(ihi[1]) >> 2, z1 = static_cast<uint32_t>(ihi[2]) >> 2;
+        spr32(SPR, 0);
+        spr32(SPR + 4, 0);
+        const I4 c0 = itof0(quad(x0 << 12, y0 << 12, z0 << 12, 0));
+        const I4 k4096 = splat(0x45800000u), k2048 = splat(0x45000000u);
+        uint32_t out = SPR + 0x3800;
+        bool kicked = false;
+        I4 cz = c0;
+        for (uint32_t z = z0;; ++z) {
+            I4 cy = lanes<2>(cz, c0);
+            for (uint32_t y = y0;; ++y) {
+                I4 cx = lanes<1>(cy, c0);
+                for (uint32_t x = x0;; ++x) {
+                    const I4 cmax = add(cx, k4096);
+                    const I4 d = sub(vmin(vmax(cx, g.p), cmax), g.p);
+                    const I4 d2 = mul(d, d);
+                    const I4 ov = madd(madd(add(negr2, d2), one, bc<1>(d2)), one, bc<2>(d2));
+                    if (neg(ov)) {
+                        const uint32_t chunk = tree_cell(tree, static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<int32_t>(z));
+                        stq(out, lanes<7>(zero, add(cx, k2048)));
+                        spr32(out + 0xc, chunk);
+                        if (chunk != 0) {
+                            out += 0x10;
+                            if (!kicked) {
+                                spr_fetch(chunk, tree, 0);
+                                kicked = true;
+                            }
+                        }
+                    }
+                    cx = lanes<1>(cx, add(cx, k4096));
+                    if (x == x1) break;
+                }
+                cy = lanes<2>(cx, add(cx, bc<0>(k4096)));
+                if (y == y1) break;
+            }
+            cz = lanes<4>(cy, add(cy, k4096));
+            if (z == z1) break;
+        }
+        spr32(out + 0xc, 0);
+        // the chunks, double-buffered
+        uint32_t buf = SPR + 0x1000;
+        for (uint32_t e = SPR + 0x3800;; e += 0x10) {
+            const uint32_t chunk = spr32(e + 0xc), nxt = spr32(e + 0x1c);
+            const I4 org = ldq(e);  // vf23: the cell's centre
+            if (chunk == 0) break;
+            buf ^= 0x1000;
+            spr_wait();
+            if (nxt != 0) {
+                const uint32_t other = buf ^ 0x1000;
+                spr32(other, 0);
+                spr32(other + 4, 0);
+                spr_fetch(nxt, tree, other);
+            }
+            const uint32_t nv = spr8(buf + 2);
+            const I4 rel = sub(g.p, org);  // vf22
+            if (nv == 0) continue;
+            alignas(16) int32_t bl[4], bh[4];
+            _mm_store_si128(reinterpret_cast<__m128i*>(bl), ftoi0(sub(lo, org)));
+            _mm_store_si128(reinterpret_cast<__m128i*>(bh), ftoi0(sub(hi, org)));
+            const int16_t blo[3] = {h16(bl[0]), h16(bl[1]), h16(bl[2])}, bhi[3] = {h16(bh[0]), h16(bh[1]), h16(bh[2])};
+            unpack_vertices(buf + 4, nv, blo, bhi);
+            g.v2w = 0;
+            const uint32_t t0 = buf + 4 + nv * 4;
+            const uint32_t tend = t0 + static_cast<uint32_t>(spr8(buf)) * 4;
+            cap_tri_scan(g, t0, tend, rel, org, tree);
+            const uint32_t nq = spr8(buf + 3);
+            if (nq == 0) continue;
+            for (uint32_t i = 0; i < nq; ++i) {
+                const uint32_t tt = t0 + i * 4;
+                const uint8_t c2 = spr8(tt + 2), xx = spr8(tend + i);
+                *spr_ptr(tt + 1) = c2;
+                *spr_ptr(tt + 2) = xx;
+            }
+            cap_tri_scan(g, t0, t0 + nq * 4, rel, org, tree);
+        }
+    }
+    // the mobys: their grid cells (16 units) under the box
+    alignas(16) int32_t ml[4], mh[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(ml), ftoi0(lo));
+    _mm_store_si128(reinterpret_cast<__m128i*>(mh), ftoi0(hi));
+    MobyWalk w;
+    w.t = &t;
+    w.query = query;
+    w.ignore = ignore;
+    w.x0 = static_cast<uint32_t>(ml[0]) >> 14;
+    w.y0 = static_cast<uint32_t>(ml[1]) >> 14;
+    w.x1 = static_cast<uint32_t>(mh[0]) >> 14;
+    w.y1 = static_cast<uint32_t>(mh[1]) >> 14;
+    w.ra = t.f.capsule_collide_v + 0xa38;
+    cap_mobys(c, g, w);
+    if (g.s6 == 0) return finish(0);
+    const I4 q = rsqrt_q(x_of(g.v30), x_of(g.r2));
+    I4 v2 = lanes<7>(splat(g.v2w), sub(g.p, g.v25));
+    const I4 v1 = sub(g.v25, g.p);
+    const I4 k = splat(0x3a800000u);
+    g.v25 = lanes<7>(g.v25, mul(g.v25, k));
+    g.v27 = lanes<7>(g.v27, mul(g.v27, k));
+    g.v28 = lanes<7>(g.v28, mul(g.v28, k));
+    g.v29 = lanes<7>(g.v29, mul(g.v29, k));
+    stq(OUTB + 0x20, g.v25);
+    stq(OUTB + 0x40, g.v26);
+    stq(OUTB + 0x50, g.v27);
+    stq(OUTB + 0x60, g.v28);
+    stq(OUTB + 0x70, g.v29);
+    wr<uint32_t>(OUTB + 0x18, g.s5);
+    wr<uint32_t>(OUTB + 0x1c, g.s6);
+    const I4 zc = vmax(vmin(v1, g.v30), zero);  // (z) the contact's height on the axis
+    v2 = lanes<4>(v2, add(v2, zc));
+    v2 = lanes<7>(v2, mul(v2, q));
+    v2 = lanes<4>(v2, sub(v2, zc));
+    v2 = lanes<7>(v2, mul(v2, k));
+    v2 = lanes<7>(v2, add(v2, g.v25));
+    stq(OUTB + 0x30, v2);
+    g.v3w = g.at3;  // (vf3 = $at whole, the scale in x)
+    return finish(1);
+}
+
 }  // namespace rac2::game

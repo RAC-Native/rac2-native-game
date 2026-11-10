@@ -110,7 +110,8 @@ ops' flags and clamps, not in the dispatch).
 ### The poses and the collision tests kept as they are (`src/game/update_pose.cpp`)
 
 (The second round, below, made `moby_pose_local`, `mobys_in_sphere`, `sphere_mesh_collide` and collision.cpp's segment and
-sphere tests native; `moby_chain_pose`, `moby_chain_points_pose`, `moby_grid_move` and `capsule_collide_v` are still these.)
+sphere tests native, the fourth `capsule_collide_v`; `moby_chain_pose`, `moby_chain_points_pose` and `moby_grid_move` are still
+these.)
 
 Hand-written VU0 code (registers parked in 128-bit halves, the scratchpad's DMA started by its registers and waited for on a
 sentinel word, the EFU's normalisations), kept instruction for instruction by `tools/recomp/port_body.py` as the collision tests
@@ -323,19 +324,129 @@ levels 7 and 22 the machine's load moved everything (render_frame 11 and 23 %, t
 5,120 x 1,440), and the game thread spends half of its "Game code" waiting for the VU1 stage and the GS threads: a few tenths of a
 millisecond of its CPU do not show in them.
 
+## Fourth round: the capsule, the angle program on four lanes, the engine's VU0 helpers (on polish 52625d5)
+
+### Where the game thread's time is now
+
+Polish 52625d5 (the third round merged), the scripted run and the test settings as above, the game thread sampled by its own CPU
+time from vsync 4,300 to 5,410 (the levels are in play from about 3,600), on the levels where it is the busiest thread
+(docs/mrp-performance.md, "The third round merged"): 2, 5, 9 and 21. Share of the samples:
+
+| | level 2 | level 5 | level 9 | level 21 |
+|---|---|---|---|---|
+| the thread's CPU, ms a vsync | 4.9 | 4.9 | 4.8 | 5.4 |
+| the frame's drawing (render_frame) | 59.8 % | 46.9 % | 52.7 % | 52.5 % |
+| dma_send (the DMA end handler's drawing transport) | 13.3 % | 38.3 % | 22.4 % | 29.9 % |
+| the update driver (L2 0x376b98, L5 0x384678, L9 0x36c808, L21 0x36fb20) | 23.9 % | 10.5 % | 19.3 % | 14.5 % |
+
+Most of the thread is the drawing's: the MRP's skinning records (`moby_skin_all`, 12 .. 20 %), the DMA end handler's transport
+(on level 5 35 %: tfrag_direct_tag, world_direct_chain, vectors resized and zero-filled in runtime/mrp), world_tie_lighting (L2
+8 %, with VU0's micro program interpreted under it), the culling passes. Under the update, by the innermost generated or ported
+function (the helpers' time counted to it):
+
+| | level 2 | level 5 | level 9 | level 21 |
+|---|---|---|---|---|
+| vu0_euler_rows (the angle program's rows, update_vu0.cpp) | 2.3 % | 3.1 % | 1.7 % | 0.7 % |
+| the engine's VU0 helpers (vec3_length, add, sub, scale, dot, dist, mat4_apply, mat3_mul, mat4_mul, atan2, the rotation) | 5.9 % | 5.1 % | 5.0 % | 2.4 % |
+| capsule_collide_v (instruction for instruction) | 0.4 % | 0.0 % | 0.4 % | 0.3 % |
+| sphere_collide_v with flags 0x40 (the list of the triangles touched: still instruction for instruction) | 0.7 % | | | |
+| the other ports (the collision tests, the poses, the mobys' update) | 3 .. 4 % | 1 % | 3 .. 4 % | 2 % |
+
+(The helpers are called from the drawing as well as from the update; the table's column sums all of their calls.) The rest of the
+update is the levels' own code, hundreds of functions each below 0.5 %. The generated functions above 1 % that are not in the
+table (L2 0x364e0c and 0x360830, L5 0x36fbdc, L21 0x35e08c and 0x35a2c0: the same two functions in every level) are under
+render_frame's moby pass (effects drawn at the mobys' joints) and particles: the drawing's.
+
+### What is native now
+
+**capsule_collide_v** (`src/game/collision_native.cpp`, every image's copy): the upright capsule (its bottom a0, radius f12,
+height f13) against the level's collision and the mobys, as the sphere test's native form: the cells its bottom's sphere touches
+(as the original: only those), the chunks fetched double-buffered, each triangle's nearest point to the axis (where the axis
+crosses the plane when the face is more level than not and the ends lie on both sides of the triangle's heights, else the nearer
+end; then the plane's foot, or the nearest edge), the mobys' bounding spheres against the capsule's height and circle, their
+triangles, their primitives (the axis point of the sphere's height). The registers that reach memory later are kept: vf3.w (a
+hit leaves $at's top word there: QMTC2 of the scale's LUI keeps $at's upper half, the last PEXTLH of the triangle loop's or the
+mobys' QMFC2), vf2.w (stored with the pushed-out point), vf5 (its y read by the mobys' test when its z is +0), $a3 (the joints
+ring), vf24 .. vf31.
+
+**The angle program on four lanes** (`src/game/update_vu0.cpp`): the three angles' sin / cos run at once, one angle a lane (the
+y and z angles as the program reads them, 0 + vf31), then the rows; each op's lane sets (zero, sign, underflow, overflow) OR'd
+as vectors for the status flag's sticky bits, the MAC flag computed for the three ops whose flag counts (the angles' read by
+FMOR, the program's last op), the registers the last sin / cos run leaves written from its lane. `RAC2_UPDATE_VU0_CHECK=1`
+compares every call with the generated micro program (the whole register file, ACC, I, vi, the MAC and status flags):
+524,288 calls on level 5, 0 differ. `RAC2_GENERATED=vu0_angles` runs the generated micro program instead.
+
+**The engine's VU0 helpers** (`src/game/vu0_helpers.cpp`): 21 small functions linked again into every level's overlay (vec3_add,
+_sub, _lerp, _scale, vec4_scale, vec4_mul, vec3_div, _dot, _cross, _length, vec2_length, vec3_length_sq, vec3_dist, vec2_dist,
+mat4_apply, mat4_apply4, mat3_mul, mat4_mul, vu0_atan2), each a port of every copy (`same level01` lines in overrides.txt; atan2,
+whose copies read their own level's tables, one line per image and its table addresses read from the loaded copy's LUI / ADDIU).
+They keep their VU0 registers in locals and flag a run of FMAC ops at once (vun::FinAcc), and write back what the generated code
+leaves: the loaded registers (their unwritten lanes as loaded), ACC, Q, the MAC and status flags, the 128-bit QMFC2 / QMTC2
+transfers (a0 = vf1 whole, vf2 = $at whole), the FPU's registers and condition. The generated function of one of them is about
+2 KB of code for its ten instructions (each VU0 op's operands from and result to VU0's state in memory, its flags written); the
+ports are reached through the dispatch now instead of a direct call (the dispatch's lookup did not grow: 0.037 / 0.036 ms a vsync
+on level 2) and cost 8 .. 28 % less (below): what is left is their own arithmetic, the operands' clamps and the flags. `RAC2_VU0_MATH_CHECK=1` runs the
+generated function before every call and compares everything (every GPR and FPR, the FPU condition, VU0's registers and flags,
+the memory the helper stores): level 5, every helper the run calls (vec3_length 1,048,576 calls) 0 differ; levels 2 and 21 below.
+`RAC2_GENERATED=<name>` keeps one's generated copies, `RAC2_GENERATED=vu0_helpers` all of them.
+
+### How they were proved
+
+- capsule_collide_v: the port checker (`RAC2_PORT_CHECK=capsule_collide_v`, every call from vsync 3,700 to 5,200: memory,
+  scratchpad, the toSPR transfers, the saved registers): level 7 859 / 859 calls match (1,262 transfers compared), level 1
+  1,314 / 1,314 (2,480), level 21 1,260 / 1,260 (1,772).
+- The angle program: `RAC2_UPDATE_VU0_CHECK=1`, every call against the generated micro program, the whole register file and the
+  flags: level 5 524,288 calls, level 2 1,048,576, level 21 262,144: none differ.
+- The helpers: `RAC2_VU0_MATH_CHECK=1` (every call against the generated copy: GPRs, FPRs, the FPU condition, VU0's registers, ACC,
+  Q, the flags, the memory stored), levels 2, 5 and 21 to vsync 5,000: none differs. Calls checked, level 2 / 21:
+  vec3_length 524,288 / 32,768, vec3_add 524,288 / 262,144, vec3_sub 524,288 / 131,072, vec3_scale 524,288 / 524,288, mat4_apply
+  524,288 / 32,768, mat4_apply4 262,144 / 262,144, vec3_cross 262,144 / 131,072, vu0_atan2 262,144 / 131,072 (each level's own
+  tables), mat3_mul 131,072 / 65,536, mat4_mul 131,072 / 65,536, vec4_scale 131,072 / 8,192, vec3_dot 65,536 / 16,384, vec3_lerp
+  65,536 / 16,384, vec2_length 32,768 / 16,384, vec2_dist 32,768 / 2,048, vec3_dist 16,384 / 4,096 (level 5: vec3_length
+  1,048,576). vec3_add / vec3_scale into a1, vec4_mul, vec3_div and vec3_length_sq were called fewer than 256 times (none
+  differed).
+- Whole runs against polish's binary (the scripted run, `RAC2_VCLOCK=1`, a fresh copy of the saves each): EE memory at vsyncs
+  3,000, 3,600 and 3,900 the same byte for byte on levels 1, 7 and 21, and the pictures every 100 vsyncs from 3,000 (10 a level)
+  the same byte for byte; with the levels in play, EE memory at 4,600 and 5,000 the same on levels 2 and 5.
+
+### Their time
+
+Back to back (polish 52625d5's binary, then this one, one after the other, vsyncs 4,300 .. 5,410, the game thread's CPU sampled,
+no dumps; the machine loaded by the other sessions' builds and runs), ms of CPU a vsync (the samples whose stack holds the
+function; the helpers: their generated copies before, the ports after, their callers' dispatch not counted -- its lookup was
+0.037 ms a vsync on level 2 before and after):
+
+| | level 2 | level 5 | level 9 | level 21 |
+|---|---|---|---|---|
+| vu0_euler_rows | 0.140 -> 0.109 | 0.168 -> 0.109 | 0.095 -> 0.056 | 0.035 -> 0.027 |
+| the VU0 helpers | 0.200 -> 0.159 | 0.218 -> 0.157 | 0.146 -> 0.106 | 0.071 -> 0.066 |
+| capsule_collide_v | 0.024 -> 0.009 | (not called) | 0.023 -> 0.010 | 0.014 -> 0.009 |
+| **the three** | **0.364 -> 0.277** | **0.386 -> 0.266** | **0.264 -> 0.172** | **0.120 -> 0.102** |
+| the update driver | 1.322 -> 1.222 (-8 %) | 0.527 -> 0.430 (-19 %) | 1.045 -> 0.915 (-12 %) | 0.792 -> 0.852 (+8 %) |
+| the game thread | 5.39 -> 5.49 | 5.26 -> 5.15 | 5.33 -> 4.74 | 5.50 -> 5.80 |
+| render_frame (not changed but for the helpers it calls) | 3.15 -> 3.34 | 2.55 -> 2.30 | 2.79 -> 2.41 | 2.91 -> 2.99 |
+| dma_send (not changed) | 0.75 -> 0.76 | 1.97 -> 2.23 | 1.20 -> 1.16 | 1.61 -> 1.77 |
+| vsyncs a second, 4,201 .. 4,800 | 75.9 -> 74.7 | 65.1 -> 77.2 | 66.5 -> 75.7 | 54.7 -> 56.2 |
+| vsyncs a second, 4,801 .. 5,400 | 74.2 -> 85.4 | 65.8 -> 73.2 | 56.2 -> 78.3 | 47.3 -> 49.3 |
+
+The three cost 0.09 .. 0.12 ms of the game thread's CPU less a vsync on levels 2, 5 and 9 (a quarter to a third of theirs),
+0.02 on level 21, where the update is small. The angle program is 22 .. 41 % cheaper, the capsule 38 .. 64 %, the helpers 8 .. 28 %
+(small functions: their own arithmetic, the operands' clamps and the flags, is most of what is left). The thread's totals, the
+untouched dma_send and render_frame (+-10 % between the two runs of a pair) and the vsyncs a second are the machine's load more
+than this work: 0.1 ms of a 5 ms thread is 2 %, below what the pairs resolve.
+
 ## Not done
 
-- `capsule_collide_v` (L1 0x2d59d0; rac1's capsule_collide_v 0x1f19a0) is still instruction for instruction: the sphere test's
-  structure, but an upright capsule's radius and height in vf30 and its own triangle test (some 340 of its 870 instructions
-  differ). 0.1 .. 0.3 % of the thread.
-- The native tests clamp every operand as the generated code does; most of their operands are earlier results, already clamped
-  (rac1-native's `RAC1_PERF_VU_CLAMP`: clamped once, as they are read). Their time is now mostly those clamps.
-- The angle program on level 1 gains nothing yet: its native form still does every op's flags lane by lane; four lanes with the
-  flags computed once per op (vu_native_fast.h's `fin`) would be the next step. The transform's macro ops likewise.
-- The class update functions (the levels' own code: level 7's 0x3e61e0 and 0x391a68 are most of its update loop), the hero's
-  update and the camera's: game logic per level, each its own port; after this round no function of theirs is above 0.2 % of the
-  thread.
-- The libvu0-like helpers (atan2, the matrix product, the rotation, vec3_add / vec3_cross) are tiny and called from everywhere: a
-  port reached through the dispatch costs more than the generated function reached by a direct call. They want the recompiler to
-  call a native helper directly instead.
-- The front end's copies (its moby code is laid out otherwise: the table does not find them).
+- `sphere_collide_v` with flags 0x40 (every triangle touched listed in coll_sphere_buf) is still instruction for instruction
+  (collision.cpp's `sphere_collide_v_kept`): its list entries carry vf1.w, vf2.w (the outcodes), vf3.w ($v0's upper half: the
+  cells' or the moby vertices' last PEXTLH) and vf26.w to memory, lanes a native form must track. 0.7 % of level 2's thread,
+  little elsewhere.
+- The native collision tests clamp every operand as the generated code does; most of their operands are earlier results, already
+  clamped (rac1-native's `RAC1_PERF_VU_CLAMP`: clamped once, as they are read). vl::op / vl::res are 0.3 .. 1.2 % of the thread.
+- The other engine helpers: mat4_rotate_xyz (L1 0x2e3cf8, 0.1 .. 0.3 %; an FPU polynomial and branches around three VU0
+  rotations), angle_add (0x2e4460), the ones below 0.1 %.
+- `coll_moby_test` (L1 0x30b358, RC2's moby_pose_matrices: a moby's joints posed into a scratchpad buffer, with toSPR DMA): 0.8 ..
+  1.1 % of the thread on levels 2, 9, 21, called from the moby pass's effects (the drawing) more than from the collision tests.
+- The class update functions (the levels' own code), the hero's update and the camera's: game logic per level, each its own
+  port; no function of theirs is above 0.5 % of the thread.
+- The front end's copies of the update's ports (its moby code is laid out otherwise: the table does not find them).
