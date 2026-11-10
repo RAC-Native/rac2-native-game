@@ -170,6 +170,9 @@ public:
         vkCmdEndRendering(cmd_);
     }
     bool draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) override;
+    bool draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) override;
+    bool bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal);  // (draw's state: false, no pipeline)
+    VkBuffer bound_ibuf_ = VK_NULL_HANDLE;
     void present_copy(GsImage* target, GsImage* shown, std::int32_t sx, std::int32_t sy, std::int32_t w, std::int32_t h) override;
     void present_upload(GsImage* shown, const GsBuffer* src, std::uint64_t off) override;
     void read_image(GsImage* im, GsBuffer* dst) override;
@@ -335,7 +338,8 @@ std::uint32_t VkGsDevice::memory_type(std::uint32_t type_bits, VkMemoryPropertyF
 
 GsBuffer* VkGsDevice::make_buffer(GsBufferKind kind, std::uint64_t size) {
     static constexpr VkBufferUsageFlags kUsage[] = {VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT};
     auto b = std::make_unique<VkBuf>();
     auto bci = vk_struct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     bci.size = size;
@@ -611,6 +615,7 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
             simple_early_frag_ = VK_NULL_HANDLE;
     }
     caps_.simple = simple_early_frag_ != VK_NULL_HANDLE;
+    caps_.indexed = true;
     caps_.dst_read = dst_frag_ != VK_NULL_HANDLE;
     caps_.cell_vertex = true;  // (gs_vert.glsl / gs_main.glsl's v_cell)
     for (Slot& s : slots_) {
@@ -733,7 +738,7 @@ void VkGsDevice::begin_slot(int slot) {
     bound_pal_ = 0;
     bound_pipe_ = VK_NULL_HANDLE;
     bound_set_ = bound_fbset_ = VK_NULL_HANDLE;
-    bound_vbuf_ = VK_NULL_HANDLE;
+    bound_vbuf_ = bound_ibuf_ = VK_NULL_HANDLE;
     push_valid_ = false;
     bound_sc_ = VkRect2D{};
     bound_cmp_ = bound_dwrite_ = -1;
@@ -1423,6 +1428,25 @@ void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
 }
 
 bool VkGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) {
+    if (!bind_draw(k, vb, pal)) return false;
+    vkCmdDraw(cmd_, count, 1, first, 0);
+    passes_.draw(count);
+    return true;
+}
+
+bool VkGsDevice::draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) {
+    if (!bind_draw(k, vb, pal)) return false;
+    const VkBuffer ibuf = vbuf(ib);
+    if (ibuf != bound_ibuf_) {
+        vkCmdBindIndexBuffer(cmd_, ibuf, 0, VK_INDEX_TYPE_UINT32);
+        bound_ibuf_ = ibuf;
+    }
+    vkCmdDrawIndexed(cmd_, count, 1, first, 0, 0);
+    passes_.draw(count);
+    return true;
+}
+
+bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal) {
     const VkPipeline pipe = pipeline(k.pipe);
     if (pipe == VK_NULL_HANDLE) return false;
     if (k.pad & 1u) {  // reads its target: after what was drawn before (by region: each pixel its own)
@@ -1480,8 +1504,6 @@ bool VkGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t firs
         vkCmdBindVertexBuffers(cmd_, 0, 1, &buf, &zero);
         bound_vbuf_ = buf;
     }
-    vkCmdDraw(cmd_, count, 1, first, 0);
-    passes_.draw(count);
     return true;
 }
 
