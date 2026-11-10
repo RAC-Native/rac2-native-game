@@ -583,7 +583,8 @@ reads the whole chain of the moby and puts one item in the VU1 stage's queue in 
 - **the tags that leave VU1 as it was**, in their place: waits (FLUSH, FLUSHA, NOP) and the GS's path 2 (a CNT's DIRECT of its own data);
 - **a clipping chunk the native draw does not draw** (a shadow mesh's chunk at 0x00a: the generated program clips it and kicks its
   packets) is handed on to VU1 as the chain has it, the VU1 stage's moby cursor set before it as the moby's mark and its starts before
-  would have left it (`moby_native_cursor`). This is the hero's, and the mobys near the camera with a shadow mesh.
+  would have left it (`moby_native_cursor`). This is the hero's, and the mobys near the camera with a shadow mesh. Since 2026-11-10
+  only one whose winding can cull by facing (below, "The clipping chunks from the chain").
 
 The VU1 stage (`direct_run`) does per chunk the start's double buffer swap (`start_program`'s TOPS / TOP / XTOP / data_gen), writes the
 chunk's rows and its class packet's A+D lists where its UNPACKs would (what a chunk handed on to VU1 after it reads), and makes the record
@@ -678,3 +679,57 @@ at 3,000 / 3,600 / 3,900, the packet buffers 0x480000 .. 0x540000 and 0x640000 .
   In every run pair the values there differ for the whole run (from the level's first frame, 2,000 vsyncs and more) while the rest of
   EE memory stays byte for byte the same and the pictures are the same: no read of them reaches the game's state. Writing them would
   mean skinning the skipped records on the game's thread again (0.4 .. 0.8 ms a vsync, "Every record skipped" above).
+
+### The clipping chunks from the chain (2026-11-10)
+
+A moby chunk at the clipping start 0x00a that the native draw does not draw -- a shadow mesh's (its vertices the reference's), a record
+the game's code skins -- was handed back to VU1 and the generated 0x00a drew it: on level 21 190 starts a vsync, 5.3 ms of the VU1
+stage. The walk now draws it as it draws a 0x00e chunk from the chain's vertices (the same template, rows, constants, positions,
+colours and s t's), as 0x00a draws it. What 0x00a does that 0x00e does not (the micro image 06ed22432b54ec4b from 0x049, read with
+the generated port's counters on level 21):
+- **Its order**: the clip vector worked out as x y z with row 3 last (MULAx, MADDAy, MADDAz, MADDw), its first two vertices row 3 first;
+  0x00e's x y z or z y x, row 3 first. One ulp in z and in s t q on most vertices: `kMobyRow3Last`, set per occurrence
+  (`clip_flags`), in `moby_through` and `tie_main.glsl`; s t q times Q once (0x00e twice on some).
+- **Its fog per vertex**: w plus the offset's w, MAX B+647.x, MINI 255 -- 0x00e's is the chunk's, row 3's w. `tie_main.glsl` works it out
+  per vertex for these records (bit 1 of the second header quadword's w; the least in the quadword after the clip scale).
+- **Its clipper**: a strip triangle with a vertex outside the box B+650 scales the clip vector to (CLIP against |w|) is not drawn in the
+  strip (ADC) but handed to the clipper, which rejects it when its three vertices lie outside one plane of the box B+649 scales that to
+  (B+649 is 4 4 1 1 on the levels seen: a quarter of the B+650 box in x and y), and otherwise clips it and draws the polygon itself. Here: the triangles it rejects are left out of
+  the GS stage's references (`clip_culled`, `MobyNativeChunk::cull`), the others clipped by the GPU against the B+650 planes (the native
+  clipping chunks' way, homogeneous). A chunk with no vertex outside the B+650 box -- nearly all: on level 21 56 of 102,230 have one --
+  is drawn as a 0x00e record (the GS's pixel, w 1), not homogeneous.
+- **Its back faces**: with B+657.x (the winding, `vi10`) 0 or 2 -- or a positive even value its A+D list's entries bring there --
+  0x00a culls a strip's triangles by the sign of their screen area (`fsand` of the cross product's sign against `vi10`). A negative
+  winding never culls: 0x00a's fast path then never takes that branch (counted in the generated port on level 21 to vsync 2,400: the
+  four places that add the ADC there ran 0 times, the first of the four tests 1.1 million times). Only chunks with
+  a negative winding are taken (`MobyDirectTemplate::winding`, learnt); the others are handed to VU1 as before. Every such chunk on
+  levels 21 and 22 has one (-2), most on level 7, about half on level 1.
+- **VU1's state after it**: its positions and colours unpacked into VU1's memory (the two UNPACKs handed on), the VU1 stage's moby cursor
+  after it (`moby_native_cursor`, as the start left it), and the program tag the records after it carry -- `moby_put` stamps each record
+  with the program started last (`vu1::g_last_start`), and the GS stage's runs (`Gs::tie_draw`) are told apart by it. Without the tag the
+  pictures differed (level 21, vsync 1,500: 1,163 pixels on the hero's ship) though every record was the same, word for word, as the one
+  drawn the old way (60 records compared at vsyncs 1,495 .. 1,500).
+
+`RAC2_MRP_MOBYS_CLIP_DIRECT=0`: handed to VU1, as before.
+
+**Proof.** The scripted run, an empty memory card, `RAC2_MRP_ASSETS`, 2560 x 720 at 32:9, against polish b054b6c:
+- pictures every 300 vsyncs from 600 to 3,600 (level 22 to 3,900), MXAO on (`RAC2_AO=2`): level 22 the same, byte for byte, and levels
+  1, 7, 21 but for:
+  - level 1, vsync 3,300: one pixel, 1 in one channel (the AO off too). The fog per vertex: drawn with the chunk's fog instead, 461
+    pixels differ there, this one among them -- one fog step at it;
+  - level 7, vsync 3,600: three pixels, 1 in one channel (the AO off too), on one edge of the hero's ship (its white panel against the
+    red hull): not the fog (the same without the fog per vertex), not a clipped triangle (none shows in that frame); a pixel's
+    coverage at the edge, not traced further;
+  - level 21, vsync 2,400: 64,665 pixels by at most 5, spread over the scene; with the AO off (`RAC2_AO=0`) none -- the colours
+    drawn the same, the depth of some pixels not, which only the ambient occlusion reads.
+  The homogeneous way for every such chunk gave the other picture: level 21 the same everywhere, levels 1, 7, 22 up to 18, 8 and 79
+  pixels a frame (none where a clipped triangle shows: leaving them out changed none of those pixels).
+- EE memory (`RAC2_RAM_DUMP` at 3,000 and 3,600, the packet buffers left out): levels 1 and 7 the same.
+- The chunks handed to VU1 at 0x00a (`RAC2_MRP_MOBYS_DIRECT_WHY=1`, reason 8): level 21 102,188 -> 0, level 22 36,186 -> 0, level 7
+  15,198 -> 260, level 1 31,039 -> 13,592.
+
+**Time** (level 21, 5120 x 1440 at 32:9, the scripted pad, an empty memory card; polish b054b6c against this, run after run):
+`RAC2_PASS_STATS=2400` (vsyncs 2,400 .. 3,010) -- the moby program on VU1 4.63 -> 1.36 ms a vsync (189 -> 113 starts, 10,605 -> 847
+primitives: the starts left are 0x00e's, the mobys through VU1 and the effects sent through the moby program), VU1 in all 7.54 ->
+4.91 ms; the profiler (host frames 2,401 .. 3,000, four runs each, the machine shared): the VU1 stage 14.0 -> 11.9 ms, the MRP reader
+13.8 -> 11.3 ms, the game's code the same (9.8 / 9.7 against 10.4 / 9.8 in the two pairs run alone). More in docs/mrp-performance.md.

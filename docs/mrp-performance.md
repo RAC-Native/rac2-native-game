@@ -517,3 +517,25 @@ Vsyncs a second, host frames 2,401 .. 3,000, the idle machine (load 2 .. 3), a71
 
 The VU1 stage is no longer the bound on level 17, the MRP reader no longer on 7 and 19; the 1 % lows rose on most levels (level 22
 39.5 -> 52.9, 19 35.8 -> 47.9). Levels 1 and 12 are still the MRP reader's (`Gs::tie_draw`, the ties' and mobys' primitives).
+
+## The moby clipping chunks from the chain (2026-11-10)
+
+On level 21 the VU1 stage bound the frame, and the moby program's clipping start 0x00a was most of it: 190 starts a vsync, the
+chunks the native draw does not draw (the mobys' shadow meshes, at 0x00a near the camera) handed back to VU1 and drawn by the generated
+0x00a. They are now drawn from the chain's vertices by the walk, as 0x00a draws them (docs/mrp-frame.md, "The clipping chunks from the
+chain"; `RAC2_MRP_MOBYS_CLIP_DIRECT=0`: as before).
+
+Level 21, 5120 x 1440 at 32:9, the scripted pad, an empty memory card, polish b054b6c against this, run after run:
+
+| | polish | this |
+|---|---|---|
+| the moby program on VU1 (`RAC2_PASS_STATS=2400`, ms a vsync) | 4.63 | 1.36 |
+| its starts a vsync / its primitives a vsync | 189 / 10,605 | 113 / 847 |
+| VU1 in all (`RAC2_PASS_STATS`, ms a vsync) | 7.54 | 4.91 |
+| the VU1 stage (profiler, ms a host frame, four runs) | 14.0 | 11.9 |
+| the MRP reader (profiler) | 13.8 | 11.3 |
+| the game's code (profiler; the two pairs run alone) | 10.4 / 9.8 | 9.8 / 9.7 |
+
+The chunks handed to VU1 at 0x00a (`RAC2_MRP_MOBYS_DIRECT_WHY=1`, to vsync 3,600; level 22 3,900): level 21 102,188 -> 0, level 22
+36,186 -> 0, level 7 15,198 -> 260, level 1 31,039 -> 13,592 -- the ones left have a winding 0x00a culls back faces with, which the
+native draw does not do (the next step for level 1).
