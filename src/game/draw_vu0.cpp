@@ -1,5 +1,5 @@
 // The drawing's hand-written VU0 leaf routines the game thread spends most in outside the world's and the mobys' passes
-// (docs/native-update.md, "Fifth round"), rewritten as C++ on four lanes:
+// (docs/native-update.md, "Fifth round", "Sixth round"), rewritten as C++ on four lanes:
 //   sky_project    (L1 0x353a5c) a sky shell's vertices to the screen: the shell's rotation times the sky's projection, each
 //                  vertex divided by w, scaled and offset, to 1/16 of a pixel; its clip code (x, y, -z) and colour byte
 //   sky_cull       (L1 0x353f90) a sky shell's clusters: each one's bounding sphere against the view's sides (a flag a cluster)
@@ -7,6 +7,8 @@
 //                  or not, then each pair's facing and the GS's fixed-point form (moby_shadows' strips, L1 0x34f7b8's loop)
 //   shadow_clip    (L1 0x3507b0) the shadow volumes' edges clipped against two planes (the near ends to the first, the far
 //                  ends to the second)
+//   effect_quad    (L1 0x2e02d8, sixth round) an effect's quad to a GS packet (its integer and MMI ops the generated code's)
+//   shadow_strip   (L1 0x350160, sixth round) a moby's capsule shadow's outline (VU0's micro routines and acos as they are)
 // Every image's copy (the same code at each one's own addresses; draw_vu0_sites.inc), its data's addresses read from its own
 // LUI / ADDIU.
 //
@@ -38,9 +40,51 @@ namespace {
 using namespace vl;
 using rc::rd;
 using rc::wr;
+// (effect_quad: the integer ops as the generated code's)
+using rc::I_PCPYLD;
+using rc::I_PCPYUD;
+using rc::I_LUI;
+using rc::I_ORI;
+using rc::I_ANDI;
+using rc::I_AND;
+using rc::I_SRL;
+using rc::I_ADDI;
+using rc::I_PEXEW;
+using rc::I_SRA;
+using rc::I_PMINW;
+using rc::I_PMAXW;
+using rc::I_SLL;
+using rc::I_LW;
+using rc::I_OR;
+using rc::I_SQ;
+using rc::I_SW;
+using rc::I_ADD;
+using rc::I_DSLL32;
+using rc::I_LD;
+using rc::I_PPACH;
+using rc::I_PSRAW;
+using rc::I_DSRA32;
+using rc::I_SB;
+using rc::I_SD;
+using rc::I_PEXTLW;
+using rc::I_PEXTUW;
+using rc::I_LQ;
+using rc::I_LQC2;
+using rc::I_SQC2;
+using rc::B_GEZ;
+using rc::B_NE;
+using rc::B_EQ;
+using rc::setw;
+using rc::I_ADDIU;
+using rc::I_MTC1;
+using rc::I_MFC1;
+using rc::I_CVT_S_W;
+using rc::I_DIV_S;
+using rc::I_DADDU;
 
-enum Routine { kSkyProject, kSkyCull, kShadowProject, kShadowClip, kRoutines };
-const char* const kName[kRoutines] = {"sky_project", "sky_cull", "shadow_project", "shadow_clip"};
+enum Routine { kSkyProject, kSkyCull, kShadowProject, kShadowClip, kEffectQuad, kShadowStrip, kRoutines };
+const char* const kName[kRoutines] = {"sky_project", "sky_cull", "shadow_project", "shadow_clip", "effect_quad",
+                                         "shadow_strip"};
 
 // each image's copies, in Routine's order (the generated bodies compared with level01's, their addresses masked)
 struct Sites {
@@ -494,7 +538,669 @@ void shadow_clip(Ctx& c) {
     c.set32(11, 0);
 }
 
-const rc::Fn kPort[kRoutines] = {sky_project, sky_cull, shadow_project, shadow_clip};
+long g_effect_quad_clipped = 0;  // (RAC2_DRAW_VU0_CHECK's report: the calls through the clipper)
+
+// orig: L1:0x002e02d8
+// effect_quad(corners a0, matrix a1 or 0): an effect's quad (four corners at a0, then its texture words, colours and UVs at
+// +0x40 .. +0x88) to a GS packet. The corners (turned by a1 when there is one) less the camera's position (0x1b9380's +0x140)
+// times the view's scale (gp's quad, z), into the view (the block's +0x40 rows), times the screen's half extent (0x1bd9c0's
+// +0x180, x and y by gp's quad's y): off the screen (an AND of the clip codes, w < 0 widening a vertex's x and y flags) or past
+// the far plane, nothing; clipped by the screen's sides (any of the four corners' codes), the clipper 0x2e095c (its two
+// triangles); else a packet at gp's +0x3cd8 pointer (0x2e091c's tag, 12 quadwords): the GS tags, each corner divided by w
+// (VFTOI4), its UV times 1 / w, its fog byte (1 / w's ftoi), the depth's sort key into s3.
+// The caller's s0 .. s3 and ra are kept in the registers' upper halves (PCPYLD / PCPYUD) as the original does: the integer
+// ops are the generated code's own (rc_ops.h), only VU0's registers are locals.
+void effect_quad(Ctx& c) {
+    const uint32_t F = site(kEffectQuad);
+    VUState& s = rc::vu0_sync();
+    const uint32_t cam = lui_addiu(F + 0xc), scr = lui_addiu(F + 0x1c);
+    auto imm = [](uint32_t at) { return static_cast<int32_t>(static_cast<int16_t>(rd<uint32_t>(at) & 0xffffu)); };
+    const int32_t gp_view = imm(F + 0x2c), gp_div = imm(F + 0x298), gp_packet = imm(F + 0x644 + 0x8);
+    const I4 vf0 = ldv(s.vf[0]), w1 = bc<3>(vf0);
+    const uint32_t a0 = c.r32(4), gp = c.r32(28);
+    I4 vf10 = ldq(a0), vf11 = ldq(a0 + 0x10), vf12 = ldq(a0 + 0x20), vf13 = ldq(a0 + 0x30);
+    I_PCPYLD(c, 16, 16, 0);
+    setw(c, 24, cam);
+    setw(c, 16, scr);
+    const I4 vf25 = ldq(cam + 0x140), vf30 = ldq(gp + static_cast<uint32_t>(gp_view));
+    I4 acc = ldv(s.acc);
+    if (c.gpr[5].lo != 0) {
+        const uint32_t a1 = c.r32(5);
+        const I4 m0 = ldq(a1), m1 = ldq(a1 + 0x10), m2 = ldq(a1 + 0x20), m3 = ldq(a1 + 0x30);
+        vf10 = rows4(acc, m0, m1, m2, m3, vf10, bc<3>(vf10));
+        vf11 = rows4(acc, m0, m1, m2, m3, vf11, bc<3>(vf11));
+        vf12 = rows4(acc, m0, m1, m2, m3, vf12, bc<3>(vf12));
+        vf13 = rows4(acc, m0, m1, m2, m3, vf13, bc<3>(vf13));
+    }
+    vf10 = lanes<7>(vf10, sub(vf10, vf25));
+    vf11 = lanes<7>(vf11, sub(vf11, vf25));
+    vf12 = lanes<7>(vf12, sub(vf12, vf25));
+    vf13 = lanes<7>(vf13, sub(vf13, vf25));
+    vf10 = lanes<7>(vf10, mul(vf10, bc<2>(vf30)));
+    vf11 = lanes<7>(vf11, mul(vf11, bc<2>(vf30)));
+    vf12 = lanes<7>(vf12, mul(vf12, bc<2>(vf30)));
+    vf13 = lanes<7>(vf13, mul(vf13, bc<2>(vf30)));
+    I4 vf1 = ldq(cam + 0x40);
+    const I4 vf2 = ldq(cam + 0x50), vf3 = ldq(cam + 0x60), vf4 = ldq(cam + 0x70);
+    I_PCPYLD(c, 17, 17, 0);
+    I_PCPYLD(c, 18, 18, 4);
+    I_PCPYLD(c, 19, 19, 0);
+    I_PCPYLD(c, 23, 31, 23);
+    const I4 vf26 = ldq(scr + 0x180);
+    vf13 = rows4(acc, vf1, vf2, vf3, vf4, vf13, w1);
+    const I4 vf19 = lanes<3>(vf26, mul(vf26, bc<1>(vf30)));
+    vf12 = rows4(acc, vf1, vf2, vf3, vf4, vf12, w1);
+    vf11 = rows4(acc, vf1, vf2, vf3, vf4, vf11, w1);
+    vf10 = rows4(acc, vf1, vf2, vf3, vf4, vf10, w1);
+    I4 vf14 = mul(vf10, vf19), vf15 = mul(vf11, vf19), vf16 = mul(vf12, vf19), vf17 = mul(vf13, vf19);
+    clip(s, vf17);
+    clip(s, vf16);
+    clip(s, vf15);
+    clip(s, vf14);
+    I4 vf27 = ldv(s.vf[27]), vf28 = ldv(s.vf[28]), vf31 = ldv(s.vf[31]);
+    auto flush = [&] {
+        stv(s.vf[1], vf1);
+        stv(s.vf[2], vf2);
+        stv(s.vf[3], vf3);
+        stv(s.vf[4], vf4);
+        stv(s.vf[10], vf10);
+        stv(s.vf[11], vf11);
+        stv(s.vf[12], vf12);
+        stv(s.vf[13], vf13);
+        stv(s.vf[14], vf14);
+        stv(s.vf[15], vf15);
+        stv(s.vf[16], vf16);
+        stv(s.vf[17], vf17);
+        stv(s.vf[19], vf19);
+        stv(s.vf[25], vf25);
+        stv(s.vf[26], vf26);
+        stv(s.vf[27], vf27);
+        stv(s.vf[28], vf28);
+        stv(s.vf[30], vf30);
+        stv(s.vf[31], vf31);
+        stv(s.acc, acc);
+    };
+    bool br = false;
+    c.gpr[8] = q128(vf14);
+    I_LUI(c, 14, 0x41u);
+    c.gpr[9] = q128(vf15);
+    I_ORI(c, 14, 14, 0x410u);
+    c.gpr[10] = q128(vf16);
+    I_PCPYUD(c, 8, 8, 0);
+    c.gpr[11] = q128(vf17);
+    I_PCPYUD(c, 9, 9, 0);
+    c.gpr[25] = u128{s.clipflag, 0};  // (CFC2 t9, the clip flag)
+    I_PCPYUD(c, 10, 10, 0);
+    // the four corners' clip codes ANDed (w < 0: x's and y's flags both set where neither is)
+    br = B_GEZ(c, 8);
+    I_PCPYUD(c, 11, 11, 0);
+    if (br) goto L_0460;
+    I_ORI(c, 12, 25, 0x3u);
+    I_ORI(c, 13, 25, 0xcu);
+    br = B_NE(c, 12, 0);
+    if (br) goto L_0450;
+    I_ORI(c, 25, 25, 0x3u);
+L_0450:
+    br = B_NE(c, 13, 0);
+    if (br) goto L_0460;
+    I_ORI(c, 25, 25, 0xcu);
+L_0460:
+    I_AND(c, 14, 14, 25);
+    I_ANDI(c, 15, 25, 0x3fu);
+    br = B_NE(c, 14, 0);
+    I_SRL(c, 25, 25, 6);
+    if (br) goto L_reject;
+    br = B_EQ(c, 15, 0);
+    I_ANDI(c, 12, 25, 0x3u);
+    if (br) goto L_draw;
+    for (int k = 9; k <= 11; ++k) {  // the other three corners (t1, t2, t3)
+        br = B_GEZ(c, k);
+        if (!br) {
+            br = B_NE(c, 12, 0);
+            I_ANDI(c, 13, 25, 0xcu);
+            if (!br) I_ORI(c, 25, 25, 0x3u);
+            br = B_NE(c, 13, 0);
+            if (!br) I_ORI(c, 25, 25, 0xcu);
+        }
+        I_AND(c, 15, 15, 25);
+        if (k == 11) {
+            if (B_EQ(c, 15, 0)) goto L_draw;
+            break;
+        }
+        I_SRL(c, 25, 25, 6);
+        br = B_EQ(c, 15, 0);
+        I_ANDI(c, 12, 25, 0x3u);
+        if (br) goto L_draw;
+    }
+L_reject:
+    flush();
+    I_PCPYUD(c, 16, 16, 0);
+    I_PCPYUD(c, 31, 23, 0);
+    I_PCPYUD(c, 17, 17, 0);
+    I_PCPYUD(c, 18, 18, 0);
+    I_PCPYUD(c, 19, 19, 0);
+    return;
+L_draw : {
+    vf14 = mul(vf10, vf26);
+    acc = lanes<4>(acc, add(vf14, bc<2>(vf15)));
+    acc = lanes<4>(acc, madd(acc, vf16, w1));
+    vf1 = lanes<4>(vf1, madd(acc, vf17, w1));
+    vf15 = mul(vf11, vf26);
+    vf16 = mul(vf12, vf26);
+    vf17 = mul(vf13, vf26);
+    vf1 = ftoi0(vf1);
+    clip(s, vf14);
+    clip(s, vf15);
+    clip(s, vf16);
+    clip(s, vf17);
+    c.gpr[8] = q128(vf1);
+    I_ORI(c, 9, 0, 0x3ffu);
+    vf31 = ldq(gp + static_cast<uint32_t>(gp_div));
+    I_ADDI(c, 4, 0, 12);
+    I_PEXEW(c, 8, 0, 8);
+    vf27 = ldq(scr + 0x190);
+    I_SRA(c, 8, 8, 5);
+    vun::vdiv(s, lane<0>(vf31), lane<3>(vf10));
+    c.gpr[2] = u128{s.clipflag, 0};  // (CFC2 v0)
+    I_PMINW(c, 8, 8, 9);
+    vf28 = ldq(scr + 0x1a0);
+    I_PMAXW(c, 8, 8, 0);
+    br = B_NE(c, 2, 0);
+    I_SLL(c, 19, 8, 1);
+    if (br) goto L_clipped;
+    setw(c, 31, F + 0x2d0);  // (JAL 0x2e091c: the packet's tag, inline)
+    vf14 = ldq(c.r32(18) + 0x50);
+    I_SLL(c, 25, 4, 4);
+    I_LW(c, 1, 28, gp_packet);
+    I_LUI(c, 8, 0x1000u);
+    I_ADDI(c, 25, 25, 16);
+    I_OR(c, 8, 8, 4);
+    I_SQ(c, 0, 1, 0);
+    I_LUI(c, 9, 0x4000u);
+    I_SW(c, 8, 1, 0);
+    I_OR(c, 8, 8, 9);
+    I_SW(c, 8, 1, 12);
+    I_ADD(c, 10, 1, 25);
+    I_ADDI(c, 1, 1, 16);
+    I_SW(c, 10, 28, gp_packet);
+    I_LUI(c, 8, 0x2000u);
+    I_ORI(c, 9, 0, 0xeeu);
+    I_DSLL32(c, 8, 8, 0);
+    I_LD(c, 10, 18, 128);
+    I_ORI(c, 8, 8, 0x1u);
+    I_ORI(c, 11, 0, 0x14u);
+    acc = mul(vf28, w1);
+    I4 q = vq(s);
+    vf10 = madd(acc, vf10, q);
+    vf14 = lanes<3>(vf14, mul(vf14, q));
+    vf1 = lanes<8>(vf1, mul(vf0, q));
+    I_PCPYUD(c, 16, 16, 0);
+    vf10 = ftoi4(vf10);
+    I_PCPYLD(c, 12, 9, 8);
+    I_PCPYLD(c, 13, 11, 10);
+    vun::vdiv(s, lane<0>(vf31), lane<3>(vf11));
+    // a corner's XYZ (x, y as halfwords, then z) and its fog byte (w: 1 / w's ftoi, at most 0xff)
+    auto corner = [&](I4 v, int at) {
+        c.gpr[9] = q128(v);
+        I_PPACH(c, 10, 9, 9);
+        I_PCPYUD(c, 9, 9, 0);
+        I_PSRAW(c, 9, 9, 4);
+        I_SW(c, 10, 1, at);
+        I_SW(c, 9, 1, at + 4);
+        I_DSRA32(c, 9, 9, 0);
+        I_ADDI(c, 11, 0, 255);
+        I_PMINW(c, 9, 9, 11);
+        I_PMAXW(c, 9, 9, 0);
+        I_SB(c, 9, 1, at + 7);
+    };
+    c.gpr[8] = q128(vf14);
+    I_SD(c, 8, 1, 88);
+    {  // (the first corner's PPACH .. SB interleaved with the tags' stores, as the original orders them)
+        c.gpr[9] = q128(vf10);
+        I_PPACH(c, 10, 9, 9);
+        I_SQ(c, 12, 1, 0);
+        I_PCPYUD(c, 9, 9, 0);
+        I_SQ(c, 13, 1, 16);
+        I_PSRAW(c, 9, 9, 4);
+        I_SW(c, 10, 1, 104);
+        I_SW(c, 9, 1, 108);
+        I_DSRA32(c, 9, 9, 0);
+        I_ADDI(c, 11, 0, 255);
+        I_PMINW(c, 9, 9, 11);
+        I_PMAXW(c, 9, 9, 0);
+        I_SB(c, 9, 1, 111);
+    }
+    I_LUI(c, 8, 0xf400u);
+    I_LUI(c, 9, 0x412u);
+    I_DSLL32(c, 8, 8, 0);
+    I_ORI(c, 9, 9, 0x4124u);
+    I_ORI(c, 8, 8, 0x8001u);
+    I_LUI(c, 10, 0x1241u);
+    I_ORI(c, 10, 10, 0x2068u);
+    I_SD(c, 0, 1, 184);
+    I_PEXTLW(c, 9, 9, 10);
+    I_PCPYLD(c, 8, 9, 8);
+    I_SQ(c, 8, 1, 48);
+    vf1 = mr32(vf1);
+    q = vq(s);
+    vf11 = madd(acc, vf11, q);
+    vf14 = lanes<12>(vf14, mul(vf14, q));
+    vf1 = lanes<8>(vf1, mul(vf0, q));
+    vun::vdiv(s, lane<0>(vf31), lane<3>(vf12));
+    vf11 = ftoi4(vf11);
+    c.gpr[8] = q128(vf14);
+    I_SD(c, 8, 1, 112);
+    corner(vf11, 128);
+    c.gpr[9] = q128(vf14);
+    I_SD(c, 9, 1, 88);
+    I_PCPYUD(c, 9, 9, 9);
+    I_SD(c, 9, 1, 112);
+    vf15 = ldq(c.r32(18) + 0x60);
+    vf1 = mr32(vf1);
+    q = vq(s);
+    vf12 = madd(acc, vf12, q);
+    vf15 = lanes<3>(vf15, mul(vf15, q));
+    vf1 = lanes<8>(vf1, mul(vf0, q));
+    vun::vdiv(s, lane<0>(vf31), lane<3>(vf13));
+    vf12 = ftoi4(vf12);
+    c.gpr[8] = q128(vf14);
+    I_SD(c, 8, 1, 136);
+    corner(vf12, 152);
+    I_LD(c, 8, 18, 136);
+    I_ORI(c, 9, 0, 0x42u);
+    I_LD(c, 10, 18, 112);
+    I_ORI(c, 11, 0, 0x7cu);
+    I_PCPYLD(c, 8, 9, 8);
+    I_SD(c, 11, 1, 80);
+    I_LD(c, 11, 18, 120);
+    I_SQ(c, 8, 1, 32);
+    I_PCPYLD(c, 10, 11, 10);
+    I_SQ(c, 10, 1, 64);
+    vf1 = mr32(vf1);
+    q = vq(s);
+    vf13 = madd(acc, vf13, q);
+    vf15 = lanes<12>(vf15, mul(vf15, q));
+    vf1 = lanes<8>(vf1, mul(vf0, q));
+    vf13 = ftoi4(vf13);
+    c.gpr[8] = q128(vf14);
+    I_SD(c, 8, 1, 160);
+    corner(vf13, 176);
+    c.gpr[9] = q128(vf15);
+    I_SD(c, 9, 1, 136);
+    I_PCPYUD(c, 9, 9, 9);
+    I_SD(c, 9, 1, 160);
+    I_PCPYUD(c, 31, 23, 0);
+    c.gpr[8] = q128(vf1);
+    I_PCPYUD(c, 17, 17, 0);
+    I_LQ(c, 9, 18, 64);
+    I_PEXTLW(c, 10, 8, 9);
+    I_SD(c, 10, 1, 96);
+    I_PCPYUD(c, 10, 10, 10);
+    I_SD(c, 10, 1, 120);
+    I_PEXTUW(c, 10, 8, 9);
+    I_SD(c, 10, 1, 144);
+    I_PCPYUD(c, 10, 10, 10);
+    I_SD(c, 10, 1, 168);
+    I_PCPYUD(c, 18, 18, 0);
+    I_PCPYUD(c, 19, 19, 0);
+    flush();
+    return;
+}
+L_clipped:
+    // the clipper's two triangles (rare): VU0's registers back, the rest as the generated code (its calls the image's copies)
+    ++g_effect_quad_clipped;
+    flush();
+    {
+        const rc::Fn tag = rc::generated(rc::overlay_name(), F + 0x5c4), tri = rc::generated(rc::overlay_name(), F + 0x684);
+        br = B_NE(c, 17, 0);
+        I_LQC2(c, 29, 16, 432);
+        if (!br) {
+            setw(c, 31, F + 0x4f0);
+            tag(c);
+        }
+        I_LQ(c, 11, 18, 64);
+        I_LUI(c, 24, 0x7000u);
+        I_LQ(c, 8, 18, 80);
+        I_ORI(c, 24, 24, 0x1c40u);
+        I_LD(c, 9, 18, 96);
+        I_PEXTLW(c, 10, 0, 11);
+        I_SQC2(c, 14, 24, 0);
+        I_PEXTUW(c, 11, 0, 11);
+        I_SQC2(c, 14, 24, 96);
+        I_PCPYLD(c, 12, 10, 8);
+        I_SQ(c, 12, 24, 16);
+        I_ADDI(c, 25, 24, 288);
+        I_SQ(c, 12, 24, 112);
+        I_PCPYLD(c, 24, 25, 24);
+        I_SQC2(c, 15, 24, 32);
+        I_PCPYUD(c, 12, 8, 10);
+        I_SQ(c, 12, 24, 48);
+        stv(s.vf[23], mul(ldv(s.vf[14]), ldv(s.vf[29])));
+        I_SQC2(c, 16, 24, 64);
+        I_PCPYLD(c, 12, 11, 9);
+        setw(c, 31, F + 0x548);
+        I_SQ(c, 12, 24, 80);
+        tri(c);
+        I_LQ(c, 11, 18, 64);
+        I_LQ(c, 8, 18, 80);
+        I_LQ(c, 9, 18, 96);
+        I_PEXTLW(c, 10, 0, 11);
+        I_SQC2(c, 15, 24, 0);
+        I_PEXTUW(c, 11, 0, 11);
+        I_SQC2(c, 15, 24, 96);
+        I_PCPYUD(c, 12, 8, 10);
+        I_SQ(c, 12, 24, 16);
+        I_SQ(c, 12, 24, 112);
+        I_SQC2(c, 16, 24, 32);
+        I_PCPYLD(c, 12, 11, 9);
+        I_SQ(c, 12, 24, 48);
+        stv(s.vf[23], mul(ldv(s.vf[15]), ldv(s.vf[29])));
+        I_SQC2(c, 17, 24, 64);
+        I_PCPYUD(c, 12, 9, 11);
+        setw(c, 31, F + 0x590);
+        I_SQ(c, 12, 24, 80);
+        tri(c);
+        br = B_EQ(c, 17, 0);
+        I_PCPYUD(c, 16, 16, 0);
+        if (!br) {
+            setw(c, 31, F + 0x5a0);
+            tag(c);
+        }
+        I_PCPYUD(c, 31, 23, 0);
+        I_PCPYUD(c, 17, 17, 0);
+        I_PCPYUD(c, 18, 18, 0);
+        I_PCPYUD(c, 19, 19, 0);
+    }
+}
+
+// QMTC2: a GPR's 128 bits as a VU0 register
+inline I4 g128(const u128& g) { return _mm_set_epi64x(static_cast<long long>(g.hi), static_cast<long long>(g.lo)); }
+
+// orig: L1:0x00350160
+// shadow_strip(record a0): a moby's capsule shadow (its two ends at +0x10, +0x20, their radii in w; the half-circle steps at +4,
+// +8) as a closed outline into the scratchpad from 0x70000000: each point and its far end (0x1b2a90's offset added), pairs of
+// quadwords; the count to 0x1b2aa0. The axis (the ends' difference) crossed with the light (0x1b2a70) gives the side; each end's
+// half circle turned about the light by its angle steps: sine and cosine by VU0's micro routines 0x192 / 0x190, the angle from
+// the ends' radii by acos (0x2e3a78) unless the ends are the same size; an end inside the other (the axis shorter than their
+// difference: the MAC flag's sign of x) gives one circle from the far one (0x350694). The integer and FPU ops are the generated
+// code's; the micro routines and acos run on VU0's registers as the original leaves them (the locals written back first).
+void shadow_strip(Ctx& c) {
+    const uint32_t F = site(kShadowStrip);
+    VUState& s = rc::vu0_sync();
+    const uint32_t far_add = lui_addiu(F + 0x10), light = lui_addiu(F + 0x24), unit = lui_addiu(F + 0x5ec), count = lui_addiu(F + 0x640);
+    const rc::Fn acos = rc::lookup((rd<uint32_t>(F + 0xe0) & 0x3ffffffu) << 2);
+    const I4 vf0 = ldv(s.vf[0]), w1 = bc<3>(vf0);
+    I4 vf1 = ldv(s.vf[1]), vf2 = ldv(s.vf[2]), vf3 = ldv(s.vf[3]), vf5 = ldv(s.vf[5]);
+    I4 vf16 = ldv(s.vf[16]), vf17 = ldv(s.vf[17]), vf18 = ldv(s.vf[18]), vf19 = ldv(s.vf[19]), vf20 = ldv(s.vf[20]),
+       vf21 = ldv(s.vf[21]), vf22 = ldv(s.vf[22]), vf23 = ldv(s.vf[23]), vf24 = ldv(s.vf[24]), vf26 = ldv(s.vf[26]),
+       vf29 = ldv(s.vf[29]), vf31 = ldv(s.vf[31]), acc = ldv(s.acc);
+    auto out = [&](I4 vf25, I4 vf27, I4 vf28, I4 vf30) {
+        stv(s.vf[1], vf1);
+        stv(s.vf[2], vf2);
+        stv(s.vf[3], vf3);
+        stv(s.vf[5], vf5);
+        stv(s.vf[16], vf16);
+        stv(s.vf[17], vf17);
+        stv(s.vf[18], vf18);
+        stv(s.vf[19], vf19);
+        stv(s.vf[20], vf20);
+        stv(s.vf[21], vf21);
+        stv(s.vf[22], vf22);
+        stv(s.vf[23], vf23);
+        stv(s.vf[24], vf24);
+        stv(s.vf[25], vf25);
+        stv(s.vf[26], vf26);
+        stv(s.vf[27], vf27);
+        stv(s.vf[28], vf28);
+        stv(s.vf[29], vf29);
+        stv(s.vf[30], vf30);
+        stv(s.vf[31], vf31);
+        stv(s.acc, acc);
+    };
+    auto in = [&](I4& vf25, I4& vf27, I4& vf28, I4& vf30) {
+        vf1 = ldv(s.vf[1]);
+        vf2 = ldv(s.vf[2]);
+        vf3 = ldv(s.vf[3]);
+        vf5 = ldv(s.vf[5]);
+        vf16 = ldv(s.vf[16]);
+        vf17 = ldv(s.vf[17]);
+        vf18 = ldv(s.vf[18]);
+        vf19 = ldv(s.vf[19]);
+        vf20 = ldv(s.vf[20]);
+        vf21 = ldv(s.vf[21]);
+        vf22 = ldv(s.vf[22]);
+        vf23 = ldv(s.vf[23]);
+        vf24 = ldv(s.vf[24]);
+        vf25 = ldv(s.vf[25]);
+        vf26 = ldv(s.vf[26]);
+        vf27 = ldv(s.vf[27]);
+        vf28 = ldv(s.vf[28]);
+        vf29 = ldv(s.vf[29]);
+        vf30 = ldv(s.vf[30]);
+        vf31 = ldv(s.vf[31]);
+        acc = ldv(s.acc);
+    };
+    I_LW(c, 12, 4, 4);
+    I_LW(c, 13, 4, 8);
+    const uint32_t a0 = c.r32(4);
+    I4 vf27 = ldq(a0 + 0x10), vf25 = ldq(a0 + 0x20);
+    setw(c, 1, far_add);
+    I4 vf28 = ldq(far_add);
+    I_LUI(c, 10, 0x7000u);
+    I_ADDIU(c, 11, 0, 0);
+    setw(c, 1, light);
+    I4 vf30 = ldq(light);
+    vf1 = lanes<7>(vf1, sub(vf25, vf27));
+    acc = lanes<7>(acc, mul(_mm_shuffle_epi32(vf1, 0xc9), _mm_shuffle_epi32(vf30, 0xd2)));
+    vf24 = lanes<7>(vf24, msub(acc, _mm_shuffle_epi32(vf30, 0xc9), _mm_shuffle_epi32(vf1, 0xd2)));
+    vf30 = lanes<7>(vf30, sub(vf0, vf30));
+    vf20 = lanes<7>(vf20, add(vf0, w1));
+    vf1 = lanes<7>(vf1, mul(vf24, vf24));
+    acc = lanes<1>(acc, add(vf1, bc<1>(vf1)));
+    vf21 = lanes<1>(vf21, madd(acc, vf20, bc<2>(vf1)));
+    vun::vsqrt(s, lane<0>(vf21));
+    vf21 = lanes<1>(vf21, add(vf0, vq(s)));
+    vf1 = lanes<1>(vf1, add(vf21, bc<3>(vf25)));
+    // (the two tests read the MAC flag of the op before them: those two ops keep it)
+    {
+        using namespace vun;
+        vf1 = lanes<1>(vf1, fin_flags<1>(s, vsub(cop4(vf1), cop4(bc<3>(vf27)))));
+    }
+    c.gpr[1] = u128{s.macflag, 0};  // (CFC2 at, vc1)
+    I_ANDI(c, 1, 1, 0x80u);
+    // a circle and its steps' rotation about the light (vf30): sine and cosine of v0's angle by the micro routines
+    auto turn = [&] {
+        out(vf25, vf27, vf28, vf30);
+        rc::vcallms(c, 0x192u);
+        rc::vu0_xfer(true);  // (QMFC2.I: the routine run to its end)
+        in(vf25, vf27, vf28, vf30);
+        c.gpr[1] = q128(vf1);
+        vf31 = lanes<1>(vf31, add(vf0, vf1));
+        vf1 = g128(c.gpr[2]);
+        out(vf25, vf27, vf28, vf30);
+        rc::vcallms(c, 0x190u);
+        rc::vu0_xfer(true);
+        in(vf25, vf27, vf28, vf30);
+        c.gpr[1] = q128(vf1);
+        vf31 = lanes<2>(vf31, add(vf0, bc<0>(vf1)));
+        vf31 = lanes<8>(vf31, sub(vf0, bc<1>(vf31)));
+        // the axis-angle matrix: rows vf1, vf2, vf3 (each lane's ops as the original's, lane by lane)
+        vf29 = lanes<7>(vf29, mul(vf30, bc<0>(vf31)));
+        const I4 cos_y = bc<1>(vf31), omc = bc<3>(vf31);
+        I4 r = mul(mul(vf30, bc<0>(vf30)), omc);
+        vf1 = lanes<1>(vf1, add(r, cos_y));
+        vf1 = lanes<2>(vf1, sub(r, bc<2>(vf29)));
+        vf1 = lanes<4>(vf1, add(r, bc<1>(vf29)));
+        r = mul(mul(vf30, bc<1>(vf30)), omc);
+        vf2 = lanes<1>(vf2, add(r, bc<2>(vf29)));
+        vf2 = lanes<2>(vf2, add(r, cos_y));
+        vf2 = lanes<4>(vf2, sub(r, bc<0>(vf29)));
+        r = mul(mul(vf30, bc<2>(vf30)), omc);
+        vf3 = lanes<1>(vf3, sub(r, bc<1>(vf29)));
+        vf3 = lanes<2>(vf3, add(r, bc<0>(vf29)));
+        vf3 = lanes<4>(vf3, add(r, cos_y));
+    };
+    // v0 = f1 / steps (FPU), then its turn
+    auto per_step = [&](int steps) {
+        I_MTC1(c, steps, 2);
+        I_CVT_S_W(c, 2, 2, 0);
+    };
+    auto rotate = [&](I4 v) {  // ACC = rows * v (x, y), then + row 3 * v.z: vf26's xyz
+        acc = lanes<7>(acc, mul(vf1, bc<0>(v)));
+        acc = lanes<7>(acc, madd(acc, vf2, bc<1>(v)));
+        vf26 = lanes<7>(vf26, madd(acc, vf3, bc<2>(v)));
+    };
+    auto close = [&] {  // the outline's first pair again, the count
+        setw(c, 1, 0x70000000u);
+        vf5 = ldq(0x70000000u);
+        stq(c.r32(10), vf5);
+        vf5 = ldq(0x70000010u);
+        stq(c.r32(10) + 0x10, vf5);
+        I_ADDIU(c, 11, 11, 1);
+        out(vf25, vf27, vf28, vf30);
+        setw(c, 1, count);
+        I_SW(c, 11, 1, 0);
+    };
+    if (B_NE(c, 1, 0)) {
+        // (0x350694) one end inside the other: the far end's circle
+        if (!B_EQ(c, 12, 0)) {
+            per_step(12);
+            I_LUI(c, 1, 0x40c8u);
+            I_ORI(c, 1, 1, 0xf5c3u);
+            I_MTC1(c, 1, 1);
+            I_DIV_S(c, 0, 1, 2);
+            I_MFC1(c, 2, 0);
+            vf1 = g128(c.gpr[2]);
+            turn();
+            setw(c, 1, unit);
+            vf26 = ldq(unit);
+            vf26 = lanes<7>(vf26, mul(vf26, bc<3>(vf27)));
+            do {
+                rotate(vf26);
+                vf5 = lanes<7>(vf5, add(vf26, vf27));
+                stq(c.r32(10), vf5);
+                vf5 = lanes<7>(vf5, add(vf5, vf28));
+                stq(c.r32(10) + 0x10, vf5);
+                I_ADDIU(c, 10, 10, 0x20);
+                I_ADDI(c, 12, 12, -1);
+                I_ADDIU(c, 11, 11, 1);
+            } while (!B_EQ(c, 12, 0));
+        }
+        return close();
+    }
+    {
+        using namespace vun;
+        vf1 = lanes<8>(vf1, fin_flags<8>(s, vsub(cop4(vf27), cop4(vf25))));
+    }
+    c.gpr[1] = u128{s.macflag, 0};
+    I_ANDI(c, 1, 1, 0x1u);
+    bool acos_path = false;
+    if (B_NE(c, 1, 0)) {
+        // the ends the same size: the half circles' angle a right one
+        I_LUI(c, 1, 0x3fc8u);
+        I_ORI(c, 1, 1, 0xf5c3u);
+        vf16 = g128(c.gpr[1]);
+    } else {
+        vf1 = lanes<1>(vf1, mul(vf21, bc<3>(vf25)));
+        vf1 = lanes<8>(vf1, sub(vf27, vf25));
+        vun::vdiv(s, lane<0>(vf1), lane<3>(vf1));
+        vf1 = lanes<8>(vf1, mul(vf0, vq(s)));
+        vun::vdiv(s, lane<3>(vf25), lane<3>(vf1));
+        vf1 = lanes<1>(vf1, add(vf0, vq(s)));
+        c.gpr[1] = q128(vf1);
+        I_MTC1(c, 1, 12);
+        I_DADDU(c, 24, 31, 0);
+        setw(c, 31, F + 0xe8);
+        out(vf25, vf27, vf28, vf30);
+        acos(c);
+        in(vf25, vf27, vf28, vf30);
+        I_DADDU(c, 31, 24, 0);
+        I_MFC1(c, 1, 0);
+        vf1 = g128(c.gpr[1]);
+        I_LUI(c, 1, 0x3fc8u);
+        I_ORI(c, 1, 1, 0xf5c3u);
+        vf2 = g128(c.gpr[1]);
+        vf16 = lanes<1>(vf16, sub(vf2, vf1));
+        acos_path = true;
+    }
+    I_LUI(c, 1, 0x4048u);
+    I_ORI(c, 1, 1, 0xf5c3u);
+    vf2 = g128(c.gpr[1]);
+    vf1 = lanes<1>(vf1, sub(vf2, vf16));
+    vf17 = lanes<1>(vf17, add(vf1, vf1));
+    vf18 = lanes<1>(vf18, add(vf16, vf17));
+    vf19 = lanes<1>(vf19, add(vf16, vf16));
+    if (acos_path) I_LUI(c, 1, 0x3fc8u);  // (B 0x3502ac's delay slot; the other way in has none)
+    // (0x3502ac) the side, unit length, at each end's radius
+    vf2 = lanes<7>(vf2, mul(vf24, vf24));
+    acc = lanes<1>(acc, add(vf2, bc<1>(vf2)));
+    vf2 = lanes<1>(vf2, madd(acc, vf20, bc<2>(vf2)));
+    vun::vrsqrt(s, lane<3>(vf0), lane<0>(vf2));
+    vf24 = lanes<7>(vf24, mul(vf24, vq(s)));
+    vf22 = lanes<7>(vf22, mul(vf24, bc<3>(vf27)));
+    vf23 = lanes<7>(vf23, mul(vf24, bc<3>(vf25)));
+    // an end's half circle: its first point turned by `start`, then `steps` steps of `arc` / steps (an end of 0 steps: the
+    // side's two points)
+    auto half = [&](int steps, I4 end, I4 side, bool near) {
+        if (B_EQ(c, steps, 0)) {
+            I4 p = near ? sub(end, side) : add(end, side);
+            vf1 = lanes<7>(vf1, p);
+            stq(c.r32(10), vf1);
+            vf1 = lanes<7>(vf1, add(vf1, vf28));
+            stq(c.r32(10) + 0x10, vf1);
+            p = near ? add(end, side) : sub(end, side);
+            vf1 = lanes<7>(vf1, p);
+            stq(c.r32(10) + 0x20, vf1);
+            vf1 = lanes<7>(vf1, add(vf1, vf28));
+            stq(c.r32(10) + 0x30, vf1);
+            I_ADDIU(c, 10, 10, 0x40);
+            I_ADDIU(c, 11, 11, 2);
+            return;
+        }
+        I_LUI(c, 1, 0x3fc8u);
+        I_ORI(c, 1, 1, 0xf5c3u);
+        vf1 = g128(c.gpr[1]);
+        if (near) {
+            vf1 = lanes<1>(vf1, add(vf1, vf16));
+        } else {
+            vf1 = lanes<1>(vf1, add(vf1, vf18));
+            I_LUI(c, 1, 0x40c8u);
+            I_ORI(c, 1, 1, 0xf5c3u);
+            vf2 = g128(c.gpr[1]);
+            vf1 = lanes<1>(vf1, sub(vf1, vf2));
+        }
+        c.gpr[2] = q128(vf1);
+        turn();
+        rotate(side);
+        per_step(steps);
+        c.gpr[1] = q128(near ? vf17 : vf19);
+        I_MTC1(c, 1, 1);
+        I_DIV_S(c, 0, 1, 2);
+        I_MFC1(c, 2, 0);
+        vf1 = g128(c.gpr[2]);
+        turn();
+        do {
+            vf5 = lanes<7>(vf5, add(vf26, end));
+            rotate(vf26);
+            stq(c.r32(10), vf5);
+            vf5 = lanes<7>(vf5, add(vf5, vf28));
+            if (near) {
+                I_ADDI(c, 12, 12, -1);
+                I_ADDIU(c, 11, 11, 1);
+            } else {
+                I_ADDIU(c, 11, 11, 1);
+                I_ADDI(c, 13, 13, -1);
+            }
+            stq(c.r32(10) + 0x10, vf5);
+            I_ADDIU(c, 10, 10, 0x20);
+        } while (!B_EQ(c, steps, 0));
+    };
+    half(12, vf27, vf22, true);
+    half(13, vf25, vf23, false);
+    close();
+}
+
+const rc::Fn kPort[kRoutines] = {sky_project, sky_cull, shadow_project, shadow_clip, effect_quad, shadow_strip};
 
 // RAC2_DRAW_VU0_CHECK=1: each call checked against the generated copy (see the file's comment). The RAM a routine writes:
 // sky_project's vertices (a1, 16 bytes each), sky_cull's flags (a2, a byte each), shadow_project's facings; the rest is the
@@ -512,17 +1218,24 @@ void check(int r, Ctx& c) {
     VUState& s = rc::vu0_sync();
     const Ctx in = c;
     const VUState vin = s;
-    uint32_t lo = 0, len = 0;
+    uint32_t lo = 0, len = 0, lo2 = 0, len2 = 0;
     if (r == kSkyProject) lo = c.r32(5), len = c.r32(6) * 16;
     if (r == kSkyCull) lo = c.r32(6), len = c.r32(5);
     if (r == kShadowProject) lo = lui_addiu(site(r) + 0x234), len = 8;
-    std::vector<uint8_t> ram0(len), ram1(len), spr0(ee_detail::g_spr, ee_detail::g_spr + 0x4000), spr1;
-    for (uint32_t b = 0; b < len; ++b) ram0[b] = rd<uint8_t>(lo + b);
+    if (r == kEffectQuad) {  // the packet at gp's pointer (the clipper's triangles too), and the pointer
+        lo2 = c.r32(28) + static_cast<uint32_t>(static_cast<int16_t>(rd<uint32_t>(site(r) + 0x64c) & 0xffffu));
+        len2 = 4;
+        lo = rd<uint32_t>(lo2), len = 0x400;
+    }
+    if (r == kShadowStrip) lo = lui_addiu(site(r) + 0x640), len = 4;  // (the outline's count; its points the scratchpad's)
+    std::vector<uint8_t> ram0(len + len2), ram1(len + len2), spr0(ee_detail::g_spr, ee_detail::g_spr + 0x4000), spr1;
+    auto at = [&](uint32_t b) { return b < len ? lo + b : lo2 + (b - len); };
+    for (uint32_t b = 0; b < len + len2; ++b) ram0[b] = rd<uint8_t>(at(b));
     generated(r, c);
     const Ctx want = c;
     const VUState vwant = s;
     spr1.assign(ee_detail::g_spr, ee_detail::g_spr + 0x4000);
-    for (uint32_t b = 0; b < len; ++b) ram1[b] = rd<uint8_t>(lo + b), wr<uint8_t>(lo + b, ram0[b]);
+    for (uint32_t b = 0; b < len + len2; ++b) ram1[b] = rd<uint8_t>(at(b)), wr<uint8_t>(at(b), ram0[b]);
     std::memcpy(ee_detail::g_spr, spr0.data(), 0x4000);
     c = in;
     s = vin;
@@ -552,9 +1265,9 @@ void check(int r, Ctx& c) {
     if (std::memcmp(vwant.vi.data(), s.vi.data(), sizeof s.vi) != 0) d += " vi";
     if (std::memcmp(&vwant.q, &s.q, sizeof s.q) != 0) d += " q";
     if (vwant.clipflag != s.clipflag) d += " clip";
-    for (uint32_t k = 0; k < len; ++k)
-        if (ram1[k] != rd<uint8_t>(lo + k)) {
-            std::snprintf(b, sizeof b, " ram %08x", lo + k);
+    for (uint32_t k = 0; k < len + len2; ++k)
+        if (ram1[k] != rd<uint8_t>(at(k))) {
+            std::snprintf(b, sizeof b, " ram %08x", at(k));
             d += b;
             break;
         }
@@ -566,8 +1279,9 @@ void check(int r, Ctx& c) {
         }
     if (!d.empty() && bad[r]++ < 20) std::fprintf(stderr, "[draw-vu0] %s (%s) differs:%s\n", kName[r], rc::overlay_name(), d.c_str());
     if ((calls[r] & (calls[r] - 1)) == 0 && calls[r] >= 256)
-        std::fprintf(stderr, "[draw-vu0] %s: %ld calls, %ld different (flags apart: mac %x/%x status %x/%x)\n", kName[r], calls[r],
-                     bad[r], vwant.macflag, s.macflag, vwant.statusflag, s.statusflag);
+        std::fprintf(stderr, "[draw-vu0] %s: %ld calls, %ld different (flags apart: mac %x/%x status %x/%x)%s\n", kName[r], calls[r],
+                     bad[r], vwant.macflag, s.macflag, vwant.statusflag, s.statusflag,
+                     r == kEffectQuad ? (" clipped " + std::to_string(g_effect_quad_clipped)).c_str() : "");
     // (the generated copy's flags: the next code sees what the original leaves)
     s.macflag = vwant.macflag;
     s.statusflag = vwant.statusflag;
@@ -578,8 +1292,9 @@ void entry(Ctx& c) {
     if (check_wanted()) check(R, c);
     else kPort[R](c);
 }
-const rc::Fn kEntry[kRoutines] = {entry<kSkyProject>, entry<kSkyCull>, entry<kShadowProject>, entry<kShadowClip>};
-const rc::Ret kRet[kRoutines] = {rc::Ret::Int, rc::Ret::None, rc::Ret::None, rc::Ret::None};
+const rc::Fn kEntry[kRoutines] = {entry<kSkyProject>, entry<kSkyCull>, entry<kShadowProject>, entry<kShadowClip>,
+                                  entry<kEffectQuad>, entry<kShadowStrip>};
+const rc::Ret kRet[kRoutines] = {rc::Ret::Int, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::None};
 
 }  // namespace
 
