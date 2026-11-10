@@ -268,6 +268,10 @@ extern TieSink g_tie_sink;
 // template, rows, offset, numerator, fogs, occurrences, colours), instead of kicking its packets; null: the packets kicked
 using MobySink = void (*)(const TieDraw& d);
 extern MobySink g_moby_sink;
+// (the VU1 stage's thread, rc_gpu.cpp) a moby's records gathered (true) and handed on to the GS stage together (false): one item a moby,
+// its records drawn one after the other under one lock (RAC2_MRP_MOBY_BATCH=0: each on its own, as before); null: none
+using MobyBatch = void (*)(bool begin);
+extern MobyBatch g_moby_batch;
 // (testing) each chunk the moby hand port draws: VU1 memory (16 KB) and the chunk's base B (xtop - 0x164), the MRP's asset check's
 using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
 extern MobyChunkHook g_moby_chunk_hook;

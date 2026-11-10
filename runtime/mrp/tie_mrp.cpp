@@ -247,6 +247,7 @@ void make_moby_plan(TieTemplate& t) {
 TieSink g_tie_sink = nullptr;
 TieInternHook g_tie_intern_hook = nullptr;
 MobySink g_moby_sink = nullptr;
+MobyBatch g_moby_batch = nullptr;
 MobyChunkHook g_moby_chunk_hook = nullptr;
 
 int moby_draw_mode() {
