@@ -3005,7 +3005,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (mrp_3d && !moby_z) {
         pkey |= kGsPipeMrp;
         pu.target[3] = kMrpDepth;  // (the records' depth from their own w: tie_main.glsl; a VU1 primitive's from its Q, 1 / w)
-        if (tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on()) pu.flags |= 1u << 28;  // (a tie's or shrub's in clip space)
+        if (tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on()) {
+            pu.flags |= 1u << 28;  // (a tie's or shrub's in clip space)
+            // (RAC2_MRP_TIE_VS_FAST, 1 by default; 0: as before) tie_main.glsl's world vertex without the GS's position (bit 29: the sky's
+            // in gs_vert.glsl, never a tie's)
+            static const bool vs_fast = [] {
+                const char* e = std::getenv("RAC2_MRP_TIE_VS_FAST");
+                return e == nullptr || std::atoi(e) != 0;
+            }();
+            if (vs_fast && !tie_verify_) pu.flags |= 1u << 29;
+        }
         // (a moby record's -- the native mobys' too --: its depth from its GS Z through the fit, as the VU1 mobys' (moby_z), not from
         // its w: its w is not the world's (num / w is its Q), and the tfrags' depth is their Q's -- the glass floors over the
         // mobys, the sky's mountains through them. RAC2_MRP_MOBY_DEPTH=w: from its w, as before)
