@@ -68,11 +68,17 @@ void dma_spr(int ch) {
     uint32_t madr = reg(base + 0x10), qwc = reg(base + 0x20) & 0xffff, tadr = reg(base + 0x30);
     uint32_t sadr = reg(base + 0x80) & 0x3ff0u;
     auto copy_q = [&](uint32_t ram, uint32_t n) {
-        for (uint32_t q = 0; q < n; ++q) {
-            uint8_t* r = dma_ptr(ram + q * 16);
-            uint8_t* s = ee_detail::g_spr + ((sadr + q * 16) & 0x3ff0u);
-            if (ch == 9) std::memcpy(s, r, 16);
-            else std::memcpy(r, s, 16);
+        // (in runs up to the next wrap of either side's address: a quadword at a time was 0.7 % of the game's thread)
+        for (uint32_t q = 0; q < n;) {
+            const uint32_t a = ram + q * 16, sa = (sadr + q * 16) & 0x3ff0u;
+            // (the "RAM" side in the scratchpad itself: a quadword at a time, as overlapping copies go)
+            const uint32_t ram_left = (a & 0x80000000u) ? 1u : (0x02000000u - (a & 0x01fffff0u)) / 16;
+            const uint32_t run = std::min({n - q, ram_left, (0x4000u - sa) / 16});
+            uint8_t* r = dma_ptr(a);
+            uint8_t* s = ee_detail::g_spr + sa;
+            if (ch == 9) std::memcpy(s, r, run * 16);
+            else std::memcpy(r, s, run * 16);
+            q += run;
         }
         sadr = (sadr + n * 16) & 0x3ff0u;
         return ram + n * 16;

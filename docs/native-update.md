@@ -435,6 +435,124 @@ The three cost 0.09 .. 0.12 ms of the game thread's CPU less a vsync on levels 2
 untouched dma_send and render_frame (+-10 % between the two runs of a pair) and the vsyncs a second are the machine's load more
 than this work: 0.1 ms of a 5 ms thread is 2 %, below what the pairs resolve.
 
+## Fifth round: the sky's and the shadow volumes' VU0 routines, the stages' batches, the overlay's fingerprint (on polish b3b3aac)
+
+### Where the game thread's time is now
+
+Polish b3b3aac (the fourth round merged), the scripted run and the test settings as above, the game thread sampled by its own CPU
+time from vsync 4,300 to 5,410 (level 17 from 3,700 to 4,600: its scripted run hangs at 4,650), on the levels where the game
+thread binds (docs/mrp-performance.md, "The fourth round merged") but 2 and 9 (round 4's): 3, 7, 12, 17, 26. ms of CPU a vsync
+(the samples whose stack holds it):
+
+| | level 3 | level 7 | level 12 | level 17 | level 26 |
+|---|---|---|---|---|---|
+| the game thread | 7.21 | 4.60 | 6.46 | 4.04 | 6.85 |
+| the frame's drawing (render_frame) | 4.17 | 2.45 | 3.36 | 2.15 | 4.46 |
+| dma_send (the DMA end handler's transport) | 1.59 | 1.10 | 1.85 | 0.84 | 1.15 |
+| the update driver (L3 0x370988, L7 0x365500, L12 0x374c60, L17 0x372a10, L26 0x36eca0) | 1.20 | 0.89 | 0.99 | 0.60 | 1.06 |
+
+The drawing's big parts are the other sessions' (the mobys' skinning records `moby_skin_all` 12 .. 26 %, the world's passes, the
+DMA end handler's MRP transport `world_direct_chain`, `world_tie_lighting` 2 .. 13 % with VU0's micro program interpreted under
+it). What is left on the game thread is flat:
+
+- **The update** is the levels' own code: the hero's update (L3 0x2ad540, L7 0x2a6e48, L12 0x2ac950: 4.6 .. 5.6 % with all it
+  calls), the camera's (1.7 .. 2.4 %), the mobys' class functions; no generated function under it is above 0.8 % of the thread by
+  its own time, and hundreds are between 0.05 and 0.3 %. Whole-function ports of them, one at a time, would each buy a few
+  hundredths of a ms.
+- **The generated code's own time** is 18 .. 22 % of the thread on every level, spread the same way; already -O2 (rac2_gen).
+- **Generated functions the same on every level** (the engine's, each level's copy compared with level 1's, its addresses masked),
+  by their own time: the sky's vertex projection (L1 0x353a5c, 0.85 .. 1.5 %), the shadow volumes' projection (0x34fc90, 0.7 ..
+  1.1 %) and edge clipping (0x3507b0, 0.4 .. 0.6 %), their strips' builder (0x350160, 0.55 .. 0.75 %: branchy, VU0 micro calls,
+  MAC flag tests), the sky's cluster cull (0x353f90, 0.17 .. 0.39 %), an effect quad's VU0 / MMI code (`mode2_2e02d8`, 0.35 .. 2.5 %:
+  its callers' registers kept in the upper halves of $s0 .. $s3 and $ra), the particles (`particles_draw` 0x325b58, 0.45 .. 0.9 %),
+  `coll_moby_test` (0.7 .. 1.3 %, its toSPR DMA).
+- **The runtime under the generated code**: the VU1 stage's batches (`Stage::put`, runtime/recomp/rc_gpu.cpp: 0.22 .. 0.40 ms, a
+  memcpy of the frame's VIF1 data and, before it, vector's zero fill of the bytes about to be copied over), the overlay's
+  fingerprint after each FlushCache (`identify_overlay`: 64 chunks of 64 bytes FNV-hashed byte by byte, 0.03 .. 0.06 ms), the
+  scratchpad's DMA a quadword at a time (`dma_spr`, 0.02 .. 0.07 ms), the IOP's sound (below).
+
+### What is native or cheaper now
+
+**The four VU0 routines** (`src/game/draw_vu0.cpp`, every image's copy: `draw_vu0_sites.inc`, the per-image lines in overrides.txt):
+`sky_project` (L1 0x353a5c), `sky_cull` (0x353f90), `shadow_project` (0x34fc90), `shadow_clip` (0x3507b0) -- hand-written VU0 macro
+code, now straight C++ on four lanes: each VU0 register a local, each op the generated code's (vu_lanes.h: the operands and the
+result clamped, a multiply-add's product rounded first), its lanes written as the op's mask writes them, Q and the clip flag as
+the generated code's ops leave them (vun::vdiv, vun::clip). Their data's addresses (the camera block, the screen's projection,
+the shell's rotation, the shadows' counters) are read from each copy's own LUI / ADDIU. What reaches memory or a later
+instruction is kept: every VU0 register the routine writes (its unwritten lanes as they were: sky_project's vf5 and shadow_project's
+vf19 / vf30 carry $at's upper half from their QMTC2 of a LUI'd constant, sky_project's vf11.w $v0's), ACC, Q, the clip flag, and
+the GPRs they leave (the upper halves too: shadow_project's last QMFC2 / PEXTUW into $at, $v0, $t8, $t9; sky_project's CFC2 clears
+$at's). The MAC and status flags are their scratch, as the collision tests' (no EE code reads them but right after its own op).
+A count of 0 (the original loops 2^32 times) goes to the generated copy. `RAC2_DRAW_VU0_CHECK=1` runs the generated copy before
+every call, then the port from the same state, and compares every GPR and FPR, VU0's registers, ACC, Q, the clip flag, the
+scratchpad and the RAM the routine writes. `RAC2_GENERATED=<name>` keeps one's generated copies, `RAC2_GENERATED=draw_vu0` all four.
+
+**The VU1 stage's batches** (`runtime/recomp/rc_gpu.cpp`, `Stage`): its byte vectors grow without zero-filling the bytes `put`
+copies over at once (`StageBytes`: a buffer of its own, grown with `new uint8_t[]` and a memcpy of what it held; the copy of the
+data itself stays).
+
+**The overlay's fingerprint** (`runtime/recomp/rc_runtime.cpp`, `identify_overlay`): the 64 sampled chunks of the overlay's code
+kept as bytes and compared with memcmp after a FlushCache, instead of hashed with FNV-1a byte by byte at each one (the game
+flushes the cache several times a frame).
+
+**The scratchpad's DMA** (`runtime/recomp/rc_hw.cpp`, `dma_spr`): each run up to the next wrap of either address copied at once
+instead of a quadword at a time (a scratchpad-to-scratchpad copy, which overlapping runs would change, still a quadword at a time).
+
+### How they were proved
+
+- `RAC2_DRAW_VU0_CHECK=1` to vsync 5,000 on levels 7, 12, 26 and 3 (the front end's sky too): every call the same (GPRs, FPRs,
+  VU0's registers, ACC, Q, the clip flag, the scratchpad, the RAM written). Calls checked (the last power of two the check
+  reported), levels 7 / 12 / 26 / 3: sky_project 65,536 / 65,536 / 32,768 / 65,536, sky_cull 8,192 / 8,192 / 4,096 / 8,192,
+  shadow_project 16,384 / 8,192 / 16,384 / 16,384, shadow_clip 16,384 / 8,192 / 16,384 / 16,384; none differs.
+- Whole runs against polish's binary (the scripted run, `RAC2_VCLOCK=1`, a fresh copy of the saves each): EE memory at vsyncs
+  3,000, 3,600, 3,900, 4,500 and 5,000 the same byte for byte on levels 1, 7, 21, 3, 12 and 26, and at 3,000 .. 4,500 on level 17
+  (34 dumps); the pictures every 300 vsyncs from 3,000 (48) the same byte for byte.
+
+### Their time
+
+Back to back (polish b3b3aac's binary, then this one, one after the other, the game thread's CPU sampled from vsync 4,300 to
+5,410, level 17 from 3,700 to 4,600; no dumps; the machine loaded by the other sessions' builds and runs: load 3 .. 6), ms of CPU a
+vsync (the samples whose stack holds the function; the four: their generated copies before, the ports after):
+
+| | level 3 | level 7 | level 12 | level 17 | level 26 |
+|---|---|---|---|---|---|
+| sky_project | 0.072 -> 0.047 | 0.083 -> 0.038 | 0.055 -> 0.037 | 0.051 -> 0.048 | 0.063 -> 0.034 |
+| sky_cull | 0.015 -> 0.013 | 0.022 -> 0.009 | 0.017 -> 0.011 | 0.011 -> 0.009 | 0.015 -> 0.006 |
+| shadow_project | 0.059 -> 0.028 | 0.058 -> 0.022 | 0.050 -> 0.022 | 0.013 -> 0.004 | 0.065 -> 0.032 |
+| shadow_clip | 0.027 -> 0.017 | 0.032 -> 0.017 | 0.018 -> 0.013 | 0.005 -> 0.003 | 0.030 -> 0.023 |
+| **the four** | **0.173 -> 0.105** | **0.195 -> 0.086** | **0.139 -> 0.083** | **0.079 -> 0.064** | **0.173 -> 0.094** |
+| the overlay's fingerprint (identify_overlay) | 0.050 -> 0.003 | 0.046 -> 0.003 | 0.034 -> 0.004 | 0.054 -> 0.027 | 0.033 -> 0.003 |
+| the scratchpad's DMA (dma_spr) | 0.060 -> 0.041 | 0.060 -> 0.025 | 0.050 -> 0.031 | 0.026 -> 0.017 | 0.032 -> 0.022 |
+| the VU1 stage's batches (Stage::put; second pairs, below) | 0.357 -> 0.294 | | 0.259 -> 0.184 | | |
+| the game thread | 8.17 -> 7.93 | 5.76 -> 4.33 | 4.90 -> 4.75 | 3.50 -> 3.28 | 5.76 -> 5.73 |
+| render_frame | 4.61 -> 4.53 | 2.99 -> 2.29 | 2.60 -> 2.49 | 1.91 -> 1.75 | 3.87 -> 3.81 |
+| dma_send | 1.90 -> 1.77 | 1.46 -> 1.06 | 1.41 -> 1.36 | 0.66 -> 0.62 | 0.87 -> 0.91 |
+| the update driver | 1.36 -> 1.33 | 1.09 -> 0.83 | 0.71 -> 0.70 | 0.50 -> 0.46 | 0.89 -> 0.87 |
+| the IOP's sound (not changed) | 0.199 -> 0.217 | 0.082 -> 0.061 | 0.077 -> 0.081 | 0.049 -> 0.048 | 0.078 -> 0.083 |
+| vsyncs a second, 4,201 .. 4,800 (level 17: 3,601 .. 4,200) | 56.6 -> 60.4 | 46.9 -> 83.1 | 82.6 -> 82.5 | 121.7 -> 116.3 | 82.5 -> 82.1 |
+| vsyncs a second, 4,801 .. 5,400 | 56.4 -> 57.7 | 45.4 -> 91.8 | 85.4 -> 84.4 | | 86.2 -> 83.9 |
+
+The stage's batches were measured with a second pair of runs on levels 3 and 12 (the first build had them grow through an
+allocator that left the bytes unset, which removed the memset but kept a per-byte construct loop; the buffer now grows without
+either): Stage::put's memset (0.066 ms a vsync on both levels) and vector's growth (0.023) are gone, its memcpy of the VIF1 data
+(0.25 / 0.14 ms) stays. The same pairs measured the four at 0.156 -> 0.085 and 0.145 -> 0.080, the overlay's fingerprint 0.031 ->
+0.005 and 0.035 -> 0.006, the scratchpad's DMA 0.056 -> 0.031 and 0.062 -> 0.034; the thread 6.65 -> 6.33 and 5.36 -> 5.32 ms,
+vsyncs a second (4,801 .. 5,400) 71.1 -> 75.2 and 79.9 -> 76.8.
+
+The four routines cost 35 .. 60 % less (level 17, where the sky is most of their time and few shadows are drawn, 20 %): 0.06 ..
+0.11 ms of the game thread a vsync. The overlay's fingerprint is gone but on level 17 (whose sampled chunks of the overlay change
+between FlushCaches now and then: the whole overlay is hashed again then, as before). With the scratchpad's DMA and the stage's
+batches, 0.15 .. 0.25 ms a vsync of a 4 .. 8 ms thread, 3 .. 4 %. Level 7's polish run was slowed by the machine (its untouched
+parts 25 % slower too, 45 vsyncs a second against 92): its totals are the load's, not this work's; on the others the thread's
+total moves by 1 .. 6 % and the vsyncs a second by less than the pairs resolve.
+
+### The IOP's sound on the game thread
+
+`game_vsync` renders the IOP's 1/60 s of sound on the game thread (`snd989_iop_render`, the 989snd synth: ADR 0013, the sounds'
+state the game reads advances with it), headless too: 0.05 .. 0.19 ms a vsync (1.3 .. 2.6 % of the thread) on these levels. It
+could run beside the next frame's game code on a thread of its own, joined before the first sound RPC of that frame reads its
+state (`cmd_server`) or at the next vsync, whichever comes first; not done here (the IOP's determinism is the sound session's).
+
 ## Not done
 
 - `sphere_collide_v` with flags 0x40 (every triangle touched listed in coll_sphere_buf) is still instruction for instruction
@@ -443,6 +561,14 @@ than this work: 0.1 ms of a 5 ms thread is 2 %, below what the pairs resolve.
   little elsewhere.
 - The native collision tests clamp every operand as the generated code does; most of their operands are earlier results, already
   clamped (rac1-native's `RAC1_PERF_VU_CLAMP`: clamped once, as they are read). vl::op / vl::res are 0.3 .. 1.2 % of the thread.
+- The rest of the drawing's engine VU0 code the fifth round found (each level's copy the same as level 1's): the shadow strips'
+  builder (L1 0x350160 with its piece 0x3502ac: 0.55 .. 0.75 % of the thread; VU0 micro calls, the MAC flag tested), the effect
+  quad (`mode2_2e02d8`, 0.35 .. 2.5 %: its callers' $s0 .. $s3 and $ra kept in the registers' upper halves, its subroutines
+  0x2e091c / 0x2e095c / 0x2e089c), `particles_draw` (0.45 .. 0.9 %), the sky's packets (L1 0x353cd0, mostly integer code).
+- The VU1 stage's copy of the frame's VIF1 data (`Stage::put`'s memcpy, 1.2 .. 2.7 % of the thread): the data are EE memory the game
+  writes again the next frame, so the stage needs its copy unless the game thread waits for it; and runtime/mrp's skin decode
+  resizing (and zero-filling) its vertex vectors per record (0.6 .. 0.8 %): the MRP sessions'.
+- The IOP's sound rendered on the game thread (fifth round, "The IOP's sound on the game thread").
 - The other engine helpers: mat4_rotate_xyz (L1 0x2e3cf8, 0.1 .. 0.3 %; an FPU polynomial and branches around three VU0
   rotations), angle_add (0x2e4460), the ones below 0.1 %.
 - `coll_moby_test` (L1 0x30b358, RC2's moby_pose_matrices: a moby's joints posed into a scratchpad buffer, with toSPR DMA): 0.8 ..

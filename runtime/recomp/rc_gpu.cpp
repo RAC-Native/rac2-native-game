@@ -39,6 +39,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <utility>
 #include <set>
 #include <string>
 
@@ -99,6 +100,41 @@ uint64_t pass_area(const gs::Primitive& p) {
 // What reads the GS or the VIF1 from the game thread (CSR FINISH, VIF1_STAT, the GS -> EE image, the testing pictures)
 // drains both first. A vsync waits for the one before it: at most a frame in flight. RAC2_GS_THREAD=0: all on the game
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
+// A stage's batch: bytes appended as they are (vector<uint8_t>'s resize zero-filled what put copies over at once, 1.1 .. 1.8 %
+// of the game's thread)
+class StageBytes {
+public:
+    StageBytes() = default;
+    StageBytes(StageBytes&& o) noexcept : p_(std::move(o.p_)), n_(std::exchange(o.n_, 0)), cap_(std::exchange(o.cap_, 0)) {}
+    StageBytes& operator=(StageBytes&& o) noexcept {
+        p_ = std::move(o.p_);
+        n_ = std::exchange(o.n_, 0);
+        cap_ = std::exchange(o.cap_, 0);
+        return *this;
+    }
+    // k more bytes at the end, their place returned (not initialised)
+    uint8_t* grow(size_t k) {
+        if (n_ + k > cap_) {
+            const size_t cap = std::max(n_ + k, cap_ * 2);
+            std::unique_ptr<uint8_t[]> p(new uint8_t[cap]);
+            if (n_ != 0) std::memcpy(p.get(), p_.get(), n_);
+            p_ = std::move(p);
+            cap_ = cap;
+        }
+        uint8_t* at = p_.get() + n_;
+        n_ += k;
+        return at;
+    }
+    const uint8_t* data() const { return p_.get(); }
+    size_t size() const { return n_; }
+    bool empty() const { return n_ == 0; }
+    void clear() { n_ = 0; }
+
+private:
+    std::unique_ptr<uint8_t[]> p_;
+    size_t n_ = 0, cap_ = 0;
+};
+
 class Stage {
 public:
     enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles };
@@ -113,17 +149,16 @@ public:
     // (the producer's thread only) a record: its header, then `n1` + `n2` quadwords
     void put(Kind k, const void* p1, uint32_t n1, uint32_t start, const void* p2 = nullptr, uint32_t n2 = 0) {
         const uint32_t h[4] = {k, n1 + n2, start, 0};
-        const size_t at = cur_.size();
-        cur_.resize(at + 16 + static_cast<size_t>(n1 + n2) * 16);
-        std::memcpy(cur_.data() + at, h, 16);
-        if (n1 != 0) std::memcpy(cur_.data() + at + 16, p1, static_cast<size_t>(n1) * 16);
-        if (n2 != 0) std::memcpy(cur_.data() + at + 16 + static_cast<size_t>(n1) * 16, p2, static_cast<size_t>(n2) * 16);
+        uint8_t* at = cur_.grow(16 + static_cast<size_t>(n1 + n2) * 16);
+        std::memcpy(at, h, 16);
+        if (n1 != 0) std::memcpy(at + 16, p1, static_cast<size_t>(n1) * 16);
+        if (n2 != 0) std::memcpy(at + 16 + static_cast<size_t>(n1) * 16, p2, static_cast<size_t>(n2) * 16);
         if (cur_.size() >= (256u << 10)) flush();
     }
     // (the producer's thread only) the batch being filled handed on
     void flush() {
         if (cur_.empty()) return;
-        std::vector<uint8_t> next;
+        StageBytes next;
         {
             std::lock_guard<std::mutex> lock(m_);
             queue_.push_back(std::move(cur_));
@@ -160,7 +195,7 @@ private:
     void run() {
         prof::thread_name(name_);
         for (;;) {
-            std::vector<uint8_t> b;
+            StageBytes b;
             {
                 std::unique_lock<std::mutex> lock(m_);
                 work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
@@ -195,11 +230,11 @@ private:
     Handler handler_ = nullptr;
     prof::Stage zone_ = prof::kGsReplica;
     const char* name_ = "GS stage";
-    std::vector<uint8_t> cur_;
+    StageBytes cur_;
     std::mutex m_;
     std::condition_variable work_cv_, done_cv_;
-    std::deque<std::vector<uint8_t>> queue_;
-    std::vector<std::vector<uint8_t>> free_;
+    std::deque<StageBytes> queue_;
+    std::vector<StageBytes> free_;
     uint64_t done_vsyncs_ = 0;
     bool busy_ = false, stop_ = false;
     std::thread t_;

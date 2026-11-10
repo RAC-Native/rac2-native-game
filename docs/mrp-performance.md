@@ -776,3 +776,28 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, the two builds back to
 The MRP reader is the busiest thread on no level any more (level 1: 42 -> 67). Single runs on a busy machine move by 15 .. 20 % either
 way (level 5's round-3 run was 78 in the round-3 sweep, 86 here); the drops on 5, 17, 20, 21, 26 want an idle sweep before they are
 read as anything. What binds now: the GPU on most levels, the game's thread on 2, 3, 7, 9, 12, 17, 26.
+
+## The game thread, fifth round (native-update, 2026-11-10)
+
+On polish b3b3aac, for the levels where the game's thread binds (3, 7, 12, 17, 26; 2 and 9 were the fourth round's):
+docs/native-update.md, "Fifth round". The sky's and the shadow volumes' VU0 routines native (sky_project, sky_cull,
+shadow_project, shadow_clip: `RAC2_GENERATED=draw_vu0`), the VU1 stage's batches grown without a zero fill, the overlay's
+fingerprint compared instead of hashed at each FlushCache, the scratchpad's DMA copied in runs. EE memory at 3,000 .. 5,000 and the
+pictures the same as polish's on levels 1, 7, 21, 3, 12, 26 and 17 (to 4,500).
+
+The game thread's CPU, ms a vsync (sampled; polish then this build, back to back, the machine loaded by other sessions' runs), and
+vsyncs a second:
+
+| level | thread, ms | of it: the four, ms | vsyncs a second (4,801 .. 5,400; 17: 3,601 .. 4,200) |
+|---|---|---|---|
+| 3 | 8.17 -> 7.93 (6.65 -> 6.33) | 0.173 -> 0.105 (0.156 -> 0.085) | 56.4 -> 57.7 (71.1 -> 75.2) |
+| 7 | 5.76 -> 4.33 (the polish run slowed by the load) | 0.195 -> 0.086 | 45.4 -> 91.8 (the load, as the thread's) |
+| 12 | 4.90 -> 4.75 (5.36 -> 5.32) | 0.139 -> 0.083 (0.145 -> 0.080) | 85.4 -> 84.4 (79.9 -> 76.8) |
+| 17 | 3.50 -> 3.28 | 0.079 -> 0.064 | 121.7 -> 116.3 |
+| 26 | 5.76 -> 5.73 | 0.173 -> 0.094 | 86.2 -> 83.9 |
+
+(In brackets the second pair of runs, the stage's final buffer.) What this round's changes save is 0.15 .. 0.25 ms a vsync of a
+4 .. 8 ms thread (3 .. 4 %), less than two runs of the same build differ on this machine: the vsyncs a second do not show it. The
+rest of the thread is the drawing (the MRP's skinning records, the world's passes and the DMA end handler's MRP transport: the
+other sessions') and a flat update of level code, its generated functions each below 1 % (docs/native-update.md, "Where the game
+thread's time is now", fifth round, and "Not done").

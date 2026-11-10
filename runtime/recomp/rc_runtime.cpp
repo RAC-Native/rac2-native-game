@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -136,7 +137,7 @@ struct Registry {
     std::vector<Fn> table = std::vector<Fn>((kCodeHi - kCodeLo) / 4, nullptr);
     const ImageDesc* overlay = nullptr;  // the overlay whose functions are in the table
     bool overlay_dirty = true;
-    uint64_t overlay_sample = 0;  // sampled() of the overlay when it was identified
+    std::vector<uint8_t> overlay_sample;  // sampled() of the overlay when it was identified
 };
 Registry& reg() {
     static Registry r;
@@ -170,23 +171,32 @@ bool matches(const ImageDesc* d) {
     return fnv1a64(ee_detail::g_ram + d->text_lo, n) == d->text_hash;
 }
 
-// A cheap fingerprint of an image's code range as it is in RAM: 64 spread chunks of 64 bytes. A FlushCache marks the
-// overlay dirty many times a frame; a loaded overlay replaces the whole range, so its fingerprint tells whether the
-// one identified is still there without hashing megabytes.
-uint64_t sampled(const ImageDesc* d) {
+// A cheap fingerprint of an image's code range as it is in RAM: 64 spread chunks of 64 bytes, copied. A FlushCache marks
+// the overlay dirty many times a frame; a loaded overlay replaces the whole range, so its chunks tell whether the one
+// identified is still there without hashing megabytes. (Compared as bytes, not hashed: hashing them byte by byte was
+// 0.5 % of the game's thread.)
+void sample(const ImageDesc* d, uint8_t* out) {
     const uint32_t n = d->text_hi - d->text_lo;
-    uint64_t h = 0;
     for (uint32_t i = 0; i < 64; ++i) {
         const uint32_t off = static_cast<uint32_t>(static_cast<uint64_t>(n - 64) * i / 63);
-        h = h * 31 + fnv1a64(ee_detail::g_ram + d->text_lo + off, 64);
+        std::memcpy(out + i * 64, ee_detail::g_ram + d->text_lo + off, 64);
     }
-    return h;
+}
+std::vector<uint8_t> sampled(const ImageDesc* d) {
+    std::vector<uint8_t> s(64 * 64);
+    sample(d, s.data());
+    return s;
+}
+bool same_sample(const ImageDesc* d, const std::vector<uint8_t>& kept) {
+    alignas(64) uint8_t now[64 * 64];
+    sample(d, now);
+    return kept.size() == sizeof now && std::memcmp(now, kept.data(), sizeof now) == 0;
 }
 
 void identify_overlay() {
     Registry& r = reg();
     r.overlay_dirty = false;
-    if (r.overlay != nullptr && sampled(r.overlay) == r.overlay_sample) return;
+    if (r.overlay != nullptr && same_sample(r.overlay, r.overlay_sample)) return;
     if (r.overlay != nullptr && matches(r.overlay)) {
         r.overlay_sample = sampled(r.overlay);
         return;

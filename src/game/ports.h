@@ -18,6 +18,7 @@ void rand_(Ctx& c);
 // vec_math.cpp: the engine's vector math
 void vec3_set_length(Ctx& c);
 void vu0_helpers_register();  // the engine's small VU0 vector / matrix helpers (vu0_helpers.cpp)
+void draw_vu0_register();     // the sky's and the shadow volumes' VU0 leaf routines (draw_vu0.cpp)
 
 // dma_send.cpp: the engine's DMA kicks (proved by the port checker, RAC2_PORT_CHECK)
 void dma_send(Ctx& c);
