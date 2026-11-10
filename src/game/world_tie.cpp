@@ -4301,7 +4301,7 @@ L_00364588:;
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[8]; s.vf[4].u[0] = static_cast<uint32_t>(g.lo); s.vf[4].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[4].u[2] = static_cast<uint32_t>(g.hi); s.vf[4].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00364690 qmtc2 t0,vf4
     I_PEXT5(c, 4, 0, 4);  // 00364694 pext5 a0,a0
     br = B_NE(c, 15, 0);  // 00364698 bne t7,zero,0x00364848 /0036469c vcallms 0x58
-    rc::vcallms(c, 0x58u);
+    tie_light_vcallms(c, 0x58u);
     if (br) { goto L_00364848; }
     { const VUState& s = rc::vu0_xfer(false); c.gpr[5].lo = (static_cast<uint64_t>(s.vf[5].u[1]) << 32) | s.vf[5].u[0]; c.gpr[5].hi = (static_cast<uint64_t>(s.vf[5].u[3]) << 32) | s.vf[5].u[2]; }  // 003646a0 qmfc2 a1,vf5
     I_PEXT5(c, 3, 0, 3);  // 003646a4 pext5 v1,v1
@@ -4391,7 +4391,7 @@ L_003646e8:;
     (void)rc::vu0_xfer(false);  // 003647ec qmtc2 zero,vf0
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[8]; s.vf[8].u[0] = static_cast<uint32_t>(g.lo); s.vf[8].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[8].u[2] = static_cast<uint32_t>(g.hi); s.vf[8].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003647f0 qmtc2 t0,vf8
     I_PEXT5(c, 4, 0, 4);  // 003647f4 pext5 a0,a0
-    rc::vcallms(c, 0x84u);  // 003647f8 vcallms 0x84
+    tie_light_vcallms(c, 0x84u);  // 003647f8 vcallms 0x84
     I_PEXT5(c, 3, 0, 3);  // 003647fc pext5 v1,v1
     { const VUState& s = rc::vu0_xfer(false); c.gpr[5].lo = (static_cast<uint64_t>(s.vf[1].u[1]) << 32) | s.vf[1].u[0]; c.gpr[5].hi = (static_cast<uint64_t>(s.vf[1].u[3]) << 32) | s.vf[1].u[2]; }  // 00364800 qmfc2 a1,vf1
     I_DSRLV(c, 4, 4, 10);  // 00364804 dsrlv a0,a0,t2
@@ -4585,7 +4585,7 @@ L_00364ac8:;
     I_ADDI(c, 17, 17, 8);  // 00364ad4 addi s1,s1,0x8
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[5].u[0] = static_cast<uint32_t>(g.lo); s.vf[5].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[5].u[2] = static_cast<uint32_t>(g.hi); s.vf[5].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00364ad8 qmtc2 at,vf5
     I_DSRL32(c, 2, 3, 16);  // 00364adc dsrl32 v0,v1,0x10
-    rc::vcallms(c, 0xb0u);  // 00364ae0 vcallms 0xb0
+    tie_light_vcallms(c, 0xb0u);  // 00364ae0 vcallms 0xb0
     ;  // 00364ae4 nop 
     I_PEXTLB(c, 2, 12, 2);  // 00364ae8 pextlb v0,t4,v0
     (void)rc::vu0_xfer(false);  // 00364aec qmtc2 zero,vf0

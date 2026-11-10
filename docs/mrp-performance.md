@@ -776,3 +776,16 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, the two builds back to
 The MRP reader is the busiest thread on no level any more (level 1: 42 -> 67). Single runs on a busy machine move by 15 .. 20 % either
 way (level 5's round-3 run was 78 in the round-3 sweep, 86 here); the drops on 5, 17, 20, 21, 26 want an idle sweep before they are
 read as anything. What binds now: the GPU on most levels, the game's thread on 2, 3, 7, 9, 12, 17, 26.
+
+## The world's walk and the ties' lighting on the game's thread (2026-11-10, fifth round)
+
+docs/mrp-world.md, "The world's walk on the game's thread": `RAC2_MRP_WALK_FAST` (3; 0 as before) -- the walk's per-block lookups in one
+flat table, the instances' tags read once, the records written straight into the VU1 stage's batch (the stages' batches no longer
+zero-filled), the lean tfrag walk's unpacks and records moved to the VU1 stage; and world_tie_lighting's VU0 micro program native on
+four lanes (`src/game/world_tie_light.cpp`, `RAC2_GENERATED=world_tie_light` for VU0's). The game thread's CPU a vsync (samples of its
+own CPU time, 2,400 .. 3,010): level 2 5.90 -> 5.79 ms, 3 6.80 -> 6.44, 5 5.08 -> 4.25, 7 6.44 -> 6.09, 12 6.58 -> 6.22; of it the DMA end
+handler (`dma_send`) 1.73 -> 1.36, 2.25 -> 1.89, 1.90 -> 1.34, 2.13 -> 1.85, 2.50 -> 2.10. Vsyncs a second on the loaded machine: level 7
+up in both pairs (62 -> 68 .. 70), 2, 5, 12 within the noise, 3 down in both (77 -> 71 .. 72; its CPU time down, its wall time up). EE
+memory (levels 1, 7, 22) the same; pictures the same but one of level 5's (by 1 on 0.9 % of a cutscene's pixels: the VU1 stage's batch
+cuts). What is left of `world_direct_chain` (0.5 .. 1.2 ms; level 5's lines): the class table's one probe a block (a miss of the cache, 3.9 %
+of the thread), the class data compared with the frame before's (1.8 %), the instances' matrices and colours read from the chain.

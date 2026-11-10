@@ -351,6 +351,7 @@ void register_program(uint32_t addr, uint32_t n, uint64_t hash, VuNativeStep ste
 }
 
 bool running() { return global().run.running(); }
+uint64_t micro_gen() { return g_micro_gen; }
 
 uint64_t chain_hash() { return g_chain; }
 

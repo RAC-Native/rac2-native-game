@@ -81,6 +81,8 @@ void tie_chain_sub1(Ctx& c);
 void tie_chain_sub2(Ctx& c);
 void tie_wait_from_spr(Ctx& c);
 void world_tie_lighting(Ctx& c);
+// (world_tie_light.cpp) world_tie_lighting's VCALLMS 0x58 / 0x84 / 0xb0: VU0's lighting program native
+void tie_light_vcallms(Ctx& c, uint32_t start);
 void world_tie_end(Ctx& c);
 void world_tie_register();
 // collision.cpp: the level's collision tests (rac1's segment_collide_v, sphere_collide_v), every image's copy

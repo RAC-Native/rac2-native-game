@@ -53,8 +53,19 @@ struct TfragDirectLink {
     void (*sync)(const TfragSync& s, const uint32_t* q, bool shadow) = nullptr;
     // (lean) a record straight from the walk's VU1 memory (16 KB): its image at `base`, the constants at 0x290
     void (*record_raw)(uint32_t start, uint32_t base, const uint8_t* mem) = nullptr;
+    // (lean, tfrag_stage_on) a tag the walk takes (`how` 0: its pieces' unpacks; 2: and a start that makes a record) or follows (1),
+    // handed on as it is with the VIF's state before it: `n` bytes, a multiple of 16 (the tag's quadword -- followed: its two codes
+    // after 8 zero bytes -- then its data)
+    void (*raw)(const TfragVif& v, uint32_t how, const uint8_t* p, uint32_t n) = nullptr;
 };
 void tfrag_direct_install(const TfragDirectLink& link);
+
+// (RAC2_MRP_WALK_FAST bit 2, the lean walk) the pieces' unpacks and records on the VU1 stage: the game's thread keeps the VIF's state
+// only, the VU1 stage a VU1 of the walk's whose memory the tags handed on (TfragDirectLink::raw) fill as the walk's would
+bool tfrag_stage_on();
+// (the VU1 stage's thread) such a tag (`d`: the TfragVif's 5 quadwords, then the tag's bytes; `qwc` in all) on that VU1: each start of
+// the tfrag program `emit`s its record as record_raw would (the start, the base, the VU1's memory)
+void tfrag_stage_tag(const uint8_t* d, uint32_t qwc, bool follow, void (*emit)(uint32_t start, uint32_t base, const uint8_t* mem));
 
 // (the game's thread, world_direct.cpp) a tag of the tfrag pass's chain at `tadr`: where the DMAC goes on (tadr: it takes it)
 uint32_t tfrag_direct_tag(uint32_t tadr, bool dump);

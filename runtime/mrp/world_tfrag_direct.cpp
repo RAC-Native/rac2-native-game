@@ -45,6 +45,10 @@ bool tfrag_direct_lean() {
                            !(std::getenv("RAC2_MRP_WORLD_TFRAG") != nullptr && std::atoi(std::getenv("RAC2_MRP_WORLD_TFRAG")) == 0);
     return on;
 }
+bool tfrag_stage_on() {
+    static const bool on = tfrag_direct_lean() && (world_walk_fast_mode() & 2) != 0;
+    return on;
+}
 bool tfrag_direct_on() {
     static const bool on = tfrag_mode() == 1 &&
                            (tfrag_direct_shadow() || tfrag_direct_lean() ||
@@ -332,7 +336,7 @@ bool tfrag_start(Model& m, uint32_t start, bool shadow) {
                                 // reads checked by the model below, docs/mrp-world.md -- and nothing reads what the start leaves)
         if (base != 0 && base != kTfragImageQw) return false;
         ++m.piece;
-        if (g_link.record_raw != nullptr) g_link.record_raw(start, base, vu.st.mem.data());
+        if (!tfrag_stage_on() && g_link.record_raw != nullptr) g_link.record_raw(start, base, vu.st.mem.data());
         start_vif(vu, start);
         ++m.gen;
         m.set |= kTfragSetStart;
@@ -436,6 +440,14 @@ void fast_unpack_f(vu1::Vu1& vu, bool usn, uint32_t addr, uint32_t num, uint32_t
         else fast_unpack_t<VN, EB, false, false>(vu, addr, num, wl, cl, d);
     }
 }
+// (tfrag_stage_on) fast_unpack's test and its VIF part, no memory written: the VU1 stage unpacks the tag (tfrag_stage_tag)
+bool fast_unpack_regs(vu1::Vu1& vu, uint32_t code, const uint8_t* d) {
+    const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
+    const uint32_t vl = cmd & 3, wl = vu.wl == 0 ? 1 : vu.wl;
+    if ((cmd & 0x10) != 0 || vu.mode > 1 || vl == 3 || wl > vu.cl || d == nullptr) return false;
+    if ((imm & 0x8000) == 0) ++vu.st.data_gen;
+    return true;
+}
 bool fast_unpack(vu1::Vu1& vu, uint32_t code, const uint8_t* d) {
     const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
     const uint32_t vn = (cmd >> 2) & 3, vl = cmd & 3;
@@ -510,6 +522,7 @@ uint32_t lean_tag(Model& m, uint32_t tadr, bool dump) {
             std::memset(buf.data(), 0, 8);
             std::memcpy(buf.data() + 8, &q[2], 8);
             if (nd != 0) std::memcpy(buf.data() + 16, d, nd);
+            if (tfrag_stage_on() && g_link.raw != nullptr && !m.lean_foreign) g_link.raw(v, 1, buf.data(), static_cast<uint32_t>(buf.size()));
             each_code(m.vu, buf.data(), static_cast<uint32_t>(buf.size()), [&](uint32_t code, const uint8_t* dd, uint32_t) {
                 follow(m, code, dd);
                 return true;
@@ -523,6 +536,10 @@ uint32_t lean_tag(Model& m, uint32_t tadr, bool dump) {
         ++g_st.let;
         return tadr;
     }
+    const bool stage = tfrag_stage_on() && g_link.raw != nullptr;
+    TfragVif v0;
+    if (stage) tfrag_vif_of(m.vu, v0);
+    const uint64_t records0 = g_st.records;
     each_code_tag(m.vu.cl, m.vu.wl, q, d, nd, [&](uint32_t code, const uint8_t* dd, uint32_t) {
         const uint32_t cmd = (code >> 24) & 0x7f;
         if (cmd == 0x14 || cmd == 0x15) {
@@ -533,11 +550,19 @@ uint32_t lean_tag(Model& m, uint32_t tadr, bool dump) {
             }
             return true;
         }
-        if (!(cmd >= 0x60 && fast_unpack(m.vu, code, dd))) vu1::vif1_command(m.vu, code, dd, {});
+        if (!(cmd >= 0x60 && (stage ? fast_unpack_regs(m.vu, code, dd) : fast_unpack(m.vu, code, dd)))) vu1::vif1_command(m.vu, code, dd, {});
         m.set |= set_of(cmd);
         if (cmd >= 0x60 && (code & 0x8000) == 0) ++m.gen;
         return true;
     });
+    if (stage) {  // (the tag as it is, with the VIF's state before it: the VU1 stage unpacks it and makes its record -- the tag's start
+                  // a record or not as here, the world's mark before it as record_raw's)
+        thread_local std::vector<uint8_t> raw;
+        raw.resize(16 + nd);
+        std::memcpy(raw.data(), q, 16);
+        if (nd != 0) std::memcpy(raw.data() + 16, d, nd);
+        g_link.raw(v0, g_st.records != records0 ? 2u : 0u, raw.data(), static_cast<uint32_t>(raw.size()));
+    }
     ++g_st.taken;
     return next;
 }
@@ -545,6 +570,48 @@ uint32_t lean_tag(Model& m, uint32_t tadr, bool dump) {
 }  // namespace
 
 void tfrag_direct_install(const TfragDirectLink& link) { g_link = link; }
+
+void tfrag_stage_tag(const uint8_t* d, uint32_t qwc, bool follow, void (*emit)(uint32_t start, uint32_t base, const uint8_t* mem)) {
+    static std::unique_ptr<vu1::Vu1> own = std::make_unique<vu1::Vu1>();  // (the VU1 stage's thread)
+    vu1::Vu1& vu = *own;
+    TfragVif v;
+    std::memcpy(&v, d, sizeof v);
+    tfrag_vif_to(v, 0x1ff, vu);
+    const uint8_t* p = d + sizeof v;
+    const uint32_t n = qwc * 16 - static_cast<uint32_t>(sizeof v);
+    // a code on that VU1: an unpack fast_unpack's (the words vif1_command's unpack writes, without its hook -- vu1::g_unpack_hook, the
+    // mobys' jobs, keeps state of the VU1 stage's own unpacks: it must not see these), the rest vif1_command's
+    static uint64_t slow = 0;
+    const auto replay = [&](uint32_t code, const uint8_t* dd) {
+        if (((code >> 24) & 0x7f) >= 0x60) {
+            if (fast_unpack(vu, code, dd)) return;
+            if ((++slow & (slow - 1)) == 0) std::fprintf(stderr, "[tfrag-stage] %llu unpacks through vif1_command\n", static_cast<unsigned long long>(slow));
+        }
+        vu1::vif1_command(vu, code, dd, {});
+    };
+    if (follow) {  // (follow's codes on the VU1: its unpacks and starts)
+        each_code(vu, p, n, [&](uint32_t code, const uint8_t* dd, uint32_t) {
+            const uint32_t cmd = (code >> 24) & 0x7f;
+            if (cmd == 0x14 || cmd == 0x15) start_vif(vu, code & 0xffff);
+            else if (cmd != 0x4a && cmd != 0x17 && cmd != 0x50 && cmd != 0x51) replay(code, dd);
+            return true;
+        });
+        return;
+    }
+    uint32_t q[4];  // (lean_tag's codes, each start's record as tfrag_start's)
+    std::memcpy(q, p, 16);
+    each_code_tag(vu.cl, vu.wl, q, n > 16 ? p + 16 : nullptr, n - 16, [&](uint32_t code, const uint8_t* dd, uint32_t) {
+        const uint32_t cmd = (code >> 24) & 0x7f;
+        if (cmd == 0x14 || cmd == 0x15) {
+            const uint32_t base = vu.tops & 0x3ff;
+            if (base == 0 || base == kTfragImageQw) emit(code & 0xffff, base, vu.st.mem.data());
+            start_vif(vu, code & 0xffff);
+            return true;
+        }
+        replay(code, dd);
+        return true;
+    });
+}
 
 uint32_t tfrag_direct_tag(uint32_t tadr, bool dump) {
     Model& m = model();
