@@ -92,8 +92,9 @@ struct Range {
 };
 // (the game's thread) per pass, the chain it wrote this frame and the frame before (the frame's packet buffers alternate: the one
 // before that is being written over)
-Range g_ranges[3][2];
-enum : int { kTie = 0, kShrub = 1, kTfrag = 2, kNone = -1 };
+Range g_ranges[4][2];
+// (kTieB: world_tie_chain_b's chain, the ties near the camera for the clipping program 736ffd33c9602310 -- the world off VU1 only)
+enum : int { kTie = 0, kShrub = 1, kTfrag = 2, kTieB = 3, kNone = -1 };
 
 bool in_range(int kind, uint32_t a) {
     a &= 0x01ffffffu;
@@ -106,8 +107,11 @@ bool in_range(int kind, uint32_t a) {
         }
     return false;
 }
-bool in_tie_range(uint32_t a) { return in_range(kTie, a); }
-int range_of(uint32_t a) { return in_range(kTie, a) ? kTie : in_range(kShrub, a) ? kShrub : in_range(kTfrag, a) ? kTfrag : kNone; }
+int g_tie_kind = kTie;  // (the tie chain the walk is in: a's or b's)
+bool in_tie_range(uint32_t a) { return in_range(g_tie_kind, a); }
+int range_of(uint32_t a) {
+    return in_range(kTie, a) ? kTie : in_range(kShrub, a) ? kShrub : in_range(kTfrag, a) ? kTfrag : in_range(kTieB, a) ? kTieB : kNone;
+}
 
 void note(int kind, uint32_t first, uint32_t end) {
     first &= 0x01ffffffu;
@@ -192,10 +196,16 @@ void report(int kind) {
 // (and the program VU1 has loaded: the shrub chain loads another program midway -- 202c265b05300479's instances drawn by its own
 // starts --, whose classes are the same data and tags as the first program's; g_prog, noted at each MPG the walk passes)
 uint64_t g_prog[2] = {};
-uint64_t kind_key(uint64_t h, int kind) {
-    h ^= g_prog[kind] * 0x9e3779b97f4a7c15ull;
+// (the shrub chain's first program this frame, 617e427100e072d3's, and whether the next MPG is the chain's first: the second program's
+// blocks -- 202c265b05300479, the shrubs near the camera, for its clipping -- are drawn with the first's templates, their class
+// data the same, the GPU clipping them)
+uint64_t g_prog_first = 0;
+bool g_prog_fresh = false;
+uint64_t kind_key_p(uint64_t h, int kind, uint64_t prog) {
+    h ^= prog * 0x9e3779b97f4a7c15ull;
     return kind == kShrub ? h | 3 : (h | 1) & ~2ull;
 }
+uint64_t kind_key(uint64_t h, int kind) { return kind_key_p(h, kind, g_prog[kind]); }
 // a tag in a pass's range that is not a block: an MPG in its data's first codes (the chain's REF of a program) noted as the program
 void note_program(int kind, uint32_t tadr) {
     uint32_t q[4];
@@ -206,6 +216,7 @@ void note_program(int kind, uint32_t tadr) {
     for (int i = 0; i < 4; ++i)
         if (((d[i] >> 24) & 0x7f) == 0x4a) {
             g_prog[kind] = mix_bytes(d[i], reinterpret_cast<const uint8_t*>(d + i + 1), std::min<uint32_t>(qwc * 16 - 4 * (i + 1), 256)) | 1;
+            if (kind == kShrub && g_prog_fresh) g_prog_first = g_prog[kind], g_prog_fresh = false;
             return;
         }
 }
@@ -274,6 +285,7 @@ void world_direct_install(const WorldDirectLink& link) { g_link = link; }
 void world_direct_tie_note(uint32_t first, uint32_t end) { note(kTie, first, end); }
 void world_direct_shrub_note(uint32_t first, uint32_t end) { note(kShrub, first, end); }
 void world_direct_tfrag_note(uint32_t first, uint32_t end) { note(kTfrag, first, end); }
+void world_direct_tie_b_note(uint32_t first, uint32_t end) { note(kTieB, first, end); }
 
 uint64_t world_direct_pending_key() { return g_pending; }
 void world_direct_set_pending(uint64_t key) { g_pending = key; }
@@ -300,18 +312,57 @@ int world_direct_mode() {
 int world_resident_mode() {
     static const int mode = world_direct_mode() == 0 || world_direct_shadow() ? 0
                             : std::getenv("RAC2_MRP_WORLD_RESIDENT") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_RESIDENT"))
-                                                                                 : 3;
+                                                                                 : 7;
     return mode;
 }
 
 namespace {
 
-// the tie instance's record whose tags are at `at`: the morph factor (+4.x, an operand), the fog (FTOI4 of +5.w), the rows
+// (chain b) the clipping program's viewport, from the chain's setup (its unpack of 10 quadwords at 0x3c6: +7 the centre, +8 the
+// scale -- x and y; its guard band 4 times the screen): chain b's rows are the view's clip space, the GS's position after the clip
+// x / w * scale + centre. Valid while `g_vp_ok`.
+float g_vp_c[2] = {}, g_vp_s[2] = {};
+bool g_vp_ok = false;
+// (the shrub chain's second program's: its setup unpacks 6 quadwords at 0, +3 the scale, +4 the centre)
+float g_svp_c[2] = {}, g_svp_s[2] = {};
+bool g_svp_ok = false;
+void shrub_viewport(const Tag& t) {
+    if (t.id() != 1 || t.qwc() != 6 || t.q[3] != 0x6c060000u) return;
+    const float* f = reinterpret_cast<const float*>(dma_ptr(t.at + 16));
+    g_svp_s[0] = f[12], g_svp_s[1] = f[13], g_svp_c[0] = f[16], g_svp_c[1] = f[17];
+    g_svp_ok = g_svp_s[0] != 0 && g_svp_s[1] != 0;
+}
+// a clip-space row (x y z w) turned to the GS's: x * scale + w * centre, y likewise
+void clip_to_gs(const uint32_t* in, uint32_t* out, const float* sc, const float* ce) {
+    using namespace vun;
+    for (int r = 0; r < 4; ++r) {
+        float v[4];
+        for (int l = 0; l < 4; ++l) v[l] = cop(in[4 * r + l]);
+        v[0] = v[0] * sc[0] + v[3] * ce[0];
+        v[1] = v[1] * sc[1] + v[3] * ce[1];
+        for (int l = 0; l < 4; ++l) out[4 * r + l] = u_of(v[l]);
+    }
+}
+void tie_b_viewport(const Tag& t) {
+    if (t.id() != 3 || t.qwc() != 10 || ((t.q[3] >> 24) & 0x7f) != 0x6c || (t.q[3] & 0x3ff) != 0x3c6) return;
+    const float* f = reinterpret_cast<const float*>(dma_ptr(t.data()));
+    g_vp_c[0] = f[28], g_vp_c[1] = f[29], g_vp_s[0] = f[32], g_vp_s[1] = f[33];
+    g_vp_ok = g_vp_s[0] != 0 && g_vp_s[1] != 0;
+}
+
+// the tie instance's record whose tags are at `at`: the morph factor (+4.x, an operand), the fog (FTOI4 of +5.w), the rows (chain b's
+// turned to chain a's: x' = x * scale + w * centre, y' likewise -- the GPU then clips them as chain a's)
 void tie_record(uint32_t at, uint32_t rec[24]) {
     using namespace vun;
     const uint32_t* w = reinterpret_cast<const uint32_t*>(dma_ptr(tag_at(at).data()));
     rec[0] = u_of(cop(w[16]));
     rec[1] = ftoi(w[23], 16.0f);
+    if (g_tie_kind == kTieB) {
+        alignas(16) uint32_t m[16];
+        clip_to_gs(w, m, g_vp_s, g_vp_c);
+        rows(m, &rec[2]);
+        return;
+    }
     rows(w, &rec[2]);
 }
 // A block's last instances left to VU1: its memory as the block leaves it (the records' unpacks fill the VIF's double buffer, the
@@ -332,6 +383,7 @@ struct ShrubPlan {
     bool shadow = false;
     bool whole = false;           // (the class's tags and every batch: none of the block on VU1)
     uint32_t class_start = 0, class_base = 0;  // (whole: the class's MSCAL and BASE)
+    bool clip = false;                         // (the second program's: its rows the view's clip space, shrub_viewport)
     std::vector<uint32_t> batch;  // (the batches made here)
 } g_shrub_plan;
 
@@ -399,7 +451,15 @@ bool tie_parse(uint32_t tadr, TieParse& p, bool keyed) {
         p.irq = p.irq || ((tag_at(at).q[0] | tag_at(at + 16).q[0] | tag_at(at + 32).q[0]) & 0x80000000u) != 0;
     if (!keyed && (p.irq || p.inst.size() <= kTieKept)) return true;
     p.keyed = true;
-    p.key = kind_key(class_hash(p.cls.data(), p.cls.size()), kTie);
+    if (g_tie_kind == kTieB) {  // (chain b's class part holds one REF more, the clipping program's: V4-8 at 0x01e -- the key without it)
+        thread_local std::vector<Tag> a_part;
+        a_part.clear();
+        for (const Tag& t : p.cls)
+            if (!(((t.q[3] >> 24) & 0x7f) >= 0x60 && (t.q[3] & 0x3ff) == 0x01e)) a_part.push_back(t);
+        p.key = kind_key(class_hash(a_part.data(), a_part.size()), kTie);
+    } else {
+        p.key = kind_key(class_hash(p.cls.data(), p.cls.size()), kTie);
+    }
     p.k = known(p.key);
     // the instances drawn here only when each is one the hand port draws as a record: its colours' count the template's, alpha 0x80
     p.native = p.k.t != nullptr && !p.inst.empty() && (world_direct_mode() & 1) != 0;
@@ -427,9 +487,9 @@ struct TieScan {
     size_t first_whole = 0;  // (the blocks from this one on taken whole: those after the last block VU1 must draw)
     std::vector<TieParse> blocks;
     uint64_t frames = 0, whole_frames = 0, unknown = 0, undrawable = 0, irq = 0;  // (the frames not whole: their first reason)
-} g_tie_scan;
+} g_tie_scans[2];
 void tie_scan(uint32_t tadr) {
-    TieScan& sc = g_tie_scan;
+    TieScan& sc = g_tie_scans[g_tie_kind == kTieB];
     sc.done = true;
     sc.cur = 0;
     size_t n = 0;
@@ -480,14 +540,15 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
     thread_local TieParse own;
     TieParse* pp = &own;
     if (resident) {
-        TieScan& sc = g_tie_scan;
+        TieScan& sc = g_tie_scans[g_tie_kind == kTieB];
+        if (g_tie_kind == kTieB) tie_b_viewport(tag_at(tadr));
         if (!sc.done) {
             if (!tie_parse(tadr, own, false)) return tadr;  // (not a class: let the tag through)
             tie_scan(tadr);
         }
         bool whole = false;
         if (sc.cur < sc.blocks.size() && sc.blocks[sc.cur].at == tadr) {
-            whole = sc.whole && sc.cur >= sc.first_whole;
+            whole = sc.whole && sc.cur >= sc.first_whole && (g_tie_kind == kTie || g_vp_ok);
             pp = &sc.blocks[sc.cur++];
         } else {
             if (!tie_parse(tadr, own, false)) return tadr;  // (not a block: let through, as the scan found it)
@@ -506,11 +567,14 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
             }
             // (VU1 told of the block left out: its class part's starts and its instances -- the tie program's class start turns the
             // output buffers from their last values, and the chain after this one, world_tie_chain_b's, runs the same program on
-            // them: vu1_tie_skip)
-            uint32_t starts = 0;
-            for (const Tag& t : p.cls)
-                for (const uint32_t c : {t.q[2], t.q[3]}) starts += ((c >> 24) & 0x7f) == 0x14 || ((c >> 24) & 0x7f) == 0x15;
-            g_link.tie_skip(0x80000000u | std::min(starts, 0x7fu) << 24 | static_cast<uint32_t>(p.inst.size()));
+            // them: vu1_tie_skip. Chain b's blocks -- the clipping program's, 736ffd33c9602310, drawn with chain a's templates, the
+            // GPU clipping them -- the last of its chain VU1 draws)
+            if (g_tie_kind == kTie) {
+                uint32_t starts = 0;
+                for (const Tag& t : p.cls)
+                    for (const uint32_t c : {t.q[2], t.q[3]}) starts += ((c >> 24) & 0x7f) == 0x14 || ((c >> 24) & 0x7f) == 0x15;
+                g_link.tie_skip(0x80000000u | std::min(starts, 0x7fu) << 24 | static_cast<uint32_t>(p.inst.size()));
+            }
             report(kTie);
             return p.end;
         }
@@ -524,7 +588,8 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
     if (p.irq) ++st.bad;
     if ((p.irq || p.inst.size() <= kTieKept) && !world_direct_shadow() && !dump) {  // (nothing to leave out: not even its key -- the class is
         ++st.forwarded;                                                           // learnt from a block that has)
-        if (p.keyed && p.k.t == nullptr && !p.irq && !p.inst.empty()) {  // (the walk's scan keyed it: learnt from it, for the frames taken whole)
+        if (p.keyed && p.k.t == nullptr && !p.irq && !p.inst.empty() && g_tie_kind == kTie) {  // (the walk's scan keyed it: learnt from it,
+                                                                                                // for the frames taken whole; chain b's not: no record of VU1's)
             ++st.unknown;
             g_link.key(p.key);
         }
@@ -543,11 +608,11 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         if (!p.inst.empty())
             for (uint32_t q = 0; q < 3; ++q) dump_tag(p.inst[0] + q * 16, "ins");
     }
-    if (!native) {
+    if (!native || g_tie_kind == kTieB) {  // (chain b: the walk's whole, or VU1's as it is)
         ++st.forwarded;
         if (k.t == nullptr) {
             ++st.unknown;
-            g_link.key(p.key);
+            if (g_tie_kind == kTie) g_link.key(p.key);
         }
         g_let = ntags - 1;
         return tadr;
@@ -653,9 +718,14 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
         return tadr;
     }
     const Tag cls[2] = {c0, c1};
-    const uint64_t key = kind_key(class_hash(cls, 2), kShrub);
-    const Known k = known(key);
-    bool native = k.t != nullptr && !batch.empty() && (world_direct_mode() & 2) != 0 && k.t->verts.size() > 6;
+    // (a block of the chain's second program -- 202c265b05300479, the shrubs near the camera -- drawn with the first program's template
+    // of its class, taken whole only: that program has no hand port to learn from, nor to leave its instances to)
+    const bool second = g_prog_first != 0 && g_prog[kShrub] != g_prog_first;
+    const bool near = (world_resident_mode() & 4) != 0;  // (the second program's blocks the walk's)
+    const uint64_t h = class_hash(cls, 2);
+    const uint64_t key = kind_key(h, kShrub);
+    const Known k = known(second && whole ? kind_key_p(h, kShrub, g_prog_first) : key);
+    bool native = k.t != nullptr && !batch.empty() && (world_direct_mode() & 2) != 0 && k.t->verts.size() > 6 && (!second || (near && whole && !irq && g_svp_ok));
     uint32_t need = 1;  // (the colours the vertices name: B's w)
     if (native)
         for (const TieVertex& v : k.t->verts) need = std::max(need, (v.stq[3] & 0x7fffu) + 1);
@@ -679,13 +749,14 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
         g_shrub_plan.whole = true;
         g_shrub_plan.class_start = c1.q[3] & 0xfff;
         g_shrub_plan.class_base = c0.q[2] & 0x3ff;
+        g_shrub_plan.clip = second;
         return shrub_plan_run();
     }
     if (!native || (skip == 0 && !world_direct_shadow())) {
         ++st.forwarded;
         if (k.t == nullptr) {
             ++st.unknown;
-            g_link.key(key);
+            if (!second) g_link.key(key);
         }
         g_let = ntags - 1;
         return tadr;
@@ -698,6 +769,7 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
     g_shrub_plan.start = k.start;
     g_shrub_plan.batch.assign(batch.begin(), batch.begin() + (shadow ? batch.size() : skip));
     g_shrub_plan.shadow = shadow;
+    g_shrub_plan.clip = false;
     g_shrub_plan.let = ntags - 2 - (shadow ? 0 : skip * 2);
     for (uint32_t i = 0; i < skip && !shadow; ++i) g_shrub_plan.let -= count(batch[i]) * 2;
     g_let = 1;  // (the class's two tags go on)
@@ -722,7 +794,13 @@ uint32_t shrub_plan_run() {
             alignas(16) uint32_t rec[24];
             rec[0] = 0;      // (no morph)
             rec[1] = w[15];  // (+4.w, the fog's input: the VU1 stage works the fog out with the pass's constants, vf29 / vf30)
-            rows(w, &rec[2]);
+            if (g_shrub_plan.clip) {
+                alignas(16) uint32_t m[16];
+                clip_to_gs(w, m, g_svp_s, g_svp_c);
+                rows(m, &rec[2]);
+            } else {
+                rows(w, &rec[2]);
+            }
             const uint32_t alpha = static_cast<uint32_t>(cb[3]) << 24;  // (colour 0's: +5.w)
             for (size_t j = 0; j < nv; ++j) {
                 const uint8_t* x = cb + (t->verts[j].stq[3] & 0x7fffu) * 4;
@@ -781,9 +859,12 @@ uint32_t world_direct_chain(uint32_t tadr) {
     // built, past a loading pause, is drawn as any other data, on VU1 itself)
     int kind = g_link.tie != nullptr && world_chain_at(tadr & 0x01ffffffu) ? range_of(tadr) : kNone;
     if (kind == kTfrag && !tfrag_direct_on()) kind = kNone;
+    if (kind == kTieB && (world_resident_mode() & 5) != 5) kind = kNone;
     if (kind != g_in) {
         if (g_in == kTfrag) tfrag_direct_end();
-        if (kind == kTie) g_tie_scan.done = false;  // (the tie chain's blocks scanned anew at its first)
+        if (kind == kTie || kind == kTieB) g_tie_scans[kind == kTieB].done = false;  // (the tie chain's blocks scanned anew at its first)
+        if (kind == kTieB) g_vp_ok = false;  // (chain b's viewport read anew from its setup)
+        if (kind == kShrub) g_prog_fresh = true, g_svp_ok = false;
         g_in = kind;
         if (g_link.key != nullptr) g_link.key(0);  // (no class pending past a pass's chain)
     }
@@ -795,8 +876,10 @@ uint32_t world_direct_chain(uint32_t tadr) {
         if (dump) dump_tag(tadr, "tfr");
         return tfrag_direct_tag(tadr, dump);
     }
-    const uint32_t on = kind == kTie ? tie_block(tadr, dump) : shrub_block(tadr, dump);
-    if (on == tadr && g_let == 0) note_program(kind, tadr);
+    g_tie_kind = kind == kTieB ? kTieB : kTie;
+    if (kind == kShrub) shrub_viewport(tag_at(tadr));
+    const uint32_t on = kind == kTie || kind == kTieB ? tie_block(tadr, dump) : shrub_block(tadr, dump);
+    if (on == tadr && g_let == 0 && kind != kTieB) note_program(kind, tadr);
     if (dump && on == tadr && g_let == 0) dump_tag(tadr, kind == kTie ? "tie" : "shr");
     return on;
 }

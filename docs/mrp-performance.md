@@ -535,3 +535,9 @@ two interleaved runs a level, the shared machine, the VU1 stage's ms a frame and
 
 Level 21, the VU1 stage's in the idle sweep above, 64.0 -> 67.5 vsyncs a second on the shared machine; the others are bound by the MRP
 reader or the GPU and moved with the machine. Pictures (levels 1, 4, 7, 21, 22) and the EE's memory (1, 7) the same as polish's.
+
+Then the near-camera variants (bit 4, the default 7): world_tie_chain_b's ties (736ffd33c9602310) and the near shrubs (202c265b05300479)
+drawn as the plain programs' records, their clip-space rows turned to the GS's by the programs' viewport, the GPU clipping them. VU1 ms a
+vsync, polish -> this: level 1 736ffd33 0.81 -> 0.11, 202c265b 0.98 -> 0.39, the VU1 stage 10.49 -> 6.34 ms a frame; level 7 1.35 ->
+0.27, 0.48 -> 0.00, 11.51 -> 7.56; level 4 1.08 -> 1.02, 0.17 -> 0.15, 13.32 -> 8.87. The tfrags' clipping program (2a1b011291666a63,
+0.08 .. 0.34 ms) is still VU1's. The pictures differ on the nearest objects only (docs/mrp-world.md).

@@ -364,10 +364,43 @@ those classes no longer on VU1 the quadword there is another stale one, so that 
 Level 1, vsync 2,060: 46 of the 70 such records. `RAC2_MRP_WORLD_STATE_SHRUB6=1` (testing, with `RAC2_MRP_WORLD_STATE_CHECK`)
 leaves that colour out of the hash. The pictures below show none of it (25 of 25 the same).
 
-**Not done**: the shrub chain's second program (202c265b05300479: no hand port, its instances drawn by the generated port, 0.15 ..
-1.06 ms of VU1 a vsync on levels 4, 7, 1) and the tie chain b (the clipping program's ties) still run on VU1; the ties' blocks before a
-frame's last VU1 block too (above). The templates are learnt at a class's first sight, not at the level's load: the class keys hold
-the frame's texture addresses, which the level's data do not.
+**The near-camera variants (bit 4, 2026-11-10).** Two more programs draw the world's instances near the camera, for their clipping:
+`world_tie_chain_b`'s chain (the clipping program 736ffd33c9602310, after its MPG and start 0x010) and the shrub chain's second program
+(202c265b05300479, after its MPG; its class start the same as 617e's, instruction for instance, its init loading three constants
+more). Their blocks are the same tags and class data as the plain programs' -- chain b's class part one REF more (V4-8 at 0x01e, the
+clipping program's own), left out of its key -- but **their rows are the view's clip space**, not the GS's: the clipping program clips
+in it, then puts the vertex on the screen with a viewport its setup unpacks (chain b: 10 quadwords at 0x3c6, +7 the centre, +8 the
+scale; the shrubs: 6 quadwords at 0, +4 the centre, +3 the scale: (2048, 2048) and (1024, 832), the guard band 4 times the screen;
+measured from the matrices -- chain a's translation ~1.3e7 / w ~6,600, chain b's ~160 / ~160). Drawn as the plain programs' records
+with `clip_to_gs`: x' = x * scale.x + w * centre.x, y' likewise, z and w as they are (the native world's depth is 1 / w), the fog as the
+record has it. Before that conversion a near rock wall on level 1 was missing and a sign on level 7 covered the screen black.
+- chain b is the walk's past its last VU1 block, as chain a (its own scan); its classes are learnt from chain a's (its program has no
+  hand port: chain b sends no keys), so a class seen only near the camera stays VU1's;
+- the second shrub program's blocks are the walk's whole when the first program's template of their class is known (the same rule:
+  no keys of their own), VU1 told of their class starts as the first program's (`vu1_shrub_class_skip`).
+The GPU now clips what the clipping programs clipped: the pictures differ there, on the nearest objects only. Against polish's, every
+300 vsyncs from 2,400 (bit 4 on, the default): levels 1, 4, 7 0 .. 0.04 % of the pixels off by more than 8 (0.8 .. 11 % by less: the
+near rock wall's, the stones', a post's texels and edges, now clipped and interpolated by the GPU), level 21 the same, level 22 the
+same but at 3,600 -- the camera against a tie wall filling the screen: 67 % of the pixels off, by 1 for most (0.27 % by more than 8).
+Before the conversion of the rows (the first try): 20 % and 82 % of the pixels, the wall missing, the sign black. With bit 4 off
+(`RAC2_MRP_WORLD_RESIDENT=3`) the state check is as before: levels 1 and 7 to 2,800, the same every vsync. EE memory (levels 1 and 7,
+the default): the same as polish's.
+
+| level | 736ffd33 (chain b's ties) | 202c265b (the near shrubs) | VU1 stage, ms a frame (polish -> this, bits 1 2 4) |
+|---|---|---|---|
+| 1 | 0.81 -> 0.11 | 0.98 -> 0.39 | 10.49 -> 6.34 |
+| 7 | 1.35 -> 0.27 | 0.48 -> 0.00 | 11.51 -> 7.56 |
+| 4 | 1.08 -> 1.02 | 0.17 -> 0.15 | 13.32 -> 8.87 |
+
+(VU1 ms a vsync, `RAC2_PASS_STATS=2400`, one run each.) Level 4's chain b keeps a class every frame that is seen only near the camera
+(never in chain a: not learnt), so its blocks before that one stay VU1's; templates for those from `world.mrpw`'s exported packets
+(by their content, as the native world finds its templates' geometry) would take them too.
+
+**Not done**: the tfrags' clipping program (2a1b011291666a63, image 5be2f08edb5dd722: the clip list's pieces, 0.29 ms of VU1 a vsync on
+level 1) still runs on VU1 -- its pieces would need a tfrag start of the plain program's (their form: near or far) and their view as
+the plain program's, neither found yet. The ties' blocks before a frame's last VU1 block (above) and the classes seen only near the
+camera too. The templates are learnt at a class's first sight, not at the level's load: the class keys hold the frame's texture
+addresses, which the level's data do not.
 
 **Checked** (`RAC2_MRP_WORLD_STATE_CHECK=1`, `RAC2_MRP_WORLD_STATE_TFRAG=1`, `RAC2_MRP_WORLD_STATE_SHRUB6=1`, `RAC2_MRP_WORLD_RESIDENT=3`
 against `=0`, every primitive and record per vsync, the scripted run): levels 1, 7, 21 and 22 to vsync 2,800 (level 21 also to 3,310), level 4 to 2,400 -- **the same, every vsync**. Taken whole by the walk
