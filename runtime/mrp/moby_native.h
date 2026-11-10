@@ -166,7 +166,7 @@ struct MobyNativeCounts {
     std::atomic<uint64_t> past_skipped{0}, other_skipped{0};  // (of no_part: a skipped moby's chunks past its parts, and between them)
     std::atomic<uint64_t> repeats{0};  // (chunks drawn natively as a part sent again: of native)
     // (clipping chunks drawn from the chain's vertices, moby_direct.h: not of native; with a vertex outside the B+650 box; with triangles culled)
-    std::atomic<uint64_t> clip_data{0}, clip_clipped{0}, clip_culled{0};
+    std::atomic<uint64_t> clip_data{0}, clip_clipped{0}, clip_culled{0}, clip_backface{0};  // (and with back faces culled, moby_direct.h)
 };
 MobyNativeCounts& moby_native_counts();
 void moby_native_report();

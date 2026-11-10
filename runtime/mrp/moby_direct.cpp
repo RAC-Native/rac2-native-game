@@ -250,6 +250,33 @@ bool moby_direct_on() {
     return on;
 }
 
+namespace {
+std::mutex g_cull_mu;
+std::unordered_map<uint64_t, std::shared_ptr<const std::vector<uint8_t>>> g_cull;
+}  // namespace
+
+void moby_direct_learn_cull(uint64_t key, std::shared_ptr<const std::vector<uint8_t>> rule) {
+    if (key == 0 || rule == nullptr) return;
+    std::lock_guard<std::mutex> lock(g_cull_mu);
+    g_cull.emplace(key, std::move(rule));
+}
+
+const std::vector<uint8_t>* moby_direct_cull(uint64_t key) {
+    static std::unordered_map<uint64_t, const std::vector<uint8_t>*> mine;  // (the game's thread's copy, as known()'s)
+    const auto at = mine.find(key);
+    if (at != mine.end()) return at->second;
+    std::lock_guard<std::mutex> lock(g_cull_mu);
+    const auto it = g_cull.find(key);
+    if (it == g_cull.end()) return nullptr;
+    mine.emplace(key, it->second.get());
+    return it->second.get();
+}
+
+bool moby_direct_backface_on() {
+    static const bool on = std::getenv("RAC2_MRP_MOBYS_BACKFACE") != nullptr && std::atoi(std::getenv("RAC2_MRP_MOBYS_BACKFACE")) != 0;
+    return on;
+}
+
 bool moby_direct_clip_on() {
     static const bool on = std::getenv("RAC2_MRP_MOBYS_CLIP_DIRECT") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBYS_CLIP_DIRECT")) != 0;
     return on;
@@ -412,11 +439,16 @@ uint32_t moby_direct_chain(uint32_t tadr) {
         // vertices as 0x00e's are, as 0x00a draws them (moby_direct_clip_on), when its winding never culls by facing; else the generated
         // program clips it on VU1 -- the chunk handed on as the chain has it, the VU1 stage's cursor set before it as the moby's mark and
         // its starts before would have left it)
-        if (start == 0x00a && ch.kind == kDirectData && (!moby_direct_clip_on() || static_cast<int16_t>(dt->winding) >= 0)) {
+        const bool backface = static_cast<int16_t>(dt->winding) >= 0;  // (0x00a culls its back faces: its rule learnt, or VU1's)
+        // (RAC2_MRP_MOBYS_CULL_CHECK=1, testing: every such chunk handed on to VU1, its rule checked against the run's there)
+        static const bool cull_check = std::getenv("RAC2_MRP_MOBYS_CULL_CHECK") != nullptr;
+        const std::vector<uint8_t>* rule = backface && moby_direct_backface_on() && !cull_check ? moby_direct_cull(key) : nullptr;
+        if (start == 0x00a && ch.kind == kDirectData && (!moby_direct_clip_on() || (backface && rule == nullptr))) {
             if (++g_stats.why[8], m->has_ram_head()) return refuse(10, tadr);  // (part_of_chunk's index blocks seen: VU1's own)
             item.resize(item_before);
             entries = entries_before;
-            const uint32_t cur[8] = {2, 1, 0, 0, next_part, i, 0, 0};
+            const uint64_t lk = backface && moby_direct_clip_on() && (moby_direct_backface_on() || cull_check) ? key : 0;  // (to learn its rule from)
+            const uint32_t cur[8] = {2, 1, 0, 0, next_part, i, static_cast<uint32_t>(lk), static_cast<uint32_t>(lk >> 32)};
             const size_t at = item.size();
             item.resize(at + 32);
             std::memcpy(item.data() + at, cur, 32);
@@ -427,6 +459,7 @@ uint32_t moby_direct_chain(uint32_t tadr) {
         // (a clipping chunk drawn from the chain's vertices: VU1's memory as before, when VU1 drew it -- its positions and colours unpacked
         // there, which a moby after it through VU1 reads for a vertex its part does not send, MobyNativeSlot::kFromMemory)
         const bool clip_data = start == 0x00a && ch.kind == kDirectData;
+        if (clip_data && backface) ch.cull = reinterpret_cast<uintptr_t>(rule);
         if (clip_data) {
             if (m->has_ram_head()) return refuse(10, tadr);  // (part_of_chunk's index blocks seen: VU1's own, as before)
             add_vif(chunk_tags[static_cast<size_t>(pos_tag)]);
