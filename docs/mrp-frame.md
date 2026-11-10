@@ -733,3 +733,12 @@ the generated port's counters on level 21):
 primitives: the starts left are 0x00e's, the mobys through VU1 and the effects sent through the moby program), VU1 in all 7.54 ->
 4.91 ms; the profiler (host frames 2,401 .. 3,000, four runs each, the machine shared): the VU1 stage 14.0 -> 11.9 ms, the MRP reader
 13.8 -> 11.3 ms, the game's code the same (9.8 / 9.7 against 10.4 / 9.8 in the two pairs run alone). More in docs/mrp-performance.md.
+
+**The moby hand port against the generated one with the skinning skipped** (`RAC2_VU1_HAND_VERIFY=1`, asked 2026-11-10: 14,446 of
+121,949 runs differ on polish b054b6c). Level 1 to vsync 1,500: 527 of 1,958 starts at 0x00e differ, in kicks and VU1 memory only (vi
+and the kept vf the same) -- every one a skipped moby's part: the hand port writes `fill_unwritten`'s fixed pattern (position i:
+i x 16, i x 48, 1000 + i x 8; colour 0x80) where the never-written vertices are, before its template, and the generated program runs on
+the bytes VU1's memory held. With the skinning run (`RAC2_MOBY_SKIP=0`, or `RAC2_RENDERER=replica`) 0 of 1,958 differ. Not a fault: the
+pattern is there so that the template is made as with written vertices (stale ones are often degenerate, and their marked runs were
+refused); nothing drawn reads them (the native draw skins the part on the GPU), and VU1's memory is not the EE's (EE memory and the
+pictures above the same).

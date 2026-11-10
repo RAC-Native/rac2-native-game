@@ -1,6 +1,8 @@
 // The moby program's draw without clipping (docs/mrp.md): VU1, program 7cd6461a1108d0ef (micro images 06ed22432b54ec4b /
 // 9292219a28496d1b), start 0x00e (B 0x25c .. 0x399, the end 0x0e5 .. 0x0ed). Proved by RAC2_VU1_HAND_VERIFY=1 against the
-// generated port of the original.
+// generated port of the original -- with the skinning run (RAC2_MOBY_SKIP=0, or the replica's frame): with it skipped, a skipped
+// moby's part gets fill_unwritten's fixed pattern in place of its vertices, never written, before the template (level 1 to vsync
+// 1,500: 527 of 1,958 runs differ, in those positions and colours and the packets made from them; 0 with the skinning run).
 //
 // A moby is sent to VU1 as chunks. A chunk (at B = XTOP - 0x164 in the program's addressing) holds:
 //
