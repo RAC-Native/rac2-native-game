@@ -8,8 +8,8 @@ layout(push_constant) uniform Push {
     vec4 uProj;    // the projection's centre (x, y) and its scale (x, y: pixels of uDepth a unit of tangent), w along the view's axis
     vec4 uParam;   // radius (units), strength, bias (the cosine a tap must pass), the pyramid's last level
     vec4 uParam2;  // the bounce (0 to 1), the blur's depth weight, level 0's texel (1 / width, 1 / height)
-    vec4 uLin;     // the depth's scale (kMrpDepth), unused, level 0's size (width, height)
-    vec4 uBlur;    // (the blur) its step in uSrc's uv (x, y), the mobys' share (unused), 0
+    vec4 uLin;     // the depth's scale (kMrpDepth), (the blur) 1 at the occlusion's size, level 0's size (width, height)
+    vec4 uBlur;    // (the blur) its step in uSrc's uv (x, y), the mobys' share (unused), 1 the upsample
 };
 const float kSky = 60000.0;
 // a point of the view is ray(uv) * t: the ray through uv (affine on the screen, its z 1), t its distance along the view's axis
