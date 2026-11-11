@@ -1666,3 +1666,19 @@ alpha 0 .. 128: opaque where its triangle's three vertices are at 128, faded tow
 - the ambient occlusion (an option; its passes read and write at the memory's speed, fewer taps change the picture);
 - level 8's mobys: at vsync 4,800 a cutscene's ship and mountains (mobys) shade 16 million fragments from 16,000 triangles (1.8 a pixel),
   layers of closed meshes drawn in the game's order; culling their back faces or reordering them is not exact.
+
+## The game thread, eighth round (native-update, 2026-11-11)
+
+On polish 926c4f2, levels 1, 2, 3, 4, 6, 7, 9 (the 2D session the others): docs/native-update.md, "Eighth round". The mobys'
+skinning on the game thread cheaper, the same results, behind `RAC2_MRP_SKIN_FAST` (1 by default; 0 as before): the parts' packets
+decoded once and kept while their bytes are the same, `skin_packet` and `light_colour` on four lanes, the lighting's lengths four
+vertices at a time. Checked call by call against the scalar code (`RAC2_MRP_SKIN_CHECK=1` / `2`: none different in 262,144 packets and
+33.5 million lightings on level 2); EE memory at 3,000 .. 5,000 and the 49 pictures the same as polish 926c4f2's on all seven levels.
+
+moby_skin_record 0.976 -> 0.643 ms a vsync on level 2 (one binary, back to back), about 7 % of the thread. Vsyncs a second (one binary,
+old and new alternated twice, host frames 4,201 .. 5,400, load 4 .. 9): level 2 111.5 -> 126.7, level 1 87.2 -> 96.4, level 3 84.3 ->
+86.8, level 9 100.2 -> 109.5.
+
+What is left on these levels' game thread: the skinning still 13 .. 20 % (its packets' memcmp, skin_packet4, the shadow records), the
+DMA end handler's world walk (`world_direct_chain` 6 .. 20 %: each class's data compared once a walk, no repeats to save), the VIF1
+copy (4 .. 8 %), the world's passes and the classes' update code, `particles_draw` 2.7 % on level 1 alone.
