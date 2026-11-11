@@ -306,6 +306,21 @@ void gs_unlocked(F&& f) {
 
 void race_tex_check(uint64_t tex0);  // (RAC2_RACE_CHECK) a texture decoded again: its bytes
 
+// (RAC2_MRP_READER_FAST, 1 by default: the MRP reader's -- the GS stage's thread's -- cheaper ways, each beside the one it replaces;
+// 0 the ones before, docs/mrp-performance.md "The MRP reader (round 7)")
+bool reader_fast() {
+    static const bool on = std::getenv("RAC2_MRP_READER_FAST") == nullptr || std::atoi(std::getenv("RAC2_MRP_READER_FAST")) != 0;
+    return on;
+}
+// (a line asked for to be written: held by this core alone when it comes -- __builtin_prefetch's write hint is prefetcht0 without
+// -mprfchw, a shared line written then asks the other core again)
+inline void prefetch_w(const void* p) {
+#if defined(__x86_64__) || defined(__i386__)
+    asm volatile("prefetchw %0" : : "m"(*static_cast<const char*>(p)));
+#else
+    __builtin_prefetch(p, 1, 3);
+#endif
+}
 class DrawStage {
 public:
     enum Kind : uint32_t { kPrim, kUpload, kStore, kVsync };
@@ -1067,9 +1082,39 @@ public:
         // DrawStage -- come back to its own list, no lock: the lock a take and a give were 14 % of that thread on level 1)
         const std::thread::id me = std::this_thread::get_id();
         std::thread::id none;
-        owner_.compare_exchange_strong(none, me, std::memory_order_relaxed);
+        // (RAC2_MRP_READER_FAST: the owner set once; the locked exchange each take waited for the copies' stores before it, 3 % of
+        // the MRP reader on level 1)
+        if (!reader_fast() || owner_.load(std::memory_order_relaxed) == none) owner_.compare_exchange_strong(none, me, std::memory_order_relaxed);
         mrp::TieDraw* d = nullptr;
-        if (owner_.load(std::memory_order_relaxed) == me) {
+        if (owner_.load(std::memory_order_relaxed) == me && reader_fast()) {
+            // (RAC2_MRP_READER_FAST: taken oldest first, from head_ on. Each take's record was a miss -- last read by the drawing's
+            // thread --, a fifth of the MRP reader on level 1; the coming ones' lines are asked for now, to be written, well ahead (the
+            // takes come one after another): the sixteenth one's record, the eighth one's colours' first lines, its record asked for
+            // eight takes ago. Newest first, as before, the ones given back in a burst every 256 records went on top of those asked for)
+            if (head_ == local_.size()) {
+                local_.clear();
+                head_ = 0;
+                std::lock_guard<std::mutex> lock(m_);
+                local_.swap(shared_);
+            }
+            if (head_ < local_.size()) {
+                d = local_[head_++];
+                const size_t n = local_.size() - head_;
+                if (n >= 16) {
+                    const char* r = reinterpret_cast<const char*>(local_[head_ + 15]);
+                    for (size_t b = 0; b < sizeof(mrp::TieDraw); b += 64) prefetch_w(r + b);
+                }
+                if (n >= 8) {
+                    const char* c = reinterpret_cast<const char*>(local_[head_ + 7]->col.data());
+                    if (c != nullptr)
+                        for (size_t b = 0; b < 512; b += 64) prefetch_w(c + b);
+                }
+                if (head_ >= 4096 && 2 * head_ >= local_.size()) {  // (the taken ones' slots let go)
+                    local_.erase(local_.begin(), local_.begin() + static_cast<std::ptrdiff_t>(head_));
+                    head_ = 0;
+                }
+            }
+        } else if (owner_.load(std::memory_order_relaxed) == me) {
             if (local_.empty()) {
                 std::lock_guard<std::mutex> lock(m_);
                 local_.swap(shared_);
@@ -1090,19 +1135,23 @@ public:
         } else {  // (emptied here, where it is written next anyway, not when given back: one cache miss for it, not two)
             std::vector<uint32_t> col = std::move(d->col), mv = std::move(d->mv);
             std::vector<float> gq = std::move(d->group_q);
+            std::vector<const mrp::TieDraw*> batch;
+            if (reader_fast()) batch = std::move(d->batch);  // (a batch's first's storage kept too: it was freed and made again)
             *d = mrp::TieDraw{};
             col.clear();
             mv.clear();
             gq.clear();
+            batch.clear();
             d->col = std::move(col);
             d->mv = std::move(mv);
             d->group_q = std::move(gq);
+            d->batch = std::move(batch);
         }
         return TieDrawPtr(d, TieDrawBack{this});
     }
     void put(mrp::TieDraw* p) {
         if (std::this_thread::get_id() == owner_.load(std::memory_order_relaxed)) {
-            if (local_.size() < 65536) local_.push_back(p);
+            if (local_.size() - head_ < 65536) local_.push_back(p);
             else delete p;
             return;
         }
@@ -1112,6 +1161,7 @@ public:
     }
     std::atomic<std::thread::id> owner_{};  // (the first to take one)
     std::vector<mrp::TieDraw*> local_;  // (the owner's thread only)
+    size_t head_ = 0;  // (RAC2_MRP_READER_FAST: local_'s first not taken yet; 0 otherwise)
     std::mutex m_;
     std::vector<mrp::TieDraw*> shared_;  // (given back on another thread)
 };
@@ -1136,6 +1186,27 @@ void tie_col_alpha(mrp::TieDraw& d) {
     }
     d.col_alpha = lo | hi << 8;
 }
+// (RAC2_MRP_READER_FAST) the alphas' lowest | highest << 8 of `n` colours, read where they come from, before they are copied: the
+// copy then reads them from the cache, and the copied colours are not read again (their second read, tie_col_alpha's, was 16 % of
+// the MRP reader on level 1 -- the copy's large stores had left them out of the cache)
+uint32_t col_alpha_of(const uint32_t* c, size_t n) {
+    __m128i lo4 = _mm_set1_epi32(-1), hi4 = _mm_setzero_si128();
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {  // (bytewise: each colour's alpha its lane's top byte)
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(c + i)), b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(c + i + 4));
+        lo4 = _mm_min_epu8(lo4, _mm_min_epu8(a, b));
+        hi4 = _mm_max_epu8(hi4, _mm_max_epu8(a, b));
+    }
+    alignas(16) uint32_t l[4], h[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(l), _mm_srli_epi32(lo4, 24));
+    _mm_store_si128(reinterpret_cast<__m128i*>(h), _mm_srli_epi32(hi4, 24));
+    uint32_t lo = std::min(std::min(l[0], l[1]), std::min(l[2], l[3])), hi = std::max(std::max(h[0], h[1]), std::max(h[2], h[3]));
+    for (; i < n; ++i) {
+        lo = std::min(lo, c[i] >> 24);
+        hi = std::max(hi, c[i] >> 24);
+    }
+    return lo | hi << 8;
+}
 
 TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     static uint64_t serial = 0;
@@ -1154,6 +1225,15 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     const size_t nv = std::min(in->t->verts.size(), static_cast<size_t>(qwc - 5) * 4);
     // (the colours copied, only the ones past the record's zeroed: the whole vector filled first was a tenth of the reader's samples)
     const uint32_t* src = reinterpret_cast<const uint32_t*>(d + 5 * 16);
+    if (reader_fast()) {
+        const size_t nt = in->t->verts.size();
+        uint32_t a = col_alpha_of(src, nv);
+        if (nv < nt) a &= 0xff00u;  // (the zeroed ones past the record's: alpha 0)
+        in->col_alpha = nv == 0 ? (nt == 0 ? 255u : 0u) : a;
+        in->col.assign(src, src + nv);
+        in->col.resize(nt, 0);
+        return in;
+    }
     in->col.assign(src, src + nv);
     in->col.resize(in->t->verts.size(), 0);
     tie_col_alpha(*in);

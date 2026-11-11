@@ -1181,3 +1181,82 @@ round 5) -- the same within the load's noise, the first pair's gap not.
 
 The drawing thread no longer binds any level: levels 1 and 12 (+25 %, +16 %) are now bound by the MRP reader, 17 by the VU1 stage,
 21 by the GPU. The game's thread binds 2, 3, 5, 6, 7, 9, 26; the GPU the rest. No level slower.
+
+## The MRP reader (2026-11-11, round 7)
+
+After round 6 the MRP reader (the GS stage's thread: the GIF data read, the uploads, the world's records made into primitives and
+handed to the drawing thread) bound levels 1 and 12. Its samples (`RAC2_SAMPLE_PROF`, `RAC2_SAMPLE_THREAD="MRP reader"`,
+`RAC2_SAMPLE_CLOCK=cpu`, from vsync 4,000 to 5,420), polish 82a3265:
+
+| | level 1 | level 12 |
+|---|---|---|
+| a tie record's colours' alpha range (`tie_col_alpha`, over the colours just copied) | 16 % | 18 % |
+| a tie record taken from the pool (`TieDrawPool::get`: the record's first touch, its emptying; the owner's locked exchange) | 12 % | 13 % |
+| the colours' copy into the record | 3 % | 3 % |
+
+So close to a third of the thread was getting each world instance's record ready (`tie_get`), and most of that waited for memory:
+- **the colours read twice**: once by the copy (the stage's buffer, written by the VU1 stage's thread), then again for their alpha
+  range -- the copy's large stores had left them out of the cache. The loop is already vectorised; the time is the reads.
+- **the pool's records cold**: a record comes back to the pool once the drawing thread has drawn it, so its lines are in that core's
+  cache, and the take writes every one of them. Newest first, the take always found the record most recently drawn.
+- **the pool's owner set by a locked exchange at every take**: a full fence, waiting for the copy's stores before it.
+
+The cuts (`RAC2_MRP_READER_FAST=0`: the code before):
+- the alpha range read from the stage's buffer before the copy (`col_alpha_of`: SSE2, the bytes' min / max, eight colours a step):
+  the copy then reads them from the cache, and the copied colours are not read again;
+- the pool taken oldest first (`head_`), so the records to come are known: the sixteenth one's lines asked for to be written
+  (`prefetchw`: `__builtin_prefetch`'s write hint is a plain `prefetcht0` without `-mprfchw`, and a shared line written asks the other
+  core again), the eighth one's colours' first lines; newest first, the records given back in a burst every 256 went on top of those
+  asked for, and the prefetch found nothing (measured: no change);
+- the owner set once (a load, then the exchange only while none); a batch's first record keeps its list's storage;
+- a texture decode's counts on a cache line of their own (`new_tex_image`: `make_shared` put them beside the image's first fields,
+  which the drawing thread reads for each primitive);
+- the world's batches' mip levels (`Gs::mip_level_c`): `mip_level`'s arithmetic with TEX1's fields worked out once a group, no memo (a
+  batch's instances' Qs differ: it seldom hit). The same level as `mip_level` for 10,000,000 random TEX1 / Q pairs.
+
+Tried and left out: the drawing thread's item slots prefetched to be written four ahead (the move into them, `Primitive::operator=`,
+did not change).
+
+What the thread does now (level 1, its samples): the world's batches made into primitives 29 % (`tie_batch_flush`: their groups'
+states, mip levels, textures, handing on), the 2D's GIF data read 26 % (`Reader::emit` 21 %: the textures at the kick, the wide
+picture's rules, handing on), the uploads 7 %, the records taken 8 % (the prefetches do not hide all of it: `prefetch_w` shows the
+eighth record's read).
+
+The series: per level polish 82a3265 then this branch, back to back, 5120 x 1440, the scripted pad. The MRP reader's CPU time is its
+samples (0.5 ms each) over vsyncs 4,001 .. 5,420 (Aranos to 6,620); the profiler's figures (ms a host frame) and vsyncs a second over
+host frames 4,201 .. 5,400 (Aranos 6,001 .. 6,600):
+
+| level | MRP reader CPU (ms a vsync) | MRP reader busy (ms a host frame) | vsyncs a second | drawing | GPU | game | VU1 stage |
+|---|---|---|---|---|---|---|---|
+| 1 | 4.56 -> 3.76 (-18 %) | 8.90 -> 7.34 | 59.4 -> 60.3 | 14.27 -> 13.57 | 10.17 -> 10.14 | 8.33 -> 8.63 | 5.46 -> 5.65 |
+| 12 | 3.75 -> 2.90 (-23 %) | 7.09 -> 5.60 | 63.6 -> 63.6 | 12.11 -> 12.26 | 9.34 -> 9.36 | 7.42 -> 7.63 | 4.65 -> 4.61 |
+| 7 | 2.69 -> 2.35 (-13 %) | 5.11 -> 4.36 | 68.1 -> 67.4 | 11.35 -> 11.15 | 8.17 -> 8.22 | 6.54 -> 6.94 | 4.91 -> 5.24 |
+| 4 | 3.92 -> 3.32 (-15 %) | 7.91 -> 6.75 | 57.0 -> 56.4 | 14.53 -> 14.89 | 11.03 -> 11.11 | 9.77 -> 9.24 | 7.58 -> 7.81 |
+| 21 | 2.91 -> 2.89 (-1 %) | 5.68 -> 5.57 | 67.1 -> 67.0 | 11.76 -> 11.83 | 8.59 -> 8.57 | 6.56 -> 6.59 | 5.76 -> 5.80 |
+| 22 | 3.10 -> 2.55 (-18 %) | 6.79 -> 5.56 | 52.1 -> 52.3 | 12.34 -> 12.27 | 12.90 -> 12.83 | 6.06 -> 6.10 | 5.74 -> 5.65 |
+| Aranos | 1.53 -> 1.51 (-1 %) | 3.33 -> 3.35 | 71.9 -> 71.9 | 9.43 -> 9.56 | 7.76 -> 7.78 | 5.74 -> 5.50 | 4.41 -> 4.33 |
+
+The thread's own time fell 18 % on level 1 and 23 % on level 12, 13 .. 18 % on levels 4, 7 and 22; levels 21 and Aranos draw few
+world batches (the same). The vsyncs a second did not move in this series: over these host frames (the scripted pad's scenes past
+4,200) the MRP reader is not the busiest -- 8.9 ms of level 1's 16.8 ms host frame, the drawing thread's 14.3 (its waits for the
+GPU's slots included) --, every level ran at 52 .. 72 vsyncs a second, and the machine was loaded (load 3.5 .. 5, two other
+sessions' log readers spinning at 150 % of a core). Where the reader binds (polish's figures for host frames 2,401 .. 3,000: level 1
+at 75.8, level 12 at 79.0, the reader at 92 / 94 %), its 1.6 / 1.5 ms less a host frame is what there is to win.
+
+Checks, against polish 82a3265:
+- EE memory on levels 1 and 7 at vsyncs 3,000, 3,600, 3,900: the same, packet buffers included, but for the memory card
+  directory's dates (36 bytes at 0x1c5281 ..: the host clock's time of the run).
+- The pictures, every 300 vsyncs from 4,200 (Aranos from 6,000): levels 1, 4, 12, 21, 22 and Aranos the same byte for byte (28 of
+  28). Level 7: 4 of 5 in the series; at 5,400 13 % of the pixels differed, by 1 .. 17 (the world's textured surfaces). Not
+  reproduced: this build run again three times with the series' variables and without, and three times with parts of
+  `RAC2_MRP_READER_FAST` off, gave polish's picture each time; polish's own build twice the same. Level 7 has differed between two runs
+  of one build before ("The mobys on the MRP reader", 3,600: 50 pixels).
+- `RAC2_MRP_READER_FAST=0`: level 7's pictures the same as polish's.
+
+Not done:
+- **The sky's overdraw** (as round 6: no fragment of a shell can be dropped without knowing what the world will cover -- the world's
+  edges blend with the sky --, and a depth-only pass of the world's opaque parts first would change the order of the depth writes the
+  sky and the effects test against).
+- **Handing the world's records to the drawing thread without a primitive each group**: the batches' primitives (29 % of the thread)
+  are built through the replica's registers, textures and the wide picture's rules, as the drawing thread expects them; a direct
+  path would be a new interface between the two threads.

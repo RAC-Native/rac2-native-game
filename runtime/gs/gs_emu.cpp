@@ -106,6 +106,18 @@ namespace {
 const bool g_no_tex_content = std::getenv("RAC2_NO_TEX_CONTENT") != nullptr;  // (testing) every stale texture decoded
 const bool g_tex_stats = std::getenv("RAC2_TEX_STATS") != nullptr;            // (testing) decodes and content hits
 uint64_t g_ts_dec = 0, g_ts_hit = 0;
+// (RAC2_MRP_READER_FAST, 1 by default, as rc_gpu.cpp's reader_fast: Gs::mip_level_c in tie_draw_batch; and) a decode's counts on a
+// cache line of their own: make_shared puts them beside the image's first fields, which the drawing's thread reads for each primitive,
+// so each count this thread took up or down asked the other core for the line (the counts' atomics, 4 % of the MRP reader on level 1)
+const bool g_reader_fast = std::getenv("RAC2_MRP_READER_FAST") == nullptr || std::atoi(std::getenv("RAC2_MRP_READER_FAST")) != 0;
+struct alignas(64) TexImageApart {
+    TexImage img;
+};
+std::shared_ptr<TexImage> new_tex_image() {
+    if (!g_reader_fast) return std::make_shared<TexImage>();
+    auto a = std::make_shared<TexImageApart>();
+    return std::shared_ptr<TexImage>(a, &a->img);
+}
 
 // 64-bit hash of n bytes (4 lanes of multiply-rotate over 8-byte words)
 uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t seed) {
@@ -590,7 +602,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
         std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels)\n", (unsigned long long)g_ts_dec,
                      (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20));
-    auto img = std::make_shared<TexImage>();
+    auto img = new_tex_image();
     img->id = ++tex_ids_;
     img->prev = s.img != nullptr ? s.img->id : 0;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
@@ -905,6 +917,38 @@ int Gs::mip_level(uint64_t tex1, float q) {
     LodMemo& mm = lod_memo_[lod_next_++ & 3];
     mm = {tex1, qb, level};
     return level;
+}
+
+Gs::LodConst Gs::lod_const(uint64_t tex1) {
+    LodConst c;
+    c.tex1 = tex1;
+    c.mxl = std::min(bits(tex1, 2, 3), 3u);
+    c.k = static_cast<float>(static_cast<int32_t>(bits(tex1, 32, 12) << 20) >> 20) / 16.0f;
+    c.two = mip_two(tex1);
+    c.fixed = bits(tex1, 0, 1) != 0;
+    c.scale = static_cast<float>(1u << bits(tex1, 19, 2));
+    return c;
+}
+int Gs::mip_level_c(const LodConst& c, float q) {  // (mip_level's steps, as they are there)
+    uint32_t qb;
+    std::memcpy(&qb, &q, 4);
+    auto lod_calc = [&](float qq) {
+        if (std::isnan(qq)) return 0.0f;
+        const float lod = c.fixed ? c.k : std::log2(1.0f / std::max(std::fabs(qq), 1e-20f)) * c.scale + c.k;
+        if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
+        return std::min(lod, static_cast<float>(c.mxl));
+    };
+    auto level_of_lod = [&](float lod) { return c.two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f)); };
+    const uint32_t ex = (qb >> 23) & 0xff;
+    if (c.fixed || ex < 62 || ex == 0xff) return level_of_lod(lod_calc(q));
+    const uint32_t mb = (qb & 0x7fffffu) | 0x3f800000u;
+    float m;
+    std::memcpy(&m, &mb, 4);
+    const float l2 = static_cast<float>(static_cast<int>(ex) - 127) + ((-0.34484843f * m + 2.02466578f) * m - 1.67487759f);
+    const float est = -l2 * c.scale + c.k;
+    const float edge = c.two ? est : est + 0.5f;
+    if (std::fabs(edge - std::nearbyint(edge)) < 0.01f * c.scale + 0.002f) return level_of_lod(lod_calc(q));
+    return level_of_lod(est <= 0.0f ? 0.0f : std::min(est, static_cast<float>(c.mxl)));
 }
 
 // TEX0 of mip level `level` (MIPTBP1's base / width, the size halved)
@@ -1293,15 +1337,21 @@ void Gs::tie_draw_batch(const mrp::TieDraw* dp, uint32_t start) {
         lv.assign(n, {0, 0});
         if (mip) {
             const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
+            const LodConst lc = lod_const(p.st.tex1);
             for (uint32_t i = 0; i < n; ++i) {
                 int lo = 0, hi = mxl;
                 double wlo, whi;
                 if (mrp::tie_w_bounds(*d.batch[i], g, wlo, whi)) {
                     const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;
                     const float qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
-                    lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
-                    hi = mip_level(p.st.tex1, qmin);
-                    if (mip_two(p.st.tex1)) ++hi;
+                    if (g_reader_fast) {
+                        lo = mip_level_c(lc, std::isfinite(qmax) ? qmax : 3.0e38f);
+                        hi = mip_level_c(lc, qmin);
+                    } else {
+                        lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
+                        hi = mip_level(p.st.tex1, qmin);
+                    }
+                    if (lc.two) ++hi;
                 }
                 lv[i] = {lo, hi};
             }
