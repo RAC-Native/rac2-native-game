@@ -647,6 +647,77 @@ the pictures would change by the GPU's 8-bit weights), and the second half wants
 **The leftovers** (templates at the level's load from `world.mrpw`, the classes seen only near the camera, the tfrags' clipping program
 2a1b0112): not done this round either; the reasons are those in "The ties and shrubs batched" above.
 
+## The VU1 stage on level 17, and the classes seen only near the camera (2026-11-11, seventh round)
+
+**What the VU1 stage spends on level 17** (polish 82a3265, the thread's own CPU time sampled, `RAC2_SAMPLE_CLOCK=cpu`, vsyncs 3,200
+.. 4,200; each sample to the first of these its stack holds): the mobys' native path 74 % (`moby_put` -- the records to the reader --,
+`direct_run`, `skin_into`, `moby_groups_q`, the copies and the templates' maps: runtime/mrp/moby_*, the mobys' own code), the generated
+VU1 programs 8.6 %, the VIF's commands 6.7 %, the walk's tfrag tags 2.3 %, the hand ports 2.0 %. The programs by their own frames:
+3da36d8b (the moby program's second range) 3.7 %, 2a1b0112 (the tfrags' clipping program) 2.3 %, 6d1a5829 (the second range of
+736ffd33, chain b's) 1.6 %, 202c265b 0.7 %. `RAC2_PASS_STATS` (vsyncs 3,000 .. 4,500) agrees: all VU1 programs 1.48 ms a vsync, the
+moby program 0.94 of it, 2a1b0112 0.14, 736ffd33 0.12. So no VU1 program binds the stage; the mobys' path does, and the mobys' session
+has it.
+
+**The tfrags' clipping program** (2a1b011291666a63, image 5be2f08edb5dd722, start 0x002; read with a disassembly of the image): its
+input is the plain program's piece as it is -- the header, the view at +5 .. +8, the constants at 0x290 --, and its emitter is the plain
+program's far form (0x652) line for line, but for two things: the texture coordinates' bias from the piece (`+1.w` of the vertex info's
+base) instead of the constants' (`vf2.z`), and a triangle with a vertex past the guard band is not given ADC but clipped -- the four
+pipeline slots branch (0x11e, 0x144, 0x16a, 0x190) to a Sutherland-Hodgman clipper (0x2c0 .. 0x387: the six planes through a jump table
+at 0x373, the polygon in buffers at 0x3ce .., a stack at 0x3f8) that kicks its own packet. It already runs as the generated port's
+fast form (basic blocks); an exact hand port (the far emitter of `tfrag_mrp.cpp` and ~300 instructions of the clipper, with the
+status flags it tests and Q's latency) would save part of its 0.14 ms a vsync on level 17 (0.03 .. 0.08 on levels 1, 4, 7, 21: the
+table in docs/mrp.md). Drawing its pieces as the plain far records with the GPU clipping them instead takes it off VU1 whole, but
+`mrp_tfrag.comp` puts the vertices out divided by w and drops a triangle past the guard band (ADC): the pieces would need the clip
+vector out and the GPU's clipping, and the pictures would change where they are drawn (the nearest ground). Neither done.
+
+**The classes seen only near the camera** (`RAC2_MRP_TIE_B_LEARN`, 1 by default, with `world_resident_mode` bit 4). A
+`world_tie_chain_b` block (the clipping program 736ffd33c9602310) is drawn with chain a's template of its class, known under the same
+key; a class that never shows in chain a was never learnt -- chain b's program has no hand port to learn from --, so its blocks, and
+the blocks before them in chain b, stayed on VU1 (level 4: chain b taken whole in 0 of 512 frames). Such a class is now learnt on the
+VU1 stage from its own class part:
+- at chain a's first block the walk tells the VU1 stage to keep a copy of its VU1 (`Stage::kTieSnap`): chain a's program
+  (884397c4944830c3) and its constants loaded. Chain b's setup overwrites those constants (its viewport, 10 quadwords at 0x3c6), and
+  the passes between the two chains load other programs, so the copy is taken there;
+- a chain b block of a class not known sends its class part in chain a's form -- its tags' codes and data without the clipping
+  program's REF (V4-8 at 0x01e), as its key is made (`Stage::kTieLearn`, a few tries a key);
+- the VU1 stage replays it on a copy of that copy: the unpacks, start 0x004 (an E-bit NOP behind a jump out of the port's range: its
+  VIF part only -- the generated port's resolver would look in VU1's own micro memory, which holds another program then), the class
+  start 0x006 / 0x008 (chain a's program's generated port); then the instance draw's first steps (`vu1_tie_learn`, src/game/vu1_tie.cpp:
+  the output buffers swapped, the end markers moved, the lists walked, the template built and interned as `vu1_tie_instance` does),
+  nothing drawn. The template is known under the walk's key from then on (`world_direct_learn`), and the next frames take the block
+  whole as any chain b block of a known class: its rows turned to the GS's by chain b's viewport, the GPU clipping it.
+
+`RAC2_MRP_TIE_B_LEARN=2` (testing) learns so the classes chain a taught too and compares: level 4 to vsync 3,010, 175 classes learnt
+from chain b's class part, the same template as chain a's every time (the templates are interned: the same pointer), 75 learnt that
+chain a never showed. `RAC2_MRP_TIE_B_LEARN=0` is the path before.
+
+Level 4 (`RAC2_PASS_STATS=2400`, vsyncs 2,400 .. 3,010): chain b taken whole in 508 of 512 frames (0 before); 736ffd33's VU1 time 0.89 ->
+0.01 ms a vsync (135 -> 2.4 runs), its GS replica 0.40 -> 0.00; all VU1 programs 3.95 -> 3.13 ms.
+
+**Pictures** (2560 x 720 at 32:9, every 300 vsyncs, an empty memory card) against polish 82a3265: levels 1 (2,400 .. 3,600) and 17
+(2,400 .. 4,200) the same byte for byte; level 4 the same with the switch at 0, and with it on the same at 3,000 .. 3,600 and off at
+2,400 and 2,700 in 8.4 and 9.2 % of the pixels, 0.05 and 0.07 % by more than 8 -- all of them on the rock wall at the right edge, a
+chain b class now drawn as a record and clipped by the GPU (the wall's texels and edges, as for chain b's classes chain a taught: "The
+near-camera variants" above); level 17 at 4,500 0.18 % (a tie at the bottom right, by 56 at most); level 22 at 3,600 0.14 % (the top
+ten rows: the camera against a tie wall). Level 22 at 2,700 (18 % of the pixels, by 6 at most, spread over the whole picture) and
+Aranos at 6,300 (1.8 %, by 2 at most) differed once and were the same on a second run of the new binary (and the base's twice): the
+run's, not the change's. EE memory on levels 1, 7, 22 at 2,200, 2,500, 2,700: the same.
+
+**Vsyncs a second** (5120 x 1440, the scripted pad, base / new interleaved, two pairs, load 3 .. 4): level 4 88.6 / 88.5 and 91.0 /
+90.0 -- the GPU binds it (95 %); its VU1 stage 8.74 -> 7.69 and 8.57 -> 8.08 ms a frame. Level 17, host frames 1,801 .. 3,000: 112.8 /
+106.0 and 109.3 / 108.2; 3,301 .. 4,500: 138.4 / 139.7 and 136.9 / 137.7 -- the GPU binds it on these runs too (90 .. 99 %), its VU1
+stage the same (4.6 .. 7.1 ms; 736ffd33 0.12 -> 0.01 ms a vsync, `RAC2_PASS_STATS` from 3,000). Levels 1 and 7 within the noise
+(85.6 / 82.7, 87.2 / 86.7; 86.5 / 88.5, 86.0 / 81.8).
+
+**Not done**: the templates at the level's load (`world.mrpw`'s exported packets): the class keys hold the frame's texture addresses,
+so a template made at load has no key to be found by -- the replay above needs the class part as the frame sends it. The tfrags'
+clipping program: above. Chain a's blocks before a blended tie (the sequence MSCAL 0x004, MSCALF 0x00c, a CNT, MSCAL 0x00e, read from
+the image: 0x00c writes five quadwords of GS state -- the blending -- into both output buffers, i.e. into the packet the class before
+left there, and 0x00e rewrites an instance's colours' alpha and runs the instance draw on that class) stay VU1's: the blended draw is
+the previous class's, so that class must be in VU1's memory. On level 4 chain a was taken whole in 225 of 512 frames: 17 kept off by a class not learnt yet, the other 270
+by a blended tie (the tie program's instance draw 1,418 runs a vsync, 1.63 ms of VU1); a record of the previous class's template with those five
+quadwords patched in (another template, interned) and the colours' alpha rewritten would take them too.
+
 ## The tie cull against the original (the port checker's 148 of 300)
 
 `RAC2_PORT_CHECK=world_tie_cull` on level 1 (the scripted pad, `RAC2_LOD=0`, an empty memory card: the level from vsync ~2,100)
