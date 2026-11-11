@@ -1447,3 +1447,56 @@ builds): read the gaps, not the levels against round 6's table.
 
 The MRP reader binds no level now (1 and 12 moved to the game's thread), the VU1 stage none (17 moved to the drawing thread). Under this
 load the game's thread binds most levels; the GPU the fast ones and 22.
+
+## Level 22's GPU frame, the sky's hidden triangles (measured, not kept), what is left (2026-11-11, eighth round)
+
+**Level 22's GPU frame** (polish 926c4f2, `RAC2_GPU_PASSES`, vsyncs 4,201 .. 4,800, 5120 x 1440, ms a vsync, two runs; in brackets the
+pass against the 3D's untextured clear of the same run, whose work is fixed -- the GPU's clocks move with the load):
+
+| pass | level 22 | level 25 | level 8 |
+|---|---|---|---|
+| all | 10.3 .. 11.2 | 4.6 .. 4.8 | 6.8 |
+| the world's ties and shrubs | 2.57 .. 2.82 (5.3 .. 5.6) | 0.12 (0.27) | 0.29 (0.63) |
+| the sky | 2.01 .. 2.15 (4.0 .. 4.3) | 0.94 .. 1.0 (2.0 .. 2.3) | 0.77 (1.69) |
+| the ambient occlusion | 1.80 .. 1.93 (3.6 .. 3.9) | 1.44 .. 1.50 (3.1 .. 3.4) | 1.69 (3.71) |
+| the self-copy, the display's copy | 1.29 .. 1.41 | 1.21 .. 1.25 | 1.25 |
+| the clear, the alpha pass | 0.70 .. 0.82 | 0.43 .. 0.49 | 0.67 |
+| the mobys | 0.54 .. 0.58 (1.1 .. 1.2) | 0.20 .. 0.21 (0.45) | 1.05 (2.30) |
+| the effects, the other VU1 programs | 0.55 .. 0.60 | 0.10 | 0.41 |
+
+The 890M runs these at its memory's speed: the clear writes 7.4 million pixels' colour and depth in 0.45 .. 0.5 ms; the sky's 35 million
+blended fragments on level 22 (3.8 a pixel) take 2.0 .. 2.2 ms, at the same rate a fragment as the clear's. What is left to cut is the
+fragments themselves.
+
+**The sky's shells on level 22** (a probe of each shell's state, vsyncs 3,000 .. 4,300): eight shells, each a primitive, all textured
+(modulate, TCC), blended (Cs - Cd) As + Cd, writing no depth into the 24-bit 3D (its alpha not stored); five textures, three of them
+opaque (every texel's alpha 0x80), two with clear texels. The last shell covers the whole screen with an opaque texture, its vertices'
+alpha 0 .. 128: opaque where its triangle's three vertices are at 128, faded towards its edges.
+- **A shell's triangle wholly under a later shell's opaque triangles not drawn** (commit 85c5384, reverted by 66263b2:
+  `RAC2_MRP_SKY_CULL`, `runtime/mrp/sky_native.cpp` `sky_cull`). A fragment of As 128 through (Cs - Cd) As + Cd writes Cs whatever was there, so every pixel
+  the hidden triangle would write is written again. Which triangles: GS pixels (x / w), tiles of 8 x 8; a tile is covered when it, grown by
+  0.05 of a GS pixel on every side (past the GPU's rounding of the vertices), lies in the union of the later shells' opaque triangles --
+  each cut away from it, convex pieces, until nothing is left (pieces under 1e-9 square GS pixels: the rounding along an edge two of them
+  share, which the GPU fills from one or the other) --; a triangle is dropped when every tile its box meets is covered. Only triangles that
+  write no depth are dropped, only states whose As-128 fragments write their colour whatever is there make the cover (no blend or that one,
+  every colour bit written, the alpha test passing 128, no DATE), and no triangle with a vertex at w <= 0 takes part. Level 22: 2 .. 4 % of
+  the sky's triangles (7,000 .. 16,000 of 400,000 in 600 vsyncs) -- the earlier shells' triangles are large and most reach under the last
+  shell's faded border. Exact: EE memory on levels 1 and 7 (3,000, 3,600) and the 15 pictures at 5120 x 1440 (levels 1, 4, 11, 22 at
+  3,600 .. 4,200, Aranos 6,000 .. 6,600) the same as polish 926c4f2's. But not worth it, two pairs per level interleaved (load 7 .. 8),
+  vsyncs 4,201 .. 4,800: level 22's sky 4.07 -> 3.97 times the clear (about 0.05 ms), levels 25 and 8 nothing, while the MRP reader's
+  thread, which builds the sky's primitives, took 0.4 .. 1.0 ms more a vsync (level 22 7.75 -> 8.78 ms, level 25 1.89 -> 2.25, level 8
+  1.83 -> 2.31). Reverted.
+
+**Tried, not kept** (the pictures the same, nothing measured):
+- the sky's fragments of As 0 discarded (a blend (A - B) As + Cd writing no depth nor alpha leaves the pixel as it is): the sky's pass the
+  same -- its time is the blend's reads and writes of the fragments that are not clear;
+- the ambient occlusion's multiply onto the target not drawn where its factor is exactly 1 (the sky, nothing occluded): the upsample the
+  same, 0.46 ms on level 22, 0.31 .. 0.34 on level 25.
+
+**Not done**:
+- the world's ties and shrubs, level 22's largest pass: the world session's notes (docs/mrp-world.md) rule out early depth for the
+  discarding draws, near-to-far order and a depth pre-pass, and leave the textures (GPU mips change the picture) and the second AFAIL
+  half open;
+- the ambient occlusion (an option; its passes read and write at the memory's speed, fewer taps change the picture);
+- level 8's mobys: at vsync 4,800 a cutscene's ship and mountains (mobys) shade 16 million fragments from 16,000 triangles (1.8 a pixel),
+  layers of closed meshes drawn in the game's order; culling their back faces or reordering them is not exact.
