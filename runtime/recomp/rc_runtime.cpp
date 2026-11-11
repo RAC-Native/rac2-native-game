@@ -138,6 +138,7 @@ struct Registry {
     const ImageDesc* overlay = nullptr;  // the overlay whose functions are in the table
     bool overlay_dirty = true;
     std::vector<uint8_t> overlay_sample;  // sampled() of the overlay when it was identified
+    uint32_t gen = 1;  // moved at each change of the table (lookup's cache)
 };
 Registry& reg() {
     static Registry r;
@@ -163,6 +164,7 @@ void install(const ImageDesc* d, bool on) {
         }
         r.table[(a - kCodeLo) / 4] = on ? f : nullptr;
     }
+    ++r.gen;
 }
 
 bool matches(const ImageDesc* d) {
@@ -267,11 +269,28 @@ std::vector<Site> same_sites(const char* image, uint32_t addr) {
 
 void overlay_changed() { reg().overlay_dirty = true; }
 
+// (lookup) the last functions found, by address: the table (8 MB) is read at random, a miss in the caches each call (1 % of the
+// game's thread). An entry holds while the table is the same (Registry::gen). RAC2_LOOKUP_CACHE=0: none.
+struct LookupSlot {
+    uint32_t addr = 0, gen = 0;
+    Fn f = nullptr;
+};
+thread_local LookupSlot t_lookup[1024];
+const bool g_lookup_cache = [] {
+    const char* e = std::getenv("RAC2_LOOKUP_CACHE");
+    return e == nullptr || e[0] != '0';
+}();
+
 Fn lookup(uint32_t addr) {
     Registry& r = reg();
     if (addr >= kCodeLo && addr < kCodeHi && (addr & 3) == 0) {
         if (addr >= kOverlayLo && r.overlay_dirty) identify_overlay();
-        if (Fn f = r.table[(addr - kCodeLo) / 4]) return f;
+        LookupSlot& slot = t_lookup[(addr >> 2) & 1023];
+        if (slot.addr == addr && slot.gen == r.gen && g_lookup_cache) return slot.f;
+        if (Fn f = r.table[(addr - kCodeLo) / 4]) {
+            slot = {addr, r.gen, f};
+            return f;
+        }
         if (addr >= kOverlayLo && !r.overlay_dirty) {  // (the overlay was replaced without a FlushCache)
             identify_overlay();
             if (Fn f = r.table[(addr - kCodeLo) / 4]) return f;

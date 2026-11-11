@@ -19,6 +19,10 @@
 #include <csignal>
 #include <ctime>
 #include <execinfo.h>
+#include <setjmp.h>
+#include <unwind.h>
+#include <signal.h>
+#include <ucontext.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #define RAC2_SAMPLE_PROF_OK 1
@@ -37,11 +41,44 @@ std::string g_path;
 timer_t g_timer{};
 std::uint64_t g_from = 0;
 std::atomic<std::uint64_t> g_samples{0}, g_dropped{0};
+volatile bool g_in_handler = false;  // (on_fault: the fault inside the unwinder's walk)
+volatile std::uintptr_t g_at_rip = 0, g_at_rsp = 0;  // (on_fault) where the sample interrupted the thread
+// A walk that faults (a place whose unwind table is wrong: GCC's CFI misses an epilogue's `add rsp` the scheduler moved before a
+// tail call's compare, Stage::put's at +0x1fe8a4e6 in round 7's build) is dropped: on_fault jumps back into on_signal
+sigjmp_buf g_walk_jb;
+std::atomic<std::uint64_t> g_faulted{0};
+bool g_fault_stop = false;  // (RAC2_SAMPLE_FAULT_STOP=1: stop at a walk's fault, the frames it reached printed)
+// the walk's frames as it goes (on_fault prints those it reached)
+void* volatile g_walk[kDepth];
+volatile int g_walk_n = 0;
+_Unwind_Reason_Code walk_one(_Unwind_Context* ctx, void*) {
+    if (g_walk_n >= kDepth) return _URC_END_OF_STACK;
+    g_walk[g_walk_n] = reinterpret_cast<void*>(_Unwind_GetIP(ctx));
+    g_walk_n = g_walk_n + 1;
+    return _URC_NO_REASON;
+}
+int walk(void** frames) {  // (backtrace's walk, its frames kept as they are found)
+    g_walk_n = 0;
+    _Unwind_Backtrace(walk_one, nullptr);
+    const int n = g_walk_n;
+    for (int i = 0; i < n; ++i) frames[i] = g_walk[i];
+    return n;
+}
 
-void on_signal(int, siginfo_t*, void*) {
+void on_signal(int, siginfo_t*, void* ucv) {
     if (vsyncs_total() < g_from) return;
     void* frames[kDepth];
-    const int n = backtrace(frames, kDepth);
+    g_at_rip = static_cast<std::uintptr_t>(static_cast<const ucontext_t*>(ucv)->uc_mcontext.gregs[REG_RIP]);
+    g_at_rsp = static_cast<std::uintptr_t>(static_cast<const ucontext_t*>(ucv)->uc_mcontext.gregs[REG_RSP]);
+    if (sigsetjmp(g_walk_jb, 1) != 0) {  // (on_fault: the walk faulted)
+        g_in_handler = false;
+        g_faulted.fetch_add(1, std::memory_order_relaxed);
+        g_dropped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    g_in_handler = true;
+    const int n = walk(frames);
+    g_in_handler = false;
     const std::size_t at = g_used.load(std::memory_order_relaxed);
     if (at + 1 + static_cast<std::size_t>(n) > g_buf.size()) {
         g_dropped.fetch_add(1, std::memory_order_relaxed);
@@ -51,6 +88,37 @@ void on_signal(int, siginfo_t*, void*) {
     for (int i = 0; i < n; ++i) g_buf[at + 1 + static_cast<std::size_t>(i)] = reinterpret_cast<std::uintptr_t>(frames[i]);
     g_used.store(at + 1 + static_cast<std::size_t>(n), std::memory_order_relaxed);
     g_samples.fetch_add(1, std::memory_order_relaxed);
+}
+
+// A fault while sampling (testing: the sampler's runs end with a segfault now and then): where, on stderr, before the default action.
+// On a stack of its own (sigaltstack on the sampled thread), the executable's offsets beside the addresses (addr2line -e the binary).
+extern "C" char __executable_start;
+void on_fault(int sig, siginfo_t* si, void* ucv) {
+    const auto* uc = static_cast<const ucontext_t*>(ucv);
+    const auto base = reinterpret_cast<std::uintptr_t>(&__executable_start);
+    const auto rip = static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
+    char b[200];
+    const int n = std::snprintf(b, sizeof b, "[sample] signal %d at %p: rip %lx (+%lx), rsp %lx, in the sampler's handler %d\n", sig, si->si_addr,
+                                static_cast<unsigned long>(rip), static_cast<unsigned long>(rip - base),
+                                static_cast<unsigned long>(uc->uc_mcontext.gregs[REG_RSP]), g_in_handler ? 1 : 0);
+    if (n > 0) (void)!write(2, b, static_cast<std::size_t>(n));
+    if (g_in_handler && !g_fault_stop) siglongjmp(g_walk_jb, 1);
+    if (g_in_handler) {  // (the sample's own place: the walk started there)
+        const int m = std::snprintf(b, sizeof b, "[sample] the sample interrupted rip %lx (+%lx), rsp %lx\n", static_cast<unsigned long>(g_at_rip),
+                                    static_cast<unsigned long>(g_at_rip - base), static_cast<unsigned long>(g_at_rsp));
+        if (m > 0) (void)!write(2, b, static_cast<std::size_t>(m));
+        for (int i = 0; i < g_walk_n; ++i) {
+            const auto ip = reinterpret_cast<std::uintptr_t>(g_walk[i]);
+            const int k = std::snprintf(b, sizeof b, "[sample]   frame %d: %lx (+%lx)\n", i, static_cast<unsigned long>(ip), static_cast<unsigned long>(ip - base));
+            if (k > 0) (void)!write(2, b, static_cast<std::size_t>(k));
+        }
+        signal(sig, SIG_DFL);
+        raise(sig);
+    }
+    void* frames[64];
+    backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
+    signal(sig, SIG_DFL);
+    raise(sig);
 }
 
 void write_out() {
@@ -72,8 +140,9 @@ void write_out() {
         out << "\n";
         i += 1 + n;
     }
-    std::fprintf(stderr, "[sample] %llu samples (%llu dropped) written to %s\n", static_cast<unsigned long long>(g_samples.load()),
-                 static_cast<unsigned long long>(g_dropped.load()), g_path.c_str());
+    std::fprintf(stderr, "[sample] %llu samples (%llu dropped, %llu of them walks that faulted) written to %s\n",
+                 static_cast<unsigned long long>(g_samples.load()), static_cast<unsigned long long>(g_dropped.load()),
+                 static_cast<unsigned long long>(g_faulted.load()), g_path.c_str());
 }
 }  // namespace
 
@@ -84,6 +153,7 @@ void sample_thread_named(const char* name) {
     if (std::strcmp(name, want != nullptr && *want != 0 ? want : "drawing") != 0 || g_started.exchange(true)) return;
     g_path = path;
     if (const char* f = std::getenv("RAC2_SAMPLE_FROM")) g_from = std::strtoull(f, nullptr, 10);
+    if (const char* f = std::getenv("RAC2_SAMPLE_FAULT_STOP")) g_fault_stop = f[0] == '1';
     g_buf.assign(kWords, 0);
     void* warm[4];
     backtrace(warm, 4);  // (the unwinder's library loaded now, not in the handler)
@@ -92,6 +162,17 @@ void sample_thread_named(const char* name) {
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, nullptr);
+    static std::vector<char> alt(256u << 10);
+    stack_t ss {};
+    ss.ss_sp = alt.data();
+    ss.ss_size = alt.size();
+    sigaltstack(&ss, nullptr);
+    struct sigaction fa {};
+    fa.sa_sigaction = on_fault;
+    fa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&fa.sa_mask);
+    sigaction(SIGSEGV, &fa, nullptr);
+    sigaction(SIGBUS, &fa, nullptr);
     struct sigevent ev {};
     ev.sigev_notify = SIGEV_THREAD_ID;
     ev.sigev_signo = SIGPROF;

@@ -2278,6 +2278,34 @@ void direct_key(uint64_t key) {
     g_gs_thread.put(Stage::kWorldKey, q, 1, 0);
 }
 
+// (testing, RAC2_VIF1_STATS=<vsyncs>) the VIF1 data the VU1 stage is handed (Stage::put's copies) by the chain tag's id and by where
+// they lie, quadwords a vsync, printed every <vsyncs> vsyncs
+void vif1_stats(const uint8_t* data, uint32_t qwc, long every) {
+    static uint64_t by_id[9], by_at[4], pieces = 0, from = kernel_vsyncs();
+    const uint32_t t = hw_dma_tag();
+    const uint8_t* ram = ee_detail::g_ram;
+    uint32_t w = 0;
+    if (t != 0 && (t & 0x80000000u) == 0) std::memcpy(&w, ram + (t & 0x01fffff0u), 4);
+    const uint32_t id = t != 0 && (t & 0x80000000u) == 0 ? (w >> 28) & 7 : 8;
+    by_id[id] += qwc;
+    const uint64_t at = data >= ram && data < ram + 0x2000000 ? static_cast<uint64_t>(data - ram) : ~0ull;
+    by_at[at == ~0ull ? 3 : at < 0x100000 ? 0 : at < 0x1000000 ? 1 : 2] += qwc;
+    ++pieces;
+    const uint64_t vs = kernel_vsyncs();
+    if (vs >= from + static_cast<uint64_t>(every)) {
+        const double n = static_cast<double>(vs - from);
+        std::fprintf(stderr, "[vif1] vsync %llu: %.0f pieces, KiB a vsync: refe %.0f cnt %.0f next %.0f ref %.0f refs %.0f call %.0f ret %.0f end %.0f "
+                     "untagged %.0f; below 1M %.0f, below 16M %.0f, above %.0f, outside %.0f\n",
+                     static_cast<unsigned long long>(vs), pieces / n, by_id[0] / n / 64, by_id[1] / n / 64, by_id[2] / n / 64, by_id[3] / n / 64,
+                     by_id[4] / n / 64, by_id[5] / n / 64, by_id[6] / n / 64, by_id[7] / n / 64, by_id[8] / n / 64, by_at[0] / n / 64,
+                     by_at[1] / n / 64, by_at[2] / n / 64, by_at[3] / n / 64);
+        std::memset(by_id, 0, sizeof by_id);
+        std::memset(by_at, 0, sizeof by_at);
+        pieces = 0;
+        from = vs;
+    }
+}
+
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
     world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x01ffffffu));
@@ -2298,6 +2326,8 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     moby_mark(data, qwc);
     if (d2_mark(data, qwc)) return;
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
+        static const long stats_every = std::getenv("RAC2_VIF1_STATS") != nullptr ? std::atol(std::getenv("RAC2_VIF1_STATS")) : 0;
+        if (stats_every > 0) vif1_stats(data, qwc, stats_every);
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
         g_tag_pending = false;

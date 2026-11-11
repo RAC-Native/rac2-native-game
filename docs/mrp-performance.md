@@ -1181,3 +1181,36 @@ round 5) -- the same within the load's noise, the first pair's gap not.
 
 The drawing thread no longer binds any level: levels 1 and 12 (+25 %, +16 %) are now bound by the MRP reader, 17 by the VU1 stage,
 21 by the GPU. The game's thread binds 2, 3, 5, 6, 7, 9, 26; the GPU the rest. No level slower.
+
+## The game thread, seventh round (native-update, 2026-11-11)
+
+On polish 82a3265, for the levels where the game's thread binds (2, 3, 5, 6, 7, 9, 26): docs/native-update.md, "Seventh round".
+Sampled from vsync 3,600 (the thread's CPU), what binds them is still the other sessions' code: the mobys' skinning
+(`moby_skin_all` 16 .. 30 %, the most on level 26; runtime/mrp's records and lighting most of it, its vectors' allocations 2 % more),
+the DMA end handler's world walk (`world_direct_chain` 5 .. 21 %, level 5 21 %, level 7 13 %), the world's passes (`world_tie_pass`
+5 .. 12 %, `world_shrub_pass` up to 10 % on level 6), the classes' update code (4 .. 11 %), and the VU1 stage's copy of the VIF1
+data (`Stage::put`, 5 .. 7 %: about 1.2 MB a vsync, three quarters of it REF tags' model data). Levels 7 and 26 have nothing of
+their own: 7 is the world's, 26 the mobys'. No generated function is above 1.5 % by its own time (`coll_moby_test` the most).
+
+Changed: the widened view's undo notes by page instead of a map of bytes (`RAC2_VIEW_UNDO_MAP=1`: as before), a cache of the
+dispatch's last 1,024 lookups (`RAC2_LOOKUP_CACHE=0`: none), the WAD unpacker native (`RAC2_GENERATED=wad_unpack`; it runs at loads,
+not in the frames), the VIF1 copy's size by tag printed with `RAC2_VIF1_STATS=<vsyncs>`; the sampler drops a walk that faults
+instead of crashing (`RAC2_SAMPLE_FAULT_STOP=1`: stops). Non-temporal stores for the VIF1 copy were tried and dropped (no cheaper:
+glibc's memcpy already skips the reads).
+
+The game thread's CPU, ms a vsync, one binary, old and new paths (level 2 back to back, level 26 an hour apart, load 3 .. 5):
+
+| | level 2 | level 26 |
+|---|---|---|
+| view_shadow | 0.055 -> 0.029 | 0.065 -> 0.035 |
+| rc::lookup (its own) | 0.028 -> 0.023 | 0.027 -> 0.018 |
+| the game thread | 2.88 -> 2.95 | 3.58 -> 3.54 |
+
+0.03 .. 0.04 ms a vsync, 1 % of the thread, below the runs' noise. Vsyncs a second (one binary, old and new alternated twice, host
+frames 4,201 .. 5,400, the mean of four blocks; blocks spread 10 .. 20 %): level 2 133.9 -> 139.3, level 26 106.7 -> 111.7, level 7
+116.2 -> 116.7, level 5 105.3 -> 105.2. EE memory and pictures: as polish's (docs/native-update.md).
+
+What would move these levels: the mobys' skinning records on the game thread (runtime/mrp: `moby_skin_record`, `skin_light` /
+`light_colour`, their vectors resized per record), the world walk in the DMA handler (runtime/mrp's `world_direct_chain`:
+`tie_parse` / `class_slot`, its memcmp 0.8 %), the world's culls and passes; and the VIF1 copy only if the EE's writes to the
+REF'd model data were tracked (or the game thread waited for the stage).
