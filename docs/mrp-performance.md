@@ -1000,3 +1000,63 @@ the alpha test's late depth 10 %; level 1's vertices 31 %, level 22's 5 %), read
 the GPU's clocks move with the machine's load. `RAC2_MRP_TIE_INDEXED` (the template groups' distinct references once, indexed draws)
 and `RAC2_MRP_TIE_VS_FAST` (tie.vert's world vertex without the GS's position): the pass 5 .. 11 % less on levels 1, 4, 7, nothing on
 11 and 22; pictures (levels 1, 4, 7, 11, 22) and EE memory (1, 7) the same; the drawing thread's CPU the same.
+
+## The drawing thread (2026-11-10, round 6)
+
+The drawing thread (`GsCore`, the Vulkan recording) bound levels 1, 12, 17 and 21 after round 5. Its samples (`RAC2_SAMPLE_PROF`,
+`RAC2_SAMPLE_THREAD=drawing`, `RAC2_SAMPLE_CLOCK=cpu`, from vsync 4,000; level 17 to 4,600), the polish build:
+
+| | level 1 | level 12 | level 17 | level 21 |
+|---|---|---|---|---|
+| `draw_inner`'s own | 24 % | 28 % | 27 % | 31 % |
+| `memcpy` (93 % of it in `tie_record`: the instances' colours into the GPU's buffer) | 23 % | 19 % | 16 % | 13 % |
+| `tie_record`'s own | 13 % | 10 % | 5 % | 3 % |
+
+The Vulkan calls themselves are small: `VkGsDevice::draw` (the state already bound skipped, the push constants compared) 0.6 % of
+the samples, `vkCmd*` and the driver's `ioctl` under 3 %. What costs is getting each world instance's record ready:
+- **the instances' records and colours, cold**: the GS stage writes them on its own thread; the drawing thread's first reads of
+  each (its colours' alpha range for the alpha test's halves, then the copy into the instances' buffer) waited for memory. The
+  `memcpy` was not the write: non-temporal stores into the write-combined buffer (`copy_wc`) moved the same samples into the copy,
+  and a prefetch of the instances ahead took them away.
+- **the destination alpha's rectangles** (round 5's `RAC2_MRP_DATE_BOX`): past 32, the pair whose box adds the fewest pixels joined,
+  a search over all pairs at every primitive that writes an alpha -- the world's thousands on the 3D, whose rectangle of low alphas
+  lives from one frame to the next: 8 % of the thread on level 1.
+
+The cuts (`RAC2_MRP_DRAW_FAST=0`: the code before; the pictures cannot change, none of them decides what is drawn):
+- a batch of instances prefetches the record 4 ahead and the colours 2 ahead (`draw_inner`'s batch loop), the alpha range's loop
+  the record 8 ahead;
+- the colours' alpha range in SSE2 (`col_alpha_range`: 16-bit lanes, four colours a step);
+- the copies of 256 bytes or more into the instances' buffer with non-temporal stores (`copy_wc`; one `sfence` before the slot's
+  submit);
+- a rectangle inside one already kept is not added; past 32 the new one joins its best partner, one pass.
+
+The drawing thread's CPU time (its samples on the thread's own clock, 0.5 ms each, over vsyncs 4,001 .. 5,420 -- level 17 to 4,600 --,
+`RAC2_MRP_DRAW_FAST=0` -> on, the same build back to back; the CPU clock does not grow with the other programs' load):
+
+| | level 1 | level 12 | level 17 | level 21 |
+|---|---|---|---|---|
+| ms a vsync | 6.70 -> 5.61 | 5.62 -> 3.87 | 2.62 -> 2.35 | 5.52 -> 3.37 |
+
+The profiler's wall-clock figures and vsyncs a second, host frames 4,201 .. 5,400 (level 17 3,601 .. 4,200), the same switch, another
+series: the machine was loaded (load 6 .. 10, rac1-native, rac3-native and builds beside the runs, the GPU shared), so these move by
+more than the change on level 1 -- where every thread, not only the drawing, ran slower in the second run of its pair:
+
+| level | drawing thread (ms a host frame) | vsyncs a second | GPU | game | MRP reader | VU1 stage |
+|---|---|---|---|---|---|---|
+| 1 | 18.71 -> 18.87 | 49.7 -> 44.3 | 11.38 -> 11.90 | 9.96 -> 11.06 | 9.91 -> 11.17 | 6.39 -> 6.92 |
+| 12 | 17.44 -> 13.95 | 49.6 -> 54.6 | 11.10 -> 10.20 | 9.89 -> 9.62 | 9.19 -> 8.19 | 5.79 -> 5.52 |
+| 17 | 3.65 -> 3.39 | 136.7 -> 136.2 | 5.88 -> 5.86 | 4.86 -> 4.99 | 3.21 -> 2.78 | 3.55 -> 3.80 |
+| 21 | 17.34 -> 14.33 | 52.9 -> 57.3 | 9.20 -> 9.16 | 8.84 -> 8.19 | 7.03 -> 6.94 | 7.18 -> 6.86 |
+| 7 | 14.54 -> 12.92 | 57.4 -> 57.0 | 8.93 -> 8.83 | 8.34 -> 8.49 | 6.19 -> 6.09 | 6.09 -> 6.30 |
+| 22 | 18.51 -> 16.67 | 44.2 -> 43.5 | 14.40 -> 14.75 | 8.70 -> 8.29 | 8.94 -> 9.36 | 7.59 -> 7.32 |
+
+The pictures: levels 1, 7, 12, 17 (vsyncs 4,200, 4,500), 21 and 22, every 300 vsyncs from 4,200: the same byte for byte.
+
+Not done:
+- **The sky's overdraw** (round 5's numbers stand: 0.35 .. 2.3 ms on the GPU, 2.5 .. 5.3 fragments a pixel). Its shells are drawn
+  first and blended, and the world's edges blend with them (the ties' ABE, the failing halves without depth): no fragment of a shell
+  can be dropped without knowing what the world will cover. Dropping only the shells' fully transparent fragments would not save
+  either: the cost is the shader's texture reads (the ambient occlusion's multiply skipped where it changes nothing was measured the
+  same, round 4).
+- **Recording in parallel**: the Vulkan calls are under 3 % of the thread; the time is the records' preparation, in order.
+
