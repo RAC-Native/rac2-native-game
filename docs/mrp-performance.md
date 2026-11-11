@@ -1447,3 +1447,58 @@ builds): read the gaps, not the levels against round 6's table.
 
 The MRP reader binds no level now (1 and 12 moved to the game's thread), the VU1 stage none (17 moved to the drawing thread). Under this
 load the game's thread binds most levels; the GPU the fast ones and 22.
+
+## The drawing thread: the world's ties instanced (2026-11-11, eighth round)
+
+Asked: the drawing thread (`GsCore`, the Vulkan recording), busiest on level 17 (80.9 fps, 96 %) and level 5 under load (91 %); the
+world's share of it. On polish 926c4f2, its own CPU time sampled (`RAC2_SAMPLE_THREAD=drawing`, `RAC2_SAMPLE_CLOCK=cpu`; level 17
+vsyncs 3,600 .. 4,590, level 5 2,400 .. 3,010), put on source lines (the first frame in gs_core.cpp / vk_gs_device.cpp):
+
+| | level 5 | level 17 |
+|---|---|---|
+| `draw_inner`'s own (each primitive's key, texture, state) | 28 % | 20 % |
+| the Vulkan calls with the driver under them: `vkCmdDrawIndexed` 9.7 %, `vkCmdBindPipeline` 3.6 %, `vkCmdBindDescriptorSets` 1.9 % | ~18 % | |
+| `tie_put_indexed` (each instance's refs and indices) | 10 % | 6 % |
+| the instances' colours copied (`tie_record`) | 8.7 % | 1.8 % |
+| `tie_base` / `tie_plan_ref`'s maps, and the template read cold | ~13 % | ~5 % |
+| `copy_wc` (on level 17 the mobys' occurrences: their path, not this round's) | 2 % | 13 % |
+
+Counted (`RAC2_MRP_TIE_STATS=1`, testing; vsyncs 2,400 .. 3,000): level 17 641 batch primitives a vsync (10 instances each), 298
+one-instance ones, 1,583 indexed draws; level 5 524 (7 each), 2,206, 2,757. Level 17's batches broken (`RAC2_GPU_STATS`): by the
+descriptor set (the texture) 5,700 times a vsync, by the pipeline 1,100, of 8,100 draws.
+
+**Kept** (each with its switch, 1 by default, 0 as before):
+- **The world's batch primitives drawn instanced** (`RAC2_MRP_TIE_INST`; shader `mrp_tie_inst.vert`, renderer `draw_instanced` /
+  `kGsPipeInst`): a batch primitive's instances become one word each -- their record -- in the slot's vertex chunk; the template
+  group's refs and indices are put once in two buffers kept across slots (emptied as the templates' buffer is), and the batch is one
+  `vkCmdDrawIndexed` with an instance count. An indexed batch is now a list of parts (its index ranges and instanced draws), drawn in
+  order with the first key and then with the second: the same order of halves as one range. One-instance primitives stay as they were
+  (merged into ranges: instanced, each would be a draw of its own).
+- **A template's place and refs kept in the template** (`RAC2_MRP_TIE_TPL_CACHE`): `tie_base` and `tie_plan_ref` no longer search their
+  maps for every primitive (the template's own fields, for the core that found them, with the templates' buffer's generation).
+
+**Measured** against polish 926c4f2 (5120 x 1440, base / new interleaved, two pairs; the profiler's host frames 2,401 .. 3,000, level
+17 3,301 .. 4,500; load 2.4 .. 5.4):
+
+| level | drawing thread, ms a frame | vsyncs a second | busiest |
+|---|---|---|---|
+| 5 | 7.31 -> 6.60, 6.75 -> 6.71 | 114.8 -> 117.7, 120.8 -> 130.0 | game / GPU |
+| 17 | 4.04 -> 3.71, 4.66 -> 3.65 | 141.2 -> 144.9, 137.5 -> 145.3 | GPU (94 .. 100 %) |
+| 1 | 9.11 -> 8.37, 9.11 -> 9.19 | 91.0 -> 91.7, 88.3 -> 81.4 | GPU / game |
+| 4 | 8.54 -> 7.45, 10.89 -> 10.52 | 93.4 -> 89.1, 78.9 -> 73.7 | GPU / game (95 %) |
+
+The drawing thread's time went down in 7 of 8 pairs; its CPU time alone (samples, 0.5 ms each, the same windows as above) moved by
+-3 .. -5 % on level 17 and within the noise on level 5 (4.05 -> 4.33, 4.41 -> 4.20 ms a vsync, load 7 .. 9). Level 4's vsyncs were
+lower in both pairs with the game's thread binding it (not touched here). Level 17's draws of the world went up by about 11 % (the
+ranges split where an instanced part comes between).
+
+**Checks**: the pictures (2560 x 720 at 32:9, every 300 vsyncs, an empty memory card) on levels 1, 4, 22 (2,400 .. 3,600), 17 (2,400 ..
+4,500) and Aranos (6,000 .. 7,800) the same as polish's, byte for byte, 34 of 34; level 4 with both switches at 0 too. EE memory on
+levels 1, 7, 22 at 2,200, 2,500, 2,700: the same.
+
+**What is left on the thread**: the draws themselves. With the texture breaking most batches, each draw's recording and the driver
+under it are about a fifth of the thread on level 5. A descriptor array alone would not merge them: the texture's own push constants
+(size, region, offset, mip levels, TEXA) change with it, so the batches would break on the push instead. They would need the texture's
+index per draw or per instance and its parameters read from a buffer in `gs_main.glsl` (shared with the 2D). Also left: each
+primitive's key and texture (`draw_inner`'s own 20 .. 28 %), the instances' colours copied from records the GS stage wrote on its own
+thread (cold), and the one-instance primitives' refs and indices.
