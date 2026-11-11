@@ -46,6 +46,9 @@ const std::uint32_t kMrpTieVert[] = {
 const std::uint32_t kMrpTieCheckVert[] = {
 #include "mrp_tie_check.vert.spv.inc"
 };
+const std::uint32_t kMrpTieInstVert[] = {
+#include "mrp_tie_inst.vert.spv.inc"
+};
 const std::uint32_t kMrpGsVert[] = {
 #include "mrp_gs.vert.spv.inc"
 };
@@ -171,8 +174,10 @@ public:
     }
     bool draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) override;
     bool draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) override;
+    bool draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const GsBuffer* ib, const GsBuffer* inst, std::uint32_t first, std::uint32_t count,
+                        std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) override;
     bool bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal);  // (draw's state: false, no pipeline)
-    VkBuffer bound_ibuf_ = VK_NULL_HANDLE;
+    VkBuffer bound_ibuf_ = VK_NULL_HANDLE, bound_vbuf1_ = VK_NULL_HANDLE;  // (vbuf1: binding 1, kGsPipeInst's instances)
     void present_copy(GsImage* target, GsImage* shown, std::int32_t sx, std::int32_t sy, std::int32_t w, std::int32_t h) override;
     void present_upload(GsImage* shown, const GsBuffer* src, std::uint64_t off) override;
     void read_image(GsImage* im, GsBuffer* dst) override;
@@ -223,6 +228,7 @@ private:
                    tie_vert_ = VK_NULL_HANDLE, early_frag_ = VK_NULL_HANDLE,
                    simple_frag_ = VK_NULL_HANDLE, simple_early_frag_ = VK_NULL_HANDLE;
     // (the MRP's frame) mrp_tie.vert, mrp_gs.vert (the depth from 1 / w), mrp_gsz.vert (from the GS's Z)
+    VkShaderModule mrp_tie_inst_vert_ = VK_NULL_HANDLE;  // (kGsPipeInst; none with RAC2_MRP_TIE_VERIFY)
     VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE, mrp_gsz_vert_ = VK_NULL_HANDLE;
     VkGsTfrag tfrag_;
     bool tfrag_on_ = false;
@@ -320,7 +326,7 @@ VkGsDevice::~VkGsDevice() {
     for (auto& [k, p] : pipes_)
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
-    for (VkShaderModule m : {vert_, frag_, fetch_frag_, dst_frag_, tie_vert_, early_frag_, simple_frag_, simple_early_frag_, mrp_tie_vert_, mrp_gs_vert_,
+    for (VkShaderModule m : {vert_, frag_, fetch_frag_, dst_frag_, tie_vert_, early_frag_, simple_frag_, simple_early_frag_, mrp_tie_vert_, mrp_tie_inst_vert_, mrp_gs_vert_,
                            mrp_gsz_vert_})
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
     if (sampler_) vkDestroySampler(dev_, sampler_, nullptr);
@@ -661,6 +667,12 @@ bool VkGsDevice::init_mrp(bool tie_verify, std::string& error) {
         error = "GS: the MRP frame's shaders";
         return false;
     }
+    if (!tie_verify) {  // (the instanced draws' vertex shader: RAC2_MRP_TIE_INST, gs_core.cpp)
+        sm.codeSize = sizeof kMrpTieInstVert;
+        sm.pCode = kMrpTieInstVert;
+        if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_tie_inst_vert_) != VK_SUCCESS) mrp_tie_inst_vert_ = VK_NULL_HANDLE;
+        caps_.instanced = mrp_tie_inst_vert_ != VK_NULL_HANDLE;
+    }
     caps_.mrp = true;
     caps_.ao = true;  // (its objects made at its first use: ao_init)
     caps_.present_view = true;  // (vk_renderer.cpp's picture.vert / picture.frag: GpuPicture::v1)
@@ -738,7 +750,7 @@ void VkGsDevice::begin_slot(int slot) {
     bound_pal_ = 0;
     bound_pipe_ = VK_NULL_HANDLE;
     bound_set_ = bound_fbset_ = VK_NULL_HANDLE;
-    bound_vbuf_ = bound_ibuf_ = VK_NULL_HANDLE;
+    bound_vbuf_ = bound_ibuf_ = bound_vbuf1_ = VK_NULL_HANDLE;
     push_valid_ = false;
     bound_sc_ = VkRect2D{};
     bound_cmp_ = bound_dwrite_ = -1;
@@ -1312,7 +1324,11 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     }
     const bool tie = (key & kGsPipeTie) != 0;
     VkPipelineShaderStageCreateInfo stages[2]{};
-    const VkShaderModule vs = (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_ : (key & kGsPipeMrp) != 0 ? (tie ? mrp_tie_vert_ : mrp_gs_vert_) : tie ? tie_vert_ : vert_;
+    const bool inst = tie && (key & kGsPipeMrp) != 0 && (key & kGsPipeInst) != 0;
+    const VkShaderModule vs = (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_
+                              : (key & kGsPipeMrp) != 0 ? (tie ? (inst ? mrp_tie_inst_vert_ : mrp_tie_vert_) : mrp_gs_vert_)
+                              : tie                     ? tie_vert_
+                                                        : vert_;
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
                  (key & kGsPipeFetch) != 0 ? fetch_frag_
@@ -1343,6 +1359,15 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     if (tie) {
         vi.vertexAttributeDescriptionCount = 1;
         vi.pVertexAttributeDescriptions = &tie_attr;
+    }
+    // (kGsPipeInst: binding 0 the vertices' refs, location 1; binding 1 the instances' records, location 0, one a draw's instance)
+    const VkVertexInputBindingDescription inst_bind[2] = {{0, 4, VK_VERTEX_INPUT_RATE_VERTEX}, {1, 4, VK_VERTEX_INPUT_RATE_INSTANCE}};
+    const VkVertexInputAttributeDescription inst_attr[2] = {{0, 1, VK_FORMAT_R32_UINT, 0}, {1, 0, VK_FORMAT_R32_UINT, 0}};
+    if (inst) {
+        vi.vertexBindingDescriptionCount = 2;
+        vi.pVertexBindingDescriptions = inst_bind;
+        vi.vertexAttributeDescriptionCount = 2;
+        vi.pVertexAttributeDescriptions = inst_attr;
     }
     auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1443,6 +1468,24 @@ bool VkGsDevice::draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBu
     }
     vkCmdDrawIndexed(cmd_, count, 1, first, 0, 0);
     passes_.draw(count);
+    return true;
+}
+
+bool VkGsDevice::draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const GsBuffer* ib, const GsBuffer* inst, std::uint32_t first, std::uint32_t count,
+                                std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) {
+    if ((k.pipe & kGsPipeInst) == 0 || !bind_draw(k, refs, pal)) return false;
+    const VkBuffer ibuf = vbuf(ib), b1 = vbuf(inst);
+    if (ibuf != bound_ibuf_) {
+        vkCmdBindIndexBuffer(cmd_, ibuf, 0, VK_INDEX_TYPE_UINT32);
+        bound_ibuf_ = ibuf;
+    }
+    if (b1 != bound_vbuf1_) {
+        const VkDeviceSize zero = 0;
+        vkCmdBindVertexBuffers(cmd_, 1, 1, &b1, &zero);
+        bound_vbuf1_ = b1;
+    }
+    vkCmdDrawIndexed(cmd_, count, ninst, first, vbase, first_inst);
+    passes_.draw(count * ninst);
     return true;
 }
 
