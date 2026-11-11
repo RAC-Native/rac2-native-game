@@ -1524,8 +1524,9 @@ Tried and left out (to not try them again):
 ## The VIF1 chain's REF data by address (2026-11-11, round 8)
 
 `Stage::put`'s copy of the VIF1 chain's data for the VU1 stage was 3 .. 4.5 % of the game thread on levels 12, 19, 21: about 1.2 MB a
-vsync, three quarters of it behind REF tags -- the levels' models (`RAC2_VIF1_STATS`, now with the REF data by 256 KB block of RAM: on
-level 12, 891 of 1,030 KiB a vsync in blocks no page of which the game wrote between vsyncs 4,200 and 4,800, 0xb80000 .. 0x12c0000).
+vsync, three quarters of it behind REF tags -- the levels' models (`RAC2_VIF1_STATS`; a one-off count of the REF data by 256 KB block of
+RAM against EE memory dumped at 4,200, 4,500, 4,800: on level 12, 891 of 1,030 KiB a vsync in blocks no page of which the game wrote,
+0xb80000 .. 0x12c0000).
 Non-temporal stores did not make the copy cheaper (round 7).
 
 **By address** (`RAC2_VIF1_REF_PTR`, 1 by default on Linux and macOS; 0: every piece copied as before; Windows: copied). A REF piece
