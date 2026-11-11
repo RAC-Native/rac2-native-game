@@ -119,6 +119,13 @@ struct TieTemplate {
     std::vector<uint32_t> group_tex;
     // (world_group_texture's, found once per group: the texture and its id; id UINT64_MAX not looked up yet. The drawing's thread only)
     mutable std::vector<std::pair<const void*, uint64_t>> group_tex_found;
+    // (the drawing thread's, src/render/gs/gs_core.cpp RAC2_MRP_TIE_TPL_CACHE: the GsCore that last found its plan's refs and its place
+    // in the templates' buffer, those two, and the buffer's generation the place is of -- its maps not searched for every primitive)
+    mutable const void* draw_ref_core = nullptr;
+    mutable const void* draw_ref = nullptr;
+    mutable const void* draw_base_core = nullptr;
+    mutable uint64_t draw_base_gen = 0;
+    mutable uint32_t draw_base = 0;
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)

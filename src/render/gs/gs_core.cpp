@@ -63,6 +63,15 @@ enum : std::uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, Z32 = 0x30, Z2
 std::uint32_t bits(std::uint64_t v, int lo, int n) { return static_cast<std::uint32_t>((v >> lo) & ((1ull << n) - 1)); }
 
 // (the drawing thread's own costs: RAC2_MRP_DRAW_FAST=0 the code before, testing)
+// RAC2_MRP_TIE_TPL_CACHE (1 by default; 0 as before): a template's place in the templates' buffer and its plan's refs kept in the
+// template (TieTemplate::draw_base / draw_ref) for the core that found them, not looked up in tie_bases_ / tie_refs_ per primitive
+bool tie_tpl_cache() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_TPL_CACHE");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
 bool draw_fast() {
     static const bool on = [] {
         const char* e = std::getenv("RAC2_MRP_DRAW_FAST");
@@ -446,6 +455,13 @@ private:
         return e == nullptr || std::atoi(e) != 0;
     }();
     std::uint64_t tie_tpl_emptied_ = 0, st_tie_tpl_empties_ = 0;
+    std::uint64_t tie_tpl_gen_ = 1;  // (tie_bases_'s: one more each time it is emptied -- TieTemplate::draw_base_gen)
+    // (this core in TieTemplate::draw_ref_core / draw_base_core: a number of its own, not its address -- a core made later at the same
+    // address must not find the earlier one's)
+    const void* const core_id_ = [] {
+        static std::atomic<std::uintptr_t> next{1};
+        return reinterpret_cast<const void*>(next.fetch_add(1));
+    }();
     static constexpr std::uint64_t kTieTplEvery = 120;
     struct TieGroupRef {
         std::uint32_t first = 0, n = 0;  // (first in vref, n triangles)
@@ -455,12 +471,28 @@ private:
         std::vector<TieGroupRef> groups;
         std::vector<std::uint32_t> vref[2];  // (0 gouraud, 1 flat: vertex | colour vertex << 16)
         std::vector<std::uint32_t> uref[2], uidx[2];  // (each group's distinct refs, first seen first; per triangle vertex its ref's place)
+        // (RAC2_MRP_TIE_INST) uref and uidx in tie_iref_ / tie_iidx_ (their first word) while inst_gen is tie_inst_gen_
+        mutable std::uint64_t inst_gen = 0;
+        mutable std::uint32_t inst_ref[2] = {}, inst_idx[2] = {};
     };
+    // (RAC2_MRP_TIE_INST: the world's batch primitives drawn instanced -- their instances' records one word each in the slot's vertex
+    // chunk, the template group's refs and indices once in these two, kept across slots and emptied as tie_tpl_ is)
+    GsBuffer* tie_iref_ = nullptr;
+    GsBuffer* tie_iidx_ = nullptr;
+    std::uint64_t tie_iref_off_ = 0, tie_iidx_off_ = 0, tie_inst_gen_ = 1, tie_inst_emptied_ = 0;
+    bool tie_inst_full_ = false, tie_inst_failed_ = false;
+    static constexpr std::uint64_t kTieIrefBytes = 8u << 20, kTieIidxBytes = 16u << 20;
+    bool tie_inst() const;
+    bool tie_inst_place(const TiePlanRef& pr);
+    std::uint32_t* inst_words(std::uint32_t n, GsBuffer*& buf, std::uint32_t& first);
+    void record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase, std::uint32_t first_inst,
+                          std::uint32_t ninst);
     std::unordered_map<const void*, TiePlanRef> tie_refs_;
     const TiePlanRef& tie_plan_ref(const mrp::TieTemplate& t);
     std::uint64_t st_tie_why_[4] = {};  // (the type 9 primitives made triangles here: texture from a target, no room, cover, no record)
     std::uint64_t st_tie_cov_ = 0;  // (of those by tie.vert: with the coverage)
     std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
+    std::uint64_t st_tie_batches_ = 0, st_tie_batched_ = 0, st_tie_single_ = 0, st_tie_draws_ = 0;  // (RAC2_MRP_TIE_STATS: the world's batch primitives, their instances; one-instance ones; the indexed and instanced draws)
     std::uint64_t st_moby_native_ = 0;  // (the MRP's native mobys: chunks drawn so)
     std::uint64_t st_moby_cpu_checked_ = 0, st_moby_cpu_bad_ = 0;  // (RAC2_MRP_TIE_VERIFY: their vertices made on the CPU, checked)
     gs::Primitive one_;  // (draw_split: one triangle of a run)
@@ -560,6 +592,18 @@ private:
     // (an indexed batch: its indices from b_first_ in b_ibuf_, b_count_ of them, into b_buf_'s refs)
     bool b_indexed_ = false;
     GsBuffer* b_ibuf_ = nullptr;
+    // (an indexed batch's parts in order -- RAC2_MRP_TIE_INST: its instanced draws among its index ranges --, each drawn with the
+    // first key, then each with the second: the halves' order as one range's. inst nullptr: indices [first, first + count) of b_ibuf_)
+    struct BatchSeg {
+        const GsBuffer* inst = nullptr;
+        std::uint32_t first = 0, count = 0;
+        std::int32_t vbase = 0;
+        std::uint32_t first_inst = 0, ninst = 0;
+    };
+    std::vector<BatchSeg> b_segs_;
+    bool b_segs_on_ = false;  // (the batch has an instanced part: drawn by b_segs_)
+    bool add_instanced(const GsDrawKey& k1, const GsDrawKey* k2, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
+                       std::uint32_t first_inst, std::uint32_t ninst);
     std::vector<std::array<std::uint32_t, 256>> pals_;  // the CLUTs this slot pushes
     std::array<std::uint32_t, 256> t8_pal_{};                 // the last T8 CLUT read (draw), for its key:
     std::array<std::uint64_t, 3> t8_pal_key_ = {~0ull, 0, 0};  // the local memory's generation, CBP / CPSM, TEXA
@@ -748,11 +792,19 @@ void GsCore::begin_slot() {
     if (tie_tpl_full_ && tie_tpl_empty_on_ && serial_ >= tie_tpl_emptied_ + kTieTplEvery) {  // (the templates' buffer emptied: no slot draws from it now)
         dev_->wait_idle();
         tie_bases_.clear();
+        ++tie_tpl_gen_;
         tie_tpl_off_ = 0;
         tie_tpl_emptied_ = serial_;
         if (st_tie_tpl_empties_++ < 8) std::fprintf(stderr, "[%s] the ties' templates' buffer full: emptied\n", tag_);
     }
     tie_tpl_full_ = false;
+    if (tie_inst_full_ && serial_ >= tie_inst_emptied_ + kTieTplEvery) {  // (the instanced draws' refs and indices: as the templates')
+        dev_->wait_idle();
+        tie_iref_off_ = tie_iidx_off_ = 0;
+        ++tie_inst_gen_;
+        tie_inst_emptied_ = serial_;
+    }
+    tie_inst_full_ = false;
     s.tie_off = 0;
     s.tie_serial = 0;
     s.moby_skins.clear();
@@ -1515,6 +1567,21 @@ void GsCore::flush_batch() {
     }
     if (!batch_open_) return;
     batch_open_ = false;
+    if (b_indexed_ && b_segs_on_) {  // (RAC2_MRP_TIE_INST: its parts in order, the first key's, then the second's)
+        b_segs_on_ = false;
+        for (int h = 0; h < (b_two_ ? 2 : 1); ++h) {
+            const GsDrawKey& hk = h == 0 ? bk1_ : bk2_;
+            GsDrawKey ki = hk;
+            ki.pipe |= kGsPipeInst;
+            for (const BatchSeg& g : b_segs_)
+                if (g.inst == nullptr) {
+                    if (g.count != 0) record_indexed(hk, b_buf_, b_ibuf_, g.first, g.count);
+                } else {
+                    record_instanced(ki, g.inst, g.first, g.count, g.vbase, g.first_inst, g.ninst);
+                }
+        }
+        return;
+    }
     if (b_count_ == 0) return;
     if (b_indexed_) {
         record_indexed(bk1_, b_buf_, b_ibuf_, b_first_, b_count_);
@@ -1530,7 +1597,7 @@ void GsCore::record_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuff
     if (!rendering_) return;
     if (dev_->passes_on() && dev_->pass_key() != (pass_target_key() | pass_kind_ << 58)) dev_->pass_mark(pass_target_key() | pass_kind_ << 58, true);
     const std::uint32_t* pal = (k.pad >> 2) != 0 ? pals_[(k.pad >> 2) - 1].data() : nullptr;
-    if (dev_->draw_indexed(k, vb, ib, first, count, pal)) ++st_draws_;
+    if (dev_->draw_indexed(k, vb, ib, first, count, pal)) ++st_draws_, ++st_tie_draws_;
 }
 
 // (RAC2_MRP_TIE_INDEXED, 1 by default; 0: as before) the world's ties and shrubs drawn indexed: an instance's group as its distinct
@@ -1543,6 +1610,70 @@ bool GsCore::tie_indexed() const {
     return on && dev_->caps().indexed && !tie_verify_;
 }
 
+bool GsCore::tie_inst() const {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_INST");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on && !tie_inst_failed_ && dev_->caps().instanced && tie_indexed();
+}
+// the template's refs and indices in tie_iref_ / tie_iidx_ (false: no room, or the buffers could not be made)
+bool GsCore::tie_inst_place(const TiePlanRef& pr) {
+    if (pr.inst_gen == tie_inst_gen_) return true;
+    if (tie_iref_ == nullptr) {
+        tie_iref_ = dev_->make_buffer(GsBufferKind::Vertex, kTieIrefBytes);
+        tie_iidx_ = tie_iref_ != nullptr ? dev_->make_buffer(GsBufferKind::Index, kTieIidxBytes) : nullptr;
+        if (tie_iidx_ == nullptr) {
+            tie_inst_failed_ = true;
+            return false;
+        }
+    }
+    const std::uint64_t nr = (pr.uref[0].size() + pr.uref[1].size()) * 4, ni = (pr.uidx[0].size() + pr.uidx[1].size()) * 4;
+    if (tie_iref_off_ + nr > tie_iref_->size || tie_iidx_off_ + ni > tie_iidx_->size) {
+        tie_inst_full_ = true;
+        return false;
+    }
+    for (int f = 0; f < 2; ++f) {
+        pr.inst_ref[f] = static_cast<std::uint32_t>(tie_iref_off_ / 4);
+        std::memcpy(tie_iref_->ptr + tie_iref_off_, pr.uref[f].data(), pr.uref[f].size() * 4);
+        tie_iref_off_ += pr.uref[f].size() * 4;
+        pr.inst_idx[f] = static_cast<std::uint32_t>(tie_iidx_off_ / 4);
+        std::memcpy(tie_iidx_->ptr + tie_iidx_off_, pr.uidx[f].data(), pr.uidx[f].size() * 4);
+        tie_iidx_off_ += pr.uidx[f].size() * 4;
+    }
+    pr.inst_gen = tie_inst_gen_;
+    return true;
+}
+// room for `n` instances' words in the slot's vertex chunk: its buffer and the first word's place (nullptr: none; an open batch
+// flushed when the chunk is left)
+std::uint32_t* GsCore::inst_words(std::uint32_t n, GsBuffer*& buf, std::uint32_t& first) {
+    Slot& s = slots_[slot_i_];
+    const std::uint64_t bytes = static_cast<std::uint64_t>(n) * 4;
+    std::uint64_t start = (s.voff + 3) / 4 * 4;
+    if (!(s.vi < s.verts.size() && start + bytes <= s.verts[s.vi]->size)) {
+        flush_batch();  // (an open batch's refs are in the chunk left)
+        if (s.vi < s.verts.size()) ++s.vi;
+        s.voff = start = 0;
+        if (s.vi == s.verts.size()) {
+            GsBuffer* b = dev_->make_buffer(GsBufferKind::Vertex, kChunk);
+            if (b == nullptr) return nullptr;
+            s.verts.push_back(b);
+        }
+        if (bytes > s.verts[s.vi]->size) return nullptr;
+    }
+    buf = s.verts[s.vi];
+    first = static_cast<std::uint32_t>(start / 4);
+    s.voff = start + bytes;
+    return reinterpret_cast<std::uint32_t*>(buf->ptr + start);
+}
+void GsCore::record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase, std::uint32_t first_inst,
+                              std::uint32_t ninst) {
+    ensure_rendering();
+    if (!rendering_) return;
+    if (dev_->passes_on() && dev_->pass_key() != (pass_target_key() | pass_kind_ << 58)) dev_->pass_mark(pass_target_key() | pass_kind_ << 58, true);
+    const std::uint32_t* pal = (k.pad >> 2) != 0 ? pals_[(k.pad >> 2) - 1].data() : nullptr;
+    if (dev_->draw_instanced(k, tie_iref_, tie_iidx_, inst, first, count, vbase, first_inst, ninst, pal)) ++st_draws_, ++st_tie_draws_;
+}
 void* GsCore::add_units_indexed(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t nv, std::uint32_t ni, std::uint32_t*& idx, std::uint32_t& vbase) {
     Slot& s = slots_[slot_i_];
     constexpr std::uint32_t unit = 8;
@@ -1582,8 +1713,14 @@ void* GsCore::add_units_indexed(const GsDrawKey& k1, const GsDrawKey* k2, std::u
         b_unit_ = unit;
         b_first_ = static_cast<std::uint32_t>(s.ioff / 4);
         b_count_ = 0;
-    } else if (b_buf_ != s.verts[s.vi]) {  // (cannot be: the references' buffer of an open batch is the current one)
+        b_segs_.clear();
+        b_segs_on_ = false;
+    } else if (b_buf_ != s.verts[s.vi] || b_ibuf_ != s.idx[s.ii]) {  // (cannot be: the references' buffer of an open batch is the current one)
         return nullptr;
+    }
+    if (b_segs_on_) {  // (after an instanced part: a range of its own)
+        if (b_segs_.empty() || b_segs_.back().inst != nullptr) b_segs_.push_back({nullptr, static_cast<std::uint32_t>(s.ioff / 4), 0, 0, 0, 0});
+        b_segs_.back().count += ni;
     }
     s.voff = (s.voff + unit - 1) / unit * unit;
     vbase = static_cast<std::uint32_t>(s.voff / unit);
@@ -1743,6 +1880,36 @@ std::uint32_t GsCore::alpha_range(const gs::TexImage& t) {
 }
 
 // Room for `n` vertices of a primitive drawn with `k1` (and `k2`: AFAIL's other half), in the batch.
+// (RAC2_MRP_TIE_INST) an instanced draw in the indexed batch of the same keys (a new one if the open one is not), after its parts so far
+bool GsCore::add_instanced(const GsDrawKey& k1, const GsDrawKey* k2, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
+                           std::uint32_t first_inst, std::uint32_t ninst) {
+    Slot& s = slots_[slot_i_];
+    const bool same = batch_open_ && b_indexed_ && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
+                      (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(GsDrawKey)) == 0 && !two_exact_)) && s.vi < s.verts.size() &&
+                      b_buf_ == s.verts[s.vi];
+    if (!same) {
+        flush_batch();
+        if (s.vi >= s.verts.size()) return false;
+        batch_open_ = true;
+        b_indexed_ = true;
+        bk1_ = k1;
+        b_two_ = k2 != nullptr;
+        if (k2 != nullptr) bk2_ = *k2;
+        b_buf_ = s.verts[s.vi];
+        b_ibuf_ = s.ii < s.idx.size() ? s.idx[s.ii] : nullptr;
+        b_unit_ = 8;
+        b_first_ = static_cast<std::uint32_t>(s.ioff / 4);
+        b_count_ = 0;
+        b_segs_.clear();
+    }
+    if (!b_segs_on_) {  // (the batch's range so far its first part)
+        b_segs_.clear();
+        b_segs_.push_back({nullptr, b_first_, b_count_, 0, 0, 0});
+        b_segs_on_ = true;
+    }
+    b_segs_.push_back({inst, first, count, vbase, first_inst, ninst});
+    return true;
+}
 void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t n, std::uint32_t unit) {
     Slot& s = slots_[slot_i_];
     const std::uint64_t bytes = static_cast<std::uint64_t>(n) * unit;
@@ -1895,8 +2062,13 @@ void GsCore::draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p) {
 
 std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     if (t.moby) return 0;  // (a moby chunk's vertices: its record's)
+    const bool cache = tie_tpl_cache();
+    if (cache && t.draw_base_core == core_id_ && t.draw_base_gen == tie_tpl_gen_) return t.draw_base;
     auto it = tie_bases_.find(&t);
-    if (it != tie_bases_.end()) return it->second;
+    if (it != tie_bases_.end()) {
+        if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = it->second;
+        return it->second;
+    }
     const std::uint64_t bytes = t.verts.size() * 48;
     if (tie_tpl_off_ + bytes > tie_tpl_->size) {
         tie_tpl_full_ = true;
@@ -1920,13 +2092,19 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     const std::uint32_t base = static_cast<std::uint32_t>(tie_tpl_off_ / 16);
     tie_tpl_off_ += bytes;
     tie_bases_.emplace(&t, base);
+    if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = base;
     return base;
 }
 
 const GsCore::TiePlanRef& GsCore::tie_plan_ref(const mrp::TieTemplate& t) {
+    if (tie_tpl_cache() && t.draw_ref_core == core_id_) return *static_cast<const TiePlanRef*>(t.draw_ref);
     auto it = tie_refs_.find(&t);
-    if (it != tie_refs_.end()) return it->second;
+    if (it != tie_refs_.end()) {
+        if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &it->second;
+        return it->second;
+    }
     TiePlanRef& pr = tie_refs_[&t];
+    if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &pr;
     const mrp::TiePlan& pl = t.plan;
     pr.groups.resize(pl.groups.size());
     std::uint32_t total = 0;
@@ -3393,6 +3571,46 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
         const bool indexed = unit == 8 && tie_indexed();
         const int f = flat ? 1 : 0;
+        ++st_tie_batches_;
+        st_tie_batched_ += p.tie_n;
+        // (RAC2_MRP_TIE_INST) one instanced draw (two for both halves): per instance its record's word, the group's refs and indices the
+        // template's own -- the same triangles in the same order, instance after instance
+        GsBuffer* ibuf = nullptr;
+        std::uint32_t ifirst = 0;
+        std::uint32_t* iw = indexed && (k.pipe & kGsPipeMrp) != 0 && tie_inst() && tie_inst_place(pr) ? inst_words(p.tie_n, ibuf, ifirst) : nullptr;
+        if (iw != nullptr) {
+            std::uint32_t n = 0;
+            for (; n < p.tie_n; ++n) {
+                if (draw_fast() && n + 4 < p.tie_n) {
+                    const char* r = reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + n + 4]);
+                    _mm_prefetch(r, _MM_HINT_T0);
+                    _mm_prefetch(r + 64, _MM_HINT_T0);
+                }
+                if (draw_fast() && n + 2 < p.tie_n) {
+                    const mrp::TieDraw* e2 = p.tie->batch[p.tie_b0 + n + 2];
+                    const char* c = reinterpret_cast<const char*>(e2->col.data());
+                    const std::size_t nb = std::min<std::size_t>(e2->col.size() * 4, 512);
+                    for (std::size_t o = 0; o < nb; o += 64) _mm_prefetch(c + o, _MM_HINT_T0);
+                }
+                const std::uint32_t ib = tie_record(*p.tie->batch[p.tie_b0 + n], base);
+                if (ib == UINT32_MAX) break;
+                iw[n] = ib;
+            }
+            if (n != 0 && add_instanced(k, two ? &k2 : nullptr, ibuf, pr.inst_idx[f] + gr.first, nv, static_cast<std::int32_t>(pr.inst_ref[f] + gr.ufirst[f]),
+                                        ifirst, n))
+                st_tie_gpu_ += n;
+            else
+                n = 0;
+            if (n < p.tie_n) {  // (no room for a record: the rest one by one, as before)
+                gs::Primitive one = p;
+                one.tie_n = 1, one.tie_b0 = 0;
+                for (std::uint32_t bi = n; bi < p.tie_n; ++bi) {
+                    one.tie = p.tie->batch[p.tie_b0 + bi];
+                    draw_inner(gs, one);
+                }
+            }
+            return;
+        }
         for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
             const mrp::TieDraw* e = p.tie->batch[p.tie_b0 + bi];
             // (the instances ahead on their way -- their records and colours written by another thread, not in this core's caches: the
@@ -3454,6 +3672,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const TieGroupRef& gr = pr.groups[p.tie_group];
         const std::uint32_t n = gr.n, nv = 3 * n;
         const std::uint32_t unit = tie_unit();
+        st_tie_single_ += !d.t->moby;
         const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
         Slot& sl = slots_[slot_i_];
         const std::size_t chk0 = sl.tie_expect.size();
@@ -4126,6 +4345,15 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
         },
         [](std::uint64_t k) { return (k >> 63) == 0 ? 0 : ((k >> 24) & 0xfffff) * ((k >> 44) & 0x3fff); });
 
+    // (testing, RAC2_MRP_TIE_STATS=1) the world's ties and shrubs drawn by tie.vert, every 600 vsyncs: batch primitives, their instances,
+    // one-instance primitives, draws
+    static const bool tie_stats = std::getenv("RAC2_MRP_TIE_STATS") != nullptr;
+    if (tie_stats && vsyncs_ % 600 == 0) {
+        std::fprintf(stderr, "[%s] vsync %llu, the world's ties and shrubs over 600 vsyncs: %llu batch primitives (%llu instances), %llu of one instance; "
+                     "%llu draws in all\n", tag_, (unsigned long long)vsyncs_, (unsigned long long)st_tie_batches_, (unsigned long long)st_tie_batched_,
+                     (unsigned long long)st_tie_single_, (unsigned long long)st_tie_draws_);
+        st_tie_batches_ = st_tie_batched_ = st_tie_single_ = st_tie_draws_ = 0;
+    }
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
     if (vsyncs_ % 60 == 0) {  // (published for the debug tools; printed with RAC2_GPU_STATS)
