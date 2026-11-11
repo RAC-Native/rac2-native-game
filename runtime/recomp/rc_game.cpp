@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <cstdlib>
 #include <string>
@@ -377,6 +378,50 @@ std::map<uint32_t, ShadowPages> g_shadow_pages;
 std::vector<uint8_t> g_ram_copy;  // (learning)
 // the bytes the widened copies changed, by EE address (the scratchpad's at 0x70000000 ..): the 4:3 value, the widened
 std::map<uint32_t, std::pair<uint8_t, uint8_t>> g_undo;
+// The same bytes kept by page, a bit each (RAC2_VIEW_UNDO_MAP=1: the map above, as before): the map's nodes, one a byte the
+// copies changed, were most of view_shadow's time. The pages are kept once made, their bits cleared at the window's close.
+struct UndoPage {
+    uint32_t base = 0;
+    uint64_t has[kPage / 64] = {};
+    uint8_t was[kPage], now[kPage];
+};
+std::vector<std::unique_ptr<UndoPage>> g_undo_pages;
+const bool g_undo_map = [] {
+    const char* e = std::getenv("RAC2_VIEW_UNDO_MAP");
+    return e != nullptr && e[0] == '1';
+}();
+UndoPage* undo_find(uint32_t base) {
+    for (auto& u : g_undo_pages)
+        if (u->base == base) return u.get();
+    return nullptr;
+}
+// [a, e) of one page compared, its bytes before (`was`) and now: a byte noted that this run left as it was no longer the copy's;
+// one it changed noted (as the map's loop below)
+void undo_note(uint32_t a, uint32_t e, const uint8_t* was, const uint8_t* now) {
+    const uint32_t base = a & ~(kPage - 1);
+    UndoPage* u = undo_find(base);  // (made only when a byte is noted in it)
+    for (uint32_t i = 0; i < e - a;) {
+        const uint32_t o = a + i - base;
+        if ((o & 63) == 0 && i + 64 <= e - a && std::memcmp(was + i, now + i, 64) == 0) {
+            if (u != nullptr) u->has[o / 64] = 0;
+            i += 64;
+            continue;
+        }
+        if (was[i] != now[i]) {
+            if (u == nullptr) {
+                g_undo_pages.push_back(std::make_unique<UndoPage>());
+                u = g_undo_pages.back().get();
+                u->base = base;
+            }
+            u->has[o / 64] |= 1ull << (o & 63);
+            u->was[o] = was[i];
+            u->now[o] = now[i];
+        } else if (u != nullptr) {
+            u->has[o / 64] &= ~(1ull << (o & 63));
+        }
+        ++i;
+    }
+}
 
 uint8_t* view_byte(uint32_t a) { return a >= SPR_BASE ? ee_detail::g_spr + (a - SPR_BASE) : ee_detail::g_ram + a; }
 
@@ -387,11 +432,13 @@ void view_shadow(const Ctx& c) {
     ShadowPages& sh = g_shadow_pages[g_projection];
     const bool learn = sh.learned < kLearn;
     // the ranges compared: [first, end)
-    std::vector<std::pair<uint32_t, uint32_t>> ranges;
+    static std::vector<std::pair<uint32_t, uint32_t>> ranges;  // (kept: their capacity)
+    static std::vector<uint8_t> before;
+    ranges.clear();
+    before.clear();
     for (uint32_t pg : sh.pages) ranges.push_back({pg, pg + kPage});
     ranges.push_back({sp - kStackBelow, sp});
     ranges.push_back({SPR_BASE, SPR_BASE + static_cast<uint32_t>(SPR_SIZE)});
-    std::vector<uint8_t> before;
     for (const auto& [a, e] : ranges) before.insert(before.end(), view_byte(a), view_byte(a) + (e - a));
     if (learn) {
         g_ram_copy.resize(0x02000000u);
@@ -417,6 +464,15 @@ void view_shadow(const Ctx& c) {
     for (const auto& [a, e] : ranges) {
         const uint8_t* was = before.data() + at;
         const uint8_t* now = view_byte(a);
+        if (!g_undo_map) {
+            for (uint32_t p = a; p < e;) {  // (by page)
+                const uint32_t q = std::min(e, (p & ~(kPage - 1)) + kPage);
+                undo_note(p, q, was + (p - a), view_byte(p));
+                p = q;
+            }
+            at += e - a;
+            continue;
+        }
         // a byte noted before that this run left as the game's own: no longer the widened copy's
         for (auto it = g_undo.lower_bound(a); it != g_undo.end() && it->first < e;)
             it = was[it->first - a] == now[it->first - a] ? g_undo.erase(it) : std::next(it);
@@ -526,6 +582,14 @@ void view_window_close(Ctx&) {
         if (*p == v.second) *p = v.first;
     }
     g_undo.clear();
+    for (auto& u : g_undo_pages)
+        for (uint32_t w = 0; w < kPage / 64; ++w)
+            for (uint64_t m = u->has[w]; m != 0; m &= m - 1) {
+                const uint32_t o = w * 64 + static_cast<uint32_t>(__builtin_ctzll(m));
+                uint8_t* p = view_byte(u->base + o);
+                if (*p == u->now[o]) *p = u->was[o];
+            }
+    for (auto& u : g_undo_pages) std::memset(u->has, 0, sizeof u->has);
     g_wide_at = 0;
 }
 

@@ -9,6 +9,8 @@
 //                  ends to the second)
 //   effect_quad    (L1 0x2e02d8, sixth round) an effect's quad to a GS packet (its integer and MMI ops the generated code's)
 //   shadow_strip   (L1 0x350160, sixth round) a moby's capsule shadow's outline (VU0's micro routines and acos as they are)
+//   wad_unpack     (L1 0x303f80, seventh round) the game's LZ unpacker ("WAD", the packed size, the stream): the packed bytes
+//                  brought into the scratchpad's two 8 KiB halves by toSPR DMA (the same register writes), unpacked into RAM
 // Every image's copy (the same code at each one's own addresses; draw_vu0_sites.inc), its data's addresses read from its own
 // LUI / ADDIU.
 //
@@ -82,9 +84,9 @@ using rc::I_CVT_S_W;
 using rc::I_DIV_S;
 using rc::I_DADDU;
 
-enum Routine { kSkyProject, kSkyCull, kShadowProject, kShadowClip, kEffectQuad, kShadowStrip, kRoutines };
+enum Routine { kSkyProject, kSkyCull, kShadowProject, kShadowClip, kEffectQuad, kShadowStrip, kWadUnpack, kRoutines };
 const char* const kName[kRoutines] = {"sky_project", "sky_cull", "shadow_project", "shadow_clip", "effect_quad",
-                                         "shadow_strip"};
+                                         "shadow_strip", "wad_unpack"};
 
 // each image's copies, in Routine's order (the generated bodies compared with level01's, their addresses masked)
 struct Sites {
@@ -1200,7 +1202,221 @@ void shadow_strip(Ctx& c) {
     close();
 }
 
-const rc::Fn kPort[kRoutines] = {sky_project, sky_cull, shadow_project, shadow_clip, effect_quad, shadow_strip};
+// wad_unpack: a0 the packed data ("WAD", then its packed size at +3, the stream from +0x10), a1 where it is unpacked; v0 the
+// unpacked size. Its registers are locals (a GPR's low 64 bits: each op's result as the generated code's setw / setd make it,
+// the upper halves untouched but ra's, which it keeps in its own upper half); the stream's bytes read from the scratchpad, the
+// next 8 KiB brought in (0x304250: SADR, QWC, MADR, CHCR; 0x304270: CHCR polled) as the copy it reads is used up.
+void wad_unpack(Ctx& c) {
+    if (((rd<uint16_t>(c.r32(4)) ^ 0x4157u) & 0xffffu) != (rd<uint8_t>(c.r32(4) + 2) ^ 0x44u)) {  // (not one: the generated copy's error path)
+        generated(kWadUnpack, c);
+        return;
+    }
+    auto sx = [](uint32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v))); };
+    auto w = [](uint64_t v) { return static_cast<uint32_t>(v); };
+    auto lbu = [&](uint64_t r, int32_t o) { return static_cast<uint64_t>(rd<uint8_t>(w(r) + static_cast<uint32_t>(o))); };
+    auto sb = [&](uint64_t r, int32_t o, uint64_t v) { wr<uint8_t>(w(r) + static_cast<uint32_t>(o), static_cast<uint8_t>(v)); };
+    I_PCPYLD(c, 31, 31, 0);
+    (void)rc::vu0_xfer(false);
+    const uint64_t a1 = c.gpr[5].lo;
+    uint64_t v0, a2 = c.gpr[6].lo, a3, t0, t1, t2, t3, t4 = c.gpr[12].lo, t5, t6, t7;
+    const uint64_t v1 = sx(0x10000000u) | 0xd400u;
+    c.gpr[7].lo = rd<uint16_t>(c.r32(4)) ^ 0x4157u;
+    rc::I_LDL(c, 7, 4, 3);
+    rc::I_LDR(c, 7, 4, 3);
+    a3 = c.gpr[7].lo;
+    t5 = a1;
+    t3 = sx(c.r32(4) + 16);
+    t1 = sx(w(a3));
+    t6 = 0;
+    auto dma_start = [&] {  // (0x304250)
+        wr<uint32_t>(w(v1) + 0x80, w(t6));
+        a2 = 0x200;
+        wr<uint32_t>(w(v1) + 0x20, w(a2));
+        t6 ^= 0x2000u;
+        wr<uint32_t>(w(v1) + 0x10, w(t3));
+        a2 = 0x100;
+        wr<uint32_t>(w(v1), w(a2));
+    };
+    auto dma_wait = [&] {  // (0x304270)
+        do a2 = sx(rd<uint32_t>(w(v1))) & 0x100u;
+        while (a2 != 0);
+    };
+    t7 = sx(0x70000000u);
+    dma_start();
+    t3 = sx(w(t3) + 0x2000u);
+    dma_wait();
+    t2 = sx(0x80000000u);
+    dma_start();
+    t3 = sx(w(t3) + 0x2000u);
+    t1 = sx(w(t1) - 16u);
+    a3 = 0x1fff;
+    t0 = a3 < t1 ? 1 : 0;
+    if (t0 == 0) t2 = sx(w(t7) + w(t1));
+    v0 = sx(w(lbu(t7, 0)) - 17u);
+    if (static_cast<int64_t>(v0) <= 0) goto L_4038;
+    t7 = sx(w(t7) + 1);
+    do {
+        t0 = lbu(t7, 0);
+        t7 = sx(w(t7) + 1);
+        v0 = sx(w(v0) - 1);
+        sb(t5, 0, t0);
+        t5 = sx(w(t5) + 1);
+    } while (static_cast<int64_t>(v0) > 0);
+    goto L_40a8;
+L_4038:
+    a3 = t7 < t2 ? 1 : 0;
+    v0 = lbu(t7, 0);
+    t7 = sx(w(t7) + 1);
+    if (a3 == 0) goto L_end;
+    a3 = v0 < 16 ? 1 : 0;
+    if (a3 == 0) goto L_40b8;
+    {
+        const bool br = v0 != 0;
+        a3 = lbu(t7, 0);
+        if (!br) {
+            t7 = sx(w(t7) + 1);
+            v0 = sx(w(a3) + 15);
+        }
+    }
+    a2 = lbu(t7, 0);
+    a3 = lbu(t7, 1);
+    t0 = lbu(t7, 2);
+    t7 = sx(w(t7) + 3);
+    sb(t5, 0, a2);
+    sb(t5, 1, a3);
+    sb(t5, 2, t0);
+    t5 = sx(w(t5) + 3);
+    do {
+        t0 = lbu(t7, 0);
+        t7 = sx(w(t7) + 1);
+        v0 = sx(w(v0) - 1);
+        sb(t5, 0, t0);
+        t5 = sx(w(t5) + 1);
+    } while (static_cast<int64_t>(v0) > 0);
+L_40a8:
+    a3 = t7 < t2 ? 1 : 0;
+    v0 = lbu(t7, 0);
+    t7 = sx(w(t7) + 1);
+    if (a3 == 0) goto L_end;
+L_40b8:
+    a3 = static_cast<int64_t>(v0) < 64 ? 1 : 0;
+    if (a3 != 0) {
+        a3 = static_cast<int64_t>(v0) < 32 ? 1 : 0;
+        if (a3 == 0) goto L_4110;
+        a3 = static_cast<int64_t>(v0) < 16 ? 1 : 0;
+        if (a3 == 0) goto L_4150;
+        // (below 0x10: a TEQ, nothing in the generated code; on as for 0x40 ..)
+    } else {
+        a3 = static_cast<int64_t>(v0) < 32 ? 1 : 0;
+    }
+    t0 = sx(w(v0) >> 2);
+    t4 = sx(w(t5) - 1);
+    t0 &= 7u;
+    a2 = lbu(t7, 0);
+    t4 = sx(w(t4) - w(t0));
+    t7 = sx(w(t7) + 1);
+    a2 = sx(w(a2) << 3);
+    v0 = sx(w(v0) >> 5);
+    t4 = sx(w(t4) - w(a2));
+    v0 = sx(w(v0) - 1);
+    goto L_41d8;
+L_4110: {
+    v0 &= 0x1fu;
+    const bool br = v0 != 0;
+    a3 = lbu(t7, 0);
+    if (!br) {
+        t7 = sx(w(t7) + 1);
+        v0 = sx(w(a3) + 31);
+    }
+    a3 = lbu(t7, 0);
+    t0 = lbu(t7, 1);
+    t7 = sx(w(t7) + 2);
+    t4 = sx(w(t5) - 1);
+    a3 = sx(w(a3) >> 2);
+    t0 = sx(w(t0) << 6);
+    a3 = sx(w(a3) + w(t0));
+    t4 = sx(w(t4) - w(a3));
+    goto L_41d8;
+}
+L_4150: {
+    a3 = v0 & 8u;
+    t4 = t5;
+    v0 &= 7u;
+    a3 = sx(w(a3) << 11);
+    const bool br = v0 != 0;
+    t4 = sx(w(t4) - w(a3));
+    if (!br) {
+        v0 = lbu(t7, 0);
+        t7 = sx(w(t7) + 1);
+        v0 = sx(w(v0) + 7);
+    }
+    a3 = lbu(t7, 0);
+    t0 = lbu(t7, 1);
+    t7 = sx(w(t7) + 2);
+    a3 = sx(w(a3) >> 2);
+    t0 = sx(w(t0) << 6);
+    a2 = 1;
+    a3 = sx(w(a3) + w(t0));
+    t4 = sx(w(t4) - w(a3));
+    {
+        const bool ne = t4 != t5;
+        t4 = sx(w(t4) - 0x4000u);
+        if (ne) goto L_41d8;
+    }
+    {
+        const bool eq = v0 == a2;
+        t4 = t5;
+        if (eq) goto L_4210;
+    }
+    // (the end of the scratchpad's copy: the next 8 KiB)
+    t7 = sx(0x70000000u);
+    dma_wait();
+    t1 = sx(w(t1) - 0x2000u);
+    dma_start();
+    t3 = sx(w(t3) + 0x2000u);
+    t7 = sx(w(t7) + w(t6));
+    a3 = 0x1fff;
+    t0 = a3 < t1 ? 1 : 0;
+    t2 = sx(0x80000000u);
+    if (t0 == 0) t2 = sx(w(t7) + w(t1));
+    goto L_4038;
+}
+L_41d8:
+    a3 = lbu(t4, 0);
+    t4 = sx(w(t4) + 2);
+    sb(t5, 0, a3);
+    a3 = lbu(t4, -1);
+    sb(t5, 1, a3);
+    t5 = sx(w(t5) + 2);
+    do {
+        t0 = lbu(t4, 0);
+        t4 = sx(w(t4) + 1);
+        v0 = sx(w(v0) - 1);
+        sb(t5, 0, t0);
+        t5 = sx(w(t5) + 1);
+    } while (static_cast<int64_t>(v0) > 0);
+L_4210:
+    v0 = lbu(t7, -2) & 3u;
+    a2 = lbu(t7, 0);
+    a3 = lbu(t7, 1);
+    t0 = lbu(t7, 2);
+    if (v0 == 0) goto L_4038;
+    sb(t5, 0, a2);
+    sb(t5, 1, a3);
+    sb(t5, 2, t0);
+    t5 = sx(w(t5) + w(v0));
+    t7 = sx(w(t7) + w(v0));
+    goto L_40a8;
+L_end:
+    I_PCPYUD(c, 31, 31, 0);
+    (void)rc::vu0_xfer(false);
+    v0 = sx(w(t5) - w(a1));
+    const uint64_t out[] = {v0, v1, a2, a3, t0, t1, t2, t3, t4, t5, t6, t7};
+    const int reg[] = {2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    for (int k = 0; k < 12; ++k) c.gpr[reg[k]].lo = out[k];
+}
+
+const rc::Fn kPort[kRoutines] = {sky_project, sky_cull, shadow_project, shadow_clip, effect_quad, shadow_strip, wad_unpack};
 
 // RAC2_DRAW_VU0_CHECK=1: each call checked against the generated copy (see the file's comment). The RAM a routine writes:
 // sky_project's vertices (a1, 16 bytes each), sky_cull's flags (a2, a byte each), shadow_project's facings; the rest is the
@@ -1228,14 +1444,23 @@ void check(int r, Ctx& c) {
         lo = rd<uint32_t>(lo2), len = 0x400;
     }
     if (r == kShadowStrip) lo = lui_addiu(site(r) + 0x640), len = 4;  // (the outline's count; its points the scratchpad's)
+    if (r == kWadUnpack) lo = 0, len = 0x02000000u;  // (the whole RAM: where it unpacks to, its size only known after)
     std::vector<uint8_t> ram0(len + len2), ram1(len + len2), spr0(ee_detail::g_spr, ee_detail::g_spr + 0x4000), spr1;
     auto at = [&](uint32_t b) { return b < len ? lo + b : lo2 + (b - len); };
-    for (uint32_t b = 0; b < len + len2; ++b) ram0[b] = rd<uint8_t>(at(b));
+    const bool whole = r == kWadUnpack;
+    if (whole) std::memcpy(ram0.data(), ee_detail::g_ram, len);
+    else
+        for (uint32_t b = 0; b < len + len2; ++b) ram0[b] = rd<uint8_t>(at(b));
     generated(r, c);
     const Ctx want = c;
     const VUState vwant = s;
     spr1.assign(ee_detail::g_spr, ee_detail::g_spr + 0x4000);
-    for (uint32_t b = 0; b < len + len2; ++b) ram1[b] = rd<uint8_t>(at(b)), wr<uint8_t>(at(b), ram0[b]);
+    if (whole) {
+        std::memcpy(ram1.data(), ee_detail::g_ram, len);
+        std::memcpy(ee_detail::g_ram, ram0.data(), len);
+    } else {
+        for (uint32_t b = 0; b < len + len2; ++b) ram1[b] = rd<uint8_t>(at(b)), wr<uint8_t>(at(b), ram0[b]);
+    }
     std::memcpy(ee_detail::g_spr, spr0.data(), 0x4000);
     c = in;
     s = vin;
@@ -1265,7 +1490,7 @@ void check(int r, Ctx& c) {
     if (std::memcmp(vwant.vi.data(), s.vi.data(), sizeof s.vi) != 0) d += " vi";
     if (std::memcmp(&vwant.q, &s.q, sizeof s.q) != 0) d += " q";
     if (vwant.clipflag != s.clipflag) d += " clip";
-    for (uint32_t k = 0; k < len + len2; ++k)
+    for (uint32_t k = whole && std::memcmp(ram1.data(), ee_detail::g_ram, len) == 0 ? len : 0; k < len + len2; ++k)
         if (ram1[k] != rd<uint8_t>(at(k))) {
             std::snprintf(b, sizeof b, " ram %08x", at(k));
             d += b;
@@ -1278,7 +1503,7 @@ void check(int r, Ctx& c) {
             break;
         }
     if (!d.empty() && bad[r]++ < 20) std::fprintf(stderr, "[draw-vu0] %s (%s) differs:%s\n", kName[r], rc::overlay_name(), d.c_str());
-    if ((calls[r] & (calls[r] - 1)) == 0 && calls[r] >= 256)
+    if ((calls[r] & (calls[r] - 1)) == 0 && calls[r] >= (r == kWadUnpack ? 8 : 256))  // (wad_unpack: a few calls a vsync)
         std::fprintf(stderr, "[draw-vu0] %s: %ld calls, %ld different (flags apart: mac %x/%x status %x/%x)%s\n", kName[r], calls[r],
                      bad[r], vwant.macflag, s.macflag, vwant.statusflag, s.statusflag,
                      r == kEffectQuad ? (" clipped " + std::to_string(g_effect_quad_clipped)).c_str() : "");
@@ -1293,8 +1518,8 @@ void entry(Ctx& c) {
     else kPort[R](c);
 }
 const rc::Fn kEntry[kRoutines] = {entry<kSkyProject>, entry<kSkyCull>, entry<kShadowProject>, entry<kShadowClip>,
-                                  entry<kEffectQuad>, entry<kShadowStrip>};
-const rc::Ret kRet[kRoutines] = {rc::Ret::Int, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::None};
+                                  entry<kEffectQuad>, entry<kShadowStrip>, entry<kWadUnpack>};
+const rc::Ret kRet[kRoutines] = {rc::Ret::Int, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::None, rc::Ret::Int};
 
 }  // namespace
 

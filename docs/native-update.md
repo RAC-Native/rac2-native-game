@@ -637,6 +637,93 @@ came at a busier time, its untouched parts 22 % slower): one binary, the three o
 RAC2_SOUND_SYNC=1`) and on, alternated twice (load 8 .. 10), vsyncs a second of host frames 4,201 .. 5,400 (two blocks a run, the
 mean of four): level 9 67.0 -> 69.6, level 2 85.2 -> 97.1; each run's blocks spread by 10 .. 20 %.
 
+## Seventh round: the widened view's undo, the dispatch's cache, the WAD unpacker, the sampler's faults (on polish 82a3265)
+
+### Where the game thread's time is now
+
+Polish 82a3265 (the sixth round merged), the scripted run and the test settings as above, the game thread sampled by its own CPU
+time from vsync 3,600 to 5,410 on the levels where it binds (docs/mrp-performance.md, "The sixth round merged"): 2, 3, 5, 6, 7, 9,
+26. Share of the thread (inclusive):
+
+| | L26 | L7 | L5 | L2 | L3 | L6 | L9 |
+|---|---|---|---|---|---|---|---|
+| moby_skin_all (runtime/mrp's records 14 .. 23 %, skin_light 5 .. 11 %) | 29.6 | 17.0 | 16.0 | 25.6 | 25.3 | 23.7 | 24.4 |
+| world_direct_chain (the DMA end handler's) | 5.6 | 13.0 | 21.3 | 6.1 | 8.9 | 12.4 | 8.8 |
+| world_tie_pass / world_shrub_pass | 4.6 / 0.2 | 6.5 / 6.2 | 11.7 / 3.5 | 5.9 / 0.4 | 5.4 / 3.9 | 7.3 / 9.7 | 6.3 / 1.4 |
+| the VIF1 stage's copy (`Stage::put`) | 6.4 | 5.6 | 5.0 | 5.1 | 6.6 | 5.4 | 7.3 |
+| moby_updates (the classes' update code) | 6.8 | 9.3 | 7.3 | 10.8 | 8.1 | 4.3 | 6.2 |
+| moby_draw_loop | 2.6 | 4.0 | 4.4 | 4.7 | 4.3 | 4.8 | 4.5 |
+| projection_setup (of it `view_shadow` 1.0 .. 1.4) | 2.1 | 2.2 | 1.5 | 2.4 | 1.8 | 1.5 | 2.2 |
+| operator new (runtime/mrp's skin vectors most) | 2.0 | 1.9 | 1.7 | 2.9 | 2.2 | 2.0 | 2.4 |
+
+Levels 7 and 26 have nothing of their own: level 7 is the world's (its shrubs and ties 13 %, the DMA handler's walk 13 %), level 26
+the mobys' (moby_skin_all 30 %, the most of any level; moby_pose 7 %). No generated function is above 1.5 % by its own time on any
+of the seven (`coll_moby_test` 0.65 .. 1.46 %, the WAD unpacker 0.33 .. 0.87 %, `particles_draw` 0.2 .. 1 %). By the innermost
+frame, over the seven: memcpy 9.5 % (the VIF1 copy 5 .. 7 of it), `rc::lookup` 0.8 %, `hw_write32` (the DMA chain's walk inlined)
+2 %.
+
+### What is cheaper now
+
+**The widened view's undo** (`view_shadow`, runtime/recomp/rc_game.cpp): the widened copy of the projection notes each byte it
+changed, with the game's own value, to put back when the frame's drawing ends. The notes were a `std::map` of bytes (a node each,
+allocated and freed every window): with the copies of the pages compared, 2.5 % of level 2's thread. They are now pages of 4 KB,
+a bit a byte with the two values beside it, kept once made and cleared at the window's close; the compare skips 64 equal bytes at a
+time. The same notes, the same bytes put back. `RAC2_VIEW_UNDO_MAP=1`: the map as before.
+
+**The VIF1 stage's copy** (`Stage::put`, runtime/recomp/rc_gpu.cpp), tried and left as it was: the VIF1 data the stage is handed
+are about 1.2 MB a vsync in a level (`RAC2_VIF1_STATS=<vsyncs>` prints them by the chain tag's id: REF's model data 0.93 MB, CNT
+0.12, NEXT 0.07 .. 0.12). Copied with non-temporal stores instead of memcpy (the batch is cold in the game core's caches), the copy
+cost the same (level 2 0.114 -> 0.111 ms a vsync, level 26 0.170 -> 0.169: glibc's memcpy takes `rep movsb` for these sizes, which
+already skips the reads of the lines it fills), so it was dropped. Not copying the REF data at all would need to know the game does
+not write them before the stage reads them: nothing tracks the EE's writes.
+
+**The dispatch's cache** (`rc::lookup`, runtime/recomp/rc_runtime.cpp): a call through a register looks its function up in a table
+of 8 MB, read at random (a cache miss a call). The last 1,024 found are kept by address (of each thread), valid while the table is
+the same (a counter `install` moves). `RAC2_LOOKUP_CACHE=0`: none.
+
+**The WAD unpacker** (`wad_unpack` in src/game/draw_vu0.cpp, L1 0x303f80, every image's copy): the game's LZ unpacker, its packed
+data brought into the scratchpad's two 8 KB halves by toSPR DMA (the same register writes as 0x304250 / 0x304270), unpacked into
+RAM. Its registers are locals, each op's result as setw / setd leave it. It runs at loads (16 calls up to vsync 4,300 on level 9):
+the profile's 0.3 .. 0.9 % was the level's start, not the frames. `RAC2_GENERATED=wad_unpack` keeps the generated copies.
+
+### How they were proved
+
+- The sampler (src/profiler/sample_prof.cpp) crashed on level 26 in every run with the non-temporal copy (exit 139, vsync 3,850 ..
+  4,250): its walk of the stack (`backtrace`) faulted where the unwind table is wrong, `Stage::put`'s epilogue (GCC scheduled its
+  `add rsp, 0x38` before the compare of its tail call to `flush`, the CFA left at rsp + 112 for those instructions); under gdb it did
+  not happen. The same kind of place explains polish's own sampler crashes on levels 5 and 9. A walk that faults is now dropped (a
+  SIGSEGV handler on its own stack jumps back into the sampler's; the count is printed at exit); `RAC2_SAMPLE_FAULT_STOP=1` stops
+  there instead and prints the frames the walk reached.
+- `RAC2_DRAW_VU0_CHECK=1` on level 9 to vsync 4,300: every wad_unpack call (16) the same, the whole RAM, the scratchpad, the GPRs
+  with their upper halves compared; the other draw_vu0 routines on levels 2 and 26 to 4,500 as before (effect_quad 262,144 calls on
+  level 26), none different.
+- Whole runs against polish 82a3265's binary (the scripted run, `RAC2_VCLOCK=1`, a fresh copy of the saves each), the build with
+  the non-temporal copy: EE memory at vsyncs 3,000, 3,600, 3,900, 4,500 and 5,000 the same byte for byte on levels 1, 7, 2, 26 and 5
+  (25 dumps); the pictures every 300 vsyncs from 3,000, 34 of 35 the same byte for byte. The final build (the copy memcpy again):
+  EE memory on levels 2 and 26 at the same vsyncs and their 14 pictures the same byte for byte. Level 26's at 4,500 differed once (481,758 pixels by 1 .. 3 a channel,
+  spread over the frame; its EE memory the same): three more runs of this build in the same conditions (one with `RAC2_STAGE_NT=0`)
+  and three with only that picture dumped (the defaults, all four switches off, the copy's off) gave polish's picture; polish's
+  binary twice, its own. A difference of the drawing's timing, which this run did not repeat.
+
+### Their time
+
+The game thread's CPU, ms a vsync (sampled from vsync 3,600 to 5,410; one binary, the old paths (`RAC2_VIEW_UNDO_MAP=1
+RAC2_LOOKUP_CACHE=0 RAC2_GENERATED=wad_unpack`) and the new: level 2 back to back, level 26 an hour apart; load 3 .. 5):
+
+| | level 2 | level 26 |
+|---|---|---|
+| view_shadow | 0.055 -> 0.029 | 0.065 -> 0.035 |
+| rc::lookup (its own) | 0.028 -> 0.023 | 0.027 -> 0.018 |
+| the VIF1 copy (with the non-temporal stores, dropped) | 0.114 -> 0.111 | 0.170 -> 0.169 |
+| the game thread | 2.88 -> 2.95 | 3.58 -> 3.54 |
+
+About 0.03 .. 0.04 ms a vsync, 1 % of the thread: below the runs' noise (the thread's total moved +2 % on level 2). Against polish's
+profiles of the morning (load 8 .. 10) the same parts were 2 .. 3 times dearer (view_shadow 0.104, the copy 0.21 .. 0.32 ms): the
+machine's load weighs more on them than these changes. Vsyncs a second, one binary, old and new paths alternated twice, host
+frames 4,201 .. 5,400 (the mean of four blocks; a run's blocks spread 10 .. 20 %): level 2 133.9 -> 139.3, level 26 106.7 -> 111.7,
+level 7 116.2 -> 116.7, level 5 105.3 -> 105.2.
+
+
 ## Not done
 
 - `sphere_collide_v` with flags 0x40 (every triangle touched listed in coll_sphere_buf) is still instruction for instruction
@@ -649,12 +736,14 @@ mean of four): level 9 67.0 -> 69.6, level 2 85.2 -> 97.1; each run's blocks spr
   effect quad are native since the sixth round): `particles_draw` (0x325b58, 0.45 .. 1.1 %: 70 VU0 ops in 722 instructions, its
   time the integer code's: only a native rewrite of its logic would buy anything), the sky's packets (L1 0x353cd0, mostly integer
   code), the effect quad's clipper (0x2e095c, rare: 701 of 262,144 quads on level 3).
-- The VU1 stage's copy of the frame's VIF1 data (`Stage::put`'s memcpy, 1.2 .. 2.7 % of the thread): the data are EE memory the game
-  writes again the next frame, so the stage needs its copy unless the game thread waits for it; and runtime/mrp's skin decode
+- The VU1 stage's copy of the frame's VIF1 data (`Stage::put`'s memcpy, 5 .. 7 % of the thread in round 7's profiles, about 1.2 MB a
+  vsync, three quarters of it REF tags' model data): the data are EE memory the game may write again, so the stage needs its copy
+  unless the game thread waits for it or the EE's writes are tracked (non-temporal stores did not make it cheaper: round 7); and runtime/mrp's skin decode
   resizing (and zero-filling) its vertex vectors per record (0.6 .. 0.8 %): the MRP sessions'.
 - The other engine helpers: mat4_rotate_xyz (L1 0x2e3cf8, 0.1 .. 0.3 %; an FPU polynomial and branches around three VU0
   rotations), angle_add (0x2e4460), the ones below 0.1 %.
-- `coll_moby_test` (L1 0x30b358, RC2's moby_pose_matrices: a moby's joints posed into a scratchpad buffer, with toSPR DMA): 0.8 ..
+- `coll_moby_test` (L1 0x30b358, round 7: 0.65 .. 1.46 % by its own time, the largest generated function left on levels 2, 3, 5, 6,
+  7, 9, 26; RC2's moby_pose_matrices: a moby's joints posed into a scratchpad buffer, with toSPR DMA): 0.8 ..
   1.1 % of the thread on levels 2, 9, 21, called from the moby pass's effects (the drawing) more than from the collision tests.
 - The class update functions (the levels' own code), the hero's update and the camera's: game logic per level, each its own
   port; no function of theirs is above 0.5 % of the thread.
