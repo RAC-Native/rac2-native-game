@@ -1144,3 +1144,40 @@ the three off and on, alternated twice, host frames 4,201 .. 5,400, the mean of 
 spread 10 .. 20 %). What binds on these levels is the other sessions' code: the mobys' skinning records (`moby_skin_all` 20 ..
 26 % of the thread, runtime/mrp's records and lighting most of it), the DMA end handler's `world_direct_chain` (3 .. 12 %), the
 world's culls (`world_shrub_cull` 12 % on level 6), and the VU1 stage's copy of the VIF1 data (2.6 .. 2.8 %).
+
+## The sixth round merged (2026-11-11)
+
+Polish 4442dc0: the world's ties and shrubs drawn indexed (`RAC2_MRP_TIE_INDEXED`, `RAC2_MRP_TIE_VS_FAST`, both on by default), the
+drawing thread's records prefetched and copied non-temporal, the destination alpha's rectangles in one pass (`RAC2_MRP_DRAW_FAST`),
+0x00a's back faces per template (`RAC2_MRP_MOBYS_BACKFACE`, off: not exact), the mobys' share of the drawing thread measured
+(`RAC2_PASS_STATS`), the effect quad and the shadow strips native and the IOP's sound rendered beside the game's thread
+(`RAC2_SOUND_SYNC=1` renders it in place). `tools/recomp/overrides.txt` changed: `tools/setup.py --no-play` run before the build.
+
+Checks, against polish 8c79917 (round 5): EE memory on levels 1, 7, 22 at 3,000, 3,600, 3,900 the same; the 15 pictures (levels 1,
+4, 22, Aranos) the same byte for byte, with the new switches on and with `RAC2_MRP_TIE_INDEXED=0 RAC2_MRP_TIE_VS_FAST=0
+RAC2_MRP_DRAW_FAST=0 RAC2_SOUND_SYNC=1`.
+
+Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level, the machine busier than for round 5 (load 4 .. 7,
+other sessions building):
+
+| level | round 5 -> 6 | busiest (6) | level | round 5 -> 6 | busiest (6) |
+|---|---|---|---|---|---|
+| 1 | 60.7 -> 75.8 | MRP reader | 14 | 111.0 -> 113.7 | GPU |
+| 2 | 92.2 -> 101.0 | game | 15 | 121.4 -> 125.7 | GPU |
+| 3 | 84.8 -> 94.0 | game | 16 | 96.2 -> 99.0 | GPU |
+| 4 | 82.3 -> 85.5 | GPU | 17 | 82.4 -> 87.7 | VU1 stage |
+| 5 | 113.0 -> 104.2 (*) | game | 19 | 79.1 -> 84.9 | GPU |
+| 6 | 103.1 -> 109.0 | game | 20 | 113.0 -> 117.0 | GPU |
+| 7 | 77.6 -> 78.3 | game | 21 | 95.5 -> 100.4 | GPU |
+| 8 | 104.3 -> 125.7 | GPU | 22 | 75.1 -> 75.9 | GPU |
+| 9 | 82.5 -> 85.0 | game | 23 | 122.0 -> 129.8 | GPU |
+| 10 | 119.1 -> 121.8 | GPU | 24 | 147.0 -> 147.9 | GPU |
+| 11 | 82.1 -> 82.1 | GPU | 25 | 201.1 -> 200.6 | GPU |
+| 12 | 68.2 -> 79.0 | MRP reader | 26 | 114.0 -> 91.0 (*) | game |
+| 13 | 88.4 -> 94.8 | GPU | | | |
+
+(*) Repeated twice each, round 6 first: level 5 97.8 / 98.8 and 112.9 / 103.2, level 26 98.1 / 98.1 and 93.4 / 97.3 (round 6 /
+round 5) -- the same within the load's noise, the first pair's gap not.
+
+The drawing thread no longer binds any level: levels 1 and 12 (+25 %, +16 %) are now bound by the MRP reader, 17 by the VU1 stage,
+21 by the GPU. The game's thread binds 2, 3, 5, 6, 7, 9, 26; the GPU the rest. No level slower.
