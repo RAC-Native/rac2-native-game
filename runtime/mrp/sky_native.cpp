@@ -8,6 +8,7 @@
 #include <runtime/mrp/mark_cache.h>
 #include <runtime/mrp/texture_assets.h>
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -192,6 +193,204 @@ void sky_vsync() {
     pages();
 }
 
+namespace {
+// (RAC2_MRP_SKY_CULL, 1 by default; 0: every triangle drawn, as before) a shell's triangle that a later shell's opaque triangles cover
+// wholly is not drawn: every pixel it would write is written again with the later one's colour alone. On level 22 the last shell covers
+// the screen with an opaque texture, faded only where its vertices' alpha is below 128
+bool sky_cull_on() {
+    static const bool on = std::getenv("RAC2_MRP_SKY_CULL") == nullptr || std::atoi(std::getenv("RAC2_MRP_SKY_CULL")) != 0;
+    return on;
+}
+// every texel's alpha 0x80 (the texture's raw alpha; its filtered value is then 128 too)
+bool tex_opaque(const gs::TexImage& t) {
+    thread_local std::map<uint64_t, bool> known;
+    auto [it, fresh] = known.try_emplace(t.id, true);
+    if (fresh) {
+        if (known.size() > 4096) known.clear(), known.emplace(t.id, true), it = known.find(t.id);
+        for (const uint32_t c : t.px)
+            if ((c >> 24) != 0x80) {
+                it->second = false;
+                break;
+            }
+        if (t.px.empty()) it->second = false;
+    }
+    return it->second;
+}
+// a state whose fragments of As 128 write their colour whatever is there: no blend, or (A - B) * C + D with A Cs, B Cd, C As, D Cd; every
+// colour bit written; the alpha test passing 128; no destination alpha test
+bool sky_opaque_state(const gs::DrawState& st) {
+    if (bits(st.frame, 32, 24) != 0) return false;  // (FBMSK: the colour's bits kept)
+    if (bits(st.test, 14, 1) != 0) return false;    // (DATE)
+    if (bits(st.test, 0, 1) != 0) {
+        const uint64_t atst = bits(st.test, 1, 3), aref = bits(st.test, 4, 8);
+        const bool pass = atst == 1 || (atst == 5 && aref <= 128) || (atst == 6 && aref < 128) || (atst == 3 && aref >= 128) || (atst == 2 && aref > 128) ||
+                          (atst == 4 && aref == 128) || (atst == 7 && aref != 128);
+        if (!pass) return false;
+    }
+    if (bits(st.prim, 6, 1) == 0) return true;  // (ABE off)
+    return bits(st.alpha, 0, 8) == 0x44;        // (A Cs, B Cd, C As, D Cd)
+}
+// a state whose triangles leave nothing but their colour: no depth written
+bool sky_droppable_state(const gs::DrawState& st) { return bits(st.test, 16, 1) == 0 || bits(st.zbuf, 32, 1) != 0; }
+// the textured and the flat shells drawn to the same target and scissor
+bool sky_same_area(const gs::DrawState&, const gs::DrawState* a, const gs::DrawState* b) {
+    return a == nullptr || b == nullptr || (bits(a->frame, 0, 9) == bits(b->frame, 0, 9) && a->scissor == b->scissor && a->xyoffset == b->xyoffset);
+}
+std::atomic<uint64_t> g_cull_tris{0}, g_cull_dropped{0}, g_cull_opaque{0}, g_cull_droppable{0}, g_cull_tiles{0};
+// (sky_primitives) per triangle of the frame, last shell first: a droppable triangle whose box's tiles are all covered by the opaque triangles
+// of the shells after its own is marked in `drop`. GS pixels (x / w), tiles of 8 x 8 over [-1024, 1024). A tile is covered when the tile,
+// grown by 0.05 of a GS pixel on every side -- far more than the GPU's own rounding of the vertices --, lies inside the union of those
+// opaque triangles: each one is cut away from it (convex pieces, clipped by its edges) until nothing is left (pieces under 1e-9 square GS
+// pixels: the rounding along an edge two triangles share, which the GPU fills from one or the other). Triangles with a vertex at w <= 0
+// neither cover nor are dropped
+template <class Shell, class Verts, class Opaque, class Droppable>
+void sky_cull(size_t n, Shell shell, Verts verts, Opaque opaque, Droppable droppable, std::vector<uint8_t>& drop) {
+    constexpr int kTile = 8, kGrid = 256;
+    constexpr double kOrigin = -1024.0, kMargin = 0.05, kSliver = 1e-9;
+    struct Tri {
+        double x[3], y[3];
+    };
+    thread_local std::vector<Tri> opq;                            // (the opaque triangles of the shells after the current one)
+    thread_local std::vector<std::vector<uint32_t>> lists;        // (per tile: those whose box meets it)
+    thread_local std::vector<uint32_t> list_gen, known_gen;       // (the frame a tile's list is of; the round its answer is of)
+    thread_local std::vector<uint8_t> known;                      // (1 covered, 2 not)
+    thread_local uint32_t gen = 0, round = 0;
+    if (lists.empty()) {
+        lists.resize(static_cast<size_t>(kGrid) * kGrid);
+        list_gen.assign(lists.size(), 0);
+        known_gen.assign(lists.size(), 0);
+        known.assign(lists.size(), 0);
+    }
+    ++gen;
+    opq.clear();
+    auto project = [](const gs::Vertex* v, double X[3], double Y[3]) {
+        for (int k = 0; k < 3; ++k) {
+            const float w = std::bit_cast<float>(v[k].z);
+            if (!(w > 0.0f) || !std::isfinite(w)) return false;
+            X[k] = static_cast<double>(v[k].x) / w, Y[k] = static_cast<double>(v[k].y) / w;
+            if (!std::isfinite(X[k]) || !std::isfinite(Y[k])) return false;
+        }
+        return true;
+    };
+    auto tile_of = [&](double c) { return static_cast<int>(std::floor((c - kOrigin) / kTile)); };
+    using Poly = std::vector<std::pair<double, double>>;
+    // the part of `in` on the side of the line a x + b y + c where the value is >= 0 (keep) or < 0 (!keep)
+    auto clip = [](const Poly& in, double a, double b, double c, bool keep, Poly& out) {
+        out.clear();
+        const size_t m = in.size();
+        for (size_t i = 0; i < m; ++i) {
+            const auto& p = in[i];
+            const auto& q = in[(i + 1) % m];
+            double dp = a * p.first + b * p.second + c, dq = a * q.first + b * q.second + c;
+            if (!keep) dp = -dp, dq = -dq;
+            if (dp >= 0) out.push_back(p);
+            if ((dp >= 0) != (dq >= 0)) {
+                const double t = dp / (dp - dq);
+                out.emplace_back(p.first + t * (q.first - p.first), p.second + t * (q.second - p.second));
+            }
+        }
+    };
+    auto area = [](const Poly& p) {
+        double s = 0;
+        for (size_t i = 0; i < p.size(); ++i) {
+            const auto& u = p[i];
+            const auto& v = p[(i + 1) % p.size()];
+            s += u.first * v.second - v.first * u.second;
+        }
+        return std::fabs(s) * 0.5;
+    };
+    auto covered = [&](int tx, int ty) {
+        const size_t t = static_cast<size_t>(ty) * kGrid + static_cast<size_t>(tx);
+        if (known_gen[t] == round) return known[t] == 1;
+        known_gen[t] = round;
+        known[t] = 2;
+        if (list_gen[t] != gen || lists[t].empty()) return false;
+        const double xa = kOrigin + tx * kTile - kMargin, xb = xa + kTile + 2 * kMargin;
+        const double ya = kOrigin + ty * kTile - kMargin, yb = ya + kTile + 2 * kMargin;
+        thread_local std::vector<Poly> left, next;
+        thread_local Poly piece, rest, tmp;
+        left.assign(1, Poly{{xa, ya}, {xb, ya}, {xb, yb}, {xa, yb}});
+        for (const uint32_t oi : lists[t]) {
+            const Tri& o = opq[oi];
+            const double ar = (o.x[1] - o.x[0]) * (o.y[2] - o.y[0]) - (o.y[1] - o.y[0]) * (o.x[2] - o.x[0]);
+            const double sg = ar > 0 ? 1.0 : -1.0;
+            next.clear();
+            for (const Poly& pg : left) {
+                rest = pg;
+                for (int k = 0; k < 3 && rest.size() >= 3; ++k) {  // (each edge: the part outside it stays; the inside goes on)
+                    const int m = (k + 1) % 3;
+                    const double a = -(o.y[m] - o.y[k]) * sg, b = (o.x[m] - o.x[k]) * sg, c = -(a * o.x[k] + b * o.y[k]);
+                    clip(rest, a, b, c, false, piece);
+                    if (piece.size() >= 3 && area(piece) > kSliver) next.push_back(piece);
+                    clip(rest, a, b, c, true, tmp);
+                    rest.swap(tmp);
+                }
+            }
+            left.swap(next);
+            if (left.empty()) break;
+        }
+        if (left.empty()) known[t] = 1;
+        return left.empty();
+    };
+    uint64_t dropped = 0;
+    size_t i = n;
+    while (i > 0) {
+        size_t b = i;
+        const uint32_t sh = shell(i - 1);
+        while (b > 0 && shell(b - 1) == sh) --b;
+        ++round;
+        if (round == 0) std::fill(known_gen.begin(), known_gen.end(), 0u), round = 1;
+        if (!opq.empty()) {
+            for (size_t j = b; j < i; ++j) {  // (against the shells after this one)
+                if (!droppable(j)) continue;
+                ++g_cull_droppable;
+                double X[3], Y[3];
+                if (!project(verts(j), X, Y)) continue;
+                const int x0 = tile_of(std::min({X[0], X[1], X[2]}) - kMargin), x1 = tile_of(std::max({X[0], X[1], X[2]}) + kMargin);
+                const int y0 = tile_of(std::min({Y[0], Y[1], Y[2]}) - kMargin), y1 = tile_of(std::max({Y[0], Y[1], Y[2]}) + kMargin);
+                if (x0 < 0 || y0 < 0 || x1 >= kGrid || y1 >= kGrid) continue;
+                bool all = true;
+                for (int ty = y0; ty <= y1 && all; ++ty)
+                    for (int tx = x0; tx <= x1; ++tx)
+                        if (!covered(tx, ty)) {
+                            all = false;
+                            break;
+                        }
+                if (all) drop[j] = 1, ++dropped;
+            }
+        }
+        for (size_t j = b; j < i; ++j) {  // (this shell's opaque triangles: listed in the tiles their boxes meet)
+            if (!opaque(j)) continue;
+            ++g_cull_opaque;
+            Tri o;
+            if (!project(verts(j), o.x, o.y)) continue;
+            const double ar = (o.x[1] - o.x[0]) * (o.y[2] - o.y[0]) - (o.y[1] - o.y[0]) * (o.x[2] - o.x[0]);
+            if (std::fabs(ar) < 1e-9) continue;
+            const uint32_t oi = static_cast<uint32_t>(opq.size());
+            opq.push_back(o);
+            const int x0 = std::max(0, tile_of(std::min({o.x[0], o.x[1], o.x[2]}) - kMargin)), x1 = std::min(kGrid - 1, tile_of(std::max({o.x[0], o.x[1], o.x[2]}) + kMargin));
+            const int y0 = std::max(0, tile_of(std::min({o.y[0], o.y[1], o.y[2]}) - kMargin)), y1 = std::min(kGrid - 1, tile_of(std::max({o.y[0], o.y[1], o.y[2]}) + kMargin));
+            for (int ty = y0; ty <= y1; ++ty)
+                for (int tx = x0; tx <= x1; ++tx) {
+                    const size_t t = static_cast<size_t>(ty) * kGrid + static_cast<size_t>(tx);
+                    if (list_gen[t] != gen) list_gen[t] = gen, lists[t].clear();
+                    lists[t].push_back(oi);
+                    ++g_cull_tiles;
+                }
+        }
+        i = b;
+    }
+    g_cull_tris += n;
+    g_cull_dropped += dropped;
+    static const bool stats = std::getenv("RAC2_MRP_SKY_STATS") != nullptr;
+    static std::atomic<uint64_t> frames{0};
+    if (stats && ++frames % 600 == 0)
+        std::fprintf(stderr, "[mrp-sky] cull: %llu of %llu triangles hidden by a later shell (last 600 frames; %llu opaque, %llu droppable, %llu tile entries)\n",
+                     (unsigned long long)g_cull_dropped.exchange(0), (unsigned long long)g_cull_tris.exchange(0), (unsigned long long)g_cull_opaque.exchange(0),
+                     (unsigned long long)g_cull_droppable.exchange(0), (unsigned long long)g_cull_tiles.exchange(0));
+}
+}  // namespace
+
 void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::DrawState* flat, uint64_t xyoffset,
                     const std::vector<std::pair<uint64_t, std::shared_ptr<const gs::TexImage>>>& decodes,
                     const std::function<void(gs::Primitive&)>& out) {
@@ -214,16 +413,17 @@ void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::
         }
     }
     const float offx = static_cast<float>(bits(xyoffset, 0, 16)) / 16.0f, offy = static_cast<float>(bits(xyoffset, 32, 16)) / 16.0f;
-    gs::Primitive p;
-    p.type = 3;
-    p.clip = true;
-    int open_tex = -2;  // the texture of the primitive being filled (-1 untextured; -2 none)
-    auto flush = [&] {
-        if (open_tex != -2 && !p.v.empty()) out(p);
-        p.v.clear();
-        open_tex = -2;
+    // the frame's triangles, in order (the shell, the texture, the vertices), then those a later shell hides left out (sky_cull), then
+    // handed on as primitives: a shell's run of one texture each
+    struct Tri {
+        uint32_t shell;
+        int tx;
+        gs::Vertex v[3];
     };
-    for (const SkyFrame::Shell& sh : f.shells) {
+    thread_local std::vector<Tri> tris;
+    tris.clear();
+    for (uint32_t shi = 0; shi < f.shells.size(); ++shi) {
+        const SkyFrame::Shell& sh = f.shells[shi];
         const formats::SkyShell& s = a.sky.shells[sh.index];
         const gs::DrawState* st = sh.textured ? textured : flat;
         if (st == nullptr) continue;
@@ -231,19 +431,6 @@ void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::
             for (const std::array<uint8_t, 4>& tr : c.tris) {
                 const int tx = sh.textured ? tr[3] : -1;
                 if (sh.textured && static_cast<size_t>(tx) >= tex.size()) continue;
-                if (tx != open_tex) {
-                    flush();
-                    open_tex = tx;
-                    p.st = *st;
-                    p.tex.reset();
-                    if (tx >= 0) {
-                        const gs::TexImage& t = *tex[static_cast<size_t>(tx)];
-                        // (its own TEX0 this frame where the game set one, else the state's with its size)
-                        if (static_cast<size_t>(tx) < f.tex0.size() && f.tex0[static_cast<size_t>(tx)] != 0) p.st.tex0 = f.tex0[static_cast<size_t>(tx)];
-                        p.st.tex0 = (p.st.tex0 & ~(0xffull << 26)) | static_cast<uint64_t>(log2_up(t.w)) << 26 | static_cast<uint64_t>(log2_up(t.h)) << 30;
-                        p.tex = tex[static_cast<size_t>(tx)];
-                    }
-                }
                 // (the EE's choice of the triangles: one whose three vertices are all past one side of the clip volume -- x, y or z
                 // against w, VCLIPW, the far side too: a shell past the far plane is left out -- is not drawn; the rest are, whole)
                 float cv[3][4];
@@ -264,6 +451,8 @@ void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::
                     all &= fl;
                 }
                 if (!ok || all != 0) continue;
+                Tri& out_t = tris.emplace_back();
+                out_t.shell = shi, out_t.tx = tx;
                 for (int k = 0; k < 3; ++k) {
                     const size_t vi = tr[static_cast<size_t>(k)];
                     const std::array<int16_t, 4>& v = c.verts[vi];
@@ -293,13 +482,67 @@ void sky_primitives(const SkyFrame& f, const gs::DrawState* textured, const gs::
                         o.r = rgba[0], o.g = rgba[1], o.b = rgba[2], o.a = rgba[3];
                         o.q = 1.0f / w;
                     }
-                    p.v.push_back(o);
+                    out_t.v[k] = o;
                 }
             }
         }
-        flush();  // (each shell a primitive of its own: the shells' order)
+    }
+    thread_local std::vector<uint8_t> drop;
+    drop.assign(tris.size(), 0);
+    if (sky_cull_on()) {
+        auto state = [&](uint32_t shi) { return f.shells[shi].textured ? textured : flat; };
+        sky_cull(tris.size(), [&](size_t i) { return tris[i].shell; }, [&](size_t i) { return tris[i].v; },
+                 [&](size_t i) {  // (a fragment of triangle i is the triangle's colour whatever was there: As 128 through (A - B) * As + D -- Cs --, or no blend)
+                     const Tri& t = tris[i];
+                     const gs::DrawState& st = *state(t.shell);
+                     if (t.v[0].a != 0x80 || t.v[1].a != 0x80 || t.v[2].a != 0x80) return false;
+                     if (t.tx >= 0) {
+                         const size_t ti = static_cast<size_t>(t.tx);
+                         const uint64_t t0 = ti < f.tex0.size() && f.tex0[ti] != 0 ? f.tex0[ti] : st.tex0;  // (as drawn, below)
+                         if (bits(t0, 35, 2) != 0 || bits(t0, 34, 1) == 0) return false;  // (modulate, TCC: As = Av x At / 128)
+                         if (!tex_opaque(*tex[static_cast<size_t>(t.tx)])) return false;
+                     }
+                     return sky_opaque_state(st);
+                 },
+                 [&](size_t i) { return sky_droppable_state(*state(tris[i].shell)) && sky_same_area(*state(tris[i].shell), textured, flat); }, drop);
+    }
+    gs::Primitive p;
+    p.type = 3;
+    p.clip = true;
+    int open_tex = -2;  // the texture of the primitive being filled (-1 untextured; -2 none)
+    uint32_t open_shell = UINT32_MAX;
+    auto flush = [&] {
+        if (open_tex != -2 && !p.v.empty()) out(p);
+        p.v.clear();
+        open_tex = -2;
+    };
+    for (size_t i = 0; i < tris.size(); ++i) {
+        const Tri& t = tris[i];
+        if (t.shell != open_shell) {
+            flush();  // (each shell a primitive of its own: the shells' order)
+            open_shell = t.shell;
+        }
+        if (drop[i] != 0) continue;
+        const SkyFrame::Shell& sh = f.shells[t.shell];
+        const gs::DrawState* st = sh.textured ? textured : flat;
+        const int tx = t.tx;
+        if (tx != open_tex) {
+            flush();
+            open_tex = tx;
+            p.st = *st;
+            p.tex.reset();
+            if (tx >= 0) {
+                const gs::TexImage& ti = *tex[static_cast<size_t>(tx)];
+                // (its own TEX0 this frame where the game set one, else the state's with its size)
+                if (static_cast<size_t>(tx) < f.tex0.size() && f.tex0[static_cast<size_t>(tx)] != 0) p.st.tex0 = f.tex0[static_cast<size_t>(tx)];
+                p.st.tex0 = (p.st.tex0 & ~(0xffull << 26)) | static_cast<uint64_t>(log2_up(ti.w)) << 26 | static_cast<uint64_t>(log2_up(ti.h)) << 30;
+                p.tex = tex[static_cast<size_t>(tx)];
+            }
+        }
+        for (int k = 0; k < 3; ++k) p.v.push_back(t.v[k]);
     }
     flush();
 }
+
 
 }  // namespace rac2::mrp
