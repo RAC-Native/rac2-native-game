@@ -2863,6 +2863,13 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             if (pu.filter == 0) pu.filter = (bits(t1, 0, 1) << 3) | (bits(t1, 19, 2) << 4) | (bits(t1, 32, 12) << 8);  // (the LOD's terms)
         }
         pu.filter |= cell_bits;
+        // (RAC2_MRP_FRAME_TAPS, 1 by default; 0: as before) a scaled frame's bilinear in gs_main.glsl reads only the taps whose weight is
+        // not zero (the game's full-screen copies sample its pixels' centres: one or two of the four)
+        static const bool frame_taps = [] {
+            const char* e = std::getenv("RAC2_MRP_FRAME_TAPS");
+            return e == nullptr || std::atoi(e) != 0;
+        }();
+        if (frame_taps && (pu.filter & 1u) != 0) pu.filter |= 1u << 20;
     }
     if (bits(s.prim, 5, 1) != 0) {
         pu.flags |= 32u;

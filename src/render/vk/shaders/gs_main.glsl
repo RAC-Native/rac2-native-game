@@ -41,7 +41,7 @@ layout(push_constant) uniform Push {
     uint blend;      // see below
     uint texa;       // TA0 | AEM << 8 | TA1 << 16 (a CT24 or 16-bit frame sampled)
     uint t8;         // a T8 texture inside a frame: its pages a row | the frame's << 8 | its first block from the frame's << 16
-    uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K; (the MRP's 2D) 30 the glyph cells in the
+    uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K, 20 a scaled frame's zero-weight taps not read; (the MRP's 2D) 30 the glyph cells in the
                      // vertices, 31 the crisp magnification: see wrap_modes, crisp
     uint mip;        // mipmapped (an atlas: see gs_core.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
                      // 4 two levels blended (MMIN 3 / 5), 5-6 MXL, 7 on
@@ -206,6 +206,18 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         vec2 hp = uv * fs - 0.5;
         ivec2 hi = ivec2(floor(hp));
         vec2 hfr = qfrac(fract(hp));
+        if ((pc.tfilter & (1u << 20)) != 0u && (hfr.x == 0.0 || hfr.y == 0.0)) {
+            // (tfilter bit 20: a tap whose weight is zero not read -- mix(a, b, 0.0) is a exactly; a pixel's centre on the frame's
+            // pixels' gives one or two of the four)
+            ivec2 d = hfr.x == 0.0 ? ivec2(0, 1) : ivec2(1, 0);
+            ivec2 t0 = ivec2(floor(vec2(hi) / fs));
+            vec4 a = texel_at(t0, (vec2(hi) + 0.5) / fs - vec2(t0));
+            if (hfr == vec2(0.0)) return qfloor(a);
+            ivec2 h1 = hi + d;
+            ivec2 t1 = ivec2(floor(vec2(h1) / fs));
+            vec4 b = texel_at(t1, (vec2(h1) + 0.5) / fs - vec2(t1));
+            return qfloor(mix(a, b, hfr.x == 0.0 ? hfr.y : hfr.x));
+        }
         vec4 q[4];
         for (int k = 0; k < 4; ++k) {
             ivec2 h = hi + ivec2(k & 1, k >> 1);
