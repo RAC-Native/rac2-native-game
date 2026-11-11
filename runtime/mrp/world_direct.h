@@ -25,6 +25,9 @@ struct TieTemplate;
 extern void (*g_tie_skip)(vu1::Vu1& vu, uint32_t n);
 // (the same, src/game/vu1_shrub.cpp) shrub batches of `counts[i]` instances whose records were made from the chain
 extern void (*g_shrub_skip)(vu1::Vu1& vu, const uint32_t* counts, uint32_t n);
+// (the same, src/game/vu1_tie.cpp) the template of the tie class the tie program's class start just unpacked into `s` (world_tie_chain_a's
+// program, 884397c4944830c3: its instance draw's first steps, nothing drawn), as the instance draw learns it; nullptr if it would not
+extern const TieTemplate* (*g_tie_learn)(const VUState& s);
 
 // (the game's thread, world_tie.cpp) world_tie_chain_a wrote its chain in [first, end) of the packet buffer
 void world_direct_tie_note(uint32_t first, uint32_t end);
@@ -52,6 +55,11 @@ struct WorldDirectLink {
     // the VU1 stage told to leave out `n` tie instances (g_tie_skip) there, in the data's order
     void (*tie_skip)(uint32_t n) = nullptr;
     void (*shrub_skip)(const uint32_t* counts, uint32_t n) = nullptr;
+    // (world_tie_b_learn) the VU1 stage told to keep a copy of its VU1 (at world_tie_chain_a's first block: its program and constants
+    // loaded), and to learn the class `key` from `vif` (`bytes`: chain a's form of a chain b block's class part, its tags' codes and
+    // data) replayed on that copy
+    void (*tie_snap)() = nullptr;
+    void (*tie_learn)(uint64_t key, const uint8_t* vif, uint32_t bytes) = nullptr;
 };
 void world_direct_install(const WorldDirectLink& link);
 // (the VU1 stage's thread, rc_gpu.cpp tie_put) the class key the game's thread sent last (0: none), and a record's template found
@@ -76,6 +84,15 @@ bool world_direct_shadow();
 // turned from the view's clip space to the GS's by the programs' viewport, the GPU clipping them; 7 by default; 0 as before (the
 // world's VU1 kept quadword for quadword the original's)
 int world_resident_mode();
+// RAC2_MRP_TIE_B_LEARN (with bit 4 above; docs/mrp-world.md, "The classes seen only near the camera"): a world_tie_chain_b class not
+// learnt from chain a -- its blocks VU1's, the clipping program having no hand port to learn from -- learnt on the VU1 stage from its own
+// class part, replayed on a copy of VU1 that still holds chain a's program (its class start, then the instance draw's template); 1 by
+// default, 0 as before; 2 (testing) also the classes chain a taught, a few times each: the template learnt so compared with chain a's
+// (the same template, interned: the same pointer), nothing learnt for them
+bool world_tie_b_learn();
+int world_tie_b_learn_mode();
+// (the VU1 stage's thread) the template the walk knows for `key` (nullptr: none)
+const TieTemplate* world_direct_known(uint64_t key);
 
 // RAC2_MRP_WALK_FAST (docs/mrp-world.md, "The world's walk on the game's thread"): bit 1 the walk's bookkeeping cheaper on the game's
 // thread -- a class's key, template and vertex count found in one flat table, the instances' tags read once, the records written

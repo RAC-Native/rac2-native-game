@@ -373,6 +373,7 @@ bool world_direct_shadow() {
 
 void (*g_tie_skip)(vu1::Vu1& vu, uint32_t n) = nullptr;
 void (*g_shrub_skip)(vu1::Vu1& vu, const uint32_t* counts, uint32_t n) = nullptr;
+const TieTemplate* (*g_tie_learn)(const VUState& s) = nullptr;
 
 int world_direct_mode() {
     static const int mode = !world_native_on() ? 0 : std::getenv("RAC2_MRP_WORLD_DIRECT") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_DIRECT")) : 3;
@@ -388,6 +389,18 @@ int world_resident_mode() {
                             : std::getenv("RAC2_MRP_WORLD_RESIDENT") != nullptr ? std::atoi(std::getenv("RAC2_MRP_WORLD_RESIDENT"))
                                                                                  : 7;
     return mode;
+}
+int world_tie_b_learn_mode() {
+    static const int mode = (world_resident_mode() & 5) != 5               ? 0
+                            : std::getenv("RAC2_MRP_TIE_B_LEARN") != nullptr ? std::atoi(std::getenv("RAC2_MRP_TIE_B_LEARN"))
+                                                                              : 1;
+    return mode;
+}
+bool world_tie_b_learn() { return world_tie_b_learn_mode() != 0; }
+const TieTemplate* world_direct_known(uint64_t key) {
+    std::lock_guard<std::mutex> lock(g_known_mu);
+    const auto it = g_known.find(key);
+    return it != g_known.end() ? it->second.t : nullptr;
 }
 
 namespace {
@@ -652,6 +665,25 @@ void tie_scan(uint32_t tadr) {
                      static_cast<unsigned long long>(sc.unknown), static_cast<unsigned long long>(sc.undrawable), static_cast<unsigned long long>(sc.irq));
 }
 
+// (world_tie_b_learn) a chain b block of a class not learnt: its class part in chain a's form -- without the clipping program's REF
+// (V4-8 at 0x01e), as its key -- handed to the VU1 stage to learn the class from (a few tries a key: a class it cannot learn stays
+// VU1's)
+void tie_b_learn(const TieParse& p) {
+    if (!world_tie_b_learn() || g_link.tie_learn == nullptr || !p.keyed || p.irq || p.inst.empty()) return;
+    if (p.k.t != nullptr && world_tie_b_learn_mode() != 2) return;
+    static std::unordered_map<uint64_t, uint32_t> tries;
+    if (++tries[p.key] > 4) return;
+    thread_local std::vector<uint8_t> vif;
+    vif.clear();
+    for (const Tag& t : p.cls) {
+        if (((t.q[3] >> 24) & 0x7f) >= 0x60 && (t.q[3] & 0x3ff) == 0x01e) continue;
+        const uint8_t* c = reinterpret_cast<const uint8_t*>(&t.q[2]);
+        vif.insert(vif.end(), c, c + 8);
+        if (t.qwc() != 0) vif.insert(vif.end(), dma_ptr(t.data()), dma_ptr(t.data()) + t.qwc() * 16u);
+    }
+    g_link.tie_learn(p.key, vif.data(), static_cast<uint32_t>(vif.size()));
+}
+
 uint32_t tie_block(uint32_t tadr, bool dump) {
     Stats& st = g_stats[kTie];
     const bool resident = (world_resident_mode() & 1) != 0 && !dump;
@@ -662,6 +694,8 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         if (g_tie_kind == kTieB) tie_b_viewport(tag_at(tadr));
         if (!sc.done) {
             if (!tie_parse(tadr, own, false)) return tadr;  // (not a class: let the tag through)
+            // (world_tie_b_learn: VU1 at chain a's first block -- its program and constants loaded -- kept to learn chain b's classes on)
+            if (g_tie_kind == kTie && world_tie_b_learn() && g_link.tie_snap != nullptr) g_link.tie_snap();
             tie_scan(tadr);
         }
         bool whole = false;
@@ -722,6 +756,7 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
             ++st.unknown;
             g_link.key(p.key);
         }
+        if (g_tie_kind == kTieB) tie_b_learn(p);
         g_let = ntags - 1;
         return tadr;
     }
@@ -742,6 +777,7 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         if (k.t == nullptr) {
             ++st.unknown;
             if (g_tie_kind == kTie) g_link.key(p.key);
+            else tie_b_learn(p);
         }
         g_let = ntags - 1;
         return tadr;

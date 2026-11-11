@@ -1181,3 +1181,48 @@ round 5) -- the same within the load's noise, the first pair's gap not.
 
 The drawing thread no longer binds any level: levels 1 and 12 (+25 %, +16 %) are now bound by the MRP reader, 17 by the VU1 stage,
 21 by the GPU. The game's thread binds 2, 3, 5, 6, 7, 9, 26; the GPU the rest. No level slower.
+
+## The VU1 stage on level 17, the world's chain b classes (2026-11-11, seventh round)
+
+Asked: the VU1 stage, which bound level 17 (87.7 vsyncs a second, busiest 90 %), its VU1 programs per vsync, the biggest taken
+native (2a1b0112, the tfrags' clipping program, first if it dominates), then the world's leftovers. On polish 82a3265:
+
+**What the VU1 stage spends on level 17** (its own CPU time sampled, vsyncs 3,200 .. 4,200; a sample to the first of these its stack
+holds): the mobys' native path 74 % (`moby_put` 30 %, `direct_run`, `skin_into`, `moby_groups_q`, copies, the templates' maps), the
+generated VU1 programs 8.6 % (the moby program's second range 3da36d8b 3.7 %, 2a1b0112 2.3 %, 736ffd33's second range 6d1a5829
+1.6 %, 202c265b 0.7 %), the VIF's commands 6.7 %, the walk's tfrag tags 2.3 %, the hand ports 2.0 %. `RAC2_PASS_STATS` (3,000 ..
+4,500): all VU1 programs 1.48 ms a vsync -- the moby program 0.94, the tie instance draw 0.16, 2a1b0112 0.14, 736ffd33 0.12. No VU1
+program binds the stage: taking 2a1b0112 native would save at most ~0.1 ms of a 6 .. 9 ms stage. The mobys' path went to the mobys'
+session (two writers on `moby_put` / `moby_draw` would collide); this round stayed on the world (docs/mrp-world.md, "The VU1 stage on
+level 17, and the classes seen only near the camera").
+
+**Kept**: `RAC2_MRP_TIE_B_LEARN` (1 by default; 0 as before; 2 testing): a `world_tie_chain_b` class chain a never showed is learnt on
+the VU1 stage from its own class part, replayed on a copy of VU1 that still holds chain a's program; its blocks are then the walk's
+whole. Checked with `=2` on level 4: 175 templates learnt so, each the same as chain a's. Level 4: chain b whole in 508 of 512 frames
+(0 before), 736ffd33 0.89 -> 0.01 ms of VU1 a vsync, its GS replica 0.40 -> 0.00, all VU1 programs 3.95 -> 3.13; the VU1 stage 8.74
+-> 7.69 and 8.57 -> 8.08 ms a frame. Level 17: 736ffd33 0.12 -> 0.01.
+
+**Not done**: 2a1b0112 native (its program read: the plain far emitter with a real clipper; an exact hand port for ~0.1 ms, or its
+pieces drawn as far records clipped by the GPU -- the pictures would change, `mrp_tfrag.comp` would need the clip vector out); the
+templates at load (the class keys hold the frame's texture addresses); chain a's blocks before a blended tie (level 4: 270 of 512
+frames, 1.63 ms of VU1 -- a record of the previous class with the blending patched in would take them).
+
+**Checks** against polish 82a3265 (2560 x 720 at 32:9, every 300 vsyncs, an empty memory card): levels 1 (2,400 .. 3,600) and 17
+(2,400 .. 4,200) the same byte for byte, level 4 the same with the switch at 0; with it on, level 4 at 2,400 and 2,700 (8.4 / 9.2 %
+of the pixels, 0.05 / 0.07 % by more than 8: the near rock wall, a chain b class now clipped by the GPU), level 17 at 4,500 (0.18 %),
+level 22 at 3,600 (0.14 %, its top rows) -- the nearest ties, as for chain b's classes before; level 22 at 2,700 and Aranos at 6,300
+differed once by 6 and 2 at most all over the picture and were the same on a second run. EE memory on levels 1, 7, 22 at 2,200,
+2,500, 2,700: the same.
+
+Vsyncs a second (5120 x 1440, base / new interleaved, two pairs, load 3 .. 4):
+
+| level | 1st pair | 2nd pair | busiest |
+|---|---|---|---|
+| 1 | 85.6 / 82.7 | 87.2 / 86.7 | GPU / MRP reader |
+| 4 | 88.6 / 88.5 | 91.0 / 90.0 | GPU (95 %) |
+| 7 | 86.5 / 88.5 | 86.0 / 81.8 | GPU / game |
+| 17 (host frames 1,801 .. 3,000) | 112.8 / 106.0 | 109.3 / 108.2 | GPU (90 .. 96 %) |
+| 17 (3,301 .. 4,500) | 138.4 / 139.7 | 136.9 / 137.7 | GPU (99 %) |
+
+On these runs (the machine less loaded than round 6's: load 3 .. 4 against 4 .. 7) level 17 is bound by the GPU, not the VU1 stage,
+in both windows; no level moved beyond the pairs' spread.
