@@ -170,6 +170,14 @@ struct TieDraw {
     // (a moby chunk's, worked out where the record is handed on -- moby_groups_q, the VU1 stage's thread --: per group of its plan
     // moby_group_q's least and greatest |Q|, the greatest below the least when it draws no vertex; empty: worked out when drawn)
     std::vector<float> group_q;
+    // (a moby chunk of a moby whose skinning was skipped: moby_native_fill still to run on it -- left to the sink, g_moby_fill_later)
+    bool fill = false;
+    // (the moby draw's own record, remade for its next chunk: the sink may take its occurrences and colours -- swap them -- instead of
+    // copying them, RAC2_MRP_MOBY_TAKE)
+    bool give = false;
+    // (a moby chunk's record handed on before its mip bounds and fill are made -- rc_gpu.cpp's moby worker --: nonzero until they are;
+    // read and written through std::atomic_ref)
+    uint32_t pending = 0;
 };
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
@@ -272,6 +280,9 @@ extern MobySink g_moby_sink;
 // its records drawn one after the other under one lock (RAC2_MRP_MOBY_BATCH=0: each on its own, as before); null: none
 using MobyBatch = void (*)(bool begin);
 extern MobyBatch g_moby_batch;
+// (rc_gpu.cpp, as it sets g_moby_sink) the sink runs moby_native_fill itself where TieDraw::fill says (RAC2_MRP_MOBY_WORKER: on a worker
+// thread, with the mip bounds); false: the moby draw runs it before the sink
+extern bool g_moby_fill_later;
 // (testing) each chunk the moby hand port draws: VU1 memory (16 KB) and the chunk's base B (xtop - 0x164), the MRP's asset check's
 using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
 extern MobyChunkHook g_moby_chunk_hook;

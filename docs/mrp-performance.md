@@ -1305,3 +1305,73 @@ Not done:
 - **Handing the world's records to the drawing thread without a primitive each group**: the batches' primitives (29 % of the thread)
   are built through the replica's registers, textures and the wide picture's rules, as the drawing thread expects them; a direct
   path would be a new interface between the two threads.
+
+## The GPU frame by pass, the mobys drawn indexed, the mobys off the VU1 stage (2026-11-11, seventh round)
+
+**The GPU frame by pass** (`RAC2_GPU_PASSES`, polish 82a3265, vsyncs 4,201 .. 4,800, 5120 x 1440, ms a vsync). Each pass is read
+against a pass of fixed work in the same run -- the 3D's untextured clear (7.37 million pixels, 0.43 .. 0.64 ms) or the ambient
+occlusion's pyramid -- because the 890M's clocks move with the machine's load (the same pass 0.43 .. 0.64 ms from run to run):
+
+| pass | level 4 | level 11 | level 22 | level 24 |
+|---|---|---|---|---|
+| the world's ties and shrubs (the world session's) | 3.77 | 4.80 | 3.75 | 0.78 |
+| the sky | 1.70 | 1.30 | 3.75 | 1.83 |
+| the ambient occlusion (pyramid, occlusion, two blurs, upsample) | 2.34 | 2.83 | 2.79 | 2.60 |
+| full-screen, textured: the self-copy and the display's copy | 1.66 | 2.13 | 2.54 | 2.23 |
+| full-screen: the clear, the alpha pass | 1.02 | 1.15 | 0.94 | 0.94 |
+| the mobys | 0.91 | 0.63 | 1.54 | 0.39 |
+| the other VU1 programs, the effects | 0.42 | 0.55 | 0.99 | 1.27 |
+| the tfrags | 0.37 | 0.13 | 0.33 | 0.07 |
+
+The 3D target (5120 x 1773, RGBA8) has DCC and its depth HTile (`RADV_DEBUG=img`): nothing to win from compression. The full-screen
+passes and the sky run at the memory's speed (the clear 7.4 million pixels' colour and depth in 0.45 ms; the sky's 35 million blended
+fragments on level 22 in 3.75 ms, about 75 GB/s): what remains is the fragments themselves -- the sky's shells drawn first and
+blended (docs above, "The overdraw"), the occlusion (an option: Off / MXAO / MXAO 1/2).
+
+**The mobys drawn indexed** (`RAC2_MRP_MOBY_INDEXED`, 1 by default; 0: as before). The mobys' groups went to the GPU as triangle
+lists, tie.vert run once a triangle's corner; now as the world's (round 6): a group's distinct references once, the triangles as
+indices into them (the template's `uref` / `uidx`, made for every template already). The mobys' pass, against the clear in the same
+run, two pairs each: level 22 0.93 -> 0.62 ms, level 4 0.97 -> 0.63 (1.8 -> 1.2 times the clear). Pictures the same (levels 1 and 22,
+3,000 .. 4,200).
+
+**A scaled frame's bilinear reads only the taps it weighs** (`RAC2_MRP_FRAME_TAPS`, 1 by default). The game's two full-screen copies
+-- the 3D onto itself, the 3D onto the display's buffer -- read the 3D as a texture with the bilinear on, which `gs_main.glsl` does
+itself for a frame at the window's scale: four taps a pixel. Their pixels' centres fall on the frame's pixels' (x always, y on the
+self-copy's other rows), and `mix(a, b, 0.0)` is `a` exactly: the taps of weight 0 are not read. Five pairs (levels 4, 11, 22): the
+self-copy 0.75 -> 0.70 ms, the display's copy 0.75 -> 0.66.
+
+Not done: the sky (blended, drawn first: unchanged from "The overdraw"), the ambient occlusion's passes (reads and writes at the
+memory's speed; fewer taps change the picture), the clear as a clear (the 2D session's notes, round 5).
+
+**The mobys on the VU1 stage's thread** (level 17, which it bound: polish 82a3265 87.7 vsyncs a second, the VU1 stage busiest).
+Samples of its CPU (`RAC2_SAMPLE_CLOCK=cpu`, vsyncs 3,200 .. 4,210): the mobys' path 55 % (`direct_run`), of which the records'
+mip bounds (`moby_groups_q`: every occurrence's Q through the rows with VU1's roundings, a group's least and greatest) 24 %, the
+skipped skinning's fill feeding them (`moby_native_fill`, the positions skinned on the CPU where a group may be mipmapped) 9 %, the
+records copied into the pool's (`moby_put`: the occurrences, the colours, the pool's reset) 12 %. Now:
+- **a worker** (`RAC2_MRP_MOBY_WORKER`, 1 by default; 0: as before): `moby_put` hands the pool's record on to the GS stage at once
+  and its fill, mip bounds and alpha bounds to a thread of its own ("moby worker"), run with the VU1 stage's MXCSR; the GS stage
+  waits for the record's `pending` to fall before it draws it (it never waited measurably: the worker is ahead);
+- **the record's vectors taken** (`RAC2_MRP_MOBY_TAKE`, 1 by default): the moby draw's own record is remade for each chunk, so the
+  pool's record swaps its occurrences and colours with it instead of copying them;
+- the template's occurrences as a record's kept with the template (`MobyDirectTemplate::mv_made`), not looked up in a map each chunk.
+
+The VU1 stage's CPU on level 17, the same vsyncs: 5,421 -> 3,054 samples (-44 %); `direct_run` 55 % -> 25 % of what is left. Its busy
+time 6.3 -> 4.0 ms a vsync: it no longer binds level 17.
+
+**Checks**, against polish 82a3265, everything on by default: EE memory on levels 1 and 7 at 3,000 and 3,600 the same; pictures at
+5120 x 1440 (levels 1, 4, 11, 22 at 3,600, 3,900, 4,200; Aranos at 6,000, 6,300, 6,600) the same byte for byte; also levels 17, 22, 1
+at 2560 x 720 (3,000 .. 4,200) with the worker.
+
+Vsyncs a second and the threads busy, host frames 3,601 .. 4,200, 5120 x 1440, two pairs per level interleaved (polish, this round,
+polish, this round), load 2 .. 5:
+
+| level | vsyncs a second | GPU (ms) | VU1 stage (ms) |
+|---|---|---|---|
+| 4 | 98.3 -> 98.9 | 9.74 -> 9.37 | 6.93 -> 5.17 |
+| 11 | 98.0 -> 97.9 | 9.94 -> 9.56 | 5.47 -> 3.61 |
+| 17 | 117.7 -> 123.3 | 8.24 -> 7.87 | 6.33 -> 3.97 |
+| 22 | 92.7 -> 94.7 | 10.73 -> 10.42 | 6.55 -> 4.36 |
+| 24 | 135.3 -> 139.8 | 7.36 -> 7.12 | 4.85 -> 4.16 |
+
+The GPU 0.25 .. 0.4 ms a vsync less on every level, the VU1 stage 0.7 .. 2.4 ms less. Levels 4 and 11 do not move: there the GPU's
+time is the world's ties and shrubs, the sky and the ambient occlusion, and the game's thread is next (9.3 .. 10.1 ms).

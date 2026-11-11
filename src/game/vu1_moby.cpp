@@ -863,8 +863,7 @@ namespace {
 std::atomic<uint64_t> g_direct_consts_bad{0};
 // a template's occurrences as a record's (TieDraw::mv): the positions VU1's memory would hold (fill_unwritten's), the flags, the s t q
 const std::vector<uint32_t>& direct_mv(const mrp::MobyDirectTemplate& dt) {
-    thread_local std::unordered_map<const mrp::MobyDirectTemplate*, std::vector<uint32_t>> made;
-    std::vector<uint32_t>& mv = made[&dt];
+    std::vector<uint32_t>& mv = dt.mv_made;  // (kept with the template: a map's lookup each chunk before)
     if (mv.empty()) {
         mv.resize(dt.vert.size() * 8);
         for (size_t k = 0; k < dt.vert.size(); ++k) {
@@ -1198,6 +1197,8 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
         d.lit = nullptr;
         d.col_alpha = UINT32_MAX;
         d.native.reset();
+        d.fill = false;
+        d.give = true;  // (d.mv and d.col remade below for each chunk)
         const size_t no = dt->vert.size();
         d.mv = direct_mv(*dt);
         if (ch.nverts != 0) {  // (the chain's vertices: the record's positions and colours, as record() reads them from VU1's memory)
@@ -1229,7 +1230,10 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
             c->geom_shared = direct_geom(*dt, (*m->parts)[ch.part]);
             if (c->clip) std::memcpy(c->clip_scale, qw(s, b + 650), 16);
             d.native = std::move(c);
-            if (m->skipped) mrp::moby_native_fill(d);
+            if (m->skipped) {  // (the sink's, RAC2_MRP_MOBY_WORKER: on its worker)
+                if (mrp::g_moby_fill_later) d.fill = true;
+                else mrp::moby_native_fill(d);
+            }
             ++counts.native;
             if (ch.repeat != 0) ++counts.repeats;
             if (ch.start == 0x00a) ++counts.clip;
