@@ -47,6 +47,7 @@ struct MobyDirectTemplate {
     bool variant_ok(const uint32_t* ad_words) const;
     const TieTemplate* variant(const uint32_t* ad_words) const;
     mutable std::vector<std::pair<std::vector<uint32_t>, const TieTemplate*>> variants;  // (the VU1 stage's thread)
+    mutable std::vector<uint32_t> mv_made;  // (the VU1 stage's thread: its occurrences as a record's, vu1_moby.cpp direct_mv)
 };
 
 // (the game's thread, rc_hw.cpp's DMAC) the tag at `tadr` of the VIF1 chain: where the walk goes on (tadr: nothing taken)

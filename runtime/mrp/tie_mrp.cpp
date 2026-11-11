@@ -248,6 +248,7 @@ TieSink g_tie_sink = nullptr;
 TieInternHook g_tie_intern_hook = nullptr;
 MobySink g_moby_sink = nullptr;
 MobyBatch g_moby_batch = nullptr;
+bool g_moby_fill_later = false;
 MobyChunkHook g_moby_chunk_hook = nullptr;
 
 int moby_draw_mode() {

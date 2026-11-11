@@ -27,6 +27,7 @@
 #include <profiler/host_profiler.h>
 
 #include <algorithm>
+#include <immintrin.h>
 #include <cmath>
 #include <atomic>
 #include <chrono>
@@ -1166,6 +1167,66 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
 // GPU (TieDraw::lit) then the light rows and the entries
 thread_local bool g_moby_batch_open = false;
 thread_local std::vector<uint64_t> g_moby_batch_q;
+// (RAC2_MRP_MOBY_WORKER, 1 by default; 0: on the VU1 stage's thread, as before) a moby record's skipped skinning's fill
+// (moby_native_fill), its mip bounds (moby_groups_q) and its colours' alpha bounds made on a thread of their own: they were a third of the
+// VU1 stage's thread on level 17, which binds it. The record goes on to the GS stage at once; the GS stage waits for its
+// TieDraw::pending to fall before it draws it (moby_ready). The worker runs them with the VU1 stage's MXCSR, so they come out the same
+bool moby_worker_on() {
+    static const bool on = std::getenv("RAC2_MRP_MOBY_WORKER") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_WORKER")) != 0;
+    return on;
+}
+void moby_finish(mrp::TieDraw& r) {
+    if (r.fill) mrp::moby_native_fill(r);
+    tie_col_alpha(r);
+    if (mrp::moby_group_q_early()) mrp::moby_groups_q(r, r.group_q);
+}
+struct MobyWorker {
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<std::pair<mrp::TieDraw*, unsigned>> q, mine;  // (the record, the MXCSR to run it with)
+    void run() {
+        prof::thread_name("moby worker");
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(m);
+                cv.wait(lock, [&] { return !q.empty(); });
+                mine.swap(q);
+            }
+            for (const auto& [r, csr] : mine) {
+                const unsigned was = _mm_getcsr();
+                if (was != csr) _mm_setcsr(csr);
+                moby_finish(*r);
+                if (was != csr) _mm_setcsr(was);
+                std::atomic_ref<uint32_t>(r->pending).store(0, std::memory_order_release);
+            }
+            mine.clear();
+        }
+    }
+    void add(mrp::TieDraw* r) {
+        std::atomic_ref<uint32_t>(r->pending).store(1, std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(m);
+            q.emplace_back(r, _mm_getcsr());
+        }
+        cv.notify_one();
+    }
+};
+MobyWorker& moby_worker() {
+    static MobyWorker* w = [] {
+        auto* x = new MobyWorker;  // (never destroyed: the thread runs to the process's end)
+        std::thread([x] { x->run(); }).detach();
+        return x;
+    }();
+    return *w;
+}
+// (the GS stage, before a moby record is read) its worker's part done
+inline void moby_ready(const mrp::TieDraw& r) {
+    std::atomic_ref<const uint32_t> p(r.pending);
+    for (int spin = 0; p.load(std::memory_order_acquire) != 0; ++spin) {
+        if (spin < 64) _mm_pause();
+        else std::this_thread::yield();
+    }
+}
 void moby_put(const mrp::TieDraw& d) {
     // (by its pointer: a record from the VU1 stage's pool, its fields copied once; the GS stage gives it back when it is drawn -- the
     // record's occurrences and colours were copied into the queue and out of it again, a tenth of the GS stage on level 1)
@@ -1179,12 +1240,24 @@ void moby_put(const mrp::TieDraw& d) {
     r->off = d.off;
     r->native = d.native;
     r->lit = d.lit;
-    r->mv.assign(d.mv.begin(), d.mv.begin() + std::min<size_t>(d.mv.size(), size_t{d.t->nocc} * 8));
-    r->col.assign(d.col.begin(), d.col.begin() + std::min<size_t>(d.col.size(), d.t->nocc));
-    r->mv.resize(size_t{d.t->nocc} * 8);
-    r->col.resize(d.t->nocc);
-    tie_col_alpha(*r);
-    if (mrp::moby_group_q_early()) mrp::moby_groups_q(*r, r->group_q);  // (here, not on the GS stage's thread: a quarter of it on level 17)
+    // (the fill made on the record's copy as on `d`'s: the same vertices when the copy keeps them all -- else here, before it)
+    const bool same_n = d.mv.size() == size_t{d.t->nocc} * 8 && d.col.size() == d.t->nocc;
+    if (d.fill && !(same_n && moby_worker_on())) mrp::moby_native_fill(const_cast<mrp::TieDraw&>(d));
+    // (RAC2_MRP_MOBY_TAKE, 1 by default; 0: copied) the moby draw's own record's vectors taken -- the pool's record's given in their place,
+    // their room kept --, not copied: the copies were a tenth of the VU1 stage's thread on level 17
+    static const bool take_on = std::getenv("RAC2_MRP_MOBY_TAKE") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_TAKE")) != 0;
+    if (take_on && d.give && same_n) {
+        r->mv.swap(const_cast<mrp::TieDraw&>(d).mv);
+        r->col.swap(const_cast<mrp::TieDraw&>(d).col);
+    } else {
+        r->mv.assign(d.mv.begin(), d.mv.begin() + std::min<size_t>(d.mv.size(), size_t{d.t->nocc} * 8));
+        r->col.assign(d.col.begin(), d.col.begin() + std::min<size_t>(d.col.size(), d.t->nocc));
+        r->mv.resize(size_t{d.t->nocc} * 8);
+        r->col.resize(d.t->nocc);
+    }
+    r->fill = d.fill && same_n && moby_worker_on();
+    if (moby_worker_on()) moby_worker().add(r.get());
+    else moby_finish(*r);  // (here, not on the GS stage's thread: a quarter of it on level 17)
     const uint32_t start = vu1::g_last_start | vu1::g_last_prog << 12;
     if (g_moby_batch_open) {  // (a moby's: gathered, handed on with the rest of it)
         g_moby_batch_q.insert(g_moby_batch_q.end(), {reinterpret_cast<uintptr_t>(r.release()), start});
@@ -1711,6 +1784,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             for (uint32_t i = 0; i < qwc; ++i) {
                 TieDrawPtr in(reinterpret_cast<mrp::TieDraw*>(static_cast<uintptr_t>(e[2 * i])), TieDrawBack{&moby_draw_pool()});
+                moby_ready(*in);
                 const uint32_t st = static_cast<uint32_t>(e[2 * i + 1]);
                 const uint64_t t = pass ? pass_now() : 0;
                 gs.tie_draw(in.get(), st);
@@ -1734,6 +1808,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         uint64_t p = 0;
         std::memcpy(&p, d, 8);
         TieDrawPtr in(reinterpret_cast<mrp::TieDraw*>(static_cast<uintptr_t>(p)), TieDrawBack{&moby_draw_pool()});
+        moby_ready(*in);
         if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {
@@ -2641,7 +2716,7 @@ void gpu_install() {
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
         if (mrp::fx_particles_mode() != 0 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_particle_sink = particles_put;
-        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put, mrp::g_moby_batch = moby_batch;
+        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put, mrp::g_moby_batch = moby_batch, mrp::g_moby_fill_later = true;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
         hw_set_vif1_chain_hook(vif1_chain);  // (the mobys' and the world's instances straight from the chain: mrp/moby_direct.h, world_direct.h)
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
