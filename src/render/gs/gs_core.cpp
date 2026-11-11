@@ -3508,8 +3508,13 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
             return true;
         };
-        if (!tie_cov && cull == nullptr && !chk && unit == 8 && !d.t->moby && tie_indexed()) {  // (RAC2_MRP_TIE_INDEXED: as the batches' above;
-                                                                                             // the world's only)
+        // (RAC2_MRP_MOBY_INDEXED, 1 by default; 0: as before) a moby's group drawn indexed too, its references once (the mobys' own path)
+        static const bool moby_indexed = [] {
+            const char* e = std::getenv("RAC2_MRP_MOBY_INDEXED");
+            return e == nullptr || std::atoi(e) != 0;
+        }();
+        if (!tie_cov && cull == nullptr && !chk && unit == 8 && (!d.t->moby || moby_indexed) && tie_indexed()) {  // (RAC2_MRP_TIE_INDEXED: as
+                                                                                                                 // the batches' above)
             const int f = flat ? 1 : 0;
             std::uint32_t* ix = nullptr;
             std::uint32_t vb0 = 0;
