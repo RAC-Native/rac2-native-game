@@ -992,3 +992,11 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level
 
 Every level but 1 is 10 .. 45 % faster; every level now runs above 66 vsyncs a second at 5120 x 1440 on this run. What binds: the GPU on
 most, the game's thread on 2, 3, 6, 9, and a new one, the drawing thread (the Vulkan recording), on 1, 12, 17, 21.
+
+## The world's ties and shrubs drawn indexed (2026-11-10, sixth round)
+
+docs/mrp-world.md, "The ties' and shrubs' GPU pass": the pass split on level 4 (vertices 17 %, textures 24 %, AFAIL's second half 16 %,
+the alpha test's late depth 10 %; level 1's vertices 31 %, level 22's 5 %), read against a pass of fixed work in the same run because
+the GPU's clocks move with the machine's load. `RAC2_MRP_TIE_INDEXED` (the template groups' distinct references once, indexed draws)
+and `RAC2_MRP_TIE_VS_FAST` (tie.vert's world vertex without the GS's position): the pass 5 .. 11 % less on levels 1, 4, 7, nothing on
+11 and 22; pictures (levels 1, 4, 7, 11, 22) and EE memory (1, 7) the same; the drawing thread's CPU the same.

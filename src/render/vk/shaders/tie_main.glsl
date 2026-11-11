@@ -318,9 +318,23 @@ void main() {
         ww = clip.w;
         wclip = clip;
         world = true;
-        xyz = clampv(u4(fmulv(clip, vec4(q))));
         st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
         fog = (h.y >> 4) & 0xffu;
+#ifdef MRP
+        if ((pc.flags & ((1u << 28) | (1u << 29))) == ((1u << 28) | (1u << 29))) {
+            // (RAC2_MRP_TIE_VS_FAST: the world drawn natively, its position the clip vector below -- the GS's position, its depth and
+            // the moby's paths not worked out, the outputs the same)
+            vec2 xo = vec2(float(pc.xyoff & 0xffffu), float(pc.xyoff >> 16)) / 16.0;
+            gl_Position = vec4((wclip.xy + (0.5 - xo) * wclip.w) * pc.target.xy - wclip.w, pc.target.w, wclip.w);
+            for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
+            v_color = unpackUnorm4x8(inst[(h.w + cid) >> 2][(h.w + cid) & 3u]) * 255.0;
+            v_stq = uintBitsToFloat(st.xyz);
+            v_fog = float(fog);
+            v_cell = 0u;
+            return;
+        }
+#endif
+        xyz = clampv(u4(fmulv(clip, vec4(q))));
     }
     uint fx = ftoi4(xyz.x), fy = ftoi4(xyz.y), fz = ftoi4(xyz.z);
     // as the GS reads XYZF2: X / Y 16 bits less XYOFFSET, Z bits 4.., the fog's byte
