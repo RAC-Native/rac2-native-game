@@ -43,6 +43,14 @@
 #include <set>
 #include <string>
 #include <utility>
+#if defined(__linux__) || defined(__APPLE__)
+#include <pthread.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#define RAC2_VIF1_REF_PTR_OK 1
+#endif
 
 namespace rac2::mrp {
 void asset_check_start();  // (runtime/mrp/asset_check.cpp)
@@ -125,7 +133,7 @@ struct NoFill : std::allocator<T> {
 using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -551,6 +559,8 @@ void DrawStage::run() {
 // (RAC2_THREAD_STATS) the image transfers that waited for the drawing, and how long
 std::atomic<uint64_t> g_xfer_waits{0}, g_xfer_wait_ns{0};
 
+void ref_pages_release();
+void ref_read(const uint8_t* d);
 class GsThreads {
 public:
     bool on() const { return on_; }
@@ -603,6 +613,7 @@ public:
     }
     void stop() {
         if (!on_) return;
+        ref_pages_release();  // (RAC2_VIF1_REF_PTR: the memory writable again before the stages go)
         drain();
         if (vu_on_) vu_.stop();
         gs_.stop();
@@ -2268,6 +2279,7 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
+    else if (k == Stage::kVif1Ref) ref_read(d);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
 }
 void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
@@ -2294,6 +2306,191 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
 // VIF1: a chain's tag with CHCR.TTE hands its upper 8 bytes (two VIF codes) before its data; gs_emu reads them as one stream
 uint8_t g_tag[16];
 bool g_tag_pending = false;
+
+// (RAC2_VIF1_REF_PTR, 1 by default on Linux and macOS; 0 every piece copied as before) The VIF1 chain's REF data -- the levels' models,
+// three quarters of the 1.2 MB a vsync Stage::put copied for the VU1 stage on the game's thread -- handed on by their address, not
+// copied, when the memory they lie in is known not to change until the VU1 stage has read them: the pages a REF reads are made
+// read-only (the first time copied as before); while a page stays read-only nothing has written it, and a piece all of whose pages are
+// read-only goes by its address (kVif1Ref, its tag beside it). A write into such a page faults: the handler waits until the VU1 stage
+// has read every piece handed on from it (the game's thread first hands on what it gathered), then makes the page writable for good --
+// written pages are copied from then on, the game's per-frame buffers among them. At each change of the overlay (a level's code
+// loaded) the stage is drained and every page made writable and unknown again. Only whole pages inside EE memory; the scratchpad and
+// the chain's own data (CNT, NEXT) are copied as before. RAC2_VIF1_REF_CHECK=1: each piece's bytes hashed when handed on and when
+// read, compared (every 600 vsyncs the counts); docs/mrp-performance.md, "The VIF1 chain's REF data by address (round 8)".
+#ifdef RAC2_VIF1_REF_PTR_OK
+bool ref_ptr_on() {
+    static const bool on = std::getenv("RAC2_VIF1_REF_PTR") == nullptr || std::atoi(std::getenv("RAC2_VIF1_REF_PTR")) != 0;
+    return on;
+}
+#else
+bool ref_ptr_on() { return false; }
+#endif
+bool ref_check_on() {
+    static const bool on = std::getenv("RAC2_VIF1_REF_CHECK") != nullptr && std::atoi(std::getenv("RAC2_VIF1_REF_CHECK")) != 0;
+    return on;
+}
+uint64_t ref_hash(const uint8_t* p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i + 8 <= n; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x100000001b3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+constexpr uint32_t kRefMinQw = 16;  // (a smaller piece copied: its bookkeeping would cost about as much)
+enum : uint8_t { kPageUnknown = 0, kPageRead = 1, kPageWritten = 2 };
+struct RefPages {
+    uintptr_t base = 0;  // (the first whole page inside EE memory)
+    size_t page = 4096, n = 0;
+    std::atomic<uint8_t>* state = nullptr;
+    std::atomic<uint64_t>* last = nullptr;  // (per page: the last piece handed on by address that reads it)
+    std::atomic<uint64_t> seq{0}, done{0};  // (pieces handed on by address; read by the VU1 stage)
+    std::atomic<bool> releasing{false};
+    const char* overlay = nullptr;
+    uint64_t pieces = 0, bytes = 0, copied = 0, faults = 0, protects = 0, bad = 0, checked = 0;
+#ifdef RAC2_VIF1_REF_PTR_OK
+    pthread_t producer{};
+    struct sigaction old_segv {}, old_bus {};
+#endif
+};
+RefPages g_ref;
+
+#ifdef RAC2_VIF1_REF_PTR_OK
+void ref_fault(int sig, siginfo_t* si, void* uc) {
+    RefPages& r = g_ref;
+    const uintptr_t a = reinterpret_cast<uintptr_t>(si->si_addr);
+    if (r.state != nullptr && a >= r.base && a < r.base + r.n * r.page) {
+        const size_t p = (a - r.base) / r.page;
+        if (r.state[p].load(std::memory_order_acquire) == kPageRead) {
+            // (the pieces read from it read first: the game's thread hands on what it gathered, the VU1 stage reads up to the last)
+            if (!r.releasing.load(std::memory_order_acquire)) {
+                if (pthread_equal(pthread_self(), r.producer)) g_gs_thread.vu_.flush();
+                const uint64_t want = r.last[p].load(std::memory_order_acquire);
+                while (r.done.load(std::memory_order_acquire) < want) {
+                    const timespec ts{0, 20000};
+                    nanosleep(&ts, nullptr);
+                }
+            }
+            r.state[p].store(kPageWritten, std::memory_order_release);
+            mprotect(reinterpret_cast<void*>(r.base + p * r.page), r.page, PROT_READ | PROT_WRITE);
+            ++r.faults;
+            return;
+        }
+        if (r.state[p].load(std::memory_order_acquire) != kPageRead && r.releasing.load(std::memory_order_acquire)) return;  // (made writable meanwhile)
+    }
+    const struct sigaction& o = sig == SIGBUS ? r.old_bus : r.old_segv;
+    if ((o.sa_flags & SA_SIGINFO) != 0 && o.sa_sigaction != nullptr) {
+        o.sa_sigaction(sig, si, uc);
+    } else if (o.sa_handler != SIG_DFL && o.sa_handler != SIG_IGN && o.sa_handler != nullptr) {
+        o.sa_handler(sig);
+    } else {  // (not ours: as it would have been, the fault again with no handler)
+        signal(sig, SIG_DFL);
+    }
+}
+void ref_init() {
+    RefPages& r = g_ref;
+    r.page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(ee_detail::g_ram), hi = lo + 0x2000000;
+    r.base = (lo + r.page - 1) / r.page * r.page;
+    r.n = (hi - r.base) / r.page;
+    r.state = new std::atomic<uint8_t>[r.n];
+    r.last = new std::atomic<uint64_t>[r.n];
+    for (size_t i = 0; i < r.n; ++i) r.state[i].store(kPageUnknown), r.last[i].store(0);
+    r.producer = pthread_self();
+    r.overlay = rc::overlay_name();
+    struct sigaction sa {};
+    sa.sa_sigaction = ref_fault;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &r.old_segv);
+    sigaction(SIGBUS, &sa, &r.old_bus);
+}
+#endif
+// every page writable and unknown again (a level change; the end), the pieces handed on read first
+void ref_pages_release() {
+#ifdef RAC2_VIF1_REF_PTR_OK
+    RefPages& r = g_ref;
+    if (r.state == nullptr) return;
+    r.releasing.store(true, std::memory_order_release);
+    g_gs_thread.vu_.flush();
+    const uint64_t want = r.seq.load(std::memory_order_acquire);
+    while (r.done.load(std::memory_order_acquire) < want && g_gs_thread.vu()) std::this_thread::sleep_for(std::chrono::microseconds(20));
+    mprotect(reinterpret_cast<void*>(r.base), r.n * r.page, PROT_READ | PROT_WRITE);
+    for (size_t i = 0; i < r.n; ++i) r.state[i].store(kPageUnknown, std::memory_order_relaxed), r.last[i].store(0, std::memory_order_relaxed);
+    r.releasing.store(false, std::memory_order_release);
+#endif
+}
+// (the game's thread) a REF piece's data: true when handed on by address (its pages read-only, untouched since); its unknown pages made
+// read-only for the next time
+bool ref_by_address(const uint8_t* data, uint32_t qwc) {
+#ifdef RAC2_VIF1_REF_PTR_OK
+    RefPages& r = g_ref;
+    if (r.state == nullptr) ref_init();
+    if (rc::overlay_name() != r.overlay) {  // (another level's code: everything unknown again)
+        ref_pages_release();
+        r.overlay = rc::overlay_name();
+    }
+    const uintptr_t a = reinterpret_cast<uintptr_t>(data), e = a + static_cast<uintptr_t>(qwc) * 16;
+    if (a < r.base || e > r.base + r.n * r.page) return false;
+    const size_t p0 = (a - r.base) / r.page, p1 = (e - 1 - r.base) / r.page;
+    bool all = true;
+    for (size_t p = p0; p <= p1; ++p) {
+        const uint8_t st = r.state[p].load(std::memory_order_relaxed);
+        if (st == kPageWritten) return false;
+        if (st == kPageUnknown) all = false;
+    }
+    if (!all) {  // (the unknown ones read-only from now: this time copied)
+        for (size_t p = p0; p <= p1; ++p) {
+            if (r.state[p].load(std::memory_order_relaxed) != kPageUnknown) continue;
+            r.state[p].store(kPageRead, std::memory_order_release);
+            mprotect(reinterpret_cast<void*>(r.base + p * r.page), r.page, PROT_READ);
+            ++r.protects;
+        }
+        return false;
+    }
+    static uint64_t said_at = 0;  // (RAC2_VIF1_REF_CHECK: the counts every 600 vsyncs)
+    if (ref_check_on() && kernel_vsyncs() >= said_at + 600) {
+        said_at = kernel_vsyncs();
+        std::fprintf(stderr, "[vif1-ref] vsync %llu: %llu pieces by address (%llu KiB), %llu copied; pages made read-only %llu, written after %llu; "
+                     "%llu pieces read and compared, %llu changed\n", static_cast<unsigned long long>(said_at), static_cast<unsigned long long>(r.pieces),
+                     static_cast<unsigned long long>(r.bytes >> 10), static_cast<unsigned long long>(r.copied), static_cast<unsigned long long>(r.protects),
+                     static_cast<unsigned long long>(r.faults), static_cast<unsigned long long>(r.checked), static_cast<unsigned long long>(r.bad));
+    }
+    const uint64_t seq = r.seq.load(std::memory_order_relaxed) + 1;
+    for (size_t p = p0; p <= p1; ++p) r.last[p].store(seq, std::memory_order_release);
+    r.seq.store(seq, std::memory_order_release);
+    uint64_t q[4] = {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data)), qwc, seq, ref_check_on() ? ref_hash(data, static_cast<size_t>(qwc) * 16) : 0};
+    g_gs_thread.put(Stage::kVif1Ref, q, 2, 0, g_tag, 1);
+    ++r.pieces, r.bytes += static_cast<uint64_t>(qwc) * 16;
+    return true;
+#else
+    (void)data, (void)qwc;
+    return false;
+#endif
+}
+// (the VU1 stage) a piece handed on by address: its tag's codes and its data read, as kVif1's
+void ref_read(const uint8_t* d) {
+    uint64_t q[4];
+    std::memcpy(q, d, 32);
+    const uint8_t* data = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(q[0]));
+    const uint32_t qwc = static_cast<uint32_t>(q[1]);
+    if (ref_check_on()) {
+        ++g_ref.checked;
+        if (ref_hash(data, static_cast<size_t>(qwc) * 16) != q[3] && ++g_ref.bad <= 8)
+            std::fprintf(stderr, "[vif1-ref] piece %llu (ee %08llx, %u qw): its bytes changed between handed on and read\n", static_cast<unsigned long long>(q[2]),
+                         static_cast<unsigned long long>(data - ee_detail::g_ram), qwc);
+    }
+    gs::Gs& gs = gs::gs_global();
+    if (!gs.vif1_packet_split(d + 32, data, qwc * 16)) {  // (the tag's code at 8 has data: put together)
+        thread_local std::vector<uint8_t> b;
+        b.assign(d + 32, d + 48);
+        b.insert(b.end(), data, data + static_cast<size_t>(qwc) * 16);
+        gs.vif1_packet(b.data(), static_cast<uint32_t>(b.size()));
+    }
+    g_ref.done.store(q[2], std::memory_order_release);
+}
 std::vector<uint8_t> g_buf;
 
 // The HUD's side elements (rc::hud_side_at): the side of the data the DMA hands on, told to the GS replica when it
@@ -2581,6 +2778,16 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
         static const long stats_every = std::getenv("RAC2_VIF1_STATS") != nullptr ? std::atol(std::getenv("RAC2_VIF1_STATS")) : 0;
         if (stats_every > 0) vif1_stats(data, qwc, stats_every);
+        if (g_tag_pending && qwc >= kRefMinQw && ref_ptr_on() && hw_dma_tag() != 0 && (hw_dma_tag() & 0x80000000u) == 0) {
+            uint32_t w;  // (a REF / REFS tag's data: elsewhere than the chain)
+            std::memcpy(&w, ee_detail::g_ram + (hw_dma_tag() & 0x01fffff0u), 4);
+            const uint32_t id = (w >> 28) & 7;
+            if ((id == 3 || id == 4) && ref_by_address(data, qwc)) {
+                g_tag_pending = false;
+                return;
+            }
+            if (id == 3 || id == 4) ++g_ref.copied;
+        }
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
         g_tag_pending = false;

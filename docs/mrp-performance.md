@@ -1520,3 +1520,40 @@ Tried and left out (to not try them again):
 - **Not mine, found here**: `dma_spr`'s copies are the scratchpad transfers themselves, already in runs; the allocations on this thread
   are the mobys' records (`moby_skin_all`, `on_draw`, `direct_at`); `Stage::put`'s copy and `world_direct_chain` (`class_slot`'s
   memcmp) are the update session's.
+
+## The VIF1 chain's REF data by address (2026-11-11, round 8)
+
+`Stage::put`'s copy of the VIF1 chain's data for the VU1 stage was 3 .. 4.5 % of the game thread on levels 12, 19, 21: about 1.2 MB a
+vsync, three quarters of it behind REF tags -- the levels' models (`RAC2_VIF1_STATS`, now with the REF data by 256 KB block of RAM: on
+level 12, 891 of 1,030 KiB a vsync in blocks no page of which the game wrote between vsyncs 4,200 and 4,800, 0xb80000 .. 0x12c0000).
+Non-temporal stores did not make the copy cheaper (round 7).
+
+**By address** (`RAC2_VIF1_REF_PTR`, 1 by default on Linux and macOS; 0: every piece copied as before; Windows: copied). A REF piece
+(16 quadwords or more, whole pages inside EE memory) is handed to the VU1 stage by its address (`Stage::kVif1Ref`, the tag's quadword
+beside it) when the memory it lies in cannot have changed since -- known, not guessed: the pages a REF reads are made read-only
+(`mprotect`; the first time the piece is copied as before), and a page still read-only has not been written. A write into such a page
+faults (`ref_fault`, chained to the handler before it): it waits until the VU1 stage has read every piece handed on from that page
+(on the game's thread it first hands on what it gathered), then makes the page writable for good: pieces from it are copied from then
+on, the game's per-frame buffers among them. At each change of the overlay (a level's code loaded) the stage is drained and every page
+made writable and unknown again; and before the stages stop. The VU1 stage reads the tag's codes, then the code at 12 with its data
+from the address (`Gs::vif1_packet_split`: `vif_stream`'s step now `Gs::vif_code`; a tag whose code at 8 has data put together, as
+before -- not seen in RC2's chains).
+
+The check (`RAC2_VIF1_REF_CHECK=1`): each piece's bytes hashed when handed on and when read. 0 changed on levels 12, 13, 14, 16, 17
+(to 4,600), 19, 21, 26 (300,000 .. 600,000 pieces each by vsync 4,800), and on the scripted run from the front end into Aranos to vsync
+9,000 (the overlay changing from the front end's to level 0's at 3,600 .. 4,200; 915,687 pieces). About 1.1 MB a vsync goes by address on
+level 12 (vsyncs 4,200 .. 4,800); 1,000 .. 1,400 pages turn writable after being read-only by 4,800.
+
+The game thread's samples under `Stage::put` (one build, `RAC2_VIF1_REF_PTR=0` then 1, two interleaved pairs; `ref_by_address` with its
+`mprotect`s is the new cost):
+
+| level | under `Stage::put` | `ref_by_address` | ms of CPU a vsync saved |
+|---|---|---|---|
+| 12 | 340 / 300 -> 92 / 74 | 20 / 26 | 0.075 |
+| 19 | 454 / 448 -> 138 / 149 | 26 / 30 | 0.100 |
+| 21 | 339 / 349 -> 93 / 98 | 21 / 23 | 0.080 |
+
+Checks against polish 926c4f2: EE memory at 3,900, 4,500, 5,000 the same on the eight levels (but the memory card's dates at 3,900);
+the pictures at 4,200, 4,500, 4,800 the same byte for byte (level 17 to 4,500), with the check on, and on levels 12 and 21 with it off.
+The series' own times are not the measure here: with the check on, the hash at the handing on reads every REF byte on the game's
+thread, the work the copy did.
