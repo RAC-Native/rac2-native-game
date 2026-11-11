@@ -1682,3 +1682,41 @@ old and new alternated twice, host frames 4,201 .. 5,400, load 4 .. 9): level 2 
 What is left on these levels' game thread: the skinning still 13 .. 20 % (its packets' memcmp, skin_packet4, the shadow records), the
 DMA end handler's world walk (`world_direct_chain` 6 .. 20 %: each class's data compared once a walk, no repeats to save), the VIF1
 copy (4 .. 8 %), the world's passes and the classes' update code, `particles_draw` 2.7 % on level 1 alone.
+
+## The eighth round merged (2026-11-11)
+
+Polish fc7bc54: the world's tie batches drawn instanced (`RAC2_MRP_TIE_INST`) with each template's place kept
+(`RAC2_MRP_TIE_TPL_CACHE`); the world culls' VU0 registers their own (`RAC2_WORLD_CULL_FAST`, `tools/recomp/promote_vu.py`); the
+VIF1 chain's REF data handed to the VU1 stage by address (`RAC2_VIF1_REF_PTR`; `RAC2_VIF1_REF_CHECK=1` hashes it at the hand-over and
+at the use); the mobys' skinning on the game's thread decoded once and on four lanes (`RAC2_MRP_SKIN_FAST`). All on by default. The
+sky's hidden triangles (`RAC2_MRP_SKY_CULL`) measured and reverted. `tools/setup.py --no-play` run before the build.
+
+Checks, against polish 926c4f2 (round 7): EE memory on levels 1, 7, 22 at 3,000, 3,600, 3,900 the same. The 15 pictures (levels 1,
+4, 22, Aranos) the same byte for byte, with the new switches on and with `RAC2_MRP_TIE_INST=0 RAC2_MRP_TIE_TPL_CACHE=0
+RAC2_VIF1_REF_PTR=0 RAC2_WORLD_CULL_FAST=0 RAC2_MRP_SKIN_FAST=0`, but for Aranos at 6,300 (1.76 % of the pixels, none by more than 8)
+-- the same picture with every switch off too, and round 7's own reference was the one that moved: the run-to-run difference of
+Aranos's pictures seen in rounds 6 and 7.
+
+Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level, the machine busy (load 5 .. 8):
+
+| level | round 7 -> 8 | busiest (8) | level | round 7 -> 8 | busiest (8) |
+|---|---|---|---|---|---|
+| 1 | 66.9 -> 69.2 | game | 14 | 98.2 -> 110.3 | GPU |
+| 2 | 84.6 -> 97.3 | game | 15 | 118.3 -> 118.0 | GPU |
+| 3 | 80.1 -> 90.1 | game | 16 | 92.9 -> 96.3 | GPU |
+| 4 | 80.7 -> 80.4 | game | 17 | 84.0 -> 79.1 (*) | drawing |
+| 5 | 99.6 -> 108.0 | GPU | 19 | 75.9 -> 73.7 (*) | game |
+| 6 | 98.1 -> 100.8 | game | 20 | 104.9 -> 107.4 | GPU |
+| 7 | 70.0 -> 71.2 | GPU | 21 | 92.1 -> 91.3 | game |
+| 8 | 106.2 -> 104.2 | GPU | 22 | 70.4 -> 69.9 | GPU |
+| 9 | 71.4 -> 86.7 | game | 23 | 114.1 -> 117.3 | GPU |
+| 10 | 118.9 -> 115.1 | GPU | 24 | 138.8 -> 135.8 | GPU |
+| 11 | 73.4 -> 72.8 | game | 25 | 192.2 -> 196.5 | GPU |
+| 12 | 68.9 -> 75.4 | GPU | 26 | 106.7 -> 107.6 | GPU |
+| 13 | 81.6 -> 83.1 | game | | | |
+
+(*) Repeated twice each, round 8 first (load about 5): level 17 88.5 / 86.0 and 86.8 / 82.7, level 19 80.2 / 77.5 and 77.6 / 77.9
+(round 8 / round 7); level 17 with `RAC2_MRP_TIE_INST=0` 85.2 (round 7's build) and 84.0 (round 8's). The first pair's gaps were the load.
+
+Levels 2, 3, 9 (the game's thread) 12 .. 21 % faster, 12 and 14 10 %; the rest within the load's noise. The game's thread binds about
+half the levels, the GPU the other half; level 22 has not moved since round 6 (its GPU frame by pass: the mobys session's section).
