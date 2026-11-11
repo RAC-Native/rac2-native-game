@@ -1122,3 +1122,25 @@ Nothing on the default path is meant to be faster this round; the threads' busy 
 21's vsyncs a second came out lower in all three pairs while no thread's busy time moved by more than 0.5 ms, and level 21's walk
 does not take the new branch (no chunk there has a winding that culls); to be measured again on a quiet machine before reading
 anything into it.
+
+## The game thread, sixth round (native-update, 2026-11-10)
+
+On polish 8c79917, for the levels where the game's thread binds (2, 3, 6, 9): docs/native-update.md, "Sixth round". The effect
+quad and the shadow strips native (`effect_quad`, `shadow_strip`: `RAC2_GENERATED=<name>` or `draw_vu0` keeps the generated
+copies), the IOP's sound rendered beside the game thread up to its next sound command (`RAC2_SOUND_SYNC=1` keeps it on the
+thread). EE memory at 3,000 .. 5,000 and the pictures the same as polish's on levels 1, 7, 21, 2, 3, 6 and 9.
+
+The game thread's CPU, ms a vsync (sampled; polish then this build, back to back, load 8 .. 13), and vsyncs a second (one binary,
+the three off and on, alternated twice, host frames 4,201 .. 5,400, the mean of four blocks):
+
+| level | thread, ms | of it: the three, ms | vsyncs a second |
+|---|---|---|---|
+| 2 | 3.60 -> 3.75 | 0.197 -> 0.089 | 85.2 -> 97.1 |
+| 3 | 5.90 -> 5.81 | 0.342 -> 0.116 | |
+| 6 | 5.30 -> 5.50 | 0.154 -> 0.070 | |
+| 9 | 4.71 -> 5.54 (the new run at a busier time) | 0.239 -> 0.075 | 67.0 -> 69.6 |
+
+0.08 .. 0.23 ms a vsync off the thread (2 .. 4 %); the totals and the vsyncs a second move with the load by more (a run's blocks
+spread 10 .. 20 %). What binds on these levels is the other sessions' code: the mobys' skinning records (`moby_skin_all` 20 ..
+26 % of the thread, runtime/mrp's records and lighting most of it), the DMA end handler's `world_direct_chain` (3 .. 12 %), the
+world's culls (`world_shrub_cull` 12 % on level 6), and the VU1 stage's copy of the VIF1 data (2.6 .. 2.8 %).

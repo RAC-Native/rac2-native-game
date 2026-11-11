@@ -553,6 +553,90 @@ state the game reads advances with it), headless too: 0.05 .. 0.19 ms a vsync (1
 could run beside the next frame's game code on a thread of its own, joined before the first sound RPC of that frame reads its
 state (`cmd_server`) or at the next vsync, whichever comes first; not done here (the IOP's determinism is the sound session's).
 
+## Sixth round: the effect quad, the shadow strips, the IOP's sound beside the game thread (on polish 8c79917)
+
+### Where the game thread's time is now
+
+Polish 8c79917 (the fifth round merged), the scripted run and the test settings as above, the game thread sampled by its own CPU
+time from vsync 4,300 to 5,410 on the levels where it binds (docs/mrp-performance.md, "The fifth round merged"): 2, 3, 6, 9. By
+inclusive time the thread is the frame's drawing (`render_frame`, 52 .. 66 %) and the DMA's end handler (`dma_send`, 13 .. 26 %);
+the update driver 8 .. 18 %. Under them, by share of the thread:
+
+- **The mobys' and the world's code** (theirs to route): `moby_skin_all` 20 .. 26 % (runtime/mrp's `moby_skin_record` 16 .. 24 %,
+  `skin_light` / `light_colour` 7 .. 12 %), the DMA end handler's `world_direct_chain` 3 .. 12 % (level 6: 11.8 %, its `tie_parse` /
+  `class_slot` 4.5 % and `shrub_block` 4.1 %), `world_shrub_cull` 12 % on level 6 (its lanes' code, the `long long __vector`
+  frames, 4.8 %), `world_tie_cull` 5 .. 6 %, `moby_pose` 1.6 %.
+- **The runtime under `dma_send`**: the VU1 stage's copy of the VIF1 data (`Stage::put`'s memcpy, 2.6 .. 2.8 %), `hw_write32`'s
+  own 1.4 .. 1.6 %, `vif1_sink`'s 0.6 %.
+- **The IOP's sound** (`snd::Player::Tick` under `game_vsync`): 0.85 .. 3.7 % (level 9 3.7, level 3 3.1).
+- **Generated functions the same on every level**: the effect quad (`mode2_2e02d8`, L1 0x2e02d8: 0.5 .. 2.4 %, level 3 2.4), the
+  shadow strips (0x350160 with 0x3502ac: 0.75 .. 1.4 %), `coll_moby_test` (0x30b358: 0.8 .. 1.2 %), `particles_draw` (0.5 .. 1.1 %).
+  The rest is flat: the draw lists' walkers (L1 0x2dc488 and its three twins, 1 .. 2 % each with what they call), the sky's
+  (0x3535a0 / 0x3537e0), the levels' own update code, none of it above 1 % by its own time.
+
+### What is native or cheaper now
+
+**The effect quad** (`effect_quad` in `src/game/draw_vu0.cpp`, L1 0x2e02d8, every image's copy): an effect's quad (its four corners
+turned by an optional matrix, less the camera's position, into the view) culled by its corners' clip codes, else a GS packet at
+gp's pointer (the tag 0x2e091c writes, inline): each corner divided by w to 1/16 of a pixel, its UV times 1 / w, its fog byte, the
+depth's sort key into $s3. Its VU0 registers are locals; its integer and MMI ops are the generated code's own (`rc::I_*` on the
+same Ctx), which keeps every GPR, upper halves too (it parks its caller's $s0 .. $s3 and $ra in their upper halves). A quad the
+screen's sides clip goes, its VU0 registers written back first, to the image's copies of the clipper 0x2e095c and the tag 0x2e089c
+as the original calls them. Its gp offsets (they differ by image) are read from its own instructions.
+
+**The shadow strips** (`shadow_strip`, L1 0x350160 with its pieces 0x350288, 0x3502ac, 0x350694, 0x3507a0): a capsule shadow's
+outline (its two ends' half circles about the light, each step a rotation by the angle's sine and cosine) into the scratchpad. The
+two MAC flag tests (an end inside the other; the ends the same size) read the flags of the ops before them, which keep them
+(vun::fin_flags). VU0's micro routines (0x190 / 0x192: sine, cosine) and acos (0x2e3a78, an FPU routine with a VSQRT) run as the
+original runs them, the locals written back to VU0's registers before each and read again after.
+
+**The IOP's sound beside the game thread** (`runtime/iop/snd989_iop.cpp`, `snd989_iop_render_begin`; `src/host/game.cpp`): the game's
+IOP's 1/60 s (989snd's Player::Tick) renders on a thread of its own while the game thread goes on with the next vsync; the game
+thread waits for it (`settle`) before the next sound command (`cmd_server`), bank load (`loader_server`) or stop, so the player
+renders, then takes that vsync's commands, in the original order. The game reads the player's state only through the servers'
+replies (the streams' read completion, `finish_game_read`, touches no player state). 989snd's Rand (a generator of each thread, so
+that the game's IOP and the host's mirror do not share one: third_party/989snd util.cpp) is the game thread's on the render's
+thread (`RandShare`), so the sounds' random variations draw the same sequence in the same order. `RAC2_SOUND_SYNC=1` renders on
+the game thread as before; `RAC2_PCM_DUMP` / `RAC2_PCM_STATS` wait for the render before they read its samples.
+
+### How they were proved
+
+- `RAC2_DRAW_VU0_CHECK=1` to vsync 5,000 on levels 3, 2 (effect_quad) and 6, 3, 2 (shadow_strip): every call the same (GPRs with
+  their upper halves, FPRs, VU0's registers, ACC, Q, the clip flag, the scratchpad, the packet at gp's pointer and the pointer, the
+  outline's count). effect_quad 262,144 calls on level 3 (701 through the clipper), 131,072 on level 2; shadow_strip 16,384 on each
+  level; none differs.
+- Each image's copy against level 1's, instruction by instruction (targets inside the copy taken relative to its start): only the
+  data's LUI / ADDIU, gp's offsets and the calls outside differ, all read from the copy.
+- The sound beside: levels 9 and 3 to vsync 5,010 with `RAC2_PCM_DUMP`, the render on the game thread (`RAC2_SOUND_SYNC=1`) and
+  beside it: the 16,032,000 bytes of sound the same, EE memory at 3,600, 4,500, 5,000 the same. A first build without the shared
+  Rand changed level 1's sound slots (0x1886d0 ..) at vsync 5,000 (1,220 bytes): a sound's random pitch drawn from the render
+  thread's own sequence; with it, the same.
+- Whole runs against polish 8c79917's binary (the scripted run, `RAC2_VCLOCK=1`, a fresh copy of the saves each): EE memory at
+  vsyncs 3,000, 3,600, 3,900, 4,500 and 5,000 the same byte for byte on levels 1, 7, 21, 2, 3, 6 and 9 (35 dumps); the pictures
+  every 300 vsyncs from 3,000 (49) the same byte for byte.
+
+### Their time
+
+Back to back (polish 8c79917's binary, then this one, the game thread's CPU sampled from vsync 4,300 to 5,410; no dumps; the
+machine loaded by the other sessions: load 8 .. 13), ms of CPU a vsync (the samples whose stack holds the function: the generated
+copies before, the ports after; the sound: Player::Tick on the game thread):
+
+| | level 2 | level 3 | level 6 | level 9 |
+|---|---|---|---|---|
+| effect_quad | 0.060 -> 0.045 | 0.126 -> 0.071 | 0.027 -> 0.018 | 0.053 -> 0.037 |
+| shadow_strip | 0.066 -> 0.044 | 0.058 -> 0.045 | 0.080 -> 0.052 | 0.050 -> 0.038 |
+| the IOP's sound on the game thread | 0.071 -> 0 | 0.158 -> 0 | 0.047 -> 0 | 0.136 -> 0 |
+| **the three** | **0.197 -> 0.089** | **0.342 -> 0.116** | **0.154 -> 0.070** | **0.239 -> 0.075** |
+| the game thread | 3.60 -> 3.75 | 5.90 -> 5.81 | 5.30 -> 5.50 | 4.71 -> 5.54 |
+| render_frame | 2.05 -> 2.17 | 3.38 -> 3.45 | 3.43 -> 3.43 | 2.40 -> 2.95 |
+| dma_send | 0.50 -> 0.52 | 1.22 -> 1.21 | 1.41 -> 1.61 | 1.04 -> 1.27 |
+
+The effect quad costs 25 .. 44 % less, the shadow strips 22 .. 35 %, the sound leaves the thread: 0.08 .. 0.23 ms a vsync, 2 .. 4 %
+of the thread. The totals move with the machine's load (render_frame and dma_send wait on the stage threads; level 9's new run
+came at a busier time, its untouched parts 22 % slower): one binary, the three off (`RAC2_GENERATED=effect_quad,shadow_strip
+RAC2_SOUND_SYNC=1`) and on, alternated twice (load 8 .. 10), vsyncs a second of host frames 4,201 .. 5,400 (two blocks a run, the
+mean of four): level 9 67.0 -> 69.6, level 2 85.2 -> 97.1; each run's blocks spread by 10 .. 20 %.
+
 ## Not done
 
 - `sphere_collide_v` with flags 0x40 (every triangle touched listed in coll_sphere_buf) is still instruction for instruction
@@ -561,14 +645,13 @@ state (`cmd_server`) or at the next vsync, whichever comes first; not done here 
   little elsewhere.
 - The native collision tests clamp every operand as the generated code does; most of their operands are earlier results, already
   clamped (rac1-native's `RAC1_PERF_VU_CLAMP`: clamped once, as they are read). vl::op / vl::res are 0.3 .. 1.2 % of the thread.
-- The rest of the drawing's engine VU0 code the fifth round found (each level's copy the same as level 1's): the shadow strips'
-  builder (L1 0x350160 with its piece 0x3502ac: 0.55 .. 0.75 % of the thread; VU0 micro calls, the MAC flag tested), the effect
-  quad (`mode2_2e02d8`, 0.35 .. 2.5 %: its callers' $s0 .. $s3 and $ra kept in the registers' upper halves, its subroutines
-  0x2e091c / 0x2e095c / 0x2e089c), `particles_draw` (0.45 .. 0.9 %), the sky's packets (L1 0x353cd0, mostly integer code).
+- The rest of the drawing's engine code the fifth round found (each level's copy the same as level 1's; the shadow strips and the
+  effect quad are native since the sixth round): `particles_draw` (0x325b58, 0.45 .. 1.1 %: 70 VU0 ops in 722 instructions, its
+  time the integer code's: only a native rewrite of its logic would buy anything), the sky's packets (L1 0x353cd0, mostly integer
+  code), the effect quad's clipper (0x2e095c, rare: 701 of 262,144 quads on level 3).
 - The VU1 stage's copy of the frame's VIF1 data (`Stage::put`'s memcpy, 1.2 .. 2.7 % of the thread): the data are EE memory the game
   writes again the next frame, so the stage needs its copy unless the game thread waits for it; and runtime/mrp's skin decode
   resizing (and zero-filling) its vertex vectors per record (0.6 .. 0.8 %): the MRP sessions'.
-- The IOP's sound rendered on the game thread (fifth round, "The IOP's sound on the game thread").
 - The other engine helpers: mat4_rotate_xyz (L1 0x2e3cf8, 0.1 .. 0.3 %; an FPU polynomial and branches around three VU0
   rotations), angle_add (0x2e4460), the ones below 0.1 %.
 - `coll_moby_test` (L1 0x30b358, RC2's moby_pose_matrices: a moby's joints posed into a scratchpad buffer, with toSPR DMA): 0.8 ..

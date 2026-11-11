@@ -103,11 +103,16 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
        // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
         RAC2_PROF_ZONE(kGameSound);
         static std::int16_t pcm[800 * 2];
-        snd989_iop_render(pcm, 800);
-        snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
         static std::FILE* const dump = std::getenv("RAC2_PCM_DUMP") != nullptr ? std::fopen(std::getenv("RAC2_PCM_DUMP"), "wb") : nullptr;
-        if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
         static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
+        // rendered beside the game's next work (snd989_iop_render_begin), up to the game's next sound command; in place with
+        // RAC2_SOUND_SYNC=1
+        static const bool in_place = std::getenv("RAC2_SOUND_SYNC") != nullptr;
+        if (in_place) snd989_iop_render(pcm, 800);
+        else snd989_iop_render_begin(pcm, 800);
+        if (dump != nullptr || stats) snd989_iop_render_end();  // (its samples read here)
+        snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
+        if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
         if (stats) {
             // the game's 52 sound slots (0x70 bytes from 0x1886d0, every level; state byte +4) and the SPU2 voices sounding:
             // their peaks (tools/recomp/fixes.py: the slots fill in a busy fight)

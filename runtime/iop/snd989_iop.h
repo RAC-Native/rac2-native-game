@@ -22,6 +22,10 @@ void snd989_iop_start();  // the servers registered with the SIF RPC layer
 void snd989_iop_stop();   // every sound stopped and bank unloaded
 // The game's IOP's output (stereo, 48 kHz, 16 bit), `frames` frames; silence before the start.
 void snd989_iop_render(int16_t* out, int frames);
+// The same beside the caller's thread: `out` written by the time of snd989_iop_render_end, the next command, bank load or stop,
+// which wait for it (the game's thread at each vsync; the player's state the game reads the same as rendered in place).
+void snd989_iop_render_begin(int16_t* out, int frames);
+void snd989_iop_render_end();
 
 // Host knobs (debug menu): the output's gain (0 mutes), the command trace (RAC2_SND_TRACE),
 // and the voices playing.
