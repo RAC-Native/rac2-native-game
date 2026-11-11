@@ -1408,3 +1408,42 @@ What would move these levels: the mobys' skinning records on the game thread (ru
 `light_colour`, their vectors resized per record), the world walk in the DMA handler (runtime/mrp's `world_direct_chain`:
 `tie_parse` / `class_slot`, its memcmp 0.8 %), the world's culls and passes; and the VIF1 copy only if the EE's writes to the
 REF'd model data were tracked (or the game thread waited for the stage).
+
+## The seventh round merged (2026-11-11)
+
+Polish e782706: the world's tie clipping program (736ffd33) native with the classes it clips learnt (`RAC2_MRP_TIE_B_LEARN`), the MRP
+reader's records and batches cheaper (`RAC2_MRP_READER_FAST`), the mobys drawn indexed (`RAC2_MRP_MOBY_INDEXED`), the frame copies
+with fewer taps (`RAC2_MRP_FRAME_TAPS`), the mobys' records' heavy work off the VU1 stage's thread (`RAC2_MRP_MOBY_WORKER`,
+`RAC2_MRP_MOBY_TAKE`), and on the game's thread the widened view's undo by page (`RAC2_VIEW_UNDO_MAP=1` is the old map), a cache for
+the dispatch's lookups (`RAC2_LOOKUP_CACHE=0`: none), the WAD unpacker native. All on by default. `tools/recomp/overrides.txt` changed:
+`tools/setup.py --no-play` run before the build.
+
+Checks, against polish 82a3265 (round 6): EE memory on levels 1, 7, 22 at 3,000, 3,600, 3,900 the same. The 15 pictures (levels 1, 4,
+22, Aranos): with every new switch off the same byte for byte (Aranos at 6,900 once 1.09 % of the pixels by 2 at most, the run-to-run
+difference seen before); with `RAC2_MRP_TIE_B_LEARN=0` alone, all 15 the same; with everything on, level 22 at 3,600, 4,200, 4,500
+0.14 / 1.54 / 4.07 % of the pixels, 0.011 / 0.005 / 0.022 % by more than 8 -- the nearest ties, now clipped by the GPU (the world's
+section above) -- and Aranos at 6,300 1.76 %, none by more than 8.
+
+Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level, the machine busy (load 6 .. 10, other sessions'
+builds): read the gaps, not the levels against round 6's table.
+
+| level | round 6 -> 7 | busiest (7) | level | round 6 -> 7 | busiest (7) |
+|---|---|---|---|---|---|
+| 1 | 81.0 -> 83.2 | game | 14 | 84.1 -> 89.1 | game |
+| 2 | 99.3 -> 103.7 | game | 15 | 88.3 -> 106.6 | GPU |
+| 3 | 79.1 -> 91.8 | game | 16 | 74.0 -> 82.1 | game |
+| 4 | 74.7 -> 78.0 | game | 17 | 74.6 -> 80.9 | drawing |
+| 5 | 99.3 -> 103.3 | drawing | 19 | 78.2 -> 84.0 | game |
+| 6 | 105.5 -> 114.7 | game | 20 | 103.4 -> 107.5 | GPU |
+| 7 | 75.5 -> 79.5 | game | 21 | 87.9 -> 93.2 | game |
+| 8 | 127.9 -> 127.0 | GPU | 22 | 70.0 -> 70.4 | GPU |
+| 9 | 86.5 -> 86.5 | game | 23 | 112.7 -> 116.5 | GPU |
+| 10 | 114.5 -> 118.9 | GPU | 24 | 110.2 -> 137.8 | GPU |
+| 11 | 69.1 -> 64.7 (*) | GPU | 25 | 184.4 -> 191.0 | GPU |
+| 12 | 63.6 -> 65.1 | game | 26 | 99.9 -> 99.6 | game |
+| 13 | 73.4 -> 76.9 | GPU | | | |
+
+(*) Level 11's round 7 run had the GPU at 84 %, not bound; the mobys session's pairs on a quieter machine (load 3) had level 11 the same.
+
+The MRP reader binds no level now (1 and 12 moved to the game's thread), the VU1 stage none (17 moved to the drawing thread). Under this
+load the game's thread binds most levels; the GPU the fast ones and 22.
