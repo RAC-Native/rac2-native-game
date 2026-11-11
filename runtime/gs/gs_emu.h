@@ -260,6 +260,10 @@ public:
     // (host) VIF1 data as the DMAC hands it over: VIF codes and their data (`bytes`, the codes' DIRECT data
     // quadword-aligned from `p`)
     void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes, true); }
+    // (rc_gpu.cpp's RAC2_VIF1_REF_PTR) vif1_packet of a chain tag's quadword (its codes at 8 and 12) followed by `bytes` of data at `p`,
+    // without the two put together: the code at 12 takes its data from `p`. False, nothing done, when the code at 8 has data (it
+    // would begin inside the tag's quadword): the caller puts them together then
+    bool vif1_packet_split(const uint8_t* tag16, const uint8_t* p, uint32_t bytes);
     // (host) the GIF data of the VIF1 stream (DIRECT, the VU1 programs' XGKICK) handed to `out` instead of read here:
     // the GS's side on its own thread (rc_gpu.cpp), the VIF1 / VU1 on the caller's. vu: kicked by a VU1 program
     // started at micro address `start`. gif_kicked reads such data.
@@ -361,6 +365,9 @@ private:
     void image_data(const uint8_t* p, uint32_t bytes);
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
     void vif_stream(const uint8_t* p, uint32_t bytes, bool tag_codes);
+    // (vif_stream's step) the code at p + i (its data from p + i + 4 on, `n` the stream's bytes): the index past it and its data;
+    // UINT32_MAX in a skipped range (vif_stream's dry_)
+    uint32_t vif_code(const uint8_t* p, uint32_t i, uint32_t n);
 
     std::vector<uint8_t> vram_;
     uint64_t regs_[0x80] = {};

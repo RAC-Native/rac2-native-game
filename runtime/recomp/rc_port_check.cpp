@@ -294,6 +294,29 @@ void check(const Port& port, Ctx& c) {
                 break;
             }
         if (vo.micro != vq.micro) diffs += "  VU0 micro memory differs\n";
+        // (RAC2_PORT_CHECK_VU=1) VU0's registers too, every lane (a register the port leaves otherwise is read by what runs next: a
+        // w lane the generated code stores, vec3_cross's vf3.w)
+        static const bool vu_regs = std::getenv("RAC2_PORT_CHECK_VU") != nullptr && std::atoi(std::getenv("RAC2_PORT_CHECK_VU")) != 0;
+        if (vu_regs) {
+            const VUState &o = vo.st, &q = vq.st;
+            for (int r = 0; r < 33; ++r) {
+                const VUVector& a = r < 32 ? o.vf[static_cast<size_t>(r)] : o.acc;
+                const VUVector& w = r < 32 ? q.vf[static_cast<size_t>(r)] : q.acc;
+                if (std::memcmp(&a, &w, 16) != 0) {
+                    std::snprintf(b, sizeof b, "  VU0 %s%d: original %08x %08x %08x %08x, port %08x %08x %08x %08x\n", r < 32 ? "vf" : "acc", r < 32 ? r : 0,
+                                  a.u[0], a.u[1], a.u[2], a.u[3], w.u[0], w.u[1], w.u[2], w.u[3]);
+                    diffs += b;
+                }
+            }
+            if (std::memcmp(o.vi.data(), q.vi.data(), sizeof o.vi) != 0) diffs += "  VU0 vi registers differ\n";
+            if (std::memcmp(&o.q, &q.q, 4) != 0 || std::memcmp(&o.i, &q.i, 4) != 0 || std::memcmp(&o.r, &q.r, 4) != 0 || std::memcmp(&o.p, &q.p, 4) != 0)
+                diffs += "  VU0 Q / I / R / P differ\n";
+            if (o.macflag != q.macflag || o.statusflag != q.statusflag || o.clipflag != q.clipflag) {
+                std::snprintf(b, sizeof b, "  VU0 flags: original mac %04x status %03x clip %06x, port mac %04x status %03x clip %06x\n", o.macflag, o.statusflag,
+                              o.clipflag, q.macflag, q.statusflag, q.clipflag);
+                diffs += b;
+            }
+        }
     }
     if (!diffs.empty() && ++p.bad <= g_show) {
         std::fprintf(stderr, "[port-check] %s: call %" PRIu64 " (%s 0x%08x, vsync %" PRIu64 ", ra %08x, a0 %08x a1 %08x a2 %08x a3 %08x) differs:\n%s",

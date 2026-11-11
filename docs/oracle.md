@@ -88,6 +88,7 @@ The switches:
 | `RAC2_PORT_CHECK_CASES=<n>` | the calls checked per port (default 200); then the port just runs |
 | `RAC2_PORT_CHECK_KEEP=original` | the game goes on from the original's results (default: the port's) |
 | `RAC2_PORT_CHECK_SHOW=<n>` | the differing calls printed per port (default 3) |
+| `RAC2_PORT_CHECK_VU=1` | VU0's registers compared too at the call's end: vf0 .. vf31 and ACC (every lane), vi, Q / I / R / P, the MAC / status / clip flags (without it only VU0's data and micro memory) |
 
 A checked call:
 
