@@ -959,6 +959,94 @@ bool clip_culled(const mrp::TieDraw& d, const uint32_t* k21, const uint32_t* k28
     }
     return culled;
 }
+// (0x00a's back faces, moby_direct.h) each triangle of the record's plan, in its order: its area's sign as the program works it out --
+// the screen positions (x y times Q plus the offset, 0x00a's order: the record's flags clip_flags'), the edges b - a and c - b, the two
+// products and their difference with VU1's roundings (MULAy, MSUBy: the program's operands one way or the other, the same two
+// products: the difference's sign the other way exactly) -- -1, 0, 1 into `sign`
+void plan_signs(const mrp::TieDraw& d, std::vector<int8_t>& sign) {
+    sign.clear();
+    const mrp::TieTemplate& mt = *d.t;
+    const size_t n = std::min<size_t>(mt.nocc, d.mv.size() / 8);
+    thread_local std::vector<I4> xy;
+    xy.resize(n);
+    for (size_t k = 0; k < n; ++k) {
+        float q;
+        const I4 pp = mrp::moby_through(d.m, d.num, static_cast<uint8_t>(d.mv[k * 8 + 3]), _mm_loadu_si128(reinterpret_cast<const __m128i*>(&d.mv[k * 8])), q);
+        xy[k] = mrp::tie_clampv(vadd(cop4(mrp::tie_clampv(vmul(cop4(pp), vq(q)))), d.off));
+    }
+    for (const mrp::TieGroup& g : mt.plan.groups) {
+        const bool strip = (g.prim & 7) == 4;
+        for (uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) {
+            const mrp::TieStrip& sp = mt.plan.strips[si];
+            const uint16_t* ix = &mt.plan.vidx[sp.first];
+            const uint32_t ntri = strip ? sp.n - 2 : sp.n / 3;
+            for (uint32_t t = 0; t < ntri; ++t) {
+                const uint32_t i = strip ? t : 3 * t;
+                const uint32_t a = ix[i] & 0x7fffu, b = ix[i + 1] & 0x7fffu, c = ix[i + 2] & 0x7fffu;
+                if (a >= n || b >= n || c >= n) {
+                    sign.push_back(0);
+                    continue;
+                }
+                const I4 e1 = mrp::tie_clampv(vsub(cop4(xy[b]), cop4(xy[a]))), e2 = mrp::tie_clampv(vsub(cop4(xy[c]), cop4(xy[b])));
+                const I4 p1 = mrp::tie_clampv(vmul(cop4(VUN_BC(e1, 0)), cop4(VUN_BC(e2, 1))));
+                const I4 p2 = mrp::tie_clampv(vmul(cop4(VUN_BC(e2, 0)), cop4(VUN_BC(e1, 1))));
+                const uint32_t x = mrp::tie_lane(mrp::tie_clampv(vsub(cop4(p1), cop4(p2))), 0);
+                sign.push_back((x & 0x7fffffffu) == 0 ? 0 : (x >> 31) != 0 ? -1 : 1);
+            }
+        }
+    }
+}
+// the triangles a rule culls (moby_direct.h kCull*) by their signs, a bit each into `cull` (ORed in)
+bool rule_culled(const std::vector<uint8_t>& rule, const std::vector<int8_t>& sign, std::vector<uint32_t>& cull) {
+    bool any = false;
+    for (size_t t = 0; t < rule.size() && t < sign.size(); ++t) {
+        const uint8_t r = rule[t];
+        const bool c = r == mrp::kCullAlways || (r == mrp::kCullIfNegative && sign[t] < 0) || (r == mrp::kCullIfPositive && sign[t] > 0);
+        if (!c) continue;
+        if (cull.size() <= t / 32) cull.resize(t / 32 + 1, 0);
+        cull[t / 32] |= 1u << (t % 32);
+        any = true;
+    }
+    return any;
+}
+// the generated program's packets for the state `st` (a copy): per triangle of the template's plan whether its third vertex has ADC
+// (not drawn); false: the packets are not the template's length (the clipper drew polygons of its own)
+bool run_adc(VUState& st, const Original& original, const mrp::TieTemplate& mt, std::vector<uint8_t>& adc) {
+    thread_local std::vector<uint8_t> got;
+    got.clear();
+    original(st, [&](uint32_t a) {
+        for (uint32_t q = a;;) {
+            const uint32_t* tg = qw(st, q);
+            const uint32_t nloop = tg[0] & 0x7fff, eop = (tg[0] >> 15) & 1, nreg = ((tg[1] >> 28) & 15) == 0 ? 16 : (tg[1] >> 28) & 15;
+            const uint32_t nq = 1 + nloop * nreg;
+            for (uint32_t k = 0; k < nq; ++k) got.insert(got.end(), reinterpret_cast<const uint8_t*>(qw(st, q + k)), reinterpret_cast<const uint8_t*>(qw(st, q + k)) + 16);
+            q += nq;
+            if (eop) break;
+        }
+    });
+    if (got.size() != mt.skel.size()) return false;
+    thread_local std::vector<int32_t> slot_q;
+    slot_q.assign(mt.nocc, -1);
+    for (size_t q = 0; q < mt.slot.size(); ++q)
+        if (mt.slot[q] >= 0 && mt.slot[q] % 3 == 2 && static_cast<size_t>(mt.slot[q] / 3) < slot_q.size()) slot_q[mt.slot[q] / 3] = static_cast<int32_t>(q);
+    adc.clear();
+    for (const mrp::TieGroup& g : mt.plan.groups) {
+        const bool strip = (g.prim & 7) == 4;
+        for (uint32_t si = g.strip_first; si < g.strip_first + g.strip_n; ++si) {
+            const mrp::TieStrip& sp = mt.plan.strips[si];
+            const uint16_t* ix = &mt.plan.vidx[sp.first];
+            const uint32_t ntri = strip ? sp.n - 2 : sp.n / 3;
+            for (uint32_t t = 0; t < ntri; ++t) {
+                const uint32_t c = ix[(strip ? t : 3 * t) + 2] & 0x7fffu;
+                if (c >= slot_q.size() || slot_q[c] < 0) return false;
+                adc.push_back(((reinterpret_cast<const uint32_t*>(&got[size_t(slot_q[c]) * 16])[3] >> 15) & 1) != 0);
+            }
+        }
+    }
+    return true;
+}
+thread_local uint64_t g_cull_key = 0;  // (the chunk handed on to VU1 next: its key, its back-face rule to learn -- the walk's cursor)
+std::atomic<uint64_t> g_cull_stat[6];  // (learnt, refused (a vertex to clip / the packets), checked chunks, triangles, differing, chunks differing)
 void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
     uint64_t mp;
     uint32_t n, shadow_flag;
@@ -1070,6 +1158,7 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
             mrp::MobyDirectCursor cur;
             std::memcpy(&cur, item + en.at, sizeof cur);
             mrp::moby_native_cursor(m, cur.part, cur.chunk);
+            g_cull_key = cur.key;
             continue;
         }
         const size_t i = en.index;
@@ -1155,6 +1244,12 @@ void direct_run(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc) {
             for (size_t k = 0; k < no; ++k) d.mv[k * 8 + 3] = clip_flags(k);
             if (clip_culled(d, qw(s, b + 650), qw(s, b + 649), c->cull, c->inside)) ++counts.clip_culled;
             if (!c->inside) ++counts.clip_clipped;
+            if (ch.cull != 0) {  // (its back faces, as 0x00a culls them: its rule, learnt)
+                thread_local std::vector<int8_t> sg;
+                plan_signs(d, sg);
+                rule_culled(*reinterpret_cast<const std::vector<uint8_t>*>(static_cast<uintptr_t>(ch.cull)), sg, c->cull);
+                ++counts.clip_backface;
+            }
             d.native = std::move(c);
             ++counts.clip_data;
             // (the records after it tagged as VU1's start of 0x00a left them: moby_put stamps each with the program started last, and
@@ -1406,6 +1501,67 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
         ++n.dropped;
         apply_state(s, b, t, consts(s, b));
         return true;
+    }
+    const uint64_t ckey = g_cull_key;
+    g_cull_key = 0;
+    if (r != kDrawn && ckey != 0 && t.mt != nullptr && t.mt->plan.ok) {
+        // (a chunk 0x00a culls back faces in, handed on to VU1: its rule learnt from two runs of the generated program on copies --
+        // the vertices as they are, and the rows' x negated, every area's sign the other way, no vertex's clip flags changed --, once a key;
+        // with RAC2_MRP_MOBYS_CULL_CHECK=1 a known rule's triangles checked against the run's)
+        mrp::TieDraw e = d;
+        for (size_t k = 0; k * 8 + 8 <= e.mv.size(); ++k) e.mv[k * 8 + 3] = clip_flags(k);
+        thread_local std::vector<uint32_t> cm;
+        bool inside = false;
+        clip_culled(e, qw(s, b + 650), qw(s, b + 649), cm, inside);
+        static const bool check = std::getenv("RAC2_MRP_MOBYS_CULL_CHECK") != nullptr;
+        const std::vector<uint8_t>* known = mrp::moby_direct_cull(ckey);
+        if (!inside) {
+            ++g_cull_stat[1];
+        } else if (known == nullptr || check) {
+            thread_local std::vector<uint8_t> aa, ab;
+            thread_local std::vector<int8_t> sg;
+            auto sa = std::make_unique<VUState>(s);
+            const bool ok_a = run_adc(*sa, original, *t.mt, aa);
+            plan_signs(e, sg);
+            if (!ok_a || sg.size() != aa.size()) {
+                ++g_cull_stat[1];
+            } else if (known == nullptr) {
+                auto sb = std::make_unique<VUState>(s);
+                qw(*sb, b + kRows)[0] ^= 0x80000000u, qw(*sb, b + kRows + 1)[0] ^= 0x80000000u, qw(*sb, b + kRows + 2)[0] ^= 0x80000000u,
+                    qw(*sb, b + kRows + 3)[0] ^= 0x80000000u;
+                if (run_adc(*sb, original, *t.mt, ab) && ab.size() == aa.size()) {
+                    auto rule = std::make_shared<std::vector<uint8_t>>(aa.size());
+                    for (size_t i = 0; i < aa.size(); ++i)
+                        (*rule)[i] = aa[i] != ab[i] ? (aa[i] == (sg[i] < 0) ? mrp::kCullIfNegative : mrp::kCullIfPositive)
+                                                    : aa[i] ? mrp::kCullAlways : mrp::kCullNever;
+                    mrp::moby_direct_learn_cull(ckey, std::move(rule));
+                    ++g_cull_stat[0];
+                } else {
+                    ++g_cull_stat[1];
+                }
+            } else {
+                std::vector<uint32_t> pm;
+                rule_culled(*known, sg, pm);
+                uint64_t bad = 0;
+                for (size_t i = 0; i < aa.size(); ++i) {
+                    const bool pc = i / 32 < pm.size() && ((pm[i / 32] >> (i % 32)) & 1) != 0;
+                    bad += aa[i] != pc;
+                }
+                ++g_cull_stat[2];
+                g_cull_stat[3] += aa.size();
+                g_cull_stat[4] += bad;
+                g_cull_stat[5] += bad != 0;
+            }
+        }
+        static const bool once = (std::atexit([] {
+                                     std::fprintf(stderr, "[moby-backface] rules learnt %llu, not (a vertex to clip, the packets) %llu; checked %llu chunks, %llu triangles: "
+                                                          "%llu differing, in %llu chunks\n",
+                                                  (unsigned long long)g_cull_stat[0].load(), (unsigned long long)g_cull_stat[1].load(),
+                                                  (unsigned long long)g_cull_stat[2].load(), (unsigned long long)g_cull_stat[3].load(),
+                                                  (unsigned long long)g_cull_stat[4].load(), (unsigned long long)g_cull_stat[5].load());
+                                 }),
+                                 true);
+        (void)once;
     }
     if (r != kDrawn) return false;
     std::memcpy(const_cast<uint32_t*>(d.native->clip_scale), qw(s, b + 650), 16);

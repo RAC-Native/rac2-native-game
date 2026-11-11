@@ -90,15 +90,36 @@ struct MobyDirectChunk {
                       // words a vertex, four vertices a quadword; 0: the class packet's)
     uint32_t nown;    // (its class packet's A+D lists as it unpacks them into VU1's memory, last: per quadword its address past TOPS, then
                       // the quadwords -- a chunk handed on to VU1 reads them)
-    uint32_t pad[2];
+    uint64_t cull;    // (a clipping chunk whose winding culls back faces: its rule, a const std::vector<uint8_t>* -- kept for good --; 0 none)
 };
 static_assert(sizeof(MobyDirectChunk) == 112, "seven quadwords a chunk, then its A+D list, its vertices, its s t's, its own lists");
 
 // (an item's entry of kind 2, before a chunk handed on to VU1 as the chain has it -- a clipping start the native draw does not draw, which
 // the generated program clips --: the moby, its next part and chunk, as the VU1 stage's cursor must have them for that start)
 struct MobyDirectCursor {
-    uint32_t part, chunk, pad[2];
+    uint32_t part, chunk;
+    uint64_t key;  // (the chunk's key, for its back-face rule to be learnt from VU1's run of it -- moby_direct_learn_cull --; 0 none)
 };
+
+// 0x00a's back faces (docs/mrp-frame.md, "The back faces of the clipping chunks"): a chunk whose winding (B+657.x) is 0 or 2 culls a
+// strip's triangle by the sign flag its fsand reads -- the screen area's sign (the cross product's MSUBy) where the program's timing
+// lets that result through, another FMAC's where a kick's or an A+D list's stalls do. The control flow does not depend on the
+// vertices, so which, and with which winding, is the template's: per triangle of its plan (gs_core's references) one of these, learnt
+// once from two runs of the generated 0x00a (the vertices as they are, and the rows' x negated: every area's sign the other)
+enum : uint8_t {
+    kCullNever = 0,
+    kCullAlways = 1,
+    kCullIfNegative = 2,  // (the area, (b - a) x (c - b) with VU1's roundings, below 0)
+    kCullIfPositive = 3,
+};
+// (the VU1 stage's thread) chunk key `key`'s rule learnt; (the walk, the game's thread) the rule known for `key`, null: none yet
+void moby_direct_learn_cull(uint64_t key, std::shared_ptr<const std::vector<uint8_t>> rule);
+const std::vector<uint8_t>* moby_direct_cull(uint64_t key);
+// RAC2_MRP_MOBYS_BACKFACE: 0 (the default) a clipping chunk whose winding culls back faces handed on to VU1, as before; 1 drawn natively
+// once its rule is learnt -- not exact: which FMAC's status fsand reads follows the loop's timing, which the culls before change (the
+// branch at 0x08d skips 0x08f); the rules learnt from one instance agree with VU1's on 99.2 % of level 1's triangles, 84 % of level 7's
+// (RAC2_MRP_MOBYS_CULL_CHECK=1: every such chunk through VU1, its rule's triangles checked against the run's)
+bool moby_direct_backface_on();
 
 // RAC2_MRP_MOBYS_DIRECT: 1 (the default with the native mobys and the skinning skipped) the mobys straight from the chain; 0 as before
 bool moby_direct_on();
