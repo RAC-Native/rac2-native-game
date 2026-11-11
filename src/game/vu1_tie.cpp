@@ -112,6 +112,40 @@ const mrp::TieTemplate* build_template(const VUState& s, uint32_t v0, const uint
 // (the VU1 stage's thread) the classes met, by key
 vu1mrp::ClassTable g_classes;
 
+// the lists' vertex counts for an instance drawn into the output buffer `out` (vf21.x after the swap) with the end markers `end`:
+// singles, duals (none when vi05 != 0), morphing singles and duals (none when vi14 != 0), walked without writing; false for a list
+// that does not end
+bool list_counts(const VUState& s, float off, const int16_t end[4], uint32_t count[4]) {
+    const bool has[4] = {true, s.vi[5] == 0, s.vi[14] == 0, s.vi[14] == 0};
+    constexpr uint32_t kSize[4] = {2, 2, 3, 3}, kInFlight[4] = {3, 2, 0, 0};
+    const uint32_t v0 = static_cast<uint16_t>(s.vi[2]);
+    for (uint32_t l = 0, v = v0; l < 4; ++l) {
+        count[l] = 0;
+        if (!has[l]) continue;
+        for (;;) {
+            ++count[l];
+            const int16_t slot = mtir(add_w(reinterpret_cast<const uint32_t*>(&s.mem[(v & 0x3ff) * 16])[3], off));
+            v += kSize[l];
+            if (slot == end[l]) break;
+            if (v - v0 > 0x380) return false;
+        }
+        // (the loop is software-pipelined: the vertices already loaded when the marker's is written are drawn too)
+        count[l] += kInFlight[l];
+        v += kInFlight[l] * kSize[l];
+    }
+    return true;
+}
+
+// the class's template as the instance draw finds it (a known key: the one kept), into the output buffer the next instance would use
+const mrp::TieTemplate* class_of(const VUState& s, uint32_t out, float off, const uint32_t count[4]) {
+    const uint32_t v0 = static_cast<uint16_t>(s.vi[2]);
+    const uint32_t oa = static_cast<uint16_t>(mtir(out)) & 0x3ff;
+    const uint32_t nq = count[0] * 2 + count[1] * 2 + count[2] * 3 + count[3] * 3;
+    const vu1mrp::ClassKey key = vu1mrp::class_key(s, v0, nq, oa);
+    const mrp::TieTemplate* const* found = g_classes.find(key);
+    return found != nullptr ? *found : g_classes.insert(key, build_template(s, v0, count, off, oa));
+}
+
 }  // namespace
 
 // orig: (vu1) micro image 884397c4944830c3, start 0x000 (0x123..0x39c)
@@ -136,25 +170,10 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
     const int16_t d = static_cast<int16_t>(mtir(out) - s.vi[15]);
     const int16_t end[4] = {static_cast<int16_t>(s.vi[4] + d), static_cast<int16_t>(s.vi[6] + d), static_cast<int16_t>(s.vi[7] + d),
                             static_cast<int16_t>(s.vi[8] + d)};
-    // the lists: singles, duals (none when vi05 != 0), morphing singles and duals (none when vi14 != 0); the vertices each holds,
-    // walked first without writing (a list that does not end: the generated port)
-    const bool has[4] = {true, s.vi[5] == 0, s.vi[14] == 0, s.vi[14] == 0};
-    constexpr uint32_t kSize[4] = {2, 2, 3, 3}, kInFlight[4] = {3, 2, 0, 0};
+    // the lists' vertices (a list that does not end: the generated port)
     uint32_t count[4] = {};
+    if (!list_counts(s, in.off, end, count)) return false;
     const uint32_t v0 = static_cast<uint16_t>(s.vi[2]);
-    for (uint32_t l = 0, v = v0; l < 4; ++l) {
-        if (!has[l]) continue;
-        for (;;) {
-            ++count[l];
-            const int16_t slot = mtir(add_w(reinterpret_cast<const uint32_t*>(&s.mem[(v & 0x3ff) * 16])[3], in.off));
-            v += kSize[l];
-            if (slot == end[l]) break;
-            if (v - v0 > 0x380) return false;
-        }
-        // (the loop is software-pipelined: the vertices already loaded when the marker's is written are drawn too)
-        count[l] += kInFlight[l];
-        v += kInFlight[l] * kSize[l];
-    }
     // (the MRP) the class's template and this instance's record
     const int mrp_mode = mrp::tie_mode();
     thread_local mrp::TieInstance rec;
@@ -167,10 +186,7 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick) {
         while (k < g_cache.n && g_cache.out[k] != oa) ++k;
         if (k == g_cache.n && k < 4) {
             g_cache.out[k] = oa;
-            const uint32_t nq = count[0] * 2 + count[1] * 2 + count[2] * 3 + count[3] * 3;
-            const vu1mrp::ClassKey key = vu1mrp::class_key(s, v0, nq, oa);
-            const mrp::TieTemplate* const* found = g_classes.find(key);
-            g_cache.t[k] = found != nullptr ? *found : g_classes.insert(key, build_template(s, v0, count, in.off, oa));
+            g_cache.t[k] = class_of(s, out, in.off, count);
             g_cache.n = k + 1;
         }
         rec.t = k < 4 ? g_cache.t[k] : nullptr;
@@ -292,9 +308,23 @@ void vu1_tie_skip(vu1::Vu1& vu, uint32_t n) {
         s.vi[3] = mtir(s.vf[22].u[0]);
     }
 }
+// (mrp/world_direct.h world_tie_b_learn) the template of the class the tie program's class start left in `s`, as the instance draw
+// would learn it at its first instance (start 0: the output buffers swapped, the end markers moved to the new one), nothing written
+const mrp::TieTemplate* vu1_tie_learn(const VUState& s) {
+    const uint32_t out = s.vf[21].u[1];  // (vf21.x after MR32)
+    const float off = cop(out);
+    const int16_t d = static_cast<int16_t>(mtir(out) - s.vi[15]);
+    const int16_t end[4] = {static_cast<int16_t>(s.vi[4] + d), static_cast<int16_t>(s.vi[6] + d), static_cast<int16_t>(s.vi[7] + d),
+                            static_cast<int16_t>(s.vi[8] + d)};
+    uint32_t count[4] = {};
+    if (!list_counts(s, off, end, count)) return nullptr;
+    return class_of(s, out, off, count);
+}
+
 namespace {
 const bool g_tie_skip_set = [] {
     mrp::g_tie_skip = vu1_tie_skip;
+    mrp::g_tie_learn = vu1_tie_learn;
     return true;
 }();
 }  // namespace

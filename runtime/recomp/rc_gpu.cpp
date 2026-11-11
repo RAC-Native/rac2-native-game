@@ -124,7 +124,7 @@ struct NoFill : std::allocator<T> {
 using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1877,6 +1877,85 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         }
     }
 }
+// (mrp/world_direct.h world_tie_b_learn; the VU1 stage's thread) VU1 as world_tie_chain_a's first block found it -- its program and
+// constants loaded -- and a class learnt on a copy of it: the class part's codes (its unpacks, the class start: chain a's program's
+// generated port), then the template the instance draw would find (mrp::g_tie_learn), known under the walk's key from then on
+vu1::Vu1& tie_learn_base() {
+    static vu1::Vu1* const b = new vu1::Vu1();
+    return *b;
+}
+bool g_tie_learn_ok = false;
+struct TieLearnStats {
+    uint64_t tries = 0, learnt = 0, no_base = 0, not_a = 0, no_template = 0, same = 0, differ = 0;
+} g_tls;
+void tie_learn_report() {
+    if (g_tls.tries != 0)
+        std::fprintf(stderr, "[world-direct] chain b classes: %llu tries, %llu learnt; not learnt: %llu no copy of VU1, %llu not chain a's program, "
+                     "%llu no template; checked against chain a's (RAC2_MRP_TIE_B_LEARN=2): %llu the same, %llu different\n", (unsigned long long)g_tls.tries,
+                     (unsigned long long)g_tls.learnt, (unsigned long long)g_tls.no_base, (unsigned long long)g_tls.not_a, (unsigned long long)g_tls.no_template,
+                     (unsigned long long)g_tls.same, (unsigned long long)g_tls.differ);
+}
+void tie_learn(uint64_t key, const uint8_t* vif, uint32_t bytes) {
+    if (g_tls.tries++ == 0) std::atexit(tie_learn_report);
+    if (!g_tie_learn_ok || mrp::g_tie_learn == nullptr) {
+        ++g_tls.no_base;
+        return;
+    }
+    // (chain a's program, 884397c4944830c3, in the copy's micro memory: its port's range 0x000..0x096, as registered)
+    if (vu1::code_hash(tie_learn_base().micro.data(), 151) != 0xe69a22593ba80e82ull) {
+        ++g_tls.not_a;
+        return;
+    }
+    static vu1::Vu1* const w = new vu1::Vu1();
+    *w = tie_learn_base();
+    const vu1::KickSink none = [](const uint8_t*, uint32_t) {};
+    const uint32_t start0 = vu1::g_last_start, prog0 = vu1::g_last_prog;
+    uint32_t prog = 0;
+    for (uint32_t at = 0; at + 4 <= bytes;) {
+        uint32_t code;
+        std::memcpy(&code, vif + at, 4);
+        at += 4;
+        const uint32_t n = vu1::vif_data_bytes(*w, code);
+        if (at + n > bytes) break;
+        const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
+        if ((cmd == 0x14 || cmd == 0x15) && imm == 4) {  // (start 0x004: [E] NOP after a jump out of the port's range -- the VIF's part only)
+            ++w->st.data_gen;
+            w->top = w->tops;
+            w->itop = w->itops;
+            w->dbf = !w->dbf;
+            w->tops = (w->base + (w->dbf ? w->ofst : 0)) & 0x3ff;
+            w->st.xtop = w->top;
+            w->next_pc = imm;
+        } else {
+            if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17) prog = 0;  // (any other start but the class start's: nothing learnt)
+            vu1::vif1_command(*w, code, vif + at, none);
+            if ((cmd == 0x14 || cmd == 0x15) && (imm == 6 || imm == 8)) prog = vu1::g_last_prog;
+        }
+        at += n;
+    }
+    vu1::g_last_start = start0, vu1::g_last_prog = prog0;
+    if (prog == 0 || vu1::program_hash(prog) != 0xe69a22593ba80e82ull) {  // (the class start not chain a's program's: nothing learnt)
+        ++g_tls.not_a;
+        return;
+    }
+    const mrp::TieTemplate* t = mrp::g_tie_learn(w->st);
+    if (const mrp::TieTemplate* had = mrp::world_tie_b_learn_mode() == 2 ? mrp::world_direct_known(key) : nullptr) {
+        ++(t == had ? g_tls.same : g_tls.differ);
+        if (t != had && g_tls.differ <= 4)
+            std::fprintf(stderr, "[world-direct] chain b class %016llx: the template learnt (%zu vertices) not chain a's (%zu)\n", (unsigned long long)key,
+                         t != nullptr ? t->verts.size() : 0, had->verts.size());
+        return;
+    }
+    if (t == nullptr) {
+        ++g_tls.no_template;
+        return;
+    }
+    ++g_tls.learnt;
+    const uint64_t pending = mrp::world_direct_pending_key();
+    mrp::world_direct_set_pending(key);
+    mrp::world_direct_learn(t, prog << 12);
+    mrp::world_direct_set_pending(pending);
+}
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kWorld) world_vu_mark(start != 0);  // (and on to the GS stage, below)
     if (k == Stage::kTfragBegin) {  // (mrp/world_tfrag_direct.h: a run of the walk's tfrag records begins)
@@ -2007,6 +2086,17 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         w = mrp::world_direct_shrub_fog(vu1::vu1_global().st, w);
         std::memcpy(r.data() + 12, &w, 4);
         g_gs_thread.gs_.put(Stage::kTie, r.data(), qwc, start);
+        return;
+    }
+    if (k == Stage::kTieSnap) {  // (mrp/world_direct.h world_tie_b_learn: chain a's first block, VU1 chain a's)
+        tie_learn_base() = vu1::vu1_global();
+        g_tie_learn_ok = true;
+        return;
+    }
+    if (k == Stage::kTieLearn) {  // (the same: a chain b class learnt from its class part, replayed on that copy)
+        uint64_t key;
+        std::memcpy(&key, d, 8);
+        tie_learn(key, d + 16, start);
         return;
     }
     if (k == Stage::kWorldKey) {  // (mrp/world_direct.h: the class whose template the next tie record shows; 0 none)
@@ -2276,6 +2366,14 @@ void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); 
 void direct_key(uint64_t key) {
     alignas(16) uint64_t q[2] = {key, 0};
     g_gs_thread.put(Stage::kWorldKey, q, 1, 0);
+}
+void direct_tie_snap() { g_gs_thread.put(Stage::kTieSnap, nullptr, 0, 0); }
+void direct_tie_learn(uint64_t key, const uint8_t* vif, uint32_t bytes) {
+    thread_local std::vector<uint8_t> b;
+    b.assign(16 + (bytes + 15) / 16 * 16, 0);
+    std::memcpy(b.data(), &key, 8);
+    std::memcpy(b.data() + 16, vif, bytes);
+    g_gs_thread.put(Stage::kTieLearn, b.data(), static_cast<uint32_t>(b.size() / 16), bytes);
 }
 
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
@@ -2657,6 +2755,8 @@ void gpu_install() {
             wl.shadow_mark = direct_shadow_mark;
             wl.tie_skip = direct_tie_skip;
             wl.shrub_skip = direct_shrub_skip;
+            wl.tie_snap = direct_tie_snap;
+            wl.tie_learn = direct_tie_learn;
             mrp::world_direct_install(wl);
             mrp::TfragDirectLink tl;
             tl.begin = direct_tfrag_begin;
