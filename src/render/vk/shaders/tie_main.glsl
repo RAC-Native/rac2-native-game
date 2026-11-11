@@ -8,6 +8,11 @@
 // check buffer
 #ifdef CHECK
 layout(location = 0) in uvec3 in_ref;
+#elif defined(INST)
+// (mrp_tie_inst.vert, an instanced draw: x from the instance's binding -- one word an instance --, y from the template group's)
+layout(location = 0) in uint in_inst;
+layout(location = 1) in uint in_vref;
+#define in_ref uvec2(in_inst, in_vref)
 #else
 layout(location = 0) in uvec2 in_ref;
 #endif

@@ -201,6 +201,7 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/tie_check.vert
         src/render/vk/shaders/mrp_tie.vert
         src/render/vk/shaders/mrp_tie_check.vert
+        src/render/vk/shaders/mrp_tie_inst.vert
         src/render/vk/shaders/mrp_gs.vert
         src/render/vk/shaders/mrp_gsz.vert
         src/render/vk/shaders/mrp_tfrag.comp
