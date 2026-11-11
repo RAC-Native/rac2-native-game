@@ -452,6 +452,16 @@ private:
     static bool mipmapped(const DrawState& s);
     static bool mip_two(uint64_t tex1);
     int mip_level(uint64_t tex1, float q);
+    // (RAC2_MRP_READER_FAST: tie_draw_batch's) mip_level's arithmetic with TEX1's fields worked out once for a group, no memo (a
+    // batch's instances' Qs differ: it seldom found one)
+    struct LodConst {
+        uint64_t tex1 = 0;
+        uint32_t mxl = 0;
+        float k = 0, scale = 1;
+        bool two = false, fixed = false;
+    };
+    static LodConst lod_const(uint64_t tex1);
+    static int mip_level_c(const LodConst& c, float q);
     static uint64_t mip_level_tex0(const DrawState& s, int level);
     void mip_textures(Primitive& p, int lo, int hi);
     void sink_prim(Primitive& p);
