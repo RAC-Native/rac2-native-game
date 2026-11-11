@@ -7,6 +7,11 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/vu/vu0.h>
 
+#if defined(__SSE2__) || defined(__x86_64__)
+#include <emmintrin.h>
+#define RAC2_SKIN_SSE 1
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cfenv>
@@ -17,8 +22,20 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 namespace rac2::mrp {
+
+// (RAC2_MRP_SKIN_FAST, 1 by default; 0 as before) the game thread's skinning cheaper, the same results: a part's packet decoded into
+// the vectors it had (skin_decode began with a new SkinPacket, every part's vectors allocated again: 2 % of level 2's thread), the
+// lighting on four lanes (light_colour's lanes as its loops had them, op for op)
+bool skin_fast() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_SKIN_FAST");
+        return e == nullptr || e[0] != '0';
+    }();
+    return on;
+}
 
 namespace {
 template <class T>
@@ -30,7 +47,15 @@ T rd(const uint8_t* b, size_t at) {
 }  // namespace
 
 bool skin_decode(const uint8_t* vd, uint32_t qwc, SkinPacket& p) {
-    p = SkinPacket{};
+    if (skin_fast()) {  // (as a new one, its vectors' capacity kept)
+        p.n_slots = 0;
+        p.matrix_transfers.clear();
+        p.vertices.clear();
+        p.duplicates.clear();
+        p.tail = 0;
+    } else {
+        p = SkinPacket{};
+    }
     const size_t size = static_cast<size_t>(qwc) * 16;
     if (size < 16) return false;
     const uint32_t n_mt = rd<uint16_t>(vd, 0), n2 = rd<uint16_t>(vd, 2), n3 = rd<uint16_t>(vd, 4), n1 = rd<uint16_t>(vd, 6);
@@ -144,7 +169,73 @@ void skin_normal(const float m[16], const float ta[2], const float te[2], float 
     }
 }
 
+void light_colour_scalar(const float n[3], const float light[8][4], uint8_t rgba[4]);
+void skin_packet_scalar(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
+                        std::vector<std::array<uint8_t, 4>>& rgba);
+
+#ifdef RAC2_SKIN_SSE
+namespace {
+// light_colour's four lanes at once: each lane the scalar loop's ops in its order (no FMA: plain mul / add); std::max(d, dk) is
+// _mm_max_ps(dk, d) (d unless dk > d: NaN and equal operands as std::max); a == 0 (either zero) gives +0
+void light_core4(const float n[3], const float light[8][4], float qn, uint8_t rgba[4]);
+void light_colour4(const float n[3], const float light[8][4], uint8_t rgba[4]) {
+    float len2 = n[0] * n[0] + n[1] * n[1];
+    len2 = len2 + n[2] * n[2];
+    const float qn = len2 > 0.0f ? 1.0f / std::sqrt(len2) : 3.4028235e38f;
+    light_core4(n, light, qn, rgba);
+}
+// (qn: 1 / |n|, the largest float for a zero length)
+void light_core4(const float n[3], const float light[8][4], float qn, uint8_t rgba[4]) {
+    const __m128 l0 = _mm_loadu_ps(light[0]), l1 = _mm_loadu_ps(light[1]), l2 = _mm_loadu_ps(light[2]);
+    __m128 a = _mm_mul_ps(l0, _mm_set1_ps(n[0]));
+    a = _mm_add_ps(a, _mm_mul_ps(l1, _mm_set1_ps(n[1])));
+    __m128 d = _mm_add_ps(a, _mm_mul_ps(l2, _mm_set1_ps(n[2])));
+    const __m128 k = _mm_or_ps(_mm_loadu_ps(light[6]), _mm_castsi128_ps(_mm_set1_epi32(static_cast<int>(0x80000000u))));  // -|row 6|
+    d = _mm_max_ps(_mm_mul_ps(d, k), d);
+    alignas(16) float dl[4];
+    _mm_store_ps(dl, d);
+    a = _mm_mul_ps(_mm_loadu_ps(light[3]), _mm_set1_ps(dl[0]));
+    a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(light[4]), _mm_set1_ps(dl[1])));
+    a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(light[5]), _mm_set1_ps(dl[2])));
+    const __m128 lit = _mm_andnot_ps(_mm_cmpeq_ps(a, _mm_setzero_ps()), _mm_mul_ps(a, _mm_set1_ps(qn)));
+    const __m128 c = _mm_add_ps(lit, _mm_mul_ps(_mm_loadu_ps(light[7]), _mm_set1_ps(1.0f)));
+    // each lane's low halfword (s16) x 0x80, saturated to s16, >> 7: the halfword clamped to -256 .. 255, its low byte
+    __m128i h = _mm_srai_epi32(_mm_slli_epi32(_mm_castps_si128(c), 16), 16);
+    h = _mm_min_epi16(_mm_max_epi16(h, _mm_set1_epi32(-256)), _mm_set1_epi32(255));  // (the values fit 16 bits: the low halves)
+    alignas(16) int32_t o[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(o), h);
+    for (int l = 0; l < 4; ++l) rgba[l] = static_cast<uint8_t>(o[l] & 0xff);
+}
+}  // namespace
+#endif
+
 void light_colour(const float n[3], const float light[8][4], uint8_t rgba[4]) {
+#ifdef RAC2_SKIN_SSE
+    // (RAC2_MRP_SKIN_CHECK=2, testing: every call the scalar one's too, the differences counted, a line every 2^k calls)
+    static const bool check = std::getenv("RAC2_MRP_SKIN_CHECK") != nullptr && std::getenv("RAC2_MRP_SKIN_CHECK")[0] == '2';
+    if (skin_fast() && !check) {
+        light_colour4(n, light, rgba);
+        return;
+    }
+    if (skin_fast()) {
+        static uint64_t calls = 0, diff = 0;
+        uint8_t fast[4];
+        light_colour4(n, light, fast);
+        light_colour_scalar(n, light, rgba);
+        ++calls;
+        if (std::memcmp(fast, rgba, 4) != 0 && diff++ < 10)
+            std::fprintf(stderr, "[mrp-skin] light_colour differs: %02x%02x%02x%02x / %02x%02x%02x%02x\n", fast[0], fast[1], fast[2], fast[3],
+                         rgba[0], rgba[1], rgba[2], rgba[3]);
+        if ((calls & (calls - 1)) == 0 && calls >= 1024)
+            std::fprintf(stderr, "[mrp-skin] light_colour: %llu calls, %llu different\n", static_cast<unsigned long long>(calls),
+                         static_cast<unsigned long long>(diff));
+        return;
+    }
+#endif
+    light_colour_scalar(n, light, rgba);
+}
+
+void light_colour_scalar(const float n[3], const float light[8][4], uint8_t rgba[4]) {
     // rac1-native's: per light d = L . n', max(d, d * -|row 6|); rows 3..5 weighted by them, over |n'|, plus row 7; the
     // float's low halfword (x 128), times the vertex colour -- none in Going Commando's data: 0x80 -- saturated, >> 7
     float len2 = n[0] * n[0] + n[1] * n[1];
@@ -193,8 +284,139 @@ void skin_light(const float m[16], const int16_t p[3], const float ta[2], const 
     light_colour(n, light, rgba);
 }
 
+#ifdef RAC2_SKIN_SSE
+namespace {
+// skin_packet with each matrix row on four lanes (skin_fast): the blends, the position and the normal each lane's op as the
+// scalar loops have it, in their order; lane 3 of the position and the normal computed and left. The truncations are cvttps, as
+// the compiler makes static_cast<int32_t>(float).
+void skin_packet4(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
+                  std::vector<std::array<uint8_t, 4>>& rgba) {
+    auto row = [&](uint8_t at, int r) { return _mm_loadu_ps(st.vu0[static_cast<uint8_t>(at + r)].data()); };
+    auto store = [&](uint8_t at, const float* rows) {
+        for (int r = 0; r < 4; ++r) std::memcpy(st.vu0[static_cast<uint8_t>(at + r)].data(), rows + 4 * r, 16);
+        for (int r = 0; r < 4; ++r) st.written[static_cast<uint8_t>(at + r)] = true;
+    };
+    static const float zero[16] = {};
+    auto joint = [&](uint32_t j) -> const float* { return j < in.joint_count ? in.joints[j] : zero; };
+    for (const auto& mt : p.matrix_transfers) store(mt[1], joint(mt[0]));
+    pos.assign(p.n_slots, {0, 0, 0});
+    rgba.assign(p.n_slots, {0, 0, 0, 0});
+    // (the colours after the loop, unless RAC2_MRP_SKIN_CHECK=2 checks light_colour call by call)
+    static const bool lit_late = !(std::getenv("RAC2_MRP_SKIN_CHECK") != nullptr && std::getenv("RAC2_MRP_SKIN_CHECK")[0] == '2');
+    thread_local std::vector<float> nbuf, qbuf;
+    if (lit_late) {
+        nbuf.assign(4 * (p.vertices.size() + 4), 0.0f);  // (whole groups of four: the last one's extra lanes zero)
+        qbuf.resize(p.vertices.size() + 4);
+    }
+    for (size_t v = 0; v < p.vertices.size(); ++v) {
+        const SkinVertex& sv = p.vertices[v];
+        __m128 m[4];
+        if (sv.kind == SkinKind::Single) {
+            store(sv.store, joint(sv.joint));
+            for (int r = 0; r < 4; ++r) m[r] = row(sv.src[0], r);
+        } else {
+            if (sv.kind == SkinKind::TwoWay) store(sv.store, joint(sv.joint));
+            const bool three = sv.kind == SkinKind::ThreeWay;
+            const __m128 w0 = _mm_set1_ps(static_cast<float>(sv.weight[0]) * (1.0f / 4096.0f) * 16.0f);
+            const __m128 w1 = _mm_set1_ps(static_cast<float>(sv.weight[1]) * (1.0f / 4096.0f) * 16.0f);
+            const __m128 w2 = _mm_set1_ps(static_cast<float>(sv.weight[2]) * (1.0f / 4096.0f) * 16.0f);
+            for (int r = 0; r < 4; ++r) {
+                __m128 a = _mm_mul_ps(row(sv.src[0], r), w0);
+                a = _mm_add_ps(a, _mm_mul_ps(row(sv.src[1], r), w1));
+                if (three) a = _mm_add_ps(a, _mm_mul_ps(row(sv.src[2], r), w2));
+                m[r] = a;
+            }
+            alignas(16) float mm[16];
+            for (int r = 0; r < 4; ++r) _mm_store_ps(mm + 4 * r, m[r]);
+            store(sv.blend_store, mm);
+        }
+        static const float zero2[2] = {0.0f, 0.0f};
+        const float* ta = in.normal_table != nullptr ? in.normal_table[sv.normal[0]] : zero2;
+        const float* te = in.normal_table != nullptr ? in.normal_table[sv.normal[1]] : zero2;
+        // skin_position: rows 0..2 by x, y, z, plus row 3
+        __m128 o = _mm_mul_ps(m[0], _mm_set1_ps(static_cast<float>(sv.pos[0])));
+        o = _mm_add_ps(o, _mm_mul_ps(m[1], _mm_set1_ps(static_cast<float>(sv.pos[1]))));
+        o = _mm_add_ps(o, _mm_mul_ps(m[2], _mm_set1_ps(static_cast<float>(sv.pos[2]))));
+        o = _mm_add_ps(o, m[3]);
+        alignas(16) int32_t oi[4];
+        _mm_store_si128(reinterpret_cast<__m128i*>(oi), _mm_cvttps_epi32(o));
+        const std::array<int16_t, 3> q{static_cast<int16_t>(oi[0]), static_cast<int16_t>(oi[1]), static_cast<int16_t>(oi[2])};
+        // skin_normal: rows 0..2 by the table's nx, ny, nw
+        const float nx = ta[0] * te[0], ny = ta[1] * te[0], nw = te[1];
+        __m128 nn = _mm_mul_ps(m[0], _mm_set1_ps(nx));
+        nn = _mm_add_ps(nn, _mm_mul_ps(m[1], _mm_set1_ps(ny)));
+        nn = _mm_add_ps(nn, _mm_mul_ps(m[2], _mm_set1_ps(nw)));
+        if (lit_late) {
+            _mm_storeu_ps(&nbuf[4 * v], nn);
+        } else {
+            alignas(16) float n[4];
+            _mm_store_ps(n, nn);
+            light_colour(n, in.light, rgba[v].data());
+            st.cache_rgba[sv.cache_index] = rgba[v];
+        }
+        pos[v] = q;
+        st.cache_pos[sv.cache_index] = q;
+    }
+    if (lit_late) {  // (the lighting after the positions: the lengths four vertices at a time, then each colour in the loop's order)
+        const size_t nv = p.vertices.size();
+        for (size_t v = 0; v < nv; v += 4) {
+            __m128 x = _mm_loadu_ps(&nbuf[4 * v]), y = _mm_loadu_ps(&nbuf[4 * v + 4]), z = _mm_loadu_ps(&nbuf[4 * v + 8]),
+                   w = _mm_loadu_ps(&nbuf[4 * v + 12]);
+            _MM_TRANSPOSE4_PS(x, y, z, w);
+            __m128 len2 = _mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y));
+            len2 = _mm_add_ps(len2, _mm_mul_ps(z, z));
+            const __m128 pos2 = _mm_cmpgt_ps(len2, _mm_setzero_ps());
+            const __m128 inv = _mm_div_ps(_mm_set1_ps(1.0f), _mm_sqrt_ps(_mm_and_ps(len2, pos2)));
+            const __m128 q = _mm_or_ps(_mm_and_ps(pos2, inv), _mm_andnot_ps(pos2, _mm_set1_ps(3.4028235e38f)));
+            _mm_storeu_ps(&qbuf[v], q);
+        }
+        for (size_t v = 0; v < nv; ++v) {
+            light_core4(&nbuf[4 * v], in.light, qbuf[v], rgba[v].data());
+            st.cache_rgba[p.vertices[v].cache_index] = rgba[v];
+        }
+    }
+    for (size_t d = 0; d < p.duplicates.size(); ++d) {
+        const size_t sl = p.vertices.size() + d;
+        if (sl >= pos.size()) break;
+        pos[sl] = st.cache_pos[p.duplicates[d] & 0x1ff];
+        rgba[sl] = st.cache_rgba[p.duplicates[d] & 0x1ff];
+    }
+    for (uint32_t sl = p.n_slots - p.tail; sl < p.n_slots; ++sl) std::memcpy(rgba[sl].data(), in.flat, 4);
+}
+}  // namespace
+#endif
+
 void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
                  std::vector<std::array<uint8_t, 4>>& rgba) {
+#ifdef RAC2_SKIN_SSE
+    static const bool check = std::getenv("RAC2_MRP_SKIN_CHECK") != nullptr && std::getenv("RAC2_MRP_SKIN_CHECK")[0] == '1';
+    if (skin_fast() && check) {  // (RAC2_MRP_SKIN_CHECK=1, testing: the scalar loops below from the same state, everything they leave compared)
+        static uint64_t calls = 0, diff = 0;
+        thread_local SkinState st0;
+        st0 = st;
+        skin_packet4(p, in, st, pos, rgba);
+        std::vector<std::array<int16_t, 3>> pos0;
+        std::vector<std::array<uint8_t, 4>> rgba0;
+        skin_packet_scalar(p, in, st0, pos0, rgba0);
+        ++calls;
+        const bool same = pos0 == pos && rgba0 == rgba && st0.vu0 == st.vu0 && st0.written == st.written && st0.cache_pos == st.cache_pos &&
+                          st0.cache_rgba == st.cache_rgba;
+        if (!same && diff++ < 10) std::fprintf(stderr, "[mrp-skin] skin_packet differs (%zu vertices)\n", p.vertices.size());
+        if ((calls & (calls - 1)) == 0 && calls >= 1024)
+            std::fprintf(stderr, "[mrp-skin] skin_packet: %llu calls, %llu different\n", static_cast<unsigned long long>(calls),
+                         static_cast<unsigned long long>(diff));
+        return;
+    }
+    if (skin_fast()) {
+        skin_packet4(p, in, st, pos, rgba);
+        return;
+    }
+#endif
+    skin_packet_scalar(p, in, st, pos, rgba);
+}
+
+void skin_packet_scalar(const SkinPacket& p, const SkinInput& in, SkinState& st, std::vector<std::array<int16_t, 3>>& pos,
+                        std::vector<std::array<uint8_t, 4>>& rgba) {
     auto store = [&](uint8_t at, const float* rows) {
         for (int r = 0; r < 4; ++r)
             for (int l = 0; l < 4; ++l) st.vu0[static_cast<uint8_t>(at + r)][static_cast<size_t>(l)] = rows[4 * r + l];
@@ -379,6 +601,27 @@ struct RecordResult {
 };
 SkinState g_live;  // (modes 1 and 3: its vertex cache kept from record to record, as the game's)
 
+// (skin_fast) the parts' packets decoded, by their data's address: used again while the data are the same bytes (a moby's model
+// data: the same every frame), compared whole first -- decoding them again each frame was 2.5 % of level 2's thread. Cleared
+// only between records (the packets a record holds stay where they are while it is worked out).
+struct DecodedPart {
+    std::vector<uint8_t> raw;
+    SkinPacket pk;
+    bool ok = false;
+};
+std::unordered_map<uint32_t, DecodedPart> g_decoded;  // (the game's thread)
+const SkinPacket* decode_part(uint32_t vd, uint32_t qwc, SkinPacket& own) {
+    if (!skin_fast()) return skin_decode(ram(vd), qwc, own) ? &own : nullptr;
+    const uint8_t* b = ram(vd);
+    const size_t size = static_cast<size_t>(qwc) * 16;
+    DecodedPart& e = g_decoded[vd & 0x1ffffffu];
+    if (e.raw.size() == size && (size == 0 || std::memcmp(e.raw.data(), b, size) == 0) && !e.raw.empty())
+        return e.ok ? &e.pk : nullptr;
+    e.raw.assign(b, b + size);
+    e.ok = skin_decode(b, qwc, e.pk);
+    return e.ok ? &e.pk : nullptr;
+}
+
 bool skin_record(uint32_t rec, RecordResult& out) {
     const uint8_t* r = ram(rec);
     const uint32_t count = rd<uint16_t>(r, 0);
@@ -393,15 +636,20 @@ bool skin_record(uint32_t rec, RecordResult& out) {
     std::memcpy(in.flat, r + 0xac, 4);
     out.pos_at.clear(), out.col_at.clear(), out.pos.clear(), out.rgba.clear();
     // the parts first, all decoded (none written before the record is known to be one the reference does)
-    thread_local std::vector<SkinPacket> packets;
-    packets.resize(count);
+    thread_local std::vector<SkinPacket> own;
+    thread_local std::vector<const SkinPacket*> packets;
+    own.resize(count);
+    packets.assign(count, nullptr);
+    if (g_decoded.size() > 16384) g_decoded.clear();  // (a level's parts are a few thousand)
     for (uint32_t k = 0; k < count; ++k) {
         const uint32_t w0 = rd<uint32_t>(r, 0xc0 + 8 * k), w1 = rd<uint32_t>(r, 0xc4 + 8 * k);
         const uint8_t* tag_pos = ram(w1 - 0x20);
         const uint8_t* tag_col = ram(w1 - 0x10);
         const uint32_t vp = rd<uint32_t>(tag_pos, 12), vc = rd<uint32_t>(tag_col, 12);
-        if ((vp >> 24 & 0x6f) != 0x69 || (vc >> 24 & 0x6f) != 0x6e || !skin_decode(ram((w0 & ~0xffu) >> 4), w0 & 0xff, packets[k])) return false;
-        if (((vp >> 16) & 0xff) != packets[k].n_slots || ((vc >> 16) & 0xff) != packets[k].n_slots) return false;
+        if ((vp >> 24 & 0x6f) != 0x69 || (vc >> 24 & 0x6f) != 0x6e) return false;
+        packets[k] = decode_part((w0 & ~0xffu) >> 4, w0 & 0xff, own[k]);
+        if (packets[k] == nullptr) return false;
+        if (((vp >> 16) & 0xff) != packets[k]->n_slots || ((vc >> 16) & 0xff) != packets[k]->n_slots) return false;
         if (g_moby_part_hook != nullptr && ((w0 & ~0xffu) >> 4) + 16u * (w0 & 0xff) <= 0x2000000u) g_moby_part_hook(ram((w0 & ~0xffu) >> 4), w0 & 0xff);
         out.pos_at.push_back(rd<uint32_t>(tag_pos, 4));
         out.col_at.push_back(w1);
@@ -410,7 +658,7 @@ bool skin_record(uint32_t rec, RecordResult& out) {
     std::memcpy(st.vu0.data(), vu0::global().st.mem.data(), sizeof st.vu0);
     st.written.fill(false);
     out.pos.resize(count), out.rgba.resize(count);
-    for (uint32_t k = 0; k < count; ++k) skin_packet(packets[k], in, st, out.pos[k], out.rgba[k]);
+    for (uint32_t k = 0; k < count; ++k) skin_packet(*packets[k], in, st, out.pos[k], out.rgba[k]);
     out.vu0 = st.vu0;
     out.written = st.written;
     out.next = rec + 0x40 + 16 * ((count >> 1) + 9);

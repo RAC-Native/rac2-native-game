@@ -724,6 +724,68 @@ frames 4,201 .. 5,400 (the mean of four blocks; a run's blocks spread 10 .. 20 %
 level 7 116.2 -> 116.7, level 5 105.3 -> 105.2.
 
 
+## Eighth round: the mobys' skinning on the game thread (runtime/mrp, on polish 926c4f2)
+
+### Where the game thread's time is now
+
+Polish 926c4f2 (the seventh round merged), sampled by the thread's own CPU from vsync 3,600 to 5,410 on levels 1, 2, 3, 4, 6, 7, 9
+(this round's split: the 2D session took 12, 13, 14, 16, 19, 21, 26). Share of the thread (inclusive):
+
+| | L1 | L2 | L3 | L4 | L6 | L7 | L9 |
+|---|---|---|---|---|---|---|---|
+| moby_skin_all | 15.5 | 24.5 | 24.3 | 20.2 | 22.5 | 18.9 | 22.6 |
+| of it runtime/mrp's moby_skin_record | 12.2 | 21.1 | 22.1 | 15.8 | 18.8 | 15.5 | 18.6 |
+| of that light_colour | 4.1 | 6.5 | 7.6 | 4.8 | 6.1 | 5.6 | 5.1 |
+| world_direct_chain (the DMA end handler's walk) | 19.6 | 6.2 | 8.2 | 14.7 | 12.1 | 11.2 | 8.9 |
+| the VIF1 copy (Stage::put) | 5.0 | 5.9 | 6.7 | 7.6 | 5.6 | 4.4 | 7.9 |
+| world_shrub_pass / world_tie_pass | 9.3 / 4.9 | 0.5 / 6.0 | 3.8 / 6.0 | 3.7 / 8.0 | 10.1 / 7.8 | 7.5 / 7.3 | 1.3 / 6.5 |
+| moby_updates (the classes' code) | 6.8 | 10.8 | 8.6 | 6.4 | 4.3 | 9.2 | 6.3 |
+| particles_draw (L1 0x325b58) | 2.7 | 0.7 | 0.8 | 0.5 | 0.4 | 1.1 | 0.9 |
+
+The generated functions left are small: particles_draw (2.7 % on level 1 only) and coll_moby_test (0.7 .. 1.05 %), both hand-written
+VU0 with the scratchpad's DMA. The skinning was the largest piece; the parent session gave runtime/mrp's skinning to this one for the
+round (the mobys session elsewhere, told).
+
+### What is cheaper now
+
+All in runtime/mrp/moby_mrp.cpp, behind `RAC2_MRP_SKIN_FAST` (1 by default; 0 as before):
+
+- **The parts' packets decoded once.** `skin_record` decoded every part of every record each frame (`skin_decode`, its reads, and the
+  vectors of a new `SkinPacket` each time: `p = SkinPacket{}` dropped their capacity). The packets are kept by the data's address with
+  a copy of the data, compared whole (`memcmp`) before one is used again: a moby's model data are the same every frame, and a part
+  whose bytes changed is decoded anew. `skin_decode` itself clears the vectors instead of making new ones.
+- **`skin_packet` on four lanes** (`skin_packet4`): the blends of the matrices, the position and the normal, each matrix row an SSE
+  register, every lane the scalar loop's op in its order (plain mul / add, no FMA: the build has no -march); the truncation cvttps,
+  as the compiler makes the scalar `static_cast<int32_t>(float)`.
+- **The lighting after the positions**: `light_colour` on four lanes (its two loops were per lane already; `std::max(d, d k)` is
+  `_mm_max_ps(d k, d)`, NaN and equal operands alike; `a == 0` a mask), its 1 / |n| four vertices at a time (`_mm_sqrt_ps`,
+  `_mm_div_ps`: the same IEEE ops as sqrtss / divss; a length not above zero the largest float, as before), the colours and the
+  vertex cache's colours written in the loop's order before the duplicates read the cache. The rounding is the thread's (EeRounding:
+  toward zero, FTZ / DAZ), the same for the scalar and the packed ops.
+
+Tried and left out: a class's data compared once a walk in `world_direct_chain` (its `class_slot` memcmp, 1.6 % of level 6): each class
+comes once a walk (81,744 compares, 200 repeats in 600 vsyncs), nothing to save.
+
+### How they were proved
+
+- `RAC2_MRP_SKIN_CHECK=2`: every `light_colour` call the scalar one's too: 33,554,432 calls on level 2 and 8,388,608 on level 1 to vsync
+  4,500, none different. `RAC2_MRP_SKIN_CHECK=1`: every `skin_packet` the scalar loops' too, from a copy of the same state, the
+  positions, colours, VU0's matrices, the written flags and both vertex caches compared: 262,144 calls on level 2, 131,072 on level 1,
+  none different.
+- Whole runs against polish 926c4f2's binary (the scripted run, `RAC2_VCLOCK=1`, a fresh copy of the saves each): EE memory at vsyncs
+  3,000, 3,600, 3,900, 4,500 and 5,000 the same byte for byte on levels 1, 2, 3, 4, 6, 7 and 9 (35 dumps); the pictures every 300
+  vsyncs from 3,000 (49) the same byte for byte.
+
+### Their time
+
+The game thread's CPU on level 2, ms a vsync, one binary, `RAC2_MRP_SKIN_FAST=0` then 1 back to back (sampled from 3,600 to 5,410):
+moby_skin_all 1.114 -> 0.794, moby_skin_record 0.976 -> 0.643 (-34 %), skin_decode 0.164 -> 0, the allocations 0.104 -> 0.059; the
+thread 4.23 -> 4.20 (its total moves with the load). About 0.3 ms a vsync, 7 % of the thread.
+
+Vsyncs a second, one binary, `RAC2_MRP_SKIN_FAST=0` and 1 alternated twice per level, host frames 4,201 .. 5,400 (the mean of four
+blocks; load 4 .. 9, a run's blocks spread 10 .. 20 %): level 2 111.5 -> 126.7, level 1 87.2 -> 96.4, level 3 84.3 -> 86.8, level 9
+100.2 -> 109.5; the new path ahead in 13 of the 16 pairs of blocks.
+
 ## Not done
 
 - `sphere_collide_v` with flags 0x40 (every triangle touched listed in coll_sphere_buf) is still instruction for instruction
