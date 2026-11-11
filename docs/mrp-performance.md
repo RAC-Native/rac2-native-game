@@ -1474,9 +1474,10 @@ syncs have nothing to end.
 The proof:
 - the port checker against the generated functions, with VU0's registers now compared too (`RAC2_PORT_CHECK_VU=1`: vf / ACC every
   lane, vi, Q / I / R / P, the MAC / status / clip flags) and the game's level of detail (`RAC2_LOD=0`: at 100 the culls' hooks change
-  what they draw by design), vsyncs 3,700 .. 4,300: every call the same on level 21 (332 each), and on level 12 the shrub and tfrag
-  culls (330 each); level 12's tie cull 36 of 330 from call 37 on (vsync 4,007: [001b3538] 0x40 / 0x10 and its lists at 0x229c90),
-  the same with `RAC2_WORLD_CULL_FAST=0` -- the port as it is on polish, not this change (told to the world session);
+  what they draw by design), vsyncs 3,700 .. 4,300: every call the same on level 21 (332 each) and on level 12 (330 each), there with the
+  guard band's change off (`RAC2_MRP_WORLD_SIDES=0`: with it an instance crossing only the band's sides goes to list a, not the
+  clipping program's list b -- docs/mrp-world.md, "The tie cull against the original" --, and level 12's tie cull differs from call 37
+  on, vsync 4,007, the switch on or off);
 - the series below: EE memory and the pictures the same as polish's.
 
 The culls' samples (two pairs a level, `RAC2_WORLD_CULL_FAST=0` then 1, one build, interleaved):
