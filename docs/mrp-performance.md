@@ -1447,3 +1447,75 @@ builds): read the gaps, not the levels against round 6's table.
 
 The MRP reader binds no level now (1 and 12 moved to the game's thread), the VU1 stage none (17 moved to the drawing thread). Under this
 load the game's thread binds most levels; the GPU the fast ones and 22.
+
+## The game thread's world culls (2026-11-11, round 8)
+
+The game thread on levels 12, 13, 14, 16, 19, 21 and 26 (`RAC2_SAMPLE_THREAD="game (rac2-boot)"` -- in `rac2-boot` the thread is not
+named `game` --, `RAC2_SAMPLE_CLOCK=cpu`, vsyncs 3,601 .. 5,000, polish 926c4f2): 3.3 .. 4.2 ms of CPU a vsync. The generated code (with
+its memory and VU0 helpers) is 20 .. 26 % of it, spread over hundreds of functions: no level's own function above 0.5 %; the engine's
+own, the same in every image, at most `coll_moby_test` (L1 0x30b358, 1.0 % on average) and `particles_draw` (0.5 %), both the update
+session's this round. The rest is ports and the runtime: the world culls (`world_shrub_cull` up to 7 % on level 12, `world_tie_cull` up
+to 4.8 %, `world_tfrag_cull` up to 5.9 % on level 21), the MRP's chains (`tfrag_direct_tag` 7 % on level 21, `moby_direct_chain` up to
+7.6 %), `moby_pose` (up to 5 %), libc 14 .. 17 % (the copies of `Stage::put`, `world_direct_chain`, `dma_spr`; `class_slot`'s memcmp;
+the mobys' allocations).
+
+The culls are the generated code's statements kept one for one (port_cop2.py's four-lane VU0 ops). Their VU0 registers live in
+VU0's state, in memory, and the game's stores (through a char pointer) may alias them: every op loads its operands and stores its
+result again.
+
+**Their VU0 registers the function's own** (`RAC2_WORLD_CULL_FAST`, 1 by default; 0: the statements on VU0's state as before).
+`tools/recomp/promote_vu.py` writes a copy of each cull (`world_*_cull_vp`, a block at the file's end, made again from the original
+on each run) whose statements work on a local array (vf0 .. vf31, ACC: `src/game/vu_promote.h`), loaded on entry and written back
+whole -- every lane, w too -- before a generic COP2 op (`rc::cop2`; VDIV / VSQRT / VRSQRT only the registers they read; VWAITQ / CFC2 /
+CTC2 nothing), the level of detail's hook on VU0 (`world_lod_tie_class`), a return; loaded again after. The original takes the copy at
+its first line when no micro program is running (`vp_can`: none starts inside a cull, the transform refuses a VCALLMS); so the copy's
+syncs have nothing to end.
+
+The proof:
+- the port checker against the generated functions, with VU0's registers now compared too (`RAC2_PORT_CHECK_VU=1`: vf / ACC every
+  lane, vi, Q / I / R / P, the MAC / status / clip flags) and the game's level of detail (`RAC2_LOD=0`: at 100 the culls' hooks change
+  what they draw by design), vsyncs 3,700 .. 4,300: every call the same on level 21 (332 each), and on level 12 the shrub and tfrag
+  culls (330 each); level 12's tie cull 36 of 330 from call 37 on (vsync 4,007: [001b3538] 0x40 / 0x10 and its lists at 0x229c90),
+  the same with `RAC2_WORLD_CULL_FAST=0` -- the port as it is on polish, not this change (told to the world session);
+- the series below: EE memory and the pictures the same as polish's.
+
+The culls' samples (two pairs a level, `RAC2_WORLD_CULL_FAST=0` then 1, one build, interleaved):
+
+| level | the three culls, ms of CPU a vsync | the game thread |
+|---|---|---|
+| 12 | 0.707 / 0.714 -> 0.529 / 0.544 (-25 %) | 4.02 / 4.19 -> 3.86 / 3.84 |
+| 19 | 0.622 / 0.604 -> 0.534 / 0.546 (-12 %) | 4.07 / 3.78 -> 4.28 / 4.34 |
+| 21 | 0.398 / 0.373 -> 0.312 / 0.315 (-19 %) | 3.40 / 3.48 -> 3.41 / 3.56 |
+
+The thread's own total moves by more than the culls' cut between runs (level 19: every other function 15 % slower in one run of its
+pair, unrelated code); the culls' figure is the steady one. Vsyncs a second within the machine's spread (load 4 .. 5).
+
+The series, per level polish 926c4f2 then this branch, back to back (5120 x 1440, the scripted pad; the game thread's samples over vsyncs
+3,601 .. 5,000, the profiler's figures over host frames 3,601 .. 4,800; the machine loaded, load 4 .. 6):
+
+| level | game thread CPU (ms a vsync) | game busy (ms a host frame) | vsyncs a second | drawing | MRP reader | GPU |
+|---|---|---|---|---|---|---|
+| 12 | 4.46 -> 4.09 (-8 %) | 9.31 -> 8.36 | 63.0 -> 68.2 | 14.49 -> 11.13 | 6.97 -> 6.14 | 9.33 -> 8.08 |
+| 13 | 4.34 -> 4.04 (-7 %) | 8.35 -> 7.81 | 73.9 -> 62.0 | 11.59 -> 12.70 | 5.62 -> 5.71 | 7.50 -> 7.54 |
+| 14 | 3.84 -> 3.70 (-4 %) | 7.45 -> 7.20 | 75.6 -> 76.1 | 10.12 -> 10.76 | 4.58 -> 4.59 | 6.94 -> 6.90 |
+| 16 | 3.42 -> 3.33 (-3 %) | 6.49 -> 6.74 | 69.4 -> 66.7 | 10.40 -> 10.79 | 4.46 -> 4.58 | 7.49 -> 7.45 |
+| 19 | 4.29 -> 4.31 (+0 %) | 8.70 -> 8.56 | 66.4 -> 60.7 | 11.43 -> 11.00 | 6.59 -> 6.46 | 8.84 -> 8.85 |
+| 21 | 3.67 -> 3.49 (-5 %) | 7.22 -> 6.99 | 63.4 -> 76.7 | 11.11 -> 10.50 | 5.65 -> 5.52 | 7.50 -> 7.31 |
+| 26 | 3.92 -> 3.78 (-4 %) | 7.58 -> 7.40 | 82.2 -> 80.4 | 10.13 -> 9.96 | 7.63 -> 7.85 | 7.10 -> 6.93 |
+
+EE memory at vsyncs 3,900, 4,500, 5,000 on the seven levels the same, but for the memory card directory's dates at 3,900 (the host
+clock's time of the run); the pictures at 4,200, 4,500, 4,800 the same byte for byte (21 of 21).
+
+Tried and left out (to not try them again):
+- **The culls' VU0 flags put off**: each FMAC op rebuilds the MAC and status flags from its result (`fin_flags`), which the culls never
+  read; the ops only kept their lane sets and the flags were written once before anything that may look at them. Exact (147 M ops on
+  levels 12 and 21 compared op by op, 0 different; the port checker the same), but no faster: the culls' samples the same
+  (950 -> 927, 623 -> 730 on level 12), moved from `fin` to `cop4` -- the flags' arithmetic was not the cost, the registers' round
+  trips through memory were.
+- **`tfrag_direct_tag`'s lean tags copied once** (straight into the stage's batch, not through a buffer first): about 0.3 % of level
+  21's thread. The cost is the first read of the game's data, which the single copy makes too.
+- A first form of the copies synced with a running micro program at every statement (`vp_sync`, two 512-byte copies inlined at ~460
+  sites): its cold path made the functions bigger and level 21's culls slower; the copy is now taken only when nothing runs.
+- **Not mine, found here**: `dma_spr`'s copies are the scratchpad transfers themselves, already in runs; the allocations on this thread
+  are the mobys' records (`moby_skin_all`, `on_draw`, `direct_at`); `Stage::put`'s copy and `world_direct_chain` (`class_slot`'s
+  memcmp) are the update session's.
