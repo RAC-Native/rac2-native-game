@@ -100,6 +100,9 @@ struct VkImg final : GsImage {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkPicture pic;  // (Present)
+    std::uint32_t sub_key = 0;  // (a texture in a shared block, VkGsDevice::sub_alloc: its type and size class; 0 its own memory)
+    VkDeviceMemory sub_mem = VK_NULL_HANDLE;  // (the block)
+    VkDeviceSize sub_off = 0;
 };
 
 struct VkBuf final : GsBuffer {
@@ -277,6 +280,23 @@ private:
     std::array<int, kGsSlots> ao_next_{};
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
+    // The textures' memory in shared blocks (RAC2_TEX_SUBALLOC, 1 by default; 0: an allocation each, as before). A level makes and
+    // frees thousands of small textures; each vkAllocateMemory was a kernel buffer object, dearer as they piled up (0.45 ms on
+    // average on level 4, 0.8 s of the drawing thread every 4 s). Power-of-two size classes from 4 KB to 4 MB, each aligned to
+    // its size, carved from 32 MB blocks; a freed one kept for the next of its class. The blocks freed with the device.
+    struct SubBlock {
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        VkDeviceSize used = 0;
+    };
+    static constexpr VkDeviceSize kSubBlock = 32ull << 20, kSubMax = 4ull << 20;
+    std::vector<SubBlock> sub_blocks_;
+    std::unordered_map<std::uint32_t, std::size_t> sub_cur_;  // (by memory type: the block being carved)
+    std::unordered_map<std::uint32_t, std::vector<std::pair<VkDeviceMemory, VkDeviceSize>>> sub_free_;  // (by type << 8 | class)
+    bool sub_on_ = [] {
+        const char* e = std::getenv("RAC2_TEX_SUBALLOC");
+        return e == nullptr || e[0] != '0';
+    }();
+    bool sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key);
     std::unordered_map<std::uint32_t, VkPipeline> pipes_;
     // (the last pipelines looked up: the next draw's mostly; pipelines live as long as this)
     std::uint32_t pipe_key_[2] = {~0u, ~0u};
@@ -334,6 +354,40 @@ VkGsDevice::~VkGsDevice() {
     if (layout_) vkDestroyPipelineLayout(dev_, layout_, nullptr);
     for (VkDescriptorSetLayout l : {set_layout_, fb_layout_, tie_layout_})
         if (l) vkDestroyDescriptorSetLayout(dev_, l, nullptr);
+    for (SubBlock& b : sub_blocks_)
+        if (b.mem) vkFreeMemory(dev_, b.mem, nullptr);
+    sub_blocks_.clear();
+}
+
+bool VkGsDevice::sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key) {
+    VkDeviceSize size = 4096;
+    int cls = 12;
+    while (size < req.size || size < req.alignment) size <<= 1, ++cls;
+    if (size > kSubMax || type > 0xffffffu) return false;
+    key = type << 8 | static_cast<std::uint32_t>(cls);
+    auto& fl = sub_free_[key];
+    if (!fl.empty()) {
+        mem = fl.back().first;
+        off = fl.back().second;
+        fl.pop_back();
+        return true;
+    }
+    auto cur = sub_cur_.find(type);
+    SubBlock* b = cur != sub_cur_.end() ? &sub_blocks_[cur->second] : nullptr;
+    if (b == nullptr || ((b->used + size - 1) & ~(size - 1)) + size > kSubBlock) {
+        auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        mai.allocationSize = kSubBlock;
+        mai.memoryTypeIndex = type;
+        SubBlock nb;
+        if (vkAllocateMemory(dev_, &mai, nullptr, &nb.mem) != VK_SUCCESS) return false;
+        sub_blocks_.push_back(nb);
+        sub_cur_[type] = sub_blocks_.size() - 1;
+        b = &sub_blocks_.back();
+    }
+    off = (b->used + size - 1) & ~(size - 1);
+    b->used = off + size;
+    mem = b->mem;
+    return true;
 }
 
 std::uint32_t VkGsDevice::memory_type(std::uint32_t type_bits, VkMemoryPropertyFlags want) const {
@@ -380,7 +434,44 @@ void VkGsDevice::destroy(GsBuffer* gb) {
     delete b;
 }
 
+namespace {
+double g_img_part_ms[4];  // (RAC2_IMAGE_STATS) vkCreateImage, the memory, the view, the descriptors
+std::chrono::steady_clock::time_point g_img_t;
+void img_part(int i) {
+    const auto now = std::chrono::steady_clock::now();
+    g_img_part_ms[i] += std::chrono::duration<double, std::milli>(now - g_img_t).count();
+    g_img_t = now;
+}
+}  // namespace
+
 GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t h) {
+    // (RAC2_IMAGE_STATS=1, testing: the images made, by kind, their time and their bytes, a line every 4 s)
+    static const bool stats = std::getenv("RAC2_IMAGE_STATS") != nullptr;
+    struct Timed {
+        bool on;
+        GsImageKind kind;
+        std::uint64_t bytes;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~Timed() {
+            if (!on) return;
+            static std::uint64_t n[8] = {}, b[8] = {};
+            static double ms[8] = {};
+            static auto last = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            const int k = static_cast<int>(kind) & 7;
+            ++n[k], b[k] += bytes, ms[k] += std::chrono::duration<double, std::milli>(now - t0).count();
+            if (now - last > std::chrono::seconds(4)) {
+                last = now;
+                std::fprintf(stderr, "[gs-vk] images made:");
+                for (int i = 0; i < 8; ++i)
+                    if (n[i] != 0) std::fprintf(stderr, " kind %d: %llu (%.1f MB, %.1f ms)", i, static_cast<unsigned long long>(n[i]), b[i] / 1048576.0, ms[i]);
+                std::fprintf(stderr, "; image %.1f, memory %.1f, view %.1f, descriptors %.1f ms\n", g_img_part_ms[0], g_img_part_ms[1],
+                             g_img_part_ms[2], g_img_part_ms[3]);
+                for (int i = 0; i < 8; ++i) n[i] = b[i] = 0, ms[i] = 0;
+                for (double& x : g_img_part_ms) x = 0;
+            }
+        }
+    } timed{stats, kind, static_cast<std::uint64_t>(w) * h * 4};
     VkFormat fmt = kColorFormat;
     VkImageUsageFlags usage = 0;
     bool sampled = false;
@@ -432,20 +523,31 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = usage;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    g_img_t = std::chrono::steady_clock::now();
     if (vkCreateImage(dev_, &ici, nullptr, &im->image) != VK_SUCCESS) {
         im->image = VK_NULL_HANDLE;
         return fail();
     }
+    if (stats) img_part(0);
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(dev_, im->image, &req);
     auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
-        im->mem = VK_NULL_HANDLE;
-        return fail();
+    if (mai.memoryTypeIndex == UINT32_MAX) return fail();
+    VkDeviceMemory shared = VK_NULL_HANDLE;
+    if (kind == GsImageKind::Texture && sub_on_ && sub_alloc(req, mai.memoryTypeIndex, shared, im->sub_off, im->sub_key)) {
+        im->sub_mem = shared;  // (im->mem stays null: the block is the device's)
+        vkBindImageMemory(dev_, im->image, shared, im->sub_off);
+    } else {
+        im->sub_key = 0;
+        if (vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
+            im->mem = VK_NULL_HANDLE;
+            return fail();
+        }
+        vkBindImageMemory(dev_, im->image, im->mem, 0);
     }
-    vkBindImageMemory(dev_, im->image, im->mem, 0);
+    if (stats) img_part(1);
     auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
     vci.image = im->image;
     vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -455,6 +557,7 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         im->view = VK_NULL_HANDLE;
         return fail();
     }
+    if (stats) img_part(2);
     if (!sampled && (usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0) {
         auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
         ai.descriptorPool = pool_;
@@ -498,6 +601,7 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         wr.pImageInfo = &di;
         vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
     }
+    if (stats) img_part(3);
     im->pic.image = im->image;
     im->pic.view = im->view;
     return im.release();
@@ -511,6 +615,7 @@ void VkGsDevice::destroy(GsImage* gi) {
     if (im->view) vkDestroyImageView(dev_, im->view, nullptr);
     if (im->image) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
+    if (im->sub_key != 0) sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});  // (kept for the next of its class)
     delete im;
 }
 
@@ -1418,9 +1523,20 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ci.pDynamicState = &dy;
     ci.layout = layout_;
     VkPipeline p = VK_NULL_HANDLE;
+    const auto t0 = std::chrono::steady_clock::now();
     if (VkResult r = vkCreateGraphicsPipelines(dev_, cache_, 1, &ci, nullptr, &p); r != VK_SUCCESS) {
         std::fprintf(stderr, "[gs-vk] vkCreateGraphicsPipelines failed (%d), key %x\n", static_cast<int>(r), key);
         p = VK_NULL_HANDLE;
+    }
+    {  // (RAC2_PIPE_STATS=1, testing: each pipeline made on first use, how long it took; the count and the total)
+        static const bool stats = std::getenv("RAC2_PIPE_STATS") != nullptr;
+        if (stats) {
+            static int n = 0;
+            static double total = 0;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            total += ms;
+            std::fprintf(stderr, "[gs-vk] pipeline %d (key %08x) made in %.2f ms, %.1f ms in all\n", ++n, key, ms, total);
+        }
     }
     pipes_[key] = p;
     return p;
