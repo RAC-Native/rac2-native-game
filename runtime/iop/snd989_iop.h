@@ -19,6 +19,9 @@
 namespace rac2 {
 
 void snd989_iop_start();  // the servers registered with the SIF RPC layer
+// (RAC2_BEHAV_TRACE: src/host/behav_trace.h) each command of the game's IOP that starts, stops or pauses a sound or a stream (0x11,
+// 0x13 .. 0x18, 0x2c .. 0x2f), with its first six words and its reply, as it runs; null: none
+void snd989_set_trace_hook(void (*hook)(uint32_t id, const uint32_t* args, int32_t reply));
 void snd989_iop_stop();   // every sound stopped and bank unloaded
 // The game's IOP's output (stereo, 48 kHz, 16 bit), `frames` frames; silence before the start.
 void snd989_iop_render(int16_t* out, int frames);
