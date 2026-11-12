@@ -25,6 +25,7 @@
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
 #include <profiler/host_profiler.h>
+#include <profiler/stall_dump.h>
 
 #include <algorithm>
 #include <immintrin.h>
@@ -180,10 +181,13 @@ public:
     }
     void wait_vsync(uint64_t n) {  // until n vsyncs are done
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("a stage's vsync done (obj: the vsync, arg: its queue; the stage's name next)", n, queue_.size());
+        rac2::stall::Wait sw_name(name_);
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     void wait_idle() {  // until what was handed on is done (the producer flushed it)
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("a stage idle (wait_idle; obj: the stage, arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void stop() {
@@ -205,6 +209,7 @@ private:
             StageBuf b;
             {
                 std::unique_lock<std::mutex> lock(m_);
+                rac2::stall::Wait sw("work: an empty queue (obj: the stage)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
                 work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
                 if (queue_.empty()) return;
                 b = std::move(queue_.front());
@@ -376,6 +381,7 @@ public:
                 lock.unlock();
                 gs_unlocked([&] {
                     std::unique_lock<std::mutex> l2(m_);
+                    rac2::stall::Wait sw("the drawing's queue: room (64 batches queued)", reinterpret_cast<uintptr_t>(this), queue_.size());
                     done_cv_.wait(l2, [&] { return queue_.size() < 64; });
                 });
                 lock.lock();
@@ -386,10 +392,12 @@ public:
     }
     void wait_idle() {
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("the drawing idle (arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void wait_vsync(uint64_t n) {
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("the drawing's vsync (obj: the vsync waited for, arg: its queue)", n, queue_.size());
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     // (the GS stage's thread) the items made so far, numbered from 1 (the last one made: made()); those done
@@ -400,6 +408,7 @@ public:
         flush();
         std::unique_lock<std::mutex> lock(m_);
         want_.store(n, std::memory_order_seq_cst);
+        rac2::stall::Wait sw("the drawing's item (obj: the item, arg: those done)", n, done_.load());
         done_cv_.wait(lock, [&] { return done_.load(std::memory_order_seq_cst) >= n; });
         want_.store(0, std::memory_order_relaxed);
     }
@@ -464,6 +473,7 @@ void DrawStage::run() {
         Batch* b;
         {
             std::unique_lock<std::mutex> lock(m_);
+            rac2::stall::Wait sw("work: the drawing's queue empty (arg: vsyncs done)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
             work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
             if (queue_.empty()) return;
             b = queue_.front();
@@ -1280,6 +1290,7 @@ struct MobyWorker {
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(m);
+                rac2::stall::Wait sw("work: the moby worker's queue empty");
                 cv.wait(lock, [&] { return !q.empty(); });
                 mine.swap(q);
             }
@@ -1314,8 +1325,17 @@ MobyWorker& moby_worker() {
 inline void moby_ready(const mrp::TieDraw& r) {
     std::atomic_ref<const uint32_t> p(r.pending);
     for (int spin = 0; p.load(std::memory_order_acquire) != 0; ++spin) {
-        if (spin < 64) _mm_pause();
-        else std::this_thread::yield();
+        if (spin < 64) {
+            _mm_pause();
+        } else {
+            if (spin == 64 && rac2::stall::on()) {  // (RAC2_STALL_DUMP: a record the moby worker has not filled yet)
+                rac2::stall::Wait sw("the moby worker: a record's fill (spinning; obj: the record, arg: its serial)",
+                                     reinterpret_cast<uintptr_t>(&r), r.serial);
+                while (p.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+                return;
+            }
+            std::this_thread::yield();
+        }
     }
 }
 void moby_put(const mrp::TieDraw& d) {

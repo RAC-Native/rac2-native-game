@@ -7,6 +7,7 @@
 #include "render/vk/vk_gpu_timer.h"
 #include "render/vk/vk_tfrag.h"
 #include "profiler/host_profiler.h"
+#include "profiler/stall_dump.h"
 
 #include <runtime/mrp/tfrag_mrp.h>
 
@@ -714,9 +715,17 @@ bool VkGsDevice::set_tie_buffers(int slot, GsBuffer* templates, GsBuffer* instan
 
 // ---- the slots ----
 
+// (RAC2_STALL_DUMP) a fence's state, from the dump's thread
+static int stall_fence(const void* dev, std::uint64_t fence) {
+    const VkResult r = vkGetFenceStatus(static_cast<VkDevice>(const_cast<void*>(dev)), reinterpret_cast<VkFence>(fence));
+    return r == VK_SUCCESS ? 1 : r == VK_NOT_READY ? 0 : -1;
+}
+
 void VkGsDevice::wait_slot(int slot) {
     Slot& s = slots_[static_cast<std::size_t>(slot)];
     if (!s.submitted) return;
+    rac2::stall::Wait sw("the GS device's slot fence (arg: the slot)", reinterpret_cast<std::uint64_t>(s.fence), static_cast<std::uint64_t>(slot),
+                         stall_fence, dev_);
     vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
     vkResetFences(dev_, 1, &s.fence);
     s.submitted = false;
@@ -775,8 +784,12 @@ std::uint64_t VkGsDevice::submit_slot(int slot) {
         std::unique_lock<std::mutex> lock(*c_.queue_mutex, std::defer_lock);
         {
             RAC2_PROF_ZONE(kDrawQueueWait);  // (the window's present holds it: on Wayland a present can wait for the display)
+            rac2::stall::Wait sw("the Vulkan queue's lock (the GS device's submit; arg: the slot)", reinterpret_cast<std::uint64_t>(c_.queue_mutex),
+                                 static_cast<std::uint64_t>(slot));
             lock.lock();
         }
+        rac2::stall::submit("the GS device's slot", reinterpret_cast<std::uint64_t>(c_.queue), reinterpret_cast<std::uint64_t>(s.fence),
+                            static_cast<std::uint64_t>(slot));
         waited = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
         if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
             std::fprintf(stderr, "[gs-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
@@ -786,6 +799,7 @@ std::uint64_t VkGsDevice::submit_slot(int slot) {
 }
 
 void VkGsDevice::wait_idle() {
+    rac2::stall::Wait sw("the Vulkan queue's lock, then vkQueueWaitIdle (the GS device's wait_idle)", reinterpret_cast<std::uint64_t>(c_.queue));
     std::lock_guard<std::mutex> lock(*c_.queue_mutex);
     vkQueueWaitIdle(c_.queue);
 }
