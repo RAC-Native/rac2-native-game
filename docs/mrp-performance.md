@@ -1730,7 +1730,8 @@ on clean main 79a129e) checked again on polish e42754a:
   1440 with the test settings (`RAC2_LOD=100 RAC2_AO=2`) and with the tours' (2560 x 720, the original graphics): no ring timeout, no
   reset, no failed submit; host frames 5,401 .. 6,000 at 89 fps (5120 x 1440) and 138 fps (the tours'). The process's VRAM 810 MB at
   5120 x 1440 (the device's 1,552 of 2,048 with the desktop).
-- **The replica renderer** (`RAC2_RENDERER=replica`, the Graphics menu's other choice) hangs the GPU every time between vsync 2,440 and
+- **The replica renderer** (`RAC2_RENDERER=replica`; the Graphics menu's other choice then -- since this round only the debug
+  tools' and the variable's, docs/graphics.md) hangs the GPU every time between vsync 2,440 and
   2,550 (2,410 and 2,440 clean; three hangs, the last at 11:15 took the desktop down): a ring gfx timeout in the drawing thread, the
   ring's reset failing (`MES failed to respond to msg=RESET`), a MODE2 reset; no VM fault. Then `vkQueueSubmit` returns
   `VK_ERROR_DEVICE_LOST` and the game goes on without pictures.

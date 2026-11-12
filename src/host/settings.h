@@ -69,7 +69,8 @@ struct Settings {
     static constexpr int kLods[] = {0, 25, 50, 75, 100};
     static constexpr int kLodCount = static_cast<int>(sizeof kLods / sizeof kLods[0]);
     int lod_value() const { return kLods[lod < 0 || lod >= kLodCount ? 0 : lod]; }
-    // the renderer (taken at the next start; RAC2_RENDERER wins): 0 the GS replica (the PS2's way), 1 the MRP
+    // the renderer (taken at the next start; RAC2_RENDERER wins): 1 the MRP, always -- no Options row; a file's "replica" is read as the
+    // MRP (0, the GS replica, only through RAC2_RENDERER=replica: the debug tools' Rendering tab)
     int renderer = 1;
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
