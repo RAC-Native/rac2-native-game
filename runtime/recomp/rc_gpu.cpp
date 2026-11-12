@@ -133,7 +133,7 @@ struct NoFill : std::allocator<T> {
 using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
@@ -1780,6 +1780,10 @@ void tie_batch_flush(gs::Gs& gs) {
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
     if (k != Stage::kTie && !g_tie_batch.empty()) tie_batch_flush(gs);
+    if (k == Stage::kChainEnd) {  // (a VIF1 chain ended: vif1_chain)
+        gs.gif_chain_end();
+        return;
+    }
     if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
         world_gs_mark(gs, start != 0);
         return;
@@ -2711,6 +2715,12 @@ void direct_tfrag_sync(const mrp::TfragSync& s, const uint32_t* q, bool shadow) 
 void moby_direct_put(const void* item, uint32_t qwc) { g_gs_thread.put(Stage::kMobyDirect, item, qwc, 0); }
 // the DMAC's walk of the VIF1 chain: the mobys straight from the chain, then the world's instances
 uint32_t vif1_chain(uint32_t tadr) {
+    // (RAC2_GIF_CHAIN_END, 1 by default; 0: as before) the chain's end, in the data's order: Gs::gif_chain_end
+    static const bool chain_end = std::getenv("RAC2_GIF_CHAIN_END") == nullptr || std::atoi(std::getenv("RAC2_GIF_CHAIN_END")) != 0;
+    if (tadr == kDmaChainEnd && chain_end) {
+        if (g_gs_thread.on()) g_gs_thread.put(Stage::kChainEnd, nullptr, 0, 0);
+        else gs::gs_global().gif_chain_end();
+    }
     const uint32_t on = mrp::moby_direct_chain(tadr);
     return on != tadr ? on : mrp::world_direct_chain(tadr);
 }

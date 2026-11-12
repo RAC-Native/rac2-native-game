@@ -107,6 +107,8 @@ struct GifReader {
     virtual ~GifReader() = default;
     virtual void data(Gs& gs, const uint8_t* p, uint32_t qwc, bool vu) = 0;
     virtual void reg(Gs& gs, uint32_t r, uint64_t v) = 0;
+    // (Gs::gif_chain_end) path `path`'s IMAGE tag still waiting for data dropped; whether there was one
+    virtual bool drop_image(int path) { (void)path; return false; }
 };
 
 // (testing) log the GS transfers (TRXDIR writes)
@@ -302,6 +304,12 @@ public:
     // Each path has its own tag in progress, as on the GIF: a VU1 program's kick between a DIRECT's packets, or the GIF channel's,
     // does not take over the tag another path left unfinished (one tag shared read the one's data as the other's)
     int gif_tag_path() const { return vu_kick_ ? 0 : gif_path_; }
+    // (host, the VIF1 DMA's sink: a chain ended) a PATH2 IMAGE tag still waiting for its data is dropped, the reader's too (RAC2_GIF_CHAIN_END,
+    // 1 by default; docs/mrp-performance.md, ninth round): level 17 at vsync ~5,200 sends a texture upload's A+D and IMAGE tag (64
+    // quadwords) and then ends the chain with a zero tag, no data; the next chain's DIRECT packets were read as that image's bytes, the
+    // parsing lost its step, read an XYZ2 pair as a REGLIST tag of 458,624 registers and wrote every later PATH2 transfer into the
+    // registers: decodes of garbage TEX0s, gigabytes, the vsync stopped. Whether one was dropped
+    bool gif_chain_end();
     // (host) a drawing changed the local memory's bytes [lo, hi): the textures read from them are decoded again
     void note_drawn(uint32_t lo, uint32_t hi);
     // A texel of the texture TEX0 `tex0` (CLUT applied, TEXA for 16/24 bit): RGBA, alpha raw (0x80 = 1).

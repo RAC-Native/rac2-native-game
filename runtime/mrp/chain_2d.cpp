@@ -93,6 +93,15 @@ public:
             }
         }
     }
+    bool drop_image(int path) override {
+        if (path == path_) {
+            if (flg_ == 2 && left_ != 0) return left_ = 0, true;
+            return false;
+        }
+        PathTag& t = paths_[path];
+        if (t.flg == 2 && t.left != 0) return t.left = 0, true;
+        return false;
+    }
     void reg(gs::Gs& gs, uint32_t r, uint64_t v) override {
         record_ = true;  // (a record's writes: not drawn here)
         write(gs, r, v);
