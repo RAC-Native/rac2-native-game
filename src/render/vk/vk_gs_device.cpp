@@ -380,6 +380,8 @@ void VkGsDevice::destroy(GsBuffer* gb) {
     delete b;
 }
 
+bool mrp_input_att();
+
 GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t h) {
     VkFormat fmt = kColorFormat;
     VkImageUsageFlags usage = 0;
@@ -409,7 +411,8 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         break;
     case GsImageKind::MrpTarget:
-        usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                (caps_.fetch && mrp_input_att() ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0u);
         sampled = true;
         break;
     }
@@ -497,6 +500,21 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         wr.pImageInfo = &di;
         vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+        if ((usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0) {  // (an MRP target read pixel by pixel: its input attachment too, as a Target's)
+            VkDescriptorImageInfo ia{VK_NULL_HANDLE, im->view, att_layout_};
+            wr.dstBinding = 1;
+            wr.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+            wr.pImageInfo = &ia;
+            vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+            ai.pSetLayouts = &fb_layout_;
+            if (vkAllocateDescriptorSets(dev_, &ai, &im->fbset) != VK_SUCCESS) {
+                im->fbset = VK_NULL_HANDLE;
+                return fail();
+            }
+            wr.dstSet = im->fbset;
+            wr.dstBinding = 0;
+            vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+        }
     }
     im->pic.image = im->image;
     im->pic.view = im->view;
@@ -514,8 +532,46 @@ void VkGsDevice::destroy(GsImage* gi) {
     delete im;
 }
 
+// RAC2_VK_TRANSFER_BARRIERS (1 by default; 0 as before): a transfer's write after another into the same image, in the same layout,
+// ordered by a barrier -- to_layout put none when the layout did not change (the validation layer's WRITE_AFTER_WRITE: the replica's
+// rows uploaded twice into a target, the picture shown cleared then copied; the replica's GPU hang on level 18, docs/mrp-performance.md,
+// the ninth round)
+// RAC2_VK_MRP_INPUT_ATT (testing, 0 by default: as before): an MRP target made an input attachment too, its set's binding 1 and its
+// own framebuffer set written. The MRP's reads of its target (gs_fetch.frag, gs_dst.frag) read a descriptor never written, and its
+// RENDERING_LOCAL_READ layout wants that usage (the validation layer's VUID-vkCmdDraw-None-08114 and
+// VUID-VkImageMemoryBarrier-srcQueueFamilyIndex-09550). Not on by default: with the reads seeing the target, the draws that read it
+// change the pictures (level 1: Ratchet's blob shadow on the water drawn, in blocks -- a draw's primitives read what its earlier ones
+// wrote, the barrier being between draws only); docs/mrp-performance.md, the ninth round
+bool mrp_input_att() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_VK_MRP_INPUT_ATT");
+        return e != nullptr && std::atoi(e) != 0;
+    }();
+    return on;
+}
+bool transfer_barriers() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_VK_TRANSFER_BARRIERS");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+void transfer_write_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect) {
+    auto b = vk_struct<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = {aspect, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
 void VkGsDevice::to_layout(VkCommandBuffer cmd, VkImg& im, VkImageLayout to) {
-    if (im.layout == to) return;
+    if (im.layout == to) {
+        if (to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && transfer_barriers()) transfer_write_barrier(cmd, im.image, im.aspect);
+        return;
+    }
     auto b = vk_struct<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
     b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -903,6 +959,7 @@ void VkGsDevice::present_copy(GsImage* gt, GsImage* gs, std::int32_t sx, std::in
     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd_, shown.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     if (w > 0 && h > 0) {
+        if (transfer_barriers()) transfer_write_barrier(cmd_, shown.image, VK_IMAGE_ASPECT_COLOR_BIT);  // (the clear's, before the copy)
         VkImageCopy region{};
         region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.srcOffset = {sx, sy, 0};
