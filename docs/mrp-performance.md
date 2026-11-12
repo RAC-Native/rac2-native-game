@@ -1720,3 +1720,32 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level
 
 Levels 2, 3, 9 (the game's thread) 12 .. 21 % faster, 12 and 14 10 %; the rest within the load's noise. The game's thread binds about
 half the levels, the GPU the other half; level 22 has not moved since round 6 (its GPU frame by pass: the mobys session's section).
+
+## Level 18's GPU hang (2026-11-12, ninth round)
+
+The note of 2026-10-24 (level 18, the scripted pad: the AMD GPU hung around vsync 4240, a ring gfx timeout, a MODE2 reset, also
+on clean main 79a129e) checked again on polish e42754a:
+
+- **The MRP's renderer** (the default, what 0.1.0 ships): level 18 runs clean to vsync 6,010 -- four runs, at 2560 x 720 and at 5120 x
+  1440 with the test settings (`RAC2_LOD=100 RAC2_AO=2`) and with the tours' (2560 x 720, the original graphics): no ring timeout, no
+  reset, no failed submit; host frames 5,401 .. 6,000 at 89 fps (5120 x 1440) and 138 fps (the tours'). The process's VRAM 810 MB at
+  5120 x 1440 (the device's 1,552 of 2,048 with the desktop).
+- **The replica renderer** (`RAC2_RENDERER=replica`, the Graphics menu's other choice) hangs the GPU every time between vsync 2,440 and
+  2,550 (2,410 and 2,440 clean; three hangs, the last at 11:15 took the desktop down): a ring gfx timeout in the drawing thread, the
+  ring's reset failing (`MES failed to respond to msg=RESET`), a MODE2 reset; no VM fault. Then `vkQueueSubmit` returns
+  `VK_ERROR_DEVICE_LOST` and the game goes on without pictures.
+  - With `RAC2_GPU_PASSES=1` it does not hang (clean to 2,460): its timestamps (`BOTTOM_OF_PIPE`, inside the rendering instances too)
+    and pipeline statistics queries make the GPU finish each segment's work before the next -- so the hang wants work that overlaps.
+  - On lavapipe (`VK_DRIVER_FILES=.../lvp_icd.json`, 2560 x 720) it runs clean to 2,600, with a check of every draw (vertices and
+    indices inside their buffers, no huge count: none caught): no shader loop, no bad count or index. Lavapipe runs the commands in
+    order, which hides a race.
+  - Not found yet. Without the Khronos validation layer (not installed) the synchronisation could only be read. What looks wrong:
+    the textures' uploads go to the slot's upload command buffer (`s.up`), submitted before the drawing one (`s.cmd`), while the
+    images' layouts are tracked as if in one stream -- an upload of a pooled image the same slot's earlier draws still read, or an
+    `oldLayout` that is not the image's when `s.up` runs; `to_layout` emits nothing when the layout does not change (two transfers
+    into the same image, a draw after a transfer in the same layout); and the replica's reads of its own target (`gs_fetch.frag`,
+    `gs_dst.frag`: the input attachment in `RENDERING_LOCAL_READ`) are ordered by a by-region barrier between draws but not between
+    the primitives of one draw. Next: the validation layer's synchronisation checks on lavapipe, or one run on the GPU with
+    `RADV_DEBUG=syncshaders` (both the user's call).
+
+0.1.0 ships the MRP's renderer, so level 18 does not block it; until the replica's hang is found, its menu choice is a risk.
