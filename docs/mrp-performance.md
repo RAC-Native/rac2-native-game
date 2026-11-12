@@ -1747,8 +1747,8 @@ chain (the DMA's REFE / END, `kDmaChainEnd` through the stages in the data's ord
 dropped, in the replica's parser and in the MRP reader's. Level 17 on lavapipe then runs to 6,010; the guard fires once (vsync ~5,200).
 
 **Checks** against polish e42754a: EE memory on levels 1 and 7 at 3,000 and 3,600 the same; pictures at 2560 x 720 every 300 vsyncs from
-3,000 -- levels 1, 7, 22 to 4,200 the same byte for byte, level 17 to 4,500 the same but 4,200 in one run (82,966 pixels by at most 3, the
-ambient occlusion's; the guard fired in none of these runs). Level 17 past 4,600 on the real GPU: not run here (the user's rule until the
+3,000 -- levels 1, 7, 22 to 4,200 the same byte for byte, level 17 to 4,500 the same but 4,200 in one run (82,966 pixels by at most 3; a
+second pair the same byte for byte: the ambient occlusion's run-to-run spread; the guard fired in none of these runs). Level 17 past 4,600 on the real GPU: not run here (the user's rule until the
 fix is confirmed).
 
 Also found on the way (lavapipe with the validation layer; fixed by the world session, its round 9): the MRP targets' set 0 binding 1 (the
