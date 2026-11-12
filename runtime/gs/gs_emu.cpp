@@ -2203,6 +2203,21 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
 
 // GIF data, a quadword at a time: a tag and its data may arrive in separate transfers (an
 // IMAGE tag in a CNT, its pixels in the next REF), so the tag in progress is kept.
+bool Gs::gif_chain_end() {
+    bool dropped = false;
+    if (tag_path_ == 1) {
+        if (tag_flg_ == 2 && tag_left_ != 0) tag_left_ = 0, dropped = true;
+    } else if (path_tags_[1].flg == 2 && path_tags_[1].left != 0) {
+        path_tags_[1].left = 0, dropped = true;
+    }
+    if (reader_ != nullptr && reader_->drop_image(1)) dropped = true;
+    if (dropped) {
+        static int said = 0;
+        if (said++ < 4) std::fprintf(stderr, "[gs] a VIF1 chain ended with PATH2's IMAGE tag waiting for its data: dropped\n");
+    }
+    return dropped;
+}
+
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
     gif_switch_path(gif_tag_path());
     if (mirror_ != nullptr) mirror_->gif(p, qwc);
