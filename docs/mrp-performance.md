@@ -1720,3 +1720,17 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level
 
 Levels 2, 3, 9 (the game's thread) 12 .. 21 % faster, 12 and 14 10 %; the rest within the load's noise. The game's thread binds about
 half the levels, the GPU the other half; level 22 has not moved since round 6 (its GPU frame by pass: the mobys session's section).
+
+## The frame-time spikes, ninth round (native-update, 2026-11-12)
+
+For release 0.1.0 (60 frames a second at the floor): docs/native-update.md, "Ninth round". Every level headless with
+`RAC2_PROFILER_CSV`: the slow frames are in the levels (frames 2,401 .. 3,000 fast on all but level 1), of five kinds: the GPU's
+throughput (level 22 the most), the level's load (one frame of 240 .. 620 ms), the drawing thread's spikes, the MRP reader's and the VU1
+stage's throughput. The drawing's spikes were the textures' images: 1,400 .. 2,000 small ones made every 4 s in play, each with its
+own `vkAllocateMemory`, dearer as they piled up (0.8 s of the drawing thread every 4 s on level 4). They now take their memory from
+shared 32 MB blocks (`RAC2_TEX_SUBALLOC`, 1 by default; 0: an allocation each): 808 -> 2.5 ms of every 4 s.
+
+1 % lows, frames 4,201 .. 5,400, one binary, before and after per level (load 6 .. 14): level 1 27.4 -> 35.1, 2 41.8 -> 46.8, 3 29.8
+-> 40.9, 4 21.1 -> 41.5, 7 40.6 -> 39.1, 9 12.1 -> 31.8, 13 27.3 -> 47.2; the worst frames 140 -> 81 ms (level 9), 74 -> 31 (level 4).
+EE memory and the pictures the same as polish e42754a's on levels 1, 4, 7, 9, 13, 22. `RAC2_IMAGE_STATS=1` and `RAC2_PIPE_STATS=1`
+(testing) count the images and the pipelines made.

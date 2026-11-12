@@ -786,6 +786,64 @@ Vsyncs a second, one binary, `RAC2_MRP_SKIN_FAST=0` and 1 alternated twice per l
 blocks; load 4 .. 9, a run's blocks spread 10 .. 20 %): level 2 111.5 -> 126.7, level 1 87.2 -> 96.4, level 3 84.3 -> 86.8, level 9
 100.2 -> 109.5; the new path ahead in 13 of the 16 pairs of blocks.
 
+## Ninth round: the frame-time spikes -- the textures' memory in shared blocks (on polish e42754a)
+
+Release 0.1.0's bar is 60 frames a second at full resolution with the original graphics; the averages were above it, the 1 % lows
+(what a player sees as stutter) often 40 .. 55, at times 4 .. 20.
+
+### Where the slow frames come from
+
+Every level headless (the scripted run, 5120 x 1440, `RAC2_PROFILER_CSV`: each host frame's period and its threads' stages; the
+machine busy, load 7 .. 15), polish e42754a. Frames 2,401 .. 3,000 were fast on every level but 1 (1 % low 64 .. 157). The slow frames
+are in the levels themselves, from the load at about vsync 3,900 on, of five kinds (frames over 16.7 ms, 3,601 .. 5,400, all levels):
+
+- the GPU's time (2,748, the most on level 22: 1,187) and the drawing waiting for it: the GPU's throughput, not a spike;
+- the game's code (1,927): the level's load itself, one frame of 240 .. 620 ms, and its next frames;
+- the drawing thread's work (1,031, and the 109 single frames over 100 ms): on level 4, frames of 170 .. 350 ms in play, the drawing's
+  "primitives" 4 .. 5 s of every 100 frames;
+- the MRP reader (820) and the VU1 stage (588): their throughput.
+
+The drawing thread, sampled on level 4 from vsync 4,300 (`RAC2_SAMPLE_THREAD=drawing`): `VkGsDevice::make_image` 25 % of it, called
+by `GsCore::new_texture` (the decoded textures, and `mip_atlas`), most of it in the driver's ioctls. `RAC2_IMAGE_STATS=1` (testing:
+the images made, by kind, their time, each step's) showed why: in play the level makes 1,400 .. 2,000 small texture images every 4 s
+(14 KB on average) and `vkAllocateMemory` -- a kernel buffer object each -- took 98 % of their time, dearer as they piled up (0.03 ms
+an image at the load, 0.45 ms on average in play): 0.8 s of the drawing thread every 4 s. GsCore keeps freed textures for reuse (512,
+by size), but a level's textures come and go in thousands of sizes. The pipelines are not a cause: 35 made in a whole run, 6.5 ms in
+all (Mesa's own cache on disk; `RAC2_PIPE_STATS=1` lists them).
+
+### What changed
+
+`VkGsDevice` (src/render/vk/vk_gs_device.cpp) gives the textures (`GsImageKind::Texture`, up to 4 MB) their memory from shared 32 MB
+blocks: power-of-two size classes from 4 KB, each place aligned to its size (so to any image's alignment), a freed one kept for the next
+texture of its class; the blocks freed with the device. The other images (targets, depth, the frame's) keep an allocation each.
+`RAC2_TEX_SUBALLOC=0`: an allocation each, as before. A texture is always uploaded whole (`GsCore::new_texture`), so a place's old
+contents never show. On level 4 the textures' memory went from 808 ms to 2.5 ms of every 4 s, their images from 826 to 25 ms.
+
+### How it was checked
+
+Whole runs against polish e42754a's binary (the scripted run, `RAC2_VCLOCK=1`, a fresh copy of the saves each): EE memory at vsyncs
+3,000, 3,600, 3,900, 4,500 and 5,000 the same byte for byte on levels 1, 7, 4, 13, 22 and 9 (30 dumps); the pictures every 300 vsyncs
+from 3,000 (42) the same byte for byte. Each run's GPU memory (`mem_info_vram_used`, `mem_info_gtt_used`) read before it started; the
+device frees its blocks with itself.
+
+### Its effect
+
+One binary, `RAC2_TEX_SUBALLOC=0` then 1, per level (headless, load 6 .. 14: other sessions' builds and runs), frames 4,201 .. 5,400
+(the level in play, past its load):
+
+| level | fps | 1 % low | the worst frame, ms |
+|---|---|---|---|
+| 1 | 72 -> 67 | 27.4 -> 35.1 | 46 -> 32 |
+| 2 | 114 -> 117 | 41.8 -> 46.8 | 36 -> 28 |
+| 3 | 73 -> 88 | 29.8 -> 40.9 | 63 -> 39 |
+| 4 | 70 -> 75 | 21.1 -> 41.5 | 74 -> 31 |
+| 7 | 94 -> 96 | 40.6 -> 39.1 | 45 -> 50 |
+| 9 | 81 -> 92 | 12.1 -> 31.8 | 140 -> 81 |
+| 13 | 90 -> 96 | 27.3 -> 47.2 | 70 -> 44 |
+
+The lows up on six of the seven levels, the worst frames down on six. What is left under 60 in these lows: the GPU's throughput (level
+22's, level 1's), the MRP reader's and the VU1 stage's, and each level's load (one long frame, the game's own: a loading pause).
+
 ## Not done
 
 - `sphere_collide_v` with flags 0x40 (every triangle touched listed in coll_sphere_buf) is still instruction for instruction
