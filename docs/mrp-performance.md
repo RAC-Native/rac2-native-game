@@ -1721,6 +1721,108 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level
 Levels 2, 3, 9 (the game's thread) 12 .. 21 % faster, 12 and 14 10 %; the rest within the load's noise. The game's thread binds about
 half the levels, the GPU the other half; level 22 has not moved since round 6 (its GPU frame by pass: the mobys session's section).
 
+## The frame-time spikes, ninth round (native-update, 2026-11-12)
+
+For release 0.1.0 (60 frames a second at the floor): docs/native-update.md, "Ninth round". Every level headless with
+`RAC2_PROFILER_CSV`: the slow frames are in the levels (frames 2,401 .. 3,000 fast on all but level 1), of five kinds: the GPU's
+throughput (level 22 the most), the level's load (one frame of 240 .. 620 ms), the drawing thread's spikes, the MRP reader's and the VU1
+stage's throughput. The drawing's spikes were the textures' images: 1,400 .. 2,000 small ones made every 4 s in play, each with its
+own `vkAllocateMemory`, dearer as they piled up (0.8 s of the drawing thread every 4 s on level 4). They now take their memory from
+shared 32 MB blocks (`RAC2_TEX_SUBALLOC`, 1 by default; 0: an allocation each): 808 -> 2.5 ms of every 4 s.
+
+1 % lows, frames 4,201 .. 5,400, one binary, before and after per level (load 6 .. 14): level 1 27.4 -> 35.1, 2 41.8 -> 46.8, 3 29.8
+-> 40.9, 4 21.1 -> 41.5, 7 40.6 -> 39.1, 9 12.1 -> 31.8, 13 27.3 -> 47.2; the worst frames 140 -> 81 ms (level 9), 74 -> 31 (level 4).
+EE memory and the pictures the same as polish e42754a's on levels 1, 4, 7, 9, 13, 22. `RAC2_IMAGE_STATS=1` and `RAC2_PIPE_STATS=1`
+(testing) count the images and the pipelines made.
+
+## Level 18's GPU hang (2026-11-12, ninth round)
+
+The note of 2026-10-24 (level 18, the scripted pad: the AMD GPU hung around vsync 4240, a ring gfx timeout, a MODE2 reset, also
+on clean main 79a129e) checked again on polish e42754a:
+
+- **The MRP's renderer** (the default, what 0.1.0 ships): level 18 runs clean to vsync 6,010 -- four runs, at 2560 x 720 and at 5120 x
+  1440 with the test settings (`RAC2_LOD=100 RAC2_AO=2`) and with the tours' (2560 x 720, the original graphics): no ring timeout, no
+  reset, no failed submit; host frames 5,401 .. 6,000 at 89 fps (5120 x 1440) and 138 fps (the tours'). The process's VRAM 810 MB at
+  5120 x 1440 (the device's 1,552 of 2,048 with the desktop).
+- **The replica renderer** (`RAC2_RENDERER=replica`; the Graphics menu's other choice then -- since this round only the debug
+  tools' and the variable's, docs/graphics.md) hangs the GPU every time between vsync 2,440 and
+  2,550 (2,410 and 2,440 clean; three hangs, the last at 11:15 took the desktop down): a ring gfx timeout in the drawing thread, the
+  ring's reset failing (`MES failed to respond to msg=RESET`), a MODE2 reset; no VM fault. Then `vkQueueSubmit` returns
+  `VK_ERROR_DEVICE_LOST` and the game goes on without pictures.
+  - With `RAC2_GPU_PASSES=1` it does not hang (clean to 2,460): its timestamps (`BOTTOM_OF_PIPE`, inside the rendering instances too)
+    and pipeline statistics queries make the GPU finish each segment's work before the next -- so the hang wants work that overlaps.
+  - On lavapipe (`VK_DRIVER_FILES=.../lvp_icd.json`, 2560 x 720) it runs clean to 2,600, with a check of every draw (vertices and
+    indices inside their buffers, no huge count: none caught): no shader loop, no bad count or index. Lavapipe runs the commands in
+    order, which hides a race.
+  - Not found yet. Without the Khronos validation layer (not installed) the synchronisation could only be read. What looks wrong:
+    the textures' uploads go to the slot's upload command buffer (`s.up`), submitted before the drawing one (`s.cmd`), while the
+    images' layouts are tracked as if in one stream -- an upload of a pooled image the same slot's earlier draws still read, or an
+    `oldLayout` that is not the image's when `s.up` runs; `to_layout` emits nothing when the layout does not change (two transfers
+    into the same image, a draw after a transfer in the same layout); and the replica's reads of its own target (`gs_fetch.frag`,
+    `gs_dst.frag`: the input attachment in `RENDERING_LOCAL_READ`) are ordered by a by-region barrier between draws but not between
+    the primitives of one draw. Next: the validation layer's synchronisation checks on lavapipe, or one run on the GPU with
+    `RADV_DEBUG=syncshaders` (both the user's call).
+
+**The validation layer** (vulkan-validationlayers 1.4.341, installed by the user; `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`,
+`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1`, on lavapipe at 2560 x 720, level 18 to vsync 2,600) found:
+- the replica: two **WRITE_AFTER_WRITE** hazards, the only ones -- `present_copy`'s clear of the picture shown and then its copy into it,
+  and two `vkCmdCopyBufferToImage` of a target's rows into the same image (`upload_rows`), both with no barrier between them because
+  `to_layout` put none when the layout did not change. **Fixed** (`RAC2_VK_TRANSFER_BARRIERS`, 1 by default; 0 as before): a transfer
+  write after another into an image already in `TRANSFER_DST_OPTIMAL` is ordered by a barrier, and the clear before the copy. The
+  replica's run again: no hazard to 2,600. A run on the GPU past 2,440 to confirm it waits for the user's say.
+- the MRP's renderer (that run stopped with a segfault near vsync 2,048, past those errors): the shown target's **clears recorded inside
+  another target's rendering instance** (`VUID-vkCmdClearColorImage-renderpass`, a layout transition and an `ALL_COMMANDS` barrier inside
+  a render pass) -- **fixed** (`RAC2_MRP_CLEAR_OUTSIDE`, 1 by default: the rendering ended first, the next draw begins it again); and the
+  MRP's reads of its own target (`gs_fetch.frag`, `gs_dst.frag`) reading **a descriptor never written** -- an MRP target's set has no
+  input attachment at binding 1 (`VUID-vkCmdDraw-None-08114`; its `RENDERING_LOCAL_READ` layout wants that usage, `...-09550`).
+  `RAC2_VK_MRP_INPUT_ATT=1` (testing, off by default) makes the MRP targets input attachments and writes it: then the pictures change
+  (levels 1, 7, 22: 0.05 .. 0.85 % of the pixels) -- level 1 at 3,600, Ratchet's blob shadow on the water, absent until now, drawn but in
+  blocks: a draw's primitives read what its earlier ones wrote, the by-region barrier being between draws only. Those draws need their
+  primitives ordered (one a draw, or the rasterization order's attachment access) before it can be on. With the two fixes on by default
+  the MRP's run goes to its end with no hazard.
+- left: `VUID-VkGraphicsPipelineCreateInfo-layout-10069` (gs_main.glsl's push block declares the 1,024-byte CLUT; the layout's range is
+  96 bytes where `maxPushConstantsSize` is 256, RADV's and lavapipe's -- never read there: `pal_ok_` is false) and `vkDestroyDevice`'s
+  objects not destroyed at the exit.
+
+Checked against polish e42754a with the defaults (the MRP's renderer, 2560 x 720, every 300 vsyncs from 2,400 to 3,600): levels 1, 7, 22
+the same byte for byte (15 of 15), EE memory at 2,200, 2,500, 2,700 the same (9 of 9); level 18 at 5120 x 1440 to 6,010 on the GPU:
+no reset, no failed submit, 108 fps over host frames 5,401 .. 6,000.
+
+0.1.0 ships the MRP's renderer, so level 18 does not block it; the replica's hang is confirmed fixed only on lavapipe so far.
+
+## The verification harness (2026-11-12, ninth round)
+
+Towards 0.1.0 (the game playable from start to end at 60 vsyncs a second or more, full resolution, original graphics; not all native):
+a check that does not depend on the PS2's memory layout and covers every level. EE memory dumps and pictures break as soon as code
+stops writing that layout, and covered a few levels. rac1-native's stage 1 (RAC-Native/rac1-native-game issue 146) is the model.
+
+What it is (docs/verify.md):
+- `RAC2_BEHAV_TRACE=<file>` (`src/host/behav_trace.{h,cpp}`, R2BT): at the end of each vsync the game ran, the level, the game's mode,
+  the random number generator's state, the bolts; the hero's position, angles, velocity, nanotech, item in hand and ammo, his moby's
+  state and animation; every live moby (class, uid, state, position, angles, scale, animation; sorted by uid); the camera's position
+  and rows and the view's tangents; the 989snd commands that start, stop or pause a sound or a stream (`snd989_set_trace_hook`). It
+  reads EE memory only: level 12 to vsync 4,000 with and without it, EE memory the same byte for byte.
+- `tools/test/verify_trace.py`: two traces compared frame by frame, field by field, the first differing frame, entity and field
+  named (a byte flipped in a moby's animation position was found and named so).
+- `tools/test/run_tours.py`: boot (front end, new game, Aranos to 6,600) and levels 1 .. 26 by `RAC2_WARP` to 5,000 (17 to 4,500, 18
+  left out: their GPU hangs; `--software 17,18` runs their whole tours on lavapipe), one at a time through `run_guarded.sh`, an empty
+  memory card each, 2560 x 720, the original graphics; before each run no game of the tours may be left and the GPU's memory
+  (`mem_info_gtt_used`, `mem_info_vram_used`) must not have grown by more than 512 MB (after the desktop froze twice this round: GPU
+  memory run out, then another session's level 17 run past 4,600 resetting the GPU).
+
+The gate: polish e42754a (with the harness, no game code changed) run twice, back to back: 26 of 26 tours' traces the same bit for
+bit (5,000 .. 6,600 frames each, up to 1,260 mobys a frame), and the 104 pictures the same byte for byte. With an empty memory card
+the level's overlay is in from vsync 2,040 (the new game's path; the old scripted runs with a saved card reached it at about 3,960).
+The golden traces and pictures: `assets/verify/polish-e42754a/` (outside git, 142 MB; zstd, 0.8 .. 4.9 MB a trace).
+
+Nondeterminism: none between these two passes. What earlier rounds saw at the user's settings (5120 x 1440, `RAC2_LOD=100`,
+`RAC2_AO=2`) stays to be traced: Aranos at 6,900 (1.09 % of the pixels by 2 at most, seventh round), level 7 at 3,600 (50 pixels)
+and 5,400 (13 %, by 17 at most), level 26 at 4,500 (by 1 .. 3) -- pictures only, once each, EE memory the same each time: the
+drawing's side, not the game's.
+
+Not yet: level 17 past 4,500 and level 18 (on lavapipe: `--software 17,18`, not run this round); the hero's movement state (rac1's
+`hero_state`; not identified in Going Commando's player block: his moby's state and animation stand for it); the pause menu's page.
+
 ## Level 17's hang: a texture upload left waiting at a chain's end (2026-11-12, ninth round)
 
 The scripted run on level 17 (the test settings, the MRP renderer) stopped around vsync 4,650 (later builds: 5,200), the game's thread
@@ -1754,3 +1856,23 @@ fix is confirmed).
 Also found on the way (lavapipe with the validation layer; fixed by the world session, its round 9): the MRP targets' set 0 binding 1 (the
 input attachment of the fetch draws) never written and their RENDERING_LOCAL_READ layout without input-attachment usage -- lavapipe faults
 on it at vsync ~2,000 of level 17 --, and a shown target's clears recorded inside another target's rendering.
+
+## The ninth round merged (2026-11-12)
+
+Polish 3c39924 merges the ninth round's four branches on e42754a:
+
+- update: textures' memory comes from shared blocks (`RAC2_TEX_SUBALLOC`).
+- world: the Renderer row is gone from Options > Display, and the level-18 synchronisation fixes are in (`RAC2_VK_TRANSFER_BARRIERS`, `RAC2_MRP_CLEAR_OUTSIDE`).
+- 2D: the behaviour trace, `verify_trace.py` and the tours, documented in docs/verify.md.
+- mobys: a VIF1 chain's end now drops a PATH2 IMAGE still waiting for its data (`RAC2_GIF_CHAIN_END`). This was the cause of the level-17 hang near vsync 5,200.
+
+The checks were against round 8 (boot_r8 against boot_r9):
+
+- **EE memory:** levels 1, 7 and 22 at vsync 3,000, 3,600 and 3,900 are identical at every bit.
+- **Pictures:** the 15 pictures on levels 1, 4, 22 and Aranos are identical, with the new switches both on and off.
+- **Speed:** a sweep at 5120x1440, host frames 2,401..3,000, alternating the two builds level by level.
+  - Averages are as round 8's, or 3–8 % faster on levels 1, 2, 19 and 23.
+  - The 1 % lows of levels 4, 6, 8, 12, 16, 20, 22 and 24 rise by 3–12 fps, from the texture blocks.
+  - Levels 5 and 26 were 10 % slower and level 13's 1 % low fell 55 → 38 in the first pass. Two more pairs in the opposite order put round 9 equal or ahead on all three (L5 125/112 against 101/107, L13 1 % low 51 against 40), so those were load noise.
+
+Level 17 now runs to 6,010 on lavapipe with the guard. That run has not yet been made on the real GPU.
