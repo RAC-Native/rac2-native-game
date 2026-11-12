@@ -1,4 +1,5 @@
 // See game.h.
+#include "host/behav_trace.h"
 #include "host/game.h"
 #include "host/progress.h"
 
@@ -88,6 +89,8 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     rc::gpu_install();
     ps2fpu::enter_ee_rounding();
     rc::kernel_boot(entry, "cdrom0:\\" + name + ";1");
+    behav_trace_init();  // (RAC2_BEHAV_TRACE, docs/verify.md)
+    if (behav_trace_active()) std::atexit(behav_trace_shutdown);
     return true;
 }
 
@@ -143,6 +146,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
             n = 0;
         }
     }
+    if (behav_trace_active()) behav_trace_frame(rc::kernel_vsyncs());  // (the vsync's game frame and its sound commands done)
     return shown;
 }
 

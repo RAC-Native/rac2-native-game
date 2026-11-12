@@ -309,6 +309,8 @@ void beside_start(int16_t* out, int frames) {
 
 // The command server: 0x4d a batch (word 0 the count, then u16 id, u16 size, the data padded
 // to words), its replies [-1, results..., -1]; any other function one command, reply [-1, r, -1].
+void (*g_trace_hook)(uint32_t, const uint32_t*, int32_t) = nullptr;  // (snd989_set_trace_hook)
+
 void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
     (void)ssize;
     (void)rsize;
@@ -334,6 +336,7 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = at != 0 ? ee_read<uint32_t>(at + i * 4) : 0;  // (no send buffer: none)
         op.reply = command(io, id, op.w);
         const int32_t r = op.reply;
+        if (g_trace_hook != nullptr && (id == 0x11 || (id >= 0x13 && id <= 0x18) || (id >= 0x2c && id <= 0x2f))) g_trace_hook(id, op.w, r);
         if (rec) record(std::move(op));
         return r;
     };
@@ -436,6 +439,8 @@ void make(Iop& io) {
     if (io.streams == nullptr) io.streams = snd989_streams(io.mirror);
 }
 }  // namespace
+
+void snd989_set_trace_hook(void (*hook)(uint32_t id, const uint32_t* args, int32_t reply)) { g_trace_hook = hook; }
 
 void snd989_iop_start() {
     make(game());

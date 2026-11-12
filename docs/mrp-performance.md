@@ -1789,3 +1789,36 @@ the same byte for byte (15 of 15), EE memory at 2,200, 2,500, 2,700 the same (9 
 no reset, no failed submit, 108 fps over host frames 5,401 .. 6,000.
 
 0.1.0 ships the MRP's renderer, so level 18 does not block it; the replica's hang is confirmed fixed only on lavapipe so far.
+
+## The verification harness (2026-11-12, ninth round)
+
+Towards 0.1.0 (the game playable from start to end at 60 vsyncs a second or more, full resolution, original graphics; not all native):
+a check that does not depend on the PS2's memory layout and covers every level. EE memory dumps and pictures break as soon as code
+stops writing that layout, and covered a few levels. rac1-native's stage 1 (RAC-Native/rac1-native-game issue 146) is the model.
+
+What it is (docs/verify.md):
+- `RAC2_BEHAV_TRACE=<file>` (`src/host/behav_trace.{h,cpp}`, R2BT): at the end of each vsync the game ran, the level, the game's mode,
+  the random number generator's state, the bolts; the hero's position, angles, velocity, nanotech, item in hand and ammo, his moby's
+  state and animation; every live moby (class, uid, state, position, angles, scale, animation; sorted by uid); the camera's position
+  and rows and the view's tangents; the 989snd commands that start, stop or pause a sound or a stream (`snd989_set_trace_hook`). It
+  reads EE memory only: level 12 to vsync 4,000 with and without it, EE memory the same byte for byte.
+- `tools/test/verify_trace.py`: two traces compared frame by frame, field by field, the first differing frame, entity and field
+  named (a byte flipped in a moby's animation position was found and named so).
+- `tools/test/run_tours.py`: boot (front end, new game, Aranos to 6,600) and levels 1 .. 26 by `RAC2_WARP` to 5,000 (17 to 4,500, 18
+  left out: their GPU hangs; `--software 17,18` runs their whole tours on lavapipe), one at a time through `run_guarded.sh`, an empty
+  memory card each, 2560 x 720, the original graphics; before each run no game of the tours may be left and the GPU's memory
+  (`mem_info_gtt_used`, `mem_info_vram_used`) must not have grown by more than 512 MB (after the desktop froze twice this round: GPU
+  memory run out, then another session's level 17 run past 4,600 resetting the GPU).
+
+The gate: polish e42754a (with the harness, no game code changed) run twice, back to back: 26 of 26 tours' traces the same bit for
+bit (5,000 .. 6,600 frames each, up to 1,260 mobys a frame), and the 104 pictures the same byte for byte. With an empty memory card
+the level's overlay is in from vsync 2,040 (the new game's path; the old scripted runs with a saved card reached it at about 3,960).
+The golden traces and pictures: `assets/verify/polish-e42754a/` (outside git, 142 MB; zstd, 0.8 .. 4.9 MB a trace).
+
+Nondeterminism: none between these two passes. What earlier rounds saw at the user's settings (5120 x 1440, `RAC2_LOD=100`,
+`RAC2_AO=2`) stays to be traced: Aranos at 6,900 (1.09 % of the pixels by 2 at most, seventh round), level 7 at 3,600 (50 pixels)
+and 5,400 (13 %, by 17 at most), level 26 at 4,500 (by 1 .. 3) -- pictures only, once each, EE memory the same each time: the
+drawing's side, not the game's.
+
+Not yet: level 17 past 4,500 and level 18 (on lavapipe: `--software 17,18`, not run this round); the hero's movement state (rac1's
+`hero_state`; not identified in Going Commando's player block: his moby's state and animation stand for it); the pause menu's page.
