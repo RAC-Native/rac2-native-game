@@ -1720,3 +1720,37 @@ Vsyncs a second, host frames 2,401 .. 3,000, 5120 x 1440, back to back per level
 
 Levels 2, 3, 9 (the game's thread) 12 .. 21 % faster, 12 and 14 10 %; the rest within the load's noise. The game's thread binds about
 half the levels, the GPU the other half; level 22 has not moved since round 6 (its GPU frame by pass: the mobys session's section).
+
+## Level 17's hang: a texture upload left waiting at a chain's end (2026-11-12, ninth round)
+
+The scripted run on level 17 (the test settings, the MRP renderer) stopped around vsync 4,650 (later builds: 5,200), the game's thread
+and the VU1 stage waiting, the resident memory climbing by about 500 MB a second until a guard killed it.
+
+**Not the GPU.** On lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`, 1280 x 360) it stops at the same vsync with the same
+memory: a CPU-side fault. The threads' stacks at 2.5 GB (a debug build's in-process watchdog: past a resident size every thread prints its
+stack, then the process exits): the game's thread waiting for the vsync, the drawing thread and the VU1 stage idle, the GS stage busy in
+`Gs::texture_at_kick` from the MRP reader's (or, `RAC2_MRP_CHAIN=replica`, the replica's) GIF parsing -- a texture decode at every vertex
+kick, each kept (`tex_snaps_`), 1 to 4 MB a TEX0. From vsync 5,200 the TEX0s are texel bytes (`e5e5dfdfdfdfdfe3`, `2c2c2c2c2c2c2c2c`): the
+GIF data of PATH2 (VIF1's DIRECT) read out of step.
+
+**What the game sends there.** A ring of the game thread's VIF1 pieces (the tag's codes, the size, the first data) and one of the GS stage's
+PATH2 tags: texture uploads as pairs -- a DIRECT of 5 quadwords (a GIF tag of 3 A+D writes, then an IMAGE tag of 64 quadwords) and a REF
+piece holding the 64 quadwords of texels. Once, at vsync ~5,200, the A+D and IMAGE tag piece is followed by a zero tag (no codes, no data:
+REFE, the chain's end) instead of the texels. The IMAGE tag then took the next chain's DIRECTs (9, 41 and 9 quadwords of other packets, and 5
+of a fourth) as its 64 quadwords; at the next tag's place it read an XYZ2 pair as a REGLIST tag of 458,624 registers, which then took every
+later PATH2 transfer -- A+D lists, IMAGE tags and texels alike -- as register writes: garbage TEX0s, primitives, decodes, the frame never
+finished. The game does not reset the GIF or VIF1 there (GIF_CTRL and VIF1_FBRST are written twice, at the boot): on the PS2 such a dangling
+tag would do the same, so the zero entry is likely a state the emulation reaches and the console does not; why it is zero is not known.
+
+**The guard** (`RAC2_GIF_CHAIN_END`, 1 by default; 0: as before; `Gs::gif_chain_end`, the MRP reader's `drop_image`): at the end of a VIF1
+chain (the DMA's REFE / END, `kDmaChainEnd` through the stages in the data's order), a PATH2 IMAGE tag still waiting for its data is
+dropped, in the replica's parser and in the MRP reader's. Level 17 on lavapipe then runs to 6,010; the guard fires once (vsync ~5,200).
+
+**Checks** against polish e42754a: EE memory on levels 1 and 7 at 3,000 and 3,600 the same; pictures at 2560 x 720 every 300 vsyncs from
+3,000 -- levels 1, 7, 22 to 4,200 the same byte for byte, level 17 to 4,500 the same but 4,200 in one run (82,966 pixels by at most 3, the
+ambient occlusion's; the guard fired in none of these runs). Level 17 past 4,600 on the real GPU: not run here (the user's rule until the
+fix is confirmed).
+
+Also found on the way (lavapipe with the validation layer; fixed by the world session, its round 9): the MRP targets' set 0 binding 1 (the
+input attachment of the fetch draws) never written and their RENDERING_LOCAL_READ layout without input-attachment usage -- lavapipe faults
+on it at vsync ~2,000 of level 17 --, and a shown target's clears recorded inside another target's rendering.
