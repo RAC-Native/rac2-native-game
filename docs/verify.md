@@ -66,9 +66,9 @@ python3 tools/test/run_tours.py --out /tmp/tours-candidate --golden <golden dir>
 ## The golden traces
 
 Outside git, beside the disc: `assets/verify/<build>/` (`assets/` is ignored), one `<tour>.r2bt.zst` and the pictures per tour.
-`assets/verify/polish-e42754a/` holds polish e42754a's (docs/mrp-performance.md, "The ninth round"). A new golden set is made the
+`assets/verify/polish-e42754a/` holds polish e42754a's (docs/mrp-performance.md, "The verification harness (ninth round)"). A new golden set is made the
 same way from the build every later one is compared with, after two passes of it gave the same traces.
 
 ## Known nondeterminism
 
-See docs/mrp-performance.md, "The ninth round": what differs between two runs of one build, and where.
+See docs/mrp-performance.md, "The verification harness (ninth round)": what differs between two runs of one build, and where.
