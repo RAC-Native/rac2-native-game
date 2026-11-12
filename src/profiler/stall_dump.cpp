@@ -122,7 +122,7 @@ void print_waits(int tid, std::uint64_t now) {
             const std::uint64_t since = e.since.load(std::memory_order_relaxed);
             std::fprintf(stderr, "    waits on: %s obj 0x%llx arg %llu for %.1f s", w != nullptr ? w : "?",
                          static_cast<unsigned long long>(e.obj.load()), static_cast<unsigned long long>(e.arg.load()),
-                         since != 0 ? static_cast<double>(now - since) * 1e-9 : 0.0);
+                         since != 0 && since < now ? static_cast<double>(now - since) * 1e-9 : 0.0);  // (a wait begun after the dump's start: 0)
             if (FenceQuery q = e.q.load()) {
                 const int st = q(e.ctx.load(), e.obj.load());
                 std::fprintf(stderr, ", fence %s", st > 0 ? "SIGNALLED" : st == 0 ? "not signalled" : "unknown");
