@@ -63,7 +63,8 @@ void Settings::load() {
             for (int i = 0; i < 5; ++i)
                 if (std::abs(kAoIntensities[i] - pc) < std::abs(kAoIntensities[ao_intensity] - pc)) ao_intensity = i;
         }
-        else if (std::strcmp(line, "renderer") == 0) renderer = std::strcmp(value, "replica") == 0 ? 0 : 1;
+        else if (std::strcmp(line, "renderer") == 0) renderer = 1;  // (the MRP's: a file from when Options > Display offered the GS replica
+                                                                     // starts on the MRP's -- the replica is the debug tools' now)
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = std::atoi(value);
             for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)

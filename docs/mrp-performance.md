@@ -1734,3 +1734,58 @@ shared 32 MB blocks (`RAC2_TEX_SUBALLOC`, 1 by default; 0: an allocation each): 
 -> 40.9, 4 21.1 -> 41.5, 7 40.6 -> 39.1, 9 12.1 -> 31.8, 13 27.3 -> 47.2; the worst frames 140 -> 81 ms (level 9), 74 -> 31 (level 4).
 EE memory and the pictures the same as polish e42754a's on levels 1, 4, 7, 9, 13, 22. `RAC2_IMAGE_STATS=1` and `RAC2_PIPE_STATS=1`
 (testing) count the images and the pipelines made.
+
+## Level 18's GPU hang (2026-11-12, ninth round)
+
+The note of 2026-10-24 (level 18, the scripted pad: the AMD GPU hung around vsync 4240, a ring gfx timeout, a MODE2 reset, also
+on clean main 79a129e) checked again on polish e42754a:
+
+- **The MRP's renderer** (the default, what 0.1.0 ships): level 18 runs clean to vsync 6,010 -- four runs, at 2560 x 720 and at 5120 x
+  1440 with the test settings (`RAC2_LOD=100 RAC2_AO=2`) and with the tours' (2560 x 720, the original graphics): no ring timeout, no
+  reset, no failed submit; host frames 5,401 .. 6,000 at 89 fps (5120 x 1440) and 138 fps (the tours'). The process's VRAM 810 MB at
+  5120 x 1440 (the device's 1,552 of 2,048 with the desktop).
+- **The replica renderer** (`RAC2_RENDERER=replica`; the Graphics menu's other choice then -- since this round only the debug
+  tools' and the variable's, docs/graphics.md) hangs the GPU every time between vsync 2,440 and
+  2,550 (2,410 and 2,440 clean; three hangs, the last at 11:15 took the desktop down): a ring gfx timeout in the drawing thread, the
+  ring's reset failing (`MES failed to respond to msg=RESET`), a MODE2 reset; no VM fault. Then `vkQueueSubmit` returns
+  `VK_ERROR_DEVICE_LOST` and the game goes on without pictures.
+  - With `RAC2_GPU_PASSES=1` it does not hang (clean to 2,460): its timestamps (`BOTTOM_OF_PIPE`, inside the rendering instances too)
+    and pipeline statistics queries make the GPU finish each segment's work before the next -- so the hang wants work that overlaps.
+  - On lavapipe (`VK_DRIVER_FILES=.../lvp_icd.json`, 2560 x 720) it runs clean to 2,600, with a check of every draw (vertices and
+    indices inside their buffers, no huge count: none caught): no shader loop, no bad count or index. Lavapipe runs the commands in
+    order, which hides a race.
+  - Not found yet. Without the Khronos validation layer (not installed) the synchronisation could only be read. What looks wrong:
+    the textures' uploads go to the slot's upload command buffer (`s.up`), submitted before the drawing one (`s.cmd`), while the
+    images' layouts are tracked as if in one stream -- an upload of a pooled image the same slot's earlier draws still read, or an
+    `oldLayout` that is not the image's when `s.up` runs; `to_layout` emits nothing when the layout does not change (two transfers
+    into the same image, a draw after a transfer in the same layout); and the replica's reads of its own target (`gs_fetch.frag`,
+    `gs_dst.frag`: the input attachment in `RENDERING_LOCAL_READ`) are ordered by a by-region barrier between draws but not between
+    the primitives of one draw. Next: the validation layer's synchronisation checks on lavapipe, or one run on the GPU with
+    `RADV_DEBUG=syncshaders` (both the user's call).
+
+**The validation layer** (vulkan-validationlayers 1.4.341, installed by the user; `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`,
+`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1`, on lavapipe at 2560 x 720, level 18 to vsync 2,600) found:
+- the replica: two **WRITE_AFTER_WRITE** hazards, the only ones -- `present_copy`'s clear of the picture shown and then its copy into it,
+  and two `vkCmdCopyBufferToImage` of a target's rows into the same image (`upload_rows`), both with no barrier between them because
+  `to_layout` put none when the layout did not change. **Fixed** (`RAC2_VK_TRANSFER_BARRIERS`, 1 by default; 0 as before): a transfer
+  write after another into an image already in `TRANSFER_DST_OPTIMAL` is ordered by a barrier, and the clear before the copy. The
+  replica's run again: no hazard to 2,600. A run on the GPU past 2,440 to confirm it waits for the user's say.
+- the MRP's renderer (that run stopped with a segfault near vsync 2,048, past those errors): the shown target's **clears recorded inside
+  another target's rendering instance** (`VUID-vkCmdClearColorImage-renderpass`, a layout transition and an `ALL_COMMANDS` barrier inside
+  a render pass) -- **fixed** (`RAC2_MRP_CLEAR_OUTSIDE`, 1 by default: the rendering ended first, the next draw begins it again); and the
+  MRP's reads of its own target (`gs_fetch.frag`, `gs_dst.frag`) reading **a descriptor never written** -- an MRP target's set has no
+  input attachment at binding 1 (`VUID-vkCmdDraw-None-08114`; its `RENDERING_LOCAL_READ` layout wants that usage, `...-09550`).
+  `RAC2_VK_MRP_INPUT_ATT=1` (testing, off by default) makes the MRP targets input attachments and writes it: then the pictures change
+  (levels 1, 7, 22: 0.05 .. 0.85 % of the pixels) -- level 1 at 3,600, Ratchet's blob shadow on the water, absent until now, drawn but in
+  blocks: a draw's primitives read what its earlier ones wrote, the by-region barrier being between draws only. Those draws need their
+  primitives ordered (one a draw, or the rasterization order's attachment access) before it can be on. With the two fixes on by default
+  the MRP's run goes to its end with no hazard.
+- left: `VUID-VkGraphicsPipelineCreateInfo-layout-10069` (gs_main.glsl's push block declares the 1,024-byte CLUT; the layout's range is
+  96 bytes where `maxPushConstantsSize` is 256, RADV's and lavapipe's -- never read there: `pal_ok_` is false) and `vkDestroyDevice`'s
+  objects not destroyed at the exit.
+
+Checked against polish e42754a with the defaults (the MRP's renderer, 2560 x 720, every 300 vsyncs from 2,400 to 3,600): levels 1, 7, 22
+the same byte for byte (15 of 15), EE memory at 2,200, 2,500, 2,700 the same (9 of 9); level 18 at 5120 x 1440 to 6,010 on the GPU:
+no reset, no failed submit, 108 fps over host frames 5,401 .. 6,000.
+
+0.1.0 ships the MRP's renderer, so level 18 does not block it; the replica's hang is confirmed fixed only on lavapipe so far.

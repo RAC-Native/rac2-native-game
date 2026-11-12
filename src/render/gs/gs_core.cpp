@@ -1048,7 +1048,15 @@ Rt* GsCore::mrp_target(const Rt& like) {
     }
     t.rt->rows = std::max(t.rt->rows, like.rows);
     if (t.shown) {  // (its picture shown: the next frame's from clear)
-        if (cur_rt_ == t.rt.get()) {
+        // (RAC2_MRP_CLEAR_OUTSIDE, 1 by default; 0 as before: only when this target is the one drawn) the clears outside any rendering
+        // -- with another target being drawn they were recorded inside its rendering instance, which Vulkan does not allow (the
+        // validation layer's VUID-vkCmdClearColorImage-renderpass; docs/mrp-performance.md, the ninth round). The next draw begins
+        // its target's rendering again
+        static const bool outside = [] {
+            const char* e = std::getenv("RAC2_MRP_CLEAR_OUTSIDE");
+            return e == nullptr || std::atoi(e) != 0;
+        }();
+        if (cur_rt_ == t.rt.get() || (outside && rendering_)) {
             flush_batch();
             end_rendering();
         }
