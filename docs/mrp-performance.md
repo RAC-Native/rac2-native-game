@@ -1748,4 +1748,29 @@ on clean main 79a129e) checked again on polish e42754a:
     the primitives of one draw. Next: the validation layer's synchronisation checks on lavapipe, or one run on the GPU with
     `RADV_DEBUG=syncshaders` (both the user's call).
 
-0.1.0 ships the MRP's renderer, so level 18 does not block it; until the replica's hang is found, its menu choice is a risk.
+**The validation layer** (vulkan-validationlayers 1.4.341, installed by the user; `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`,
+`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=1`, on lavapipe at 2560 x 720, level 18 to vsync 2,600) found:
+- the replica: two **WRITE_AFTER_WRITE** hazards, the only ones -- `present_copy`'s clear of the picture shown and then its copy into it,
+  and two `vkCmdCopyBufferToImage` of a target's rows into the same image (`upload_rows`), both with no barrier between them because
+  `to_layout` put none when the layout did not change. **Fixed** (`RAC2_VK_TRANSFER_BARRIERS`, 1 by default; 0 as before): a transfer
+  write after another into an image already in `TRANSFER_DST_OPTIMAL` is ordered by a barrier, and the clear before the copy. The
+  replica's run again: no hazard to 2,600. A run on the GPU past 2,440 to confirm it waits for the user's say.
+- the MRP's renderer (that run stopped with a segfault near vsync 2,048, past those errors): the shown target's **clears recorded inside
+  another target's rendering instance** (`VUID-vkCmdClearColorImage-renderpass`, a layout transition and an `ALL_COMMANDS` barrier inside
+  a render pass) -- **fixed** (`RAC2_MRP_CLEAR_OUTSIDE`, 1 by default: the rendering ended first, the next draw begins it again); and the
+  MRP's reads of its own target (`gs_fetch.frag`, `gs_dst.frag`) reading **a descriptor never written** -- an MRP target's set has no
+  input attachment at binding 1 (`VUID-vkCmdDraw-None-08114`; its `RENDERING_LOCAL_READ` layout wants that usage, `...-09550`).
+  `RAC2_VK_MRP_INPUT_ATT=1` (testing, off by default) makes the MRP targets input attachments and writes it: then the pictures change
+  (levels 1, 7, 22: 0.05 .. 0.85 % of the pixels) -- level 1 at 3,600, Ratchet's blob shadow on the water, absent until now, drawn but in
+  blocks: a draw's primitives read what its earlier ones wrote, the by-region barrier being between draws only. Those draws need their
+  primitives ordered (one a draw, or the rasterization order's attachment access) before it can be on. With the two fixes on by default
+  the MRP's run goes to its end with no hazard.
+- left: `VUID-VkGraphicsPipelineCreateInfo-layout-10069` (gs_main.glsl's push block declares the 1,024-byte CLUT; the layout's range is
+  96 bytes where `maxPushConstantsSize` is 256, RADV's and lavapipe's -- never read there: `pal_ok_` is false) and `vkDestroyDevice`'s
+  objects not destroyed at the exit.
+
+Checked against polish e42754a with the defaults (the MRP's renderer, 2560 x 720, every 300 vsyncs from 2,400 to 3,600): levels 1, 7, 22
+the same byte for byte (15 of 15), EE memory at 2,200, 2,500, 2,700 the same (9 of 9); level 18 at 5120 x 1440 to 6,010 on the GPU:
+no reset, no failed submit, 108 fps over host frames 5,401 .. 6,000.
+
+0.1.0 ships the MRP's renderer, so level 18 does not block it; the replica's hang is confirmed fixed only on lavapipe so far.
