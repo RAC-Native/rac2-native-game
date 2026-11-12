@@ -1856,3 +1856,23 @@ fix is confirmed).
 Also found on the way (lavapipe with the validation layer; fixed by the world session, its round 9): the MRP targets' set 0 binding 1 (the
 input attachment of the fetch draws) never written and their RENDERING_LOCAL_READ layout without input-attachment usage -- lavapipe faults
 on it at vsync ~2,000 of level 17 --, and a shown target's clears recorded inside another target's rendering.
+
+## The ninth round merged (2026-11-12)
+
+Polish 3c39924 merges the ninth round's four branches on e42754a:
+
+- update: textures' memory comes from shared blocks (`RAC2_TEX_SUBALLOC`).
+- world: the Renderer row is gone from Options > Display, and the level-18 synchronisation fixes are in (`RAC2_VK_TRANSFER_BARRIERS`, `RAC2_MRP_CLEAR_OUTSIDE`).
+- 2D: the behaviour trace, `verify_trace.py` and the tours, documented in docs/verify.md.
+- mobys: a VIF1 chain's end now drops a PATH2 IMAGE still waiting for its data (`RAC2_GIF_CHAIN_END`). This was the cause of the level-17 hang near vsync 5,200.
+
+The checks were against round 8 (boot_r8 against boot_r9):
+
+- **EE memory:** levels 1, 7 and 22 at vsync 3,000, 3,600 and 3,900 are identical at every bit.
+- **Pictures:** the 15 pictures on levels 1, 4, 22 and Aranos are identical, with the new switches both on and off.
+- **Speed:** a sweep at 5120x1440, host frames 2,401..3,000, alternating the two builds level by level.
+  - Averages are as round 8's, or 3–8 % faster on levels 1, 2, 19 and 23.
+  - The 1 % lows of levels 4, 6, 8, 12, 16, 20, 22 and 24 rise by 3–12 fps, from the texture blocks.
+  - Levels 5 and 26 were 10 % slower and level 13's 1 % low fell 55 → 38 in the first pass. Two more pairs in the opposite order put round 9 equal or ahead on all three (L5 125/112 against 101/107, L13 1 % low 51 against 40), so those were load noise.
+
+Level 17 now runs to 6,010 on lavapipe with the guard. That run has not yet been made on the real GPU.
