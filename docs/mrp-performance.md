@@ -1949,3 +1949,78 @@ The checks were against round 8 (boot_r8 against boot_r9):
   - Levels 5 and 26 were 10 % slower and level 13's 1 % low fell 55 → 38 in the first pass. Two more pairs in the opposite order put round 9 equal or ahead on all three (L5 125/112 against 101/107, L13 1 % low 51 against 40), so those were load noise.
 
 Level 17 now runs to 6,010 on lavapipe with the guard. That run has not yet been made on the real GPU.
+
+## 0.1: solid 60 (2026-11-17)
+
+The goal for release 0.1: a solid 60 at 5120 x 1440 with the original graphics (Options > Graphics = Original: `RAC2_AO=0`,
+`RAC2_LOD=0`). On a quiet machine the averages were above 60; the 1 % lows were not (40 .. 55 on many levels at the test settings).
+Branch `claude/solid60`, on polish dca5cba.
+
+### How the slow frames were found
+
+Headless, the scripted run, `RAC2_PROFILER_CSV`, frames 4,201 .. 5,400 (the level in play). The machine was loaded throughout (load
+9 .. 18: six `ovl_oracle` processes, other sessions' builds), and that load is most of what a 1 % low measures here: in most frames
+over 16.7 ms every stage of the pipeline is slower at once, and twice a whole-machine stall of 100 ms .. 2 s held every thread
+together. So the CSV alone could not tell the game's own spikes from the machine's. Two testing switches did:
+
+- `RAC2_VSYNC_RUSAGE=<ms>`: a vsync of the game's thread longer than `<ms>` prints its wall time, its CPU time (user, system), its page
+  faults and its context switches (voluntary: it waited; involuntary: it was preempted). A spike with its CPU time is the game's own;
+  a spike without is a wait or the machine.
+- `RAC2_SAMPLE_VSYNCS=<a>-<b>,<c>,...`: the sampler (`RAC2_SAMPLE_PROF`) only during those vsyncs, so one spike's own stacks.
+  (`prof::vsyncs_total()` is one behind `kernel_vsyncs()` during a vsync: vsync 4,933's code is sampled as 4,932.)
+
+What made the slow frames, by cause:
+
+| cause | thread | where | fix |
+|---|---|---|---|
+| the moby scene never reset: 70 entries a vsync kept since the start, its doublings 6 .. 12 MB copies and 1,500 .. 2,950 page faults | game | level 13 at 4,011, 4,116, 4,349, 5,224 (25 .. 37 ms frames) | `RAC2_MOBY_SCENE_FRAME` |
+| a moby asset file (1 .. 3 MB) read and parsed at a part's first use | game | level 13 at 4,977 (1,743 faults, 9 ms of system time) | `RAC2_MRP_MOBYS_KEEP` |
+| a GS pipeline made at its first use, 15 .. 55 ms for a third of a level's 30 .. 40 | drawing | level 9 at 4,353 (28 .. 80 ms frames); every level from its load | `RAC2_PIPE_WARM` |
+| a slow vsync of one GS stage holding the game's next | game (waiting) | everywhere, mostly with the machine loaded | `RAC2_GS_DEPTH=2` (measured, not the default) |
+| the game's own load after a disc read: 40 .. 60 ms of CPU in one vsync after a few idle ones | game | level 13 at 4,933, level 9 at 4,616 | not fixed |
+| the game's code, 12 .. 19 ms of CPU a vsync on the loaded machine | game | levels 6, 7, 9, 13, 21 | not fixed |
+
+Not causes: glibc returning memory to the system (`GLIBC_TUNABLES` with a 1 GB trim threshold: the same faults), the VIF1 REF pages
+(`RAC2_VIF1_REF_PTR=0`: the same faults), first-use texture images (round 9's blocks), the sound.
+
+### The moby scene (`RAC2_MOBY_SCENE_FRAME`, 1 by default)
+
+`moby_scene_begin_frame` (src/game/moby_scene.cpp) began a frame only when the draw observer was the scene's own. `moby_native_init`
+puts its own observer in front (calling the scene's), so with the MRP's native mobys -- always, with the MRP -- no frame ever began:
+`g_building` kept every moby drawn since the boot, about 70 a vsync on level 13 (65,536 entries of 184 bytes, each with two vectors, by
+vsync 5,224: tens of MB an hour of play, never freed), and each doubling moved the whole vector on the game's thread. Now a frame
+begins whenever the scene's observers are installed. The skip of the mobys' skinning, the scene's one reader, decides the same: level
+13 to 5,400, 77,151 records skipped either way. 0: as before.
+
+### The moby assets kept (`RAC2_MRP_MOBYS_KEEP`, 1 by default)
+
+The native mobys' index (`build_index`, its own thread at the start) reads every asset file (`mobys.mrpm` of each level, armor,
+gadgets: 68 MB) to hash their parts, then dropped them; a part first met in play then read and parsed its whole file again on the game's
+thread. The index's thread now keeps what it read (`g_loaded`, before `g_ready`). 32 MB more resident. 0: as before.
+
+### The GS pipelines made before the first frame (`RAC2_PIPE_WARM`, 1 by default)
+
+`VkGsDevice::pipeline` made a pipeline when a draw first wanted its key, on the drawing thread; RADV took 15 .. 55 ms for about a third
+of them each run (`RAC2_PIPE_STATS=1` lists them with their vsync). Now each key made is appended to `gs-pipelines.keys` and the
+pipeline cache's data (`vkGetPipelineCacheData`) saved to `gs-pipelines.cache` when the device goes, in the data folder's
+`gpu-cache/` (`platform::data_dir()`: `~/.local/share/rac2-native/gpu-cache` on Linux). At the next start the cache is created from that
+data (the driver checks its header) and the noted keys' pipelines made before the first frame (`GsDevice::warm_pipelines`, from
+`GsCore::init`). The 55 keys the boot and levels 1 .. 26 made (the tours, and 5120 x 1440 with the original graphics) are built in
+(`kWarmKeys`), so the first start makes them too: 191 ms with an empty folder, 11 ms from the saved cache, and no pipeline made in play
+on level 13 (`RAC2_PIPE_STATS=1`). A key not among them (another setting's) is made on use once, then noted.
+`RAC2_PIPE_WARM=<folder>` keeps them there (the tests'); 0: as before.
+
+### The GS threads two vsyncs behind (`RAC2_GS_DEPTH=2`: measured, not the default)
+
+The game's vsync waits for the GS threads (the VU1 stage, the MRP reader, the drawing) to have finished the vsync before: one vsync in
+flight, so a slow vsync of any stage holds the game's next (in level 13's slow frames, half the time over 16.7 ms was that wait).
+`RAC2_GS_DEPTH=2` lets the game wait for the vsync before that one instead. It is safe because what the stages are handed is theirs
+(copies, records, host objects, and the VIF1 REF pieces by address under their pages' guard: a write waits until the pieces read from
+the page are done, whatever the depth), and whatever reads the GS or the VIF1 from the game's thread drains them first, as before. The
+window's picture count (`GameThread::shown_`, which `wait_picture` paces on) was counted at the start of the game's next vsync, as if
+the vsync before had been drawn; with a depth of 2 the last GS thread tells it as it finishes each vsync (`rc::gpu_vsync_drawn_async`).
+
+Measured headless with one binary, `RAC2_GS_DEPTH=1` and 2 in turn, three pairs on each of levels 4, 13 and 19 (load about 9): the 1 %
+lows the same (level 4 47.7 / 45.0, level 13 54.7 / 54.9, level 19 60.9 / 65.8, the means of three), the averages 0 .. 10 % higher.
+With 2 the window would show each picture a vsync (16.7 ms) later. So the default stays 1; 2 is the switch to try in the window,
+paced, on a quiet machine, where a stage's slack could absorb its spikes.

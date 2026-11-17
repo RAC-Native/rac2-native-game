@@ -1651,9 +1651,20 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     return p;
 }
 
+// (RAC2_PIPE_WARM) the keys the boot and levels 1 .. 26 made in the tours and at 5120 x 1440 with the original graphics (polish
+// dca5cba): made at the first start too, before any level was seen on this machine
+constexpr std::uint32_t kWarmKeys[] = {
+    0x0001f209, 0x0015e009, 0x001de009, 0x0020f209, 0x0021f209, 0x00231209, 0x0023ed09, 0x0024f209, 0x0025f209, 0x0040e000,
+    0x0040f209, 0x0041e000, 0x0041e109, 0x0041ed09, 0x0041f209, 0x00611209, 0x0061e000, 0x0061f209, 0x0090e109, 0x0090f209,
+    0x0091e109, 0x0091f209, 0x0098f209, 0x0099f209, 0x00a0e109, 0x00a0f209, 0x00a1e109, 0x00a1f209, 0x00d0e109, 0x00d0f209,
+    0x00d1e009, 0x00d1e109, 0x00d1f209, 0x00d81209, 0x00d8e109, 0x00d8f209, 0x00d9e009, 0x00d9e109, 0x00d9f209, 0x00e0e000,
+    0x00e0e009, 0x00e0e109, 0x00e0ed09, 0x00e0f209, 0x00e1e000, 0x00e1e009, 0x00e1e109, 0x00e1ed09, 0x00e1f209, 0x0198f209,
+    0x0199f209, 0x01d8f209, 0x01d9e009, 0x01d9e109, 0x01d9f209
+};
+
 void VkGsDevice::warm_pipelines() {
     if (warm_dir_.empty()) return;
-    std::vector<std::uint32_t> keys;
+    std::vector<std::uint32_t> keys(std::begin(kWarmKeys), std::end(kWarmKeys));
     if (std::FILE* f = std::fopen((warm_dir_ / "gs-pipelines.keys").string().c_str(), "r")) {
         unsigned k = 0;
         while (std::fscanf(f, "%x", &k) == 1) keys.push_back(k);
@@ -1665,8 +1676,9 @@ void VkGsDevice::warm_pipelines() {
     for (const std::uint32_t k : keys)
         if (pipes_.find(k) == pipes_.end()) made += pipeline(k) != VK_NULL_HANDLE;
     warming_ = false;
-    if (!keys.empty())
-        std::fprintf(stderr, "[%s] pipelines made before the first frame: %zu of %zu noted (%s), %.0f ms\n", tag(), made, keys.size(),
+    cache_dirty_ = cache_dirty_ || made != 0;  // (the cache's data saved at the end: those made from it or into it)
+    if (made != 0)
+        std::fprintf(stderr, "[%s] pipelines made before the first frame: %zu of %zu (built in, and noted in %s), %.0f ms\n", tag(), made, keys.size(),
                      (warm_dir_ / "gs-pipelines.keys").string().c_str(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
@@ -1693,6 +1705,8 @@ void VkGsDevice::warm_save() {
     if (vkGetPipelineCacheData(dev_, cache_, &n, nullptr) != VK_SUCCESS || n == 0) return;
     std::vector<char> data(n);
     if (vkGetPipelineCacheData(dev_, cache_, &n, data.data()) != VK_SUCCESS) return;
+    std::error_code dir_ec;
+    std::filesystem::create_directories(warm_dir_, dir_ec);
     const std::filesystem::path tmp = warm_dir_ / "gs-pipelines.cache.tmp";
     if (std::FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
         const bool ok = std::fwrite(data.data(), 1, n, f) == n;
