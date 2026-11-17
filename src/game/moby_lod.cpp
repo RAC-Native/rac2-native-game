@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 
 namespace rac2::game {
 
@@ -43,7 +44,8 @@ std::atomic<int> g_lod{[] {
 }()};
 
 // the room the packet buffer must still have for a moby to be drawn past the game's distance: a moby's chain is a few KB, the
-// loop stops at its limit (its own mobys after it then not drawn)
+// loop stops at its limit (its own mobys after it then not drawn) -- but only before a moby: one moby's chain can be tens of KB
+// (level 17: 62 KB past the limit), and the 64 KB the game keeps after the limit is the texture uploads'
 constexpr uint32_t kRoom = 0x40000;
 // the mobys a pass draws past the game's distance at most (the skinning records' ring is sized for the game's frame)
 constexpr int kMaxExtra = 96;
@@ -59,8 +61,86 @@ struct Loop {
 } g_loop;
 
 struct Stats {
-    uint64_t passes = 0, scaled = 0, extra = 0, room = 0, capped = 0, far_scaled = 0;
+    uint64_t passes = 0, scaled = 0, extra = 0, room = 0, capped = 0, far_scaled = 0, stopped = 0;
+    uint32_t game_max = 0, lod_max = 0, big_max = 0, left_min = 0xffffffffu;  // (the room budget's: bytes)
 } g_st;
+
+// The room budget (RAC2_LOD_ROOM, on by default; 0: kRoom alone, as before). kRoom alone let the scaled mobys take the room
+// the mobys after them still need: once less than kRoom is left, those are drawn at the game's distances, but on level 17 at
+// Maximum they then needed more than that (778 KB in one pass; one moby's chain up to 62 KB), ran the loop 62 KB past its
+// limit and the texture uploads past the buffer's end (docs/mrp-performance.md, "Level 17's stall at vsync 4,662"). A fixed
+// room on the cursor cannot know what the rest of the pass needs; the budget takes it from the previous pass. Each moby's
+// bytes at the game's distances are kept (by its address) when it is drawn at them; a scaled one counts what it was last seen
+// at them, its scaled bytes while never seen (more: the nearer mesh). A moby is scaled only while the room left keeps, besides
+// kRoom, what the previous pass's mobys needed at the game's distances after the same point (the previous pass's sum less this
+// pass's so far): the pass's mobys and their order change little from one frame to the next, kRoom the margin for what does
+// -- and the estimate does not depend on what was scaled, so the decisions do not swing from one frame to the next. A pass
+// that still ended within kRoom / 4 of its limit scales nothing for the next kCool vsyncs; a pass after a gap (a load, the
+// first) scales nothing. (A moby scaled by RAC2_LOD_MOBY_DIST alone, testing, counts as at the game's distances.)
+bool room_budget() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_LOD_ROOM");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+constexpr uint64_t kCool = 60;
+// The backstop (with the budget): from a pass's first scaled moby on, the loop's own limit (sp's high half) lowered by
+// kBackstop, so that the game's check before each moby stops the pass with room for one more moby's chain (62 KB at most
+// seen), the shadows' pass after the loop and the texture uploads (the 64 KB the game keeps past the limit). The budget's
+// estimate comes from the previous pass: a cut to a heavier view (level 17, vsync 4,483: 940 KB of scaled mobys after a light
+// pass) can still take the room the rest needs; the mobys after the lowered limit are then not drawn that frame (as the game
+// does at its own limit) instead of the buffer overrun.
+constexpr uint32_t kBackstop = 0x20000;
+// (a gap this long between passes: a load, a cut -- what was kept forgotten, the next pass scales nothing)
+constexpr uint64_t kGap = 30;
+
+// the bytes the pass's mobys put in the packet buffer, each moby's counted from its far-mesh hook (moby_lod_far: a moby
+// drawn) to the next one's, the last one's to the loop's end (with the shadows' pass)
+struct Use {
+    bool main = false;         // the moby pass's own loop (a3 1), not a level's list (moby_draw_list)
+    uint32_t last = 0;         // the cursor at the last moby's hook
+    uint32_t last_moby = 0;    // that moby
+    bool last_scaled = false;  // its distances scaled
+    uint32_t game = 0, lod = 0, big = 0;  // bytes: mobys at the game's distances, mobys scaled; the largest moby
+    uint32_t est = 0;          // bytes the pass's mobys so far would have needed at the game's distances
+    uint32_t limit = 0;        // the loop's own limit (sp's high half at the start)
+    bool lowered = false;      // the backstop's limit set
+} g_use;
+uint32_t g_tail = 0;           // the previous main pass's `est` at its end (0xffffffff: unknown)
+uint64_t g_last_pass = 0, g_cool_until = 0;
+uint32_t g_pass_start = 0, g_pass_scaled = 0;  // (the last main pass's cursor at its start, its scaled bytes: the near-end line's)
+std::unordered_map<uint32_t, uint32_t> g_game_bytes;  // a moby's bytes when last drawn at the game's distances
+
+void use_moby(uint32_t cur, uint32_t moby) {
+    if (g_use.last != 0 && cur >= g_use.last) {
+        const uint32_t n = cur - g_use.last;
+        uint32_t e = n;
+        if (g_use.main && g_use.last_moby != 0) {
+            if (!g_use.last_scaled) {
+                g_game_bytes[g_use.last_moby] = n;
+            } else if (const auto it = g_game_bytes.find(g_use.last_moby); it != g_game_bytes.end()) {
+                e = it->second;
+            }
+        }
+        (g_use.last_scaled ? g_use.lod : g_use.game) += n;
+        g_use.est += e;
+        g_use.big = std::max(g_use.big, n);
+    }
+    g_use.last = cur;
+    g_use.last_moby = moby;
+    g_use.last_scaled = false;
+}
+
+// whether a moby may be drawn past the game's distances: the room left past its cursor
+bool room_ok(uint32_t cur, uint32_t limit) {
+    if (g_use.lowered) limit = g_use.limit;  // (the backstop's lowering not counted twice)
+    if (limit < cur || limit - cur < kRoom) return false;
+    if (!room_budget()) return true;
+    if (!g_use.main || g_tail == 0xffffffffu || rc::kernel_vsyncs() < g_cool_until) return false;
+    const uint32_t rest = g_tail > g_use.est ? g_tail - g_use.est : 0;
+    return limit - cur - kRoom >= rest;
+}
 
 int32_t scaled(int32_t d, float s) {
     if (s == 0.0f) return kFar;
@@ -74,14 +154,20 @@ void report() {
     static uint64_t next = 600;
     if (rc::kernel_vsyncs() < next) return;
     next = rc::kernel_vsyncs() + 600;
-    std::fprintf(stderr, "[lod] vsync %llu, level of detail %d: %llu passes, %llu mobys' distances scaled, %llu drawn past the game's distance, %llu far-mesh distances scaled; not extended: %llu for the packets' room, %llu past %d a pass\n",
+    std::fprintf(stderr, "[lod] vsync %llu, level of detail %d: %llu passes, %llu mobys' distances scaled, %llu drawn past the game's distance, %llu far-mesh distances scaled; not extended: %llu for the packets' room, %llu past %d a pass; a pass's bytes at most: %u at the game's distances, %u scaled, %u one moby; the least left before the limit %u; passes stopped by the backstop %llu\n",
                  static_cast<unsigned long long>(rc::kernel_vsyncs()), g_lod.load(std::memory_order_relaxed), static_cast<unsigned long long>(g_st.passes),
                  static_cast<unsigned long long>(g_st.scaled), static_cast<unsigned long long>(g_st.extra), static_cast<unsigned long long>(g_st.far_scaled),
-                 static_cast<unsigned long long>(g_st.room), static_cast<unsigned long long>(g_st.capped), kMaxExtra);
+                 static_cast<unsigned long long>(g_st.room), static_cast<unsigned long long>(g_st.capped), kMaxExtra, g_st.game_max, g_st.lod_max,
+                 g_st.big_max, g_st.left_min, static_cast<unsigned long long>(g_st.stopped));
     g_st = {};
 }
 
 }  // namespace
+
+void moby_lod_last_pass(uint32_t& start, uint32_t& scaled_bytes) {
+    start = g_pass_start;
+    scaled_bytes = g_pass_scaled;
+}
 
 void set_lod(int v) { g_lod.store(std::clamp(v, 0, 100), std::memory_order_relaxed); }
 int lod() { return g_lod.load(std::memory_order_relaxed); }
@@ -92,12 +178,42 @@ float lod_scale(int v) {
     return std::pow(16.0f, static_cast<float>(v) / 100.0f);
 }
 
-// orig: (host) the loop's start
-void moby_lod_begin() {
+// orig: (host) the loop's start: a3 1 the moby pass's own loop; the packet cursor and the loop's limit
+void moby_lod_begin(uint32_t a3, uint32_t cur, uint32_t limit) {
     g_loop = {};
     g_loop.s = lod_scale(g_lod.load(std::memory_order_relaxed));
     if (g_loop.s != 1.0f) ++g_st.passes;
+    g_use = {};
+    g_use.main = a3 == 1;
+    g_use.last = cur;
+    g_use.limit = limit;
+    if (g_use.main) g_pass_start = cur;
+    if (g_use.main) {
+        const uint64_t v = rc::kernel_vsyncs();
+        if (g_last_pass == 0 || v - g_last_pass > kGap) {
+            g_tail = 0xffffffffu;
+            g_game_bytes.clear();
+        }
+        g_last_pass = v;
+    }
     report();
+}
+
+// orig: (host) the loop's end (0x30eb38): the packet cursor
+void moby_lod_end(uint32_t cur) {
+    // (what follows the last moby, the shadows' pass among it, with its bytes)
+    use_moby(cur, 0);
+    if (!g_use.main) return;
+    g_tail = g_use.est;
+    g_pass_scaled = g_use.lod;
+    g_st.game_max = std::max(g_st.game_max, g_use.game);
+    g_st.lod_max = std::max(g_st.lod_max, g_use.lod);
+    g_st.big_max = std::max(g_st.big_max, g_use.big);
+    const uint32_t left = g_use.limit > cur ? g_use.limit - cur : 0;
+    if (g_use.lowered && cur > g_use.limit - kBackstop) ++g_st.stopped;
+    g_st.left_min = std::min(g_st.left_min, left);
+    // (scaled mobys, and the pass ended within kRoom / 4 of its limit: none scaled for a while)
+    if (g_use.lod != 0 && left < kRoom / 4 && room_budget()) g_cool_until = rc::kernel_vsyncs() + kCool;
 }
 
 // orig: (host) 0x30df04, after pminw v0,v0,s7: v0's low word the moby's draw distance
@@ -118,7 +234,7 @@ void moby_lod_dist(Ctx& c) {
     // rac1-native found; a distance of 0 or less, never drawn)
     if (own <= 0 || rd<uint32_t>(m + 0x24) == 0) return;
     const uint32_t cur = c.r32(29), limit = static_cast<uint32_t>(c.gpr[29].hi);  // (sp: the cursor, its high half the limit)
-    if (limit < cur || limit - cur < kRoom) {
+    if (!room_ok(cur, limit)) {
         ++g_st.room;
         return;
     }
@@ -165,12 +281,13 @@ void moby_lod_reset() {
 
 // orig: (host) 0x30e198, after lbu at,0x62(s8): at the far mesh's distance, t7 the class levels' (+0x63, 0: none)
 void moby_lod_far(Ctx& c) {
+    const uint32_t cur = c.r32(29), limit = static_cast<uint32_t>(c.gpr[29].hi);  // (sp: the cursor, its high half the limit)
+    use_moby(cur, c.r32(30));
     if (g_loop.s == 1.0f || (lod_parts() & 1u) == 0) return;
     // (the nearer meshes are larger packets, and other textures to upload: past the room, the game's distances -- the loop
     // stops 64 KB before the buffer's end, what the frame's texture uploads after it have; at Maximum on level 17 the mobys
     // filled it and the uploads' chain ran past the buffer's end, the GIF data then garbage -- a freeze, then length_error)
-    const uint32_t cur = c.r32(29), limit = static_cast<uint32_t>(c.gpr[29].hi);  // (sp: the cursor, its high half the limit)
-    if (limit < cur || limit - cur < kRoom) {
+    if (!room_ok(cur, limit)) {
         ++g_st.room;
         return;
     }
@@ -178,6 +295,13 @@ void moby_lod_far(Ctx& c) {
     // (0: the far mesh at any distance, kept)
     if (at > 0) c.gpr[1].lo = static_cast<uint64_t>(static_cast<int64_t>(scaled(at, g_loop.s)));
     if (t7 > 0) c.gpr[15].lo = static_cast<uint64_t>(static_cast<int64_t>(scaled(t7, g_loop.s)));
+    if (at > 0 || t7 > 0) {
+        g_use.last_scaled = true;
+        if (room_budget() && g_use.main && !g_use.lowered && g_use.limit > kBackstop) {
+            c.gpr[29].hi = (c.gpr[29].hi & 0xffffffff00000000ull) | (g_use.limit - kBackstop);
+            g_use.lowered = true;
+        }
+    }
     ++g_st.far_scaled;
 }
 

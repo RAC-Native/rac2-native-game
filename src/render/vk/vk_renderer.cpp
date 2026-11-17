@@ -2,6 +2,7 @@
 #include "render/vk/vk_renderer.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
+#include "profiler/stall_dump.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -705,16 +706,30 @@ void VulkanRenderer::image_barrier(VkImage image, VkImageLayout from, VkImageLay
     vkCmdPipelineBarrier(frames_[frame_index_].cmd, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+// (RAC2_STALL_DUMP) a fence's state, from the dump's thread
+static int stall_fence(const void* dev, std::uint64_t fence) {
+    const VkResult r = vkGetFenceStatus(static_cast<VkDevice>(const_cast<void*>(dev)), reinterpret_cast<VkFence>(fence));
+    return r == VK_SUCCESS ? 1 : r == VK_NOT_READY ? 0 : -1;
+}
+
 bool VulkanRenderer::begin_frame() {
     if (in_frame_) return true;
     if (swapchain_dirty_ || !swapchain_) {
         if (!create_swapchain()) return false;
     }
     Frame& f = frames_[frame_index_];
-    vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
+    {
+        rac2::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
+                             stall_fence, device_);
+        vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
+    }
     timer_.collect(frame_index_);
 
-    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &image_index_);
+    VkResult r;
+    {
+        rac2::stall::Wait sw("the swapchain's next image (vkAcquireNextImageKHR)", reinterpret_cast<std::uint64_t>(swapchain_));
+        r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &image_index_);
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         swapchain_dirty_ = true;  // the semaphore was not signalled: the slot stays as it was
         return false;
@@ -1064,7 +1079,11 @@ void VulkanRenderer::end_frame() {
     si.pCommandBuffers = &f.cmd;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &render_finished_[image_index_];
+    rac2::stall::Wait sw("the Vulkan queue's lock, then the window's submit and present", reinterpret_cast<std::uint64_t>(&queue_mutex_),
+                         static_cast<std::uint64_t>(frame_index_));
     std::unique_lock<std::mutex> lock(queue_mutex_);
+    rac2::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
+                        static_cast<std::uint64_t>(frame_index_));
     if (VkResult r = vkQueueSubmit(queue_, 1, &si, f.done); r != VK_SUCCESS)
         std::fprintf(stderr, "[vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
 

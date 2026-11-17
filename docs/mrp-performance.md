@@ -1857,6 +1857,79 @@ Also found on the way (lavapipe with the validation layer; fixed by the world se
 input attachment of the fetch draws) never written and their RENDERING_LOCAL_READ layout without input-attachment usage -- lavapipe faults
 on it at vsync ~2,000 of level 17 --, and a shown target's clears recorded inside another target's rendering.
 
+## Level 17's stall at vsync 4,662: the level of detail's mobys past the packet buffer (2026-11-12, ninth round, follow-up)
+
+The one real-GPU run of level 17 the user allowed (the guard's build, 5120 x 1440) stopped at vsync 4,650: the resident memory flat
+(616 MB), the guard silent, nothing from amdgpu in the kernel's log. gcore could not take a core (`ptrace_scope` 1: no attaching to a
+process that is not a child).
+
+**The stall dump** (`RAC2_STALL_DUMP=<seconds>`, off by default, Linux; `src/profiler/stall_dump.cpp`): when the game's vsync count stays
+the same that long, every thread's stack (each takes a signal and runs backtrace(3); the executable's frames go through addr2line, so no
+ptrace is needed), what each thread waits on (the stages' queues, the drawing's room and items, the moby worker's records, the GS device's
+and the window's fences with `vkGetFenceStatus`, the Vulkan queue's lock, the swapchain's image), the last 16 Vulkan submits, then
+`_exit(86)`. `RAC2_STALL_TEST=<vsync>` stops the game's thread at that vsync, to check the dump itself.
+
+**Not the GPU, not the resolution.** On lavapipe level 17 stops at vsync 4,662 at 5120 x 1440 and at 2560 x 720 alike. The dump: the VU1
+stage, the MRP reader and the drawing thread idle, waiting for work; the game's thread running, inside the game's VIF1 DMA interrupt
+handler (L17 0x37f3e8). The handler reads D1_CHCR and D1_TADR and restarts the chain while TADR is not 0 and the last tag was not END. The
+chain stops on an all-zero quadword (a REFE of 0 quadwords) at 0x7b80a0; the DMA model leaves TADR on it; the handler restarts it, the
+same tag ends it again -- forever, no time passing between.
+
+**Why the chain reads zeros.** A trace of the chain's steps (a ring, printed when it reaches 0x7b80xx) shows the frame's texture-upload
+list: CNT 5 (the A+D writes and the IMAGE tag) then REF (the texels by DIRECT), pair after pair, up to 0x7b8050, where the memory holds
+(1.0, 1.0, 0, 1.0). A write watch on 0x7b80a0 (mprotect, then a single step; temporary) names the writers: at vsync 4,661 the moby pass's
+end builds the list there (L17 0x318418, from 0x312208), and then `moby_pose` writes its joints' (1.0, 1.0, 0, 1.0) over it -- the moby
+work buffer just past the packet buffer's end.
+
+**The cause is the level of detail at Maximum** (`RAC2_LOD=100`, the test settings). Runs on lavapipe to 6,010, no stall: every hand port
+replaced by its generated copy (`RAC2_GENERATED=...`); `moby_draw_loop` alone generated; `RAC2_LOD=0`. The packet cursors at the moby
+pass's end (vsync 4,661): the loop's limit 0x7a8000, the buffer's end 0x7b8000 (64 KB kept for the uploads), the uploads' list from
+0x7b76b0 to 0x7b9350 -- the loop ran 62 KB past its limit, the 7.3 KB of uploads past the buffer's end into the work buffer. `moby_lod_far`
+stops scaling a moby's far-mesh distance when less than 256 KB (`kRoom`) is left, but the mobys after it, at the game's own distances,
+still need more than what is left: the game's loop does not stop at the limit (moby_pass prints a message after it).
+
+**The round-9 guard** (`RAC2_GIF_CHAIN_END`) was the same fault seen later: the upload list's tail overwritten, an IMAGE tag left without
+its texels. With the level of detail at 0 the guard never fires; with the TADR fix tried here (`RAC2_DMA_REFE_TADR`, a REFE leaving TADR
+past the tag: tried, not kept) the chain goes on but the GIF desync comes back without the guard (killed at 8 GB).
+
+Fixed by the room budget below.
+
+### The level of detail's room budget (2026-11-17)
+
+`RAC2_LOD_ROOM` (1 by default; 0: `kRoom` alone, as before), `src/game/moby_lod.cpp`. Two parts:
+
+- **The budget.** The draw loop's hooks count each drawn moby's bytes in the packet buffer, from one moby's far-mesh hook to the
+  next one's. A moby drawn at the game's distances leaves its bytes in a table (by its address); a scaled moby counts what it was last
+  seen at, or its scaled bytes while never seen (more: the nearer mesh). A moby is scaled only while the room left keeps `kRoom` (256 KB)
+  plus what the previous pass's mobys needed at the game's distances after the same point. The estimate does not depend on what was
+  scaled, so the decisions do not swing from one frame to the next. A pass after a gap of 30 vsyncs (a load) scales nothing; a pass that
+  still ends within 64 KB of the limit stops the scaling for 60 vsyncs.
+- **The backstop.** The budget comes from the previous pass, and a cut to a heavier view outruns it: on level 17 at vsync 4,483 a pass
+  scaled 940 KB of mobys after a light one. So from a pass's first scaled moby on, the loop's own limit (sp's high half, a register:
+  EE memory untouched) is lowered by 128 KB. The game's check before each moby then stops the pass with room for one more moby's chain
+  (62 KB at most seen), the shadows' pass and the texture uploads. The mobys after it are not drawn in that frame, as at the game's
+  own limit, instead of the buffer being overrun.
+
+A fixed room on the cursor alone (what `kRoom` was) cannot work. At Maximum almost every moby is scaled; once the room runs out, the rest
+are drawn at the game's distances, and one pass then needed 778 KB of them, more than any room that would leave the level of detail
+something to do.
+
+**The check** (`moby_pass_end`, after the texture uploads; always on, one compare a frame): a `[moby-pass]` line on stderr, at most
+one every 10 s, when the cursor came within 16 KB of the buffer's end or past it, with the moby pass's start and its scaled bytes.
+`RAC2_LOD_STATS=1` adds per 600 vsyncs the passes' bytes, the least left before the limit and the passes the backstop stopped.
+
+Level 17, `RAC2_LOD=100`, lavapipe, 2560 x 720, to 6,010:
+
+| build | end | guard | near-end lines | least left before the limit | backstop stops |
+|---|---|---|---|---|---|
+| budget from the mobys at the game's distances only | 6,010 | 0 | 2 (vsync 4,483, 5,221; 3 KB and 2.4 KB from the end) | 0 | – |
+| per-moby estimate, no backstop | 6,010 | 0 | the same 2 | 0 | – |
+| per-moby estimate and backstop (committed) | 6,010 | 0 | 0 | 77 KB | 7 passes |
+| `RAC2_LOD=0` | 6,010 | 0 | 0 | – | – |
+
+**`RAC2_GIF_CHAIN_END` stays on, as a safety net.** What it caught was a symptom: an IMAGE tag left without its texels because the
+uploads' list had been overwritten past the buffer's end. With the budget it does not fire.
+
 ## The ninth round merged (2026-11-12)
 
 Polish 3c39924 merges the ninth round's four branches on e42754a:
@@ -1864,7 +1937,7 @@ Polish 3c39924 merges the ninth round's four branches on e42754a:
 - update: textures' memory comes from shared blocks (`RAC2_TEX_SUBALLOC`).
 - world: the Renderer row is gone from Options > Display, and the level-18 synchronisation fixes are in (`RAC2_VK_TRANSFER_BARRIERS`, `RAC2_MRP_CLEAR_OUTSIDE`).
 - 2D: the behaviour trace, `verify_trace.py` and the tours, documented in docs/verify.md.
-- mobys: a VIF1 chain's end now drops a PATH2 IMAGE still waiting for its data (`RAC2_GIF_CHAIN_END`). This was the cause of the level-17 hang near vsync 5,200.
+- mobys: a VIF1 chain's end now drops a PATH2 IMAGE still waiting for its data (`RAC2_GIF_CHAIN_END`). This was taken for the cause of the level-17 hang near vsync 5,200; it was a symptom of the level of detail overrunning the packet buffer ("Level 17's stall at vsync 4,662", fixed by the room budget). The guard stays on as a safety net.
 
 The checks were against round 8 (boot_r8 against boot_r9):
 

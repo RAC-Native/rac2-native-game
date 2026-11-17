@@ -59,7 +59,7 @@ void moby_draw_loop(Ctx& c) {
     uint32_t chain_begin = 0, far_lod = 0;  // (host, for the observer)
     float rows[4][4] = {};
     bool br = false; (void)br;
-    moby_lod_begin();  // (host: the level of detail, moby_lod.cpp)
+    moby_lod_begin(static_cast<uint32_t>(c.gpr[7].lo), rd<uint32_t>(G.packet_cursor), rd<uint32_t>(G.packet_limit));  // (host: the level of detail, moby_lod.cpp)
 L_0030db30:;
     I_LUI(c, 1, 0x7000u);  // 0030db30 lui at,0x7000
     I_SD(c, 31, 1, 16376);  // 0030db34 sd ra,0x3ff8(at)
@@ -1225,6 +1225,7 @@ L_0030eaf8:;
     I_SW(c, 2, 1, 0);  // 0030eb30 sw v0,0x0(at)
     ;  // 0030eb34 nop 
     I_ADDI(c, 2, 3, 16);  // 0030eb38 jr ra /0030eb3c addi v0,v1,0x10
+    moby_lod_end(rd<uint32_t>(G.packet_cursor));  // (host: the level of detail's room budget)
     return;
     goto L_0030eb40;
 L_0030eb40:;
