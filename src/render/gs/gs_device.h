@@ -238,6 +238,8 @@ public:
         return false;
     }
     virtual GsTfrag* tfrag() { return nullptr; }  // (the tfrags' records on the GPU; null: their triangles made by the core)
+    // (0.1: solid 60) the pipelines earlier runs made, made now, before the first frame (RAC2_PIPE_WARM; a device without: nothing)
+    virtual void warm_pipelines() {}
     virtual void clear_target(GsImage*) {}       // a target black, then drawn into
     // The rectangle `s` of `src` into `dst` at (dx, dy), as it is
     virtual void copy_image(GsImage*, GsRect, GsImage*, std::int32_t, std::int32_t) {}

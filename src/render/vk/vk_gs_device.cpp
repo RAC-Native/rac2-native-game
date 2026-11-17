@@ -8,6 +8,7 @@
 #include "render/vk/vk_tfrag.h"
 #include "profiler/host_profiler.h"
 #include "profiler/stall_dump.h"
+#include "platform/platform.h"
 
 #include <runtime/mrp/tfrag_mrp.h>
 
@@ -19,6 +20,7 @@
 #include <string>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -188,6 +190,7 @@ public:
 
     bool init_mrp(bool tie_verify, std::string& error) override;
     GsTfrag* tfrag() override { return tfrag_on_ ? &tfrag_ : nullptr; }
+    void warm_pipelines() override;
     void clear_target(GsImage* color) override;
     void copy_image(GsImage* src, GsRect s, GsImage* dst, std::int32_t dx, std::int32_t dy) override;
     void blit_image(GsImage* src, GsRect s, GsImage* dst, GsRect d, bool linear) override;
@@ -281,6 +284,15 @@ private:
     std::array<int, kGsSlots> ao_next_{};
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
+    // (0.1: solid 60; RAC2_PIPE_WARM, 1 by default: the data folder's gpu-cache/; a path: that folder; 0: none, as before) A pipeline was
+    // made the first time a draw wanted it, on the drawing thread: 15 .. 55 ms each for a third of a level's 30 .. 40 (level 9's at vsync
+    // 4,353: its frame 28 .. 80 ms). Now each key made is noted in gs-pipelines.keys, the pipeline cache's data kept in gs-pipelines.cache
+    // when the device goes, and both read back at the next start: the keys' pipelines made before the first frame, from the cache.
+    std::filesystem::path warm_dir_;
+    bool warming_ = false, cache_dirty_ = false;
+    std::FILE* warm_keys_ = nullptr;  // (the keys file, appended to)
+    void warm_note(std::uint32_t key);
+    void warm_save();
     // The textures' memory in shared blocks (RAC2_TEX_SUBALLOC, 1 by default; 0: an allocation each, as before). A level makes and
     // frees thousands of small textures; each vkAllocateMemory was a kernel buffer object, dearer as they piled up (0.45 ms on
     // average on level 4, 0.8 s of the drawing thread every 4 s). Power-of-two size classes from 4 KB to 4 MB, each aligned to
@@ -344,6 +356,7 @@ VkGsDevice::~VkGsDevice() {
         if (s.fence) vkDestroyFence(dev_, s.fence, nullptr);
         if (s.pool) vkDestroyCommandPool(dev_, s.pool, nullptr);
     }
+    warm_save();
     for (auto& [k, p] : pipes_)
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
@@ -754,6 +767,30 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     efs.codeSize = sizeof kGsEarlyFrag;
     efs.pCode = kGsEarlyFrag;
     auto cci = vk_struct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+    std::vector<char> cache_data;  // (RAC2_PIPE_WARM: the last run's pipeline cache; the driver checks its header, other data ignored)
+    {
+        const char* w = std::getenv("RAC2_PIPE_WARM");
+        if (w == nullptr || std::strcmp(w, "1") == 0) {
+            const std::filesystem::path d = platform::data_dir();
+            if (!d.empty()) warm_dir_ = d / "gpu-cache";
+        } else if (std::strcmp(w, "0") != 0 && *w != 0) {
+            warm_dir_ = w;
+        }
+        if (!warm_dir_.empty()) {
+            if (std::FILE* f = std::fopen((warm_dir_ / "gs-pipelines.cache").string().c_str(), "rb")) {
+                std::fseek(f, 0, SEEK_END);
+                const long n = std::ftell(f);
+                std::fseek(f, 0, SEEK_SET);
+                if (n > 32 && n < (64l << 20)) {
+                    cache_data.resize(static_cast<size_t>(n));
+                    if (std::fread(cache_data.data(), 1, cache_data.size(), f) != cache_data.size()) cache_data.clear();
+                }
+                std::fclose(f);
+            }
+            cci.initialDataSize = cache_data.size();
+            cci.pInitialData = cache_data.empty() ? nullptr : cache_data.data();
+        }
+    }
     if (vkCreatePipelineLayout(dev_, &lci, nullptr, &layout_) != VK_SUCCESS || vkCreateDescriptorPool(dev_, &pci, nullptr, &pool_) != VK_SUCCESS ||
         vkCreateSampler(dev_, &sci, nullptr, &sampler_) != VK_SUCCESS || vkCreateShaderModule(dev_, &vs, nullptr, &vert_) != VK_SUCCESS ||
         vkCreateShaderModule(dev_, &fs, nullptr, &frag_) != VK_SUCCESS || vkCreateShaderModule(dev_, &efs, nullptr, &early_frag_) != VK_SUCCESS ||
@@ -1606,11 +1643,63 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
             static double total = 0;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             total += ms;
-            std::fprintf(stderr, "[gs-vk] pipeline %d (key %08x) made in %.2f ms, %.1f ms in all\n", ++n, key, ms, total);
+            std::fprintf(stderr, "[gs-vk] pipeline %d (key %08x) made in %.2f ms, %.1f ms in all (vsync %llu)\n", ++n, key, ms, total, static_cast<unsigned long long>(prof::vsyncs_total()));
         }
     }
     pipes_[key] = p;
+    if (p != VK_NULL_HANDLE && !warming_) warm_note(key);
     return p;
+}
+
+void VkGsDevice::warm_pipelines() {
+    if (warm_dir_.empty()) return;
+    std::vector<std::uint32_t> keys;
+    if (std::FILE* f = std::fopen((warm_dir_ / "gs-pipelines.keys").string().c_str(), "r")) {
+        unsigned k = 0;
+        while (std::fscanf(f, "%x", &k) == 1) keys.push_back(k);
+        std::fclose(f);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    warming_ = true;
+    size_t made = 0;
+    for (const std::uint32_t k : keys)
+        if (pipes_.find(k) == pipes_.end()) made += pipeline(k) != VK_NULL_HANDLE;
+    warming_ = false;
+    if (!keys.empty())
+        std::fprintf(stderr, "[%s] pipelines made before the first frame: %zu of %zu noted (%s), %.0f ms\n", tag(), made, keys.size(),
+                     (warm_dir_ / "gs-pipelines.keys").string().c_str(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void VkGsDevice::warm_note(std::uint32_t key) {
+    if (warm_dir_.empty()) return;
+    cache_dirty_ = true;
+    if (warm_keys_ == nullptr) {
+        std::error_code ec;
+        std::filesystem::create_directories(warm_dir_, ec);
+        warm_keys_ = std::fopen((warm_dir_ / "gs-pipelines.keys").string().c_str(), "a");
+        if (warm_keys_ == nullptr) {
+            warm_dir_.clear();
+            return;
+        }
+    }
+    std::fprintf(warm_keys_, "%08x\n", key);
+    std::fflush(warm_keys_);
+}
+
+void VkGsDevice::warm_save() {
+    if (warm_keys_ != nullptr) std::fclose(warm_keys_), warm_keys_ = nullptr;
+    if (warm_dir_.empty() || !cache_dirty_ || cache_ == VK_NULL_HANDLE) return;
+    size_t n = 0;
+    if (vkGetPipelineCacheData(dev_, cache_, &n, nullptr) != VK_SUCCESS || n == 0) return;
+    std::vector<char> data(n);
+    if (vkGetPipelineCacheData(dev_, cache_, &n, data.data()) != VK_SUCCESS) return;
+    const std::filesystem::path tmp = warm_dir_ / "gs-pipelines.cache.tmp";
+    if (std::FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
+        const bool ok = std::fwrite(data.data(), 1, n, f) == n;
+        std::fclose(f);
+        std::error_code ec;
+        if (ok) std::filesystem::rename(tmp, warm_dir_ / "gs-pipelines.cache", ec);
+    }
 }
 
 void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {

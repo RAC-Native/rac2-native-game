@@ -756,6 +756,7 @@ bool GsCore::init(std::string& error) {
             if (mrp::world_native_on()) mrp::world_assets_start();  // (the world's packets by content: the native world's templates)
         }
     }
+    dev_->warm_pipelines();
     readback_ = dev_->make_buffer(GsBufferKind::Readback, 64ull * 63 * kRtRows * 4);  // (the widest frame: FBW 63)
     if (readback_ == nullptr) {
         error = "GS: the readback buffer";
