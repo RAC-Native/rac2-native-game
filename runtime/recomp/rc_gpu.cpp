@@ -103,6 +103,16 @@ uint64_t pass_area(const gs::Primitive& p) {
     }
     return static_cast<uint64_t>(sum);
 }
+// (the window's pacing, src/host/game.cpp) told as the last of the GS threads finishes a vsync (its picture published), when they
+// may be behind the game's by more than one (gpu_vsync_drawn_async)
+std::atomic<void (*)(void*)> g_drawn_fn{nullptr};
+std::atomic<void*> g_drawn_arg{nullptr};
+void drawn_notify(uint64_t vsyncs) {
+    void (*fn)(void*) = g_drawn_fn.load(std::memory_order_acquire);
+    if (fn == nullptr) return;
+    void* arg = g_drawn_arg.load(std::memory_order_acquire);
+    for (uint64_t i = 0; i < vsyncs; ++i) fn(arg);
+}
 // --- the GS threads -------------------------------------------------------------------------------------------------
 // The GS's work in two stages after the game thread, each on its own thread, fed copies in batches:
 //   the VU1 stage: the VIF1 data (VIF codes, the VU1 programs), the path 3 GIF data passed on in their order;
@@ -136,6 +146,7 @@ class Stage {
 public:
     enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
+    bool last = false;  // (the last of the GS threads: drawn_notify at its vsyncs)
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
         handler_ = h;
@@ -237,6 +248,7 @@ private:
                 if (free_.size() < 8) free_.push_back(std::move(b));
             }
             done_cv_.notify_all();
+            if (last && vsyncs != 0) drawn_notify(vsyncs);
         }
     }
     Handler handler_ = nullptr;
@@ -563,6 +575,7 @@ void DrawStage::run() {
             free_.push_back(b);
         }
         done_cv_.notify_all();
+        if (vsyncs != 0) drawn_notify(vsyncs);
     }
 }
 
@@ -571,6 +584,19 @@ std::atomic<uint64_t> g_xfer_waits{0}, g_xfer_wait_ns{0};
 
 void ref_pages_release();
 void ref_read(const uint8_t* d);
+// (0.1: solid 60) the vsyncs the GS threads may be behind the game's: RAC2_GS_DEPTH=<n> (1 by default: the vsync before drawn first).
+// With two, a slow vsync in one stage (the VU1 stage, the MRP reader, the drawing, the GPU) overlaps the game's next one instead of
+// holding it: what the stages are handed is theirs (copies, records, REF pieces by address under their pages' guard), and what reads
+// the GS from the game's thread drains them first, as before. Measured headless (docs/mrp-performance.md, "0.1: solid 60"): the 1 %
+// lows the same, a picture a vsync later -- so not the default.
+uint64_t gs_depth() {
+    static const uint64_t d = [] {
+        const char* e = std::getenv("RAC2_GS_DEPTH");
+        const long v = e != nullptr ? std::strtol(e, nullptr, 10) : 1;
+        return static_cast<uint64_t>(std::clamp<long>(v, 1, 4));
+    }();
+    return d;
+}
 class GsThreads {
 public:
     bool on() const { return on_; }
@@ -592,8 +618,11 @@ public:
         const auto t0 = std::chrono::steady_clock::now();
         {
             RAC2_PROF_ZONE(kGameGsWait);
-            if (draw_on_) draw_.wait_vsync(vsyncs_ - 1);
-            else gs_.wait_vsync(vsyncs_ - 1);
+            const uint64_t d = gs_depth();
+            if (vsyncs_ > d) {
+                if (draw_on_) draw_.wait_vsync(vsyncs_ - d);
+                else gs_.wait_vsync(vsyncs_ - d);
+            }
         }
         wait_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         static const bool stats = std::getenv("RAC2_THREAD_STATS") != nullptr;  // (testing) the stages' load a second
@@ -2320,6 +2349,7 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
         return r != nullptr && std::string(r) == "mrp";
     }();
     if (mrp_frame) prof::name_gs_lane("MRP reader", "MRP reader: GIF data, uploads, records");
+    gs_.last = !draw_on_;
     gs_.start(gs_stage, prof::kGsReplica, mrp_frame ? "MRP reader" : "GS replica");
     if (vu_on_) {
         vu_.next = &gs_;
@@ -3247,6 +3277,12 @@ uint64_t gpu_primitives() { return g_prims; }
 
 void gpu_set_backend(gs::Backend* backend) { g_backend = backend; }
 
+bool gpu_vsync_drawn_async(void (*fn)(void*), void* arg) {
+    if (!g_gs_thread.on() || gs_depth() < 2) return false;
+    g_drawn_arg.store(arg, std::memory_order_release);
+    g_drawn_fn.store(fn, std::memory_order_release);
+    return true;
+}
 bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     gs::Pcrtc c;
     c.pmode = hw_gs_priv(0x00);
