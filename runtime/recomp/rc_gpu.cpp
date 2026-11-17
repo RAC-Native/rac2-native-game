@@ -584,14 +584,15 @@ std::atomic<uint64_t> g_xfer_waits{0}, g_xfer_wait_ns{0};
 
 void ref_pages_release();
 void ref_read(const uint8_t* d);
-// (0.1: solid 60) the vsyncs the GS threads may be behind the game's: RAC2_GS_DEPTH=<n> (2 by default; 1 as before: the vsync
-// before drawn first). With two, a slow vsync in one stage (the VU1 stage, the MRP reader, the drawing, the GPU) overlaps the game's
-// next one instead of holding it: what the stages are handed is theirs (copies, records, REF pieces by address under their pages'
-// guard), and what reads the GS from the game's thread drains them first, as before.
+// (0.1: solid 60) the vsyncs the GS threads may be behind the game's: RAC2_GS_DEPTH=<n> (1 by default: the vsync before drawn first).
+// With two, a slow vsync in one stage (the VU1 stage, the MRP reader, the drawing, the GPU) overlaps the game's next one instead of
+// holding it: what the stages are handed is theirs (copies, records, REF pieces by address under their pages' guard), and what reads
+// the GS from the game's thread drains them first, as before. Measured headless (docs/mrp-performance.md, "0.1: solid 60"): the 1 %
+// lows the same, a picture a vsync later -- so not the default.
 uint64_t gs_depth() {
     static const uint64_t d = [] {
         const char* e = std::getenv("RAC2_GS_DEPTH");
-        const long v = e != nullptr ? std::strtol(e, nullptr, 10) : 2;
+        const long v = e != nullptr ? std::strtol(e, nullptr, 10) : 1;
         return static_cast<uint64_t>(std::clamp<long>(v, 1, 4));
     }();
     return d;
