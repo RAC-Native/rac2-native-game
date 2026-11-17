@@ -2024,3 +2024,79 @@ Measured headless with one binary, `RAC2_GS_DEPTH=1` and 2 in turn, three pairs 
 lows the same (level 4 47.7 / 45.0, level 13 54.7 / 54.9, level 19 60.9 / 65.8, the means of three), the averages 0 .. 10 % higher.
 With 2 the window would show each picture a vsync (16.7 ms) later. So the default stays 1; 2 is the switch to try in the window,
 paced, on a quiet machine, where a stage's slack could absorb its spikes.
+
+### Checks
+
+Against polish dca5cba's binary, with every new switch at its default:
+- EE memory at vsyncs 3,000, 3,600 and 3,900 on levels 1, 7 and 22: the same byte for byte (9 of 9); their pictures every 300 vsyncs
+  from 3,000 (2560 x 720, the original graphics) the same (12 of 12); their behaviour traces to 3,910 the same.
+- `tools/test/run_tours.py`, polish's binary then this one with polish's as the golden: 26 of 26 tours' traces the same (boot to 6,600,
+  levels 1 .. 26 but 18 to 5,000, 17 to 4,500), their 104 pictures the same byte for byte. (Run before the built-in keys were added:
+  those only make pipelines earlier.)
+
+### Before and after
+
+`rac2-boot` at 5120 x 1440, the original graphics, frames 4,201 .. 5,400 (level 17: 3,301 .. 4,500, its load inside), one level at a
+time, polish's binary and this one in turn; 1 % low (fps), frames over 16.7 ms and the worst frame (ms), polish / this branch.
+
+On a quiet machine (load 3.5 .. 4, one `ovl_oracle`), the final binary, two passes in opposite orders:
+
+| level | pass 3 (new first): 1 % low | over 16.7 | worst | pass 4 (polish first): 1 % low | over 16.7 | worst |
+|---|---|---|---|---|---|---|
+| 1 | 68.0 / 65.6 | 0 / 1 | 16 / 73 | 67.9 / 67.8 | 0 / 0 | 16 / 15 |
+| 3 | 60.9 / 61.4 | 2 / 1 | 19 / 17 | 60.2 / 61.7 | 3 / 2 | 20 / 17 |
+| 4 | 54.6 / 54.3 | 7 / 10 | 32 / 30 | 54.5 / 53.4 | 7 / 11 | 32 / 30 |
+| 6 | 50.2 / 52.3 | 144 / 92 | 20 / 20 | 56.6 / 49.9 | 10 / 92 | 19 / 20 |
+| 7 | 65.1 / 70.1 | 2 / 2 | 23 / 20 | 68.7 / 62.9 | 2 / 2 | 18 / 28 |
+| 9 | 55.1 / 55.3 | 8 / 12 | 21 / 24 | 55.6 / 56.4 | 8 / 7 | 25 / 23 |
+| 12 | 49.4 / 58.3 | 4 / 3 | 43 / 41 | 49.5 / 49.1 | 2 / 6 | 46 / 41 |
+| 13 | 68.4 / 69.4 | 1 / 1 | 19 / 20 | 65.9 / 68.0 | 1 / 1 | 21 / 19 |
+| 14 | 72.0 / 74.2 | 0 / 0 | 17 / 15 | 75.0 / 88.2 | 0 / 0 | 15 / 12 |
+| 17 | 32.9 / 27.4 | 8 / 40 | 110 / 121 | 30.1 / 30.8 | 21 / 48 | 114 / 116 |
+| 19 | 60.4 / 59.9 | 2 / 4 | 18 / 18 | 60.6 / 61.3 | 2 / 2 | 17 / 17 |
+| 21 | 42.9 / 41.7 | 164 / 158 | 24 / 26 | 43.5 / 43.3 | 165 / 166 | 24 / 24 |
+| 22 | 53.1 / 53.2 | 209 / 176 | 19 / 20 | 53.3 / 61.5 | 151 / 6 | 20 / 17 |
+
+On the loaded machine (load 9 .. 21, five `ovl_oracle`), the branch with `RAC2_GS_DEPTH=2` then on, two passes:
+
+| level | pass 1 (polish first): 1 % low | over 16.7 | worst | pass 2 (new first): 1 % low | over 16.7 | worst |
+|---|---|---|---|---|---|---|
+| 1 | 38.1 / 39.2 | 94 / 31 | 34 / 43 | 60.9 / 40.7 | 4 / 53 | 18 / 30 |
+| 3 | 38.2 / 38.2 | 392 / 321 | 37 / 33 | 54.1 / 51.2 | 9 / 118 | 34 / 21 |
+| 4 | 29.9 / 37.1 | 179 / 219 | 40 / 32 | 39.4 / 32.0 | 41 / 191 | 47 / 55 |
+| 6 | 19.0 / 21.3 | 500 / 379 | 91 / 69 | 41.2 / 40.8 | 55 / 97 | 32 / 28 |
+| 7 | 30.2 / 33.2 | 156 / 118 | 49 / 42 | 29.1 / 36.0 | 121 / 102 | 53 / 55 |
+| 9 | 30.5 / 32.4 | 220 / 152 | 52 / 47 | 23.2 / 24.3 | 199 / 142 | 55 / 71 |
+| 12 | 32.6 / 36.1 | 58 / 18 | 54 / 77 | 33.1 / 40.9 | 19 / 3 | 78 / 74 |
+| 13 | 34.3 / 43.2 | 85 / 25 | 50 / 29 | 43.3 / 62.3 | 21 / 2 | 38 / 34 |
+| 14 | 42.7 / 48.1 | 44 / 21 | 30 / 26 | 70.4 / 70.8 | 3 / 2 | 20 / 22 |
+| 17 | 12.7 / 17.9 | 96 / 90 | 170 / 128 | 15.5 / 19.1 | 41 / 24 | 181 / 186 |
+| 19 | 38.4 / 51.5 | 95 / 20 | 32 / 21 | 56.3 / 58.0 | 6 / 6 | 23 / 22 |
+| 21 | 26.7 / 29.7 | 299 / 218 | 43 / 41 | 31.9 / 40.1 | 157 / 157 | 50 / 27 |
+| 22 | 63.3 / 49.0 | 5 / 84 | 18 / 23 | 50.3 / 52.0 | 79 / 60 | 22 / 21 |
+
+Loaded, the branch was ahead on most levels (level 13 34 -> 43 and 43 -> 62, level 19 38 -> 52), within a noise that turned level 22's
+pair around between the passes. Quiet, the two are the same within the noise: the spikes these fixes remove fall past frame 5,400
+(level 13's 5,224 stays inside but costs 21 ms when the machine is idle), grow with the time played (the moby scene) or come once per
+start (the pipelines: the windows above follow the level's load, where most were made). A level 13 run with `RAC2_PIPE_WARM=0` showed
+them again (50 .. 60 ms worst frames on level 4).
+
+### What is still missing for a solid 60
+
+On the quiet machine the 1 % lows at or above 60 on levels 1, 3, 7, 13, 14, 19; under it on 4 (54), 6 (50 .. 57), 9 (55), 12 (49 .. 58),
+21 (42 .. 44), 22 (53 .. 62), 17 (its window holds its load). What holds them, from the same runs' CSVs:
+
+- **The GPU** (levels 6, 21, 22, 4): with the original graphics the game's code is 3 .. 4 ms a vsync on a quiet machine; the slow frames
+  are the GS command buffer's 12 .. 18 ms of GPU time, every other stage waiting for it ("Wait: GPU (command buffer slot)", "Wait: GS
+  threads"). Two observations for the next round: one binary's GPU-bound runs come out in two modes 30 .. 40 % apart (level 22 93 or
+  140 fps, level 14 155 or 220, level 1 129 or 200, back to back), and the GPU clock (`pp_dpm_sclk`, read every 0.25 s through a level
+  22 run) showed about 600 MHz of its 600 / 1,100 / 3,100 MHz throughout, with the power profile `performance` -- whether the APU holds
+  its GPU at the low state while the CPU's threads run, or the file reads wrong on this chip, is worth checking with a tool that reads
+  the clock while playing (`amdgpu_top`). The per-pass cost: `RAC2_GPU_PASSES` (rounds 7 and 8: the sky, the world's ties, the EE's
+  3D).
+- **The game's own loads** (levels 9, 12, 13): after a few idle vsyncs waiting for the disc, one vsync does the work -- `wad_unpack`,
+  the level's code, its VU0 code, the sound's stream commands: 39 .. 60 ms of CPU (level 12 at vsyncs 4,450 and 4,959, level 13 at
+  4,933, level 9 at 4,616; 22 ms quiet). The PS2 drops frames there too; spreading or speeding that work is the next game-thread item.
+- **The machine's load**: with the user's other processes running (load 9 .. 18) the game's thread itself takes 12 .. 19 ms of CPU a
+  vsync on levels 6, 7, 9, 13, 21 (3 .. 4 quiet), and whole-machine stalls of 0.1 .. 2 s happen.
+- `RAC2_GS_DEPTH=2` in the window, paced, is untested.
