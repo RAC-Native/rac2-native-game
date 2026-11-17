@@ -62,6 +62,14 @@ void build_index(std::filesystem::path dir) {
     paths.push_back(dir / "gadgets" / "gadgets.mrpm");
     size_t packets = 0;
     std::error_code ec;
+    // (0.1: solid 60; RAC2_MRP_MOBYS_KEEP, 1 by default) every file's classes kept as read here, on this thread: a part first seen in
+    // play once read its whole file on the game's thread (part_of: 1 .. 3 MB parsed, 7 .. 11 ms of it in page faults, level 13 at
+    // vsyncs 4,977 and 5,224); 0: read there when first needed, as before
+    static const bool keep = [] {
+        const char* e = std::getenv("RAC2_MRP_MOBYS_KEEP");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    std::map<uint16_t, std::vector<formats::MobyClass>> kept;
     for (const auto& p : paths) {
         if (!std::filesystem::is_regular_file(p, ec)) continue;
         std::vector<formats::MobyClass> cs;
@@ -76,7 +84,9 @@ void build_index(std::filesystem::path dir) {
                 g_index.emplace(fnv(v.data(), v.size()), Ref{file, static_cast<uint16_t>(c), static_cast<uint16_t>(k)});
                 ++packets;
             }
+        if (keep) kept[file] = std::move(cs);
     }
+    g_loaded = std::move(kept);  // (before g_ready: the game's thread reads it only after)
     std::fprintf(stderr, "[mrp-mobys] the mobys' assets: %zu parts (%zu distinct) from %zu files\n", packets, g_index.size(), g_files.size());
     g_ready.store(true, std::memory_order_release);
 }
