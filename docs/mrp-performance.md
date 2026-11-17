@@ -2078,8 +2078,8 @@ On the loaded machine (load 9 .. 21, five `ovl_oracle`), the branch with `RAC2_G
 Loaded, the branch was ahead on most levels (level 13 34 -> 43 and 43 -> 62, level 19 38 -> 52), within a noise that turned level 22's
 pair around between the passes. Quiet, the two are the same within the noise: the spikes these fixes remove fall past frame 5,400
 (level 13's 5,224 stays inside but costs 21 ms when the machine is idle), grow with the time played (the moby scene) or come once per
-start (the pipelines: the windows above follow the level's load, where most were made). A level 13 run with `RAC2_PIPE_WARM=0` showed
-them again (50 .. 60 ms worst frames on level 4).
+start (the pipelines: the windows above follow the level's load, where most were made). Two level 4 runs with `RAC2_PIPE_WARM=0` showed
+them again (worst frames 50 .. 60 ms, against 32 with it).
 
 ### What is still missing for a solid 60
 
