@@ -20,7 +20,9 @@ Rendering tab (R3; at the next start) or `RAC2_RENDERER=replica`. A settings.ini
   not reset. **Enhanced** applies them. Every addition goes through it (`Settings::graphics`, the `*_applied` values: today
   `ao_applied`), the way rac1-native's `additions_apply` gates them.
 - **Preset**: Low, Medium, High set the rows at once (`Settings::kPresets`); Custom is shown when the rows match none.
-  Stepped from Custom it goes to Medium's neighbours (or Low, with cross).
+  Stepped from Custom it goes to Medium's neighbours.
+- Only left and right change a row: cross changes nothing (a cross pressed to enter a page flipped Graphics to Enhanced
+  unseen). `RAC2_MENU_CROSS_STEPS=1` brings back cross as a step forward.
 
 | Row | Low | Medium | High |
 |---|---|---|---|

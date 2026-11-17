@@ -161,6 +161,10 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
 
 template <int P>
 void GraphicsMenu::step_fn(void* self, int i, int dir) {
+    // cross (dir 0) changes nothing: only left and right step a row, so a cross pressed to "enter" a page or a row does
+    // not flip Graphics to Enhanced or raise the Level of Detail unseen (RAC2_MENU_CROSS_STEPS=1: as before)
+    static const bool cross_steps = std::getenv("RAC2_MENU_CROSS_STEPS") != nullptr && std::getenv("RAC2_MENU_CROSS_STEPS")[0] == '1';
+    if (dir == 0 && !cross_steps) return;
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
     step(m->shown_, m->monitors_, P, i, dir);  // (shown at once; the settings' own at sync)
