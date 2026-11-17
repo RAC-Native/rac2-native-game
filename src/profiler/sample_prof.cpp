@@ -40,6 +40,8 @@ std::atomic<bool> g_started{false};
 std::string g_path;
 timer_t g_timer{};
 std::uint64_t g_from = 0;
+// (RAC2_SAMPLE_VSYNCS=<a>-<b>,<c>,...: only during those vsyncs -- a spike's own; testing)
+std::vector<std::pair<unsigned long long, unsigned long long>> g_only;
 std::atomic<std::uint64_t> g_samples{0}, g_dropped{0};
 volatile bool g_in_handler = false;  // (on_fault: the fault inside the unwinder's walk)
 volatile std::uintptr_t g_at_rip = 0, g_at_rsp = 0;  // (on_fault) where the sample interrupted the thread
@@ -67,6 +69,12 @@ int walk(void** frames) {  // (backtrace's walk, its frames kept as they are fou
 
 void on_signal(int, siginfo_t*, void* ucv) {
     if (vsyncs_total() < g_from) return;
+    if (!g_only.empty()) {
+        const unsigned long long v = vsyncs_total();
+        bool in = false;
+        for (const auto& [a, b] : g_only) in = in || (v >= a && v <= b);
+        if (!in) return;
+    }
     void* frames[kDepth];
     g_at_rip = static_cast<std::uintptr_t>(static_cast<const ucontext_t*>(ucv)->uc_mcontext.gregs[REG_RIP]);
     g_at_rsp = static_cast<std::uintptr_t>(static_cast<const ucontext_t*>(ucv)->uc_mcontext.gregs[REG_RSP]);
@@ -154,6 +162,17 @@ void sample_thread_named(const char* name) {
     g_path = path;
     if (const char* f = std::getenv("RAC2_SAMPLE_FROM")) g_from = std::strtoull(f, nullptr, 10);
     if (const char* f = std::getenv("RAC2_SAMPLE_FAULT_STOP")) g_fault_stop = f[0] == '1';
+    if (const char* f = std::getenv("RAC2_SAMPLE_VSYNCS")) {
+        for (const char* q = f; *q != 0;) {
+            char* e = nullptr;
+            const unsigned long long a = std::strtoull(q, &e, 10);
+            unsigned long long b = a;
+            if (*e == '-') b = std::strtoull(e + 1, &e, 10);
+            g_only.emplace_back(a, b);
+            q = *e == ',' ? e + 1 : e;
+            if (e == q && *q != 0) break;
+        }
+    }
     g_buf.assign(kWords, 0);
     void* warm[4];
     backtrace(warm, 4);  // (the unwinder's library loaded now, not in the handler)

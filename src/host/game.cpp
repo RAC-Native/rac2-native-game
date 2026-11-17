@@ -21,6 +21,9 @@
 #include <runtime/recomp/rc_runtime.h>
 
 #include <algorithm>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 #ifdef __APPLE__
 #include <pthread.h>
 #include <sys/qos.h>
@@ -94,11 +97,49 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     return true;
 }
 
+#if defined(__linux__)
+namespace {
+// (RAC2_VSYNC_RUSAGE=<ms>, testing) a vsync of the game's thread longer than <ms>: its wall time, its CPU time (user, system), its
+// page faults and context switches (voluntary: it waited; involuntary: it was preempted) on stderr -- what a slow vsync waited for
+struct VsyncRusage {
+    double limit = -1;
+    rusage r0{};
+    std::chrono::steady_clock::time_point t0;
+    VsyncRusage() {
+        static const double lim = [] {
+            const char* e = std::getenv("RAC2_VSYNC_RUSAGE");
+            return e != nullptr ? std::atof(e) : -1.0;
+        }();
+        limit = lim;
+        if (limit < 0) return;
+        getrusage(RUSAGE_THREAD, &r0);
+        t0 = std::chrono::steady_clock::now();
+    }
+    ~VsyncRusage() {
+        if (limit < 0) return;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (ms < limit) return;
+        rusage r1{};
+        getrusage(RUSAGE_THREAD, &r1);
+        auto tv = [](const timeval& a, const timeval& b) { return (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_usec - a.tv_usec) * 1e-3; };
+        std::fprintf(stderr, "[vsync-rusage] vsync %llu: %.2f ms, user %.2f, system %.2f; faults major %ld minor %ld; switches voluntary %ld involuntary %ld\n",
+                     static_cast<unsigned long long>(rc::kernel_vsyncs()), ms, tv(r0.ru_utime, r1.ru_utime), tv(r0.ru_stime, r1.ru_stime),
+                     r1.ru_majflt - r0.ru_majflt, r1.ru_minflt - r0.ru_minflt, r1.ru_nvcsw - r0.ru_nvcsw, r1.ru_nivcsw - r0.ru_nivcsw);
+    }
+};
+}  // namespace
+#endif
+
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*), void* arg) {
+#if defined(__linux__)
+    VsyncRusage vsync_rusage;
+#endif
     RAC2_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
+    static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
+    if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
-    if (drawn != nullptr) drawn(arg);
+    if (drawn != nullptr && !async) drawn(arg);
     snd989_stream_vsync();
     running = rc::kernel_frame();
     progress_vsync();
