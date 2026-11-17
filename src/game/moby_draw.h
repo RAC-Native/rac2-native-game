@@ -37,7 +37,10 @@ int lod();
 // a value's scale: 1 at 0, 16^(v / 100) between, 0 (no limit) at 100 (rac1-native's mrp_lod_scale)
 float lod_scale(int v);
 // (the draw loop's hooks: moby_lod.cpp)
-void moby_lod_begin();
+void moby_lod_begin(std::uint32_t a3, std::uint32_t cur, std::uint32_t limit);
+void moby_lod_end(std::uint32_t cur);
+// (the near-end check's: the last moby pass's cursor at its start, its scaled mobys' bytes)
+void moby_lod_last_pass(std::uint32_t& start, std::uint32_t& scaled_bytes);
 void moby_lod_dist(rc::Ctx& c);
 void moby_lod_test(rc::Ctx& c);
 void moby_lod_out(rc::Ctx& c);
