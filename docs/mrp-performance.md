@@ -2083,6 +2083,9 @@ them again (worst frames 50 .. 60 ms, against 32 with it).
 
 ### What is still missing for a solid 60
 
+(Uncapped. Paced to 60, as the player plays, levels 4, 6, 21 and 22 lose no slot: "What the player gets", below, supersedes this list
+for the GPU.)
+
 On the quiet machine the 1 % lows at or above 60 on levels 1, 3, 7, 13, 14, 19; under it on 4 (54), 6 (50 .. 57), 9 (55), 12 (49 .. 58),
 21 (42 .. 44), 22 (53 .. 62), 17 (its window holds its load). What holds them, from the same runs' CSVs:
 
@@ -2153,10 +2156,22 @@ uncapped rate's own (the GPU kept busy, every frame queued behind the last); pac
   vsyncs whose game code is near zero, waiting for the disc;
 - **level 17 after that load**: vsyncs 4,488 .. 4,491 take 27 .. 32 ms of GPU, then 15 .. 17 for a few. `RAC2_GPU_PASSES=1` there: the
   same draws, vertices and fragments as at 4,494 (6.5 ms), every pass 4 .. 6 times slower, a full-screen copy 1.43 ms against 0.29;
-  the GPU's clock 3,100 MHz and VRAM / GTT unchanged through it. Not found: no other level's load is followed by it (levels 7, 9, 12:
+  the GPU's clock 3,100 MHz through it. The device's VRAM and GTT read a constant 172 / 13 MB through the whole run, so those counters
+  do not follow the game's own allocations and rule nothing out: targets made again at that load (`RAC2_IMAGE_STATS` counted 133.6 MB of
+  kind-5 and 66.8 MB of kind-6 images in the run, not placed in time) and their memory's residency stay the suspects. Not found: no other level's load is followed by it (levels 7, 9, 12:
   their GPU at its usual 7 .. 13 ms from the first frame drawn);
 - **level 14 at 5,187**: one 551 ms frame with no stage busy (a stall of the whole process); two more runs: no slot missed.
 
 Frames over 17.5 ms that miss no slot are vsyncs 1 .. 3 ms late that the next caught up; with V-Sync in the window such a picture still
-shows a refresh late, so they are the count to watch (0 .. 10 a level). Not measured here: the window itself (its present, the
-compositor), which these headless runs leave out.
+shows a refresh late, so they are the count to watch (0 .. 10 a level). By their stages (the CSV's game code, its wait for the GS
+threads, the GPU), outside the loads above: levels 1, 2, 4, 5, 9, 14, 20 -- all of theirs (1 .. 6 each) -- and most of level 3's are
+the pacing itself: the game's code 3 .. 8 ms, no wait, the GPU 2 .. 8 ms, yet the vsync 17.6 .. 19.3 ms, the sleep to the slot (to
+0.5 ms before it, then yielding) waking 1 .. 2.6 ms late. The window's game thread paces with the same code (`GameThread::run`, when it
+does not follow the display's ticks), so that is real for a player at a 60 cap; a shorter sleep and a longer spin would trade CPU (on
+an APU: power) for it. The rest: the game's code over a slot once or twice (level 3 at 4,398, 18 ms; level 6 at 4,760 .. 4,761, 20 .. 21
+ms; level 16 at 4,585, 18 ms), a GS wait (level 6 at 4,764, level 8 at 4,396 .. 4,397).
+
+Conditions: the desktop held about 172 MB of VRAM today (gnome-shell and Chrome held 1.4 .. 1.5 GB in every earlier round), and the
+slow mode of the earlier uncapped runs -- level 22 at 93 fps with a 10 ms GPU median, against 142 fps and 6 today -- did not occur. In
+that mode level 22's 17 .. 18 ms GPU frames would miss slots at 60 too; levels 22, 6 and 21 paced again with the desktop in its usual
+use is the check left. Not measured here: the window itself (its present, the compositor), which these headless runs leave out.
