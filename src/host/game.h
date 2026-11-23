@@ -6,6 +6,7 @@
 #include "formats/iso9660.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -30,6 +31,10 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
 // when the display is off), the game run to its next vsync. `running` false: the game exited. `drawn` (when set) is
 // called once the GS threads have drawn the vsync before (its picture published), before the game's code runs.
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*) = nullptr, void* arg = nullptr);
+
+// The pacing's spin before a vsync's slot (RAC2_PACE_SPIN_US, microseconds, 500 by default): the clock's pacing sleeps to that
+// much before the slot, then yields to it -- a sleep alone wakes late. 0.1: solid 60
+std::chrono::nanoseconds pace_spin_us();
 
 // The game on a thread of its own, paced to the PS2's 59.94 vsyncs a second (slower when the host cannot keep up), or to
 // the display's refresh (display_tick):

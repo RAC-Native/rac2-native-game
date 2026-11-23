@@ -191,6 +191,14 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
     return shown;
 }
 
+std::chrono::nanoseconds pace_spin_us() {
+    static const long us = [] {
+        const char* e = std::getenv("RAC2_PACE_SPIN_US");
+        return e != nullptr && *e != 0 ? std::max(0L, std::atol(e)) : 500L;
+    }();
+    return std::chrono::microseconds(us);
+}
+
 GameThread::~GameThread() {
     stop_ = true;
     if (thread_.joinable()) thread_.join();
@@ -258,6 +266,7 @@ void GameThread::run() {
     const auto period = std::chrono::nanoseconds(1000000000LL / 60);  // 1 / 60.0 s
     auto next = clock::now();
     const bool stats = std::getenv("RAC2_PACE_STATS") != nullptr;
+    const auto spin = pace_spin_us();
     int st_n = 0, st_late = 0, st_resync = 0, st_ticks = 0, st_untimed = 0;
     auto st_t0 = next;
     std::vector<std::uint32_t> pic;
@@ -355,7 +364,7 @@ void GameThread::run() {
             continue;
         }
         RAC2_PROF_ZONE(kGamePacing);
-        if (next - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next - std::chrono::microseconds(500));
+        if (next - now > spin * 2) std::this_thread::sleep_until(next - spin);
         while (clock::now() < next) std::this_thread::yield();
     }
     rc::gpu_stop();  // (the GS thread done before the backend goes)

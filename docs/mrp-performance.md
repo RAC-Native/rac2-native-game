@@ -2173,14 +2173,34 @@ uncapped rate's own (the GPU kept busy, every frame queued behind the last); pac
 
 Frames over 17.5 ms that miss no slot are vsyncs 1 .. 3 ms late that the next caught up; with V-Sync in the window such a picture still
 shows a refresh late, so they are the count to watch (0 .. 10 a level). By their stages (the CSV's game code, its wait for the GS
-threads, the GPU), outside the loads above: levels 1, 2, 4, 5, 9, 14, 20 -- all of theirs (1 .. 6 each) -- and most of level 3's are
-the pacing itself: the game's code 3 .. 8 ms, no wait, the GPU 2 .. 8 ms, yet the vsync 17.6 .. 19.3 ms, the sleep to the slot (to
-0.5 ms before it, then yielding) waking 1 .. 2.6 ms late. The window's game thread paces with the same code (`GameThread::run`, when it
-does not follow the display's ticks), so that is real for a player at a 60 cap; a shorter sleep and a longer spin would trade CPU (on
-an APU: power) for it. The rest: the game's code over a slot once or twice (level 3 at 4,398, 18 ms; level 6 at 4,760 .. 4,761, 20 .. 21
+threads, the GPU), outside the loads above: levels 1, 2, 4, 5, 9, 14, 20 -- all of theirs (1 .. 6 each) -- and most of level 3's show
+the game's code 3 .. 8 ms, no wait, the GPU 2 .. 8 ms, yet the vsync 17.6 .. 19.3 ms: time spent outside every zone, between the
+vsync's end and its slot. That was put on the pacing's sleep waking late; measured since (2026-11-24, below), it is not the pacing.
+The rest: the game's code over a slot once or twice (level 3 at 4,398, 18 ms; level 6 at 4,760 .. 4,761, 20 .. 21
 ms; level 16 at 4,585, 18 ms), a GS wait (level 6 at 4,764, level 8 at 4,396 .. 4,397).
 
 Conditions: the desktop held about 172 MB of VRAM today (gnome-shell and Chrome held 1.4 .. 1.5 GB in every earlier round), and the
 slow mode of the earlier uncapped runs -- level 22 at 93 fps with a 10 ms GPU median, against 142 fps and 6 today -- did not occur. In
 that mode level 22's 17 .. 18 ms GPU frames would miss slots at 60 too; levels 22, 6 and 21 paced again with the desktop in its usual
 use is the check left. Not measured here: the window itself (its present, the compositor), which these headless runs leave out.
+
+**The pacing measured (2026-11-24).** `rac2-boot` now counts, at the end, how late the pacing's sleep woke past its target and how
+late the yielding left the slot; `RAC2_PACE_SPIN_US` (the window's game thread and `rac2-boot` alike; 500 by default, as before) sets
+how long before the slot the sleep ends. Levels 1 and 20, paced as above, 11 runs (load 2 .. 8, no `ovl_oracle`):
+
+| | runs | frames over 17.5 ms (4,201 .. 5,400) | the sleep woke over 1 ms late | the yield left the slot over 0.5 ms late |
+|---|---|---|---|---|
+| 500 us (default), interleaved | 4 | 0, 12, 5, 1 | once (over 4 ms; that run) | -- (not yet counted) |
+| 2,000 us, interleaved | 4 | 1, 2, 0, 0 | never | -- |
+| 500 us, again | 3 | 1, 0, 0 | never | never |
+
+The sleep wakes 0.5 .. 1 ms past its target up to ~80 times in 1,800 vsyncs and never reaches the slot (the 0.5 ms spin covers it);
+the yield never left a slot late. The 12 of the second run sit in vsyncs 4,903 .. 4,993, where the MRP reader (15 .. 20 ms) and the
+drawing (8 .. 16 ms) slowed with the GPU's clock down to 2,638 MHz -- the machine, not the pacing. So the default stays; the late
+frames counted on 2026-11-23 were mostly the machine's load (other sessions' builds, load 4 .. 8). On a quieter machine levels 1 and 20
+paced lose 0 .. 1 frames to 17.5 ms in 1,200.
+
+**Whole-process stalls.** Level 20 at 4,896 (266 ms) is the same as level 14's 551 ms at 5,187: no stage busy, and the hwmon thread's
+100 ms samples also stopped for 380 .. 590 ms -- every thread of the process held at once. Both came with other work on the machine
+starting or ending (a container started by another session's work about a second later; a 5 s, 346 MB process' scope ending 0.3 s
+before), two in about 35 paced runs. Nothing in the game's code; not something the game can fix.
