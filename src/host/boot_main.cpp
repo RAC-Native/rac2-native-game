@@ -116,6 +116,8 @@ int main(int argc, char** argv) {
     const auto period = std::chrono::duration_cast<pace_clock::duration>(std::chrono::duration<double>(1001.0 / 60000.0));
     auto next = pace_clock::now();
     uint64_t pace_late = 0, pace_resync = 0;
+    const auto pace_spin = rac2::host::pace_spin_us();
+    uint64_t pace_over[4] = {}, pace_past[3] = {};
     // (testing) RAC2_HWMON_LOG=<file>: ten times a second the GPU's clock and the APU's power (the amdgpu hwmon's freq1_input, power1_average)
     // and the device's VRAM and GTT in use, with the vsync, from a thread of its own -- a slow frame at a low clock is the power limit, at the full clock the content
     std::atomic<bool> hwmon_stop{false};
@@ -162,8 +164,16 @@ int main(int argc, char** argv) {
                 ++pace_late;
                 if (now > next + period / 2) next = now, ++pace_resync;
             } else {
-                if (next - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next - std::chrono::microseconds(500));
+                if (next - now > pace_spin * 2) {
+                    std::this_thread::sleep_until(next - pace_spin);
+                    // (the sleep's overshoot past its target: 0.5, 1, 2, 4 ms and more)
+                    const auto over = pace_clock::now() - (next - pace_spin);
+                    for (int b = 0; b < 4 && over > std::chrono::microseconds(500 << b); ++b) ++pace_over[b];
+                }
                 while (pace_clock::now() < next) std::this_thread::yield();
+                // (the yield past the slot: 0.5, 1, 2 ms and more)
+                const auto past = pace_clock::now() - next;
+                for (int b = 0; b < 3 && past > std::chrono::microseconds(500 << b); ++b) ++pace_past[b];
             }
         }
         rac2::prof::frame_mark();
@@ -195,8 +205,11 @@ int main(int argc, char** argv) {
         if (!running) {
             hwmon_stop.store(true);
             if (hwmon_thread.joinable()) hwmon_thread.join();
-            if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again)\n",
-                                   static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync));
+            if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again); the sleep %lld us before the slot woke over 0.5 / 1 / 2 / 4 ms late %llu / %llu / %llu / %llu times, the yield left the slot over 0.5 / 1 / 2 ms late %llu / %llu / %llu times\n",
+                                   static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync),
+                                   static_cast<long long>(pace_spin.count() / 1000), static_cast<unsigned long long>(pace_over[0]), static_cast<unsigned long long>(pace_over[1]),
+                                   static_cast<unsigned long long>(pace_over[2]), static_cast<unsigned long long>(pace_over[3]),
+                                   static_cast<unsigned long long>(pace_past[0]), static_cast<unsigned long long>(pace_past[1]), static_cast<unsigned long long>(pace_past[2]));
             std::printf("rac2-boot: the game exited at vsync %llu\n", static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()));
             rac2::rc::gpu_stop();
             rac2::vu0::fallback_report();
@@ -209,8 +222,11 @@ int main(int argc, char** argv) {
     }
     hwmon_stop.store(true);
     if (hwmon_thread.joinable()) hwmon_thread.join();
-    if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again)\n",
-                           static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync));
+    if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again); the sleep %lld us before the slot woke over 0.5 / 1 / 2 / 4 ms late %llu / %llu / %llu / %llu times, the yield left the slot over 0.5 / 1 / 2 ms late %llu / %llu / %llu times\n",
+                           static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync),
+                                   static_cast<long long>(pace_spin.count() / 1000), static_cast<unsigned long long>(pace_over[0]), static_cast<unsigned long long>(pace_over[1]),
+                                   static_cast<unsigned long long>(pace_over[2]), static_cast<unsigned long long>(pace_over[3]),
+                                   static_cast<unsigned long long>(pace_past[0]), static_cast<unsigned long long>(pace_past[1]), static_cast<unsigned long long>(pace_past[2]));
     std::printf("rac2-boot: %d vsyncs\n", frames);
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::mrp::tfrag_check_report();
