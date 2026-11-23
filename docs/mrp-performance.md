@@ -1927,6 +1927,15 @@ Level 17, `RAC2_LOD=100`, lavapipe, 2560 x 720, to 6,010:
 | per-moby estimate and backstop (committed) | 6,010 | 0 | 0 | 77 KB | 7 passes |
 | `RAC2_LOD=0` | 6,010 | 0 | 0 | – | – |
 
+The one real-GPU run the user allowed (2026-11-23, polish 008ced7's build, 5120 x 1440, `RAC2_STALL_DUMP=20`): level 17 at
+`RAC2_LOD=100` to 6,010 in 26 s, the guard silent, no `[moby-pass]` line, at least 77 KB left before the limit, the backstop
+stopping 7 passes (the same counts as on lavapipe: the moby pass is the same on both), nothing from amdgpu in the kernel's log,
+GTT and VRAM the same before and after (80 MB, 254 MB).
+
+L1, L7 and L22 at `RAC2_LOD=100` on the real GPU to 4,500: the guard silent, no `[moby-pass]` line. At `RAC2_LOD=0` against polish
+6d7fe3d: EE memory the same on L1, L7 and L22 at vsync 3,000, 3,600 and 3,900; the 15 pictures (3,000 to 4,200, every 300) the same
+to the pixel.
+
 **`RAC2_GIF_CHAIN_END` stays on, as a safety net.** What it caught was a symptom: an IMAGE tag left without its texels because the
 uploads' list had been overwritten past the buffer's end. With the budget it does not fire.
 
