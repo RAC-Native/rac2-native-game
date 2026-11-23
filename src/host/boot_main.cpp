@@ -29,7 +29,11 @@
 #include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_prof.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -103,7 +107,64 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> picture;
     int pw = 0, ph = 0;
     rac2::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
+    // (testing) RAC2_BOOT_PACE=<vsync>: from that vsync on (1: all), each vsync paced to 1/59.94 s as the window's game thread paces it (GameThread::run: the next slot
+    // slept to; a vsync more than half a slot late starts the slots again from now) -- what a player at 60 gets, not the uncapped rate.
+    // The frames a second the profiler prints are then at most 59.94; a vsync over its slot shows as a longer host frame.
+    using pace_clock = std::chrono::steady_clock;
+    const int pace_from = std::getenv("RAC2_BOOT_PACE") != nullptr ? std::atoi(std::getenv("RAC2_BOOT_PACE")) : 0;
+    const bool pace = pace_from > 0;
+    const auto period = std::chrono::duration_cast<pace_clock::duration>(std::chrono::duration<double>(1001.0 / 60000.0));
+    auto next = pace_clock::now();
+    uint64_t pace_late = 0, pace_resync = 0;
+    // (testing) RAC2_HWMON_LOG=<file>: ten times a second the GPU's clock and the APU's power (the amdgpu hwmon's freq1_input, power1_average)
+    // with the vsync, from a thread of its own -- a slow frame at a low clock is the power limit, at the full clock the content
+    std::atomic<bool> hwmon_stop{false};
+    std::thread hwmon_thread;
+    if (const char* hw = std::getenv("RAC2_HWMON_LOG"); hw != nullptr && *hw != 0) {
+        std::string freq, power;
+        std::error_code ec;
+        for (const auto& card : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+            const std::filesystem::path h = card.path() / "device" / "hwmon";
+            if (!std::filesystem::is_directory(h, ec) || card.path().filename().string().find('-') != std::string::npos) continue;
+            for (const auto& m : std::filesystem::directory_iterator(h, ec))
+                if (std::filesystem::exists(m.path() / "freq1_input", ec)) freq = (m.path() / "freq1_input").string(), power = (m.path() / "power1_average").string();
+            if (!freq.empty()) break;
+        }
+        hwmon_thread = std::thread([path = std::string(hw), freq, power, &hwmon_stop] {
+            std::FILE* out = std::fopen(path.c_str(), "w");
+            if (out == nullptr) return;
+            std::fprintf(out, "seconds,vsync,sclk_mhz,power_w\n");
+            auto read = [](const std::string& f) -> double {
+                std::FILE* in = f.empty() ? nullptr : std::fopen(f.c_str(), "r");
+                if (in == nullptr) return -1;
+                double v = -1;
+                if (std::fscanf(in, "%lf", &v) != 1) v = -1;
+                std::fclose(in);
+                return v;
+            };
+            const auto t0 = std::chrono::steady_clock::now();
+            while (!hwmon_stop.load()) {
+                const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                std::fprintf(out, "%.2f,%llu,%.0f,%.1f\n", sec, static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()), read(freq) / 1e6, read(power) / 1e6);
+                std::fflush(out);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            std::fclose(out);
+        });
+    }
     for (int f = 0; f < frames; ++f) {
+        if (pace && f + 1 < pace_from) next = pace_clock::now();
+        if (pace && f + 1 >= pace_from) {
+            next += period;
+            auto now = pace_clock::now();
+            if (now > next) {
+                ++pace_late;
+                if (now > next + period / 2) next = now, ++pace_resync;
+            } else {
+                if (next - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next - std::chrono::microseconds(500));
+                while (pace_clock::now() < next) std::this_thread::yield();
+            }
+        }
         rac2::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
@@ -131,6 +192,10 @@ int main(int argc, char** argv) {
         static const bool chain = std::getenv("RAC2_VU0_CHAIN") != nullptr;  // testing: the VU0 state's hash chain, every 100 vsyncs
         if (chain && f % 100 == 99) std::printf("rac2-boot: vsync %d vu0 chain %016llx\n", f + 1, static_cast<unsigned long long>(rac2::vu0::chain_hash()));
         if (!running) {
+            hwmon_stop.store(true);
+            if (hwmon_thread.joinable()) hwmon_thread.join();
+            if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again)\n",
+                                   static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync));
             std::printf("rac2-boot: the game exited at vsync %llu\n", static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()));
             rac2::rc::gpu_stop();
             rac2::vu0::fallback_report();
@@ -141,6 +206,10 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
+    hwmon_stop.store(true);
+    if (hwmon_thread.joinable()) hwmon_thread.join();
+    if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again)\n",
+                           static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync));
     std::printf("rac2-boot: %d vsyncs\n", frames);
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::mrp::tfrag_check_report();
