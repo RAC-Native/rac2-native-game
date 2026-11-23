@@ -2092,16 +2092,17 @@ them again (worst frames 50 .. 60 ms, against 32 with it).
 
 ### What is still missing for a solid 60
 
+(Uncapped. Paced to 60, as the player plays, levels 4, 6, 21 and 22 lose no slot: "What the player gets", below, supersedes this list
+for the GPU.)
+
 On the quiet machine the 1 % lows at or above 60 on levels 1, 3, 7, 13, 14, 19; under it on 4 (54), 6 (50 .. 57), 9 (55), 12 (49 .. 58),
 21 (42 .. 44), 22 (53 .. 62), 17 (its window holds its load). What holds them, from the same runs' CSVs:
 
 - **The GPU** (levels 6, 21, 22, 4): with the original graphics the game's code is 3 .. 4 ms a vsync on a quiet machine; the slow frames
   are the GS command buffer's 12 .. 18 ms of GPU time, every other stage waiting for it ("Wait: GPU (command buffer slot)", "Wait: GS
   threads"). Two observations for the next round: one binary's GPU-bound runs come out in two modes 30 .. 40 % apart (level 22 93 or
-  140 fps, level 14 155 or 220, level 1 129 or 200, back to back), and the GPU clock (`pp_dpm_sclk`, read every 0.25 s through a level
-  22 run) showed about 600 MHz of its 600 / 1,100 / 3,100 MHz throughout, with the power profile `performance` -- whether the APU holds
-  its GPU at the low state while the CPU's threads run, or the file reads wrong on this chip, is worth checking with a tool that reads
-  the clock while playing (`amdgpu_top`). The per-pass cost: `RAC2_GPU_PASSES` (rounds 7 and 8: the sky, the world's ties, the EE's
+  140 fps, level 14 155 or 220, level 1 129 or 200, back to back), and `pp_dpm_sclk` read about 600 MHz through a level 22 run. That reading is wrong on this chip: the amdgpu hwmon (`freq1_input`)
+  gives 2,976 .. 3,100 MHz in play (next section). The per-pass cost: `RAC2_GPU_PASSES` (rounds 7 and 8: the sky, the world's ties, the EE's
   3D).
 - **The game's own loads** (levels 9, 12, 13): after a few idle vsyncs waiting for the disc, one vsync does the work -- `wad_unpack`,
   the level's code, its VU0 code, the sound's stream commands: 39 .. 60 ms of CPU (level 12 at vsyncs 4,450 and 4,959, level 13 at
@@ -2109,3 +2110,77 @@ On the quiet machine the 1 % lows at or above 60 on levels 1, 3, 7, 13, 14, 19; 
 - **The machine's load**: with the user's other processes running (load 9 .. 18) the game's thread itself takes 12 .. 19 ms of CPU a
   vsync on levels 6, 7, 9, 13, 21 (3 .. 4 quiet), and whole-machine stalls of 0.1 .. 2 s happen.
 - `RAC2_GS_DEPTH=2` in the window, paced, is untested.
+
+### What the player gets: paced to 59.94 Hz (2026-11-23)
+
+Every number above came from uncapped runs, which measure how fast the pipeline can go, not what a player at 60 sees. `rac2-boot`
+now paces like the window's game thread (`RAC2_BOOT_PACE=<vsync>`: from that vsync each vsync waits for its 1/59.94 s slot, a vsync
+more than half a slot late starts the slots again; the late vsyncs counted at the end) and logs the GPU's clock, the APU's power and the
+device's VRAM and GTT ten times a second (`RAC2_HWMON_LOG=<file>`: the amdgpu hwmon's `freq1_input`, `power1_average`). One level 22
+run unpaced and one paced: their behaviour traces the same over 5,410 frames (pacing changes the wall clock only), 141.9 fps at 3,100
+MHz and 41 W unpaced against 59.9 fps at 2,976 .. 3,100 MHz paced.
+
+Every level paced from vsync 3,600, frames 4,201 .. 5,400 (Aranos: no warp, 6,001 .. 6,600 paced from 5,400; level 17: 4,101 .. 4,500,
+the stop rule; level 18 left out, as in the tours), 5120 x 1440, the original graphics, polish 008ced7 (this branch), a quiet machine
+(no `ovl_oracle`, the load in the last column). Over 17.5 ms: a vsync later than its slot (a picture shown a refresh late); over 34
+ms: two refreshes; slots missed: the window's slots the run took past its vsyncs; GPU over 16 ms: vsyncs whose GS command buffer took
+longer than a slot (the window's own picture and UI not counted, so a margin); the clock: mean (lowest) in the window.
+
+| level | frames | over 17.5 ms | over 34 ms | slots missed | GPU over 16 ms | GPU median, ms | GPU clock, MHz | power, W | load |
+|---|---|---|---|---|---|---|---|---|---|
+| Aranos (boot) | 600 | 0 | 0 | 0 | 0 | 2.7 | 3100 (3100) | 36.7 | 4.31 |
+| 1 | 1200 | 6 | 0 | 0 | 0 | 4.5 | 3083 (3016) | 46.9 | 4.39 |
+| 2 | 1200 | 4 | 0 | 0 | 0 | 2.9 | 3011 (2825) | 50.5 | 4.68 |
+| 3 | 1200 | 9 | 0 | 1 | 0 | 4.9 | 3079 (3002) | 48.2 | 6.35 |
+| 4 | 1200 | 1 | 0 | 0 | 0 | 6.4 | 3053 (2934) | 48.8 | 7.44 |
+| 5 | 1200 | 1 | 0 | 0 | 0 | 4.4 | 2926 (2819) | 54.1 | 7.90 |
+| 6 | 1200 | 3 | 0 | 0 | 0 | 6.4 | 2952 (2785) | 52.6 | 7.40 |
+| 7 | 1200 | 3 | 1 | 3 | 0 | 4.7 | 3090 (3043) | 45.6 | 7.91 |
+| 8 | 1200 | 4 | 0 | 1 | 0 | 5.0 | 3069 (2994) | 46.1 | 6.56 |
+| 9 | 1200 | 8 | 2 | 5 | 0 | 5.2 | 3083 (3041) | 44.6 | 5.99 |
+| 10 | 1200 | 0 | 0 | 0 | 0 | 6.2 | 2981 (2909) | 48.7 | 5.75 |
+| 11 | 1200 | 0 | 0 | 0 | 0 | 5.1 | 3095 (2940) | 44.1 | 6.92 |
+| 12 | 1200 | 3 | 2 | 9 | 0 | 4.5 | 3022 (2926) | 44.4 | 6.47 |
+| 13 | 1200 | 2 | 0 | 1 | 0 | 4.1 | 3076 (2849) | 42.7 | 5.93 |
+| 14 | 1200 | 2 | 1 | 32 | 0 | 5.0 | 3100 (3100) | 37.8 | 5.59 |
+| 15 | 1200 | 0 | 0 | 0 | 0 | 3.8 | 3100 (3100) | 40.3 | 4.30 |
+| 16 | 1200 | 1 | 0 | 0 | 0 | 3.8 | 3100 (3100) | 37.3 | 3.40 |
+| 17 | 399 | 10 | 2 | 6 | 5 | 3.2 | 3100 (3100) | 30.8 | 2.69 |
+| 19 | 1200 | 0 | 0 | 0 | 0 | 5.0 | 3078 (2995) | 43.9 | 2.56 |
+| 20 | 1200 | 7 | 0 | 1 | 0 | 4.5 | 3070 (2924) | 44.0 | 4.47 |
+| 21 | 1200 | 0 | 0 | 0 | 0 | 4.6 | 3100 (3100) | 32.8 | 5.40 |
+| 22 | 1200 | 0 | 0 | 0 | 0 | 6.0 | 3046 (2844) | 38.9 | 3.53 |
+| 23 | 1200 | 0 | 0 | 0 | 0 | 5.5 | 3093 (2985) | 40.0 | 3.46 |
+| 24 | 1200 | 0 | 0 | 0 | 0 | 5.8 | 3071 (2931) | 37.3 | 4.42 |
+| 25 | 1200 | 0 | 0 | 0 | 0 | 4.5 | 3060 (2900) | 41.5 | 4.13 |
+| 26 | 1200 | 0 | 0 | 0 | 1 | 5.1 | 3100 (3088) | 31.7 | 4.70 |
+
+At 60, 21 of the 25 levels lose at most one slot in 1,200 frames, and no level is GPU-bound: the GPU's median is 2.7 .. 6.4 ms a
+vsync and no vsync of levels 1 .. 26 but 17 and 26 (five and one) takes it over 16 ms; its clock stays at 2,785 .. 3,100 MHz, the power
+at 31 .. 54 W, so the power limit is not reached at 60. The 1 % lows of 42 .. 56 the uncapped runs gave levels 4, 6, 21, 22 were the
+uncapped rate's own (the GPU kept busy, every frame queued behind the last); paced, those four lose no slot. What does miss a slot:
+
+- **the game's own loads** (out of scope: the PS2 drops frames there too): level 12 at vsyncs 4,450 (138 ms) and 4,959 (45 ms), level 9
+  at 4,616 (71) and 5,263 (50), level 7 at 5,294 (61) and 4,604 (24), level 17 at 4,483 (57), level 3 at 4,558 (29) -- each after a few
+  vsyncs whose game code is near zero, waiting for the disc;
+- **level 17 after that load**: vsyncs 4,488 .. 4,491 take 27 .. 32 ms of GPU, then 15 .. 17 for a few. `RAC2_GPU_PASSES=1` there: the
+  same draws, vertices and fragments as at 4,494 (6.5 ms), every pass 4 .. 6 times slower, a full-screen copy 1.43 ms against 0.29;
+  the GPU's clock 3,100 MHz through it. The device's VRAM and GTT read a constant 172 / 13 MB through the whole run, so those counters
+  do not follow the game's own allocations and rule nothing out: targets made again at that load (`RAC2_IMAGE_STATS` counted 133.6 MB of
+  kind-5 and 66.8 MB of kind-6 images in the run, not placed in time) and their memory's residency stay the suspects. Not found: no other level's load is followed by it (levels 7, 9, 12:
+  their GPU at its usual 7 .. 13 ms from the first frame drawn);
+- **level 14 at 5,187**: one 551 ms frame with no stage busy (a stall of the whole process); two more runs: no slot missed.
+
+Frames over 17.5 ms that miss no slot are vsyncs 1 .. 3 ms late that the next caught up; with V-Sync in the window such a picture still
+shows a refresh late, so they are the count to watch (0 .. 10 a level). By their stages (the CSV's game code, its wait for the GS
+threads, the GPU), outside the loads above: levels 1, 2, 4, 5, 9, 14, 20 -- all of theirs (1 .. 6 each) -- and most of level 3's are
+the pacing itself: the game's code 3 .. 8 ms, no wait, the GPU 2 .. 8 ms, yet the vsync 17.6 .. 19.3 ms, the sleep to the slot (to
+0.5 ms before it, then yielding) waking 1 .. 2.6 ms late. The window's game thread paces with the same code (`GameThread::run`, when it
+does not follow the display's ticks), so that is real for a player at a 60 cap; a shorter sleep and a longer spin would trade CPU (on
+an APU: power) for it. The rest: the game's code over a slot once or twice (level 3 at 4,398, 18 ms; level 6 at 4,760 .. 4,761, 20 .. 21
+ms; level 16 at 4,585, 18 ms), a GS wait (level 6 at 4,764, level 8 at 4,396 .. 4,397).
+
+Conditions: the desktop held about 172 MB of VRAM today (gnome-shell and Chrome held 1.4 .. 1.5 GB in every earlier round), and the
+slow mode of the earlier uncapped runs -- level 22 at 93 fps with a 10 ms GPU median, against 142 fps and 6 today -- did not occur. In
+that mode level 22's 17 .. 18 ms GPU frames would miss slots at 60 too; levels 22, 6 and 21 paced again with the desktop in its usual
+use is the check left. Not measured here: the window itself (its present, the compositor), which these headless runs leave out.
