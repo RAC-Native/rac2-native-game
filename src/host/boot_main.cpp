@@ -36,6 +36,7 @@
 #include <thread>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <string>
 #include <vector>
 
@@ -135,7 +136,38 @@ int main(int argc, char** argv) {
         hwmon_thread = std::thread([path = std::string(hw), freq, power, dev = freq.empty() ? std::string() : std::filesystem::path(freq).parent_path().parent_path().parent_path().string(), &hwmon_stop] {
             std::FILE* out = std::fopen(path.c_str(), "w");
             if (out == nullptr) return;
-            std::fprintf(out, "seconds,vsync,sclk_mhz,power_w,vram_mb,gtt_mb\n");
+            // (the NVIDIA GPU, through NVML when its library is there: the GS's device is the discrete GPU when there is one -- the amdgpu
+            // columns are then the APU's integrated GPU and package; nv_*: the graphics clock, the board's power, its memory in use,
+            // the busy share and the performance state, P0 the fastest)
+            struct NvMem { unsigned long long total, free, used; };
+            struct NvUtil { unsigned gpu, memory; };
+            using NvInit = int (*)();
+            using NvHandle = int (*)(unsigned, void**);
+            using NvClock = int (*)(void*, int, unsigned*);
+            using NvPower = int (*)(void*, unsigned*);
+            using NvMemInfo = int (*)(void*, NvMem*);
+            using NvUtilFn = int (*)(void*, NvUtil*);
+            using NvPstate = int (*)(void*, int*);
+            void* nv = nullptr;
+            NvClock nv_clock = nullptr;
+            NvPower nv_power = nullptr;
+            NvMemInfo nv_mem = nullptr;
+            NvUtilFn nv_util = nullptr;
+            NvPstate nv_pstate = nullptr;
+            if (void* lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL); lib != nullptr) {
+                auto init = reinterpret_cast<NvInit>(dlsym(lib, "nvmlInit_v2"));
+                auto handle = reinterpret_cast<NvHandle>(dlsym(lib, "nvmlDeviceGetHandleByIndex_v2"));
+                if (init != nullptr && handle != nullptr && init() == 0 && handle(0, &nv) == 0) {
+                    nv_clock = reinterpret_cast<NvClock>(dlsym(lib, "nvmlDeviceGetClockInfo"));
+                    nv_power = reinterpret_cast<NvPower>(dlsym(lib, "nvmlDeviceGetPowerUsage"));
+                    nv_mem = reinterpret_cast<NvMemInfo>(dlsym(lib, "nvmlDeviceGetMemoryInfo"));
+                    nv_util = reinterpret_cast<NvUtilFn>(dlsym(lib, "nvmlDeviceGetUtilizationRates"));
+                    nv_pstate = reinterpret_cast<NvPstate>(dlsym(lib, "nvmlDeviceGetPerformanceState"));
+                } else {
+                    nv = nullptr;
+                }
+            }
+            std::fprintf(out, "seconds,vsync,sclk_mhz,power_w,vram_mb,gtt_mb,nv_mhz,nv_w,nv_mem_mb,nv_util,nv_pstate\n");
             auto read = [](const std::string& f) -> double {
                 std::FILE* in = f.empty() ? nullptr : std::fopen(f.c_str(), "r");
                 if (in == nullptr) return -1;
@@ -147,8 +179,20 @@ int main(int argc, char** argv) {
             const auto t0 = std::chrono::steady_clock::now();
             while (!hwmon_stop.load()) {
                 const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-                std::fprintf(out, "%.2f,%llu,%.0f,%.1f,%.0f,%.0f\n", sec, static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()), read(freq) / 1e6, read(power) / 1e6,
+                std::fprintf(out, "%.2f,%llu,%.0f,%.1f,%.0f,%.0f", sec, static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()), read(freq) / 1e6, read(power) / 1e6,
                              read(dev + "/mem_info_vram_used") / 1048576.0, read(dev + "/mem_info_gtt_used") / 1048576.0);
+                unsigned mhz = 0, mw = 0;
+                NvMem mem{};
+                NvUtil util{};
+                int ps = -1;
+                if (nv != nullptr) {
+                    if (nv_clock != nullptr) nv_clock(nv, 0, &mhz);  // (NVML_CLOCK_GRAPHICS)
+                    if (nv_power != nullptr) nv_power(nv, &mw);
+                    if (nv_mem != nullptr) nv_mem(nv, &mem);
+                    if (nv_util != nullptr) nv_util(nv, &util);
+                    if (nv_pstate != nullptr) nv_pstate(nv, &ps);
+                }
+                std::fprintf(out, ",%u,%.1f,%.0f,%u,%d\n", mhz, mw / 1000.0, static_cast<double>(mem.used) / 1048576.0, util.gpu, ps);
                 std::fflush(out);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
