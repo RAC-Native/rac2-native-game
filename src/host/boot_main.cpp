@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     auto next = pace_clock::now();
     uint64_t pace_late = 0, pace_resync = 0;
     // (testing) RAC2_HWMON_LOG=<file>: ten times a second the GPU's clock and the APU's power (the amdgpu hwmon's freq1_input, power1_average)
-    // with the vsync, from a thread of its own -- a slow frame at a low clock is the power limit, at the full clock the content
+    // and the device's VRAM and GTT in use, with the vsync, from a thread of its own -- a slow frame at a low clock is the power limit, at the full clock the content
     std::atomic<bool> hwmon_stop{false};
     std::thread hwmon_thread;
     if (const char* hw = std::getenv("RAC2_HWMON_LOG"); hw != nullptr && *hw != 0) {
@@ -130,10 +130,10 @@ int main(int argc, char** argv) {
                 if (std::filesystem::exists(m.path() / "freq1_input", ec)) freq = (m.path() / "freq1_input").string(), power = (m.path() / "power1_average").string();
             if (!freq.empty()) break;
         }
-        hwmon_thread = std::thread([path = std::string(hw), freq, power, &hwmon_stop] {
+        hwmon_thread = std::thread([path = std::string(hw), freq, power, dev = freq.empty() ? std::string() : std::filesystem::path(freq).parent_path().parent_path().parent_path().string(), &hwmon_stop] {
             std::FILE* out = std::fopen(path.c_str(), "w");
             if (out == nullptr) return;
-            std::fprintf(out, "seconds,vsync,sclk_mhz,power_w\n");
+            std::fprintf(out, "seconds,vsync,sclk_mhz,power_w,vram_mb,gtt_mb\n");
             auto read = [](const std::string& f) -> double {
                 std::FILE* in = f.empty() ? nullptr : std::fopen(f.c_str(), "r");
                 if (in == nullptr) return -1;
@@ -145,7 +145,8 @@ int main(int argc, char** argv) {
             const auto t0 = std::chrono::steady_clock::now();
             while (!hwmon_stop.load()) {
                 const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-                std::fprintf(out, "%.2f,%llu,%.0f,%.1f\n", sec, static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()), read(freq) / 1e6, read(power) / 1e6);
+                std::fprintf(out, "%.2f,%llu,%.0f,%.1f,%.0f,%.0f\n", sec, static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()), read(freq) / 1e6, read(power) / 1e6,
+                             read(dev + "/mem_info_vram_used") / 1048576.0, read(dev + "/mem_info_gtt_used") / 1048576.0);
                 std::fflush(out);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
