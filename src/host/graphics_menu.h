@@ -10,6 +10,7 @@
 #pragma once
 
 #include "host/settings.h"
+#include "render/gpu_select.h"
 
 #include <initializer_list>
 #include <mutex>
@@ -33,6 +34,22 @@ public:
     // the game's thread.
     bool sync(std::vector<std::string> monitors);
 
+    // (host thread, once, after the renderer's start) the GPU row's values: Automatic, then the devices that can run the renderer
+    // (render::gpu_devices()), and the saved choice placed among them. The row's value at the start is kept: another one
+    // shows "GPU (next start)", as it applies from the next start only.
+    void set_gpus(const std::vector<render::GpuDevice>& devices);
+
+    // a GPU row's value: its text, and the device's full name and UUID (empty: Automatic)
+    struct GpuValue {
+        std::string label, name, uuid;
+    };
+    // the rows' values that are not the settings' own (the rows' text functions)
+    struct Lists {
+        std::vector<std::string> monitors;
+        std::vector<GpuValue> gpus{GpuValue{"Automatic", {}, {}}};
+        int gpu_start = 0;  // (the GPU row's value when the game started)
+    };
+
 private:
     template <int P>
     static void row_fn(void* self, int i, std::string& name, std::string& value);
@@ -48,7 +65,7 @@ private:
     rc::MenuPage pages_[2]{};  // Display, Graphics
     std::mutex m_;
     Settings shown_;  // (the game's thread's copy, sync's)
-    std::vector<std::string> monitors_;
+    Lists lists_;  // (the monitors: sync's; the GPUs: set_gpus')
     std::vector<Step> steps_;  // the player's, for sync
 };
 

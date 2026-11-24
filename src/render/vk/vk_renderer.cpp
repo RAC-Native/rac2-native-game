@@ -1,5 +1,6 @@
 // The Vulkan backend of the renderer: instance, device, swapchain, frames in flight, the test pipeline.
 #include "render/vk/vk_renderer.h"
+#include "render/gpu_select.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
 #include "profiler/stall_dump.h"
@@ -143,6 +144,11 @@ private:
 
     bool create_instance(std::string& error);
     bool pick_device(std::string& error);
+    // (pick_device's) the device chosen is the one asked for (RAC2_GPU, the GPU row); its index among the instance's; the devices
+    // whose vkCreateDevice failed (a second pick leaves them out)
+    bool chose_wanted_ = false;
+    int physical_index_ = -1;
+    std::vector<bool> excluded_;
     bool create_device(std::string& error);
     bool create_frames(std::string& error);
     bool create_pipeline(std::string& error);
@@ -256,8 +262,17 @@ VulkanRenderer::~VulkanRenderer() {
 }
 
 bool VulkanRenderer::init(std::string& error) {
-    if (!create_instance(error) || !pick_device(error) || !create_device(error) || !create_frames(error))
-        return false;
+    if (!create_instance(error) || !pick_device(error)) return false;
+    if (!create_device(error)) {
+        // the device chosen (RAC2_GPU, the GPU row) failed: Automatic among the others
+        if (!chose_wanted_ || physical_index_ < 0) return false;
+        std::fprintf(stderr, "[gpu] %s: %s, Automatic instead\n", device_name_.c_str(), error.c_str());
+        excluded_[physical_index_] = true;
+        physical_ = VK_NULL_HANDLE;
+        error.clear();
+        if (!pick_device(error) || !create_device(error)) return false;
+    }
+    if (!create_frames(error)) return false;
     create_swapchain();  // a zero size (window minimised at start) is retried at begin_frame()
     if (!swapchain_) {
         int w = 0, h = 0;
@@ -349,26 +364,52 @@ bool VulkanRenderer::create_instance(std::string& error) {
     return true;
 }
 
+// The device: the player's (RAC2_GPU, else Options > Display > GPU: render/gpu_select.h) when it is there and can run the
+// renderer, else Automatic -- the best device with Vulkan 1.3, swapchain support and one queue family that both draws and
+// presents: a discrete GPU before an integrated one before anything else (software rasterisers). The [gpu] lines say which and why.
 bool VulkanRenderer::pick_device(std::string& error) {
     std::uint32_t n = 0;
     vkEnumeratePhysicalDevices(instance_, &n, nullptr);
     std::vector<VkPhysicalDevice> devices(n);
     vkEnumeratePhysicalDevices(instance_, &n, devices.data());
+    if (excluded_.size() < n) excluded_.resize(n, false);
 
-    // The first device with Vulkan 1.3, swapchain support and one queue family that both draws and presents;
-    // a discrete or integrated GPU is preferred over anything else (software rasterisers).
-    int best_score = -1;
-    for (VkPhysicalDevice pd : devices) {
-        VkPhysicalDeviceProperties props;
-        vkGetPhysicalDeviceProperties(pd, &props);
-        if (props.apiVersion < VK_API_VERSION_1_3) continue;
-
+    struct Cand {
+        std::uint32_t family = 0;
+        int score = -1;  // (-1: cannot run the renderer)
+        bool khr_dynamic_rendering = false;
+        std::string why;  // (why it cannot)
+    };
+    std::vector<GpuDevice> infos(n);
+    std::vector<Cand> cands(n);
+    for (std::uint32_t d = 0; d < n; ++d) {
+        VkPhysicalDevice pd = devices[d];
+        auto idp = vk_struct<VkPhysicalDeviceIDProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES);
+        auto p2 = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+        p2.pNext = &idp;
+        vkGetPhysicalDeviceProperties2(pd, &p2);
+        const VkPhysicalDeviceProperties& props = p2.properties;
+        GpuDevice& info = infos[d];
+        info.name = props.deviceName;
+        info.uuid = gpu_uuid_text(idp.deviceUUID);
+        info.type = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? "discrete"
+                    : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? "integrated"
+                    : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU    ? "virtual"
+                    : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU            ? "cpu"
+                                                                                 : "other";
+        Cand& c = cands[d];
+        if (props.apiVersion < VK_API_VERSION_1_3) {
+            c.why = "it has no Vulkan 1.3";
+            continue;
+        }
         std::uint32_t en = 0;
         vkEnumerateDeviceExtensionProperties(pd, nullptr, &en, nullptr);
         std::vector<VkExtensionProperties> exts(en);
         vkEnumerateDeviceExtensionProperties(pd, nullptr, &en, exts.data());
-        if (!has_extension(exts, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) continue;
-
+        if (!has_extension(exts, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+            c.why = "it has no swapchain";
+            continue;
+        }
         std::uint32_t qn = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, nullptr);
         std::vector<VkQueueFamilyProperties> qf(qn);
@@ -377,19 +418,78 @@ bool VulkanRenderer::pick_device(std::string& error) {
             VkBool32 present = VK_FALSE;
             vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface_, &present);
             if (!(qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !present) continue;
-            int score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 2
-                        : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1
-                                                                                     : 0;
-            if (score > best_score) {
-                best_score = score;
-                physical_ = pd;
-                queue_family_ = i;
-                device_name_ = props.deviceName;
-                khr_dynamic_rendering_ = has_extension(exts, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-            }
+            c.family = i;
+            c.score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 2
+                      : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1
+                                                                                   : 0;
+            c.khr_dynamic_rendering = has_extension(exts, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
             break;
         }
+        if (c.score < 0) c.why = "no queue of it can show the window";
+        info.usable = c.score >= 0 && !excluded_[d];
+        if (c.score >= 0 && excluded_[d]) c.why = "its device could not be made";
     }
+
+    // the device asked for: RAC2_GPU (a part of a name, or a UUID; "auto": Automatic), else the row's (the UUID, then the name)
+    std::string want_text;  // (what was asked, for the log)
+    int want = -1;
+    bool want_absent = false;
+    std::string choice_name, choice_uuid;
+    gpu_choice(choice_name, choice_uuid);
+    if (const char* env = std::getenv("RAC2_GPU"); env != nullptr && *env != '\0') {
+        want_text = std::string("RAC2_GPU=") + env;
+        if (std::strcmp(env, "auto") != 0) {
+            for (std::uint32_t d = 0; d < n && want < 0; ++d)
+                if (infos[d].uuid == env) want = static_cast<int>(d);
+            for (std::uint32_t d = 0; d < n && want < 0; ++d)
+                if (gpu_contains(infos[d].name, env) || gpu_contains(infos[d].uuid, env)) want = static_cast<int>(d);
+            want_absent = want < 0;
+        }
+    } else if (!choice_name.empty() || !choice_uuid.empty()) {
+        want_text = "the GPU row's '" + choice_name + "'";
+        for (std::uint32_t d = 0; d < n && want < 0; ++d)
+            if (!choice_uuid.empty() && infos[d].uuid == choice_uuid) want = static_cast<int>(d);
+        for (std::uint32_t d = 0; d < n && want < 0; ++d)
+            if (!choice_name.empty() && infos[d].name == choice_name) want = static_cast<int>(d);
+        want_absent = want < 0;
+    }
+
+    int chosen = -1;
+    if (want >= 0 && cands[want].score >= 0 && !excluded_[want]) {
+        chosen = want;
+    } else {
+        for (std::uint32_t d = 0; d < n; ++d)
+            if (cands[d].score >= 0 && !excluded_[d] && (chosen < 0 || cands[d].score > cands[chosen].score)) chosen = static_cast<int>(d);
+    }
+    chose_wanted_ = chosen >= 0 && chosen == want;
+    if (chosen >= 0) {
+        physical_ = devices[chosen];
+        physical_index_ = chosen;
+        queue_family_ = cands[chosen].family;
+        device_name_ = infos[chosen].name;
+        khr_dynamic_rendering_ = cands[chosen].khr_dynamic_rendering;
+    }
+
+    {  // the log: every device, the one running, and why
+        std::string line;
+        for (std::uint32_t d = 0; d < n; ++d)
+            line += (d > 0 ? "; " : "") + std::to_string(d) + " " + infos[d].name + " (" + infos[d].type + ", " + infos[d].uuid + ")" +
+                    (static_cast<int>(d) == chosen ? " [chosen]" : cands[d].score < 0 ? " [cannot run the renderer]" : "");
+        std::fprintf(stderr, "[gpu] Vulkan devices: %s\n", n > 0 ? line.c_str() : "none");
+        const char* got = chosen >= 0 ? infos[chosen].name.c_str() : "none";
+        if (chose_wanted_)
+            std::fprintf(stderr, "[gpu] %s: %s\n", want_text.c_str(), got);
+        else if (want_absent)
+            std::fprintf(stderr, "[gpu] %s: not found (not connected), Automatic instead: %s\n", want_text.c_str(), got);
+        else if (want >= 0)
+            std::fprintf(stderr, "[gpu] %s: %s cannot run the renderer (%s), Automatic instead: %s\n", want_text.c_str(), infos[want].name.c_str(),
+                         cands[want].why.c_str(), got);
+        else
+            std::fprintf(stderr, "[gpu] %sAutomatic (the best device that can run the renderer: discrete before integrated): %s\n",
+                         want_text.empty() ? "" : (want_text + ": ").c_str(), got);
+    }
+    gpu_set_devices(infos, chosen);
+
     if (!physical_) {
         error = "no Vulkan 1.3 GPU that can present to the window";
         return false;

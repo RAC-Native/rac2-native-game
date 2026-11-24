@@ -107,6 +107,12 @@ The Windows port has not been run on a Windows machine yet (docs/plan.md, M9).
 The settings and the memory card are in `%APPDATA%\rac2-native\` (instead of `~/.config/rac2-native/` and
 `~/.local/share/rac2-native/`). The Vulkan driver is the GPU's own (its Windows driver).
 
+## The graphics card
+
+On a machine with two GPUs (a laptop's integrated one and a discrete or external card) the game draws on the discrete one.
+Options > Display > GPU chooses another, from the next start; `RAC2_GPU=<part of its name>` (`RAC2_GPU=890m`,
+`RAC2_GPU=4070`) does it for one run. The log's `[gpu]` lines say which card was used and why (docs/graphics.md "GPU").
+
 ## Ratchet & Clank 1's saves
 
 Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds
