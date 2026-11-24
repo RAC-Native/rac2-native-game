@@ -36,7 +36,9 @@
 #include <thread>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
+#if !defined(_WIN32)
+#include <dlfcn.h>  // (NVML for RAC2_HWMON_LOG; not on Windows)
+#endif
 #include <string>
 #include <vector>
 
@@ -154,6 +156,7 @@ int main(int argc, char** argv) {
             NvMemInfo nv_mem = nullptr;
             NvUtilFn nv_util = nullptr;
             NvPstate nv_pstate = nullptr;
+#if !defined(_WIN32)  // (Linux: the NVIDIA columns through NVML; Windows: left empty)
             if (void* lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL); lib != nullptr) {
                 auto init = reinterpret_cast<NvInit>(dlsym(lib, "nvmlInit_v2"));
                 auto handle = reinterpret_cast<NvHandle>(dlsym(lib, "nvmlDeviceGetHandleByIndex_v2"));
@@ -167,6 +170,7 @@ int main(int argc, char** argv) {
                     nv = nullptr;
                 }
             }
+#endif
             std::fprintf(out, "seconds,vsync,sclk_mhz,power_w,vram_mb,gtt_mb,nv_mhz,nv_w,nv_mem_mb,nv_util,nv_pstate\n");
             auto read = [](const std::string& f) -> double {
                 std::FILE* in = f.empty() ? nullptr : std::fopen(f.c_str(), "r");
