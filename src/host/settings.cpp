@@ -80,6 +80,8 @@ void Settings::load() {
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(std::atoi(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
+        else if (std::strcmp(line, "gpu_name") == 0) gpu_name = value;
+        else if (std::strcmp(line, "gpu_uuid") == 0) gpu_uuid = value;
     }
     std::fclose(f);
     // (a file from before the Graphics switch: its ambient occlusion on means the additions were wanted, Enhanced; off, the
@@ -104,6 +106,7 @@ bool Settings::save() const {
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
+    if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     std::fclose(f);
     return true;

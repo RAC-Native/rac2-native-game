@@ -21,6 +21,7 @@
 #include "host/controls.h"
 #include "host/controls_menu.h"
 #include "host/graphics_menu.h"
+#include "render/gpu_select.h"
 #include "host/progress.h"
 #include "render/gs_renderer.h"
 
@@ -651,6 +652,7 @@ int run(const Options& opt) {
     int status = 0;
     {
         std::string error;
+        render::set_gpu_choice(settings.gpu_name, settings.gpu_uuid);  // (Options > Display > GPU; RAC2_GPU wins)
         std::unique_ptr<render::Renderer> renderer = render::create_renderer(api, window, error);
         if (!renderer) {
             std::fprintf(stderr, "rac2-native: %s: %s\n", render::api_name(api), error.c_str());
@@ -726,6 +728,7 @@ int run(const Options& opt) {
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
+            graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
             ControlsMenu controls_menu;            // (Options > PC Controls: the same)
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;

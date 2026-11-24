@@ -27,38 +27,50 @@ const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"}
 const char* const kGraphicsModes[] = {"Original", "Enhanced"};
 const char* const kPresetNames[] = {"Low", "Medium", "High", "Custom"};
 
-// the values made from the settings' own lists and the host's displays
-std::string monitor_text(int v, const std::vector<std::string>& monitors) {
-    if (v < 0 || v >= static_cast<int>(monitors.size())) return "?";
-    std::string s = monitors[v];
+using Lists = GraphicsMenu::Lists;
+
+// the values made from the settings' own lists, the host's displays and the GPUs
+std::string monitor_text(int v, const Lists& l) {
+    if (v < 0 || v >= static_cast<int>(l.monitors.size())) return "?";
+    std::string s = l.monitors[v];
     if (s.size() > 24) s = s.substr(0, 22) + "..";  // (a long name: the row's room)
     return s;
 }
-std::string window_text(int v, const std::vector<std::string>&) {
+std::string window_text(int v, const Lists&) {
     if (v < 0 || v >= Settings::kSizeCount) return "Auto";
     char b[32];
     std::snprintf(b, sizeof b, "%d x %d", Settings::kSizes[v].w, Settings::kSizes[v].h);
     return b;
 }
-std::string scale_text(int v, const std::vector<std::string>&) {
+std::string scale_text(int v, const Lists&) {
     char b[16];  // (the game's font has no '%')
     const int pc = Settings::kRenderScales[std::clamp(v, 0, 6)];
     std::snprintf(b, sizeof b, "x%d.%02d", pc / 100, pc % 100);
     return b;
 }
-std::string fov_text(int v, const std::vector<std::string>&) {
+std::string fov_text(int v, const Lists&) {
     char b[16];  // (the game's font has no '%')
     const int pc = Settings::kFovs[std::clamp(v, 0, Settings::kFovCount - 1)];
     std::snprintf(b, sizeof b, "x%d.%02d", pc / 100, pc % 100);
     return b;
 }
 
+std::string gpu_text(int v, const Lists& l) {
+    if (v <= 0 || v >= static_cast<int>(l.gpus.size())) return "Automatic";
+    std::string s = l.gpus[v].label;
+    if (s.size() > 24) s = s.substr(0, 22) + "..";
+    return s;
+}
+
+const char* const kHelpDisplay = "Window and picture of the PC version.";
+const char* const kHelpGpu = "The GPU changes at the next start.";
+
 struct Option {
     const char* label;
     int Settings::*field;
-    int lo, hi;                 // (the monitors: lo .. the host's count - 1)
+    int lo, hi;                 // (the monitors, the GPUs: lo .. the host's count - 1)
     const char* const* values;  // values[v - lo]; or:
-    std::string (*text)(int v, const std::vector<std::string>& monitors);
+    std::string (*text)(int v, const Lists& lists);
 };
 // Options > Display: the window and the picture (rac1-native's Display page). No Renderer row: the players' renderer is the MRP's;
 // the GS replica is ours, from the debug tools' Rendering tab (R3) or RAC2_RENDERER=replica
@@ -77,6 +89,7 @@ const Option kDisplay[] = {
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
+    {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
 };
 constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay[0]);
 // Options > Graphics: the switch, the preset (kPresetRow, not a field: Settings::preset), then the additions' rows, shown
@@ -90,8 +103,10 @@ const Option kGraphics[] = {
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
 
-int option_hi(const Option& o, const std::vector<std::string>& monitors) {
-    return o.field == &Settings::monitor ? o.lo + std::max(static_cast<int>(monitors.size()), 1) - 1 : o.hi;
+int option_hi(const Option& o, const Lists& l) {
+    if (o.field == &Settings::monitor) return o.lo + std::max(static_cast<int>(l.monitors.size()), 1) - 1;
+    if (o.field == &Settings::gpu) return o.lo + std::max(static_cast<int>(l.gpus.size()), 1) - 1;
+    return o.hi;
 }
 
 // a page's rows: Graphics's only its switch when Original
@@ -103,7 +118,7 @@ const Option* page_row(int page, int i) {
 int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
 
 // a row stepped (rc::MenuPage::step): true when its value changed
-bool step(Settings& s, const std::vector<std::string>& monitors, int page, int i, int dir) {
+bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
     const Option* o = i < page_rows(s, page) ? page_row(page, i) : nullptr;
     if (o == nullptr) return false;
     if (page == 1 && i == kPresetRow) {  // (from Custom: Medium's neighbours, or Low round)
@@ -115,10 +130,15 @@ bool step(Settings& s, const std::vector<std::string>& monitors, int page, int i
         return true;
     }
     int& v = s.*o->field;
-    const int hi = option_hi(*o, monitors);
+    const int hi = option_hi(*o, lists);
     const int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
     const bool changed = n != v;
     v = n;
+    if (changed && o->field == &Settings::gpu) {  // (the device kept by its name and UUID; Automatic: both empty)
+        const bool dev = n > 0 && n < static_cast<int>(lists.gpus.size());
+        s.gpu_name = dev ? lists.gpus[n].name : std::string();
+        s.gpu_uuid = dev ? lists.gpus[n].uuid : std::string();
+    }
     return changed;
 }
 
@@ -126,7 +146,7 @@ bool step(Settings& s, const std::vector<std::string>& monitors, int page, int i
 
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
     pages_[0].entry = "Display";
-    pages_[0].help = "Window and picture of the PC version.";
+    pages_[0].help = kHelpDisplay;
     pages_[1].entry = "Graphics";
     pages_[1].help = "Original, or the PC version's additions.";
     for (int p = 0; p < 2; ++p) {
@@ -154,9 +174,11 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
         value.clear();
         return;
     }
-    const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->monitors_));
+    const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->lists_));
     name = o->label;
-    value = o->text != nullptr ? o->text(v, m->monitors_) : o->values[v - o->lo];
+    // (the GPU is taken at the start only: a value other than the one the game started with says so)
+    if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
+    value = o->text != nullptr ? o->text(v, m->lists_) : o->values[v - o->lo];
 }
 
 template <int P>
@@ -167,7 +189,9 @@ void GraphicsMenu::step_fn(void* self, int i, int dir) {
     if (dir == 0 && !cross_steps) return;
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    step(m->shown_, m->monitors_, P, i, dir);  // (shown at once; the settings' own at sync)
+    step(m->shown_, m->lists_, P, i, dir);  // (shown at once; the settings' own at sync)
+    // (the Display entry's help, read as the page is left: a GPU other than the one the game started with says when it applies)
+    if (P == 0) m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start ? kHelpGpu : kHelpDisplay;
     m->steps_.push_back({P, i, dir});
 }
 
@@ -181,11 +205,44 @@ int GraphicsMenu::count_fn(void* self) {
 bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     std::lock_guard<std::mutex> lock(m_);
     bool changed = false;
-    for (const Step& st : steps_) changed |= step(settings_, monitors_, st.page, st.row, st.dir);
+    for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();
     shown_ = settings_;
-    monitors_ = std::move(monitors);
+    lists_.monitors = std::move(monitors);
     return changed;
+}
+
+void GraphicsMenu::set_gpus(const std::vector<render::GpuDevice>& devices) {
+    std::lock_guard<std::mutex> lock(m_);
+    std::vector<GpuValue>& g = lists_.gpus;
+    g.assign(1, GpuValue{"Automatic", {}, {}});
+    for (const render::GpuDevice& d : devices)
+        if (d.usable) g.push_back({render::gpu_short_name(d.name), d.name, d.uuid});
+    // two devices of one name: told apart by their place
+    for (size_t i = 1; i < g.size(); ++i) {
+        int same = 0;
+        for (size_t j = 1; j < g.size(); ++j) same += g[j].name == g[i].name;
+        if (same > 1) {
+            int k = 1;
+            for (size_t j = 1; j < i; ++j) k += g[j].name == g[i].name;
+            g[i].label += " " + std::to_string(k);
+        }
+    }
+    // the saved choice among them: the UUID first, then the name; one not connected (or that cannot run the renderer) stays a
+    // value of its own, so the row shows it and the file keeps it until the player picks another
+    int at = 0;
+    if (!settings_.gpu_name.empty() || !settings_.gpu_uuid.empty()) {
+        for (size_t i = 1; i < g.size() && at == 0; ++i)
+            if (!settings_.gpu_uuid.empty() && g[i].uuid == settings_.gpu_uuid) at = static_cast<int>(i);
+        for (size_t i = 1; i < g.size() && at == 0; ++i)
+            if (!settings_.gpu_name.empty() && g[i].name == settings_.gpu_name) at = static_cast<int>(i);
+        if (at == 0) {
+            const std::string shown = settings_.gpu_name.empty() ? settings_.gpu_uuid : render::gpu_short_name(settings_.gpu_name);
+            g.push_back({shown + " (missing)", settings_.gpu_name, settings_.gpu_uuid});
+            at = static_cast<int>(g.size()) - 1;
+        }
+    }
+    settings_.gpu = shown_.gpu = lists_.gpu_start = at;
 }
 
 }  // namespace rac2::host

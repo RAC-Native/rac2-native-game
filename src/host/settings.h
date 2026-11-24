@@ -72,6 +72,10 @@ struct Settings {
     // the renderer (taken at the next start; RAC2_RENDERER wins): 1 the MRP, always -- no Options row; a file's "replica" is read as the
     // MRP (0, the GS replica, only through RAC2_RENDERER=replica: the debug tools' Rendering tab)
     int renderer = 1;
+    // the GPU (Options > Display > GPU, render/gpu_select.h; taken at the next start, RAC2_GPU wins): the device's full name and UUID,
+    // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
+    std::string gpu_name, gpu_uuid;
+    int gpu = 0;
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
