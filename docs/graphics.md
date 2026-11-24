@@ -25,7 +25,9 @@ x1.00 (the default), x0.90, x0.80, x0.70, x0.60 or x0.50 of its speed (the game'
   instead of 60. Everything the game does per vsync slows together - the world, the hero, the timers, the HUD, the game's
   own sound state (its IOP) - as on a slower console; nothing in the game's code changes. The pictures come at the game's
   rate, on its own clock (`DisplayPace` does not lock it to the display's refresh, docs/pacing.md): at x0.50 each is shown
-  for two refreshes of a 60 Hz display (four at 120 Hz); at x0.90 .. x0.60 some for one refresh more than others.
+  for two refreshes of a 60 Hz display (four at 120 Hz: 587 pictures of 600 exactly four, as even as x1.00 locked to the
+  refresh, 1161 of 1197 exactly two); at x0.90 .. x0.60 some for one refresh more than others, by nature (42 pictures a
+  second on 120 refreshes).
 - **Not in play: full speed** (`game_speed_applies`, game.cpp), by the game's mode (the images' table's `game_mode`,
   docs/image-table.md; measured with `RAC2_SPEED_LOG=1`):
 
@@ -61,10 +63,15 @@ display, 2026-11-25; `RAC2_AUDIO_STATS`, `RAC2_PACE_STATS`, the `[display]` line
 | run | the game's vsyncs a second | the presents | the sound |
 |---|---|---|---|
 | x1.00, V-Sync on | 59.98, on the display's refresh | 119.3 a second, 8.33 ms apart (median) | 0 alone, 0 device empty |
-| x0.50, V-Sync on | 29.99, its own clock | 119.4 .. 119.6 a second, 8.33 ms (p5 8.17, p95 8.53); each picture 4 times, none skipped | 300 alone in 600 (one a vsync), 0 empty |
+| x0.50, V-Sync on | 29.99 .. 30.00, its own clock | 119.4 .. 119.6 a second, 8.33 ms (p5 7.81 .. 8.17, p95 8.53 .. 8.87); each picture presented 4 times (587 of 600; 2, 3 or 5 the other 13), none skipped | 300 alone in 600 (one a vsync), 0 empty |
 | x0.50, V-Sync off | 29.95 | 30.0 a second, 33.33 ms (p5 32.93, p95 33.72); none again, none skipped | 300 alone in 600, 0 empty |
 | x0.70, V-Sync on | 41.99 | 119.7 a second, 8.33 ms (p5 8.09, p95 8.73) | 180 alone in 600, 0 empty |
 | the pause menu, the map at x0.50 | 60, on the display's refresh again | | |
+
+The `[display]` line's second line counts how many presents each picture stayed (1, 2, .. 8 or more). The sound the device
+got (`RAC2_MIRROR_DUMP`, 20 s of play each): at x0.50 no sample-to-sample jump above 1,787 (x1.00: 1,941), none above 6,000,
+no 50 ms window near silence (rms below 30: 0 of 400), the same mean jump at the 800-frame blocks' edges as inside them
+(77 against 75; x1.00 79 against 69): the blocks the mirror plays alone join the game's without a click.
 
 ## GPU
 

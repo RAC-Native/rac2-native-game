@@ -340,6 +340,8 @@ public:
             done_ = false;
             gaps_.clear();
             waits_.clear();
+            held_.fill(0);
+            run_ = 0;
         }
         const double since = std::chrono::duration<double>(now - start_).count();
         if (!done_ && since >= 2.0) {
@@ -350,6 +352,11 @@ public:
                 gaps_.push_back(std::chrono::duration<double, std::milli>(now - last_).count());
                 again_ += pictures == pictures_;
                 skipped_ += pictures > pictures_ + 1 ? pictures - pictures_ - 1 : 0;
+                if (pictures != pictures_) {  // (a picture's presents: how evenly the pictures stay, beyond the counts)
+                    if (run_ > 0) ++held_[std::min(run_, kHeld) - 1];
+                    run_ = 0;
+                }
+                ++run_;
             }
             waits_.push_back(std::chrono::duration<double, std::milli>(now - t0).count());
             if (since >= 22.0 && !gaps_.empty()) {
@@ -365,6 +372,9 @@ public:
                              g[g.size() * 95 / 100], wsum / static_cast<double>(waits_.size()), wmax, static_cast<unsigned long long>(again_),
                              static_cast<unsigned long long>(skipped_),
                              static_cast<double>(vsyncs - vsyncs0_) / secs, locked ? "on the display's refresh" : "on its own clock");
+                std::fprintf(stderr, "[display] each picture presented 1, 2, .. %d or more times:", kHeld);
+                for (const std::uint64_t n : held_) std::fprintf(stderr, " %llu", static_cast<unsigned long long>(n));
+                std::fprintf(stderr, "\n");
             }
         }
         last_ = now;
@@ -376,6 +386,9 @@ private:
     bool vsync_ = false, done_ = false;
     int cap_ = -1;
     float speed_ = 1.0f;
+    static constexpr int kHeld = 8;
+    std::array<std::uint64_t, kHeld> held_{};
+    int run_ = 0;
     std::uint64_t vsyncs0_ = 0, pictures_ = 0, again_ = 0, skipped_ = 0;
     std::vector<double> gaps_, waits_;
 };
