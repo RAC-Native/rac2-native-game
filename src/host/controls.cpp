@@ -272,8 +272,9 @@ std::string bindings_to_text(const Bindings& b) {
     o << "mouse_sensitivity = " << buf << "\n";
     o << "mouse_look = " << (b.mouse_look ? 1 : 0) << "\n";
     o << "invert_look_y = " << (b.invert_look_y ? 1 : 0) << "\n";
-    for (int k = 0; k < 2; ++k) {
-        std::snprintf(buf, sizeof buf, "%g", static_cast<double>(b.key_sensitivity[k]));
+    for (int k = 0; k < 2; ++k) {  // (in hundredths, as integers: printf under the EE's rounding toward zero wrote 0.7 as 0.699999)
+        const long h = std::lround(static_cast<double>(std::clamp(b.key_sensitivity[k], 0.0f, kKeySensitivityMax)) * 100.0);
+        std::snprintf(buf, sizeof buf, "%ld.%02ld", h / 100, h % 100);
         o << kKeySensitivityNames[k] << " = " << buf << "\n";
     }
     for (int i = 0; i < kControlCount; ++i) {

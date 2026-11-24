@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cfenv>
 #include <random>
 
 using namespace rac2::host::controls;
@@ -127,6 +128,7 @@ int main() {
         c.key_sensitivity = {0.7f, 1.3f};
         const Bindings r = bindings_from_text(bindings_to_text(c));
         CHECK(near(r.key_sensitivity[kStickLeft], 0.7f) && near(r.key_sensitivity[kStickRight], 1.3f));
+        CHECK(bindings_to_text(c).find("key_sensitivity_left_stick = 0.70\n") != std::string::npos);
         std::vector<std::string> w;
         const Bindings bad = bindings_from_text("key_sensitivity_left_stick = 2\nkey_sensitivity_right_stick = x\n", &w);
         CHECK(w.size() == 2 && bad.key_sensitivity[kStickLeft] == 1.0f && bad.key_sensitivity[kStickRight] == 1.0f);
@@ -137,6 +139,18 @@ int main() {
         CHECK(near(c.key_sensitivity[kStickLeft], 0.7f));
         reset_device(c, Device::kKeyboardMouse);
         CHECK(c.key_sensitivity[kStickLeft] == 1.0f && c.key_sensitivity[kStickRight] == 1.0f);
+    }
+
+    // the file's numbers under rounding toward zero (the EE's mode, which the host's thread may run in)
+    {
+        std::fesetround(FE_TOWARDZERO);
+        Bindings c = default_bindings();
+        volatile float nine = 9.0f, eleven = 11.0f, ten = 10.0f;  // (divided at run time, under that mode: 0.89999998)
+        c.key_sensitivity = {nine / ten, eleven / ten};
+        const std::string t = bindings_to_text(c);
+        std::fesetround(FE_TONEAREST);
+        CHECK(t.find("key_sensitivity_left_stick = 0.90\n") != std::string::npos);
+        CHECK(t.find("key_sensitivity_right_stick = 1.10\n") != std::string::npos);
     }
 
     // --- the gamepad used: the last that started being held ---

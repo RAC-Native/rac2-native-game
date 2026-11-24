@@ -94,8 +94,9 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
         value = b;
     } else if (i == kKeyMoveRow || i == kKeyCameraRow) {
         name = i == kKeyMoveRow ? "Key Movement" : "Key Camera";
-        char b[16];
-        std::snprintf(b, sizeof b, "x%.2f", static_cast<double>(key_step_value(key_step_index(s.bindings.key_sensitivity[key_stick(i)]))));
+        char b[16];  // (from the step's number: the game's thread may round floats toward zero, 0.7 printed 0.69)
+        const int k = key_step_index(s.bindings.key_sensitivity[key_stick(i)]);
+        std::snprintf(b, sizeof b, "x%d.%d0", k / 10, k % 10);
         value = b;
     } else if (i == kResetRow) {
         name = "Reset to Defaults";
