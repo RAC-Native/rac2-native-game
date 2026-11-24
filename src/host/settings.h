@@ -89,6 +89,13 @@ struct Settings {
         const int c = fps_cap_value();
         return vsync != 0 && (c == 0 || c >= 60) ? 0 : c;
     }
+    // Options > Display > Game Speed (accessibility, as the 2016 remake's): the game in play at kGameSpeeds[game_speed] percent
+    // of its speed, its vsyncs that much fewer a second (game.h GameThread::set_player_speed); the menus, the loads, the movies
+    // and the cutscenes at full speed
+    int game_speed = 0;
+    static constexpr int kGameSpeeds[] = {100, 90, 80, 70, 60, 50};
+    static constexpr int kGameSpeedCount = static_cast<int>(sizeof kGameSpeeds / sizeof kGameSpeeds[0]);
+    int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;

@@ -173,7 +173,9 @@ private:
 
 // The game's sound (ADR 0013): the IOP's mirror played on the default device, 48 kHz stereo, from a thread of its own.
 // It takes the game's vsyncs as they come (800 frames each) and, when the game's thread stalls (a load) and the device
-// is about to run dry, lets the mirror play alone. RAC2_NO_AUDIO=1: no device (the mirror stays off); RAC2_VOLUME=<0..1>:
+// is about to run dry, lets the mirror play alone. The game slowed (Options > Display > Game Speed: fewer vsyncs a second than
+// the device plays) the mirror plays alone between them by design, kept 2 vsyncs ahead instead of 1 (at 1 the device ran dry
+// about once a second at x0.50: a click). RAC2_NO_AUDIO=1: no device (the mirror stays off); RAC2_VOLUME=<0..1>:
 // the output's gain.
 class Audio {
 public:
@@ -193,6 +195,8 @@ public:
         thread_ = std::thread([this] { run(); });
         return true;
     }
+    // (the window's thread) the game paced slower than its 59.94 vsyncs a second (GameThread::pace_speed below 1)
+    void set_slowed(bool on) { slowed_.store(on, std::memory_order_relaxed); }
     ~Audio() {
         stop_ = true;
         if (thread_.joinable()) thread_.join();
@@ -219,7 +223,7 @@ private:
                 started = true;
             } else if (snd989_mirror_wait(queued >= kVsyncBytes ? 8.0 : 2.0)) {
                 continue;
-            } else if (started && SDL_GetAudioStreamQueued(stream_) < kVsyncBytes) {
+            } else if (started && SDL_GetAudioStreamQueued(stream_) < (slowed_.load(std::memory_order_relaxed) ? 2 : 1) * kVsyncBytes) {
                 snd989_mirror_alone(buf);  // the game's thread stalled: the IOP goes on
                 ++st_alone_;
             } else {
@@ -245,7 +249,7 @@ private:
     }
     SDL_AudioStream* stream_ = nullptr;
     std::thread thread_;
-    std::atomic<bool> stop_{false};
+    std::atomic<bool> stop_{false}, slowed_{false};
     std::FILE* dump_ = nullptr;
     const bool stats_ = std::getenv("RAC2_AUDIO_STATS") != nullptr;
     int st_n_ = 0, st_alone_ = 0, st_dropped_ = 0, st_empty_ = 0;
@@ -324,12 +328,14 @@ private:
 // is meant to be skipped), the game's vsyncs a second and what paces them.
 class PresentReport {
 public:
-    void presented(std::chrono::steady_clock::time_point t0, std::uint64_t vsyncs, std::uint64_t pictures, bool vsync, int cap, bool locked) {
+    void presented(std::chrono::steady_clock::time_point t0, std::uint64_t vsyncs, std::uint64_t pictures, bool vsync, int cap, bool locked,
+                   float speed = 1.0f) {
         using clock = std::chrono::steady_clock;
         const auto now = clock::now();
-        if (vsync != vsync_ || cap != cap_) {
+        if (vsync != vsync_ || cap != cap_ || speed != speed_) {
             vsync_ = vsync;
             cap_ = cap;
+            speed_ = speed;
             start_ = now;
             done_ = false;
             gaps_.clear();
@@ -353,9 +359,9 @@ public:
                 double wsum = 0.0, wmax = 0.0;
                 for (double w : waits_) wsum += w, wmax = std::max(wmax, w);
                 const double secs = std::chrono::duration<double>(now - start_).count() - 2.0;
-                std::fprintf(stderr, "[display] V-Sync %s, cap %d: %.1f presents a second, between them median %.2f ms, p5 %.2f, p95 %.2f; "
+                std::fprintf(stderr, "[display] V-Sync %s, cap %d, game speed %.2f: %.1f presents a second, between them median %.2f ms, p5 %.2f, p95 %.2f; "
                              "the present took %.2f ms mean, %.2f max; the game's pictures %llu shown again, %llu never shown; the game %.2f vsyncs a second, %s\n",
-                             vsync ? "on" : "off", cap, static_cast<double>(waits_.size()) / secs, g[g.size() / 2], g[g.size() * 5 / 100],
+                             vsync ? "on" : "off", cap, static_cast<double>(speed_), static_cast<double>(waits_.size()) / secs, g[g.size() / 2], g[g.size() * 5 / 100],
                              g[g.size() * 95 / 100], wsum / static_cast<double>(waits_.size()), wmax, static_cast<unsigned long long>(again_),
                              static_cast<unsigned long long>(skipped_),
                              static_cast<double>(vsyncs - vsyncs0_) / secs, locked ? "on the display's refresh" : "on its own clock");
@@ -369,6 +375,7 @@ private:
     std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now(), last_{};
     bool vsync_ = false, done_ = false;
     int cap_ = -1;
+    float speed_ = 1.0f;
     std::uint64_t vsyncs0_ = 0, pictures_ = 0, again_ = 0, skipped_ = 0;
     std::vector<double> gaps_, waits_;
 };
@@ -740,6 +747,8 @@ int run(const Options& opt) {
             int mw = 0, mh = 0;
             std::uint64_t movie_serial = 0;
             if (!opt.iso.empty()) {
+                // (testing) RAC2_MOVIES=0: the movies skipped, as rac2-boot does, so that the tests' pad scripts keep their timing
+                if (const char* m = std::getenv("RAC2_MOVIES"); m != nullptr && std::strcmp(m, "0") == 0) movie_hw_enable(false);
                 audio.open();
                 game = std::make_unique<GameThread>();
                 std::string game_error;
@@ -949,6 +958,10 @@ int run(const Options& opt) {
                     if (settings.lod_value() != applied && std::getenv("RAC2_LOD") == nullptr) game::set_lod(settings.lod_value());
                     applied = settings.lod_value();
                 }
+                if (game) {  // (Options > Display > Game Speed)
+                    game->set_player_speed(static_cast<float>(settings.game_speed_value()) / 100.0f);
+                    audio.set_slowed(game->pace_speed() < 1.0f);
+                }
 #endif
                 phase.to(prof::kFrameWait);
                 if (!renderer->begin_frame()) continue;  // swapchain rebuilt or not drawable: try again
@@ -987,7 +1000,7 @@ int run(const Options& opt) {
                     phase.to(prof::kPresent);
                     const auto t0 = std::chrono::steady_clock::now();
                     renderer->end_frame();
-                    presents.presented(t0, game->vsyncs(), pic_count, settings.vsync != 0, cap_fps, display_pace.locked());
+                    presents.presented(t0, game->vsyncs(), pic_count, settings.vsync != 0, cap_fps, display_pace.locked(), game->pace_speed());
                     ++frames;
                     continue;
                 }

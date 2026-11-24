@@ -9,11 +9,62 @@ settings of the run's own.
 
 The window and the picture, the original's picture whatever they hold: Display, Monitor, Window Size, V-Sync, Frame Rate Cap,
 Render Resolution, Aspect Ratio, Fit to Screen, Field of View, Anti-aliasing, HUD, Texture Detail, Level of Detail, Vibration,
-GPU.
+Game Speed, GPU.
 
 No Renderer row (since 2026-11-12, for 0.1.0): players draw with the MRP's renderer. The GS replica is ours: the debug tools'
 Rendering tab (R3; at the next start) or `RAC2_RENDERER=replica`. A settings.ini written when the row was there, with
 `renderer=replica`, starts on the MRP's and is written back as `renderer=mrp`.
+
+## Game Speed
+
+An accessibility option, as the 2016 remake's (asked for on PR #27; RAC1: rac1-native-game#188): the game in play at
+x1.00 (the default), x0.90, x0.80, x0.70, x0.60 or x0.50 of its speed (the game's font has no '%'). Saved as
+`game_speed=<percent>` in settings.ini (another number: the nearest of the six), applied at once.
+
+- **How**: fewer of the game's vsyncs a second (`GameThread::set_player_speed`, src/host/game.h): at x0.50 30 a second
+  instead of 60. Everything the game does per vsync slows together - the world, the hero, the timers, the HUD, the game's
+  own sound state (its IOP) - as on a slower console; nothing in the game's code changes. The pictures come at the game's
+  rate, on its own clock (`DisplayPace` does not lock it to the display's refresh, docs/pacing.md): at x0.50 each is shown
+  for two refreshes of a 60 Hz display (four at 120 Hz); at x0.90 .. x0.60 some for one refresh more than others.
+- **Not in play: full speed** (`game_speed_applies`, game.cpp), by the game's mode (the images' table's `game_mode`,
+  docs/image-table.md; measured with `RAC2_SPEED_LOG=1`):
+
+  | mode | when | Game Speed |
+  |---|---|---|
+  | 0 | in play (also the front end's logos: the `front` image never applies) | applies |
+  | 1, 4 | the front end's menus, its loads | full speed |
+  | 2 | an in-engine cutscene (Aranos's at 2,046 .. 2,583 of the scripted run) | full speed |
+  | 3 | the pause menu (with Options and its pages) and the map | full speed |
+  | 5 | a vendor | full speed |
+  | 6 | a level's start (its landing: level 1's at 2,048 .. 2,353) | full speed |
+
+  and while a movie (FMV) is open (`movie_hw_is_open`). So the menus answer as always, the saves and the memory card go
+  through the menus at full speed, the loads are not longer, the movies and the cutscenes keep their sound in time; out
+  of play the vsyncs are on the display's refresh again.
+- **The sound** (ADR 0013's mirror, main.cpp `Audio`): the device plays 60 vsyncs of sound a second and the slowed game gives
+  fewer; between them the mirror plays alone (`snd989_mirror_alone`), as when the game's thread stalls. So the sound keeps
+  its pitch and tempo: the music and the streamed voices at their normal speed, each effect starting at the game's
+  moment, not stretched, not lower. Pitch-shifting the whole mix down was not wanted: the music would drag and the voices
+  growl. Slowed, the mirror plays alone with less than 2 vsyncs queued instead of 1 (at 1 the device ran dry 11 .. 14
+  times in 20 s at x0.50: clicks; at 2 never).
+- **Saves, loads, the memory card**: the game's own code at any speed (through the pause menu: at full speed); nothing of
+  the setting is in a save.
+- `RAC2_SPEED_LOG=1`: each change of where the setting applies (the vsync, the image, the game's mode, a movie) on stderr:
+  in `rac2-boot` always (it only logs: it runs unpaced), in the window while Game Speed is below x1.00. The `[display]` line
+  (docs/pacing.md) says the speed it measured at and starts again when it changes. The debug tools' "Game speed" slider
+  (0.1 .. 4x, everywhere) multiplies it. `RAC2_MOVIES=0` (testing): the window skips the movies as `rac2-boot` does, so
+  that the pad scripts keep their timing.
+
+Measured on level 1 (`tools/test/pad_pause_map.txt`, `RAC2_WARP=1`, `RAC2_MOVIES=0`, the window 1280 x 720 on a 120 Hz
+display, 2026-11-25; `RAC2_AUDIO_STATS`, `RAC2_PACE_STATS`, the `[display]` line):
+
+| run | the game's vsyncs a second | the presents | the sound |
+|---|---|---|---|
+| x1.00, V-Sync on | 59.98, on the display's refresh | 119.3 a second, 8.33 ms apart (median) | 0 alone, 0 device empty |
+| x0.50, V-Sync on | 29.99, its own clock | 119.4 .. 119.6 a second, 8.33 ms (p5 8.17, p95 8.53); each picture 4 times, none skipped | 300 alone in 600 (one a vsync), 0 empty |
+| x0.50, V-Sync off | 29.95 | 30.0 a second, 33.33 ms (p5 32.93, p95 33.72); none again, none skipped | 300 alone in 600, 0 empty |
+| x0.70, V-Sync on | 41.99 | 119.7 a second, 8.33 ms (p5 8.09, p95 8.73) | 180 alone in 600, 0 empty |
+| the pause menu, the map at x0.50 | 60, on the display's refresh again | | |
 
 ## GPU
 
