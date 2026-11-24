@@ -423,8 +423,14 @@ private:
 // The controller from the keyboard, the mouse and every gamepad, through the bindings (host/controls.h, Options > PC
 // Controls). The vibration goes to the pad last used.
 struct Input {
+    // Every gamepad is opened (at the start and when one is plugged in, whenever: in play, paused, in a menu, in a movie:
+    // the host's frame reads them all) and read (merged: controls::merge_pad). `pad` is the one whose labels the PC
+    // Controls page shows and which vibrates: the one plugged in last, then the last one that started being used
+    // (controls::follow_pad); a pad removed gives it to the first left.
     std::vector<SDL_Gamepad*> pads;
+    std::vector<bool> held;      // by pads' index: whether it held anything the last frame (controls::pad_held)
     SDL_Gamepad* pad = nullptr;  // the one last used (its vibration, its labels on the PC Controls page)
+    std::vector<SDL_GUID> unmapped;  // the joysticks with no gamepad mapping already logged (once each)
     bool captured = false;       // the cursor captured (Mouse Look): its movement is the mouse's stick bindings
     bool swallow_click = false;  // the click that captured it, not passed to the game until released
     float mouse_x = 0.0f, mouse_y = 0.0f;  // the captured cursor's movement since the last frame (pixels)
@@ -439,17 +445,56 @@ struct Input {
             if (SDL_Gamepad* g = SDL_OpenGamepad(ids[i])) {
                 std::fprintf(stderr, "rac2-native: gamepad %s\n", SDL_GetGamepadName(g));
                 pads.push_back(g);
+                held.push_back(true);  // (taken by a press only once let go: a button held as it is plugged in is not one)
                 if (pad == nullptr) pad = g;
             }
         }
         SDL_free(ids);
+        ids = SDL_GetJoysticks(&n);  // (the joysticks SDL does not know as gamepads: said once)
+        for (int i = 0; ids != nullptr && i < n; ++i) joystick_added(ids[i]);
+        SDL_free(ids);
+    }
+    // A gamepad plugged in (SDL_EVENT_GAMEPAD_ADDED): opened, and the one used from now
+    void added(SDL_JoystickID id) {
+        open_all();
+        for (SDL_Gamepad* g : pads)
+            if (SDL_GetGamepadID(g) == id) pad = g;
+    }
+    // A joystick plugged in (SDL_EVENT_JOYSTICK_ADDED, also sent for gamepads): one with no gamepad mapping cannot be read
+    // (the bindings name the gamepad's buttons); logged once (a mapping for it: gamecontrollerdb.txt, load_mappings)
+    void joystick_added(SDL_JoystickID id) {
+        if (SDL_IsGamepad(id)) return;
+        const SDL_GUID guid = SDL_GetJoystickGUIDForID(id);
+        for (const SDL_GUID& u : unmapped)
+            if (std::memcmp(u.data, guid.data, sizeof guid.data) == 0) return;
+        unmapped.push_back(guid);
+        char text[33];
+        SDL_GUIDToString(guid, text, sizeof text);
+        const char* name = SDL_GetJoystickNameForID(id);
+        std::fprintf(stderr, "rac2-native: joystick %s has no gamepad mapping (GUID %s; a line for it in gamecontrollerdb.txt, docs/controls.md)\n",
+                     name != nullptr ? name : "?", text);
+    }
+    // Extra gamepad mappings (SDL's controller database format, one line a pad): gamecontrollerdb.txt in the settings'
+    // folder, when there is one. Before the pads are opened.
+    static void load_mappings() {
+        const std::string f = controls::gamepad_db_path();
+        std::error_code ec;
+        if (!std::filesystem::exists(f, ec)) return;
+        const int n = SDL_AddGamepadMappingsFromFile(f.c_str());
+        if (n < 0) std::fprintf(stderr, "rac2-native: %s: %s\n", f.c_str(), SDL_GetError());
+        else std::fprintf(stderr, "rac2-native: %d gamepad mappings from %s\n", n, f.c_str());
     }
     void closed(SDL_JoystickID id) {
         for (size_t i = 0; i < pads.size(); ++i)
             if (SDL_GetGamepadID(pads[i]) == id) {
                 if (pad == pads[i]) pad = nullptr;
+                if (rumbled == pads[i]) {  // (its address may be the next pad's)
+                    rumbled = nullptr;
+                    motors = rc::PadMotors{};
+                }
                 SDL_CloseGamepad(pads[i]);
                 pads.erase(pads.begin() + static_cast<std::ptrdiff_t>(i));
+                held.erase(held.begin() + static_cast<std::ptrdiff_t>(i));
                 break;
             }
         if (pad == nullptr && !pads.empty()) pad = pads.front();
@@ -528,7 +573,9 @@ struct Input {
             SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY,
             SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
         };
-        for (SDL_Gamepad* g : pads) {
+        std::vector<bool> now(pads.size(), false);
+        for (size_t p = 0; p < pads.size(); ++p) {
+            SDL_Gamepad* g = pads[p];
             bool b[controls::kPadButtonCodes];
             float a[controls::kPadAxisCodes];
             for (int i = 0; i < controls::kPadButtonCodes; ++i) b[i] = SDL_GetGamepadButton(g, kButtons[i]);
@@ -536,9 +583,15 @@ struct Input {
                 const float v = static_cast<float>(SDL_GetGamepadAxis(g, kAxes[i])) / 32767.0f;
                 a[i] = i >= controls::kAxisLeftTrigger ? std::clamp(v, 0.0f, 1.0f) * 2.0f - 1.0f : std::clamp(v, -1.0f, 1.0f);
             }
-            if (controls::pad_held(b, a)) pad = g;  // (the one last used)
+            now[p] = controls::pad_held(b, a);
             controls::merge_pad(s, b, a);
         }
+        int current = -1;
+        for (size_t p = 0; p < pads.size(); ++p)
+            if (pads[p] == pad) current = static_cast<int>(p);
+        current = controls::follow_pad(current, held, now);  // (the one last used)
+        pad = current >= 0 ? pads[static_cast<size_t>(current)] : nullptr;
+        held = std::move(now);
         return s;
     }
 
@@ -771,6 +824,7 @@ int run(const Options& opt) {
                     status = 1;
                     game.reset();
                 }
+                Input::load_mappings();
                 input.open_all();
             }
             if (game) {  // the player's changes in the game's Options > Graphics, once a frame
@@ -863,7 +917,8 @@ int run(const Options& opt) {
                     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
                     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2); break;
 #ifdef RAC2_HAVE_GAME
-                    case SDL_EVENT_GAMEPAD_ADDED: input.open_all(); break;
+                    case SDL_EVENT_GAMEPAD_ADDED: input.added(e.gdevice.which); break;
+                    case SDL_EVENT_JOYSTICK_ADDED: input.joystick_added(e.jdevice.which); break;
                     case SDL_EVENT_GAMEPAD_REMOVED: input.closed(e.gdevice.which); break;
                     case SDL_EVENT_MOUSE_MOTION:
                         if (input.captured) {

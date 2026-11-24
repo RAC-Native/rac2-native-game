@@ -2,7 +2,8 @@
 // rac1-native's Controls page (its src/game/enhance/controls.cpp). The game's own Controls page, the pad's picture, stays.
 //
 // Rows: Device (the gamepad's bindings or the keyboard and mouse's, shown and edited), a row per PS2 button and the
-// D-pad and sticks (Cross: press the new input), Invert Look, Mouse Look, Mouse Sensitivity, Reset to Defaults.
+// D-pad and sticks (Cross: press the new input), Invert Look, Mouse Look, Mouse Sensitivity, Key Movement and Key
+// Camera (how far keys bound to the left / right stick push it), Reset to Defaults.
 //
 // The game's thread reads the rows and steps them; the host's applies the steps, runs the rebinding and saves the file
 // (frame, once a host frame).

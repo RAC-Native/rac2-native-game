@@ -62,7 +62,12 @@ struct Bindings {
     float mouse_sensitivity = 1.0f;  // 1.0: 20 pixels in a game frame (1/60 s) tilt the stick fully
     bool mouse_look = true;          // a click in the window captures the cursor for the mouse's stick bindings
     bool invert_look_y = false;      // the right stick's up / down swapped, whatever drives it (pad, mouse, keys)
+    // Key sensitivity: how far the keys (and mouse buttons) bound to a stick push it, per stick (kStickLeft: movement,
+    // kStickRight: the camera). 1.0 the full push; 0 .. 1.5 (compute's comment: above 1.0 they stay at full)
+    std::array<float, 2> key_sensitivity{1.0f, 1.0f};
 };
+enum StickIndex : int { kStickLeft, kStickRight };
+constexpr float kKeySensitivityMax = 1.5f;
 Bindings default_bindings();
 std::string bindings_to_text(const Bindings& b);
 // Controls missing from the text keep their defaults; "cross =" (nothing) leaves a control unbound. Unknown lines and
@@ -74,6 +79,9 @@ std::string controls_path();
 // Reads the file; when it does not exist, writes the defaults there and returns them.
 Bindings load_or_create(const std::string& path);
 bool save(const Bindings& b, const std::string& path);
+// Extra gamepad mappings, read at the start when the file is there (SDL's controller database format): gamecontrollerdb.txt
+// in the settings' folder
+std::string gamepad_db_path();
 
 // What the host's devices hold, sampled once a host frame.
 struct HostState {
@@ -89,6 +97,11 @@ struct HostState {
 void merge_pad(HostState& s, const bool (&buttons)[kPadButtonCodes], const float (&axes)[kPadAxisCodes]);
 // Whether a pad holds anything (a button, a stick past 0.3, a trigger past -0.4)
 bool pad_held(const bool (&buttons)[kPadButtonCodes], const float (&axes)[kPadAxisCodes]);
+// The gamepad whose labels and vibration are used: the last one that started being held (pad_held false the frame
+// before, true now). held_before / held_now: every open pad's, by index; current: the one used now (-1 none). A pad held
+// all along (a drifting stick) does not take it from another. Returns the index to use (current when nothing started,
+// else the last that did).
+int follow_pad(int current, const std::vector<bool>& held_before, const std::vector<bool>& held_now);
 
 struct PadOutput {
     std::uint16_t held = 0;                  // the game's button bits

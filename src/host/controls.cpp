@@ -253,6 +253,10 @@ Bindings default_bindings() {
     return b;
 }
 
+namespace {
+constexpr const char* kKeySensitivityNames[2] = {"key_sensitivity_left_stick", "key_sensitivity_right_stick"};
+}  // namespace
+
 std::string bindings_to_text(const Bindings& b) {
     std::ostringstream o;
     o << "# rac2-native controls. One line per PS2 pad control: <control> = <input>, <input>, ...\n"
@@ -268,6 +272,10 @@ std::string bindings_to_text(const Bindings& b) {
     o << "mouse_sensitivity = " << buf << "\n";
     o << "mouse_look = " << (b.mouse_look ? 1 : 0) << "\n";
     o << "invert_look_y = " << (b.invert_look_y ? 1 : 0) << "\n";
+    for (int k = 0; k < 2; ++k) {
+        std::snprintf(buf, sizeof buf, "%g", static_cast<double>(b.key_sensitivity[k]));
+        o << kKeySensitivityNames[k] << " = " << buf << "\n";
+    }
     for (int i = 0; i < kControlCount; ++i) {
         o << control_info(i).name << " =";
         for (size_t k = 0; k < b.map[i].size(); ++k) o << (k == 0 ? " " : ", ") << input_to_string(b.map[i][k]);
@@ -314,6 +322,13 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
             b.invert_look_y = std::atoi(value.c_str()) != 0;
             continue;
         }
+        if (name == kKeySensitivityNames[0] || name == kKeySensitivityNames[1]) {
+            char* e = nullptr;
+            const float v = std::strtof(value.c_str(), &e);
+            if (e != value.c_str() && v >= 0.0f && v <= kKeySensitivityMax) b.key_sensitivity[name == kKeySensitivityNames[0] ? 0 : 1] = v;
+            else warn(at + "bad " + name + " (0 .. 1.5)");
+            continue;
+        }
         int ctl = -1;
         for (int i = 0; i < kControlCount; ++i)
             if (name == control_info(i).name) ctl = i;
@@ -343,6 +358,14 @@ std::string controls_path() {
     char* dir = SDL_GetPrefPath(nullptr, "rac2-native");  // (settings.ini's folder)
     if (dir == nullptr) return "controls.txt";
     std::string p = std::string(dir) + "controls.txt";
+    SDL_free(dir);
+    return p;
+}
+
+std::string gamepad_db_path() {
+    char* dir = SDL_GetPrefPath(nullptr, "rac2-native");  // (settings.ini's folder)
+    if (dir == nullptr) return "gamecontrollerdb.txt";
+    std::string p = std::string(dir) + "gamecontrollerdb.txt";
     SDL_free(dir);
     return p;
 }
@@ -412,6 +435,37 @@ bool input_pressed(const HostInput& in, const HostState& s, const Bindings& b) {
 }
 }  // namespace
 
+// Key sensitivity (Bindings::key_sensitivity, per stick). The keys and mouse buttons bound to a stick's halves are
+// on / off: at 1.0 (100 %) a key pushes its half fully, as before the setting (the bytes the same, whatever else drives
+// the stick). Below 1.0 the keys' push is scaled: a key alone tilts the stick that far (0.5: half way, 0: not at all), and
+// two keys at a diagonal are first taken to the round stick's unit circle (each half 1/sqrt 2) so that, through
+// stick_to_square, the diagonal reaches the same distance on the DualShock's square travel ((0.5, 0.5) at 0.5) instead
+// of further. Above 1.0 the push stays the full one: the PS2 stick's range ends there (0..255 a byte, the diagonal's
+// corner already reached at 1.0), so 1.1 .. 1.5 drive the stick as 1.0 does; the extra is clamped, never sent past the
+// range. Analogue inputs (pad sticks and triggers, the mouse's movement) are not scaled. Each half: the furthest of its
+// inputs, as before.
+namespace {
+bool is_key_like(const HostInput& in) { return in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton; }
+
+void stick_from(const Bindings& b, const HostState& s, PadControl left, PadControl right, PadControl up, PadControl down,
+                float sensitivity, float& x, float& y) {
+    float analog[4] = {}, key[4] = {};  // left, right, up, down
+    const PadControl halves[4] = {left, right, up, down};
+    for (int h = 0; h < 4; ++h)
+        for (const HostInput& in : b.map[static_cast<int>(halves[h])]) {
+            const float v = input_value(in, s, b);
+            float& to = is_key_like(in) ? key[h] : analog[h];
+            to = std::max(to, v);
+        }
+    float g = std::clamp(sensitivity, 0.0f, 1.0f);
+    const float kx = key[1] - key[0], ky = key[3] - key[2];
+    if (g < 1.0f && kx != 0.0f && ky != 0.0f) g *= 0.70710678f;  // (a diagonal: on the unit circle, then to the square)
+    for (float& k : key) k *= g;
+    x = std::max(analog[1], key[1]) - std::max(analog[0], key[0]);
+    y = std::max(analog[3], key[3]) - std::max(analog[2], key[2]);
+}
+}  // namespace
+
 PadOutput compute(const Bindings& b, const HostState& s) {
     PadOutput o;
     for (int i = 0; i < kButtonCount; ++i)
@@ -420,16 +474,9 @@ PadOutput compute(const Bindings& b, const HostState& s) {
                 o.held |= control_info(i).bit;
                 break;
             }
-    auto half = [&](PadControl c) {
-        float v = 0.0f;
-        for (const HostInput& in : b.map[static_cast<int>(c)]) v = std::max(v, input_value(in, s, b));
-        return v;
-    };
     using P = PadControl;
-    o.lx = half(P::kLeftStickRight) - half(P::kLeftStickLeft);
-    o.ly = half(P::kLeftStickDown) - half(P::kLeftStickUp);
-    o.rx = half(P::kRightStickRight) - half(P::kRightStickLeft);
-    o.ry = half(P::kRightStickDown) - half(P::kRightStickUp);
+    stick_from(b, s, P::kLeftStickLeft, P::kLeftStickRight, P::kLeftStickUp, P::kLeftStickDown, b.key_sensitivity[kStickLeft], o.lx, o.ly);
+    stick_from(b, s, P::kRightStickLeft, P::kRightStickRight, P::kRightStickUp, P::kRightStickDown, b.key_sensitivity[kStickRight], o.rx, o.ry);
     if (b.invert_look_y) o.ry = -o.ry;
     stick_to_square(o.lx, o.ly);
     stick_to_square(o.rx, o.ry);
@@ -672,6 +719,7 @@ void reset_device(Bindings& b, Device d) {
     if (d == Device::kKeyboardMouse) {
         b.mouse_sensitivity = def.mouse_sensitivity;
         b.mouse_look = def.mouse_look;
+        b.key_sensitivity = def.key_sensitivity;
     }
     b.invert_look_y = def.invert_look_y;
 }
@@ -695,6 +743,17 @@ bool pad_held(const bool (&buttons)[kPadButtonCodes], const float (&axes)[kPadAx
     for (int a = 0; a < kPadAxisCodes; ++a)
         if (is_trigger(a) ? axes[a] > -0.4f : std::fabs(axes[a]) > 0.3f) return true;
     return false;
+}
+
+int follow_pad(int current, const std::vector<bool>& held_before, const std::vector<bool>& held_now) {
+    const int n = static_cast<int>(held_now.size());
+    if (current >= n) current = -1;
+    for (int i = 0; i < n; ++i) {
+        const bool before = i < static_cast<int>(held_before.size()) && held_before[i];
+        if (held_now[i] && !before) current = i;
+    }
+    if (current < 0 && n > 0) current = 0;
+    return current;
 }
 
 bool any_held(const HostState& s) {
