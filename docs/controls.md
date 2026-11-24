@@ -10,10 +10,29 @@ Once a host frame, `Input::sample` reads every device into a `controls::HostStat
 the pad's buttons and sticks through the bindings.
 
 - **Gamepads.** Every gamepad SDL knows is opened and read, and their inputs are merged: the buttons of all of them, each
-  stick from the pad that deflects it furthest, each trigger from the pad that presses it furthest. The pad last used gets
-  the vibration, and its name picks the labels shown on the page: PlayStation, Xbox, Nintendo or generic. A trigger counts as
+  stick from the pad that deflects it furthest, each trigger from the pad that presses it furthest. A trigger counts as
   pressed past 55 % of its travel. The host adds no dead zone of its own: the game's applies.
-- **Keyboard and mouse** are bound like any other input. A stick direction bound to keys is a full tilt.
+- **The pad in use** gets the vibration, and its name picks the labels shown on the page: PlayStation, Xbox, Nintendo or
+  generic. It is the pad plugged in last, then the last pad that *started* being used (a button pressed, a stick past
+  30 %, a trigger past 30 % of its travel, after nothing was held on it): `controls::follow_pad`. A pad held all along,
+  such as one with a drifting stick, does not take it from another. When it is unplugged, the first pad left takes over.
+- **Plugging in.** Pads are opened at the start and whenever SDL reports one (`SDL_EVENT_GAMEPAD_ADDED`), in play, paused,
+  in a menu or during a movie alike: the host reads the devices every frame whatever the game does. A pad unplugged and
+  plugged in again is opened again and becomes the pad in use.
+- **Joysticks with no mapping.** A device SDL sees as a joystick but not as a gamepad (no mapping in SDL's database) cannot
+  be bound. It is logged once: `rac2-native: joystick <name> has no gamepad mapping (GUID ...)`. To use it, add a line
+  for it to `gamecontrollerdb.txt` in the settings' folder (beside `controls.txt`), in SDL's controller database format
+  (the community's file is at github.com/mdqinc/SDL_GameControllerDB; a line can be made with SDL's or Steam's mapping
+  tools). The file is read once at the start, before the pads are opened (`SDL_AddGamepadMappingsFromFile`); the log says
+  how many mappings it gave. With no file, only SDL's own database applies.
+- **Keyboard and mouse** are bound like any other input. A stick direction bound to keys is a full tilt at Key
+  sensitivity 100 %.
+- **Key sensitivity** (Key Movement for the left stick, Key Camera for the right) scales how far the keys and mouse
+  buttons bound to that stick push it, from 0 % to 150 % in steps of 10 %. A key alone pushes the stick that far; two keys
+  at a diagonal push it the same distance (on the DualShock's square travel, as a real stick at that diagonal), not
+  further. The pad's sticks and the mouse's movement are not scaled. At 100 % the stick is exactly as before the setting.
+  Above 100 % the keys stay at the full push: the PS2 stick's range ends there, and keys already reach its full tilt and
+  its diagonal corners at 100 %, so 110 % to 150 % play as 100 % does (nothing is sent past the range).
 - **Mouse look.** When a stick is bound to the mouse's movement and Mouse Look is on, a click in the window captures the
   cursor (SDL's relative mode); that click is not passed to the game. Losing the focus or opening the debug tools
   releases it. The movement is a stick tilt: at sensitivity 1, 20 pixels in a game frame (1/60 s) is a full tilt. The
@@ -56,6 +75,8 @@ rac1-native's, so a file can be copied between the two:
 mouse_sensitivity = 1
 mouse_look = 1
 invert_look_y = 0
+key_sensitivity_left_stick = 1
+key_sensitivity_right_stick = 0.7
 cross = pad:a, key:space
 right_stick_left = pad:-rightx, mouse:-x, key:j
 ```
@@ -68,6 +89,8 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
   - `pad:<SDL button name>` (a, b, x, y, leftshoulder, dpup...) and the axes `pad:+<axis>` / `-<axis>` (leftx, righty,
     lefttrigger...).
 - The pad's names are positions: `a` is the bottom face button.
+- `key_sensitivity_left_stick` / `key_sensitivity_right_stick`: Key sensitivity, 0 to 1.5 (1 is 100 %). A file without
+  them keeps 1.
 - `#` starts a comment. Unknown lines are reported and ignored.
 - rac1-native's mouse wheel, its next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` /
   `mouse_mode` are not taken here: such lines are reported and ignored.
@@ -82,7 +105,10 @@ the pad's picture, stays where it is. The page has these rows:
 - **One row per button**: Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, then the D-pad, the Left
   Stick and the Right Stick.
 - **Invert Look**, **Mouse Look**, **Mouse Sensitivity** (x0.25 to x4).
-- **Reset to Defaults**: resets the shown device's bindings. On the keyboard and mouse it also resets the mouse's settings.
+- **Key Movement**, **Key Camera**: Key sensitivity for the left and the right stick, shown x0.00 to x1.50 (0 % to 150 %;
+  the game's font has no `%`).
+- **Reset to Defaults**: resets the shown device's bindings. On the keyboard and mouse it also resets the mouse's settings
+  and Key sensitivity (back to x1.00).
 
 **To rebind**, select a row and press Cross. The page waits for every input to be let go, then takes the next one. If nothing
 comes in 5 seconds, it gives up.
@@ -98,6 +124,6 @@ comes in 5 seconds, it gives up.
 
 - The mouse's Direct mode and the aim sensitivity (they need the game's camera code).
 - The wheel, and the next / previous weapon actions.
-- The controller database file and the fallback for unmapped pads: SDL's own database applies.
+- A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
 - The vibration's own events and the DualSense's adaptive triggers and light bar (Advanced options). The game's own vibration
   (Display > Vibration) goes to the pad last used.

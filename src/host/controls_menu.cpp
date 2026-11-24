@@ -16,7 +16,9 @@ constexpr int kFirstRemap = 1;
 constexpr int kInvertRow = kFirstRemap + controls::kRemapRowCount;
 constexpr int kMouseLookRow = kInvertRow + 1;
 constexpr int kSensitivityRow = kMouseLookRow + 1;
-constexpr int kResetRow = kSensitivityRow + 1;
+constexpr int kKeyMoveRow = kSensitivityRow + 1;    // Key sensitivity: the left stick's keys (movement)
+constexpr int kKeyCameraRow = kKeyMoveRow + 1;     // the right stick's (the camera)
+constexpr int kResetRow = kKeyCameraRow + 1;
 constexpr int kRows = kResetRow + 1;
 
 // Mouse Sensitivity's steps (rac1-native's 0.25 .. 4)
@@ -28,6 +30,16 @@ int sensitivity_index(float v) {
         if (std::fabs(kSensitivities[i] - v) < std::fabs(kSensitivities[best] - v)) best = i;
     return best;
 }
+
+// Key sensitivity's steps: 0 .. 1.5 by 0.1 (shown x0.00 .. x1.50, as Mouse Sensitivity: the game's font has no '%')
+constexpr int kKeySteps = 16;
+float key_step_value(int k) { return static_cast<float>(k) / 10.0f; }
+int key_step_index(float v) { return std::clamp(static_cast<int>(std::lround(v * 10.0f)), 0, kKeySteps - 1); }
+void step_key(float& v, int dir) {
+    const int k = key_step_index(v);
+    v = key_step_value(dir == 0 ? (k + 1) % kKeySteps : std::clamp(k + dir, 0, kKeySteps - 1));
+}
+int key_stick(int row) { return row == kKeyMoveRow ? controls::kStickLeft : controls::kStickRight; }
 
 const char* const kDirections[4] = {"Up", "Down", "Left", "Right"};
 
@@ -80,6 +92,12 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
         char b[16];
         std::snprintf(b, sizeof b, "x%.2f", static_cast<double>(kSensitivities[sensitivity_index(s.bindings.mouse_sensitivity)]));
         value = b;
+    } else if (i == kKeyMoveRow || i == kKeyCameraRow) {
+        name = i == kKeyMoveRow ? "Key Movement" : "Key Camera";
+        char b[16];  // (from the step's number: the game's thread may round floats toward zero, 0.7 printed 0.69)
+        const int k = key_step_index(s.bindings.key_sensitivity[key_stick(i)]);
+        std::snprintf(b, sizeof b, "x%d.%d0", k / 10, k % 10);
+        value = b;
     } else if (i == kResetRow) {
         name = "Reset to Defaults";
         value = pad ? "Gamepad" : "Keyboard / Mouse";
@@ -100,6 +118,8 @@ void ControlsMenu::step_fn(void* self, int i, int dir) {
         const int k = sensitivity_index(s.bindings.mouse_sensitivity);
         const int n = dir == 0 ? (k + 1) % kSensitivityCount : std::clamp(k + dir, 0, kSensitivityCount - 1);
         s.bindings.mouse_sensitivity = kSensitivities[n];
+    } else if (i == kKeyMoveRow || i == kKeyCameraRow) {
+        step_key(s.bindings.key_sensitivity[key_stick(i)], dir);
     } else if (i >= kFirstRemap && i < kInvertRow && dir == 0) {
         s.waiting_row = i - kFirstRemap;
         s.waiting_step = 0;
@@ -128,6 +148,9 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
             const int k = sensitivity_index(bindings_.mouse_sensitivity);
             const int n = st.dir == 0 ? (k + 1) % kSensitivityCount : std::clamp(k + st.dir, 0, kSensitivityCount - 1);
             bindings_.mouse_sensitivity = kSensitivities[n];
+            changed = true;
+        } else if (st.row == kKeyMoveRow || st.row == kKeyCameraRow) {
+            step_key(bindings_.key_sensitivity[key_stick(st.row)], st.dir);
             changed = true;
         } else if (st.row == kResetRow && st.dir == 0) {
             controls::reset_device(bindings_, device_);
