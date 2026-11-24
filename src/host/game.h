@@ -31,6 +31,9 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
 // when the display is off), the game run to its next vsync. `running` false: the game exited. `drawn` (when set) is
 // called once the GS threads have drawn the vsync before (its picture published), before the game's code runs.
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*) = nullptr, void* arg = nullptr);
+// (the game's thread, after a vsync) Options > Display > Game Speed applies to the next one: the game in play. The menus, the
+// loads, the movies and the cutscenes run at full speed (docs/graphics.md, "Game Speed"). RAC2_SPEED_LOG=1: each change on stderr.
+bool game_speed_applies();
 
 // The pacing's spin before a vsync's slot (RAC2_PACE_SPIN_US, microseconds, 500 by default): the clock's pacing sleeps to that
 // much before the slot, then yields to it -- a sleep alone wakes late. 0.1: solid 60
@@ -72,6 +75,10 @@ public:
     // the game's speed (1: the console's 59.94 vsyncs a second); not 1, the clock paces the vsyncs (not the display)
     void set_speed(float x) { speed_.store(x); }
     float speed() const { return speed_.load(); }
+    // Options > Display > Game Speed (1 .. 0.5): the game's speed in play only (game_speed_applies), times set_speed's
+    void set_player_speed(float x) { player_speed_.store(x); }
+    // the speed the last vsync was paced at (the two above; 1 out of play)
+    float pace_speed() const { return pace_speed_.load(std::memory_order_relaxed); }
 
     // The display paces the vsyncs (from the window's thread): one vsync starts at each tick - the window presenting with
     // V-Sync on a display of 59.94 Hz times 1, 2 or 4 (60, 120, 240 Hz: 60.00), a tick every that many refreshes, just
@@ -103,7 +110,7 @@ private:
     std::atomic<bool> stop_{false}, exited_{false};
     std::atomic<bool> paused_{false}, unpaced_{false};
     std::atomic<int> steps_{0};
-    std::atomic<float> speed_{1.0f};
+    std::atomic<float> speed_{1.0f}, player_speed_{1.0f}, pace_speed_{1.0f};
     std::mutex tick_m_;
     std::condition_variable tick_cv_;
     bool tick_ = false;

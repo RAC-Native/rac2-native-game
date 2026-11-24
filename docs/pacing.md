@@ -21,6 +21,9 @@ come from a pipeline and the window has to meet them.
   is the display's, not the frames': a window that could only show every 2nd refresh of a 240 Hz display measured
   120 Hz and was taken for one. A window that does not keep up is not locked; it then shows the game's pictures as they
   come (below), and every 30 s runs free for 48 frames to measure the refresh again. 75, 144, 165 Hz: never locked.
+- **Slower (Options > Display > Game Speed)**: in play at x0.90 .. x0.50, a vsync every 1 / (60 x the speed) s on the
+  game's own clock, never on the display's refresh; the menus, the loads, the movies and the cutscenes at full speed
+  (docs/graphics.md, "Game Speed").
 - **Never faster**: in either way a vsync starts no sooner than 97 % of a vsync after the one before (a tick held while
   a vsync ran starts the next at once, but no burst of window frames, no wrong refresh, can speed the game up).
 

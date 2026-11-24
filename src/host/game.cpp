@@ -4,11 +4,13 @@
 #include "host/progress.h"
 
 #include <formats/iso9660.h>
+#include <game/image_table.h>
 #include <game/ports.h>
 #include <profiler/host_profiler.h>
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
+#include <runtime/ipu/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <cstdlib>
 #include <runtime/recomp/rc_game.h>
@@ -129,6 +131,26 @@ struct VsyncRusage {
 };
 }  // namespace
 #endif
+
+bool game_speed_applies() {
+    // the game's mode (docs/graphics.md, "Game Speed"): 0 in play; 1, 4 the front end's menus and loads, 2 an in-engine cutscene,
+    // 3 the pause menu and the map, 5 a vendor, 6 a level's start (the landing). The front end's image never applies (its
+    // logos, its menus), nor a movie
+    const game::ImageTable* t = game::image_table();
+    const int mode = t != nullptr ? rc::rd<std::int32_t>(t->g.game_mode) : -1;
+    const bool front = t == nullptr || std::strcmp(t->image, "front") == 0, movie = movie_hw_is_open();
+    const bool applies = !front && mode == 0 && !movie;
+    static const bool log = std::getenv("RAC2_SPEED_LOG") != nullptr;
+    static int last_mode = -2, last = -1;
+    static bool last_movie = false;
+    static const game::ImageTable* last_t = nullptr;
+    if (log && (t != last_t || mode != last_mode || movie != last_movie || static_cast<int>(applies) != last)) {
+        std::fprintf(stderr, "[speed] vsync %llu: %s, game mode %d, movie %d: Game Speed %s\n", static_cast<unsigned long long>(rc::kernel_vsyncs()),
+                     t != nullptr ? t->image : "-", mode, movie, applies ? "applies" : "not (full speed)");
+        last_t = t, last_mode = mode, last_movie = movie, last = applies;
+    }
+    return applies;
+}
 
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*), void* arg) {
 #if defined(__linux__)
@@ -318,7 +340,11 @@ void GameThread::run() {
         // wakes late by up to a timer tick, more on Windows); late by more than half a vsync, the slots start again from
         // now - no catching up (a burst of fast vsyncs after a stall: the game's speed spikes), the game slows as the
         // console's does
-        const float speed = speed_.load();
+        // (the debug tools' speed, times the player's Game Speed while the game is in play: the menus, the loads, the
+        // movies and the cutscenes at full speed, on the display's refresh again)
+        const float player = player_speed_.load();
+        const float speed = speed_.load() * (player != 1.0f && game_speed_applies() ? player : 1.0f);
+        pace_speed_.store(speed, std::memory_order_relaxed);
         next += speed == 1.0f ? period : std::chrono::duration_cast<clock::duration>(period / static_cast<double>(speed));
         auto now = clock::now();
         if (unpaced_) {  // (the debug tools: no pacing)

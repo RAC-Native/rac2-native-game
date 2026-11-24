@@ -227,6 +227,8 @@ int main(int argc, char** argv) {
         rac2::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
+        if (speed_log) rac2::host::game_speed_applies();
         if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);
         if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"}))
             std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d\n", f + 1,

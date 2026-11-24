@@ -55,6 +55,13 @@ std::string fov_text(int v, const Lists&) {
     return b;
 }
 
+std::string speed_text(int v, const Lists&) {
+    char b[16];  // (the game's font has no '%')
+    const int pc = Settings::kGameSpeeds[std::clamp(v, 0, Settings::kGameSpeedCount - 1)];
+    std::snprintf(b, sizeof b, "x%d.%02d", pc / 100, pc % 100);
+    return b;
+}
+
 std::string gpu_text(int v, const Lists& l) {
     if (v <= 0 || v >= static_cast<int>(l.gpus.size())) return "Automatic";
     std::string s = l.gpus[v].label;
@@ -89,6 +96,7 @@ const Option kDisplay[] = {
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
+    {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
 };
 constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay[0]);
