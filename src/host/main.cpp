@@ -14,6 +14,7 @@
 #include "_devtools/dev_menu.h"
 #endif
 #include "render/backend.h"
+#include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
 #include "game/moby_draw.h"
@@ -21,7 +22,6 @@
 #include "host/controls.h"
 #include "host/controls_menu.h"
 #include "host/graphics_menu.h"
-#include "render/gpu_select.h"
 #include "host/progress.h"
 #include "render/gs_renderer.h"
 

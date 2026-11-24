@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#if defined(__linux__) && defined(__GLIBC__)
+#if defined(__linux__) && defined(__GLIBC__) && defined(__x86_64__)  // (the fault handler reads x86-64 registers)
 #include <csignal>
 #include <ctime>
 #include <execinfo.h>
@@ -26,6 +26,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #define RAC2_SAMPLE_PROF_OK 1
+extern "C" char __executable_start;  // (the linker's: at global scope, so not taken for a name of the unnamed namespace below)
 #endif
 
 namespace rac2::prof {
@@ -100,7 +101,6 @@ void on_signal(int, siginfo_t*, void* ucv) {
 
 // A fault while sampling (testing: the sampler's runs end with a segfault now and then): where, on stderr, before the default action.
 // On a stack of its own (sigaltstack on the sampled thread), the executable's offsets beside the addresses (addr2line -e the binary).
-extern "C" char __executable_start;
 void on_fault(int sig, siginfo_t* si, void* ucv) {
     const auto* uc = static_cast<const ucontext_t*>(ucv);
     const auto base = reinterpret_cast<std::uintptr_t>(&__executable_start);

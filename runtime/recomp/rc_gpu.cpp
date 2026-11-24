@@ -28,7 +28,11 @@
 #include <profiler/stall_dump.h>
 
 #include <algorithm>
+#if defined(__aarch64__) || defined(__arm64__)
+#include <sse2neon.h>  // (_mm_pause)
+#else
 #include <immintrin.h>
+#endif
 #include <cmath>
 #include <atomic>
 #include <chrono>
@@ -1352,7 +1356,7 @@ MobyWorker& moby_worker() {
 }
 // (the GS stage, before a moby record is read) its worker's part done
 inline void moby_ready(const mrp::TieDraw& r) {
-    std::atomic_ref<const uint32_t> p(r.pending);
+    std::atomic_ref<uint32_t> p(const_cast<uint32_t&>(r.pending));  // (read only: libc++ has no atomic_ref<const T>)
     for (int spin = 0; p.load(std::memory_order_acquire) != 0; ++spin) {
         if (spin < 64) {
             _mm_pause();
