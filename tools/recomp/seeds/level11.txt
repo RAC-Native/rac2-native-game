@@ -1,0 +1,2 @@
+# Function starts the discovery misses in level11 (merged into the bytes before them). One address per line.
+0x003f1008  # reached through a pointer: the Lava Gun pickup (crashed with "no function at 003f1008")
