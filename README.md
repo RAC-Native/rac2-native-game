@@ -1,7 +1,7 @@
 # rac2-native
 
-A native port of **Ratchet & Clank: Going Commando** (PlayStation 2, 2003) in C++, for macOS first (Apple Silicon,
-Metal), then Linux and Windows (Vulkan).
+A native port of **Ratchet & Clank: Going Commando** (PlayStation 2, 2003) in C++, for Windows and Linux first, with later
+support restarted for MacOS (Apple Silicon, Metal), then Linux and Windows (Vulkan).
 
 At setup, a static recompiler translates the game's code from your own disc into C++: the resident code, the
 front end, all 27 level overlays, and the VU micro programs. The North American release is the one supported
@@ -11,7 +11,11 @@ emulator: the game's code runs as native code. The hardware layer comes from
 [rac1-native](https://github.com/daino-selvatico/rac1-native-game). Hand ports of single functions, proved against
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
-**Status:** the game is playable on macOS arm64, from the boot to every level, with audio and the FMV movies, at 1x
+**Status (Current):** the game is playable from start to end on Windows arm64/Clang and not yet fully playtested on Linux
+arm64. The game can be played naturally or from the boot to every level via debug tools, with audio and the FMV movies, at 1x
+to 4x resolution. The game runs on the MRP (Modern Rendering Pipeline) established by RAC1-Native with some notable bugs.
+
+**Status (Old):** the game is playable on macOS arm64, from the boot to every level, with audio and the FMV movies, at 1x
 to 4x resolution. Linux (arm64 and x86-64) builds and runs headless; the window on Linux is not tested yet. See
 [Plan](docs/plan.md).
 
