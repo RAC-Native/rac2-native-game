@@ -1,2 +1,9 @@
 # Function starts the discovery misses in level11 (merged into the bytes before them). One address per line.
 0x003f1008  # reached through a pointer: the Lava Gun pickup (crashed with "no function at 003f1008")
+# a function after the stack restores and nops of the one before (merged into it; reached through pointers, e.g. the weapons' pickups: tools found them by that pattern)
+0x00349ad0
+0x00349d80
+0x0034e8e8
+0x0034f590
+0x0036be58
+0x0037c1c8
