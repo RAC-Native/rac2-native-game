@@ -106,6 +106,18 @@ namespace {
 const bool g_no_tex_content = std::getenv("RAC2_NO_TEX_CONTENT") != nullptr;  // (testing) every stale texture decoded
 const bool g_tex_stats = std::getenv("RAC2_TEX_STATS") != nullptr;            // (testing) decodes and content hits
 uint64_t g_ts_dec = 0, g_ts_hit = 0;
+// (RAC2_MRP_READER_FAST, 1 by default, as rc_gpu.cpp's reader_fast: Gs::mip_level_c in tie_draw_batch; and) a decode's counts on a
+// cache line of their own: make_shared puts them beside the image's first fields, which the drawing's thread reads for each primitive,
+// so each count this thread took up or down asked the other core for the line (the counts' atomics, 4 % of the MRP reader on level 1)
+const bool g_reader_fast = std::getenv("RAC2_MRP_READER_FAST") == nullptr || std::atoi(std::getenv("RAC2_MRP_READER_FAST")) != 0;
+struct alignas(64) TexImageApart {
+    TexImage img;
+};
+std::shared_ptr<TexImage> new_tex_image() {
+    if (!g_reader_fast) return std::make_shared<TexImage>();
+    auto a = std::make_shared<TexImageApart>();
+    return std::shared_ptr<TexImage>(a, &a->img);
+}
 
 // 64-bit hash of n bytes (4 lanes of multiply-rotate over 8-byte words)
 uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t seed) {
@@ -590,7 +602,7 @@ std::shared_ptr<const TexImage> Gs::texture_at_kick(uint64_t tex0, uint64_t texa
     if (g_tex_stats && (++g_ts_dec & 0xfff) == 0)
         std::fprintf(stderr, "[tex] %llu decodes, %llu taken by content; %zu held (%llu M texels)\n", (unsigned long long)g_ts_dec,
                      (unsigned long long)g_ts_hit, tex_content_.size(), (unsigned long long)(tex_content_px_ >> 20));
-    auto img = std::make_shared<TexImage>();
+    auto img = new_tex_image();
     img->id = ++tex_ids_;
     img->prev = s.img != nullptr ? s.img->id : 0;
     img->w = 1 << std::min(10u, bits(tex0, 26, 4));
@@ -907,6 +919,38 @@ int Gs::mip_level(uint64_t tex1, float q) {
     return level;
 }
 
+Gs::LodConst Gs::lod_const(uint64_t tex1) {
+    LodConst c;
+    c.tex1 = tex1;
+    c.mxl = std::min(bits(tex1, 2, 3), 3u);
+    c.k = static_cast<float>(static_cast<int32_t>(bits(tex1, 32, 12) << 20) >> 20) / 16.0f;
+    c.two = mip_two(tex1);
+    c.fixed = bits(tex1, 0, 1) != 0;
+    c.scale = static_cast<float>(1u << bits(tex1, 19, 2));
+    return c;
+}
+int Gs::mip_level_c(const LodConst& c, float q) {  // (mip_level's steps, as they are there)
+    uint32_t qb;
+    std::memcpy(&qb, &q, 4);
+    auto lod_calc = [&](float qq) {
+        if (std::isnan(qq)) return 0.0f;
+        const float lod = c.fixed ? c.k : std::log2(1.0f / std::max(std::fabs(qq), 1e-20f)) * c.scale + c.k;
+        if (std::isnan(lod) || lod <= 0.0f) return 0.0f;
+        return std::min(lod, static_cast<float>(c.mxl));
+    };
+    auto level_of_lod = [&](float lod) { return c.two ? static_cast<int>(std::floor(lod)) : static_cast<int>(std::floor(lod + 0.5f)); };
+    const uint32_t ex = (qb >> 23) & 0xff;
+    if (c.fixed || ex < 62 || ex == 0xff) return level_of_lod(lod_calc(q));
+    const uint32_t mb = (qb & 0x7fffffu) | 0x3f800000u;
+    float m;
+    std::memcpy(&m, &mb, 4);
+    const float l2 = static_cast<float>(static_cast<int>(ex) - 127) + ((-0.34484843f * m + 2.02466578f) * m - 1.67487759f);
+    const float est = -l2 * c.scale + c.k;
+    const float edge = c.two ? est : est + 0.5f;
+    if (std::fabs(edge - std::nearbyint(edge)) < 0.01f * c.scale + 0.002f) return level_of_lod(lod_calc(q));
+    return level_of_lod(est <= 0.0f ? 0.0f : std::min(est, static_cast<float>(c.mxl)));
+}
+
 // TEX0 of mip level `level` (MIPTBP1's base / width, the size halved)
 uint64_t Gs::mip_level_tex0(const DrawState& s, int level) {
     if (level == 0) return s.tex0;
@@ -1167,7 +1211,7 @@ void Gs::packed_tris(const uint8_t* q, uint32_t nloop) {
     queue_.assign(fv_.end() - keep, fv_.end());
 }
 
-void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start) {
+void Gs::tie_draw(const mrp::TieDraw* dp, uint32_t start) {
     const mrp::TieDraw& d = *dp;
     const mrp::TiePlan& pl = d.t->plan;
     if (mirror_ != nullptr) {  // (testing, RAC2_DUAL: the copy reads the packet)
@@ -1259,12 +1303,103 @@ void Gs::tie_draw(const std::shared_ptr<const mrp::TieDraw>& dp, uint32_t start)
         squeeze_2d(p);
         if (check) drawn.push_back(p);
         sink_prim(p);
-        p.tie.reset();
+        p.tie = nullptr;
     }
     queue_.clear();
     flush_run();
     vu_kick_ = false;
     if (check) moby_check(d, drawn, made);
+}
+
+void Gs::tie_draw_batch(const mrp::TieDraw* dp, uint32_t start) {
+    const mrp::TieDraw& d = *dp;
+    const mrp::TiePlan& pl = d.t->plan;
+    const uint32_t n = static_cast<uint32_t>(d.batch.size());
+    vu_kick_ = true;
+    vu_start_ = start;
+    thread_local std::vector<std::pair<int, int>> lv;  // (per instance the mip levels its vertices' Q may pick: tie_draw's)
+    for (uint32_t gi = 0; gi < pl.groups.size(); ++gi) {
+        const mrp::TieGroup& g = pl.groups[gi];
+        for (uint32_t k = g.ad_first; k < g.ad_first + g.ad_n; ++k) write_reg(pl.ad[k].first, pl.ad[k].second);
+        write_reg(0x00, g.prim);
+        DrawState ws;  // (the group's state: the template's, the same for each instance)
+        if (world_group_ != nullptr) world_group_(&d, nullptr, gi, ws);
+        if (g.strip_n == 0) continue;
+        const uint64_t prim = bits(regs_[0x1a], 0, 1) ? regs_[0x00] : (regs_[0x1b] & ~7ull) | (regs_[0x00] & 7);
+        const int ctx = bits(prim, 9, 1);
+        Primitive& p = kick_;
+        p.tex_frame = false;
+        fill_state(p.st, prim, ctx, regs_[0x18 + ctx]);
+        if (world_group_ != nullptr) p.st = ws;
+        p.type = 9;
+        p.v.clear();
+        const bool tme = bits(prim, 4, 1) != 0, mip = tme && mipmapped(p.st);
+        lv.assign(n, {0, 0});
+        if (mip) {
+            const int mxl = static_cast<int>(std::min(bits(p.st.tex1, 2, 3), 3u));
+            const LodConst lc = lod_const(p.st.tex1);
+            for (uint32_t i = 0; i < n; ++i) {
+                int lo = 0, hi = mxl;
+                double wlo, whi;
+                if (mrp::tie_w_bounds(*d.batch[i], g, wlo, whi)) {
+                    const double alo = wlo > 0 ? wlo : -whi, ahi = wlo > 0 ? whi : -wlo;
+                    const float qmin = static_cast<float>(g.sqlo / ahi * (1.0 - 1e-4)), qmax = static_cast<float>(g.sqhi / alo * (1.0 + 1e-4));
+                    if (g_reader_fast) {
+                        lo = mip_level_c(lc, std::isfinite(qmax) ? qmax : 3.0e38f);
+                        hi = mip_level_c(lc, qmin);
+                    } else {
+                        lo = mip_level(p.st.tex1, std::isfinite(qmax) ? qmax : 3.0e38f);
+                        hi = mip_level(p.st.tex1, qmin);
+                    }
+                    if (lc.two) ++hi;
+                }
+                lv[i] = {lo, hi};
+            }
+        }
+        // a primitive per run of instances whose levels are the same (the textures as each instance's own primitive has them; the
+        // state as the group's, each: the sink takes the primitive, squeeze_2d changes it)
+        const DrawState st0 = p.st;
+        for (uint32_t i0 = 0; i0 < n;) {
+            uint32_t i1 = i0 + 1;
+            while (i1 < n && lv[i1] == lv[i0]) ++i1;
+            p.st = st0;
+            p.type = 9;
+            p.v.clear();
+            p.tex_frame = false;
+            p.tex.reset();
+            p.mip_lo = p.mip_n = 0;
+            for (int l = 0; l < 3; ++l) {
+                p.mip_tex0[l] = 0;
+                p.mip_tex[l].reset();
+            }
+            if (tme) {
+                if (mip) mip_textures(p, lv[i0].first, lv[i0].second);
+                p.tex = texture_at_kick(p.st.tex0, p.st.texa);
+            }
+            p.vu = true;
+            p.vu_start = start;
+            p.moby = moby_kick_;
+            p.sub = sub_wide_ ? 1 : sub_drop_ ? 2 : 0;
+            p.wide = sub_wide_;
+            if (sub_drop_) ++sub_dropped_;
+            p.fx = fx_now_;
+            p.fx_id = fx_id_;
+            const bool one = i1 - i0 == 1;
+            p.tie = one ? d.batch[i0] : dp;
+            p.tie_n = i1 - i0;
+            p.tie_b0 = one ? 0 : i0;
+            p.tie_group = gi;
+            squeeze_2d(p);
+            sink_prim(p);
+            i0 = i1;
+        }
+        p.tie = nullptr;
+        p.tie_n = 1;
+        p.tie_b0 = 0;
+    }
+    queue_.clear();
+    flush_run();
+    vu_kick_ = false;
 }
 
 // (testing, RAC2_MRP_MOBY_DRAW=3) the primitives a moby chunk's packets make, kicked here (the registers, the queue, the
@@ -2068,7 +2203,23 @@ void Gs::packed(const uint8_t* q, uint32_t d) {
 
 // GIF data, a quadword at a time: a tag and its data may arrive in separate transfers (an
 // IMAGE tag in a CNT, its pixels in the next REF), so the tag in progress is kept.
+bool Gs::gif_chain_end() {
+    bool dropped = false;
+    if (tag_path_ == 1) {
+        if (tag_flg_ == 2 && tag_left_ != 0) tag_left_ = 0, dropped = true;
+    } else if (path_tags_[1].flg == 2 && path_tags_[1].left != 0) {
+        path_tags_[1].left = 0, dropped = true;
+    }
+    if (reader_ != nullptr && reader_->drop_image(1)) dropped = true;
+    if (dropped) {
+        static int said = 0;
+        if (said++ < 4) std::fprintf(stderr, "[gs] a VIF1 chain ended with PATH2's IMAGE tag waiting for its data: dropped\n");
+    }
+    return dropped;
+}
+
 void Gs::gif(const uint8_t* p, uint32_t qwc) {
+    gif_switch_path(gif_tag_path());
     if (mirror_ != nullptr) mirror_->gif(p, qwc);
     if (world_gif_ != nullptr) world_gif_(p, qwc);
     reading_gif_ = true;
@@ -2188,34 +2339,98 @@ void Gs::parsed_image(const uint8_t* p, uint32_t bytes) {
 void Gs::vif_stream(const uint8_t* p, uint32_t n, bool) {
     uint32_t i = 0;
     while (i + 4 <= n) {
-        const uint32_t code = r32(p + i);
-        i += 4;
-        const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
-        static const bool vif_trace = std::getenv("RAC2_VIF_TRACE") != nullptr;  // testing: the VIF1 codes
-        if (vif_trace) std::fprintf(stderr, "[VIF1] %08x\n", code);
-        static const bool mark_trace = std::getenv("RAC2_VU1_TRACE") != nullptr;  // testing: the passes' MARKs in the VU1 trace
-        if (mark_trace && cmd == 0x07) std::fprintf(stderr, "[VU1] MARK %04x\n", imm);
-        if (dry_) return;  // (host, a skipped tag: its VIF codes and data are not processed)
-        if (cmd == 0x50 || cmd == 0x51) {  // DIRECT / DIRECTHL: GIF data (qwords)
-            const uint32_t q = imm == 0 ? 65536 : imm;
-            i = (i + 15) & ~15u;
-            const uint32_t take = std::min(q * 16, n - std::min(n, i));
-            if (gif_out_ != nullptr) gif_out_(p + i, take / 16, false, 0);
-            else gif(p + i, take / 16);
-            i += q * 16;
-        } else {  // the VU1 side (cycle, masks, UNPACK, MPG, double buffer, program starts)
-            vu1::Vu1& vu = vu1::vu1_global();
-            const uint32_t nb = vu1::vif_data_bytes(vu, code);
-            if (nb == 0 || i + nb <= n) vu1::vif1_command(vu, code, p + i, [this](const uint8_t* d, uint32_t q) {
-                // (the start, and above it the program's index: RAC2_PASS_STATS)
-                const uint32_t tag = vu1::g_last_start | vu1::g_last_prog << 12;
-                if (gif_out_ != nullptr) gif_out_(d, q, true, tag);
-                else gif_kicked(d, q, true, tag);
-            });
-            i += nb;
-        }
-        // NOP, MSKPATH3, MARK, FLUSH*: nothing to do
+        i = vif_code(p, i, n);
+        if (i == UINT32_MAX) return;
     }
+}
+
+uint32_t Gs::vif_code(const uint8_t* p, uint32_t i, uint32_t n) {
+    const uint32_t code = r32(p + i);
+    i += 4;
+    const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
+    static const bool vif_trace = std::getenv("RAC2_VIF_TRACE") != nullptr;  // testing: the VIF1 codes
+    if (vif_trace) std::fprintf(stderr, "[VIF1] %08x\n", code);
+    static const bool mark_trace = std::getenv("RAC2_VU1_TRACE") != nullptr;  // testing: the passes' MARKs in the VU1 trace
+    if (mark_trace && cmd == 0x07) std::fprintf(stderr, "[VU1] MARK %04x\n", imm);
+    if (dry_) return UINT32_MAX;  // (host, a skipped tag: its VIF codes and data are not processed)
+    if (cmd == 0x50 || cmd == 0x51) {  // DIRECT / DIRECTHL: GIF data (qwords)
+        const uint32_t q = imm == 0 ? 65536 : imm;
+        i = (i + 15) & ~15u;
+        const uint32_t take = std::min(q * 16, n - std::min(n, i));
+        if (gif_out_ != nullptr) {
+            gif_out_(p + i, take / 16, false, kGifPath2);
+        } else {
+            gif_path_ = 1;
+            gif(p + i, take / 16);
+            gif_path_ = 2;
+        }
+        i += q * 16;
+    } else {  // the VU1 side (cycle, masks, UNPACK, MPG, double buffer, program starts)
+        vu1::Vu1& vu = vu1::vu1_global();
+        const uint32_t nb = vu1::vif_data_bytes(vu, code);
+        if (nb == 0 || i + nb <= n) vu1::vif1_command(vu, code, p + i, [this](const uint8_t* d, uint32_t q) {
+            // (the start, and above it the program's index: RAC2_PASS_STATS)
+            const uint32_t tag = vu1::g_last_start | vu1::g_last_prog << 12;
+            if (gif_out_ != nullptr) gif_out_(d, q, true, tag);
+            else gif_kicked(d, q, true, tag);
+        });
+        i += nb;
+    }
+    // NOP, MSKPATH3, MARK, FLUSH*: nothing to do
+    return i;
+}
+
+bool Gs::vif1_packet_split(const uint8_t* tag16, const uint8_t* p, uint32_t n) {
+    // the stream is the tag's 16 bytes then p's n: its codes at 0, 4, 8 have no data (else false: the one at 8 would take it from the
+    // tag's last word on); the one at 12 has its data -- DIRECT's from 16, aligned -- in p
+    const uint32_t c8 = r32(tag16 + 8), cmd8 = (c8 >> 24) & 0x7f;
+    if (r32(tag16) != 0 || r32(tag16 + 4) != 0 || (cmd8 != 0x50 && cmd8 != 0x51 && vu1::vif_data_bytes(vu1::vu1_global(), c8) != 0)) return false;
+    if (cmd8 == 0x50 || cmd8 == 0x51) {  // (DIRECT at 8: its data aligned to 16, p's)
+        if (vif_code(tag16, 0, 16) == UINT32_MAX || vif_code(tag16, 4, 16) == UINT32_MAX) return true;
+        // (vif_code over the tag alone would clip the data to it: the code at 8 run on a stream of its own whose data is p's)
+        alignas(16) uint8_t one[16] = {};
+        std::memcpy(one + 12, &c8, 4);
+        thread_local std::vector<uint8_t> v;
+        v.assign(one, one + 16);
+        v.insert(v.end(), p, p + n);  // (rare: not seen in RC2's chains -- put together)
+        const uint32_t i = vif_code(v.data(), 12, static_cast<uint32_t>(v.size()));
+        if (i != UINT32_MAX && i < v.size()) vif_stream(v.data() + i, static_cast<uint32_t>(v.size() - i), true);
+        return true;
+    }
+    for (uint32_t k = 0; k < 12; k += 4)
+        if (vif_code(tag16, k, 16) == UINT32_MAX) return true;
+    // the code at 12, its data p's: vif_code over a stream whose code sits just before p (the code copied into a quadword whose last
+    // word it is, the data read from p -- vif_code reads p + i on for the data and checks i + nb against n)
+    const uint32_t c12 = r32(tag16 + 12), cmd12 = (c12 >> 24) & 0x7f, imm12 = c12 & 0xffff;
+    static const bool vif_trace = std::getenv("RAC2_VIF_TRACE") != nullptr;
+    if (vif_trace) std::fprintf(stderr, "[VIF1] %08x\n", c12);
+    static const bool mark_trace = std::getenv("RAC2_VU1_TRACE") != nullptr;
+    if (mark_trace && cmd12 == 0x07) std::fprintf(stderr, "[VU1] MARK %04x\n", imm12);
+    if (dry_) return true;
+    uint32_t used;
+    if (cmd12 == 0x50 || cmd12 == 0x51) {
+        const uint32_t q = imm12 == 0 ? 65536 : imm12;
+        const uint32_t take = std::min(q * 16, n);
+        if (gif_out_ != nullptr) {
+            gif_out_(p, take / 16, false, kGifPath2);
+        } else {
+            gif_path_ = 1;
+            gif(p, take / 16);
+            gif_path_ = 2;
+        }
+        used = q * 16;
+    } else {
+        vu1::Vu1& vu = vu1::vu1_global();
+        const uint32_t nb = vu1::vif_data_bytes(vu, c12);
+        if (nb == 0 || nb <= n) vu1::vif1_command(vu, c12, p, [this](const uint8_t* d, uint32_t q) {
+            const uint32_t tag = vu1::g_last_start | vu1::g_last_prog << 12;
+            if (gif_out_ != nullptr) gif_out_(d, q, true, tag);
+            else gif_kicked(d, q, true, tag);
+        });
+        used = nb;
+    }
+    if (used < n) vif_stream(p + used, n - used, true);
+    return true;
 }
 
 void Gs::add_chain_substitute(uint32_t first, uint32_t end, std::vector<uint8_t> chain) {
@@ -2315,6 +2530,8 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
         std::vector<uint8_t> xpend;
         uint32_t tag_left, tag_flg, tag_nreg, tag_reg;
         uint64_t tag_regs;
+        PathTag paths[3];
+        int tag_path;
         uint32_t cl, wl;
     };
     std::unique_ptr<GsSaved> gs_saved;
@@ -2331,7 +2548,8 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
             vu_saved = vu1::vu1_global();
             vundo_.clear();
             vundo_on_ = true;
-            gs_saved.reset(new GsSaved{{}, cur_, queue_, xfer_, xx_, xy_, xpend_, tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_, vif_cl_, vif_wl_});
+            gs_saved.reset(new GsSaved{{}, cur_, queue_, xfer_, xx_, xy_, xpend_, tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_,
+                                       {path_tags_[0], path_tags_[1], path_tags_[2]}, tag_path_, vif_cl_, vif_wl_});
             std::memcpy(gs_saved->regs, regs_, sizeof regs_);
             in_sub = sub_wide_ = true;
             sub_prims0_ = prims_.size();
@@ -2359,6 +2577,8 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
             tag_nreg_ = g.tag_nreg;
             tag_reg_ = g.tag_reg;
             tag_regs_ = g.tag_regs;
+            for (int k = 0; k < 3; ++k) path_tags_[k] = g.paths[k];
+            tag_path_ = g.tag_path;
             vif_cl_ = g.cl;
             vif_wl_ = g.wl;
             in_sub = sub_wide_ = false;
@@ -2608,7 +2828,8 @@ std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t 
     const bool b16 = psm == 0x02 || psm == 0x0a;
     if (!(b32 || b16 || psm == 0x13 || psm == 0x14)) {  // (depth: by pages, 64 x 32 or 64 x 64 pixels)
         const uint32_t ph = psm == 0x32 || psm == 0x3a ? 64 : 32, ppr = std::max(1u, bw);
-        return {bp * 256 + y / ph * ppr * 8192, std::min(VRAM, bp * 256 + (y + h + ph - 1) / ph * ppr * 8192)};
+        // (both bounds inside the memory: a base past its end made the range end before it began)
+        return {std::min(VRAM, bp * 256 + y / ph * ppr * 8192), std::min(VRAM, bp * 256 + (y + h + ph - 1) / ph * ppr * 8192)};
     }
     // (a block: 8 x 8 pixels for 32 bits, 16 x 8 for 16, 16 x 16 for T8, 32 x 16 for T4)
     const uint32_t bwp = b32 ? 8 : b16 || psm == 0x13 ? 16 : 32, bhp = b32 || b16 ? 8 : 16;
@@ -2625,7 +2846,7 @@ std::pair<uint32_t, uint32_t> transfer_bytes(uint32_t bp, uint32_t bw, uint32_t 
             lo = std::min(lo, a);
             hi = std::max(hi, a + 256);
         }
-    return {lo, hi};
+    return {std::min(lo, VRAM), std::min(hi, VRAM)};
 }
 
 void set_store_image_hook(StoreImageHook hook) { g_store_image_hook = hook; }

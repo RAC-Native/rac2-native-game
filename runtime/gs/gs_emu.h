@@ -89,8 +89,13 @@ struct Primitive {
     // (host, the MRP's sky: mrp/sky_native.h) the vertices in clip space: x and y the GS pixel (XYOFFSET out) times w, z w's bits; the
     // GPU clips them. S, T, Q as given (over w: the perspective's)
     bool clip = false;
-    std::shared_ptr<const mrp::TieDraw> tie;  // (type 9)
+    // (type 9) its record, by a plain pointer: whoever hands it to Gs::tie_draw keeps it until the primitive is drawn (rc_gpu.cpp
+    // tie_keep: a shared pointer's counts a primitive were most of the GS stage's handing on)
+    const mrp::TieDraw* tie = nullptr;
     uint32_t tie_group = 0;                   // (type 9, 10)
+    // (type 9, Gs::tie_draw_batch) the instances drawn by this group: 1, `tie`'s; more, tie->batch[tie_b0 ..] (consecutive instances of
+    // one template, the group drawn for each in turn)
+    uint32_t tie_n = 1, tie_b0 = 0;
     std::shared_ptr<const mrp::TfragDraw> tfrag;  // (type 10)
 };
 
@@ -102,6 +107,8 @@ struct GifReader {
     virtual ~GifReader() = default;
     virtual void data(Gs& gs, const uint8_t* p, uint32_t qwc, bool vu) = 0;
     virtual void reg(Gs& gs, uint32_t r, uint64_t v) = 0;
+    // (Gs::gif_chain_end) path `path`'s IMAGE tag still waiting for data dropped; whether there was one
+    virtual bool drop_image(int path) { (void)path; return false; }
 };
 
 // (testing) log the GS transfers (TRXDIR writes)
@@ -255,6 +262,10 @@ public:
     // (host) VIF1 data as the DMAC hands it over: VIF codes and their data (`bytes`, the codes' DIRECT data
     // quadword-aligned from `p`)
     void vif1_packet(const uint8_t* p, uint32_t bytes) { vif_stream(p, bytes, true); }
+    // (rc_gpu.cpp's RAC2_VIF1_REF_PTR) vif1_packet of a chain tag's quadword (its codes at 8 and 12) followed by `bytes` of data at `p`,
+    // without the two put together: the code at 12 takes its data from `p`. False, nothing done, when the code at 8 has data (it
+    // would begin inside the tag's quadword): the caller puts them together then
+    bool vif1_packet_split(const uint8_t* tag16, const uint8_t* p, uint32_t bytes);
     // (host) the GIF data of the VIF1 stream (DIRECT, the VU1 programs' XGKICK) handed to `out` instead of read here:
     // the GS's side on its own thread (rc_gpu.cpp), the VIF1 / VU1 on the caller's. vu: kicked by a VU1 program
     // started at micro address `start`. gif_kicked reads such data.
@@ -262,17 +273,43 @@ public:
     void set_gif_out(GifOut out) { gif_out_ = out; }
     // (host, the MRP) a tie instance's packet read as its template's plan says (mrp::TiePlan): the A+D writes, a primitive of
     // type 9 per group of strips. Only with the runs to a sink (set_batch_runs, set_primitive_sink): tie_ok().
-    void tie_draw(const std::shared_ptr<const mrp::TieDraw>& d, uint32_t start);
-    bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && tag_left_ == 0; }
+    void tie_draw(const mrp::TieDraw* d, uint32_t start);
+    // (host, the MRP's world: RAC2_MRP_TIE_BATCH) `d`'s batch -- `d` and the instances after it of the same template, in d->batch -- as
+    // one primitive of type 9 per group, its state and textures worked out once (the groups in turn, each for every instance)
+    void tie_draw_batch(const mrp::TieDraw* d, uint32_t start);
+    bool tie_ok() const { return batch_runs_ && prim_sink_ != nullptr && scr_prim_ < 0 && (tag_path_ == 0 ? tag_left_ : path_tags_[0].left) == 0; }
     // (host, the MRP) a tfrag record's packets read as its layout says (mrp::TfragLayout): the texture switches' A+D writes and
     // the strips' PRIM, a primitive of type 10 per group (with tie_ok() only)
     void tfrag_draw(const std::shared_ptr<const mrp::TfragDraw>& d, uint32_t start);
     void gif_kicked(const uint8_t* p, uint32_t qwc, bool vu, uint32_t start) {
         vu_kick_ = vu;
         vu_start_ = start;
+        gif_path_ = !vu && start == kGifPath2 ? 1 : 2;
         gif(p, qwc);
+        gif_path_ = 2;
         vu_kick_ = false;
     }
+    // (host, the MRP: mrp/fx_particles.h) a VU1 program's primitives handed on in place of its kick, read by `f` as the kick's would
+    // be (PATH1, the program's start)
+    template <class F>
+    void vu_native(uint32_t start, F&& f) {
+        vu_kick_ = true;
+        vu_start_ = start;
+        f();
+        vu_kick_ = false;
+    }
+    // (GifOut's `start` for VIF1's DIRECT data: PATH2, not the GIF channel's PATH3)
+    static constexpr uint32_t kGifPath2 = 0xffffffffu;
+    // the GIF path the tag being read belongs to: 0 PATH1 (a VU1 program's kick), 1 PATH2 (VIF1's DIRECT), 2 PATH3 (the GIF channel).
+    // Each path has its own tag in progress, as on the GIF: a VU1 program's kick between a DIRECT's packets, or the GIF channel's,
+    // does not take over the tag another path left unfinished (one tag shared read the one's data as the other's)
+    int gif_tag_path() const { return vu_kick_ ? 0 : gif_path_; }
+    // (host, the VIF1 DMA's sink: a chain ended) a PATH2 IMAGE tag still waiting for its data is dropped, the reader's too (RAC2_GIF_CHAIN_END,
+    // 1 by default; docs/mrp-performance.md, ninth round): level 17 at vsync ~5,200 sends a texture upload's A+D and IMAGE tag (64
+    // quadwords) and then ends the chain with a zero tag, no data; the next chain's DIRECT packets were read as that image's bytes, the
+    // parsing lost its step, read an XYZ2 pair as a REGLIST tag of 458,624 registers and wrote every later PATH2 transfer into the
+    // registers: decodes of garbage TEX0s, gigabytes, the vsync stopped. Whether one was dropped
+    bool gif_chain_end();
     // (host) a drawing changed the local memory's bytes [lo, hi): the textures read from them are decoded again
     void note_drawn(uint32_t lo, uint32_t hi);
     // A texel of the texture TEX0 `tex0` (CLUT applied, TEXA for 16/24 bit): RGBA, alpha raw (0x80 = 1).
@@ -336,6 +373,9 @@ private:
     void image_data(const uint8_t* p, uint32_t bytes);
     bool image_data_fast(const uint8_t* p, uint32_t bytes);  // (image_data's loops by format; false: not one of them)
     void vif_stream(const uint8_t* p, uint32_t bytes, bool tag_codes);
+    // (vif_stream's step) the code at p + i (its data from p + i + 4 on, `n` the stream's bytes): the index past it and its data;
+    // UINT32_MAX in a skipped range (vif_stream's dry_)
+    uint32_t vif_code(const uint8_t* p, uint32_t i, uint32_t n);
 
     std::vector<uint8_t> vram_;
     uint64_t regs_[0x80] = {};
@@ -362,6 +402,20 @@ private:
     // the GIF tag in progress (its data left: quadwords, or REGLIST double words)
     uint32_t tag_left_ = 0, tag_flg_ = 0, tag_nreg_ = 1, tag_reg_ = 0;
     uint64_t tag_regs_ = 0;
+    // (the tags of the paths not being read: tag_* above are path tag_path_'s; gif() swaps them)
+    struct PathTag {
+        uint32_t left = 0, flg = 0, nreg = 1, reg = 0;
+        uint64_t regs = 0;
+    };
+    PathTag path_tags_[3];
+    int tag_path_ = 2, gif_path_ = 2;
+    void gif_switch_path(int path) {
+        if (path == tag_path_) return;
+        path_tags_[tag_path_] = {tag_left_, tag_flg_, tag_nreg_, tag_reg_, tag_regs_};
+        const PathTag& t = path_tags_[path];
+        tag_left_ = t.left, tag_flg_ = t.flg, tag_nreg_ = t.nreg, tag_reg_ = t.reg, tag_regs_ = t.regs;
+        tag_path_ = path;
+    }
     // VIF state
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
@@ -413,6 +467,16 @@ private:
     static bool mipmapped(const DrawState& s);
     static bool mip_two(uint64_t tex1);
     int mip_level(uint64_t tex1, float q);
+    // (RAC2_MRP_READER_FAST: tie_draw_batch's) mip_level's arithmetic with TEX1's fields worked out once for a group, no memo (a
+    // batch's instances' Qs differ: it seldom found one)
+    struct LodConst {
+        uint64_t tex1 = 0;
+        uint32_t mxl = 0;
+        float k = 0, scale = 1;
+        bool two = false, fixed = false;
+    };
+    static LodConst lod_const(uint64_t tex1);
+    static int mip_level_c(const LodConst& c, float q);
     static uint64_t mip_level_tex0(const DrawState& s, int level);
     void mip_textures(Primitive& p, int lo, int hi);
     void sink_prim(Primitive& p);

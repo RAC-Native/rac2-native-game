@@ -24,6 +24,7 @@ void Settings::load() {
     std::FILE* f = p.empty() ? nullptr : std::fopen(p.c_str(), "r");
     if (f == nullptr) return;
     char line[1024];
+    bool has_graphics = false, has_ao = false;
     while (std::fgets(line, sizeof line, f) != nullptr) {
         char* eq = std::strchr(line, '=');
         if (eq == nullptr) continue;
@@ -46,16 +47,30 @@ void Settings::load() {
             for (int i = 0; i < kLodCount; ++i)
                 if (std::abs(kLods[i] - v) < std::abs(kLods[lod] - v)) lod = i;
         }
+        else if (std::strcmp(line, "game_speed") == 0) {  // (percent: the nearest of kGameSpeeds)
+            const int pc = std::atoi(value);
+            game_speed = 0;
+            for (int i = 0; i < kGameSpeedCount; ++i)
+                if (std::abs(kGameSpeeds[i] - pc) < std::abs(kGameSpeeds[game_speed] - pc)) game_speed = i;
+        }
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(std::atoi(value), 0, 1);
-        else if (std::strcmp(line, "ambient_occlusion") == 0) ao = std::clamp(std::atoi(value), 0, 2);
+        else if (std::strcmp(line, "ambient_occlusion") == 0) {
+            ao = std::clamp(std::atoi(value), 0, 2);
+            has_ao = true;
+        }
+        else if (std::strcmp(line, "graphics") == 0) {
+            graphics = std::clamp(std::atoi(value), 0, 1);
+            has_graphics = true;
+        }
         else if (std::strcmp(line, "ao_intensity") == 0) {  // (percent: the nearest of kAoIntensities)
             const int pc = std::atoi(value);
             ao_intensity = 0;
             for (int i = 0; i < 5; ++i)
                 if (std::abs(kAoIntensities[i] - pc) < std::abs(kAoIntensities[ao_intensity] - pc)) ao_intensity = i;
         }
-        else if (std::strcmp(line, "renderer") == 0) renderer = std::strcmp(value, "replica") == 0 ? 0 : 1;
+        else if (std::strcmp(line, "renderer") == 0) renderer = 1;  // (the MRP's: a file from when Options > Display offered the GS replica
+                                                                     // starts on the MRP's -- the replica is the debug tools' now)
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = std::atoi(value);
             for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)
@@ -71,8 +86,16 @@ void Settings::load() {
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(std::atoi(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(std::atoi(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
+        else if (std::strcmp(line, "gpu_name") == 0) gpu_name = value;
+        else if (std::strcmp(line, "gpu_uuid") == 0) gpu_uuid = value;
     }
     std::fclose(f);
+    // (a file from before the Graphics switch: its ambient occlusion on means the additions were wanted, Enhanced; off, the
+    // rows take the preset High, shown when Enhanced is chosen)
+    if (!has_graphics) {
+        graphics = has_ao && ao != 0 ? 1 : 0;
+        if (graphics == 0) set_preset(2);
+    }
 }
 
 bool Settings::save() const {
@@ -84,11 +107,12 @@ bool Settings::save() const {
     }
     std::fprintf(f, "aa=%d\nvibration=%d\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
                  vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
-    std::fprintf(f, "fov=%d\nlod=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value());
+    std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(), game_speed_value());
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
-    std::fprintf(f, "ambient_occlusion=%d\nao_intensity=%d\n", ao, ao_intensity_value());
+    std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
+    if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     std::fclose(f);
     return true;

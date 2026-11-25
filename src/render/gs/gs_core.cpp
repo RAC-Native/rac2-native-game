@@ -55,13 +55,87 @@ constexpr std::uint64_t kMobyProgram = 0x7cd6461a1108d0efull, kMobyClipProgram =
 constexpr int kSlots = kGsSlots;
 constexpr int kPresent = 3;             // the published pictures' ring
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
+constexpr std::uint32_t kMrpRows = 512;   // an MRP target's (mrp_target)
 constexpr int kMaxScale = 5;            // the resolution's largest multiple (5: 3200 x 2240, 4K's rows covered)
 constexpr std::uint64_t kChunk = 4u << 20;
 enum : std::uint32_t { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 0xa, Z32 = 0x30, Z24 = 0x31, Z16 = 0x32, Z16S = 0x3a };
 
 std::uint32_t bits(std::uint64_t v, int lo, int n) { return static_cast<std::uint32_t>((v >> lo) & ((1ull << n) - 1)); }
+
+// (the drawing thread's own costs: RAC2_MRP_DRAW_FAST=0 the code before, testing)
+// RAC2_MRP_TIE_TPL_CACHE (1 by default; 0 as before): a template's place in the templates' buffer and its plan's refs kept in the
+// template (TieTemplate::draw_base / draw_ref) for the core that found them, not looked up in tie_bases_ / tie_refs_ per primitive
+bool tie_tpl_cache() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_TPL_CACHE");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+bool draw_fast() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_DRAW_FAST");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+
+// A copy into the GPU's buffers (host-visible, write-combined): non-temporal stores, 16 bytes at a time -- glibc's memcpy takes
+// `rep movsb` past a size, slow into write-combined memory (the ties' colours were 20 % of the drawing thread on level 1). The stores
+// are ordered before the slot's submit (GsCore::submit_slot's fence)
+void copy_wc(std::uint8_t* dst, const void* src_v, std::size_t n) {
+    const auto* src = static_cast<const std::uint8_t*>(src_v);
+    if (n < 256 || !draw_fast()) {
+        std::memcpy(dst, src, n);
+        return;
+    }
+    const std::size_t head = (16 - (reinterpret_cast<std::uintptr_t>(dst) & 15)) & 15;
+    std::memcpy(dst, src, head);
+    dst += head, src += head, n -= head;
+    std::size_t i = 0;
+    for (; i + 64 <= n; i += 64) {
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)), b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i + 16));
+        const __m128i c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i + 32)), d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i + 48));
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i), a);
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i + 16), b);
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i + 32), c);
+        _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i + 48), d);
+    }
+    for (; i + 16 <= n; i += 16) _mm_stream_si128(reinterpret_cast<__m128i*>(dst + i), _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)));
+    std::memcpy(dst + i, src + i, n - i);
+}
+
+// the least and the largest alpha (the top byte) of n colours: lo | hi << 8
+std::uint32_t col_alpha_range(const std::uint32_t* c, std::size_t n) {
+    std::uint32_t lo = 255, hi = 0;
+    std::size_t i = 0;
+    if (draw_fast() && n >= 8) {  // (16-bit lanes: the alpha in the low half, the high half 0 for the largest, 255 for the least)
+        __m128i vlo = _mm_set1_epi16(255), vhi = _mm_setzero_si128();
+        const __m128i up = _mm_set1_epi32(0x00ff0000);
+        for (; i + 4 <= n; i += 4) {
+            const __m128i a = _mm_srli_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(c + i)), 24);
+            vhi = _mm_max_epi16(vhi, a);
+            vlo = _mm_min_epi16(vlo, _mm_or_si128(a, up));
+        }
+        alignas(16) std::int16_t l[8], h[8];
+        _mm_store_si128(reinterpret_cast<__m128i*>(l), vlo);
+        _mm_store_si128(reinterpret_cast<__m128i*>(h), vhi);
+        for (int j = 0; j < 8; ++j) lo = std::min(lo, static_cast<std::uint32_t>(l[j])), hi = std::max(hi, static_cast<std::uint32_t>(h[j]));
+    }
+    for (; i < n; ++i) lo = std::min(lo, c[i] >> 24), hi = std::max(hi, c[i] >> 24);
+    return lo | hi << 8;
+}
 bool is32(std::uint32_t psm) { return psm == CT32 || psm == CT24 || psm == Z32 || psm == Z24; }
 bool is16(std::uint32_t psm) { return psm == CT16 || psm == CT16S || psm == Z16 || psm == Z16S; }
+// (the MRP's 2D, GsPush::filter's bits gs_main.glsl reads besides TEX1's) the primitive's glyph cells in its vertices' fog; the crisp
+// magnification
+constexpr std::uint32_t kCellVertex = 1u << 30, kCrisp = 1u << 31;
+// (the MRP's 2D) a glyph cell in a vertex (gs_main.glsl's v_cell): MINU 10 bits, MINV 10, the width - 1 6, the height - 1 6
+bool cell_fits(int x0, int x1, int y0, int y1) { return x0 < 1024 && y0 < 1024 && x1 - x0 < 64 && y1 - y0 < 64; }
+std::uint32_t cell_pack(int x0, int x1, int y0, int y1) {
+    return static_cast<std::uint32_t>(x0) | static_cast<std::uint32_t>(y0) << 10 | static_cast<std::uint32_t>(x1 - x0) << 20 |
+           static_cast<std::uint32_t>(y1 - y0) << 26;
+}
 
 // A frame of the local memory held by the GPU
 struct Rt {
@@ -98,6 +172,16 @@ struct Rt {
     bool gpu_dirty = false;   // drawn since the local memory last got its pixels
     std::uint32_t gd_lo = 0, gd_hi = 0;  // the rows drawn since then (gpu_dirty: gd_hi > gd_lo)
     std::uint32_t pend_lo = 0, pend_hi = 0;  // rows whose pixels the local memory holds newer (an upload)
+    // (the destination alpha's top bit, for DATE: a rectangle every pixel of which a sprite wrote an alpha below 128 -- the game's
+    // full-screen pass that writes its 3D's alpha --, and the box of the alpha written since that may not be; GS pixels, exclusive ends,
+    // empty when x1 <= x0; and inside it the rectangles of the alpha written since that may not be. A DATE draw passing on the top bit
+    // 1 inside `a_low` passes only inside `a_high`)
+    std::array<int, 4> a_low{};
+    std::vector<std::array<int, 4>> a_high;
+    void a_forget() {
+        a_low = {};
+        a_high.clear();
+    }
     std::uint32_t page_rows() const { return is16(psm) ? 64 : 32; }
     std::uint32_t lo() const { return fbp * 256; }
     std::uint32_t hi() const { return fbp * 256 + rows / page_rows() * std::max(1u, fbw) * 8192; }
@@ -159,6 +243,9 @@ private:
         std::vector<GsBuffer*> verts, stage;
         std::size_t vi = 0, si = 0;
         std::uint64_t voff = 0, soff = 0;
+        std::vector<GsBuffer*> idx;  // (RAC2_MRP_TIE_INDEXED: the indexed batches' indices, 32 bits each)
+        std::size_t ii = 0;
+        std::uint64_t ioff = 0;
         std::vector<GsImage*> trash;
         // (the MRP's ties) the instances' records drawn from this slot (tie.vert's), the last written; (testing) the check buffer
         // and the vertices expected there
@@ -201,6 +288,15 @@ private:
     GsImage* depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h);
     void apply_pending(gs::Gs& gs, Rt& rt);
     void refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1);
+    // (the MRP's in-place pass drawn into the target's copy image: sprites of one state reading their target a texel a pixel across
+    // and writing every pixel they cover whatever was there -- the game's copy of its 3D onto itself, 416 rows onto 415. The target
+    // and its copy swap images at the pass's first sprite: the sprites read the target as it was, as the copy made for them did, and
+    // draw into the other image; at its end the pixels they did not cover are copied in. The whole target's copy, 0.6 ms a vsync at
+    // 5120 x 1440, becomes its uncovered border's. RAC2_MRP_SELF_PASS=0: the copy, as before)
+    Rt* pp_rt_ = nullptr;
+    gs::DrawState pp_st_{};
+    std::vector<GsRect> pp_cov_;  // (the target's pixels the pass's sprites covered)
+    void pp_end();
     void download(gs::Gs& gs, Rt& rt, std::uint32_t y0 = 0, std::uint32_t y1 = 0xffffffffu);  // rows [y0, y1): whole pages
     GsImage* texture(const gs::TexImage& t);
     GsImage* mip_atlas(const gs::Primitive& p, std::uint32_t& w, std::uint32_t& h);
@@ -268,6 +364,9 @@ private:
         std::uint32_t snap_lo = 0;
         std::vector<std::uint8_t> snap_bytes;
         bool shown = true;  // (shown since its last clear: the next draw clears it)
+        // (present_view: its image published, shared with the picture until its next draw, which takes this one -- the game may read
+        // the picture back before it draws again; an upload takes it with the picture copied in)
+        GsImage* spare = nullptr;
         bool drawn = false;
         // (the game's copy of this buffer onto another MRP target stretches it down by 1 / ky -- the 3D drawn on 416 rows and
         // copied onto the display's 448 --: drawn ky times taller, so that the copy is pixel for pixel)
@@ -341,18 +440,59 @@ private:
     GsBuffer* tie_tpl_ = nullptr;
     std::uint64_t tie_tpl_off_ = 0;
     std::unordered_map<const void*, std::uint32_t> tie_bases_;
+    // (tie_tpl_ holds every template drawn since it was last emptied -- they are never freed, the levels' all add up --: once full, a
+    // template not in it was drawn on the CPU for the rest of the session -- level 4 at LOD 100 filled it in 900 vsyncs, its ties then
+    // the drawing thread's spikes. Now a slot that found it full empties it at the next slot's start, the GPU idle, at most once
+    // in kTieTplEvery slots: a view whose templates do not fit still draws the rest on the CPU)
+    bool tie_tpl_full_ = false;
+    // (testing: RAC2_MRP_TIE_TPL_MB its size, 64 MB by default; RAC2_MRP_TIE_TPL_EMPTY=0 never emptied, as before)
+    static std::uint64_t tie_tpl_bytes() {
+        const char* e = std::getenv("RAC2_MRP_TIE_TPL_MB");
+        return static_cast<std::uint64_t>(e != nullptr && std::atoi(e) > 0 ? std::atoi(e) : 64) << 20;
+    }
+    const bool tie_tpl_empty_on_ = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_TPL_EMPTY");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    std::uint64_t tie_tpl_emptied_ = 0, st_tie_tpl_empties_ = 0;
+    std::uint64_t tie_tpl_gen_ = 1;  // (tie_bases_'s: one more each time it is emptied -- TieTemplate::draw_base_gen)
+    // (this core in TieTemplate::draw_ref_core / draw_base_core: a number of its own, not its address -- a core made later at the same
+    // address must not find the earlier one's)
+    const void* const core_id_ = [] {
+        static std::atomic<std::uintptr_t> next{1};
+        return reinterpret_cast<const void*>(next.fetch_add(1));
+    }();
+    static constexpr std::uint64_t kTieTplEvery = 120;
     struct TieGroupRef {
         std::uint32_t first = 0, n = 0;  // (first in vref, n triangles)
+        std::uint32_t ufirst[2] = {}, un[2] = {};  // (RAC2_MRP_TIE_INDEXED: its refs once each, in uref; their indices from `first` in uidx)
     };
     struct TiePlanRef {
         std::vector<TieGroupRef> groups;
         std::vector<std::uint32_t> vref[2];  // (0 gouraud, 1 flat: vertex | colour vertex << 16)
+        std::vector<std::uint32_t> uref[2], uidx[2];  // (each group's distinct refs, first seen first; per triangle vertex its ref's place)
+        // (RAC2_MRP_TIE_INST) uref and uidx in tie_iref_ / tie_iidx_ (their first word) while inst_gen is tie_inst_gen_
+        mutable std::uint64_t inst_gen = 0;
+        mutable std::uint32_t inst_ref[2] = {}, inst_idx[2] = {};
     };
+    // (RAC2_MRP_TIE_INST: the world's batch primitives drawn instanced -- their instances' records one word each in the slot's vertex
+    // chunk, the template group's refs and indices once in these two, kept across slots and emptied as tie_tpl_ is)
+    GsBuffer* tie_iref_ = nullptr;
+    GsBuffer* tie_iidx_ = nullptr;
+    std::uint64_t tie_iref_off_ = 0, tie_iidx_off_ = 0, tie_inst_gen_ = 1, tie_inst_emptied_ = 0;
+    bool tie_inst_full_ = false, tie_inst_failed_ = false;
+    static constexpr std::uint64_t kTieIrefBytes = 8u << 20, kTieIidxBytes = 16u << 20;
+    bool tie_inst() const;
+    bool tie_inst_place(const TiePlanRef& pr);
+    std::uint32_t* inst_words(std::uint32_t n, GsBuffer*& buf, std::uint32_t& first);
+    void record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase, std::uint32_t first_inst,
+                          std::uint32_t ninst);
     std::unordered_map<const void*, TiePlanRef> tie_refs_;
     const TiePlanRef& tie_plan_ref(const mrp::TieTemplate& t);
     std::uint64_t st_tie_why_[4] = {};  // (the type 9 primitives made triangles here: texture from a target, no room, cover, no record)
     std::uint64_t st_tie_cov_ = 0;  // (of those by tie.vert: with the coverage)
     std::uint64_t st_tie_gpu_ = 0, st_tie_cpu_ = 0, st_tie_checked_ = 0, st_tie_bad_ = 0;
+    std::uint64_t st_tie_batches_ = 0, st_tie_batched_ = 0, st_tie_single_ = 0, st_tie_draws_ = 0;  // (RAC2_MRP_TIE_STATS: the world's batch primitives, their instances; one-instance ones; the indexed and instanced draws)
     std::uint64_t st_moby_native_ = 0;  // (the MRP's native mobys: chunks drawn so)
     std::uint64_t st_moby_cpu_checked_ = 0, st_moby_cpu_bad_ = 0;  // (RAC2_MRP_TIE_VERIFY: their vertices made on the CPU, checked)
     gs::Primitive one_;  // (draw_split: one triangle of a run)
@@ -369,8 +509,18 @@ private:
     GsVertex* add(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t n) { return static_cast<GsVertex*>(add_units(k1, k2, n, sizeof(GsVertex))); }
     // n vertices of `unit` bytes each (a GsVertex, or a tie's reference: tie_unit())
     void* add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t n, std::uint32_t unit);
+    // (RAC2_MRP_TIE_INDEXED) nv tie references (8 bytes each) and ni indices into them: the references' place, `idx` the indices',
+    // `vbase` the first reference's index in its buffer; null: no room
+    void* add_units_indexed(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t nv, std::uint32_t ni, std::uint32_t*& idx, std::uint32_t& vbase);
+    bool tie_indexed() const;
+    void record_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count);
     std::uint32_t tie_unit() const { return tie_verify_ ? 12u : 8u; }
     Present* present_target(std::uint32_t w, std::uint32_t h);
+    // (the MRP's frame: its 2D target's image itself the picture, not copied -- the target given the image a ring's holder had)
+    std::array<Present*, kPresent> vring_{};
+    int vring_next_ = 0;
+    Present* present_view(MrpTarget& t);
+    void mrp_unshare(MrpTarget& t, bool keep);
     void publish(Present* p, std::uint32_t w, std::uint32_t h);
 
     std::unique_ptr<GsDevice> dev_;
@@ -439,6 +589,21 @@ private:
     std::unordered_map<std::uint64_t, std::uint32_t> arange_;  // a decode's (TexImage id) alpha: lowest | highest << 8
     GsBuffer* b_buf_ = nullptr;
     std::uint32_t b_first_ = 0, b_count_ = 0, b_unit_ = 0;
+    // (an indexed batch: its indices from b_first_ in b_ibuf_, b_count_ of them, into b_buf_'s refs)
+    bool b_indexed_ = false;
+    GsBuffer* b_ibuf_ = nullptr;
+    // (an indexed batch's parts in order -- RAC2_MRP_TIE_INST: its instanced draws among its index ranges --, each drawn with the
+    // first key, then each with the second: the halves' order as one range's. inst nullptr: indices [first, first + count) of b_ibuf_)
+    struct BatchSeg {
+        const GsBuffer* inst = nullptr;
+        std::uint32_t first = 0, count = 0;
+        std::int32_t vbase = 0;
+        std::uint32_t first_inst = 0, ninst = 0;
+    };
+    std::vector<BatchSeg> b_segs_;
+    bool b_segs_on_ = false;  // (the batch has an instanced part: drawn by b_segs_)
+    bool add_instanced(const GsDrawKey& k1, const GsDrawKey* k2, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
+                       std::uint32_t first_inst, std::uint32_t ninst);
     std::vector<std::array<std::uint32_t, 256>> pals_;  // the CLUTs this slot pushes
     std::array<std::uint32_t, 256> t8_pal_{};                 // the last T8 CLUT read (draw), for its key:
     std::array<std::uint64_t, 3> t8_pal_key_ = {~0ull, 0, 0};  // the local memory's generation, CBP / CPSM, TEXA
@@ -482,6 +647,7 @@ GsCore::~GsCore() {
         destroy_buffer(s.tie_inst);
         destroy_buffer(s.tie_chk);
         for (GsBuffer*& b : s.verts) destroy_buffer(b);
+        for (GsBuffer*& b : s.idx) destroy_buffer(b);
         for (GsBuffer*& b : s.stage) destroy_buffer(b);
         for (GsImage*& im : s.trash) destroy_image(im);
     }
@@ -492,6 +658,7 @@ GsCore::~GsCore() {
     for (auto& [k, im] : depths_) destroy_image(im);
     for (auto& [k, t] : mrp_targets_) {
         if (t.rt != nullptr) {
+            if (t.spare != nullptr) t.rt->color = t.spare;  // (the shared image the picture's holder's)
             destroy_image(t.rt->color);
             destroy_image(t.rt->copy);
         }
@@ -561,7 +728,7 @@ bool GsCore::init(std::string& error) {
     tag_ = dev_->tag();
     pal_ok_ = caps_.palette;
     {
-        if (tie_gpu_ && (!caps_.tie || (tie_tpl_ = dev_->make_buffer(GsBufferKind::Storage, 32ull << 20)) == nullptr)) tie_gpu_ = false;
+        if (tie_gpu_ && (!caps_.tie || (tie_tpl_ = dev_->make_buffer(GsBufferKind::Storage, tie_tpl_bytes())) == nullptr)) tie_gpu_ = false;
         for (int i = 0; i < kSlots && tie_gpu_; ++i) {
             Slot& s = slots_[i];
             // (the moby chunks' records, RAC2_MRP_MOBY_DRAW=1 or 3: room for them too)
@@ -589,6 +756,7 @@ bool GsCore::init(std::string& error) {
             if (mrp::world_native_on()) mrp::world_assets_start();  // (the world's packets by content: the native world's templates)
         }
     }
+    dev_->warm_pipelines();
     readback_ = dev_->make_buffer(GsBufferKind::Readback, 64ull * 63 * kRtRows * 4);  // (the widest frame: FBW 63)
     if (readback_ == nullptr) {
         error = "GS: the readback buffer";
@@ -622,6 +790,22 @@ void GsCore::begin_slot() {
     for (GsImage*& im : s.trash) destroy_image(im);
     s.trash.clear();
     if (tie_verify_) tie_check(s);
+    if (tie_tpl_full_ && tie_tpl_empty_on_ && serial_ >= tie_tpl_emptied_ + kTieTplEvery) {  // (the templates' buffer emptied: no slot draws from it now)
+        dev_->wait_idle();
+        tie_bases_.clear();
+        ++tie_tpl_gen_;
+        tie_tpl_off_ = 0;
+        tie_tpl_emptied_ = serial_;
+        if (st_tie_tpl_empties_++ < 8) std::fprintf(stderr, "[%s] the ties' templates' buffer full: emptied\n", tag_);
+    }
+    tie_tpl_full_ = false;
+    if (tie_inst_full_ && serial_ >= tie_inst_emptied_ + kTieTplEvery) {  // (the instanced draws' refs and indices: as the templates')
+        dev_->wait_idle();
+        tie_iref_off_ = tie_iidx_off_ = 0;
+        ++tie_inst_gen_;
+        tie_inst_emptied_ = serial_;
+    }
+    tie_inst_full_ = false;
     s.tie_off = 0;
     s.tie_serial = 0;
     s.moby_skins.clear();
@@ -629,6 +813,8 @@ void GsCore::begin_slot() {
     dev_->begin_slot(slot_i_);
     s.vi = s.si = 0;
     s.voff = s.soff = 0;
+    s.ii = 0;
+    s.ioff = 0;
     s.serial = ++serial_;
     pals_.clear();
 }
@@ -636,6 +822,7 @@ void GsCore::begin_slot() {
 void GsCore::submit_slot() {
     flush_batch();
     end_rendering();
+    _mm_sfence();  // (copy_wc's stores before the GPU reads them)
     st_lock_us_ += dev_->submit_slot(slot_i_);
     slots_[slot_i_].submitted = true;
 }
@@ -800,7 +987,9 @@ void GsCore::mrp_ao(MrpTarget& t) {
     static const int env_radius = std::getenv("RAC2_AO_RADIUS") != nullptr ? std::atoi(std::getenv("RAC2_AO_RADIUS")) : -1;  // (testing: percent of a unit)
     if (env_radius > 0) a.radius = static_cast<float>(env_radius) / 100.0f;
     a.strength = 2.8f * static_cast<float>(env_int >= 0 ? env_int : ao_intensity_.load(std::memory_order_relaxed)) / 100.0f;
+    pass_outside(3, &r);
     if (dev_->ambient_occlusion(r.color, t.depth, a)) r.copy_valid = false;
+    pass_outside(0, nullptr);
 }
 
 // (the MRP's frame) the target for the frame buffer `like` is: made as large; cleared at its first draw after it was shown
@@ -811,7 +1000,16 @@ Rt* GsCore::mrp_target(const Rt& like) {
     // (the 3D's targets at the Render Resolution; the 2D's at the window's)
     const float pc = !mrp_2d_native_ || mrp_3d_fbps_.count(like.fbp) != 0 ? mrp_pc_ : 1.0f;
     const std::uint32_t w = mrp_sx_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(gw) * mrp_sx_ * pc)) : like.color->w;
-    const std::uint32_t h = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * pc * t.ky)) : like.color->h;
+    // (its rows: the game draws a frame buffer's first 448 at most -- the display's; 416 for the 3D, 256 for the ship's monitor --, so
+    // the MRP's target holds kMrpRows of the GS's 1024: half the memory -- 5120 x 3545 a target at 32:9 before, its copy and depth as
+    // large, the 2 GB of a Radeon 890M nearly full -- and of what a whole target's clear and copy cost. RAC2_MRP_ROWS=1024: as before)
+    static const std::uint32_t mrp_rows = [] {
+        const char* e = std::getenv("RAC2_MRP_ROWS");
+        return e != nullptr && std::atoi(e) > 0 ? std::min<std::uint32_t>(kRtRows, static_cast<std::uint32_t>(std::atoi(e))) : kMrpRows;
+    }();
+    // (the scale as the whole 1024 rows' image had it -- the same pixels --, the image only its first rows)
+    const std::uint32_t h_all = mrp_sy_ > 0 ? static_cast<std::uint32_t>(std::ceil(static_cast<float>(kRtRows) * mrp_sy_ * pc * t.ky)) : like.color->h;
+    const std::uint32_t h = mrp_sy_ > 0 ? (h_all * mrp_rows + kRtRows - 1) / kRtRows : h_all;
     if (t.rt == nullptr || t.rt->color->w != w || t.rt->color->h != h) {
         if (t.rt != nullptr) {
             if (cur_rt_ == t.rt.get()) {
@@ -820,6 +1018,7 @@ Rt* GsCore::mrp_target(const Rt& like) {
                 cur_rt_ = nullptr;
                 cur_depth_ = nullptr;
             }
+            mrp_unshare(t, false);  // (the shared image the picture's)
             trash(t.rt->color);
             trash(t.rt->copy);
             trash(t.depth);
@@ -832,9 +1031,11 @@ Rt* GsCore::mrp_target(const Rt& like) {
         t.rt->psm = like.psm;
         t.rt->rows = like.rows;
         t.rt->sx = static_cast<float>(w) / static_cast<float>(gw);
-        t.rt->sy = static_cast<float>(h) / static_cast<float>(kRtRows);
+        t.rt->sy = static_cast<float>(h_all) / static_cast<float>(kRtRows);
         t.rt->color = dev_->make_image(GsImageKind::MrpTarget, w, h);
-        t.rt->copy = dev_->make_image(GsImageKind::Copy, std::max(w, gw), std::max(h, kRtRows));
+        // (as large as the target: an MrpTarget image, drawn into by an in-place pass -- pp_rt_)
+        t.rt->copy = dev_->make_image(std::max(w, gw) == w && std::max(h, kRtRows) == h ? GsImageKind::MrpTarget : GsImageKind::Copy, std::max(w, gw),
+                                      std::max(h, kRtRows));
         t.depth = dev_->make_image(caps_.ao ? GsImageKind::MrpDepth : GsImageKind::Depth, w, h);
         if (t.rt->color == nullptr || t.rt->copy == nullptr || t.depth == nullptr) {
             std::fprintf(stderr, "[%s] the MRP's target could not be made\n", tag_);
@@ -848,12 +1049,22 @@ Rt* GsCore::mrp_target(const Rt& like) {
     }
     t.rt->rows = std::max(t.rt->rows, like.rows);
     if (t.shown) {  // (its picture shown: the next frame's from clear)
-        if (cur_rt_ == t.rt.get()) {
+        // (RAC2_MRP_CLEAR_OUTSIDE, 1 by default; 0 as before: only when this target is the one drawn) the clears outside any rendering
+        // -- with another target being drawn they were recorded inside its rendering instance, which Vulkan does not allow (the
+        // validation layer's VUID-vkCmdClearColorImage-renderpass; docs/mrp-performance.md, the ninth round). The next draw begins
+        // its target's rendering again
+        static const bool outside = [] {
+            const char* e = std::getenv("RAC2_MRP_CLEAR_OUTSIDE");
+            return e == nullptr || std::atoi(e) != 0;
+        }();
+        if (cur_rt_ == t.rt.get() || (outside && rendering_)) {
             flush_batch();
             end_rendering();
         }
+        mrp_unshare(t, false);
         dev_->clear_target(t.rt->color);
         dev_->clear_depth(t.depth);
+        t.rt->a_forget();
         t.shown = false;
         t.drawn = true;
     }
@@ -886,6 +1097,10 @@ GsImage* GsCore::depth_for(std::uint32_t zbp, std::uint32_t w, std::uint32_t h) 
 // The rows the local memory holds newer drawn into the target's image (outside a rendering).
 void GsCore::apply_pending(gs::Gs&, Rt& rt) {
     if (rt.pend_hi <= rt.pend_lo) return;
+    if (pp_rt_ == &rt) pp_end();
+    if (mrp_)
+        if (auto mt = mrp_targets_.find(rt.fbp); mt != mrp_targets_.end() && mt->second.rt.get() == &rt) mrp_unshare(mt->second, true);
+    rt.a_forget();  // (the memory's alpha: not known)
     const std::uint32_t y0 = rt.pend_lo, y1 = std::min(rt.pend_hi, rt.rows);
     rt.pend_lo = rt.pend_hi = 0;
     if (y1 <= y0) return;
@@ -973,6 +1188,7 @@ void GsCore::refresh_copy(gs::Gs& gs, Rt& rt, int x0, int y0, int x1, int y1) {
 
 // The target's pixels into the local memory (waits for the GPU).
 void GsCore::download(gs::Gs& gs, Rt& rt, std::uint32_t y0, std::uint32_t y1) {
+    pp_end();
     flush_batch();
     end_rendering();
     apply_pending(gs, rt);
@@ -1360,9 +1576,169 @@ void GsCore::flush_batch() {
     }
     if (!batch_open_) return;
     batch_open_ = false;
+    if (b_indexed_ && b_segs_on_) {  // (RAC2_MRP_TIE_INST: its parts in order, the first key's, then the second's)
+        b_segs_on_ = false;
+        for (int h = 0; h < (b_two_ ? 2 : 1); ++h) {
+            const GsDrawKey& hk = h == 0 ? bk1_ : bk2_;
+            GsDrawKey ki = hk;
+            ki.pipe |= kGsPipeInst;
+            for (const BatchSeg& g : b_segs_)
+                if (g.inst == nullptr) {
+                    if (g.count != 0) record_indexed(hk, b_buf_, b_ibuf_, g.first, g.count);
+                } else {
+                    record_instanced(ki, g.inst, g.first, g.count, g.vbase, g.first_inst, g.ninst);
+                }
+        }
+        return;
+    }
     if (b_count_ == 0) return;
+    if (b_indexed_) {
+        record_indexed(bk1_, b_buf_, b_ibuf_, b_first_, b_count_);
+        if (b_two_) record_indexed(bk2_, b_buf_, b_ibuf_, b_first_, b_count_);
+        return;
+    }
     record(bk1_, b_buf_, b_first_, b_count_);
     if (b_two_) record(bk2_, b_buf_, b_first_, b_count_);
+}
+
+void GsCore::record_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count) {
+    ensure_rendering();
+    if (!rendering_) return;
+    if (dev_->passes_on() && dev_->pass_key() != (pass_target_key() | pass_kind_ << 58)) dev_->pass_mark(pass_target_key() | pass_kind_ << 58, true);
+    const std::uint32_t* pal = (k.pad >> 2) != 0 ? pals_[(k.pad >> 2) - 1].data() : nullptr;
+    if (dev_->draw_indexed(k, vb, ib, first, count, pal)) ++st_draws_, ++st_tie_draws_;
+}
+
+// (RAC2_MRP_TIE_INDEXED, 1 by default; 0: as before) the world's ties and shrubs drawn indexed: an instance's group as its distinct
+// references and the triangles' indices into them (docs/mrp-world.md, "The ties' and shrubs' GPU pass")
+bool GsCore::tie_indexed() const {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_INDEXED");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on && dev_->caps().indexed && !tie_verify_;
+}
+
+bool GsCore::tie_inst() const {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_MRP_TIE_INST");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on && !tie_inst_failed_ && dev_->caps().instanced && tie_indexed();
+}
+// the template's refs and indices in tie_iref_ / tie_iidx_ (false: no room, or the buffers could not be made)
+bool GsCore::tie_inst_place(const TiePlanRef& pr) {
+    if (pr.inst_gen == tie_inst_gen_) return true;
+    if (tie_iref_ == nullptr) {
+        tie_iref_ = dev_->make_buffer(GsBufferKind::Vertex, kTieIrefBytes);
+        tie_iidx_ = tie_iref_ != nullptr ? dev_->make_buffer(GsBufferKind::Index, kTieIidxBytes) : nullptr;
+        if (tie_iidx_ == nullptr) {
+            tie_inst_failed_ = true;
+            return false;
+        }
+    }
+    const std::uint64_t nr = (pr.uref[0].size() + pr.uref[1].size()) * 4, ni = (pr.uidx[0].size() + pr.uidx[1].size()) * 4;
+    if (tie_iref_off_ + nr > tie_iref_->size || tie_iidx_off_ + ni > tie_iidx_->size) {
+        tie_inst_full_ = true;
+        return false;
+    }
+    for (int f = 0; f < 2; ++f) {
+        pr.inst_ref[f] = static_cast<std::uint32_t>(tie_iref_off_ / 4);
+        std::memcpy(tie_iref_->ptr + tie_iref_off_, pr.uref[f].data(), pr.uref[f].size() * 4);
+        tie_iref_off_ += pr.uref[f].size() * 4;
+        pr.inst_idx[f] = static_cast<std::uint32_t>(tie_iidx_off_ / 4);
+        std::memcpy(tie_iidx_->ptr + tie_iidx_off_, pr.uidx[f].data(), pr.uidx[f].size() * 4);
+        tie_iidx_off_ += pr.uidx[f].size() * 4;
+    }
+    pr.inst_gen = tie_inst_gen_;
+    return true;
+}
+// room for `n` instances' words in the slot's vertex chunk: its buffer and the first word's place (nullptr: none; an open batch
+// flushed when the chunk is left)
+std::uint32_t* GsCore::inst_words(std::uint32_t n, GsBuffer*& buf, std::uint32_t& first) {
+    Slot& s = slots_[slot_i_];
+    const std::uint64_t bytes = static_cast<std::uint64_t>(n) * 4;
+    std::uint64_t start = (s.voff + 3) / 4 * 4;
+    if (!(s.vi < s.verts.size() && start + bytes <= s.verts[s.vi]->size)) {
+        flush_batch();  // (an open batch's refs are in the chunk left)
+        if (s.vi < s.verts.size()) ++s.vi;
+        s.voff = start = 0;
+        if (s.vi == s.verts.size()) {
+            GsBuffer* b = dev_->make_buffer(GsBufferKind::Vertex, kChunk);
+            if (b == nullptr) return nullptr;
+            s.verts.push_back(b);
+        }
+        if (bytes > s.verts[s.vi]->size) return nullptr;
+    }
+    buf = s.verts[s.vi];
+    first = static_cast<std::uint32_t>(start / 4);
+    s.voff = start + bytes;
+    return reinterpret_cast<std::uint32_t*>(buf->ptr + start);
+}
+void GsCore::record_instanced(const GsDrawKey& k, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase, std::uint32_t first_inst,
+                              std::uint32_t ninst) {
+    ensure_rendering();
+    if (!rendering_) return;
+    if (dev_->passes_on() && dev_->pass_key() != (pass_target_key() | pass_kind_ << 58)) dev_->pass_mark(pass_target_key() | pass_kind_ << 58, true);
+    const std::uint32_t* pal = (k.pad >> 2) != 0 ? pals_[(k.pad >> 2) - 1].data() : nullptr;
+    if (dev_->draw_instanced(k, tie_iref_, tie_iidx_, inst, first, count, vbase, first_inst, ninst, pal)) ++st_draws_, ++st_tie_draws_;
+}
+void* GsCore::add_units_indexed(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t nv, std::uint32_t ni, std::uint32_t*& idx, std::uint32_t& vbase) {
+    Slot& s = slots_[slot_i_];
+    constexpr std::uint32_t unit = 8;
+    const std::uint64_t vbytes = static_cast<std::uint64_t>(nv) * unit, ibytes = static_cast<std::uint64_t>(ni) * 4;
+    const bool same = batch_open_ && b_indexed_ && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
+                      (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(GsDrawKey)) == 0 && !two_exact_));
+    const std::uint64_t vstart = (s.voff + unit - 1) / unit * unit;
+    const bool vroom = s.vi < s.verts.size() && vstart + vbytes <= s.verts[s.vi]->size;
+    const bool iroom = s.ii < s.idx.size() && s.ioff + ibytes <= s.idx[s.ii]->size;
+    if (!same || !vroom || !iroom) {
+        flush_batch();
+        if (!vroom) {
+            if (s.vi < s.verts.size()) ++s.vi;
+            s.voff = 0;
+            if (s.vi == s.verts.size()) {
+                GsBuffer* b = dev_->make_buffer(GsBufferKind::Vertex, kChunk);
+                if (b == nullptr) return nullptr;
+                s.verts.push_back(b);
+            }
+        }
+        if (!iroom) {
+            if (s.ii < s.idx.size()) ++s.ii;
+            s.ioff = 0;
+            if (s.ii == s.idx.size()) {
+                GsBuffer* b = dev_->make_buffer(GsBufferKind::Index, kChunk);
+                if (b == nullptr) return nullptr;
+                s.idx.push_back(b);
+            }
+        }
+        batch_open_ = true;
+        b_indexed_ = true;
+        bk1_ = k1;
+        b_two_ = k2 != nullptr;
+        if (k2 != nullptr) bk2_ = *k2;
+        b_buf_ = s.verts[s.vi];
+        b_ibuf_ = s.idx[s.ii];
+        b_unit_ = unit;
+        b_first_ = static_cast<std::uint32_t>(s.ioff / 4);
+        b_count_ = 0;
+        b_segs_.clear();
+        b_segs_on_ = false;
+    } else if (b_buf_ != s.verts[s.vi] || b_ibuf_ != s.idx[s.ii]) {  // (cannot be: the references' buffer of an open batch is the current one)
+        return nullptr;
+    }
+    if (b_segs_on_) {  // (after an instanced part: a range of its own)
+        if (b_segs_.empty() || b_segs_.back().inst != nullptr) b_segs_.push_back({nullptr, static_cast<std::uint32_t>(s.ioff / 4), 0, 0, 0, 0});
+        b_segs_.back().count += ni;
+    }
+    s.voff = (s.voff + unit - 1) / unit * unit;
+    vbase = static_cast<std::uint32_t>(s.voff / unit);
+    auto* v = s.verts[s.vi]->ptr + s.voff;
+    s.voff += vbytes;
+    idx = reinterpret_cast<std::uint32_t*>(s.idx[s.ii]->ptr + s.ioff);
+    s.ioff += ibytes;
+    b_count_ += ni;
+    return v;
 }
 
 // AFAIL's two halves are drawn one after the other for the whole batch: exact while its primitives cover no pixel twice (on the
@@ -1513,10 +1889,40 @@ std::uint32_t GsCore::alpha_range(const gs::TexImage& t) {
 }
 
 // Room for `n` vertices of a primitive drawn with `k1` (and `k2`: AFAIL's other half), in the batch.
+// (RAC2_MRP_TIE_INST) an instanced draw in the indexed batch of the same keys (a new one if the open one is not), after its parts so far
+bool GsCore::add_instanced(const GsDrawKey& k1, const GsDrawKey* k2, const GsBuffer* inst, std::uint32_t first, std::uint32_t count, std::int32_t vbase,
+                           std::uint32_t first_inst, std::uint32_t ninst) {
+    Slot& s = slots_[slot_i_];
+    const bool same = batch_open_ && b_indexed_ && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
+                      (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(GsDrawKey)) == 0 && !two_exact_)) && s.vi < s.verts.size() &&
+                      b_buf_ == s.verts[s.vi];
+    if (!same) {
+        flush_batch();
+        if (s.vi >= s.verts.size()) return false;
+        batch_open_ = true;
+        b_indexed_ = true;
+        bk1_ = k1;
+        b_two_ = k2 != nullptr;
+        if (k2 != nullptr) bk2_ = *k2;
+        b_buf_ = s.verts[s.vi];
+        b_ibuf_ = s.ii < s.idx.size() ? s.idx[s.ii] : nullptr;
+        b_unit_ = 8;
+        b_first_ = static_cast<std::uint32_t>(s.ioff / 4);
+        b_count_ = 0;
+        b_segs_.clear();
+    }
+    if (!b_segs_on_) {  // (the batch's range so far its first part)
+        b_segs_.clear();
+        b_segs_.push_back({nullptr, b_first_, b_count_, 0, 0, 0});
+        b_segs_on_ = true;
+    }
+    b_segs_.push_back({inst, first, count, vbase, first_inst, ninst});
+    return true;
+}
 void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t n, std::uint32_t unit) {
     Slot& s = slots_[slot_i_];
     const std::uint64_t bytes = static_cast<std::uint64_t>(n) * unit;
-    const bool same = batch_open_ && b_unit_ == unit && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
+    const bool same = batch_open_ && !b_indexed_ && b_unit_ == unit && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
                       (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(GsDrawKey)) == 0 && !two_exact_));
     // (a new batch starts at a multiple of its unit: its first vertex)
     const std::uint64_t start = same ? s.voff : (s.voff + unit - 1) / unit * unit;
@@ -1546,6 +1952,7 @@ void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t 
             }
         }
         batch_open_ = true;
+        b_indexed_ = false;
         bk1_ = k1;
         b_two_ = k2 != nullptr;
         if (k2 != nullptr) bk2_ = *k2;
@@ -1559,6 +1966,29 @@ void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t 
     s.voff += bytes;
     b_count_ += n;
     return v;
+}
+
+// (RAC2_MRP_TIE_INDEXED) one instance's group: its distinct references (record `ib`) and the triangles' indices into them; false: no room
+static bool tie_put_indexed(std::uint8_t* ob, std::uint32_t* ix, std::uint32_t vbase, std::uint32_t ib, const std::uint32_t* ur, std::uint32_t nu,
+                            const std::uint32_t* ui, std::uint32_t ni) {
+    if (ob == nullptr) return false;
+    const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
+    std::uint32_t i = 0;
+    for (; i + 4 <= nu; i += 4, ob += 32) {
+        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(ur + i));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(ob), _mm_unpacklo_epi32(vib, v));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(ob + 16), _mm_unpackhi_epi32(vib, v));
+    }
+    for (; i < nu; ++i, ob += 8) {
+        const std::uint32_t r[2] = {ib, ur[i]};
+        std::memcpy(ob, r, 8);
+    }
+    const __m128i vb = _mm_set1_epi32(static_cast<int>(vbase));
+    std::uint32_t j = 0;
+    for (; j + 4 <= ni; j += 4)
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(ix + j), _mm_add_epi32(vb, _mm_loadu_si128(reinterpret_cast<const __m128i*>(ui + j))));
+    for (; j < ni; ++j) ix[j] = vbase + ui[j];
+    return true;
 }
 
 void GsCore::draw_tie_cpu(gs::Gs& gs, const gs::Primitive& p) {
@@ -1641,10 +2071,18 @@ void GsCore::draw_tfrag_cpu(gs::Gs& gs, const gs::Primitive& p) {
 
 std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     if (t.moby) return 0;  // (a moby chunk's vertices: its record's)
+    const bool cache = tie_tpl_cache();
+    if (cache && t.draw_base_core == core_id_ && t.draw_base_gen == tie_tpl_gen_) return t.draw_base;
     auto it = tie_bases_.find(&t);
-    if (it != tie_bases_.end()) return it->second;
+    if (it != tie_bases_.end()) {
+        if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = it->second;
+        return it->second;
+    }
     const std::uint64_t bytes = t.verts.size() * 48;
-    if (tie_tpl_off_ + bytes > tie_tpl_->size) return UINT32_MAX;
+    if (tie_tpl_off_ + bytes > tie_tpl_->size) {
+        tie_tpl_full_ = true;
+        return UINT32_MAX;
+    }
     // (the operands: no denormals, no infinities; the position's w: 1 when it morphs)
     auto* q = reinterpret_cast<std::uint32_t*>(tie_tpl_->ptr + tie_tpl_off_);
     auto op = [](std::uint32_t u) {
@@ -1663,13 +2101,19 @@ std::uint32_t GsCore::tie_base(const mrp::TieTemplate& t) {
     const std::uint32_t base = static_cast<std::uint32_t>(tie_tpl_off_ / 16);
     tie_tpl_off_ += bytes;
     tie_bases_.emplace(&t, base);
+    if (cache) t.draw_base_core = core_id_, t.draw_base_gen = tie_tpl_gen_, t.draw_base = base;
     return base;
 }
 
 const GsCore::TiePlanRef& GsCore::tie_plan_ref(const mrp::TieTemplate& t) {
+    if (tie_tpl_cache() && t.draw_ref_core == core_id_) return *static_cast<const TiePlanRef*>(t.draw_ref);
     auto it = tie_refs_.find(&t);
-    if (it != tie_refs_.end()) return it->second;
+    if (it != tie_refs_.end()) {
+        if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &it->second;
+        return it->second;
+    }
     TiePlanRef& pr = tie_refs_[&t];
+    if (tie_tpl_cache()) t.draw_ref_core = core_id_, t.draw_ref = &pr;
     const mrp::TiePlan& pl = t.plan;
     pr.groups.resize(pl.groups.size());
     std::uint32_t total = 0;
@@ -1701,6 +2145,22 @@ const GsCore::TiePlanRef& GsCore::tie_plan_ref(const mrp::TieTemplate& t) {
             }
         }
     }
+    // (the indexed draws': each group's refs once, the triangles' vertices as indices into them -- tie.vert then runs once a ref, not
+    // once a triangle's corner)
+    for (int f = 0; f < 2; ++f) {
+        pr.uidx[f].resize(3 * total);
+        for (TieGroupRef& gr : pr.groups) {
+            gr.ufirst[f] = static_cast<std::uint32_t>(pr.uref[f].size());
+            std::unordered_map<std::uint32_t, std::uint32_t> at;
+            for (std::uint32_t j = 0; j < 3 * gr.n; ++j) {
+                const std::uint32_t r = pr.vref[f][gr.first + j];
+                auto [it, fresh] = at.try_emplace(r, static_cast<std::uint32_t>(at.size()));
+                if (fresh) pr.uref[f].push_back(r);
+                pr.uidx[f][gr.first + j] = it->second;
+            }
+            gr.un[f] = static_cast<std::uint32_t>(at.size());
+        }
+    }
     return pr;
 }
 
@@ -1714,7 +2174,10 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         // the moby's pose (below) and the geometry's places, bit 0 of its w a clipping chunk. Lit on the GPU instead -- caps_.moby_light,
         // a device without the MRP's native mobys --: the same bit, then the light rows and the entries)
         const mrp::MobyNativeChunk* nat = d.native.get();
-        if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom.size() < n * 8)) nat = nullptr;
+        // (a clipping chunk drawn from its record's vertices -- moby_direct.h kDirectData at 0x00a: native data without a pose --: its
+        // clip scale and its fog's least in quadwords of their own, after the rest; homogeneous, clipped, only with a vertex to clip)
+        const mrp::MobyNativeChunk* clip = nat != nullptr && nat->clip ? nat : nullptr;
+        if (nat != nullptr && (nat->skin == nullptr || nat->skin->normals == nullptr || nat->geom().size() < n * 8)) nat = nullptr;
         std::uint32_t skin_at = 0;
         if (nat != nullptr) {
             // (the normal table, 128 quadwords, once a slot; the pose once a moby: its 8 light rows, (flat colour, joints, the
@@ -1746,7 +2209,8 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         }
         const bool lit = nat == nullptr && d.lit != nullptr && caps_.moby_light;
         const std::size_t ne = lit ? d.lit->nrm.size() / 4 : 0;
-        const std::uint64_t bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 1 + 2 * n : 0) + (lit ? 8 + ne : 0)) * 16;
+        const bool clip_own = clip != nullptr && nat == nullptr;  // (then its fog's least after the scale)
+        const std::uint64_t bytes = (7 + 2 * n + (n + 3) / 4 + (nat != nullptr ? 1 + 2 * n : 0) + (lit ? 8 + ne : 0) + (clip_own ? 2 : 0)) * 16;
         if (s.tie_off + bytes > s.tie_inst->size || d.mv.size() < n * 8 || d.col.size() < n) return UINT32_MAX;
         const std::vector<std::uint32_t>& col = lit || nat != nullptr ? d.col : mrp::tie_col(d);
         std::uint8_t* q = s.tie_inst->ptr + s.tie_off;
@@ -1756,23 +2220,30 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 48), d.m.r3c);
         const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
         const std::uint32_t geom_at = static_cast<std::uint32_t>(index + 7 + 2 * n + (n + 3) / 4);  // (natively: the geometry; lit: the light rows)
+        const std::uint32_t clip_at = static_cast<std::uint32_t>(geom_at + (lit ? 8 + ne : 0));  // (clip_own: the clip scale)
         const std::uint32_t h[8] = {d.num, d.fog, 0x80000000u | (nat != nullptr || lit ? 0x40000000u : 0u), static_cast<std::uint32_t>((index + 7 + 2 * n) * 4),
-                                    d.fog_adc, nat != nullptr ? skin_at : lit ? geom_at : 0, nat != nullptr ? geom_at : 0, nat != nullptr && nat->clip ? 1u : 0u};
+                                    d.fog_adc, nat != nullptr ? skin_at : lit ? geom_at : 0, nat != nullptr ? geom_at : clip_own ? clip_at : 0,
+                                    clip != nullptr ? (clip_own && clip->inside ? 0u : 1u) | (clip_own && clip->fog_vertex ? 2u : 0u) : 0u};
         std::memcpy(q + 64, h, 16);
         _mm_storeu_si128(reinterpret_cast<__m128i*>(q + 80), d.off);
         std::memcpy(q + 96, h + 4, 16);
-        std::memcpy(q + 112, d.mv.data(), n * 32);
-        std::memcpy(q + 112 + n * 32, col.data(), n * 4);
+        copy_wc(q + 112, d.mv.data(), n * 32);
+        copy_wc(q + 112 + n * 32, col.data(), n * 4);
         if (nat != nullptr) {
             // (the geometry's first quadword: a clipping chunk's clip scale; then two quadwords an occurrence)
             std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16, nat->clip_scale, 16);
-            std::memcpy(s.tie_inst->ptr + std::size_t{geom_at} * 16 + 16, nat->geom.data(), n * 32);
+            copy_wc(s.tie_inst->ptr + std::size_t{geom_at} * 16 + 16, nat->geom().data(), n * 32);
             ++st_moby_native_;
         }
         if (lit) {
             std::uint8_t* l = s.tie_inst->ptr + static_cast<std::uint64_t>(geom_at) * 16;
             std::memcpy(l, d.lit->light, 128);
             std::memcpy(l + 128, d.lit->nrm.data(), ne * 16);
+        }
+        if (clip_own) {
+            const std::uint32_t least[4] = {clip->fog_least, 0, 0, 0};
+            std::memcpy(s.tie_inst->ptr + std::size_t{clip_at} * 16, clip->clip_scale, 16);
+            std::memcpy(s.tie_inst->ptr + std::size_t{clip_at} * 16 + 16, least, 16);
         }
         s.tie_off += bytes;
         s.tie_serial = d.serial;
@@ -1789,7 +2260,7 @@ std::uint32_t GsCore::tie_record(const mrp::TieDraw& d, std::uint32_t base) {
     const std::uint32_t index = static_cast<std::uint32_t>(s.tie_off / 16);
     const std::uint32_t h[4] = {d.factor, d.fog, base, (index + 5) * 4};
     std::memcpy(q + 64, h, 16);
-    std::memcpy(q + 80, d.col.data(), d.col.size() * 4);
+    copy_wc(q + 80, d.col.data(), d.col.size() * 4);
     s.tie_off += bytes;
     s.tie_serial = d.serial;
     s.tie_index = index;
@@ -1832,8 +2303,11 @@ void GsCore::tie_check(Slot& s) {
 
 void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     if (dev_->passes_on()) {  // (RAC2_GPU_PASSES: the primitive's kind, kPassKinds; a primitive drawn from another keeps the other's)
-        if (pass_depth_ == 0)
-            pass_kind_ = p.type == 9 && p.tie != nullptr && p.tie->t != nullptr ? (p.tie->t->moby ? 2 : 1)
+        // (the game's full-screen passes over a frame: sprites the frame's height, 16 strips a pass -- its clear, untextured; blended,
+        // untextured; DATE; textured)
+        const bool full = p.type == 6 && !p.vu && p.fx == 0 && !p.clip && p.v.size() == 2 && std::fabs(p.v[1].y - p.v[0].y) >= 400.0f;
+        const std::uint64_t kind = full ? (bits(p.st.prim, 4, 1) != 0 ? 15 : bits(p.st.test, 14, 1) != 0 ? 14 : bits(p.st.prim, 6, 1) != 0 ? 13 : 12)
+                                 : p.type == 9 && p.tie != nullptr && p.tie->t != nullptr ? (p.tie->t->moby ? 2 : 1)
                          : p.type == 10                                       ? 3
                          : p.clip                                             ? 8
                          : p.fx != 0                                          ? 5
@@ -1844,6 +2318,10 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
                          : bits(p.st.frame, 32, 32) == 0xffffffffu            ? 9   // (its colour masked: the depth only)
                          : bits(p.st.prim, 6, 1) != 0                         ? 11  // (blended)
                                                                               : 6;
+        if (pass_depth_ == 0 && kind != pass_kind_) {  // (the batch so far is the kind before's: drawn as such)
+            flush_batch();
+            pass_kind_ = kind;
+        }
         ++pass_depth_;
         draw_inner(gs, p);
         --pass_depth_;
@@ -1852,7 +2330,41 @@ void GsCore::draw(gs::Gs& gs, const gs::Primitive& p) {
     draw_inner(gs, p);
 }
 
+// The in-place pass (pp_rt_) ended: the pixels its sprites did not cover, the target's as it was (now the copy's image), copied in
+void GsCore::pp_end() {
+    if (pp_rt_ == nullptr) return;
+    Rt& rt = *pp_rt_;
+    pp_rt_ = nullptr;
+    flush_batch();
+    end_rendering();
+    const auto W = static_cast<std::int32_t>(rt.color->w);
+    const auto H = std::min(static_cast<std::int32_t>(rt.color->h), static_cast<std::int32_t>(std::ceil(static_cast<float>(rt.rows) * rt_sy(rt))) + 2);
+    std::vector<GsRect> left{{0, 0, static_cast<std::uint32_t>(W), static_cast<std::uint32_t>(H)}}, next;
+    for (const GsRect& c : pp_cov_) {
+        next.clear();
+        const std::int32_t cx1 = c.x + static_cast<std::int32_t>(c.w), cy1 = c.y + static_cast<std::int32_t>(c.h);
+        for (const GsRect& r : left) {
+            const std::int32_t rx1 = r.x + static_cast<std::int32_t>(r.w), ry1 = r.y + static_cast<std::int32_t>(r.h);
+            if (c.x >= rx1 || cx1 <= r.x || c.y >= ry1 || cy1 <= r.y) {
+                next.push_back(r);
+                continue;
+            }
+            const std::int32_t y0 = std::max(r.y, c.y), y1 = std::min(ry1, cy1);
+            if (r.y < c.y) next.push_back({r.x, r.y, r.w, static_cast<std::uint32_t>(c.y - r.y)});
+            if (ry1 > cy1) next.push_back({r.x, cy1, r.w, static_cast<std::uint32_t>(ry1 - cy1)});
+            if (r.x < c.x) next.push_back({r.x, y0, static_cast<std::uint32_t>(c.x - r.x), static_cast<std::uint32_t>(y1 - y0)});
+            if (rx1 > cx1) next.push_back({cx1, y0, static_cast<std::uint32_t>(rx1 - cx1), static_cast<std::uint32_t>(y1 - y0)});
+        }
+        left.swap(next);
+    }
+    for (const GsRect& r : left) dev_->copy_image(rt.copy, r, rt.color, r.x, r.y);
+    rt.copy_valid = false;
+    rt.dirty.clear();
+    pp_cov_.clear();
+}
+
 void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
+    if (pp_rt_ != nullptr && (p.type != 6 || std::memcmp(&p.st, &pp_st_, sizeof p.st) != 0)) pp_end();  // (another state: the pass is over)
     if (!mrp_pass_kept_) mrp_pass_rt_ = nullptr;  // (an in-place pass ends at any other draw)
     mrp_pass_kept_ = false;
     const bool tie = p.type == 9, tfrag = p.type == 10;
@@ -1866,6 +2378,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (tie_gpu_ && bits(p.st.prim, 4, 1) != 0) {
             const Rt* src = rt_at(bits(p.st.tex0, 0, 14) * 256);
             from_rt = src != nullptr && src->fbp == bits(p.st.frame, 0, 9) * 32;
+        }
+        if (p.tie_n > 1 && (!tie_gpu_ || from_rt || tie_verify_ || tie_base(*p.tie->t) == UINT32_MAX)) {
+            // (a batch, gs::Gs::tie_draw_batch, drawn otherwise than by tie.vert's batch loop: as its instances one by one)
+            gs::Primitive one = p;
+            one.tie_n = 1, one.tie_b0 = 0;
+            for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+                one.tie = p.tie->batch[p.tie_b0 + bi];
+                draw_inner(gs, one);
+            }
+            return;
         }
         if (!tie_gpu_ || from_rt || tie_base(*p.tie->t) == UINT32_MAX) {
             ++st_tie_why_[tie_gpu_ && !from_rt ? 1 : 0];
@@ -1965,7 +2487,8 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // tested against its depth, the water, the effects, still the 3D's)
         MrpTarget& mt = mrp_targets_[fbp];
         if (mrp_3d) {
-            mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || std::getenv("RAC2_AO") != nullptr);
+            static const bool ao_env = std::getenv("RAC2_AO") != nullptr;  // (once: a getenv a primitive was 3 % of this thread)
+            mt.ao_due = !mt.ao_done && (ao_mode_.load(std::memory_order_relaxed) != 0 || ao_env);
             mt.ao_cx = 2048.0f - static_cast<float>(bits(s.xyoffset, 0, 16)) / 16.0f;
             mt.ao_cy = 2048.0f - static_cast<float>(bits(s.xyoffset, 32, 16)) / 16.0f;
         } else if (mt.ao_due && !(bits(s.test, 16, 1) != 0 && (bits(s.test, 17, 2) >= 2 || bits(s.zbuf, 32, 1) == 0))) {
@@ -1984,12 +2507,24 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     std::memset(&k, 0, sizeof k);
     GsPush& pu = k.push;
     pu.target[0] = 2.0f / static_cast<float>(fbw * 64);
-    pu.target[1] = 2.0f / static_cast<float>(kRtRows);
+    pu.target[1] = 2.0f * rt_sy(*rt) / static_cast<float>(rt->color->h);  // (2 / the GS rows its image holds: an MRP target's fewer; a GS target's scale is scale_, its sy 0)
     pu.target[2] = zpsm == 0 ? 4294967295.0f : zpsm == 1 ? 16777215.0f : 65535.0f;
     k.tex = dummy_;
 
     // the texture
     bool cells = false;  // (the MRP's 2D: its triangles' texels each in their own rectangle -- a glyph's quad: below)
+    bool cell_vertex = false, crisp_on = false;  // (with cells: the cells in the vertices -- gs_main.glsl's v_cell --; the crisp filter)
+    std::uint32_t cell_code = 0;                  // (a sprite's cell, cell_pack: in its vertices' fog with kCellVertex)
+    std::uint32_t cell_bits = 0;                  // (kCellVertex, kCrisp: into the push's filter once TEX1's are in)
+    const float hud_k = gs::hud_squeeze();
+    float crisp_sx = 1.0f, crisp_sy = 1.0f;  // (the target's pixels a GS pixel: below)
+    // (gs_main.glsl's crisp(): a texture the game does not stretch -- at most 1.5 of its 4:3 frame's pixels a texel each way: a bar or
+    // a gradient stretched from a few texels keeps the bilinear's ramp --, magnified at least 1.25 times each way in the target)
+    auto crisp_scale = [hud_k, &crisp_sx, &crisp_sy](float dx, float dy, float du, float dv) {
+        if (!(du > 0.5f && dv > 0.5f)) return false;
+        const float gx = dx / du, gy = dy / dv;
+        return gx * hud_k <= 1.5f && gy <= 1.5f && gx * crisp_sx >= 1.25f && gy * crisp_sy >= 1.25f;
+    };
     std::shared_ptr<const gs::TexImage> redecoded;
     bool fetch = false;  // read from the target being drawn, pixel by pixel
     bool direct = false;  // (the MRP's) read from another target's own image, not its copy
@@ -2091,7 +2626,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                     // (the MRP's 2D: an in-place pass's strips after the first read the copy made for the first -- on the GS each strip's
                     // edge reads a texel the strip before rewrote: at the window's resolution, seams every strip)
                     const std::uint64_t pass_key = s.tex0 ^ (s.alpha * 0x9e3779b97f4a7c15ull) ^ (s.tex1 << 7) ^ (static_cast<std::uint64_t>(bits(s.prim, 0, 11)) << 52);
-                    const bool pass_on = mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6 && mrp_pass_rt_ == rt && mrp_pass_key_ == pass_key;
+                    const bool pass_on = mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6 && mrp_pass_rt_ == rt && mrp_pass_key_ == pass_key && pp_rt_ != rt;
                     // (the MRP's: a target read by a primitive drawn into another -- the 3D copied onto the shown buffer -- is read from its
                     // own image, made a texture until it is next drawn, not from a copy of it made first: the copy is only for a target that
                     // reads itself. RAC2_MRP_READ_COPY=1: the copy always, testing)
@@ -2108,7 +2643,58 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                             dev_->sample(src->color);
                         }
                     } else if (!fetch && !pass_on) {
-                        refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                        // (the in-place pass, pp_rt_: a sprite reading its own MRP target a texel a pixel across -- its corners' U its X --,
+                        // writing every pixel it covers with no regard for what is there: no blending, no channel masked, no DATE, the
+                        // depth and alpha tests writing the colour whatever they decide; the pixels it covers exact, no centre on its edges.
+                        // Its strips read the target as the pass began, as pass_on's)
+                        static const bool pp_on = [] {
+                            const char* e = std::getenv("RAC2_MRP_SELF_PASS");
+                            return e == nullptr || std::atoi(e) != 0;
+                        }();
+                        const std::uint32_t t_atst = bits(s.test, 1, 3), t_ztst = bits(s.test, 17, 2);
+                        bool pp = pp_on && mrp_draw && src == rt && !sixteen && fst_t && p.type == 6 && p.v.size() == 2 && rt->sx > 0 && rt->copy != nullptr &&
+                                  rt->copy->kind == GsImageKind::MrpTarget && rt->copy->w == rt->color->w && rt->copy->h == rt->color->h &&
+                                  bits(s.prim, 6, 1) == 0 && fbmsk == 0 && bits(s.test, 14, 1) == 0 && (bits(s.test, 16, 1) == 0 || t_ztst == 1) &&
+                                  (bits(s.test, 0, 1) == 0 || t_atst == 1 || bits(s.test, 12, 2) == 1) &&
+                                  std::fabs(p.v[0].u + static_cast<float>(ox) - p.v[0].x) < 0.01f && std::fabs(p.v[1].u + static_cast<float>(ox) - p.v[1].x) < 0.01f;
+                        GsRect cov{};
+                        if (pp) {  // (its pixels: their centres from (x + 0.5) times the scale -- gs_vert.glsl's -- to the edge before (x1 + 0.5)'s)
+                            const float kx = static_cast<float>(rt->color->w) / static_cast<float>(std::max(1u, rt->fbw) * 64), ky = rt_sy(*rt);
+                            auto edge = [&](float e, std::int32_t& out) {
+                                const float f = e - 0.5f - std::floor(e - 0.5f);
+                                out = static_cast<std::int32_t>(std::ceil(e - 0.5f));
+                                return f > 1e-3f && f < 1.0f - 1e-3f;
+                            };
+                            const float qx0 = std::min(p.v[0].x, p.v[1].x), qx1 = std::max(p.v[0].x, p.v[1].x);
+                            const float qy0 = std::min(p.v[0].y, p.v[1].y), qy1 = std::max(p.v[0].y, p.v[1].y);
+                            std::int32_t cx0, cx1, cy0, cy1;
+                            pp = edge((qx0 + 0.5f) * kx, cx0) && edge((qx1 + 0.5f) * kx, cx1) && edge((qy0 + 0.5f) * ky, cy0) && edge((qy1 + 0.5f) * ky, cy1);
+                            // (the scissor's pixels, as the draw's: k.sc below)
+                            const float fx = rt_sx(*rt), fy = ky;
+                            const auto ix0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(0, sx0)) * fx));
+                            const auto iy0 = static_cast<std::int32_t>(std::floor(static_cast<float>(std::max(0, sy0)) * fy));
+                            const std::int32_t ix1 = std::min(static_cast<std::int32_t>(rt->color->w), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sx1, static_cast<int>(fbw * 64) - 1) + 1) * fx)));
+                            const std::int32_t iy1 = std::min(static_cast<std::int32_t>(rt->color->h), static_cast<std::int32_t>(std::floor(static_cast<float>(std::min(sy1, static_cast<int>(kRtRows) - 1) + 1) * fy)));
+                            cx0 = std::max(cx0, ix0), cy0 = std::max(cy0, iy0), cx1 = std::min(cx1, ix1), cy1 = std::min(cy1, iy1);
+                            if (cx1 > cx0 && cy1 > cy0) cov = {cx0, cy0, static_cast<std::uint32_t>(cx1 - cx0), static_cast<std::uint32_t>(cy1 - cy0)};
+                        }
+                        if (pp) {
+                            if (pp_rt_ != rt) {
+                                pp_end();
+                                flush_batch();
+                                end_rendering();
+                                apply_pending(gs, *rt);
+                                std::swap(rt->color, rt->copy);
+                                rt->copy_valid = true;  // (the copy is the target as it was)
+                                rt->dirty.clear();
+                                pp_rt_ = rt;
+                                pp_st_ = s;
+                            }
+                            if (cov.w > 0) pp_cov_.push_back(cov);
+                        } else {
+                            if (pp_rt_ == src) pp_end();
+                            refresh_copy(gs, *src, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
+                        }
                     }
                     if (mrp_draw && !mrp_3d && src == rt && !fetch && p.type == 6) {
                         mrp_pass_key_ = pass_key;
@@ -2379,7 +2965,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         // rectangle that leaves the texture or wraps)
         static const bool no_cells = std::getenv("RAC2_MRP_GLYPH_CELLS") != nullptr && std::atoi(std::getenv("RAC2_MRP_GLYPH_CELLS")) == 0;
         cells = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && !no_cells && pu.tsize[2] <= 1 && pu.tsize[3] <= 1;
-        if (cells && p.type == 6 && p.v.size() >= 2) {
+        // (the cells in the vertices, in the fog's place: not a fogged primitive's; testing, RAC2_MRP_CELL_VERTEX=0: in the draw's state)
+        static const bool cell_vertex_env = std::getenv("RAC2_MRP_CELL_VERTEX") == nullptr || std::atoi(std::getenv("RAC2_MRP_CELL_VERTEX")) != 0;
+        cell_vertex = cells && cell_vertex_env && caps_.cell_vertex && bits(s.prim, 5, 1) == 0;
+        // (the crisp magnification, gs_main.glsl's crisp(): the 2D's textures the game does not stretch, magnified by the window
+        // (crisp_scale). RAC2_MRP_2D_CRISP=0: the bilinear as the GS's)
+        static const bool crisp_env = std::getenv("RAC2_MRP_2D_CRISP") == nullptr || std::atoi(std::getenv("RAC2_MRP_2D_CRISP")) != 0;
+        const bool native2d = mrp_ && mrp_2d_rac1_ && !mrp_3d && !p.vu && !from_rt && !fetch && full_tex_mip == 0 && caps_.cell_vertex;
+        crisp_on = native2d && crisp_env;
+        crisp_sx = rt_sx(*rt), crisp_sy = rt_sy(*rt);
+        if ((cells || crisp_on) && p.type == 6 && p.v.size() >= 2) {
             const bool fst_c = bits(s.prim, 8, 1) != 0;
             float u[2], v[2];
             bool ok = true;
@@ -2397,11 +2992,41 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             if (ok) {
                 const int x0 = static_cast<int>(std::floor(std::min(u[0], u[1]) + 0.001f)), x1 = static_cast<int>(std::ceil(std::max(u[0], u[1]) - 0.001f)) - 1;
                 const int y0 = static_cast<int>(std::floor(std::min(v[0], v[1]) + 0.001f)), y1 = static_cast<int>(std::ceil(std::max(v[0], v[1]) - 0.001f)) - 1;
-                if (x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < pu.tsize[0] && y1 < pu.tsize[1] && pu.tsize[2] <= 1 && pu.tsize[3] <= 1) {
-                    pu.tsize[2] = pu.tsize[3] = 2;
-                    pu.region[0] = x0, pu.region[1] = x1, pu.region[2] = y0, pu.region[3] = y1;
+                if (cells && x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < pu.tsize[0] && y1 < pu.tsize[1] && pu.tsize[2] <= 1 && pu.tsize[3] <= 1) {
+                    if (cell_vertex && cell_fits(x0, x1, y0, y1)) {  // (in the vertices: the sprites of one state one draw)
+                        cell_code = cell_pack(x0, x1, y0, y1);
+                        cell_bits |= kCellVertex;
+                    } else {
+                        pu.tsize[2] = pu.tsize[3] = 2;
+                        pu.region[0] = x0, pu.region[1] = x1, pu.region[2] = y0, pu.region[3] = y1;
+                    }
                 }
+                if (crisp_on && crisp_scale(std::fabs(p.v[1].x - p.v[0].x), std::fabs(p.v[1].y - p.v[0].y), std::fabs(u[1] - u[0]), std::fabs(v[1] - v[0])))
+                    cell_bits |= kCrisp;
             }
+        }
+        // (the game's own REGION_CLAMP both ways -- the menus' fonts set it a glyph at a time --: in the vertices as a cell, the same
+        // bounds, so that a string of them is one draw too)
+        if (native2d && !cells && (cell_bits & kCellVertex) == 0 && cell_vertex_env && bits(s.prim, 5, 1) == 0 && (p.type == 6 || p.type == 3) &&
+            pu.tsize[2] == 2 && pu.tsize[3] == 2 && cell_fits(pu.region[0], pu.region[1], pu.region[2], pu.region[3]) && pu.region[1] >= pu.region[0] &&
+            pu.region[3] >= pu.region[2]) {
+            cell_code = cell_pack(pu.region[0], pu.region[1], pu.region[2], pu.region[3]);
+            cell_bits |= kCellVertex;
+            pu.tsize[2] = pu.tsize[3] = 0;
+            pu.region[0] = pu.region[1] = pu.region[2] = pu.region[3] = 0;
+        }
+        if (p.type == 3 && bits(s.prim, 8, 1) != 0 && crisp_on) {  // (a run of UV triangles -- a string's glyphs --: every one)
+            bool all = p.v.size() >= 3;
+            for (std::size_t t = 0; t + 3 <= p.v.size() && all; t += 3) {
+                const gs::Vertex* w = &p.v[t];
+                float xa = w[0].x, xb = w[0].x, ya = w[0].y, yb = w[0].y, ua = w[0].u, ub = w[0].u, va = w[0].v, vb = w[0].v;
+                for (int i = 1; i < 3; ++i) {
+                    xa = std::min(xa, w[i].x), xb = std::max(xb, w[i].x), ya = std::min(ya, w[i].y), yb = std::max(yb, w[i].y);
+                    ua = std::min(ua, w[i].u), ub = std::max(ub, w[i].u), va = std::min(va, w[i].v), vb = std::max(vb, w[i].v);
+                }
+                all = crisp_scale(xb - xa, yb - ya, ub - ua, vb - va);
+            }
+            if (all) cell_bits |= kCrisp;
         }
         pu.flags |= 1u;
         if (bits(s.prim, 8, 1) != 0) pu.flags |= 2u;
@@ -2424,6 +3049,14 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                      ((mmin_m == 3 || mmin_m == 5) ? 16u : 0u) | (mxl_m << 5);
             if (pu.filter == 0) pu.filter = (bits(t1, 0, 1) << 3) | (bits(t1, 19, 2) << 4) | (bits(t1, 32, 12) << 8);  // (the LOD's terms)
         }
+        pu.filter |= cell_bits;
+        // (RAC2_MRP_FRAME_TAPS, 1 by default; 0: as before) a scaled frame's bilinear in gs_main.glsl reads only the taps whose weight is
+        // not zero (the game's full-screen copies sample its pixels' centres: one or two of the four)
+        static const bool frame_taps = [] {
+            const char* e = std::getenv("RAC2_MRP_FRAME_TAPS");
+            return e == nullptr || std::atoi(e) != 0;
+        }();
+        if (frame_taps && (pu.filter & 1u) != 0) pu.filter |= 1u << 20;
     }
     if (bits(s.prim, 5, 1) != 0) {
         pu.flags |= 32u;
@@ -2622,7 +3255,16 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if (mrp_3d && !moby_z) {
         pkey |= kGsPipeMrp;
         pu.target[3] = kMrpDepth;  // (the records' depth from their own w: tie_main.glsl; a VU1 primitive's from its Q, 1 / w)
-        if (tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on()) pu.flags |= 1u << 28;  // (a tie's or shrub's in clip space)
+        if (tie && p.tie->t != nullptr && !p.tie->t->moby && mrp::world_native_on()) {
+            pu.flags |= 1u << 28;  // (a tie's or shrub's in clip space)
+            // (RAC2_MRP_TIE_VS_FAST, 1 by default; 0: as before) tie_main.glsl's world vertex without the GS's position (bit 29: the sky's
+            // in gs_vert.glsl, never a tie's)
+            static const bool vs_fast = [] {
+                const char* e = std::getenv("RAC2_MRP_TIE_VS_FAST");
+                return e == nullptr || std::atoi(e) != 0;
+            }();
+            if (vs_fast && !tie_verify_) pu.flags |= 1u << 29;
+        }
         // (a moby record's -- the native mobys' too --: its depth from its GS Z through the fit, as the VU1 mobys' (moby_z), not from
         // its w: its w is not the world's (num / w is its Q), and the tfrags' depth is their Q's -- the glass floors over the
         // mobys, the sky's mountains through them. RAC2_MRP_MOBY_DEPTH=w: from its w, as before)
@@ -2661,18 +3303,30 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // the fragments' alpha bounded (the vertices', the texture's): a test all of them pass, or all fail, is one half only
     int one_half = 0;  // 1 the passing one, 2 the failing one
     static const bool no_one_half = std::getenv("RAC2_NO_ONE_HALF") != nullptr;  // (testing)
-    if (ate_on && !no_one_half && (!tme_reg || arange_img != nullptr)) {
+    // (ATST NEVER: every fragment fails, whatever its alpha -- the failing half only, even with a texture whose alpha is not known: the
+    // game's full-screen copy of its 3D onto itself, a frame read as a texture, drew a whole screen of fragments all discarded first.
+    // RAC2_MRP_NEVER_HALF=0: both halves, as before)
+    static const bool never_half = [] {
+        const char* e = std::getenv("RAC2_MRP_NEVER_HALF");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    if (ate_on && !no_one_half && never_half && atst == 0) one_half = 2;
+    else if (ate_on && !no_one_half && (!tme_reg || arange_img != nullptr)) {
         std::uint32_t vlo = 255, vhi = 0;
         for (std::size_t i = 0; i < p.v.size(); ++i) {
             vlo = std::min<std::uint32_t>(vlo, p.v[i].a);
             vhi = std::max<std::uint32_t>(vhi, p.v[i].a);
         }
-        if (tie)  // (the instance's colours)
-            for (const std::uint32_t c : p.tie->col) {
-                vlo = std::min(vlo, c >> 24);
-                vhi = std::max(vhi, c >> 24);
+        if (tie) {  // (the instance's colours; a batch's, all its instances')
+            for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+                const mrp::TieDraw* e = p.tie_n > 1 ? p.tie->batch[p.tie_b0 + bi] : p.tie;
+                if (draw_fast() && bi + 8 < p.tie_n) _mm_prefetch(reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + bi + 8]) + offsetof(mrp::TieDraw, col_alpha), _MM_HINT_T0);
+                if (e->col_alpha == UINT32_MAX) e->col_alpha = col_alpha_range(e->col.data(), e->col.size());
+                vlo = std::min(vlo, e->col_alpha & 0xffu);
+                vhi = std::max(vhi, e->col_alpha >> 8);
             }
-        if (tfrag) vlo = 0, vhi = 255;  // (the GPU's colours: any)
+        }
+        if (tfrag) vlo = p.tfrag->l.alpha_lo, vhi = p.tfrag->l.alpha_hi;  // (the GPU's colours: their bounds, tfrag_layout)
         std::uint32_t lo = vlo, hi = vhi;
         const std::uint32_t tfx = bits(s.tex0, 35, 2);
         if (tme_reg && bits(s.tex0, 34, 1) != 0) {
@@ -2739,7 +3393,18 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         return e == nullptr || std::atoi(e) != 0;
     }();
     const std::uint32_t ez = early_z_on && caps_.early_z && (k.push.flags & 64u) == 0 && !fetch && !dstread ? kGsPipeEarlyZ : 0u;
-    k.pipe = pkey | ez | (mask1 << 13);
+    // (the MRP's precision, 27, and no frame read as a texture nor a T8 inside one -- 20, 21, 24 --, at scale 1: gs_simple.frag, the same
+    // pixels from a shader without those kinds. RAC2_MRP_SIMPLE_FRAG=0: gs.frag always, testing)
+    static const bool simple_on = [] {
+        const char* e = std::getenv("RAC2_MRP_SIMPLE_FRAG");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    constexpr std::int32_t kOne = 0x3f800000;  // (1.0f's bits: toff's scale)
+    const bool simple = simple_on && caps_.simple && !fetch && !dstread && (k.push.flags & (1u << 27)) != 0 &&
+                        (k.push.flags & ((1u << 20) | (1u << 21) | (1u << 24))) == 0 &&
+                        ((k.push.flags & 1u) == 0 || (k.push.toff[2] == kOne && k.push.toff[3] == kOne));
+    k.pipe = pkey | ez | (simple ? kGsPipeSimple : 0u) | (mask1 << 13);
+    if (two && simple) k2.pipe |= kGsPipeSimple;  // (AFAIL's other half: the same texture)
 
     static const bool no_cover = std::getenv("RAC2_NO_COVER") != nullptr;  // (testing)
     // (a tie's strips whose pixels must be checked against the batch's -- cover: their triangles made here for the coverage, drawn
@@ -2747,6 +3412,104 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     // the other, as rac1-native's)
     const bool two_cover = two && !mrp_3d;
     const bool tie_cov = tie && (two_cover || (k.pad & 1u) != 0) && !two_exact_ && !no_cover;
+    // (DATE on the destination alpha's top bit 1 over pixels whose alpha a full-screen sprite set below 128 -- the game's shadow pass:
+    // its 3D's alpha 127 everywhere, the shadows' volumes adding to it, then the darkening of the pixels at 128 or above --: drawn only
+    // over the box of the alpha written since, nothing where none was -- 0.5 ms a vsync at 5120 x 1440, all but the shadows' pixels
+    // failing the test. RAC2_MRP_DATE_BOX=0: the whole primitive, as before)
+    static const bool date_box = [] {
+        const char* e = std::getenv("RAC2_MRP_DATE_BOX");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    if (date_box && fpsm == CT32) {
+        auto inside = [](const std::array<int, 4>& r, int x0, int y0, int x1, int y1) { return x0 >= r[0] && y0 >= r[1] && x1 <= r[2] && y1 <= r[3]; };
+        const bool date1 = (pu.flags & (1u << 22)) != 0 && (pu.flags & (1u << 23)) != 0;
+        // (the pixels a sprite covers: their centres inside it, the scissor's)
+        const int ix0 = std::max(sx0, static_cast<int>(std::ceil(minx))), ix1 = std::min(sx1 + 1, static_cast<int>(std::ceil(maxx)));
+        const int iy0 = std::max(sy0, static_cast<int>(std::ceil(miny))), iy1 = std::min(sy1 + 1, static_cast<int>(std::ceil(maxy)));
+        if (date1 && p.type == 6 && ix1 > ix0 && iy1 > iy0 && rt->a_low[2] > rt->a_low[0] && inside(rt->a_low, ix0, iy0, ix1, iy1)) {
+            int hx0 = INT32_MAX, hy0 = INT32_MAX, hx1 = INT32_MIN, hy1 = INT32_MIN;
+            for (const auto& h : rt->a_high) {
+                const int x0 = std::max(ix0, h[0]), y0 = std::max(iy0, h[1]), x1 = std::min(ix1, h[2]), y1 = std::min(iy1, h[3]);
+                if (x1 <= x0 || y1 <= y0) continue;
+                hx0 = std::min(hx0, x0), hy0 = std::min(hy0, y0), hx1 = std::max(hx1, x1), hy1 = std::max(hy1, y1);
+            }
+            if (hx1 <= hx0 || hy1 <= hy0) return;  // (no pixel can pass)
+            const auto sx = static_cast<std::int32_t>(std::floor(static_cast<float>(hx0) * fx)), sy = static_cast<std::int32_t>(std::floor(static_cast<float>(hy0) * fy));
+            const auto ex = static_cast<std::int32_t>(std::ceil(static_cast<float>(hx1) * fx)), ey = static_cast<std::int32_t>(std::ceil(static_cast<float>(hy1) * fy));
+            const std::int32_t nx0 = std::max(k.sc.x, sx), ny0 = std::max(k.sc.y, sy);
+            const std::int32_t nx1 = std::min(k.sc.x + static_cast<std::int32_t>(k.sc.w), ex), ny1 = std::min(k.sc.y + static_cast<std::int32_t>(k.sc.h), ey);
+            if (nx1 <= nx0 || ny1 <= ny0) return;
+            k.sc = {nx0, ny0, static_cast<std::uint32_t>(nx1 - nx0), static_cast<std::uint32_t>(ny1 - ny0)};
+            if (two) k2.sc = k.sc;
+        }
+        if ((mask & 8u) != 0) {
+            // (an alpha below 128 wherever it writes: the vertices' -- untextured or TCC 0 --, or modulated by a texel from vertices'
+            // 64 or less, no FBA; and at every pixel of a sprite: no DATE, the depth test always passing, the alpha test's failing half
+            // writing the alpha too)
+            const bool tcc = tme_reg && bits(s.tex0, 34, 1) != 0;
+            bool low_val = bits(s.fba, 0, 1) == 0 && (!tcc || bits(s.tex0, 35, 2) == 0);
+            for (const gs::Vertex& v : p.v) low_val = low_val && v.a < (tcc ? 65 : 128);
+            const bool low = low_val && p.type == 6 && bits(s.test, 14, 1) == 0 && (!zte || ztst == 1) && (!ate_on || afail == 1 || one_half == 1) &&
+                             ix1 > ix0 && iy1 > iy0;
+            auto& l = rt->a_low;
+            auto& hs = rt->a_high;
+            if (low) {
+                const std::array<int, 4> r{ix0, iy0, ix1, iy1};
+                if (l[2] <= l[0] || inside(r, l[0], l[1], l[2], l[3])) l = r;
+                else if (r[1] == l[1] && r[3] == l[3] && r[0] <= l[2] && r[2] >= l[0]) l = {std::min(l[0], r[0]), l[1], std::max(l[2], r[2]), l[3]};
+                else if (r[0] == l[0] && r[2] == l[2] && r[1] <= l[3] && r[3] >= l[1]) l = {l[0], std::min(l[1], r[1]), l[2], std::max(l[3], r[3])};
+                else if (!inside(l, r[0], r[1], r[2], r[3]) && (r[2] - r[0]) * (r[3] - r[1]) > (l[2] - l[0]) * (l[3] - l[1])) l = r;
+                // (its pixels low now: the rectangles that may not be, less it)
+                std::vector<std::array<int, 4>> left;
+                for (const auto& h : hs) {
+                    if (h[0] >= r[2] || h[2] <= r[0] || h[1] >= r[3] || h[3] <= r[1]) {
+                        left.push_back(h);
+                        continue;
+                    }
+                    if (h[1] < r[1]) left.push_back({h[0], h[1], h[2], r[1]});
+                    if (h[3] > r[3]) left.push_back({h[0], r[3], h[2], h[3]});
+                    const int y0 = std::max(h[1], r[1]), y1 = std::min(h[3], r[3]);
+                    if (h[0] < r[0]) left.push_back({h[0], y0, r[0], y1});
+                    if (h[2] > r[2]) left.push_back({r[2], y0, h[2], y1});
+                }
+                hs.swap(left);
+            } else if (!low_val) {
+                const std::array<int, 4> r = p.type == 6 && ix1 > ix0 && iy1 > iy0 ? std::array<int, 4>{ix0, iy0, ix1, iy1} : std::array<int, 4>{bx0, by0, bx1 + 1, by1 + 1};
+                // (inside one already: nothing new; too many: it joins the one whose box it adds the fewest pixels to -- the pairs'
+                // search a primitive, the world's thousands, was 8 % of the drawing thread)
+                bool in = false;
+                if (draw_fast())
+                    for (const auto& h : hs) in = in || inside(h, r[0], r[1], r[2], r[3]);
+                if (!in) hs.push_back(r);
+                if (draw_fast() && hs.size() > 32) {
+                    auto area = [](const std::array<int, 4>& a) { return static_cast<long>(a[2] - a[0]) * (a[3] - a[1]); };
+                    long best = LONG_MAX;
+                    std::size_t bi = 0;
+                    for (std::size_t i = 0; i + 1 < hs.size(); ++i) {
+                        const auto& h = hs[i];
+                        const long c = area({std::min(h[0], r[0]), std::min(h[1], r[1]), std::max(h[2], r[2]), std::max(h[3], r[3])}) - area(h);
+                        if (c < best) best = c, bi = i;
+                    }
+                    auto& h = hs[bi];
+                    h = {std::min(h[0], r[0]), std::min(h[1], r[1]), std::max(h[2], r[2]), std::max(h[3], r[3])};
+                    hs.pop_back();
+                }
+            }
+            while (hs.size() > 32) {  // (too many: the two whose box adds the fewest pixels, one)
+                auto area = [](const std::array<int, 4>& r) { return static_cast<long>(r[2] - r[0]) * (r[3] - r[1]); };
+                long best = LONG_MAX;
+                std::size_t bi = 0, bj = 1;
+                for (std::size_t i = 0; i < hs.size(); ++i)
+                    for (std::size_t j = i + 1; j < hs.size(); ++j) {
+                        const std::array<int, 4> u{std::min(hs[i][0], hs[j][0]), std::min(hs[i][1], hs[j][1]), std::max(hs[i][2], hs[j][2]), std::max(hs[i][3], hs[j][3])};
+                        const long c = area(u) - area(hs[i]) - area(hs[j]);
+                        if (c < best) best = c, bi = i, bj = j;
+                    }
+                hs[bi] = {std::min(hs[bi][0], hs[bj][0]), std::min(hs[bi][1], hs[bj][1]), std::max(hs[bi][2], hs[bj][2]), std::max(hs[bi][3], hs[bj][3])};
+                hs.erase(hs.begin() + static_cast<std::ptrdiff_t>(bj));
+            }
+        }
+    }
     GsImage* depth = mrp_draw ? mrp_targets_[rt->fbp].depth : depth_for(zbp, rt->color->w, rt->color->h);
     if (depth == nullptr) return;
     if (rt->pend_hi > rt->pend_lo && cur_rt_ == rt) {  // (an upload since: drawn before this primitive)
@@ -2779,7 +3542,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             o.t = v.t;
             o.q = v.q;
         }
-        o.fog = static_cast<float>(v.fog);
+        o.fog = (k.push.filter & kCellVertex) != 0 ? std::bit_cast<float>(cell_code) : static_cast<float>(v.fog);
     };
     if (tfrag) {  // (mrp_tfrag.comp: the record's triangles, the group's in order; GsVertex as gs.vert / mrp_gs.vert read them)
         const mrp::TfragDraw& d = *p.tfrag;
@@ -2801,6 +3564,110 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         if (two) record(k2, tfrag_->out(slot_i_), first, 3 * g.ntri);
         return;
     }
+    if (tie && p.tie_n > 1 && tie_cov) {  // (a batch whose triangles are checked for their coverage: one by one)
+        gs::Primitive one = p;
+        one.tie_n = 1, one.tie_b0 = 0;
+        for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+            one.tie = p.tie->batch[p.tie_b0 + bi];
+            draw_inner(gs, one);
+        }
+        return;
+    }
+    if (tie && p.tie_n > 1) {  // (a batch: the group's vertices for each instance in turn, tie.vert's as one's)
+        const TiePlanRef& pr = tie_plan_ref(*p.tie->t);
+        const TieGroupRef& gr = pr.groups[p.tie_group];
+        const std::uint32_t nv = 3 * gr.n, unit = tie_unit(), base = tie_base(*p.tie->t);
+        const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
+        const bool indexed = unit == 8 && tie_indexed();
+        const int f = flat ? 1 : 0;
+        ++st_tie_batches_;
+        st_tie_batched_ += p.tie_n;
+        // (RAC2_MRP_TIE_INST) one instanced draw (two for both halves): per instance its record's word, the group's refs and indices the
+        // template's own -- the same triangles in the same order, instance after instance
+        GsBuffer* ibuf = nullptr;
+        std::uint32_t ifirst = 0;
+        std::uint32_t* iw = indexed && (k.pipe & kGsPipeMrp) != 0 && tie_inst() && tie_inst_place(pr) ? inst_words(p.tie_n, ibuf, ifirst) : nullptr;
+        if (iw != nullptr) {
+            std::uint32_t n = 0;
+            for (; n < p.tie_n; ++n) {
+                if (draw_fast() && n + 4 < p.tie_n) {
+                    const char* r = reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + n + 4]);
+                    _mm_prefetch(r, _MM_HINT_T0);
+                    _mm_prefetch(r + 64, _MM_HINT_T0);
+                }
+                if (draw_fast() && n + 2 < p.tie_n) {
+                    const mrp::TieDraw* e2 = p.tie->batch[p.tie_b0 + n + 2];
+                    const char* c = reinterpret_cast<const char*>(e2->col.data());
+                    const std::size_t nb = std::min<std::size_t>(e2->col.size() * 4, 512);
+                    for (std::size_t o = 0; o < nb; o += 64) _mm_prefetch(c + o, _MM_HINT_T0);
+                }
+                const std::uint32_t ib = tie_record(*p.tie->batch[p.tie_b0 + n], base);
+                if (ib == UINT32_MAX) break;
+                iw[n] = ib;
+            }
+            if (n != 0 && add_instanced(k, two ? &k2 : nullptr, ibuf, pr.inst_idx[f] + gr.first, nv, static_cast<std::int32_t>(pr.inst_ref[f] + gr.ufirst[f]),
+                                        ifirst, n))
+                st_tie_gpu_ += n;
+            else
+                n = 0;
+            if (n < p.tie_n) {  // (no room for a record: the rest one by one, as before)
+                gs::Primitive one = p;
+                one.tie_n = 1, one.tie_b0 = 0;
+                for (std::uint32_t bi = n; bi < p.tie_n; ++bi) {
+                    one.tie = p.tie->batch[p.tie_b0 + bi];
+                    draw_inner(gs, one);
+                }
+            }
+            return;
+        }
+        for (std::uint32_t bi = 0; bi < p.tie_n; ++bi) {
+            const mrp::TieDraw* e = p.tie->batch[p.tie_b0 + bi];
+            // (the instances ahead on their way -- their records and colours written by another thread, not in this core's caches: the
+            // copy of the colours waited for them, 20 % of the drawing thread on level 1): the record 4 ahead, the colours 2 ahead
+            if (draw_fast() && bi + 4 < p.tie_n) {
+                const char* r = reinterpret_cast<const char*>(p.tie->batch[p.tie_b0 + bi + 4]);
+                _mm_prefetch(r, _MM_HINT_T0);
+                _mm_prefetch(r + 64, _MM_HINT_T0);
+            }
+            if (draw_fast() && bi + 2 < p.tie_n) {
+                const mrp::TieDraw* f = p.tie->batch[p.tie_b0 + bi + 2];
+                const char* c = reinterpret_cast<const char*>(f->col.data());
+                const std::size_t nb = std::min<std::size_t>(f->col.size() * 4, 512);
+                for (std::size_t o = 0; o < nb; o += 64) _mm_prefetch(c + o, _MM_HINT_T0);
+            }
+            const std::uint32_t ib = tie_record(*e, base);
+            if (indexed && ib != UINT32_MAX) {  // (the group's distinct references once, the triangles' corners as indices)
+                std::uint32_t* ix = nullptr;
+                std::uint32_t vb0 = 0;
+                auto* iob = static_cast<std::uint8_t*>(add_units_indexed(k, two ? &k2 : nullptr, gr.un[f], nv, ix, vb0));
+                if (tie_put_indexed(iob, ix, vb0, ib, pr.uref[f].data() + gr.ufirst[f], gr.un[f], pr.uidx[f].data() + gr.first, nv)) continue;
+            }
+            auto* ob = ib == UINT32_MAX ? nullptr : static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, nv, unit));
+            if (ob == nullptr) {  // (no room: the rest one by one, as tie_record's and add_units's failures are)
+                gs::Primitive one = p;
+                one.tie_n = 1, one.tie_b0 = 0;
+                for (; bi < p.tie_n; ++bi) {
+                    one.tie = p.tie->batch[p.tie_b0 + bi];
+                    draw_inner(gs, one);
+                }
+                return;
+            }
+            const __m128i vib = _mm_set1_epi32(static_cast<int>(ib));
+            std::uint32_t i = 0;
+            if (unit == 8)
+                for (; i + 4 <= nv; i += 4, ob += 32) {
+                    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(vr + i));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(ob), _mm_unpacklo_epi32(vib, v));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(ob + 16), _mm_unpackhi_epi32(vib, v));
+                }
+            for (; i < nv; ++i, ob += unit) {
+                const std::uint32_t r[3] = {ib, vr[i], 0u};
+                std::memcpy(ob, r, unit);
+            }
+        }
+        st_tie_gpu_ += p.tie_n;
+        return;
+    }
     if (tie) {  // (tie.vert: per vertex its instance's record and its template's vertex)
         const mrp::TieDraw& d = *p.tie;
         const std::uint32_t ib = tie_record(d, tie_base(*d.t));
@@ -2814,6 +3681,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         const TieGroupRef& gr = pr.groups[p.tie_group];
         const std::uint32_t n = gr.n, nv = 3 * n;
         const std::uint32_t unit = tie_unit();
+        st_tie_single_ += !d.t->moby;
         const std::uint32_t* vr = pr.vref[flat ? 1 : 0].data() + gr.first;
         Slot& sl = slots_[slot_i_];
         const std::size_t chk0 = sl.tie_expect.size();
@@ -2828,8 +3696,31 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
         }
         // vertices [v0, v1) handed on, written in place (false: no room): per vertex its instance's record and its vertex (a moby
         // chunk's: its occurrence | ADC << 15) | its colour's << 16
+        // (a clipping chunk drawn from its record's vertices: the triangles 0x00a's clipper rejects, MobyNativeChunk::cull, left out)
+        const std::vector<std::uint32_t>* cull = d.native != nullptr && !d.native->cull.empty() ? &d.native->cull : nullptr;
+        const std::uint32_t tri0 = gr.first / 3;
+        auto culled = [&](std::uint32_t t) {
+            const std::uint32_t x = tri0 + t;
+            return x / 32 < cull->size() && (((*cull)[x / 32] >> (x % 32)) & 1u) != 0;
+        };
         auto emit = [&](std::uint32_t v0, std::uint32_t v1) {
             if (v1 <= v0) return true;
+            if (cull != nullptr) {
+                std::uint32_t kept = 0;
+                for (std::uint32_t v = v0; v < v1; v += 3) kept += culled(v / 3) ? 0 : 3;
+                if (kept == 0) return true;
+                auto* cb = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, kept, unit));
+                if (cb == nullptr) return false;
+                for (std::uint32_t v = v0; v < v1; v += 3) {
+                    if (culled(v / 3)) continue;
+                    for (std::uint32_t j = v; j < v + 3; ++j) {
+                        const std::uint32_t r[3] = {ib, vr[j], chk ? static_cast<std::uint32_t>(chk0 + j + 1) : 0u};
+                        std::memcpy(cb, r, unit);
+                        cb += unit;
+                    }
+                }
+                return true;
+            }
             auto* ob = static_cast<std::uint8_t*>(add_units(k, two ? &k2 : nullptr, v1 - v0, unit));
             if (ob == nullptr) return false;
             if (unit == 8) {
@@ -2852,7 +3743,19 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
             return true;
         };
-        if (!tie_cov) {
+        // (RAC2_MRP_MOBY_INDEXED, 1 by default; 0: as before) a moby's group drawn indexed too, its references once (the mobys' own path)
+        static const bool moby_indexed = [] {
+            const char* e = std::getenv("RAC2_MRP_MOBY_INDEXED");
+            return e == nullptr || std::atoi(e) != 0;
+        }();
+        if (!tie_cov && cull == nullptr && !chk && unit == 8 && (!d.t->moby || moby_indexed) && tie_indexed()) {  // (RAC2_MRP_TIE_INDEXED: as
+                                                                                                                 // the batches' above)
+            const int f = flat ? 1 : 0;
+            std::uint32_t* ix = nullptr;
+            std::uint32_t vb0 = 0;
+            auto* iob = static_cast<std::uint8_t*>(add_units_indexed(k, two ? &k2 : nullptr, gr.un[f], nv, ix, vb0));
+            if (!tie_put_indexed(iob, ix, vb0, ib, pr.uref[f].data() + gr.ufirst[f], gr.un[f], pr.uidx[f].data() + gr.first, nv) && !emit(0, 3 * n)) return;
+        } else if (!tie_cov) {
             if (!emit(0, 3 * n)) return;
         } else {
             // as a run's triangles: each checked against the batch's pixels (those with finite coordinates), the batch drawn first where
@@ -2895,14 +3798,22 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                 const int x0 = static_cast<int>(std::floor(u0 + 0.001f)), x1 = static_cast<int>(std::ceil(u1 - 0.001f)) - 1;
                 const int y0 = static_cast<int>(std::floor(w0 + 0.001f)), y1 = static_cast<int>(std::ceil(w1 - 0.001f)) - 1;
                 GsDrawKey kt = k, k2t = k2;
-                if (x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < k.push.tsize[0] && y1 < k.push.tsize[1])
+                const bool in_tex = x0 >= 0 && y0 >= 0 && x1 >= x0 && y1 >= y0 && x1 < k.push.tsize[0] && y1 < k.push.tsize[1];
+                if (in_tex && cell_vertex && cell_fits(x0, x1, y0, y1)) {  // (in the vertices: the run's glyphs one draw)
+                    cell_code = cell_pack(x0, x1, y0, y1);
+                    for (GsDrawKey* d : {&kt, &k2t}) d->push.filter |= kCellVertex;
+                } else if (in_tex) {
                     for (GsDrawKey* d : {&kt, &k2t}) {
                         d->push.tsize[2] = d->push.tsize[3] = 2;
                         d->push.region[0] = x0, d->push.region[1] = x1, d->push.region[2] = y0, d->push.region[3] = y1;
                     }
+                }
                 GsVertex* o = add(kt, two ? &k2t : nullptr, 3);
                 if (o == nullptr) return;
-                for (int i = 0; i < 3; ++i) put(o[i], v[i], flat ? v[2] : v[i]);
+                for (int i = 0; i < 3; ++i) {
+                    put(o[i], v[i], flat ? v[2] : v[i]);
+                    if ((kt.push.filter & kCellVertex) != 0) o[i].fog = std::bit_cast<float>(cell_code);
+                }
             }
             return;
         }
@@ -3110,11 +4021,55 @@ GsCore::Present* GsCore::present_target(std::uint32_t w, std::uint32_t h) {
     return p;
 }
 
+// The MRP's 2D target shown as it is: its image to the next holder of the ring, the holder's (published kPresent pictures ago, as a
+// copy's would be overwritten now) to the target, which its next draw clears (MrpTarget::shown). Saves the copy of the picture, 0.6 ms
+// a vsync at 5120 x 1440. The image is the target's, its rows past the picture's shown by none (GpuPicture::v1).
+GsCore::Present* GsCore::present_view(MrpTarget& t) {
+    Rt& m = *t.rt;
+    if (t.spare != nullptr) return nullptr;  // (not drawn since its last: present_view is for a drawn target)
+    Present*& p = vring_[static_cast<std::size_t>(vring_next_)];
+    if (p == nullptr) {
+        present_.push_back(std::make_unique<Present>());
+        p = present_.back().get();
+    }
+    if (p->img != nullptr && (p->img->w != m.color->w || p->img->h != m.color->h)) trash(p->img);
+    if (p->img == nullptr) p->img = dev_->make_image(GsImageKind::MrpTarget, m.color->w, m.color->h);
+    if (p->img == nullptr) return nullptr;
+    vring_next_ = (vring_next_ + 1) % kPresent;
+    static bool said = false;
+    if (!said) {
+        said = true;
+        std::fprintf(stderr, "[mrp] the picture shown: its target's image itself, %ux%u (no copy)\n", m.color->w, m.color->h);
+    }
+    t.spare = p->img;
+    p->img = m.color;
+    return p;
+}
+
+// (present_view) the target's own image again, the picture's left to it: copied in first when its pixels are still wanted
+void GsCore::mrp_unshare(MrpTarget& t, bool keep) {
+    if (t.spare == nullptr || t.rt == nullptr) return;
+    Rt& m = *t.rt;
+    if (keep) {
+        flush_batch();
+        end_rendering();
+        dev_->copy_image(m.color, GsRect{0, 0, m.color->w, m.color->h}, t.spare, 0, 0);
+    }
+    m.color = t.spare;
+    t.spare = nullptr;
+    if (!keep) {
+        m.copy_valid = false;
+        m.dirty.clear();
+        m.a_forget();
+    }
+}
+
 void GsCore::publish(Present* p, std::uint32_t w, std::uint32_t h) {
     std::lock_guard<std::mutex> lock(pic_m_);
     latest_.handle = p != nullptr ? dev_->picture(p->img) : nullptr;
     latest_.w = static_cast<int>(w);
     latest_.h = static_cast<int>(h);
+    latest_.v1 = p != nullptr && p->img->h > h ? static_cast<float>(h) / static_cast<float>(p->img->h) : 1.0f;
 }
 
 // A new resolution: every target's pixels to the local memory, the targets and depth buffers dropped; the next draws make
@@ -3132,6 +4087,7 @@ void GsCore::rescale(gs::Gs& gs, int n) {
 
 void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
     ++vsyncs_;
+    pp_end();
     flush_batch();
     end_rendering();
     static const char* const scale_at = std::getenv("RAC2_SCALE_AT");  // (testing) <vsync>:<n>: set_scale(n) at that vsync
@@ -3207,7 +4163,18 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                 const float py = mrp_shown != nullptr ? mrp_shown->rt->sy : mrp_sy_ > 0 ? mrp_sy_ : static_cast<float>(scale_);
                 pw = static_cast<std::uint32_t>(std::lround(static_cast<float>(w) * px));
                 ph = static_cast<std::uint32_t>(std::lround(static_cast<float>(h) * py));
-                shown = present_target(pw, ph);
+                // (the MRP's target the picture itself, present_view: at the picture's place and width, as tall or taller, a device whose
+                // window samples its top rows. RAC2_MRP_PRESENT_VIEW=0: copied, as before)
+                static const bool view_on = [] {
+                    const char* e = std::getenv("RAC2_MRP_PRESENT_VIEW");
+                    return e == nullptr || std::atoi(e) != 0;
+                }();
+                static const bool clear_shown = std::getenv("RAC2_MRP_CLEAR_SHOWN") != nullptr;
+                Present* view = nullptr;
+                if (view_on && caps_.present_view && !clear_shown && mrp_shown != nullptr && dbx == 0 && dby == 0 && w * scale_ <= static_cast<std::int32_t>(rt->color->w) &&
+                    h * scale_ <= static_cast<std::int32_t>(rt->color->h) && mrp_shown->rt->color->w == pw && mrp_shown->rt->color->h >= ph)
+                    view = present_view(*mrp_shown);
+                shown = view != nullptr ? view : present_target(pw, ph);
                 mrp_last_ = mrp_shown != nullptr ? shown : nullptr;  // (a picture of the replica's: none to show again)
                 mrp_last_fbp_ = fbp;
                 mrp_last_w_ = pw;
@@ -3219,7 +4186,6 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     const std::int32_t ch = std::min(h * scale_, static_cast<std::int32_t>(rt->color->h) - sy);
                     // (the MRP's region, at its scale: when it covers the picture, the picture is not cleared first; RAC2_MRP_CLEAR_SHOWN=1, testing:
                     // always)
-                    static const bool clear_shown = std::getenv("RAC2_MRP_CLEAR_SHOWN") != nullptr;
                     std::int32_t mx = 0, my = 0, mw = 0, mh = 0;
                     if (mrp_shown != nullptr) {
                         const Rt& m = *mrp_shown->rt;
@@ -3229,7 +4195,10 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                         mh = std::min(static_cast<std::int32_t>(ph), static_cast<std::int32_t>(m.color->h) - my);
                     }
                     const bool covered = cw > 0 && ch > 0 && mrp_shown != nullptr && mw >= static_cast<std::int32_t>(pw) && mh >= static_cast<std::int32_t>(ph);
-                    if (mrp_shown == nullptr && !mrp_) {  // (the replica's picture as it is)
+                    if (view != nullptr) {
+                        mrp_shown->shown = true;
+                        dev_->present_end(shown->img);
+                    } else if (mrp_shown == nullptr && !mrp_) {  // (the replica's picture as it is)
                         dev_->present_copy(rt->color, shown->img, sx, sy, std::max(std::min(cw, static_cast<std::int32_t>(pw)), 0),
                                            std::max(std::min(ch, static_cast<std::int32_t>(ph)), 0));
                     } else {
@@ -3312,13 +4281,14 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                     static const long pic_every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1L, std::atol(std::getenv("RAC2_DUMP_EVERY"))) : 60;
                     static const unsigned long long pic_from = std::getenv("RAC2_DUMP_FROM") != nullptr ? std::strtoull(std::getenv("RAC2_DUMP_FROM"), nullptr, 10) : 0;
                     if (vsyncs_ < pic_from) pic_dir = nullptr;
-                    if (pic_dir != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && std::uint64_t{pw} * ph * 4 > readback_->size) {
+                    const std::uint64_t pic_bytes = std::uint64_t{shown->img->w} * shown->img->h * 4;  // (the whole image: present_view's taller)
+                    if (pic_dir != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && pic_bytes > readback_->size) {
                         flush_wait();  // (a larger picture: a larger buffer)
                         destroy_buffer(readback_);
-                        readback_ = dev_->make_buffer(GsBufferKind::Readback, std::uint64_t{pw} * ph * 4);
+                        readback_ = dev_->make_buffer(GsBufferKind::Readback, pic_bytes);
                         if (readback_ == nullptr) std::fprintf(stderr, "[%s] the readback buffer could not be made\n", tag_);
                     }
-                    if (pic_dir != nullptr && readback_ != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && std::uint64_t{pw} * ph * 4 <= readback_->size) {
+                    if (pic_dir != nullptr && readback_ != nullptr && vsyncs_ % static_cast<std::uint64_t>(pic_every) == 0 && pic_bytes <= readback_->size) {
                         dev_->read_image(shown->img, readback_);
                         flush_wait();
                         char path[512];
@@ -3326,7 +4296,8 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                         if (std::FILE* f = std::fopen(path, "wb")) {
                             std::fprintf(f, "P6\n%u %u\n255\n", pw, ph);
                             const auto* px = reinterpret_cast<const std::uint8_t*>(readback_->ptr);
-                            for (std::uint32_t i = 0; i < pw * ph; ++i) std::fwrite(px + 4 * i, 1, 3, f);
+                            for (std::uint32_t y = 0; y < ph; ++y)
+                                for (std::uint32_t x = 0; x < pw; ++x) std::fwrite(px + 4 * (std::size_t{y} * shown->img->w + x), 1, 3, f);
                             std::fclose(f);
                         }
                         dev_->present_end(shown->img);
@@ -3363,12 +4334,17 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
         vsyncs_,
         [](std::uint64_t k) {
             static const char* const kinds[] = {"?", "world ties, shrubs", "mobys", "tfrags", "VU1, other", "effects", "EE, not sprites", "EE sprites", "sky",
-                                                "EE, not sprites, the depth only", "EE, not sprites, DATE", "EE, not sprites, blended"};
-            static const char* const outside[] = {"?", "the copy its textures read", "the picture shown (cleared, copied), the vsync's rest"};
+                                                "EE, not sprites, the depth only", "EE, not sprites, DATE", "EE, not sprites, blended",
+                                                "EE full-screen, untextured", "EE full-screen, blended", "EE full-screen, DATE", "EE full-screen, textured"};
+            static const char* const outside[] = {"?", "the copy its textures read", "the picture shown (cleared, copied), the vsync's rest",
+                                                  "the ambient occlusion: its pyramid", "the ambient occlusion: the occlusion",
+                                                  "the ambient occlusion: the blur across", "the ambient occlusion: the blur down, onto the target",
+                                                  "the ambient occlusion: the upsample onto the target", "the ambient occlusion: the blur across, small",
+                                                  "the ambient occlusion: the blur down, small"};
             char b[128];
             if ((k >> 63) == 0) {
                 std::snprintf(b, sizeof b, "outside: block %04x %llu x %llu, %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned long long>((k >> 24) & 0xfffff),
-                              static_cast<unsigned long long>((k >> 44) & 0x3fff), outside[std::min<std::uint64_t>((k >> 58) & 15, 2)]);
+                              static_cast<unsigned long long>((k >> 44) & 0x3fff), outside[std::min<std::uint64_t>((k >> 58) & 15, 9)]);
                 return std::string(b);
             }
             std::snprintf(b, sizeof b, "block %04x psm %02x %llu x %llu, %s: %s", static_cast<unsigned>(k & 0x3fff), static_cast<unsigned>((k >> 14) & 0x3f),
@@ -3378,6 +4354,15 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
         },
         [](std::uint64_t k) { return (k >> 63) == 0 ? 0 : ((k >> 24) & 0xfffff) * ((k >> 44) & 0x3fff); });
 
+    // (testing, RAC2_MRP_TIE_STATS=1) the world's ties and shrubs drawn by tie.vert, every 600 vsyncs: batch primitives, their instances,
+    // one-instance primitives, draws
+    static const bool tie_stats = std::getenv("RAC2_MRP_TIE_STATS") != nullptr;
+    if (tie_stats && vsyncs_ % 600 == 0) {
+        std::fprintf(stderr, "[%s] vsync %llu, the world's ties and shrubs over 600 vsyncs: %llu batch primitives (%llu instances), %llu of one instance; "
+                     "%llu draws in all\n", tag_, (unsigned long long)vsyncs_, (unsigned long long)st_tie_batches_, (unsigned long long)st_tie_batched_,
+                     (unsigned long long)st_tie_single_, (unsigned long long)st_tie_draws_);
+        st_tie_batches_ = st_tie_batched_ = st_tie_single_ = st_tie_draws_ = 0;
+    }
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
     if (vsyncs_ % 60 == 0) {  // (published for the debug tools; printed with RAC2_GPU_STATS)

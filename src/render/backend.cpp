@@ -1,5 +1,6 @@
 // The renderer's backend (src/render/backend.h).
 #include "render/backend.h"
+#include "render/gpu_select.h"
 
 #if RAC2_HAVE_VULKAN
 #include "render/vk/vk_renderer.h"
@@ -11,8 +12,30 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace rac2::render {
+
+namespace {
+std::string g_gpu_name, g_gpu_uuid;  // (set_gpu_choice's)
+std::vector<GpuDevice> g_gpus;       // (gpu_set_devices')
+int g_gpu_running = -1;
+}  // namespace
+
+void set_gpu_choice(const std::string& name, const std::string& uuid) {
+    g_gpu_name = name;
+    g_gpu_uuid = uuid;
+}
+void gpu_choice(std::string& name, std::string& uuid) {
+    name = g_gpu_name;
+    uuid = g_gpu_uuid;
+}
+void gpu_set_devices(std::vector<GpuDevice> devices, int running) {
+    g_gpus = std::move(devices);
+    g_gpu_running = running;
+}
+const std::vector<GpuDevice>& gpu_devices() { return g_gpus; }
+int gpu_running() { return g_gpu_running; }
 
 Api default_api() {
 #ifdef __APPLE__

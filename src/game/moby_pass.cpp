@@ -10,6 +10,10 @@
 #include "game/moby_draw.h"
 #include "game/ports.h"
 
+#include <runtime/recomp/rc_kernel.h>
+
+#include <cstdio>
+
 namespace rac2::game {
 
 using rc::rd;
@@ -42,6 +46,24 @@ struct Frame {
         c.set32(29, static_cast<int32_t>(sp + size));
     }
 };
+
+// (host) the packet buffer's room after the frame's texture uploads (the last of the moby pass's packets): a line on stderr,
+// at most one every 10 s, when the cursor came within 16 KB of the buffer's end or past it -- the level of detail's room
+// budget (moby_lod.cpp) should keep it far from both; past the end the moby work buffer is overwritten (level 17's stall).
+// One load and a compare a frame.
+void packet_room_check(const ImageTable::Globals& g) {
+    const uint32_t cur = rd<uint32_t>(g.packet_cursor), end = rd<uint32_t>(g.packet_end);
+    if (cur + 0x4000u <= end) return;
+    static uint64_t next = 0, count = 0;
+    ++count;
+    const uint64_t v = rc::kernel_vsyncs();
+    if (v < next) return;
+    next = v + 600;
+    uint32_t start = 0, scaled = 0;
+    moby_lod_last_pass(start, scaled);
+    std::fprintf(stderr, "[moby-pass] vsync %llu: the packet buffer %s its end (cursor 0x%08x, end 0x%08x; %llu frames so far), level of detail %d; the moby pass from 0x%08x, %u bytes of scaled mobys\n",
+                 static_cast<unsigned long long>(v), cur > end ? "PAST" : "within 16 KB of", cur, end, static_cast<unsigned long long>(count), lod(), start, scaled);
+}
 
 }  // namespace
 
@@ -85,6 +107,7 @@ void moby_pass_end(Ctx& c) {
     const Fn f{c, t.f.moby_pass_end};
     Frame fr(c, 0x10, 0x0);
     f.call(0x10, t.f.moby_textures_chain);
+    packet_room_check(t.g);  // (host)
     f.call(0x18, t.f.moby_joints);
     const uint32_t on = rd<uint32_t>(t.g.moby_shadows_on);
     f.set(2, on);

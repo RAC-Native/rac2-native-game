@@ -52,6 +52,9 @@ constexpr std::uint32_t kGsPipeTie = 1u << 19;    // tie.vert (the vertices GsTi
 constexpr std::uint32_t kGsPipeMrp = 1u << 20;     // with kGsPipeTie mrp_tie.vert, else mrp_gs.vert: the depth from 1 / w
 constexpr std::uint32_t kGsPipeMrpZ = 1u << 21;    // mrp_gsz.vert: the depth from the GS's Z (through the frame's fit)
 constexpr std::uint32_t kGsPipeEarlyZ = 1u << 22;  // gs_early.frag: the depth tested before the shader (no pixel discarded)
+constexpr std::uint32_t kGsPipeInst = 1u << 24;    // (with kGsPipeTie and kGsPipeMrp; caps().instanced) mrp_tie_inst.vert: draw_instanced's
+                                                   // two bindings, the vertices' refs (one word each) and the instances' records (one word each)
+constexpr std::uint32_t kGsPipeSimple = 1u << 23;  // gs_simple.frag (with kGsPipeEarlyZ gs_simple_early.frag): the MRP's 3D, a texture of its own
 
 // (the numbers Vulkan's: a device maps them to its own)
 enum GsBlendOp : std::uint32_t { kGsAdd = 0, kGsSubtract = 1, kGsReverseSubtract = 2 };
@@ -104,7 +107,7 @@ protected:
 };
 
 // Memory the CPU writes or reads directly (mapped while it lives)
-enum class GsBufferKind { Vertex, Staging, Storage, Readback };
+enum class GsBufferKind { Vertex, Staging, Storage, Readback, Index };
 struct GsBuffer {
     std::uint8_t* ptr = nullptr;
     std::uint64_t size = 0;
@@ -136,7 +139,12 @@ struct GsCaps {
     bool moby_light = false;  // tie.vert lights a moby chunk's vertices from their normals (mrp::MobyLight)
     bool mrp = false;         // (init_mrp) the MRP's frame: its pipelines, MrpTarget images, the operations below
     bool early_z = false;     // kGsPipeEarlyZ
+    bool simple = false;      // kGsPipeSimple
+    bool indexed = false;     // draw_indexed (the MRP's ties and shrubs: RAC2_MRP_TIE_INDEXED)
+    bool instanced = false;   // draw_instanced, kGsPipeInst (the MRP's ties and shrubs: RAC2_MRP_TIE_INST)
     bool ao = false;          // ambient_occlusion
+    bool cell_vertex = false;  // (the MRP's 2D) a glyph cell in the vertices' fog (gs_main.glsl's v_cell) and the crisp filter: GsPush::filter bits 30, 31
+    bool present_view = false;  // an MrpTarget image published as the picture, its top rows (GpuPicture::v1): the window's renderer samples only those
 };
 
 // (the MRP's tfrags, a device's: their records worked out on the GPU before the slot's drawing, mrp_tfrag.comp) runtime/mrp/tfrag_mrp.h
@@ -207,6 +215,14 @@ public:
     // `count` vertices from `first` (of the key's unit: GsVertex, or GsTieRef with kGsPipeTie) in `vb`; `pal`: the key's CLUT
     // (pad >> 2 not 0). False: not drawn (no pipeline)
     virtual bool draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) = 0;
+    // (caps().indexed) `count` 32-bit indices from `first` in `ib` into the key's units in `vb` (from its start)
+    virtual bool draw_indexed(const GsDrawKey&, const GsBuffer*, const GsBuffer*, std::uint32_t, std::uint32_t, const std::uint32_t*) { return false; }
+    // (caps().instanced, a kGsPipeInst key) `count` 32-bit indices from `first` in `ib`, plus `vbase`, into the words of `refs` (the
+    // vertices' refs), for `ninst` instances whose words are `inst`'s from `first_inst` -- instance after instance
+    virtual bool draw_instanced(const GsDrawKey&, const GsBuffer* /*refs*/, const GsBuffer* /*ib*/, const GsBuffer* /*inst*/, std::uint32_t /*first*/,
+                                std::uint32_t /*count*/, std::int32_t /*vbase*/, std::uint32_t /*first_inst*/, std::uint32_t /*ninst*/, const std::uint32_t*) {
+        return false;
+    }
     // The picture shown: cleared to black, then the target's rectangle (sx, sy, w, h) at its top-left (none when w or h is 0);
     // then sampled
     virtual void present_copy(GsImage* target, GsImage* shown, std::int32_t sx, std::int32_t sy, std::int32_t w, std::int32_t h) = 0;
@@ -222,6 +238,8 @@ public:
         return false;
     }
     virtual GsTfrag* tfrag() { return nullptr; }  // (the tfrags' records on the GPU; null: their triangles made by the core)
+    // (0.1: solid 60) the pipelines earlier runs made, made now, before the first frame (RAC2_PIPE_WARM; a device without: nothing)
+    virtual void warm_pipelines() {}
     virtual void clear_target(GsImage*) {}       // a target black, then drawn into
     // The rectangle `s` of `src` into `dst` at (dx, dy), as it is
     virtual void copy_image(GsImage*, GsRect, GsImage*, std::int32_t, std::int32_t) {}

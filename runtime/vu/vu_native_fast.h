@@ -151,6 +151,37 @@ VUN_INLINE I4 fin_end(FlagRegs& f, const FinAcc& a, I4 v) {
     return r;
 }
 
+// fin on another holder of the MAC and status flags: VU0's own state, for the EE's inline COP2 macro ops (tools/recomp/recomp.py
+// cop2_fast)
+template <int M, class S>
+VUN_INLINE I4 fin_flags(S& s, I4 v) {
+    FlagRegs f;
+    f.statusflag = s.statusflag;
+    const I4 r = fin<M>(f, v);
+    s.macflag = f.macflag;
+    s.statusflag = f.statusflag;
+    return r;
+}
+
+// OPMULA's (ACC.xyz = fs.yzx * ft.zxy): its three lanes through the MAC flags, w's flags kept as they were (vu2cpp.py's lane-by-lane
+// form: no macclr for w), the status flag from the whole MAC flag
+template <class S>
+VUN_INLINE I4 fin_flags_keepw(S& s, I4 v) {
+    const uint32_t mac0 = s.macflag;
+    FlagRegs f;
+    f.statusflag = s.statusflag;
+    const I4 r = fin<7>(f, v);
+    const uint32_t mac = (f.macflag & ~0x1111u) | (mac0 & 0x1111u);
+    s.macflag = mac;
+    uint32_t st = 0;
+    if ((mac & 0x000f) != 0) st |= 1;
+    if ((mac & 0x00f0) != 0) st |= 2;
+    if ((mac & 0x0f00) != 0) st |= 4;
+    if ((mac & 0xf000) != 0) st |= 8;
+    s.statusflag = (s.statusflag & 0xfc0) | st | (st << 6);
+    return r;
+}
+
 }  // namespace rac2::vun
 
 #endif

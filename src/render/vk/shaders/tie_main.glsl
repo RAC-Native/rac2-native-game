@@ -8,6 +8,11 @@
 // check buffer
 #ifdef CHECK
 layout(location = 0) in uvec3 in_ref;
+#elif defined(INST)
+// (mrp_tie_inst.vert, an instanced draw: x from the instance's binding -- one word an instance --, y from the template group's)
+layout(location = 0) in uint in_inst;
+layout(location = 1) in uint in_vref;
+#define in_ref uvec2(in_inst, in_vref)
 #else
 layout(location = 0) in uvec2 in_ref;
 #endif
@@ -32,6 +37,7 @@ layout(push_constant) uniform Push {
 layout(location = 0) noperspective out vec4 v_color;
 layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
+layout(location = 3) flat out uint v_cell;  // (gs_main.glsl's: none here)
 #ifdef MRP
 out float gl_ClipDistance[6];  // (a native moby's clipping chunk: 0x00a's planes)
 #endif
@@ -227,13 +233,13 @@ void main() {
     uint fog;
     float qq;  // (MRP: the depth's 1 / w, or its moby's num / w)
     float ww = 1.0;  // (MRP: the vertex's w, its depth's)
-    bool nat = false, nclip = false;  // (a native moby's vertex; a clipping chunk's)
+    bool nat = false, nclip = false;  // (a native moby's vertex; a clipping chunk's, 0x00a's)
     uint ncol = 0u;
     vec4 nclipv = vec4(0.0), nclipk = vec4(0.0);
     vec4 wclip = vec4(0.0);  // (MRP: a tie's or shrub's clip vector, the world drawn natively)
     bool world = false;
     if ((h.z & 0x80000000u) != 0u) {
-        // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x), Q = num / w,
+        // a moby chunk's occurrence (src/game/vu1_moby.cpp, mrp::moby_vertex): ITOF0, the rows (x y z or z y x, or row 3 last), Q = num / w,
         // x y z times Q plus the offset, s t q (ITOF12) times Q -- twice when flagged; vid: the occurrence | ADC << 15
         uint oc = vid & 0x7fffu;
         uvec4 pi = inst[ib + 7u + 2u * oc], si = inst[ib + 8u + 2u * oc];
@@ -255,13 +261,21 @@ void main() {
                 ncol = inst[(h.w + cid) >> 2][(h.w + cid) & 3u];
             }
             nat = true;
-            nclip = (h2.w & 1u) != 0u;
-            nclipk = uintBitsToFloat(inst[h2.z]);
         }
+        // (a clipping chunk's: its clip scale at h2.z -- the geometry's first quadword natively, else a quadword of its own; bit 0 of w
+        // homogeneous and clipped, bit 1 its fog per vertex)
+        uvec4 hc = inst[ib + 6u];
+        nclip = (hc.w & 1u) != 0u;
+        if (nclip) nclipk = uintBitsToFloat(inst[hc.z]);
         vec4 pos = f4(cop4(u4(vec4(ivec4(pi)))));
         vec4 stq = f4(cop4(clampv(u4(fmulv(vec4(ivec4(si)), vec4(uintBitsToFloat(0x39800000u)))))));
         vec4 clip;
-        if ((pi.w & 1u) != 0u) {
+        if ((pi.w & 4u) != 0u) {  // (the clipping program's, past a chunk's first two vertices: x y z, row 3 last)
+            vec4 a2 = f4(clampv(u4(fmulv(r0, vec4(pos.x)))));
+            a2 = f4(clampv(u4(faddv(a2, fmulv(r1, vec4(pos.y))))));
+            a2 = f4(clampv(u4(faddv(a2, fmulv(r2, vec4(pos.z))))));
+            clip = f4(clampv(u4(faddv(a2, acc))));
+        } else if ((pi.w & 1u) != 0u) {
             acc = f4(clampv(u4(faddv(acc, fmulv(r0, vec4(pos.x))))));
             acc = f4(clampv(u4(faddv(acc, fmulv(r1, vec4(pos.y))))));
             clip = f4(clampv(u4(faddv(acc, fmulv(r2, vec4(pos.z))))));
@@ -281,6 +295,13 @@ void main() {
         st = clampv(u4(fmulv(stq, vec4(q))));
         if ((pi.w & 2u) != 0u) st = clampv(u4(fmulv(f4(st), vec4(q))));
         fog = (((vid & 0x8000u) != 0u ? inst[ib + 6u].x : h.y) >> 4) & 0xffu;
+        if ((hc.w & 2u) != 0u) {
+            // (a clipping chunk drawn from its record's vertices: 0x00a's fog per vertex -- its w plus the offset's, MAX the least
+            // (B+647.x, after the clip scale), MINI 255 -- for 0x00e's the chunk's)
+            float fw = uintBitsToFloat(clamp1(floatBitsToUint(faddv(vec4(ww), f4(inst[ib + 5u])).w)));
+            fw = min(max(fw, uintBitsToFloat(inst[hc.z + 1u].x)), 255.0);
+            fog = (ftoi4(floatBitsToUint(fw)) >> 4) & 0xffu;
+        }
     } else {
         uint tb = h.z + vid * 3u;
         uvec4 pq = tv[tb];
@@ -302,9 +323,23 @@ void main() {
         ww = clip.w;
         wclip = clip;
         world = true;
-        xyz = clampv(u4(fmulv(clip, vec4(q))));
         st = clampv(u4(fmulv(f4(tv[tb + 2u]), vec4(q))));
         fog = (h.y >> 4) & 0xffu;
+#ifdef MRP
+        if ((pc.flags & ((1u << 28) | (1u << 29))) == ((1u << 28) | (1u << 29))) {
+            // (RAC2_MRP_TIE_VS_FAST: the world drawn natively, its position the clip vector below -- the GS's position, its depth and
+            // the moby's paths not worked out, the outputs the same)
+            vec2 xo = vec2(float(pc.xyoff & 0xffffu), float(pc.xyoff >> 16)) / 16.0;
+            gl_Position = vec4((wclip.xy + (0.5 - xo) * wclip.w) * pc.target.xy - wclip.w, pc.target.w, wclip.w);
+            for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
+            v_color = unpackUnorm4x8(inst[(h.w + cid) >> 2][(h.w + cid) & 3u]) * 255.0;
+            v_stq = uintBitsToFloat(st.xyz);
+            v_fog = float(fog);
+            v_cell = 0u;
+            return;
+        }
+#endif
+        xyz = clampv(u4(fmulv(clip, vec4(q))));
     }
     uint fx = ftoi4(xyz.x), fy = ftoi4(xyz.y), fz = ftoi4(xyz.z);
     // as the GS reads XYZF2: X / Y 16 bits less XYOFFSET, Z bits 4.., the fog's byte
@@ -359,6 +394,7 @@ void main() {
     v_color = unpackUnorm4x8(col) * 255.0;
     v_stq = uintBitsToFloat(st.xyz);
     v_fog = float(fog);
+    v_cell = 0u;
 #ifdef CHECK
     if (in_ref.z != 0u) {
         chk[(in_ref.z - 1u) * 2u] = uvec4(floatBitsToUint(p.x), floatBitsToUint(p.y), z, fog);

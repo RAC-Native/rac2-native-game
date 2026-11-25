@@ -38,18 +38,44 @@ struct Settings {
     int texture_detail = 0;
     // the ambient occlusion (rac1-native's MXAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half resolution); its
     // intensity, kAoIntensities[ao_intensity] percent of its strength
-    int ao = 0;
+    int ao = 1;
     int ao_intensity = 2;
     static constexpr int kAoIntensities[] = {25, 50, 75, 100, 125};
     int ao_intensity_value() const { return kAoIntensities[ao_intensity < 0 || ao_intensity > 4 ? 2 : ao_intensity]; }
+    // Options > Graphics (rac1-native's): 0 Original, the original's picture whatever the additions' rows hold (kept, not
+    // reset); 1 Enhanced, the additions as the rows have them. Every addition is applied through it (the *_applied values).
+    int graphics = 0;
+    int ao_applied() const { return graphics != 0 ? ao : 0; }
+    // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount
+    // (Custom) for none
+    struct Preset {
+        int ao, ao_intensity;
+    };
+    static constexpr Preset kPresets[] = {{0, 2}, {2, 2}, {1, 2}};
+    static constexpr int kPresetCount = static_cast<int>(sizeof kPresets / sizeof kPresets[0]);
+    int preset() const {
+        for (int i = 0; i < kPresetCount; ++i)
+            if (kPresets[i].ao == ao && kPresets[i].ao_intensity == ao_intensity) return i;
+        return kPresetCount;
+    }
+    void set_preset(int i) {
+        if (i < 0 || i >= kPresetCount) return;
+        ao = kPresets[i].ao;
+        ao_intensity = kPresets[i].ao_intensity;
+    }
     // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/moby_lod.cpp, world_lod.cpp): 0 the original,
     // 100 no limit; RAC2_LOD wins
     int lod = 0;
     static constexpr int kLods[] = {0, 25, 50, 75, 100};
     static constexpr int kLodCount = static_cast<int>(sizeof kLods / sizeof kLods[0]);
     int lod_value() const { return kLods[lod < 0 || lod >= kLodCount ? 0 : lod]; }
-    // the renderer (taken at the next start; RAC2_RENDERER wins): 0 the GS replica (the PS2's way), 1 the MRP
+    // the renderer (taken at the next start; RAC2_RENDERER wins): 1 the MRP, always -- no Options row; a file's "replica" is read as the
+    // MRP (0, the GS replica, only through RAC2_RENDERER=replica: the debug tools' Rendering tab)
     int renderer = 1;
+    // the GPU (Options > Display > GPU, render/gpu_select.h; taken at the next start, RAC2_GPU wins): the device's full name and UUID,
+    // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
+    std::string gpu_name, gpu_uuid;
+    int gpu = 0;
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
@@ -63,6 +89,13 @@ struct Settings {
         const int c = fps_cap_value();
         return vsync != 0 && (c == 0 || c >= 60) ? 0 : c;
     }
+    // Options > Display > Game Speed (accessibility, as the 2016 remake's): the game in play at kGameSpeeds[game_speed] percent
+    // of its speed, its vsyncs that much fewer a second (game.h GameThread::set_player_speed); the menus, the loads, the movies
+    // and the cutscenes at full speed
+    int game_speed = 0;
+    static constexpr int kGameSpeeds[] = {100, 90, 80, 70, 60, 50};
+    static constexpr int kGameSpeedCount = static_cast<int>(sizeof kGameSpeeds / sizeof kGameSpeeds[0]);
+    int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;

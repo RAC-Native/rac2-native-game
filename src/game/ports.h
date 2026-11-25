@@ -17,6 +17,8 @@ void rand_(Ctx& c);
 
 // vec_math.cpp: the engine's vector math
 void vec3_set_length(Ctx& c);
+void vu0_helpers_register();  // the engine's small VU0 vector / matrix helpers (vu0_helpers.cpp)
+void draw_vu0_register();     // the sky's and the shadow volumes' VU0 leaf routines (draw_vu0.cpp)
 
 // dma_send.cpp: the engine's DMA kicks (proved by the port checker, RAC2_PORT_CHECK)
 void dma_send(Ctx& c);
@@ -29,6 +31,8 @@ bool vu1_tie_instance(VUState& s, const std::function<void(uint32_t)>& kick);
 
 // vu1_shrub.cpp: the shrub program's instance draw (VU1)
 bool vu1_shrub_instances(VUState& s, const std::function<void(uint32_t)>& kick);
+// vu1_particles.cpp: the particle program's batch draw (VU1)
+bool vu1_particles(VUState& s, const std::function<void(uint32_t)>& kick);
 
 // vu1_tfrag.cpp: the tfrag program's starts as the MRP's records (VU1)
 bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick);
@@ -78,12 +82,15 @@ void tie_chain_sub1(Ctx& c);
 void tie_chain_sub2(Ctx& c);
 void tie_wait_from_spr(Ctx& c);
 void world_tie_lighting(Ctx& c);
+// (world_tie_light.cpp) world_tie_lighting's VCALLMS 0x58 / 0x84 / 0xb0: VU0's lighting program native
+void tie_light_vcallms(Ctx& c, uint32_t start);
 void world_tie_end(Ctx& c);
 void world_tie_register();
 // collision.cpp: the level's collision tests (rac1's segment_collide_v, sphere_collide_v), every image's copy
 void coll_tree_walk(Ctx& c);
 void segment_collide_v(Ctx& c);
 void sphere_collide_v(Ctx& c);
+void sphere_collide_v_kept(Ctx& c);  // (instruction for instruction: collision_native.cpp's for flags & 0x40)
 void collision_register();
 
 // All of them in place of the generated functions (after the images are registered).

@@ -26,8 +26,14 @@ const char* fx_kind_name(uint8_t kind);
 // RAC2_MRP_FX=native (the default with RAC2_RENDERER=mrp) / replica (or 0): the effects' primitives as the replica draws them, the
 // world's narrowed with the 2D where the 2D's rules take them
 bool fx_native_on();
-// whether the producers are marked (with the MRP's frame, either way: Primitive::fx, RAC2_MRP_FX_STATS)
-bool fx_marks_on();
+// whether the producers are marked (with the MRP's frame, either way: Primitive::fx, RAC2_MRP_FX_STATS). (Asked for every transfer
+// the DMA's sink hands on: inline, made at the first call -- the host sets RAC2_RENDERER from its settings in main --; the call was
+// 0.3 % of the game's thread on level 7)
+bool fx_marks_env();
+inline bool fx_marks_on() {
+    static const bool on = fx_marks_env();
+    return on;
+}
 
 // (the game's thread) a frame's effects begin: the frame before's notes kept (its chain may still be sent), older ones dropped
 void fx_frame();

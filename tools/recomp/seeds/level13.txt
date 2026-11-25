@@ -1,0 +1,9 @@
+# Function starts the discovery misses in level13. One address per line.
+# a function after the stack restores and nops of the one before (merged into it; reached through pointers, e.g. the weapons' pickups: tools found them by that pattern)
+0x0033f400
+0x0033f6b0
+0x00344400
+0x003450a8
+0x00360fe8
+0x00371328
+0x003de550

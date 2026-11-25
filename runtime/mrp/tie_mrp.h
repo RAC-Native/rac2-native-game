@@ -117,6 +117,15 @@ struct TieTemplate {
     int32_t asset_class = -1;
     // (and per plan group its texture, the class's: (kind << 24 | level << 16 | the level's tie / shrub texture) + 1; 0 none)
     std::vector<uint32_t> group_tex;
+    // (world_group_texture's, found once per group: the texture and its id; id UINT64_MAX not looked up yet. The drawing's thread only)
+    mutable std::vector<std::pair<const void*, uint64_t>> group_tex_found;
+    // (the drawing thread's, src/render/gs/gs_core.cpp RAC2_MRP_TIE_TPL_CACHE: the GsCore that last found its plan's refs and its place
+    // in the templates' buffer, those two, and the buffer's generation the place is of -- its maps not searched for every primitive)
+    mutable const void* draw_ref_core = nullptr;
+    mutable const void* draw_ref = nullptr;
+    mutable const void* draw_base_core = nullptr;
+    mutable uint64_t draw_base_gen = 0;
+    mutable uint32_t draw_base = 0;
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
@@ -160,20 +169,42 @@ struct TieDraw {
     // reference's, for the checks)
     std::shared_ptr<const MobyNativeChunk> native;
     std::shared_ptr<MobyLight> lit;  // (a moby chunk's lighting left to the GPU; null: `col` the colours)
+    // (`col`'s alphas' lowest | highest << 8: the GS stage's, as it copies `col` in (rc_gpu.cpp tie_col_alpha), or the drawing's first
+    // primitive that asks; UINT32_MAX: not yet)
+    mutable uint32_t col_alpha = UINT32_MAX;
+    // (the first of a batch, gs::Gs::tie_draw_batch: the batch's instances, itself first; whoever keeps it keeps them too)
+    std::vector<const TieDraw*> batch;
+    // (a moby chunk's, worked out where the record is handed on -- moby_groups_q, the VU1 stage's thread --: per group of its plan
+    // moby_group_q's least and greatest |Q|, the greatest below the least when it draws no vertex; empty: worked out when drawn)
+    std::vector<float> group_q;
+    // (a moby chunk of a moby whose skinning was skipped: moby_native_fill still to run on it -- left to the sink, g_moby_fill_later)
+    bool fill = false;
+    // (the moby draw's own record, remade for its next chunk: the sink may take its occurrences and colours -- swap them -- instead of
+    // copying them, RAC2_MRP_MOBY_TAKE)
+    bool give = false;
+    // (a moby chunk's record handed on before its mip bounds and fill are made -- rc_gpu.cpp's moby worker --: nonzero until they are;
+    // read and written through std::atomic_ref)
+    uint32_t pending = 0;
 };
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
 const std::vector<uint32_t>& tie_col(const TieDraw& d);
 // A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
-// rows (x y z first when `flags` & 1, else z y x), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12)
-// times Q -- twice when `flags` & 2. The rows as operands, row 3 clamped (TieRows), `off` an operand.
-enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2 };
+// rows (x y z first when `flags` & 1, else z y x; `flags` & 4: x y z, row 3 last -- the clipping program 0x00a's, past a chunk's first
+// two vertices), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12) times Q -- twice when `flags` & 2. The rows
+// as operands, row 3 clamped (TieRows), `off` an operand.
+enum : uint8_t { kMobyXyzFirst = 1, kMobyQTwice = 2, kMobyRow3Last = 4 };
 // (moby_vertex's first half: the position through the rows, Q = num / w)
 inline vun::I4 moby_through(const TieRows& m, uint32_t num, uint8_t flags, vun::I4 pos, float& q) {
     using namespace vun;
     const I4 p = cop4(tie_clampv(_mm_castps_si128(_mm_cvtepi32_ps(pos))));
     I4 acc = m.r3c, pp;
-    if ((flags & kMobyXyzFirst) != 0) {
+    if ((flags & kMobyRow3Last) != 0) {
+        acc = tie_clampv(vmul(m.r0, VUN_BC(p, 0)));
+        acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
+        acc = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+        pp = tie_clampv(vadd(acc, m.r3c));
+    } else if ((flags & kMobyXyzFirst) != 0) {
         acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
         acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
         pp = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
@@ -233,6 +264,11 @@ void tie_expand(const TieInstance& in, uint8_t* out);
 // its pixels may pick lie between those the two pick (a pixel's Q between its triangle's vertices'; the level falls as |Q| grows).
 // false: no vertices
 bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax);
+// (a moby chunk's) moby_group_q's for every group, two floats each (the least, the greatest), into `out` (TieDraw::group_q)
+void moby_groups_q(const TieDraw& d, std::vector<float>& out);
+// RAC2_MRP_MOBY_GROUP_Q: 1 (the default) the groups' |Q| worked out once a record, where it is handed on (the VU1 stage); 0 where it is
+// drawn (the GS stage), group by group, as before
+bool moby_group_q_early();
 
 // group `group` of `d`'s triangles as the GS makes them from its packet (three vertices each; flat: the third's colour),
 // XYOFFSET `xyoffset` taken off, into `out`
@@ -247,6 +283,13 @@ extern TieSink g_tie_sink;
 // template, rows, offset, numerator, fogs, occurrences, colours), instead of kicking its packets; null: the packets kicked
 using MobySink = void (*)(const TieDraw& d);
 extern MobySink g_moby_sink;
+// (the VU1 stage's thread, rc_gpu.cpp) a moby's records gathered (true) and handed on to the GS stage together (false): one item a moby,
+// its records drawn one after the other under one lock (RAC2_MRP_MOBY_BATCH=0: each on its own, as before); null: none
+using MobyBatch = void (*)(bool begin);
+extern MobyBatch g_moby_batch;
+// (rc_gpu.cpp, as it sets g_moby_sink) the sink runs moby_native_fill itself where TieDraw::fill says (RAC2_MRP_MOBY_WORKER: on a worker
+// thread, with the mip bounds); false: the moby draw runs it before the sink
+extern bool g_moby_fill_later;
 // (testing) each chunk the moby hand port draws: VU1 memory (16 KB) and the chunk's base B (xtop - 0x164), the MRP's asset check's
 using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
 extern MobyChunkHook g_moby_chunk_hook;

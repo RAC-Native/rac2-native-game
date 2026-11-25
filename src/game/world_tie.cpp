@@ -22,12 +22,15 @@
 #include "game/image_table.h"
 #include "game/moby_draw.h"
 #include "game/ports.h"
+#include "game/vu_promote.h"
 #include "game/world_pass.h"
 
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_direct.h>
 
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
+#include <runtime/vu/vu_native_fast.h>
 
 namespace rac2::game {
 
@@ -58,8 +61,12 @@ void world_tie_pass(Ctx& c) {
     f.set(4, 0);
     f.call(0x44, t.f.flush_cache);
     f.call(0x4c, t.f.world_tie_stage_spr);
+    const uint32_t chain_a = rd<uint32_t>(G.packet_cursor);
     f.call(0x54, t.f.world_tie_chain_a);
+    mrp::world_direct_tie_note(chain_a, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
+    const uint32_t chain_b = rd<uint32_t>(G.packet_cursor);
     f.call(0x5c, t.f.world_tie_chain_b);
+    mrp::world_direct_tie_b_note(chain_b, rd<uint32_t>(G.packet_cursor));  // (host: the world off VU1, world_direct.h)
     f.set(4, rd<uint32_t>(G.packet_cursor)), f.set(5, G.tie_tail), f.set(6, 0x20);
     f.call(0x74, t.f.copy_qwords);
     const uint32_t cur = rd<uint32_t>(G.packet_cursor) + 0x20;
@@ -86,11 +93,13 @@ void world_tie_packets(Ctx& c) {
     c.set32(29, static_cast<int32_t>(sp + 0x10));
 }
 
+void world_tie_cull_vp(Ctx& c);
 // The cull (rac1's world_tie_cull 0x295fa0 without its chain): the instances tested against the view and the visible
 // zones on VU0, double buffered through the scratchpad; its five lists written out by fromSPR at its end (the header's
 // comment), the end routine's queue (tie_end_queue). Its subroutine: the fromSPR wait (L1 0x362048).
 // orig: L1:0x003611f8 (L22 0x36e850, front 0x2f1010)
 void world_tie_cull(Ctx& c) {
+    if (vp_can()) { world_tie_cull_vp(c); return; }  // (tools/recomp/promote_vu.py: its VU0 registers its own)
     world_lod_tie_begin();  // (host: the level of detail, world_lod.cpp)
     const ImageTable& t = image_row("world_tie_cull");
     const ImageTable::Globals& G = t.g;
@@ -187,7 +196,7 @@ L_003612d0:;
     I_LQC2(c, 13, 1, 272);  // 00361344 lqc2 vf13,0x110(at)
     I_LQC2(c, 14, 1, 288);  // 00361348 lqc2 vf14,0x120(at)
     I_LQC2(c, 15, 1, 304);  // 0036134c lqc2 vf15,0x130(at)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) * cop(s.vf[1].u[0])); s.vf[24].u[3] = r3; status(s); }  // 00361350 vmulx.w vf24,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vmul(a_, b_)); st4m<8>(s.vf[24], r_); }  // 00361350 vmulx.w vf24,vf0,vf1
     ;  // 00361354 nop 
     I_LQC2(c, 1, 1, 192);  // 00361358 lqc2 vf1,0xc0(at)
     I_LQC2(c, 2, 1, 208);  // 0036135c lqc2 vf2,0xd0(at)
@@ -206,8 +215,8 @@ L_003612d0:;
     I_LQC2(c, 23, 1, 496);  // 00361390 lqc2 vf23,0x1f0(at)
     I_LUI(c, 1, 0x3a80u);  // 00361394 lui at,0x3a80
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00361398 qmtc2 at,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[19].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[19].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.vf[19].u[0] = r0; s.vf[19].u[1] = r1; status(s); }  // 0036139c vmulx.xy vf19,vf19,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[23].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[23].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.vf[23].u[0] = r0; s.vf[23].u[1] = r1; status(s); }  // 003613a0 vmulx.xy vf23,vf23,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[19])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[19], r_); }  // 0036139c vmulx.xy vf19,vf19,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[23])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[23], r_); }  // 003613a0 vmulx.xy vf23,vf23,vf1
     I_LQC2(c, 21, 28, static_cast<int32_t>(G.tie_cull_vec - t.gp));  // 003613a4 lqc2 vf21,-0x1c10(gp)
     I_SQ(c, 0, 29, 0);  // 003613a8 sq zero,0x0(sp)
     c.set32(2, static_cast<int32_t>(hi(G.tie_vu1_size)));  // 003613ac lui v0,0x11
@@ -285,55 +294,55 @@ L_003614a0:;
     I_PMINW(c, 2, 2, 17);  // 003614b0 pminw v0,v0,s1
     world_lod_tie_inst(c);  // (host: the instance's draw distance scaled)
     I_LBU(c, 1, 22, 17);  // 003614b4 lbu at,0x11(s6)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) - cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) - cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) - cop(s.vf[24].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 003614b8 vsub.xyz vf2,vf1,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(ld4(s.vf[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[2], r_); }  // 003614b8 vsub.xyz vf2,vf1,vf24
     I_DSLL32(c, 2, 2, 4);  // 003614bc dsll32 v0,v0,0x4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[1].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; status(s); }  // 003614c0 vaddw.x vf3,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[3], r_); }  // 003614c0 vaddw.x vf3,vf0,vf1
     I_LBU(c, 3, 22, 16);  // 003614c4 lbu v1,0x10(s6)
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[2]; s.vf[4].u[0] = static_cast<uint32_t>(g.lo); s.vf[4].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[4].u[2] = static_cast<uint32_t>(g.hi); s.vf[4].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003614c8 qmtc2 v0,vf4
     I_ADD(c, 1, 1, 31);  // 003614cc add at,at,ra
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) - cop(s.vf[1].u[3])); macclr(s, 2); macclr(s, 3); s.vf[3].u[1] = r1; status(s); }  // 003614d0 vsubw.y vf3,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[3], r_); }  // 003614d0 vsubw.y vf3,vf0,vf1
     I_LBU(c, 1, 1, 15360);  // 003614d4 lbu at,0x3c00(at)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[4].u[1])) * 1.0f); s.vf[4].u[1] = r1; }  // 003614d8 vitof0.y vf4,vf4
     I_LHU(c, 25, 22, 18);  // 003614dc lhu t9,0x12(s6)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[25].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[25].u[1]) * cop(s.vf[2].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[25].u[2]) * cop(s.vf[2].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 003614e0 vmulax.xyz ACC,vf25,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 003614e0 vmulax.xyz ACC,vf25,vf2
     ;  // 003614e4 pref 0x0,0x40(s6)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[26].u[0]) * cop(s.vf[2].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[26].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[26].u[2]) * cop(s.vf[2].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 003614e8 vmadday.xyz ACC,vf26,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 003614e8 vmadday.xyz ACC,vf26,vf2
     I_AND(c, 1, 1, 3);  // 003614ec and at,at,v1
     br = B_EQ(c, 1, 0);  // 003614f0 beq at,zero,0x003614a0 /003614f4 vmaddz.xyz vf2,vf27,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[27].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[27].u[1]) * cop(s.vf[2].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[27].u[2]) * cop(s.vf[2].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[2], r_); }
     if (br) { goto L_003614a0; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[22].u[0]) * cop(s.vf[1].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[22].u[1]) * cop(s.vf[1].u[3])); macclr(s, 2); macclr(s, 3); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; status(s); }  // 003614f8 vmulw.xy vf8,vf22,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[22])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[8], r_); }  // 003614f8 vmulw.xy vf8,vf22,vf1
     I_LW(c, 1, 31, 16264);  // 003614fc lw at,0x3f88(ra)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) - cop(s.vf[1].u[3])); macclr(s, 2); macclr(s, 3); s.vf[19].u[1] = r1; status(s); }  // 00361500 vsubw.y vf19,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[19], r_); }  // 00361500 vsubw.y vf19,vf4,vf1
     I_SLL(c, 15, 25, 6);  // 00361504 sll t7,t9,0x6
     I_ADD(c, 15, 15, 1);  // 00361508 add t7,t7,at
     I_ADDI(c, 14, 0, 1);  // 0036150c addi t6,zero,0x1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) + cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) + cop(s.vf[2].u[2])); macclr(s, 2); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; status(s); }  // 00361510 vaddz.xy vf1,vf3,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(a_, b_)); st4m<3>(s.vf[1], r_); }  // 00361510 vaddz.xy vf1,vf3,vf2
     I_ADDI(c, 1, 31, 6144);  // 00361514 addi at,ra,0x1800
     br = B_EQ(c, 1, 21);  // 00361518 beq at,s5,0x003614a0 /0036151c vmulz.xy vf5,vf20,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[20].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.vf[20].u[1]) * cop(s.vf[2].u[2])); macclr(s, 2); macclr(s, 3); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; status(s); }
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[20])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[5], r_); }
     if (br) { goto L_003614a0; }
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = (s.vf[2].u[0] & 0x7fffffffu); const uint32_t r1 = (s.vf[2].u[1] & 0x7fffffffu); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; }  // 00361520 vabs.xy vf2,vf2
     I_LBU(c, 1, 22, 30);  // 00361524 lbu at,0x1e(s6)
     br = B_LEZ(c, 12);  // 00361528 blez t4,0x003614a0 /0036152c nop
     ;
     if (br) { goto L_003614a0; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[19].u[0]) - cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[19].u[1]) - cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; status(s); }  // 00361530 vsub.xy vf3,vf19,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[19])); const I4 b_ = cop4(ld4(s.vf[1])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(s.vf[3], r_); }  // 00361530 vsub.xy vf3,vf19,vf1
     I_ANDI(c, 1, 1, 0x4u);  // 00361534 andi at,at,0x4
     br = B_NE(c, 1, 0);  // 00361538 bne at,zero,0x003614a0 /0036153c vsub.xy vf4,vf1,vf23
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) - cop(s.vf[23].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) - cop(s.vf[23].u[1])); macclr(s, 2); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; status(s); }
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(ld4(s.vf[23])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(s.vf[4], r_); }
     if (br) { goto L_003614a0; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) - cop(s.vf[8].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) - cop(s.vf[8].u[1])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00361540 vsub.xy vf6,vf2,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(ld4(s.vf[8])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(s.vf[6], r_); }  // 00361540 vsub.xy vf6,vf2,vf8
     ;  // 00361544 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) + cop(s.vf[8].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) + cop(s.vf[8].u[1])); macclr(s, 2); macclr(s, 3); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; status(s); }  // 00361548 vadd.xy vf8,vf2,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(ld4(s.vf[8])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(a_, b_)); st4m<3>(s.vf[8], r_); }  // 00361548 vadd.xy vf8,vf2,vf8
     ;  // 0036154c nop 
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r2 = fmax_u(s.vf[0].u[2], s.vf[2].u[2]); s.vf[1].u[2] = r2; }  // 00361550 vmax.z vf1,vf0,vf2
     ;  // 00361554 nop 
     { const VUState& s = rc::vu0_xfer(false); c.gpr[1].lo = (static_cast<uint64_t>(s.vf[3].u[1]) << 32) | s.vf[3].u[0]; c.gpr[1].hi = (static_cast<uint64_t>(s.vf[3].u[3]) << 32) | s.vf[3].u[2]; }  // 00361558 qmfc2 at,vf3
     ;  // 0036155c nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) - cop(s.vf[6].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) - cop(s.vf[6].u[1])); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; status(s); }  // 00361560 vsub.xy vf7,vf5,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(ld4(s.vf[6])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(s.vf[7], r_); }  // 00361560 vsub.xy vf7,vf5,vf6
     I_LUI(c, 5, 0x4000u);  // 00361564 lui a1,0x4000
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) - cop(s.vf[8].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) - cop(s.vf[8].u[1])); macclr(s, 2); macclr(s, 3); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; status(s); }  // 00361568 vsub.xy vf8,vf5,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(ld4(s.vf[8])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(s.vf[8], r_); }  // 00361568 vsub.xy vf8,vf5,vf8
     I_DSLL32(c, 2, 1, 0);  // 0036156c dsll32 v0,at,0x0
     br = B_LTZ(c, 1);  // 00361570 bltz at,0x003614a0 /00361574 qmfc2 a0,vf4
     { const VUState& s = rc::vu0_xfer(false); c.gpr[4].lo = (static_cast<uint64_t>(s.vf[4].u[1]) << 32) | s.vf[4].u[0]; c.gpr[4].hi = (static_cast<uint64_t>(s.vf[4].u[3]) << 32) | s.vf[4].u[2]; }
@@ -360,13 +369,13 @@ L_003614a0:;
     ;
     if (br) { goto L_00361a78; }
 L_003615b8:;
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[16].u[0]) - cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[16].u[1]) - cop(s.vf[1].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[16].u[2]) - cop(s.vf[1].u[1])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 003615b8 vsuby.xyz vf2,vf16,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[16])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[2], r_); }  // 003615b8 vsuby.xyz vf2,vf16,vf1
     ;  // 003615bc pref 0x0,0x0(t7)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[24].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; status(s); }  // 003615c0 vmulw.x vf3,vf1,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[3], r_); }  // 003615c0 vmulw.x vf3,vf1,vf24
     I_LBU(c, 1, 22, 30);  // 003615c4 lbu at,0x1e(s6)
     rc::cop2(c, 0x4a9202bcu);  // 003615c8 vadda.y ACC,vf0,vf18
     I_LHU(c, 2, 22, 26);  // 003615cc lhu v0,0x1a(s6)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[1].u[1]) * cop(s.vf[18].u[0])); macclr(s, 2); macclr(s, 3); s.vf[4].u[1] = r1; status(s); }  // 003615d0 vmaddx.y vf4,vf1,vf18
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[18]), 0)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(c_, vmul(a_, b_))); st4m<2>(s.vf[4], r_); }  // 003615d0 vmaddx.y vf4,vf1,vf18
     I_ANDI(c, 1, 1, 0x1u);  // 003615d4 andi at,at,0x1
     br = B_NE(c, 1, 0);  // 003615d8 bne at,zero,0x003615e8 /003615dc ori v1,zero,0xffff
     I_ORI(c, 3, 0, 0xffffu);
@@ -400,9 +409,9 @@ L_00361608:;
     br = B_GEZ(c, 2);  // 00361630 bgez v0,0x00361698 /00361634 nop
     ;
     if (br) { goto L_00361698; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[16].u[2]) - cop(s.vf[16].u[1])); macclr(s, 3); s.vf[3].u[2] = r2; status(s); }  // 00361638 vsuby.z vf3,vf16,vf16
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[16])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[16]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(s.vf[3], r_); }  // 00361638 vsuby.z vf3,vf16,vf16
     I_SH(c, 25, 21, 0);  // 0036163c sh t9,0x0(s5)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) - cop(s.vf[2].u[1])); macclr(s, 2); macclr(s, 3); s.vf[3].u[1] = r1; status(s); }  // 00361640 vsub.y vf3,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[2])); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[3], r_); }  // 00361640 vsub.y vf3,vf0,vf2
     I_SH(c, 24, 21, 2);  // 00361644 sh t8,0x2(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = fmin_u(s.vf[4].u[1], s.vf[18].u[2]); s.vf[4].u[1] = r1; }  // 00361648 vminiz.y vf4,vf4,vf18
     I_SW(c, 19, 21, 4);  // 0036164c sw s3,0x4(s5)
@@ -412,13 +421,13 @@ L_00361608:;
     I_XORI(c, 5, 5, 0x1u);  // 0036165c xori a1,a1,0x1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r3 = fmax_u(s.vf[18].u[3], s.vf[4].u[1]); s.vf[4].u[3] = r3; }  // 00361660 vmaxy.w vf4,vf18,vf4
     I_ADDI(c, 6, 0, 1);  // 00361664 addi a2,zero,0x1
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) * cop(s.vf[0].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) * cop(s.vf[0].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) * cop(s.vf[0].u[0])); s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 00361668 vmulx.yzw vf3,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<14>(s, vmul(a_, b_)); st4m<14>(s.vf[3], r_); }  // 00361668 vmulx.yzw vf3,vf0,vf0
     ;  // 0036166c nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[0].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) + cop(s.vf[0].u[2])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 00361670 vadd.xyz vf4,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(s.vf[4], r_); }  // 00361670 vadd.xyz vf4,vf0,vf0
     ;  // 00361674 nop 
     rc::cop2(c, 0x4a0003bfu);  // 00361678 vwaitq 
     ;  // 0036167c nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + copf(s.q)); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; status(s); }  // 00361680 vaddq.x vf3,vf0,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[3], r_); }  // 00361680 vaddq.x vf3,vf0,Q
     ;  // 00361684 nop 
     br = B_EQ(c, 14, 0);  // 00361688 beq t6,zero,0x00361c90 /0036168c sqc2 vf4,0x50(sp)
     I_SQC2(c, 4, 29, 80);
@@ -426,9 +435,9 @@ L_00361608:;
     I_SQC2(c, 3, 29, 64);  // 00361690 j 0x00361778 /00361694 sqc2 vf3,0x40(sp)
     goto L_00361778;
 L_00361698:;
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[16].u[1]) - cop(s.vf[16].u[0])); macclr(s, 2); macclr(s, 3); s.vf[3].u[1] = r1; status(s); }  // 00361698 vsubx.y vf3,vf16,vf16
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[16])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[16]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[3], r_); }  // 00361698 vsubx.y vf3,vf16,vf16
     I_SH(c, 25, 21, 0);  // 0036169c sh t9,0x0(s5)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) - cop(s.vf[2].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; status(s); }  // 003616a0 vsub.x vf3,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[2])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(s.vf[3], r_); }  // 003616a0 vsub.x vf3,vf0,vf2
     I_SH(c, 24, 21, 2);  // 003616a4 sh t8,0x2(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = fmin_u(s.vf[4].u[1], s.vf[18].u[2]); s.vf[4].u[1] = r1; }  // 003616a8 vminiz.y vf4,vf4,vf18
     I_SW(c, 18, 21, 4);  // 003616ac sw s2,0x4(s5)
@@ -438,13 +447,13 @@ L_00361698:;
     I_XORI(c, 5, 5, 0x0u);  // 003616bc xori a1,a1,0x0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r3 = fmax_u(s.vf[18].u[3], s.vf[4].u[1]); s.vf[4].u[3] = r3; }  // 003616c0 vmaxy.w vf4,vf18,vf4
     I_ADDI(c, 6, 0, 0);  // 003616c4 addi a2,zero,0x0
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) * cop(s.vf[0].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) * cop(s.vf[0].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) * cop(s.vf[0].u[0])); s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 003616c8 vmulx.yzw vf3,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<14>(s, vmul(a_, b_)); st4m<14>(s.vf[3], r_); }  // 003616c8 vmulx.yzw vf3,vf0,vf0
     ;  // 003616cc nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[0].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) + cop(s.vf[0].u[2])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 003616d0 vadd.xyz vf4,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(s.vf[4], r_); }  // 003616d0 vadd.xyz vf4,vf0,vf0
     ;  // 003616d4 nop 
     rc::cop2(c, 0x4a0003bfu);  // 003616d8 vwaitq 
     ;  // 003616dc nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + copf(s.q)); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[3].u[0] = r0; status(s); }  // 003616e0 vaddq.x vf3,vf0,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[3], r_); }  // 003616e0 vaddq.x vf3,vf0,Q
     ;  // 003616e4 nop 
     br = B_EQ(c, 14, 0);  // 003616e8 beq t6,zero,0x00361c70 /003616ec sqc2 vf4,0x50(sp)
     I_SQC2(c, 4, 29, 80);
@@ -456,7 +465,7 @@ L_003616f8:;
     I_SH(c, 25, 21, 0);  // 003616fc sh t9,0x0(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = fmin_u(s.vf[4].u[1], s.vf[18].u[2]); s.vf[4].u[1] = r1; }  // 00361700 vminiz.y vf4,vf4,vf18
     I_SH(c, 24, 21, 2);  // 00361704 sh t8,0x2(s5)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[0].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) + cop(s.vf[0].u[2])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00361708 vadd.xyz vf3,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(s.vf[3], r_); }  // 00361708 vadd.xyz vf3,vf0,vf0
     I_SW(c, 18, 21, 4);  // 0036170c sw s2,0x4(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r3 = fmax_u(s.vf[18].u[3], s.vf[4].u[1]); s.vf[3].u[3] = r3; }  // 00361710 vmaxy.w vf3,vf18,vf4
     ;  // 00361714 nop 
@@ -474,7 +483,7 @@ L_00361738:;
     I_SH(c, 25, 21, 0);  // 0036173c sh t9,0x0(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = fmin_u(s.vf[4].u[1], s.vf[18].u[2]); s.vf[4].u[1] = r1; }  // 00361740 vminiz.y vf4,vf4,vf18
     I_SH(c, 24, 21, 2);  // 00361744 sh t8,0x2(s5)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[0].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) + cop(s.vf[0].u[2])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00361748 vadd.xyz vf3,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(s.vf[3], r_); }  // 00361748 vadd.xyz vf3,vf0,vf0
     I_SW(c, 20, 21, 4);  // 0036174c sw s4,0x4(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r3 = fmax_u(s.vf[18].u[3], s.vf[4].u[1]); s.vf[3].u[3] = r3; }  // 00361750 vmaxy.w vf3,vf18,vf4
     ;  // 00361754 nop 
@@ -498,33 +507,33 @@ L_00361780:;
     I_DSRA32(c, 10, 10, 0);  // 0036178c dsra32 t2,t2,0x0
     I_LQC2(c, 3, 15, 32);  // 00361790 lqc2 vf3,0x20(t7)
     I_PMINW(c, 10, 10, 1);  // 00361794 pminw t2,t2,at
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 00361798 vmulw.xyz vf1,vf1,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[1], r_); }  // 00361798 vmulw.xyz vf1,vf1,vf4
     I_SW(c, 10, 29, 68);  // 0036179c sw t2,0x44(sp)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 003617a0 vmulw.xyz vf2,vf2,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 003617a4 vmulw.xyz vf3,vf3,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[2], r_); }  // 003617a0 vmulw.xyz vf2,vf2,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[3], r_); }  // 003617a4 vmulw.xyz vf3,vf3,vf4
     br = B_NE(c, 13, 0);  // 003617a8 bne t5,zero,0x003618b0 /003617ac vsub.xyz vf4,vf4,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) - cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) - cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) - cop(s.vf[24].u[2])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(ld4(s.vf[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[4], r_); }
     if (br) { goto L_003618b0; }
 L_003617b0:;
     br = B_EQ(c, 14, 0);  // 003617b0 beq t6,zero,0x00361d08 /003617b4 addi s8,s8,0x60
     I_ADDI(c, 30, 30, 96);
     if (br) { goto L_00361d08; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[28].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[28].u[1]) * cop(s.vf[1].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[28].u[2]) * cop(s.vf[1].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[28].u[3]) * cop(s.vf[1].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617b8 vmulax.xyzw ACC,vf28,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[29].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[29].u[1]) * cop(s.vf[1].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[29].u[2]) * cop(s.vf[1].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[29].u[3]) * cop(s.vf[1].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617bc vmadday.xyzw ACC,vf29,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[30].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[30].u[1]) * cop(s.vf[1].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[30].u[2]) * cop(s.vf[1].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[30].u[3]) * cop(s.vf[1].u[2])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 003617c0 vmaddz.xyzw vf1,vf30,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[24].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[24].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[24].u[3])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 003617c4 vmulw.xyz vf4,vf4,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[28].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[28].u[1]) * cop(s.vf[2].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[28].u[2]) * cop(s.vf[2].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[28].u[3]) * cop(s.vf[2].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617c8 vmulax.xyzw ACC,vf28,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[29].u[0]) * cop(s.vf[2].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[29].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[29].u[2]) * cop(s.vf[2].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[29].u[3]) * cop(s.vf[2].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617cc vmadday.xyzw ACC,vf29,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[30].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[30].u[1]) * cop(s.vf[2].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[30].u[2]) * cop(s.vf[2].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[30].u[3]) * cop(s.vf[2].u[2])); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; s.vf[2].u[3] = r3; status(s); }  // 003617d0 vmaddz.xyzw vf2,vf30,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[28])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 003617b8 vmulax.xyzw ACC,vf28,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[29])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003617bc vmadday.xyzw ACC,vf29,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[30])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[1], r_); }  // 003617c0 vmaddz.xyzw vf1,vf30,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[4], r_); }  // 003617c4 vmulw.xyz vf4,vf4,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[28])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 003617c8 vmulax.xyzw ACC,vf28,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[29])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003617cc vmadday.xyzw ACC,vf29,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[30])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[2], r_); }  // 003617d0 vmaddz.xyzw vf2,vf30,vf2
     ;  // 003617d4 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[28].u[0]) * cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[28].u[1]) * cop(s.vf[3].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[28].u[2]) * cop(s.vf[3].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[28].u[3]) * cop(s.vf[3].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617d8 vmulax.xyzw ACC,vf28,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[29].u[0]) * cop(s.vf[3].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[29].u[1]) * cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[29].u[2]) * cop(s.vf[3].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[29].u[3]) * cop(s.vf[3].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617dc vmadday.xyzw ACC,vf29,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[30].u[0]) * cop(s.vf[3].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[30].u[1]) * cop(s.vf[3].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[30].u[2]) * cop(s.vf[3].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[30].u[3]) * cop(s.vf[3].u[2])); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 003617e0 vmaddz.xyzw vf3,vf30,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[28])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 003617d8 vmulax.xyzw ACC,vf28,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[29])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003617dc vmadday.xyzw ACC,vf29,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[30])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[3], r_); }  // 003617e0 vmaddz.xyzw vf3,vf30,vf3
     ;  // 003617e4 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[28].u[0]) * cop(s.vf[4].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[28].u[1]) * cop(s.vf[4].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[28].u[2]) * cop(s.vf[4].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[28].u[3]) * cop(s.vf[4].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617e8 vmulax.xyzw ACC,vf28,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[29].u[0]) * cop(s.vf[4].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[29].u[1]) * cop(s.vf[4].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[29].u[2]) * cop(s.vf[4].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[29].u[3]) * cop(s.vf[4].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617ec vmadday.xyzw ACC,vf29,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[30].u[0]) * cop(s.vf[4].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[30].u[1]) * cop(s.vf[4].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[30].u[2]) * cop(s.vf[4].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[30].u[3]) * cop(s.vf[4].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003617f0 vmaddaz.xyzw ACC,vf30,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[31].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[31].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[31].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[31].u[3]) * cop(s.vf[0].u[3])); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; s.vf[4].u[3] = r3; status(s); }  // 003617f4 vmaddw.xyzw vf4,vf31,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[28])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 003617e8 vmulax.xyzw ACC,vf28,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[29])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003617ec vmadday.xyzw ACC,vf29,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[30])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003617f0 vmaddaz.xyzw ACC,vf30,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[31])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[4], r_); }  // 003617f4 vmaddw.xyzw vf4,vf31,vf0
 L_003617f8:;
     I_LHU(c, 3, 16, 60);  // 003617f8 lhu v1,0x3c(s0)
     ;  // 003617fc nop 
@@ -542,15 +551,15 @@ L_003617f8:;
     I_LQC2(c, 1, 15, 0);  // 00361828 lqc2 vf1,0x0(t7)
     I_LQC2(c, 2, 15, 16);  // 0036182c lqc2 vf2,0x10(t7)
     I_LQC2(c, 3, 15, 32);  // 00361830 lqc2 vf3,0x20(t7)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[25].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[25].u[1]) * cop(s.vf[1].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[25].u[2]) * cop(s.vf[1].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361834 vmulax.xyz ACC,vf25,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[26].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[26].u[1]) * cop(s.vf[1].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[26].u[2]) * cop(s.vf[1].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361838 vmadday.xyz ACC,vf26,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[27].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[27].u[1]) * cop(s.vf[1].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[27].u[2]) * cop(s.vf[1].u[2])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 0036183c vmaddz.xyz vf1,vf27,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[25].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[25].u[1]) * cop(s.vf[2].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[25].u[2]) * cop(s.vf[2].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361840 vmulax.xyz ACC,vf25,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[26].u[0]) * cop(s.vf[2].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[26].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[26].u[2]) * cop(s.vf[2].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361844 vmadday.xyz ACC,vf26,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[27].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[27].u[1]) * cop(s.vf[2].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[27].u[2]) * cop(s.vf[2].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 00361848 vmaddz.xyz vf2,vf27,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[25].u[0]) * cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[25].u[1]) * cop(s.vf[3].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[25].u[2]) * cop(s.vf[3].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 0036184c vmulax.xyz ACC,vf25,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[26].u[0]) * cop(s.vf[3].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[26].u[1]) * cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[26].u[2]) * cop(s.vf[3].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361850 vmadday.xyz ACC,vf26,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[27].u[0]) * cop(s.vf[3].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[27].u[1]) * cop(s.vf[3].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[27].u[2]) * cop(s.vf[3].u[2])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00361854 vmaddz.xyz vf3,vf27,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 00361834 vmulax.xyz ACC,vf25,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 00361838 vmadday.xyz ACC,vf26,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[1], r_); }  // 0036183c vmaddz.xyz vf1,vf27,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 00361840 vmulax.xyz ACC,vf25,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 00361844 vmadday.xyz ACC,vf26,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[2], r_); }  // 00361848 vmaddz.xyz vf2,vf27,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 0036184c vmulax.xyz ACC,vf25,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 00361850 vmadday.xyz ACC,vf26,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[3], r_); }  // 00361854 vmaddz.xyz vf3,vf27,vf3
     I_SQC2(c, 1, 29, 96);  // 00361858 sqc2 vf1,0x60(sp)
     I_ADDI(c, 24, 24, 3);  // 0036185c addi t8,t8,0x3
     I_SQC2(c, 2, 29, 112);  // 00361860 sqc2 vf2,0x70(sp)
@@ -581,33 +590,33 @@ L_003618b0:;
     I_LQC2(c, 9, 31, 15888);  // 003618b0 lqc2 vf9,0x3e10(ra)
     I_LQC2(c, 8, 31, 15872);  // 003618b4 lqc2 vf8,0x3e00(ra)
     I_SQC2(c, 12, 31, 15920);  // 003618b8 sqc2 vf12,0x3e30(ra)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[11].u[0] = r0; status(s); }  // 003618bc vaddw.x vf11,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[11], r_); }  // 003618bc vaddw.x vf11,vf0,vf0
     I_LW(c, 5, 31, 15904);  // 003618c0 lw a1,0x3e20(ra)
     I_SRL(c, 1, 13, 1);  // 003618c4 srl at,t5,0x1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[4].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[4].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[4].u[2])); macclr(s, 3); s.vf[12].u[0] = r0; s.vf[12].u[1] = r1; s.vf[12].u[2] = r2; status(s); }  // 003618c8 vmul.xyz vf12,vf4,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(ld4(s.vf[4])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[12], r_); }  // 003618c8 vmul.xyz vf12,vf4,vf4
     I_ORI(c, 6, 31, 0x3d00u);  // 003618cc ori a2,ra,0x3d00
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) + cop(s.vf[12].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 003618d0 vadday.x ACC,vf12,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[11].u[0]) * cop(s.vf[12].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[12].u[0] = r0; status(s); }  // 003618d4 vmaddz.x vf12,vf11,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[9].u[1]) - cop(s.vf[12].u[0])); macclr(s, 2); macclr(s, 3); status(s); }  // 003618d8 vsubx.y vf0,vf9,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.acc, r_); }  // 003618d0 vadday.x ACC,vf12,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[11])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[12], r_); }  // 003618d4 vmaddz.x vf12,vf11,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[9])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); }  // 003618d8 vsubx.y vf0,vf9,vf12
     rc::vu0_sync();  // 003618dc vnop 
     rc::vu0_sync();  // 003618e0 vnop 
     rc::vu0_sync();  // 003618e4 vnop 
     rc::vu0_sync();  // 003618e8 vnop 
     rc::cop2(c, 0x48448800u);  // 003618ec cfc2 a0,vc1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) * cop(s.vf[9].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[12].u[0] = r0; status(s); }  // 003618f0 vmulz.x vf12,vf12,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[12], r_); }  // 003618f0 vmulz.x vf12,vf12,vf9
     I_ANDI(c, 4, 4, 0x40u);  // 003618f4 andi a0,a0,0x40
     br = B_NE(c, 4, 0);  // 003618f8 bne a0,zero,0x00361a28 /003618fc vsubx.w vf12,vf0,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[12].u[0])); s.vf[12].u[3] = r3; status(s); }
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(s.vf[12], r_); }
     if (br) { goto L_00361a28; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) * cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) * cop(s.vf[0].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) * cop(s.vf[0].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) * cop(s.vf[0].u[0])); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; s.vf[5].u[3] = r3; status(s); }  // 00361900 vmulx.xyzw vf5,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[5], r_); }  // 00361900 vmulx.xyzw vf5,vf0,vf0
     I_SRL(c, 7, 7, 9);  // 00361904 srl a3,a3,0x9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) * cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) * cop(s.vf[0].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) * cop(s.vf[0].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) * cop(s.vf[0].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00361908 vmulx.xyzw vf6,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00361908 vmulx.xyzw vf6,vf0,vf0
     I_ANDI(c, 7, 7, 0x1ffu);  // 0036190c andi a3,a3,0x1ff
     { VUState& s = rc::vu0_sync(); const uint32_t f[4] = {s.vf[0].u[0], s.vf[0].u[1], s.vf[0].u[2], s.vf[0].u[3]}; s.vf[7].u[0] = f[1]; s.vf[7].u[1] = f[2]; s.vf[7].u[2] = f[3]; s.vf[7].u[3] = f[0]; }  // 00361910 vmr32.xyzw vf7,vf0
     I_SLL(c, 2, 7, 6);  // 00361914 sll v0,a3,0x6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) + cop(s.vf[0].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[5].u[0] = r0; status(s); }  // 00361918 vaddw.x vf5,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[5], r_); }  // 00361918 vaddw.x vf5,vf5,vf0
     I_SLL(c, 4, 7, 1);  // 0036191c sll a0,a3,0x1
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[1] = r1; status(s); }  // 00361920 vaddw.y vf6,vf6,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.vf[6], r_); }  // 00361920 vaddw.y vf6,vf6,vf0
     I_ADDU(c, 2, 2, 4);  // 00361924 addu v0,v0,a0
     I_ADDU(c, 2, 2, 7);  // 00361928 addu v0,v0,a3
     I_SLL(c, 3, 7, 7);  // 0036192c sll v1,a3,0x7
@@ -635,13 +644,13 @@ L_00361950:;
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[4]; s.vf[11].u[0] = static_cast<uint32_t>(g.lo); s.vf[11].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[11].u[2] = static_cast<uint32_t>(g.hi); s.vf[11].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0036197c qmtc2 a0,vf11
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[3])) * (1.0f / 4096.0f)); s.vf[11].u[0] = r0; s.vf[11].u[1] = r1; s.vf[11].u[2] = r2; s.vf[11].u[3] = r3; }  // 00361980 vitof12.xyzw vf11,vf11
     ;  // 00361984 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[10].u[0]) * cop(s.vf[11].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; status(s); }  // 00361988 vmul.x vf7,vf10,vf11
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(ld4(s.vf[11])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[7], r_); }  // 00361988 vmul.x vf7,vf10,vf11
     I_ADDIU(c, 4, 3, 64);  // 0036198c addiu a0,v1,0x40
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[9].u[0])); s.vf[7].u[3] = r3; status(s); }  // 00361990 vsubx.w vf7,vf0,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(s.vf[7], r_); }  // 00361990 vsubx.w vf7,vf0,vf9
     I_ANDI(c, 4, 4, 0xffu);  // 00361994 andi a0,a0,0xff
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[7].u[0]) * cop(s.vf[9].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; status(s); }  // 00361998 vmulx.x vf7,vf7,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[7], r_); }  // 00361998 vmulx.x vf7,vf7,vf9
     I_ADDU(c, 4, 4, 6);  // 0036199c addu a0,a0,a2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[7].u[0]) + cop(s.vf[7].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; status(s); }  // 003619a0 vaddw.x vf7,vf7,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[7], r_); }  // 003619a0 vaddw.x vf7,vf7,vf7
     I_LB(c, 4, 4, 0);  // 003619a4 lb a0,0x0(a0)
     I_SLL(c, 4, 4, 5);  // 003619a8 sll a0,a0,0x5
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[4]; s.vf[10].u[0] = static_cast<uint32_t>(g.lo); s.vf[10].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[10].u[2] = static_cast<uint32_t>(g.hi); s.vf[10].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003619ac qmtc2 a0,vf10
@@ -653,29 +662,29 @@ L_00361950:;
     I_SLL(c, 4, 4, 5);  // 003619c4 sll a0,a0,0x5
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[4]; s.vf[11].u[0] = static_cast<uint32_t>(g.lo); s.vf[11].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[11].u[2] = static_cast<uint32_t>(g.hi); s.vf[11].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003619c8 qmtc2 a0,vf11
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[11].u[3])) * (1.0f / 4096.0f)); s.vf[11].u[0] = r0; s.vf[11].u[1] = r1; s.vf[11].u[2] = r2; s.vf[11].u[3] = r3; }  // 003619cc vitof12.xyzw vf11,vf11
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[7].u[0]) * cop(s.vf[8].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; status(s); }  // 003619d0 vmulx.x vf7,vf7,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[10].u[0]) * cop(s.vf[8].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 003619d4 vmulay.x ACC,vf10,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[8].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[10].u[0] = r0; status(s); }  // 003619d8 vmaddz.x vf10,vf7,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[10].u[0]) * cop(s.vf[12].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[10].u[0] = r0; status(s); }  // 003619dc vmulw.x vf10,vf10,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[11].u[0]) * cop(s.vf[8].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 003619e0 vmulay.x ACC,vf11,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[8].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[11].u[0] = r0; status(s); }  // 003619e4 vmaddw.x vf11,vf7,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[7], r_); }  // 003619d0 vmulx.x vf7,vf7,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.acc, r_); }  // 003619d4 vmulay.x ACC,vf10,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[10], r_); }  // 003619d8 vmaddz.x vf10,vf7,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[10], r_); }  // 003619dc vmulw.x vf10,vf10,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[11])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.acc, r_); }  // 003619e0 vmulay.x ACC,vf11,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[11], r_); }  // 003619e4 vmaddw.x vf11,vf7,vf8
     br = B_NE(c, 1, 0);  // 003619e8 bne at,zero,0x003619f8 /003619ec vmulw.x vf11,vf11,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[11].u[0]) * cop(s.vf[12].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[11].u[0] = r0; status(s); }
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[11])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[11], r_); }
     if (br) { goto L_003619f8; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[10].u[0]) * cop(s.vf[9].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[10].u[0] = r0; status(s); }  // 003619f0 vmulw.x vf10,vf10,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[11].u[0]) * cop(s.vf[9].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[11].u[0] = r0; status(s); }  // 003619f4 vmulw.x vf11,vf11,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[10], r_); }  // 003619f0 vmulw.x vf10,vf10,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[11])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[11], r_); }  // 003619f4 vmulw.x vf11,vf11,vf9
 L_003619f8:;
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[10].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; status(s); }  // 003619f8 vaddx.x vf7,vf0,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[11].u[0])); macclr(s, 2); macclr(s, 3); s.vf[7].u[1] = r1; status(s); }  // 003619fc vaddx.y vf7,vf0,vf11
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[1].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[1].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361a00 vmulax.xyz ACC,vf5,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[1].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[1].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361a04 vmadday.xyz ACC,vf6,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[1].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[1].u[2])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 00361a08 vmaddz.xyz vf1,vf7,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[2].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[2].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361a0c vmulax.xyz ACC,vf5,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[2].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[2].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361a10 vmadday.xyz ACC,vf6,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[2].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[2].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 00361a14 vmaddz.xyz vf2,vf7,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[3].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[3].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361a18 vmulax.xyz ACC,vf5,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[3].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[3].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 00361a1c vmadday.xyz ACC,vf6,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[3].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[3].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[3].u[2])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00361a20 vmaddz.xyz vf3,vf7,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[7], r_); }  // 003619f8 vaddx.x vf7,vf0,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[11]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.vf[7], r_); }  // 003619fc vaddx.y vf7,vf0,vf11
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 00361a00 vmulax.xyz ACC,vf5,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 00361a04 vmadday.xyz ACC,vf6,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[1], r_); }  // 00361a08 vmaddz.xyz vf1,vf7,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 00361a0c vmulax.xyz ACC,vf5,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 00361a10 vmadday.xyz ACC,vf6,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[2], r_); }  // 00361a14 vmaddz.xyz vf2,vf7,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 00361a18 vmulax.xyz ACC,vf5,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 00361a1c vmadday.xyz ACC,vf6,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[3], r_); }  // 00361a20 vmaddz.xyz vf3,vf7,vf3
     ;  // 00361a24 nop 
 L_00361a28:;
     I_LQC2(c, 12, 31, 15920);  // 00361a28 lqc2 vf12,0x3e30(ra)
@@ -701,7 +710,7 @@ L_00361a38:;
     I_SW(c, 2, 31, 16272);  // 00361a70 j 0x00361780 /00361a74 sw v0,0x3f90(ra)
     goto L_00361780;
 L_00361a78:;
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[0].u[3])); s.vf[9].u[0] = r0; s.vf[9].u[1] = r1; s.vf[9].u[2] = r2; s.vf[9].u[3] = r3; status(s); }  // 00361a78 vmulw.xyzw vf9,vf1,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[9], r_); }  // 00361a78 vmulw.xyzw vf9,vf1,vf0
     ;  // 00361a7c nop 
     I_LQC2(c, 4, 15, 48);  // 00361a80 lqc2 vf4,0x30(t7)
     I_LQC2(c, 1, 15, 0);  // 00361a84 lqc2 vf1,0x0(t7)
@@ -709,52 +718,52 @@ L_00361a78:;
     I_LQC2(c, 3, 15, 32);  // 00361a8c lqc2 vf3,0x20(t7)
     I_LQC2(c, 5, 16, 128);  // 00361a90 lqc2 vf5,0x80(s0)
     I_LQC2(c, 6, 16, 144);  // 00361a94 lqc2 vf6,0x90(s0)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 00361a98 vmulw.xyz vf1,vf1,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 00361a9c vmulw.xyz vf2,vf2,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00361aa0 vmulw.xyz vf3,vf3,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) - cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) - cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) - cop(s.vf[24].u[2])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 00361aa4 vsub.xyz vf4,vf4,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[12].u[1]) * cop(s.vf[1].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[12].u[2]) * cop(s.vf[1].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[12].u[3]) * cop(s.vf[1].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361aa8 vmulax.xyzw ACC,vf12,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[13].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[13].u[1]) * cop(s.vf[1].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[13].u[2]) * cop(s.vf[1].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[13].u[3]) * cop(s.vf[1].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361aac vmadday.xyzw ACC,vf13,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[14].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[14].u[1]) * cop(s.vf[1].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[14].u[2]) * cop(s.vf[1].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[14].u[3]) * cop(s.vf[1].u[2])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 00361ab0 vmaddz.xyzw vf1,vf14,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[1], r_); }  // 00361a98 vmulw.xyz vf1,vf1,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[2], r_); }  // 00361a9c vmulw.xyz vf2,vf2,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[3], r_); }  // 00361aa0 vmulw.xyz vf3,vf3,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(ld4(s.vf[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[4], r_); }  // 00361aa4 vsub.xyz vf4,vf4,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361aa8 vmulax.xyzw ACC,vf12,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[13])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361aac vmadday.xyzw ACC,vf13,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[14])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[1], r_); }  // 00361ab0 vmaddz.xyzw vf1,vf14,vf1
     ;  // 00361ab4 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[24].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[24].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[24].u[3])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 00361ab8 vmulw.xyz vf4,vf4,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[4], r_); }  // 00361ab8 vmulw.xyz vf4,vf4,vf24
     ;  // 00361abc nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[12].u[1]) * cop(s.vf[2].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[12].u[2]) * cop(s.vf[2].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[12].u[3]) * cop(s.vf[2].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ac0 vmulax.xyzw ACC,vf12,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[13].u[0]) * cop(s.vf[2].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[13].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[13].u[2]) * cop(s.vf[2].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[13].u[3]) * cop(s.vf[2].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ac4 vmadday.xyzw ACC,vf13,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[14].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[14].u[1]) * cop(s.vf[2].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[14].u[2]) * cop(s.vf[2].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[14].u[3]) * cop(s.vf[2].u[2])); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; s.vf[2].u[3] = r3; status(s); }  // 00361ac8 vmaddz.xyzw vf2,vf14,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361ac0 vmulax.xyzw ACC,vf12,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[13])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361ac4 vmadday.xyzw ACC,vf13,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[14])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[2], r_); }  // 00361ac8 vmaddz.xyzw vf2,vf14,vf2
     I_LQC2(c, 7, 16, 160);  // 00361acc lqc2 vf7,0xa0(s0)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) * cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[12].u[1]) * cop(s.vf[3].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[12].u[2]) * cop(s.vf[3].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[12].u[3]) * cop(s.vf[3].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ad0 vmulax.xyzw ACC,vf12,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[13].u[0]) * cop(s.vf[3].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[13].u[1]) * cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[13].u[2]) * cop(s.vf[3].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[13].u[3]) * cop(s.vf[3].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ad4 vmadday.xyzw ACC,vf13,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[14].u[0]) * cop(s.vf[3].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[14].u[1]) * cop(s.vf[3].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[14].u[2]) * cop(s.vf[3].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[14].u[3]) * cop(s.vf[3].u[2])); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 00361ad8 vmaddz.xyzw vf3,vf14,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361ad0 vmulax.xyzw ACC,vf12,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[13])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361ad4 vmadday.xyzw ACC,vf13,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[14])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[3], r_); }  // 00361ad8 vmaddz.xyzw vf3,vf14,vf3
     I_LQC2(c, 8, 16, 176);  // 00361adc lqc2 vf8,0xb0(s0)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) * cop(s.vf[4].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[12].u[1]) * cop(s.vf[4].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[12].u[2]) * cop(s.vf[4].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[12].u[3]) * cop(s.vf[4].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ae0 vmulax.xyzw ACC,vf12,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[13].u[0]) * cop(s.vf[4].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[13].u[1]) * cop(s.vf[4].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[13].u[2]) * cop(s.vf[4].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[13].u[3]) * cop(s.vf[4].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ae4 vmadday.xyzw ACC,vf13,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[14].u[0]) * cop(s.vf[4].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[14].u[1]) * cop(s.vf[4].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[14].u[2]) * cop(s.vf[4].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[14].u[3]) * cop(s.vf[4].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ae8 vmaddaz.xyzw ACC,vf14,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[15].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[15].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[15].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[15].u[3]) * cop(s.vf[0].u[3])); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; s.vf[4].u[3] = r3; status(s); }  // 00361aec vmaddw.xyzw vf4,vf15,vf0
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[5].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[5].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[5].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[5].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361af0 vmulax.xyzw ACC,vf1,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[5].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[5].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[5].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[5].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361af4 vmadday.xyzw ACC,vf2,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[5].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[5].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[5].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[5].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361af8 vmaddaz.xyzw ACC,vf3,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; s.vf[5].u[3] = r3; status(s); }  // 00361afc vmaddw.xyzw vf5,vf4,vf0
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[6].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[6].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[6].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[6].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b00 vmulax.xyzw ACC,vf1,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[6].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[6].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[6].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[6].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b04 vmadday.xyzw ACC,vf2,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[6].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[6].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[6].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[6].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b08 vmaddaz.xyzw ACC,vf3,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00361b0c vmaddw.xyzw vf6,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361ae0 vmulax.xyzw ACC,vf12,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[13])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361ae4 vmadday.xyzw ACC,vf13,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[14])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361ae8 vmaddaz.xyzw ACC,vf14,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[15])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[4], r_); }  // 00361aec vmaddw.xyzw vf4,vf15,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361af0 vmulax.xyzw ACC,vf1,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361af4 vmadday.xyzw ACC,vf2,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361af8 vmaddaz.xyzw ACC,vf3,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[5], r_); }  // 00361afc vmaddw.xyzw vf5,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361b00 vmulax.xyzw ACC,vf1,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b04 vmadday.xyzw ACC,vf2,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b08 vmaddaz.xyzw ACC,vf3,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[6], r_); }  // 00361b0c vmaddw.xyzw vf6,vf4,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[5].u[0], s.vf[5].u[1], s.vf[5].u[2], s.vf[5].u[3]); }  // 00361b10 vclipw.xyz vf5,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[7].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[7].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[7].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[7].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b14 vmulax.xyzw ACC,vf1,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[7].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[7].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[7].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[7].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b18 vmadday.xyzw ACC,vf2,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[7].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[7].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[7].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[7].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b1c vmaddaz.xyzw ACC,vf3,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; s.vf[7].u[2] = r2; s.vf[7].u[3] = r3; status(s); }  // 00361b20 vmaddw.xyzw vf7,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361b14 vmulax.xyzw ACC,vf1,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b18 vmadday.xyzw ACC,vf2,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b1c vmaddaz.xyzw ACC,vf3,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[7], r_); }  // 00361b20 vmaddw.xyzw vf7,vf4,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[6].u[0], s.vf[6].u[1], s.vf[6].u[2], s.vf[6].u[3]); }  // 00361b24 vclipw.xyz vf6,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[8].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[8].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[8].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[8].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b28 vmulax.xyzw ACC,vf1,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[8].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[8].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[8].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[8].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b2c vmadday.xyzw ACC,vf2,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[8].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[8].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[8].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[8].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b30 vmaddaz.xyzw ACC,vf3,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; s.vf[8].u[2] = r2; s.vf[8].u[3] = r3; status(s); }  // 00361b34 vmaddw.xyzw vf8,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361b28 vmulax.xyzw ACC,vf1,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b2c vmadday.xyzw ACC,vf2,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b30 vmaddaz.xyzw ACC,vf3,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[8], r_); }  // 00361b34 vmaddw.xyzw vf8,vf4,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[7].u[0], s.vf[7].u[1], s.vf[7].u[2], s.vf[7].u[3]); }  // 00361b38 vclipw.xyz vf7,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; status(s); }  // 00361b3c vmul.xy vf5,vf5,vf21
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00361b40 vmul.xy vf6,vf6,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[5], r_); }  // 00361b3c vmul.xy vf5,vf5,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[6], r_); }  // 00361b40 vmul.xy vf6,vf6,vf21
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[8].u[0], s.vf[8].u[1], s.vf[8].u[2], s.vf[8].u[3]); }  // 00361b44 vclipw.xyz vf8,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[7].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[7].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; status(s); }  // 00361b48 vmul.xy vf7,vf7,vf21
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[8].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[8].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; status(s); }  // 00361b4c vmul.xy vf8,vf8,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[7], r_); }  // 00361b48 vmul.xy vf7,vf7,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[8])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[8], r_); }  // 00361b4c vmul.xy vf8,vf8,vf21
     I_LQC2(c, 10, 16, 192);  // 00361b50 lqc2 vf10,0xc0(s0)
     I_LQC2(c, 11, 16, 208);  // 00361b54 lqc2 vf11,0xd0(s0)
     rc::cop2(c, 0x48419000u);  // 00361b58 cfc2 at,vc2
@@ -762,34 +771,34 @@ L_00361a78:;
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[6].u[0], s.vf[6].u[1], s.vf[6].u[2], s.vf[6].u[3]); }  // 00361b60 vclipw.xyz vf6,vf6
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[7].u[0], s.vf[7].u[1], s.vf[7].u[2], s.vf[7].u[3]); }  // 00361b64 vclipw.xyz vf7,vf7
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[8].u[0], s.vf[8].u[1], s.vf[8].u[2], s.vf[8].u[3]); }  // 00361b68 vclipw.xyz vf8,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[10].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b6c vmulax.xyzw ACC,vf1,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[10].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b70 vmadday.xyzw ACC,vf2,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[10].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[10].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[10].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[10].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b74 vmaddaz.xyzw ACC,vf3,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; s.vf[5].u[3] = r3; status(s); }  // 00361b78 vmaddw.xyzw vf5,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361b6c vmulax.xyzw ACC,vf1,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b70 vmadday.xyzw ACC,vf2,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b74 vmaddaz.xyzw ACC,vf3,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[5], r_); }  // 00361b78 vmaddw.xyzw vf5,vf4,vf0
     rc::cop2(c, 0x48439000u);  // 00361b7c cfc2 v1,vc2
     I_LQC2(c, 7, 16, 224);  // 00361b80 lqc2 vf7,0xe0(s0)
     I_LQC2(c, 8, 16, 240);  // 00361b84 lqc2 vf8,0xf0(s0)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[11].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[11].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[11].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[11].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b88 vmulax.xyzw ACC,vf1,vf11
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[11].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[11].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[11].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[11].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b8c vmadday.xyzw ACC,vf2,vf11
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[11].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[11].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[11].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[11].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b90 vmaddaz.xyzw ACC,vf3,vf11
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00361b94 vmaddw.xyzw vf6,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[11]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361b88 vmulax.xyzw ACC,vf1,vf11
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[11]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b8c vmadday.xyzw ACC,vf2,vf11
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[11]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361b90 vmaddaz.xyzw ACC,vf3,vf11
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[6], r_); }  // 00361b94 vmaddw.xyzw vf6,vf4,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[5].u[0], s.vf[5].u[1], s.vf[5].u[2], s.vf[5].u[3]); }  // 00361b98 vclipw.xyz vf5,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[7].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[7].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[7].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[7].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361b9c vmulax.xyzw ACC,vf1,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[7].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[7].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[7].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[7].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ba0 vmadday.xyzw ACC,vf2,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[7].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[7].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[7].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[7].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361ba4 vmaddaz.xyzw ACC,vf3,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; s.vf[7].u[2] = r2; s.vf[7].u[3] = r3; status(s); }  // 00361ba8 vmaddw.xyzw vf7,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361b9c vmulax.xyzw ACC,vf1,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361ba0 vmadday.xyzw ACC,vf2,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361ba4 vmaddaz.xyzw ACC,vf3,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[7], r_); }  // 00361ba8 vmaddw.xyzw vf7,vf4,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[6].u[0], s.vf[6].u[1], s.vf[6].u[2], s.vf[6].u[3]); }  // 00361bac vclipw.xyz vf6,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[8].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[8].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[8].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[8].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361bb0 vmulax.xyzw ACC,vf1,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[2].u[0]) * cop(s.vf[8].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[2].u[1]) * cop(s.vf[8].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[2].u[2]) * cop(s.vf[8].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[2].u[3]) * cop(s.vf[8].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361bb4 vmadday.xyzw ACC,vf2,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[8].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[8].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[3].u[2]) * cop(s.vf[8].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[3].u[3]) * cop(s.vf[8].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361bb8 vmaddaz.xyzw ACC,vf3,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[4].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[4].u[3]) * cop(s.vf[0].u[3])); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; s.vf[8].u[2] = r2; s.vf[8].u[3] = r3; status(s); }  // 00361bbc vmaddw.xyzw vf8,vf4,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361bb0 vmulax.xyzw ACC,vf1,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361bb4 vmadday.xyzw ACC,vf2,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[8]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361bb8 vmaddaz.xyzw ACC,vf3,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[8], r_); }  // 00361bbc vmaddw.xyzw vf8,vf4,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[7].u[0], s.vf[7].u[1], s.vf[7].u[2], s.vf[7].u[3]); }  // 00361bc0 vclipw.xyz vf7,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; status(s); }  // 00361bc4 vmul.xy vf5,vf5,vf21
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00361bc8 vmul.xy vf6,vf6,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[5], r_); }  // 00361bc4 vmul.xy vf5,vf5,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[6], r_); }  // 00361bc8 vmul.xy vf6,vf6,vf21
     { VUState& s = rc::vu0_sync(); using namespace vun; clip(s, s.vf[8].u[0], s.vf[8].u[1], s.vf[8].u[2], s.vf[8].u[3]); }  // 00361bcc vclipw.xyz vf8,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[7].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[7].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; status(s); }  // 00361bd0 vmul.xy vf7,vf7,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[7], r_); }  // 00361bd0 vmul.xy vf7,vf7,vf21
     I_SRL(c, 5, 1, 6);  // 00361bd4 srl a1,at,0x6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[8].u[0]) * cop(s.vf[21].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[8].u[1]) * cop(s.vf[21].u[1])); macclr(s, 2); macclr(s, 3); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; status(s); }  // 00361bd8 vmul.xy vf8,vf8,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[8])); const I4 b_ = cop4(ld4(s.vf[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[8], r_); }  // 00361bd8 vmul.xy vf8,vf8,vf21
     I_SRL(c, 6, 1, 12);  // 00361bdc srl a2,at,0xc
     I_SRL(c, 7, 1, 18);  // 00361be0 srl a3,at,0x12
     I_AND(c, 1, 1, 5);  // 00361be4 and at,at,a1
@@ -816,10 +825,10 @@ L_00361a78:;
     br = B_NE(c, 1, 0);  // 00361c38 bne at,zero,0x003614a0 /00361c3c cfc2 a0,vc2
     rc::cop2(c, 0x48449000u);
     if (br) { goto L_003614a0; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[9].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[9].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[9].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[9].u[3]) * cop(s.vf[0].u[3])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[9])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[1], r_); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
     I_OR(c, 3, 3, 4);  // 00361c44 or v1,v1,a0
     I_SLTI(c, 14, 3, 1);  // 00361c48 j 0x003615b8 /00361c4c slti t6,v1,0x1
-    if (mrp::world_native_on() && mrp::world_state_check() == 0 &&
+    if (mrp::world_native_on() && mrp::world_state_check() == 0 && mrp::world_sides_on() &&
         ((c.gpr[3].lo & 0x820820u) == 0 || rd<uint32_t>(0x70003f98u) == 0x70003c00u))
         c.set32(14, 1);
     goto L_003615b8;
@@ -880,22 +889,22 @@ L_00361d08:;
     I_LQC2(c, 6, 31, 16208);  // 00361d0c lqc2 vf6,0x3f50(ra)
     I_LQC2(c, 7, 31, 16224);  // 00361d10 lqc2 vf7,0x3f60(ra)
     I_LQC2(c, 8, 31, 16240);  // 00361d14 lqc2 vf8,0x3f70(ra)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[1].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[1].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[5].u[3]) * cop(s.vf[1].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d18 vmulax.xyzw ACC,vf5,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[1].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[1].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[6].u[3]) * cop(s.vf[1].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d1c vmadday.xyzw ACC,vf6,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[1].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[1].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[7].u[3]) * cop(s.vf[1].u[2])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 00361d20 vmaddz.xyzw vf1,vf7,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[24].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[24].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[24].u[3])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 00361d24 vmulw.xyz vf4,vf4,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[2].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[2].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[5].u[3]) * cop(s.vf[2].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d28 vmulax.xyzw ACC,vf5,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[2].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[2].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[6].u[3]) * cop(s.vf[2].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d2c vmadday.xyzw ACC,vf6,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[2].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[2].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[2].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[7].u[3]) * cop(s.vf[2].u[2])); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; s.vf[2].u[3] = r3; status(s); }  // 00361d30 vmaddz.xyzw vf2,vf7,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361d18 vmulax.xyzw ACC,vf5,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361d1c vmadday.xyzw ACC,vf6,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[1], r_); }  // 00361d20 vmaddz.xyzw vf1,vf7,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[4], r_); }  // 00361d24 vmulw.xyz vf4,vf4,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361d28 vmulax.xyzw ACC,vf5,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361d2c vmadday.xyzw ACC,vf6,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[2], r_); }  // 00361d30 vmaddz.xyzw vf2,vf7,vf2
     ;  // 00361d34 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[3].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[3].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[5].u[3]) * cop(s.vf[3].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d38 vmulax.xyzw ACC,vf5,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[3].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[3].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[6].u[3]) * cop(s.vf[3].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d3c vmadday.xyzw ACC,vf6,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[3].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[3].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[3].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[7].u[3]) * cop(s.vf[3].u[2])); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 00361d40 vmaddz.xyzw vf3,vf7,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361d38 vmulax.xyzw ACC,vf5,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361d3c vmadday.xyzw ACC,vf6,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[3], r_); }  // 00361d40 vmaddz.xyzw vf3,vf7,vf3
     ;  // 00361d44 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[4].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[4].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[4].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[5].u[3]) * cop(s.vf[4].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d48 vmulax.xyzw ACC,vf5,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[4].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[4].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[4].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[6].u[3]) * cop(s.vf[4].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d4c vmadday.xyzw ACC,vf6,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[7].u[0]) * cop(s.vf[4].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[7].u[1]) * cop(s.vf[4].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[7].u[2]) * cop(s.vf[4].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[7].u[3]) * cop(s.vf[4].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00361d50 vmaddaz.xyzw ACC,vf7,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[8].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[8].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[8].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[8].u[3]) * cop(s.vf[0].u[3])); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; s.vf[4].u[3] = r3; status(s); }  // 00361d54 vmaddw.xyzw vf4,vf8,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00361d48 vmulax.xyzw ACC,vf5,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361d4c vmadday.xyzw ACC,vf6,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00361d50 vmaddaz.xyzw ACC,vf7,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[8])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[4], r_); }  // 00361d54 vmaddw.xyzw vf4,vf8,vf0
     ;  // 00361d58 j 0x003617f8 /00361d5c nop
     goto L_003617f8;
 L_00361d60:;
@@ -2640,9 +2649,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 00362838 pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0036283c qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362840 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362844 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362848 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 0036284c vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362844 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362848 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 0036284c vmaddw.xy vf6,vf5,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 00362850 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362854 qmfc2 v1,vf6
     I_PPACH(c, 3, 3, 3);  // 00362858 ppach v1,v1,v1
@@ -2657,9 +2666,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 0036287c pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362880 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362884 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362888 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 0036288c vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362890 vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362888 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 0036288c vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362890 vmaddw.xy vf6,vf5,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 00362894 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362898 qmfc2 v1,vf6
     I_PPACH(c, 3, 3, 3);  // 0036289c ppach v1,v1,v1
@@ -2674,9 +2683,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 003628c0 pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003628c4 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 003628c8 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003628cc vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003628d0 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 003628d4 vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 003628cc vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 003628d0 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 003628d4 vmaddw.xy vf6,vf5,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 003628d8 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 003628dc qmfc2 v1,vf6
     I_PPACH(c, 3, 3, 3);  // 003628e0 ppach v1,v1,v1
@@ -2689,9 +2698,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 003628fc pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362900 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362904 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362908 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 0036290c vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362910 vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362908 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 0036290c vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362910 vmaddw.xy vf6,vf5,vf0
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362914 qmfc2 v1,vf6
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 00362918 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 0036291c qmfc2 v1,vf6
@@ -2722,9 +2731,9 @@ L_00362940:;
     I_LQC2(c, 3, 3, 16);  // 0036294c lqc2 vf3,0x10(v1)
     I_LQC2(c, 4, 3, 32);  // 00362950 lqc2 vf4,0x20(v1)
     I_LQC2(c, 10, 28, static_cast<int32_t>(G.tie_vec_b - t.gp));  // 00362954 lqc2 vf10,-0x1c00(gp)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[2].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[2].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) * cop(s.vf[2].u[3])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 00362958 vmulw.xyz vf2,vf2,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[3].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[3].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[3].u[3])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 0036295c vmulw.xyz vf3,vf3,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 00362960 vmulw.xyz vf4,vf4,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[2], r_); }  // 00362958 vmulw.xyz vf2,vf2,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[3], r_); }  // 0036295c vmulw.xyz vf3,vf3,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[4], r_); }  // 00362960 vmulw.xyz vf4,vf4,vf4
     ;  // 00362964 nop 
 L_00362968:;
     I_ADDI(c, 5, 5, -1);  // 00362968 addi a1,a1,-0x1
@@ -2745,11 +2754,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 003629a4 pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003629a8 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 003629ac vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003629b0 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003629b4 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 003629b8 vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 003629bc vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 003629c0 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 003629b0 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 003629b4 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 003629b8 vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 003629bc vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 003629c0 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 003629c4 qmfc2 v1,vf6
     I_SD(c, 3, 29, 0);  // 003629c8 sd v1,0x0(sp)
     I_SLL(c, 3, 2, 21);  // 003629cc sll v1,v0,0x15
@@ -2766,11 +2775,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 003629f8 pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003629fc qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362a00 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a04 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a08 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362a0c vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a10 vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a14 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362a04 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362a08 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362a0c vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a10 vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a14 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362a18 qmfc2 v1,vf6
     I_SD(c, 3, 29, 8);  // 00362a1c sd v1,0x8(sp)
     I_SLL(c, 3, 2, 21);  // 00362a20 sll v1,v0,0x15
@@ -2787,11 +2796,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 00362a4c pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362a50 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362a54 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a58 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a5c vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362a60 vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a64 vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a68 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362a58 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362a5c vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362a60 vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a64 vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a68 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362a6c qmfc2 v1,vf6
     I_SD(c, 3, 29, 16);  // 00362a70 sd v1,0x10(sp)
     I_SLL(c, 3, 2, 21);  // 00362a74 sll v1,v0,0x15
@@ -2806,11 +2815,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 00362a98 pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362a9c qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362aa0 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362aa4 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362aa8 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362aac vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362ab0 vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362ab4 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362aa4 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362aa8 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362aac vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362ab0 vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362ab4 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362ab8 qmfc2 v1,vf6
     I_SD(c, 3, 29, 24);  // 00362abc sd v1,0x18(sp)
     I_ADDI(c, 1, 1, 16);  // 00362ac0 addi at,at,0x10
@@ -3650,9 +3659,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 00362838 pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0036283c qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362840 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362844 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362848 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 0036284c vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362844 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362848 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 0036284c vmaddw.xy vf6,vf5,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 00362850 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362854 qmfc2 v1,vf6
     I_PPACH(c, 3, 3, 3);  // 00362858 ppach v1,v1,v1
@@ -3667,9 +3676,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 0036287c pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362880 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362884 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362888 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 0036288c vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362890 vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362888 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 0036288c vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362890 vmaddw.xy vf6,vf5,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 00362894 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362898 qmfc2 v1,vf6
     I_PPACH(c, 3, 3, 3);  // 0036289c ppach v1,v1,v1
@@ -3684,9 +3693,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 003628c0 pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003628c4 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 003628c8 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003628cc vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003628d0 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 003628d4 vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 003628cc vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 003628d0 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 003628d4 vmaddw.xy vf6,vf5,vf0
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 003628d8 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 003628dc qmfc2 v1,vf6
     I_PPACH(c, 3, 3, 3);  // 003628e0 ppach v1,v1,v1
@@ -3699,9 +3708,9 @@ L_00362814:;
     I_PEXTLW(c, 3, 9, 3);  // 003628fc pextlw v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362900 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362904 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362908 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 0036290c vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[0].u[3])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362910 vmaddw.xy vf6,vf5,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362908 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 0036290c vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362910 vmaddw.xy vf6,vf5,vf0
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362914 qmfc2 v1,vf6
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = ftoi(s.vf[6].u[0], 4096.0f); const uint32_t r1 = ftoi(s.vf[6].u[1], 4096.0f); const uint32_t r2 = ftoi(s.vf[6].u[2], 4096.0f); const uint32_t r3 = ftoi(s.vf[6].u[3], 4096.0f); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; }  // 00362918 vftoi12.xyzw vf6,vf6
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 0036291c qmfc2 v1,vf6
@@ -3730,9 +3739,9 @@ void tie_chain_sub2(Ctx& c) {
     I_LQC2(c, 3, 3, 16);  // 0036294c lqc2 vf3,0x10(v1)
     I_LQC2(c, 4, 3, 32);  // 00362950 lqc2 vf4,0x20(v1)
     I_LQC2(c, 10, 28, static_cast<int32_t>(G.tie_vec_b - t.gp));  // 00362954 lqc2 vf10,-0x1c00(gp)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[2].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[2].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) * cop(s.vf[2].u[3])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 00362958 vmulw.xyz vf2,vf2,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[3].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[3].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[3].u[3])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 0036295c vmulw.xyz vf3,vf3,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 00362960 vmulw.xyz vf4,vf4,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[2], r_); }  // 00362958 vmulw.xyz vf2,vf2,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[3], r_); }  // 0036295c vmulw.xyz vf3,vf3,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[4], r_); }  // 00362960 vmulw.xyz vf4,vf4,vf4
     ;  // 00362964 nop 
 L_00362968:;
     I_ADDI(c, 5, 5, -1);  // 00362968 addi a1,a1,-0x1
@@ -3753,11 +3762,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 003629a4 pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003629a8 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 003629ac vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003629b0 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 003629b4 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 003629b8 vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 003629bc vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 003629c0 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 003629b0 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 003629b4 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 003629b8 vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 003629bc vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 003629c0 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 003629c4 qmfc2 v1,vf6
     I_SD(c, 3, 29, 0);  // 003629c8 sd v1,0x0(sp)
     I_SLL(c, 3, 2, 21);  // 003629cc sll v1,v0,0x15
@@ -3774,11 +3783,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 003629f8 pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003629fc qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362a00 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a04 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a08 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362a0c vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a10 vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a14 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362a04 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362a08 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362a0c vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a10 vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a14 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362a18 qmfc2 v1,vf6
     I_SD(c, 3, 29, 8);  // 00362a1c sd v1,0x8(sp)
     I_SLL(c, 3, 2, 21);  // 00362a20 sll v1,v0,0x15
@@ -3795,11 +3804,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 00362a4c pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362a50 qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362a54 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a58 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362a5c vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362a60 vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a64 vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362a68 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362a58 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362a5c vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362a60 vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a64 vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362a68 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362a6c qmfc2 v1,vf6
     I_SD(c, 3, 29, 16);  // 00362a70 sd v1,0x10(sp)
     I_SLL(c, 3, 2, 21);  // 00362a74 sll v1,v0,0x15
@@ -3814,11 +3823,11 @@ L_00362968:;
     I_PCPYLD(c, 3, 9, 3);  // 00362a98 pcpyld v1,t1,v1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[1].u[0] = static_cast<uint32_t>(g.lo); s.vf[1].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[1].u[2] = static_cast<uint32_t>(g.hi); s.vf[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00362a9c qmtc2 v1,vf1
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[1].u[3])) * (1.0f / 4096.0f)); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; }  // 00362aa0 vitof12.xyzw vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[1].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[1].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362aa4 vmulax.xy ACC,vf2,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[3].u[0]) * cop(s.vf[1].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[3].u[1]) * cop(s.vf[1].u[1])); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; status(s); }  // 00362aa8 vmadday.xy ACC,vf3,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[4].u[0]) * cop(s.vf[1].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[4].u[1]) * cop(s.vf[1].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 00362aac vmaddz.xy vf6,vf4,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[10].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[10].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[10].u[0])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362ab0 vmulx.xyzw vf6,vf6,vf10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) + cop(s.vf[10].u[1])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) + cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) + cop(s.vf[10].u[1])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) + cop(s.vf[10].u[1])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 00362ab4 vaddy.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.acc, r_); }  // 00362aa4 vmulax.xy ACC,vf2,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.acc, r_); }  // 00362aa8 vmadday.xy ACC,vf3,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(c_, vmul(a_, b_))); st4m<3>(s.vf[6], r_); }  // 00362aac vmaddz.xy vf6,vf4,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362ab0 vmulx.xyzw vf6,vf6,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[10]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[6], r_); }  // 00362ab4 vaddy.xyzw vf6,vf6,vf10
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[6].u[1]) << 32) | s.vf[6].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[6].u[3]) << 32) | s.vf[6].u[2]; }  // 00362ab8 qmfc2 v1,vf6
     I_SD(c, 3, 29, 24);  // 00362abc sd v1,0x18(sp)
     I_ADDI(c, 1, 1, 16);  // 00362ac0 addi at,at,0x10
@@ -4103,7 +4112,7 @@ L_00364370:;
     goto L_00364448;
 L_003643a0:;
     I_SRL(c, 2, 2, 4);  // 003643a0 srl v0,v0,0x4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) + cop(s.vf[0].u[3])); macclr(s, 3); s.vf[10].u[0] = r0; s.vf[10].u[1] = r1; s.vf[10].u[2] = r2; status(s); }  // 003643a4 vaddw.xyz vf10,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(s.vf[10], r_); }  // 003643a4 vaddw.xyz vf10,vf0,vf0
     I_ADD(c, 3, 3, 5);  // 003643a8 add v1,v1,a1
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[2]; s.vf[9].u[0] = static_cast<uint32_t>(g.lo); s.vf[9].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[9].u[2] = static_cast<uint32_t>(g.hi); s.vf[9].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003643ac qmtc2 v0,vf9
     I_LQC2(c, 1, 3, 16);  // 003643b0 lqc2 vf1,0x10(v1)
@@ -4114,80 +4123,80 @@ L_003643a0:;
     ;  // 003643c4 nop 
     I_LQC2(c, 3, 3, 0);  // 003643c8 lqc2 vf3,0x0(v1)
     I_LQC2(c, 4, 3, 32);  // 003643cc lqc2 vf4,0x20(v1)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[9].u[0])); s.vf[9].u[3] = r3; status(s); }  // 003643d0 vsubx.w vf9,vf0,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(s.vf[9], r_); }  // 003643d0 vsubx.w vf9,vf0,vf9
     I_ADD(c, 4, 4, 5);  // 003643d4 add a0,a0,a1
     I_LQC2(c, 5, 4, 16);  // 003643d8 lqc2 vf5,0x10(a0)
     I_LQC2(c, 6, 4, 48);  // 003643dc lqc2 vf6,0x30(a0)
     I_LQC2(c, 7, 4, 0);  // 003643e0 lqc2 vf7,0x0(a0)
     I_LQC2(c, 8, 4, 32);  // 003643e4 lqc2 vf8,0x20(a0)
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) * cop(s.vf[9].u[3])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 003643e8 vmulw.xyzw vf1,vf1,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[2].u[3]) * cop(s.vf[9].u[3])); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; s.vf[2].u[3] = r3; status(s); }  // 003643ec vmulw.xyzw vf2,vf2,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[3].u[3]) * cop(s.vf[9].u[3])); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 003643f0 vmulw.xyzw vf3,vf3,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[4].u[3]) * cop(s.vf[9].u[3])); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; s.vf[4].u[3] = r3; status(s); }  // 003643f4 vmulw.xyzw vf4,vf4,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[5].u[3]) * cop(s.vf[9].u[3])); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; s.vf[5].u[3] = r3; status(s); }  // 003643f8 vmulw.xyzw vf5,vf5,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[6].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[6].u[3]) * cop(s.vf[9].u[3])); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; s.vf[6].u[2] = r2; s.vf[6].u[3] = r3; status(s); }  // 003643fc vmulw.xyzw vf6,vf6,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[7].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[7].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[7].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[7].u[3]) * cop(s.vf[9].u[3])); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; s.vf[7].u[2] = r2; s.vf[7].u[3] = r3; status(s); }  // 00364400 vmulw.xyzw vf7,vf7,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[8].u[0]) * cop(s.vf[9].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[8].u[1]) * cop(s.vf[9].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[8].u[2]) * cop(s.vf[9].u[3])); const uint32_t r3 = macw(s, 3, cop(s.vf[8].u[3]) * cop(s.vf[9].u[3])); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; s.vf[8].u[2] = r2; s.vf[8].u[3] = r3; status(s); }  // 00364404 vmulw.xyzw vf8,vf8,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) + cop(s.vf[5].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) + cop(s.vf[5].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) + cop(s.vf[5].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) + cop(s.vf[5].u[3])); s.vf[24].u[0] = r0; s.vf[24].u[1] = r1; s.vf[24].u[2] = r2; s.vf[24].u[3] = r3; status(s); }  // 00364408 vadd.xyzw vf24,vf1,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) + cop(s.vf[6].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) + cop(s.vf[6].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) + cop(s.vf[6].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[2].u[3]) + cop(s.vf[6].u[3])); s.vf[25].u[0] = r0; s.vf[25].u[1] = r1; s.vf[25].u[2] = r2; s.vf[25].u[3] = r3; status(s); }  // 0036440c vadd.xyzw vf25,vf2,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) + cop(s.vf[7].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) + cop(s.vf[7].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) + cop(s.vf[7].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[3].u[3]) + cop(s.vf[7].u[3])); s.vf[27].u[0] = r0; s.vf[27].u[1] = r1; s.vf[27].u[2] = r2; s.vf[27].u[3] = r3; status(s); }  // 00364410 vadd.xyzw vf27,vf3,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) + cop(s.vf[8].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) + cop(s.vf[8].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) + cop(s.vf[8].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[4].u[3]) + cop(s.vf[8].u[3])); s.vf[28].u[0] = r0; s.vf[28].u[1] = r1; s.vf[28].u[2] = r2; s.vf[28].u[3] = r3; status(s); }  // 00364414 vadd.xyzw vf28,vf4,vf8
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[24].u[0]) * cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[24].u[1]) * cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[24].u[2]) * cop(s.vf[24].u[2])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 00364418 vmul.xyz vf1,vf24,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) + cop(s.vf[1].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 0036441c vadday.x ACC,vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[10].u[0]) * cop(s.vf[1].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[1].u[0] = r0; status(s); }  // 00364420 vmaddz.x vf1,vf10,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[1], r_); }  // 003643e8 vmulw.xyzw vf1,vf1,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[2], r_); }  // 003643ec vmulw.xyzw vf2,vf2,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[3], r_); }  // 003643f0 vmulw.xyzw vf3,vf3,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[4], r_); }  // 003643f4 vmulw.xyzw vf4,vf4,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[5], r_); }  // 003643f8 vmulw.xyzw vf5,vf5,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[6], r_); }  // 003643fc vmulw.xyzw vf6,vf6,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[7])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[7], r_); }  // 00364400 vmulw.xyzw vf7,vf7,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[8])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[8], r_); }  // 00364404 vmulw.xyzw vf8,vf8,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(ld4(s.vf[5])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[24], r_); }  // 00364408 vadd.xyzw vf24,vf1,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(ld4(s.vf[6])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[25], r_); }  // 0036440c vadd.xyzw vf25,vf2,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(ld4(s.vf[7])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[27], r_); }  // 00364410 vadd.xyzw vf27,vf3,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(ld4(s.vf[8])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(a_, b_)); st4m<15>(s.vf[28], r_); }  // 00364414 vadd.xyzw vf28,vf4,vf8
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[24])); const I4 b_ = cop4(ld4(s.vf[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[1], r_); }  // 00364418 vmul.xyz vf1,vf24,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.acc, r_); }  // 0036441c vadday.x ACC,vf1,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[1], r_); }  // 00364420 vmaddz.x vf1,vf10,vf1
     rc::cop2(c, 0x4a0253beu);  // 00364424 vrsqrt Q,vf10,vf2
     rc::cop2(c, 0x4a0003bfu);  // 00364428 vwaitq 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[24].u[0]) * copf(s.q)); const uint32_t r1 = macw(s, 1, cop(s.vf[24].u[1]) * copf(s.q)); const uint32_t r2 = macw(s, 2, cop(s.vf[24].u[2]) * copf(s.q)); macclr(s, 3); s.vf[24].u[0] = r0; s.vf[24].u[1] = r1; s.vf[24].u[2] = r2; status(s); }  // 0036442c vmulq.xyz vf24,vf24,Q
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[25].u[0]) * cop(s.vf[25].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[25].u[1]) * cop(s.vf[25].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[25].u[2]) * cop(s.vf[25].u[2])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 00364430 vmul.xyz vf1,vf25,vf25
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) + cop(s.vf[1].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 00364434 vadday.x ACC,vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[10].u[0]) * cop(s.vf[1].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[1].u[0] = r0; status(s); }  // 00364438 vmaddz.x vf1,vf10,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[24])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[24], r_); }  // 0036442c vmulq.xyz vf24,vf24,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(ld4(s.vf[25])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[1], r_); }  // 00364430 vmul.xyz vf1,vf25,vf25
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.acc, r_); }  // 00364434 vadday.x ACC,vf1,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[1], r_); }  // 00364438 vmaddz.x vf1,vf10,vf1
     rc::cop2(c, 0x4a0253beu);  // 0036443c vrsqrt Q,vf10,vf2
     rc::cop2(c, 0x4a0003bfu);  // 00364440 vwaitq 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[25].u[0]) * copf(s.q)); const uint32_t r1 = macw(s, 1, cop(s.vf[25].u[1]) * copf(s.q)); const uint32_t r2 = macw(s, 2, cop(s.vf[25].u[2]) * copf(s.q)); macclr(s, 3); s.vf[25].u[0] = r0; s.vf[25].u[1] = r1; s.vf[25].u[2] = r2; status(s); }  // 00364444 vmulq.xyz vf25,vf25,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[25], r_); }  // 00364444 vmulq.xyz vf25,vf25,Q
 L_00364448:;
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[27].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[30].u[0] = r0; status(s); }  // 00364448 vaddw.x vf30,vf0,vf27
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[27]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[30], r_); }  // 00364448 vaddw.x vf30,vf0,vf27
     I_LW(c, 1, 31, 3972);  // 0036444c lw at,0xf84(ra)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[28].u[3])); macclr(s, 2); macclr(s, 3); s.vf[30].u[1] = r1; status(s); }  // 00364450 vaddw.y vf30,vf0,vf28
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[28]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.vf[30], r_); }  // 00364450 vaddw.y vf30,vf0,vf28
     I_SLL(c, 2, 25, 6);  // 00364454 sll v0,t9,0x6
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[0].u[3])); s.vf[27].u[3] = r3; status(s); }  // 00364458 vsubw.w vf27,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(s.vf[27], r_); }  // 00364458 vsubw.w vf27,vf0,vf0
     I_ADD(c, 1, 1, 2);  // 0036445c add at,at,v0
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[0].u[3])); s.vf[28].u[3] = r3; status(s); }  // 00364460 vsubw.w vf28,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(s.vf[28], r_); }  // 00364460 vsubw.w vf28,vf0,vf0
     ;  // 00364464 nop 
     I_LQC2(c, 1, 1, 0);  // 00364468 lqc2 vf1,0x0(at)
     I_LQC2(c, 2, 1, 16);  // 0036446c lqc2 vf2,0x10(at)
     I_LQC2(c, 3, 1, 32);  // 00364470 lqc2 vf3,0x20(at)
     ;  // 00364474 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) * cop(s.vf[1].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) * cop(s.vf[1].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) * cop(s.vf[1].u[3])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 00364478 vmulw.xyz vf1,vf1,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[2].u[0]) * cop(s.vf[2].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[2].u[1]) * cop(s.vf[2].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[2].u[2]) * cop(s.vf[2].u[3])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 0036447c vmulw.xyz vf2,vf2,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[3].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[3].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[3].u[3])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00364480 vmulw.xyz vf3,vf3,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[1], r_); }  // 00364478 vmulw.xyz vf1,vf1,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[2])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[2], r_); }  // 0036447c vmulw.xyz vf2,vf2,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[3], r_); }  // 00364480 vmulw.xyz vf3,vf3,vf3
     ;  // 00364484 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) - cop(s.vf[1].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[4].u[0] = r0; status(s); }  // 00364488 vsub.x vf4,vf0,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) - cop(s.vf[2].u[1])); macclr(s, 2); macclr(s, 3); s.vf[5].u[1] = r1; status(s); }  // 0036448c vsub.y vf5,vf0,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) - cop(s.vf[3].u[2])); macclr(s, 3); s.vf[6].u[2] = r2; status(s); }  // 00364490 vsub.z vf6,vf0,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) - cop(s.vf[1].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[5].u[0] = r0; status(s); }  // 00364494 vsuby.x vf5,vf0,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) - cop(s.vf[1].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; status(s); }  // 00364498 vsubz.x vf6,vf0,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) - cop(s.vf[2].u[0])); macclr(s, 2); macclr(s, 3); s.vf[4].u[1] = r1; status(s); }  // 0036449c vsubx.y vf4,vf0,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) - cop(s.vf[2].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[1] = r1; status(s); }  // 003644a0 vsubz.y vf6,vf0,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) - cop(s.vf[3].u[0])); macclr(s, 3); s.vf[4].u[2] = r2; status(s); }  // 003644a4 vsubx.z vf4,vf0,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) - cop(s.vf[3].u[1])); macclr(s, 3); s.vf[5].u[2] = r2; status(s); }  // 003644a8 vsuby.z vf5,vf0,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[1])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(s.vf[4], r_); }  // 00364488 vsub.x vf4,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[2])); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[5], r_); }  // 0036448c vsub.y vf5,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[3])); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(s.vf[6], r_); }  // 00364490 vsub.z vf6,vf0,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(s.vf[5], r_); }  // 00364494 vsuby.x vf5,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(s.vf[6], r_); }  // 00364498 vsubz.x vf6,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[4], r_); }  // 0036449c vsubx.y vf4,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[6], r_); }  // 003644a0 vsubz.y vf6,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(s.vf[4], r_); }  // 003644a4 vsubx.z vf4,vf0,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(s.vf[5], r_); }  // 003644a8 vsuby.z vf5,vf0,vf3
     ;  // 003644ac nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[24].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[24].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[24].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 003644b0 vmulax.xyz ACC,vf4,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[24].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[24].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[5].u[2]) * cop(s.vf[24].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 003644b4 vmadday.xyz ACC,vf5,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[24].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[24].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[24].u[2])); macclr(s, 3); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; status(s); }  // 003644b8 vmaddz.xyz vf1,vf6,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 003644b0 vmulax.xyz ACC,vf4,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 003644b4 vmadday.xyz ACC,vf5,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[1], r_); }  // 003644b8 vmaddz.xyz vf1,vf6,vf24
     ;  // 003644bc nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * cop(s.vf[25].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[4].u[1]) * cop(s.vf[25].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[4].u[2]) * cop(s.vf[25].u[0])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 003644c0 vmulax.xyz ACC,vf4,vf25
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[5].u[0]) * cop(s.vf[25].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[5].u[1]) * cop(s.vf[25].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[5].u[2]) * cop(s.vf[25].u[1])); macclr(s, 3); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; status(s); }  // 003644c4 vmadday.xyz ACC,vf5,vf25
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[6].u[0]) * cop(s.vf[25].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[6].u[1]) * cop(s.vf[25].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[6].u[2]) * cop(s.vf[25].u[2])); macclr(s, 3); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; status(s); }  // 003644c8 vmaddz.xyz vf2,vf6,vf25
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[25]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.acc, r_); }  // 003644c0 vmulax.xyz ACC,vf4,vf25
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[25]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.acc, r_); }  // 003644c4 vmadday.xyz ACC,vf5,vf25
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[25]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(s.vf[2], r_); }  // 003644c8 vmaddz.xyz vf2,vf6,vf25
     ;  // 003644cc nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[1].u[0])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[24].u[0] = r0; status(s); }  // 003644d0 vaddx.x vf24,vf0,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[1].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[25].u[0] = r0; status(s); }  // 003644d4 vaddy.x vf25,vf0,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[1].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[26].u[0] = r0; status(s); }  // 003644d8 vaddz.x vf26,vf0,vf1
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[2].u[0])); macclr(s, 2); macclr(s, 3); s.vf[24].u[1] = r1; status(s); }  // 003644dc vaddx.y vf24,vf0,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[2].u[1])); macclr(s, 2); macclr(s, 3); s.vf[25].u[1] = r1; status(s); }  // 003644e0 vaddy.y vf25,vf0,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[2].u[2])); macclr(s, 2); macclr(s, 3); s.vf[26].u[1] = r1; status(s); }  // 003644e4 vaddz.y vf26,vf0,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) - cop(s.vf[0].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[0].u[3])); s.vf[24].u[2] = r2; s.vf[24].u[3] = r3; status(s); }  // 003644e8 vsub.zw vf24,vf0,vf0
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) - cop(s.vf[0].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[0].u[3])); s.vf[25].u[2] = r2; s.vf[25].u[3] = r3; status(s); }  // 003644ec vsub.zw vf25,vf0,vf0
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) - cop(s.vf[0].u[2])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) - cop(s.vf[0].u[3])); s.vf[26].u[2] = r2; s.vf[26].u[3] = r3; status(s); }  // 003644f0 vsub.zw vf26,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[24], r_); }  // 003644d0 vaddx.x vf24,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[25], r_); }  // 003644d4 vaddy.x vf25,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[1]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[26], r_); }  // 003644d8 vaddz.x vf26,vf0,vf1
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.vf[24], r_); }  // 003644dc vaddx.y vf24,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.vf[25], r_); }  // 003644e0 vaddy.y vf25,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.vf[26], r_); }  // 003644e4 vaddz.y vf26,vf0,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<12>(s, vsub(a_, b_)); st4m<12>(s.vf[24], r_); }  // 003644e8 vsub.zw vf24,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<12>(s, vsub(a_, b_)); st4m<12>(s.vf[25], r_); }  // 003644ec vsub.zw vf25,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[0])); [[maybe_unused]] const I4 r_ = fin_flags<12>(s, vsub(a_, b_)); st4m<12>(s.vf[26], r_); }  // 003644f0 vsub.zw vf26,vf0,vf0
     ;  // 003644f4 nop 
     I_ADDI(c, 12, 0, 1799);  // 003644f8 addi t4,zero,0x707
     I_LUI(c, 13, 0xe00u);  // 003644fc lui t5,0xe00
@@ -4295,7 +4304,7 @@ L_00364588:;
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[8]; s.vf[4].u[0] = static_cast<uint32_t>(g.lo); s.vf[4].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[4].u[2] = static_cast<uint32_t>(g.hi); s.vf[4].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00364690 qmtc2 t0,vf4
     I_PEXT5(c, 4, 0, 4);  // 00364694 pext5 a0,a0
     br = B_NE(c, 15, 0);  // 00364698 bne t7,zero,0x00364848 /0036469c vcallms 0x58
-    rc::vcallms(c, 0x58u);
+    tie_light_vcallms(c, 0x58u);
     if (br) { goto L_00364848; }
     { const VUState& s = rc::vu0_xfer(false); c.gpr[5].lo = (static_cast<uint64_t>(s.vf[5].u[1]) << 32) | s.vf[5].u[0]; c.gpr[5].hi = (static_cast<uint64_t>(s.vf[5].u[3]) << 32) | s.vf[5].u[2]; }  // 003646a0 qmfc2 a1,vf5
     I_PEXT5(c, 3, 0, 3);  // 003646a4 pext5 v1,v1
@@ -4385,7 +4394,7 @@ L_003646e8:;
     (void)rc::vu0_xfer(false);  // 003647ec qmtc2 zero,vf0
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[8]; s.vf[8].u[0] = static_cast<uint32_t>(g.lo); s.vf[8].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[8].u[2] = static_cast<uint32_t>(g.hi); s.vf[8].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003647f0 qmtc2 t0,vf8
     I_PEXT5(c, 4, 0, 4);  // 003647f4 pext5 a0,a0
-    rc::vcallms(c, 0x84u);  // 003647f8 vcallms 0x84
+    tie_light_vcallms(c, 0x84u);  // 003647f8 vcallms 0x84
     I_PEXT5(c, 3, 0, 3);  // 003647fc pext5 v1,v1
     { const VUState& s = rc::vu0_xfer(false); c.gpr[5].lo = (static_cast<uint64_t>(s.vf[1].u[1]) << 32) | s.vf[1].u[0]; c.gpr[5].hi = (static_cast<uint64_t>(s.vf[1].u[3]) << 32) | s.vf[1].u[2]; }  // 00364800 qmfc2 a1,vf1
     I_DSRLV(c, 4, 4, 10);  // 00364804 dsrlv a0,a0,t2
@@ -4424,7 +4433,7 @@ L_00364870:;
     br = B_EQ(c, 1, 9);  // 0036487c beq at,t1,0x00364b90 /00364880 nop
     ;
     if (br) { goto L_00364b90; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) + cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) + cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) + cop(s.vf[0].u[3])); macclr(s, 3); s.vf[25].u[0] = r0; s.vf[25].u[1] = r1; s.vf[25].u[2] = r2; status(s); }  // 00364884 vaddw.xyz vf25,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(s.vf[25], r_); }  // 00364884 vaddw.xyz vf25,vf0,vf0
     I_LUI(c, 3, 0x3a80u);  // 00364888 lui v1,0x3a80
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[3]; s.vf[24].u[0] = static_cast<uint32_t>(g.lo); s.vf[24].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[24].u[2] = static_cast<uint32_t>(g.hi); s.vf[24].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0036488c qmtc2 v1,vf24
     I_LUI(c, 2, 0x4300u);  // 00364890 lui v0,0x4300
@@ -4442,13 +4451,13 @@ L_00364870:;
     I_PCPYH(c, 15, 0, 15);  // 003648c0 pcpyh t7,t7
     I_LQC2(c, 23, 1, 32);  // 003648c4 lqc2 vf23,0x20(at)
     ;  // 003648c8 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[31].u[3]) * cop(s.vf[24].u[0])); s.vf[31].u[3] = r3; status(s); }  // 003648cc vmulx.w vf31,vf31,vf24
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[21].u[0]) * cop(s.vf[31].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[21].u[1]) * cop(s.vf[31].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[21].u[2]) * cop(s.vf[31].u[3])); macclr(s, 3); s.vf[28].u[0] = r0; s.vf[28].u[1] = r1; s.vf[28].u[2] = r2; status(s); }  // 003648d0 vmulw.xyz vf28,vf21,vf31
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[22].u[0]) * cop(s.vf[31].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[22].u[1]) * cop(s.vf[31].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[22].u[2]) * cop(s.vf[31].u[3])); macclr(s, 3); s.vf[29].u[0] = r0; s.vf[29].u[1] = r1; s.vf[29].u[2] = r2; status(s); }  // 003648d4 vmulw.xyz vf29,vf22,vf31
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[23].u[0]) * cop(s.vf[31].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[23].u[1]) * cop(s.vf[31].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[23].u[2]) * cop(s.vf[31].u[3])); macclr(s, 3); s.vf[30].u[0] = r0; s.vf[30].u[1] = r1; s.vf[30].u[2] = r2; status(s); }  // 003648d8 vmulw.xyz vf30,vf23,vf31
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[21].u[0]) * cop(s.vf[21].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[21].u[1]) * cop(s.vf[21].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[21].u[2]) * cop(s.vf[21].u[3])); macclr(s, 3); s.vf[21].u[0] = r0; s.vf[21].u[1] = r1; s.vf[21].u[2] = r2; status(s); }  // 003648dc vmulw.xyz vf21,vf21,vf21
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[22].u[0]) * cop(s.vf[22].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[22].u[1]) * cop(s.vf[22].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[22].u[2]) * cop(s.vf[22].u[3])); macclr(s, 3); s.vf[22].u[0] = r0; s.vf[22].u[1] = r1; s.vf[22].u[2] = r2; status(s); }  // 003648e0 vmulw.xyz vf22,vf22,vf22
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[23].u[0]) * cop(s.vf[23].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[23].u[1]) * cop(s.vf[23].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[23].u[2]) * cop(s.vf[23].u[3])); macclr(s, 3); s.vf[23].u[0] = r0; s.vf[23].u[1] = r1; s.vf[23].u[2] = r2; status(s); }  // 003648e4 vmulw.xyz vf23,vf23,vf23
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[31])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[24]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vmul(a_, b_)); st4m<8>(s.vf[31], r_); }  // 003648cc vmulx.w vf31,vf31,vf24
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[21])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[31]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[28], r_); }  // 003648d0 vmulw.xyz vf28,vf21,vf31
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[22])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[31]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[29], r_); }  // 003648d4 vmulw.xyz vf29,vf22,vf31
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[23])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[31]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[30], r_); }  // 003648d8 vmulw.xyz vf30,vf23,vf31
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[21])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[21]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[21], r_); }  // 003648dc vmulw.xyz vf21,vf21,vf21
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[22])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[22]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[22], r_); }  // 003648e0 vmulw.xyz vf22,vf22,vf22
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[23])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[23]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[23], r_); }  // 003648e4 vmulw.xyz vf23,vf23,vf23
     ;  // 003648e8 nop 
 L_003648ec:;
     I_ANDI(c, 4, 9, 0xfu);  // 003648ec andi a0,t1,0xf
@@ -4468,34 +4477,34 @@ L_003648ec:;
     ;  // 00364920 nop 
     I_LQC2(c, 27, 11, 0);  // 00364924 lqc2 vf27,0x0(t3)
     ;  // 00364928 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[27].u[0]) * cop(s.vf[15].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[27].u[1]) * cop(s.vf[15].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[27].u[2]) * cop(s.vf[15].u[2])); macclr(s, 3); s.vf[27].u[0] = r0; s.vf[27].u[1] = r1; s.vf[27].u[2] = r2; status(s); }  // 0036492c vmul.xyz vf27,vf27,vf15
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = cop4(ld4(s.vf[15])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[27], r_); }  // 0036492c vmul.xyz vf27,vf27,vf15
     I_ADDI(c, 17, 31, 4096);  // 00364930 addi s1,ra,0x1000
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[1].u[0]) - cop(s.vf[26].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[1].u[1]) - cop(s.vf[26].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[1].u[2]) - cop(s.vf[26].u[2])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 00364934 vsub.xyz vf3,vf1,vf26
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(ld4(s.vf[26])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[3], r_); }  // 00364934 vsub.xyz vf3,vf1,vf26
     ;  // 00364938 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) + cop(s.vf[26].u[3])); s.vf[4].u[3] = r3; status(s); }  // 0036493c vadd.w vf4,vf1,vf26
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = cop4(ld4(s.vf[26])); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vadd(a_, b_)); st4m<8>(s.vf[4], r_); }  // 0036493c vadd.w vf4,vf1,vf26
     ;  // 00364940 nop 
     rc::cop2(c, 0x4bfa03bcu);  // 00364944 vdiv Q,vf0w,vf26w
     ;  // 00364948 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[3].u[0]) * cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) * cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[3].u[2]) * cop(s.vf[3].u[2])); macclr(s, 3); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; status(s); }  // 0036494c vmul.xyz vf3,vf3,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(ld4(s.vf[3])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[3], r_); }  // 0036494c vmul.xyz vf3,vf3,vf3
     ;  // 00364950 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[4].u[3]) * cop(s.vf[4].u[3])); s.vf[4].u[3] = r3; status(s); }  // 00364954 vmul.w vf4,vf4,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(ld4(s.vf[4])); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vmul(a_, b_)); st4m<8>(s.vf[4], r_); }  // 00364954 vmul.w vf4,vf4,vf4
     I_LHU(c, 22, 23, 56);  // 00364958 lhu s6,0x38(s7)
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.vf[3].u[1]) + cop(s.vf[3].u[0])); macclr(s, 2); macclr(s, 3); s.acc.u[1] = r1; status(s); }  // 0036495c vaddax.y ACC,vf3,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(s.acc, r_); }  // 0036495c vaddax.y ACC,vf3,vf3
     I_ADDI(c, 19, 31, 8192);  // 00364960 addi s3,ra,0x2000
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[25].u[1]) * cop(s.vf[3].u[2])); macclr(s, 2); macclr(s, 3); s.acc.u[1] = r1; status(s); }  // 00364964 vmaddaz.y ACC,vf25,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[3]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(c_, vmul(a_, b_))); st4m<2>(s.acc, r_); }  // 00364964 vmaddaz.y ACC,vf25,vf3
     ;  // 00364968 nop 
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) - cop(s.vf[25].u[1]) * cop(s.vf[4].u[3])); macclr(s, 2); macclr(s, 3); s.vf[3].u[1] = r1; status(s); }  // 0036496c vmsubw.y vf3,vf25,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(c_, vmul(a_, b_))); st4m<2>(s.vf[3], r_); }  // 0036496c vmsubw.y vf3,vf25,vf4
     ;  // 00364970 nop 
     { const VUState& s = rc::vu0_xfer(false); c.gpr[2].lo = (static_cast<uint64_t>(s.vf[3].u[1]) << 32) | s.vf[3].u[0]; c.gpr[2].hi = (static_cast<uint64_t>(s.vf[3].u[3]) << 32) | s.vf[3].u[2]; }  // 00364974 qmfc2 v0,vf3
     ;  // 00364978 nop 
     br = B_GEZ(c, 2);  // 0036497c bgez v0,0x00364b88 /00364980 nop
     ;
     if (br) { goto L_00364b88; }
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[0].u[0]) * cop(s.vf[0].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[0].u[1]) * cop(s.vf[0].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[0].u[2]) * cop(s.vf[0].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[0].u[3]) * cop(s.vf[0].u[0])); s.vf[1].u[0] = r0; s.vf[1].u[1] = r1; s.vf[1].u[2] = r2; s.vf[1].u[3] = r3; status(s); }  // 00364984 vmulx.xyzw vf1,vf0,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[1], r_); }  // 00364984 vmulx.xyzw vf1,vf0,vf0
     I_SLL(c, 1, 22, 2);  // 00364988 sll at,s6,0x2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[27].u[0]) * copf(s.q)); const uint32_t r1 = macw(s, 1, cop(s.vf[27].u[1]) * copf(s.q)); const uint32_t r2 = macw(s, 2, cop(s.vf[27].u[2]) * copf(s.q)); const uint32_t r3 = macw(s, 3, cop(s.vf[27].u[3]) * copf(s.q)); s.vf[27].u[0] = r0; s.vf[27].u[1] = r1; s.vf[27].u[2] = r2; s.vf[27].u[3] = r3; status(s); }  // 0036498c vmulq.xyzw vf27,vf27,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[27], r_); }  // 0036498c vmulq.xyzw vf27,vf27,Q
     I_ADD(c, 14, 19, 1);  // 00364990 add t6,s3,at
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[1].u[3]) + copf(s.q)); s.vf[24].u[3] = r3; status(s); }  // 00364994 vaddq.w vf24,vf1,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[1])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vadd(a_, b_)); st4m<8>(s.vf[24], r_); }  // 00364994 vaddq.w vf24,vf1,Q
     I_LD(c, 1, 17, 0);  // 00364998 ld at,0x0(s1)
     I_ADDI(c, 17, 17, 8);  // 0036499c addi s1,s1,0x8
     I_DSRL32(c, 2, 1, 16);  // 003649a0 dsrl32 v0,at,0x10
@@ -4511,18 +4520,18 @@ L_003648ec:;
     I_PSRAW(c, 1, 1, 16);  // 003649c8 psraw at,at,0x10
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[5].u[0] = static_cast<uint32_t>(g.lo); s.vf[5].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[5].u[2] = static_cast<uint32_t>(g.hi); s.vf[5].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003649cc qmtc2 at,vf5
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[5].u[0])) * 1.0f); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[5].u[1])) * 1.0f); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[5].u[2])) * 1.0f); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; }  // 003649d0 vitof0.xyz vf5,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[6].u[0]) * cop(s.vf[6].u[2])); const uint32_t r1 = macw(s, 1, cop(s.vf[6].u[1]) * cop(s.vf[6].u[2])); macclr(s, 2); macclr(s, 3); s.vf[6].u[0] = r0; s.vf[6].u[1] = r1; status(s); }  // 003649d4 vmulz.xy vf6,vf6,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[28].u[0]) * cop(s.vf[5].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[28].u[1]) * cop(s.vf[5].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[28].u[2]) * cop(s.vf[5].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[28].u[3]) * cop(s.vf[5].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003649d8 vmulax.xyzw ACC,vf28,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[29].u[0]) * cop(s.vf[5].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[29].u[1]) * cop(s.vf[5].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[29].u[2]) * cop(s.vf[5].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[29].u[3]) * cop(s.vf[5].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003649dc vmadday.xyzw ACC,vf29,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[30].u[0]) * cop(s.vf[5].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[30].u[1]) * cop(s.vf[5].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[30].u[2]) * cop(s.vf[5].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[30].u[3]) * cop(s.vf[5].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003649e0 vmaddaz.xyzw ACC,vf30,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[31].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[31].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[31].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[31].u[3]) * cop(s.vf[0].u[3])); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; s.vf[4].u[3] = r3; status(s); }  // 003649e4 vmaddw.xyzw vf4,vf31,vf0
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[17].u[0]) * cop(s.vf[6].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[17].u[1]) * cop(s.vf[6].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[17].u[2]) * cop(s.vf[6].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[17].u[3]) * cop(s.vf[6].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003649e8 vmulax.xyzw ACC,vf17,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[18].u[0]) * cop(s.vf[6].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[18].u[1]) * cop(s.vf[6].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[18].u[2]) * cop(s.vf[6].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[18].u[3]) * cop(s.vf[6].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 003649ec vmadday.xyzw ACC,vf18,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[19].u[0]) * cop(s.vf[6].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[19].u[1]) * cop(s.vf[6].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[19].u[2]) * cop(s.vf[6].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[19].u[3]) * cop(s.vf[6].u[3])); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; s.vf[2].u[2] = r2; s.vf[2].u[3] = r3; status(s); }  // 003649f0 vmaddw.xyzw vf2,vf19,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[26].u[0]) - cop(s.vf[4].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[26].u[1]) - cop(s.vf[4].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[26].u[2]) - cop(s.vf[4].u[2])); macclr(s, 3); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; status(s); }  // 003649f4 vsub.xyz vf5,vf26,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[5].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[5].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[5].u[2])); macclr(s, 3); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; status(s); }  // 003649f8 vmul.xyz vf4,vf5,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) + cop(s.vf[4].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 003649fc vadday.x ACC,vf4,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[25].u[0]) * cop(s.vf[4].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[4].u[0] = r0; status(s); }  // 00364a00 vmaddz.x vf4,vf25,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[6])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[6], r_); }  // 003649d4 vmulz.xy vf6,vf6,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[28])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 003649d8 vmulax.xyzw ACC,vf28,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[29])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003649dc vmadday.xyzw ACC,vf29,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[30])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003649e0 vmaddaz.xyzw ACC,vf30,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[31])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[4], r_); }  // 003649e4 vmaddw.xyzw vf4,vf31,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[17])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 003649e8 vmulax.xyzw ACC,vf17,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[18])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 003649ec vmadday.xyzw ACC,vf18,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[19])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[2], r_); }  // 003649f0 vmaddw.xyzw vf2,vf19,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(ld4(s.vf[4])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[5], r_); }  // 003649f4 vsub.xyz vf5,vf26,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(ld4(s.vf[5])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[4], r_); }  // 003649f8 vmul.xyz vf4,vf5,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.acc, r_); }  // 003649fc vadday.x ACC,vf4,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[4], r_); }  // 00364a00 vmaddz.x vf4,vf25,vf4
     rc::cop2(c, 0x4a04cbbeu);  // 00364a04 vrsqrt Q,vf25,vf4
     I_LD(c, 1, 17, 0);  // 00364a08 ld at,0x0(s1)
     I_ADDI(c, 17, 17, 8);  // 00364a0c addi s1,s1,0x8
@@ -4539,25 +4548,25 @@ L_003648ec:;
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[2]; s.vf[12].u[0] = static_cast<uint32_t>(g.lo); s.vf[12].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[12].u[2] = static_cast<uint32_t>(g.hi); s.vf[12].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00364a38 qmtc2 v0,vf12
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[7].u[0] = static_cast<uint32_t>(g.lo); s.vf[7].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[7].u[2] = static_cast<uint32_t>(g.hi); s.vf[7].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00364a3c qmtc2 at,vf7
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[7].u[0])) * 1.0f); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[7].u[1])) * 1.0f); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(s.vf[7].u[2])) * 1.0f); s.vf[7].u[0] = r0; s.vf[7].u[1] = r1; s.vf[7].u[2] = r2; }  // 00364a40 vitof0.xyz vf7,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[12].u[0]) * cop(s.vf[12].u[2])); const uint32_t r1 = macw(s, 1, cop(s.vf[12].u[1]) * cop(s.vf[12].u[2])); macclr(s, 2); macclr(s, 3); s.vf[12].u[0] = r0; s.vf[12].u[1] = r1; status(s); }  // 00364a44 vmulz.xy vf12,vf12,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[28].u[0]) * cop(s.vf[7].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[28].u[1]) * cop(s.vf[7].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[28].u[2]) * cop(s.vf[7].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[28].u[3]) * cop(s.vf[7].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00364a48 vmulax.xyzw ACC,vf28,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[29].u[0]) * cop(s.vf[7].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[29].u[1]) * cop(s.vf[7].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[29].u[2]) * cop(s.vf[7].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[29].u[3]) * cop(s.vf[7].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00364a4c vmadday.xyzw ACC,vf29,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[30].u[0]) * cop(s.vf[7].u[2])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[30].u[1]) * cop(s.vf[7].u[2])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[30].u[2]) * cop(s.vf[7].u[2])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[30].u[3]) * cop(s.vf[7].u[2])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00364a50 vmaddaz.xyzw ACC,vf30,vf7
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[31].u[0]) * cop(s.vf[0].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[31].u[1]) * cop(s.vf[0].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[31].u[2]) * cop(s.vf[0].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[31].u[3]) * cop(s.vf[0].u[3])); s.vf[3].u[0] = r0; s.vf[3].u[1] = r1; s.vf[3].u[2] = r2; s.vf[3].u[3] = r3; status(s); }  // 00364a54 vmaddw.xyzw vf3,vf31,vf0
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[4].u[0]) * copf(s.q)); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[4].u[0] = r0; status(s); }  // 00364a58 vmulq.x vf4,vf4,Q
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * copf(s.q)); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * copf(s.q)); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * copf(s.q)); const uint32_t r3 = macw(s, 3, cop(s.vf[5].u[3]) * copf(s.q)); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; s.vf[5].u[3] = r3; status(s); }  // 00364a5c vmulq.xyzw vf5,vf5,Q
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[26].u[3]) - cop(s.vf[4].u[0])); s.vf[4].u[3] = r3; status(s); }  // 00364a60 vsubx.w vf4,vf26,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[27].u[0]) * cop(s.vf[4].u[3])); const uint32_t r1 = macw(s, 1, cop(s.vf[27].u[1]) * cop(s.vf[4].u[3])); const uint32_t r2 = macw(s, 2, cop(s.vf[27].u[2]) * cop(s.vf[4].u[3])); macclr(s, 3); s.vf[8].u[0] = r0; s.vf[8].u[1] = r1; s.vf[8].u[2] = r2; status(s); }  // 00364a64 vmulw.xyz vf8,vf27,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; macclr(s, 0); macclr(s, 1); macclr(s, 2); const uint32_t r3 = macw(s, 3, cop(s.vf[24].u[3]) * cop(s.vf[4].u[3])); s.vf[6].u[3] = r3; status(s); }  // 00364a68 vmulw.w vf6,vf24,vf4
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) * cop(s.vf[2].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[5].u[1]) * cop(s.vf[2].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[5].u[2]) * cop(s.vf[2].u[2])); macclr(s, 3); s.vf[5].u[0] = r0; s.vf[5].u[1] = r1; s.vf[5].u[2] = r2; status(s); }  // 00364a6c vmul.xyz vf5,vf5,vf2
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) + cop(s.vf[5].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 00364a70 vadday.x ACC,vf5,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[25].u[0]) * cop(s.vf[5].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[5].u[0] = r0; status(s); }  // 00364a74 vmaddz.x vf5,vf25,vf5
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[5].u[0]) + cop(s.vf[6].u[3])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[11].u[0] = r0; status(s); }  // 00364a78 vaddw.x vf11,vf5,vf6
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[21].u[0]) * cop(s.vf[12].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[21].u[1]) * cop(s.vf[12].u[0])); const uint32_t r2 = macw(s, 2, cop(s.vf[21].u[2]) * cop(s.vf[12].u[0])); const uint32_t r3 = macw(s, 3, cop(s.vf[21].u[3]) * cop(s.vf[12].u[0])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00364a7c vmulax.xyzw ACC,vf21,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[22].u[0]) * cop(s.vf[12].u[1])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[22].u[1]) * cop(s.vf[12].u[1])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[22].u[2]) * cop(s.vf[12].u[1])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[22].u[3]) * cop(s.vf[12].u[1])); s.acc.u[0] = r0; s.acc.u[1] = r1; s.acc.u[2] = r2; s.acc.u[3] = r3; status(s); }  // 00364a80 vmadday.xyzw ACC,vf22,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[23].u[0]) * cop(s.vf[12].u[3])); const uint32_t r1 = macw(s, 1, cop(s.acc.u[1]) + cop(s.vf[23].u[1]) * cop(s.vf[12].u[3])); const uint32_t r2 = macw(s, 2, cop(s.acc.u[2]) + cop(s.vf[23].u[2]) * cop(s.vf[12].u[3])); const uint32_t r3 = macw(s, 3, cop(s.acc.u[3]) + cop(s.vf[23].u[3]) * cop(s.vf[12].u[3])); s.vf[4].u[0] = r0; s.vf[4].u[1] = r1; s.vf[4].u[2] = r2; s.vf[4].u[3] = r3; status(s); }  // 00364a84 vmaddw.xyzw vf4,vf23,vf12
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[26].u[0]) - cop(s.vf[3].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[26].u[1]) - cop(s.vf[3].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[26].u[2]) - cop(s.vf[3].u[2])); macclr(s, 3); s.vf[10].u[0] = r0; s.vf[10].u[1] = r1; s.vf[10].u[2] = r2; status(s); }  // 00364a88 vsub.xyz vf10,vf26,vf3
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[10].u[0]) * cop(s.vf[10].u[0])); const uint32_t r1 = macw(s, 1, cop(s.vf[10].u[1]) * cop(s.vf[10].u[1])); const uint32_t r2 = macw(s, 2, cop(s.vf[10].u[2]) * cop(s.vf[10].u[2])); macclr(s, 3); s.vf[9].u[0] = r0; s.vf[9].u[1] = r1; s.vf[9].u[2] = r2; status(s); }  // 00364a8c vmul.xyz vf9,vf10,vf10
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[12])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[12], r_); }  // 00364a44 vmulz.xy vf12,vf12,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[28])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00364a48 vmulax.xyzw ACC,vf28,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[29])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00364a4c vmadday.xyzw ACC,vf29,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[30])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[7]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00364a50 vmaddaz.xyzw ACC,vf30,vf7
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[31])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[3], r_); }  // 00364a54 vmaddw.xyzw vf3,vf31,vf0
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[4])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(s.vf[4], r_); }  // 00364a58 vmulq.x vf4,vf4,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[5], r_); }  // 00364a5c vmulq.xyzw vf5,vf5,Q
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(s.vf[4], r_); }  // 00364a60 vsubx.w vf4,vf26,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[27])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[8], r_); }  // 00364a64 vmulw.xyz vf8,vf27,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[24])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vmul(a_, b_)); st4m<8>(s.vf[6], r_); }  // 00364a68 vmulw.w vf6,vf24,vf4
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(ld4(s.vf[2])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[5], r_); }  // 00364a6c vmul.xyz vf5,vf5,vf2
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.acc, r_); }  // 00364a70 vadday.x ACC,vf5,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[5]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[5], r_); }  // 00364a74 vmaddz.x vf5,vf25,vf5
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[5])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[6]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.vf[11], r_); }  // 00364a78 vaddw.x vf11,vf5,vf6
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[21])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.acc, r_); }  // 00364a7c vmulax.xyzw ACC,vf21,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[22])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 1)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.acc, r_); }  // 00364a80 vmadday.xyzw ACC,vf22,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[23])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[12]), 3)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(s.vf[4], r_); }  // 00364a84 vmaddw.xyzw vf4,vf23,vf12
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[26])); const I4 b_ = cop4(ld4(s.vf[3])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(s.vf[10], r_); }  // 00364a88 vsub.xyz vf10,vf26,vf3
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[10])); const I4 b_ = cop4(ld4(s.vf[10])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(s.vf[9], r_); }  // 00364a8c vmul.xyz vf9,vf10,vf10
     I_LD(c, 1, 17, 0);  // 00364a90 ld at,0x0(s1)
     I_ADDI(c, 17, 17, 8);  // 00364a94 addi s1,s1,0x8
     I_DSRL32(c, 2, 1, 16);  // 00364a98 dsrl32 v0,at,0x10
@@ -4570,8 +4579,8 @@ L_003648ec:;
     I_PCPYLD(c, 2, 2, 8);  // 00364ab4 pcpyld v0,v0,t0
     I_PEXTLH(c, 1, 1, 0);  // 00364ab8 pextlh at,at,zero
     I_PSRAW(c, 1, 1, 16);  // 00364abc psraw at,at,0x10
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.vf[9].u[0]) + cop(s.vf[9].u[1])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.acc.u[0] = r0; status(s); }  // 00364ac0 vadday.x ACC,vf9,vf9
-    { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = macw(s, 0, cop(s.acc.u[0]) + cop(s.vf[25].u[0]) * cop(s.vf[9].u[2])); macclr(s, 1); macclr(s, 2); macclr(s, 3); s.vf[9].u[0] = r0; status(s); }  // 00364ac4 vmaddz.x vf9,vf25,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[9])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(s.acc, r_); }  // 00364ac0 vadday.x ACC,vf9,vf9
+    { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[25])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[9]), 2)); const I4 c_ = cop4(ld4(s.acc)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(s.vf[9], r_); }  // 00364ac4 vmaddz.x vf9,vf25,vf9
 L_00364ac8:;
     I_LD(c, 3, 17, 0);  // 00364ac8 ld v1,0x0(s1)
     ;  // 00364acc nop 
@@ -4579,7 +4588,7 @@ L_00364ac8:;
     I_ADDI(c, 17, 17, 8);  // 00364ad4 addi s1,s1,0x8
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[5].u[0] = static_cast<uint32_t>(g.lo); s.vf[5].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[5].u[2] = static_cast<uint32_t>(g.hi); s.vf[5].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00364ad8 qmtc2 at,vf5
     I_DSRL32(c, 2, 3, 16);  // 00364adc dsrl32 v0,v1,0x10
-    rc::vcallms(c, 0xb0u);  // 00364ae0 vcallms 0xb0
+    tie_light_vcallms(c, 0xb0u);  // 00364ae0 vcallms 0xb0
     ;  // 00364ae4 nop 
     I_PEXTLB(c, 2, 12, 2);  // 00364ae8 pextlb v0,t4,v0
     (void)rc::vu0_xfer(false);  // 00364aec qmtc2 zero,vf0
@@ -5169,5 +5178,1075 @@ void world_tie_register() {
     register_copies([](const ImageTable& t) { return t.f.world_tie_lighting; }, world_tie_lighting, "world_tie_lighting");
     register_copies([](const ImageTable& t) { return t.f.world_tie_end; }, world_tie_end, "world_tie_end");
 }
+// ---- tools/recomp/promote_vu.py: the functions below are made from the ones above it; do not edit ----
+
+void world_tie_cull_vp(Ctx& c) {
+    VUState& VS = rc::vu0_xfer(false);
+    VUVector VP[33];
+    vp_load(VS, VP);
+    world_lod_tie_begin();  // (host: the level of detail, world_lod.cpp)
+    const ImageTable& t = image_row("world_tie_cull");
+    const ImageTable::Globals& G = t.g;
+    (void)G;
+    const uint32_t F = t.f.world_tie_cull;
+    bool br = false; (void)br;
+    I_LUI(c, 1, 0x7000u);  // 003611f8 lui at,0x7000
+    I_SD(c, 31, 1, 16376);  // 003611fc sd ra,0x3ff8(at)
+    I_SD(c, 30, 1, 16368);  // 00361200 sd s8,0x3ff0(at)
+    I_SD(c, 29, 1, 16360);  // 00361204 sd sp,0x3fe8(at)
+    I_SD(c, 23, 1, 16352);  // 00361208 sd s7,0x3fe0(at)
+    I_SD(c, 22, 1, 16344);  // 0036120c sd s6,0x3fd8(at)
+    I_SD(c, 21, 1, 16336);  // 00361210 sd s5,0x3fd0(at)
+    I_SD(c, 20, 1, 16328);  // 00361214 sd s4,0x3fc8(at)
+    I_SD(c, 19, 1, 16320);  // 00361218 sd s3,0x3fc0(at)
+    I_SD(c, 18, 1, 16312);  // 0036121c sd s2,0x3fb8(at)
+    I_SD(c, 17, 1, 16304);  // 00361220 sd s1,0x3fb0(at)
+    I_SD(c, 16, 1, 16296);  // 00361224 sd s0,0x3fa8(at)
+    I_LW(c, 1, 28, static_cast<int32_t>(G.tie_class_n - t.gp));  // 00361228 lw at,0x3be0(gp)
+    c.set32(2, static_cast<int32_t>(hi(G.tie_end_queue)));  // 0036122c lui v0,0x22
+    I_ADDIU(c, 2, 2, lo(G.tie_end_queue));  // 00361230 addiu v0,v0,0x6e00
+    I_LUI(c, 31, 0x7000u);  // 00361234 lui ra,0x7000
+    I_LW(c, 3, 28, static_cast<int32_t>(G.tie_inst_data - t.gp));  // 00361238 lw v1,0x3bec(gp)
+    I_SW(c, 1, 31, 16256);  // 0036123c sw at,0x3f80(ra)
+    I_SW(c, 2, 31, 16260);  // 00361240 sw v0,0x3f84(ra)
+    I_SW(c, 3, 31, 16264);  // 00361244 sw v1,0x3f88(ra)
+    I_ADDI(c, 1, 31, 8192);  // 00361248 addi at,ra,0x2000
+    I_ADDI(c, 2, 31, 6144);  // 0036124c addi v0,ra,0x1800
+    I_ADDI(c, 3, 31, 13312);  // 00361250 addi v1,ra,0x3400
+    I_ADDI(c, 4, 31, 14336);  // 00361254 addi a0,ra,0x3800
+    I_ADDI(c, 5, 31, 12288);  // 00361258 addi a1,ra,0x3000
+    I_ADDI(c, 6, 31, 2048);  // 0036125c addi a2,ra,0x800
+    I_SW(c, 1, 31, 16268);  // 00361260 sw at,0x3f8c(ra)
+    I_SW(c, 2, 31, 16272);  // 00361264 sw v0,0x3f90(ra)
+    I_SW(c, 3, 31, 16276);  // 00361268 sw v1,0x3f94(ra)
+    I_SW(c, 4, 31, 16280);  // 0036126c sw a0,0x3f98(ra)
+    I_SW(c, 5, 31, 16288);  // 00361270 sw a1,0x3fa0(ra)
+    I_SW(c, 6, 31, 16284);  // 00361274 sw a2,0x3f9c(ra)
+    I_LW(c, 17, 28, static_cast<int32_t>(G.tie_word_c1c - t.gp));  // 00361278 lw s1,0x3c2c(gp)
+    I_ADDI(c, 24, 0, 0);  // 0036127c addi t8,zero,0x0
+    I_LW(c, 30, 28, static_cast<int32_t>(G.packet_cursor - t.gp));  // 00361280 lw s8,0x3cd8(gp)
+    I_ADDI(c, 29, 31, 0);  // 00361284 addi sp,ra,0x0
+    I_SRL(c, 17, 17, 4);  // 00361288 srl s1,s1,0x4
+    ;  // 0036128c nop 
+    I_ADDI(c, 2, 31, 15360);  // 00361290 addi v0,ra,0x3c00
+    c.set32(1, static_cast<int32_t>(hi(G.zone_masks)));  // 00361294 lui at,0x1c
+    I_ADDIU(c, 1, 1, lo(G.zone_masks));  // 00361298 addiu at,at,-0x8c0
+    I_ADDI(c, 3, 2, 128);  // 0036129c addi v1,v0,0x80
+L_003612a0:;
+    I_LQ(c, 4, 1, 0);  // 003612a0 lq a0,0x0(at)
+    I_LQ(c, 5, 1, 16);  // 003612a4 lq a1,0x10(at)
+    I_SQ(c, 4, 2, 0);  // 003612a8 sq a0,0x0(v0)
+    I_ADDI(c, 1, 1, 32);  // 003612ac addi at,at,0x20
+    I_SQ(c, 5, 2, 16);  // 003612b0 sq a1,0x10(v0)
+    I_ADDI(c, 2, 2, 32);  // 003612b4 addi v0,v0,0x20
+    br = B_NE(c, 2, 3);  // 003612b8 bne v0,v1,0x003612a0 /003612bc nop
+    ;
+    if (br) { goto L_003612a0; }
+    I_ADDI(c, 2, 31, 15616);  // 003612c0 addi v0,ra,0x3d00
+    c.set32(1, static_cast<int32_t>(hi(G.world_spr_tab)));  // 003612c4 lui at,0x29
+    I_ADDIU(c, 1, 1, lo(G.world_spr_tab));  // 003612c8 addiu at,at,-0x1740
+    I_ADDI(c, 3, 2, 256);  // 003612cc addi v1,v0,0x100
+L_003612d0:;
+    I_LQ(c, 4, 1, 0);  // 003612d0 lq a0,0x0(at)
+    I_LQ(c, 5, 1, 16);  // 003612d4 lq a1,0x10(at)
+    I_SQ(c, 4, 2, 0);  // 003612d8 sq a0,0x0(v0)
+    I_ADDI(c, 1, 1, 32);  // 003612dc addi at,at,0x20
+    I_SQ(c, 5, 2, 16);  // 003612e0 sq a1,0x10(v0)
+    I_ADDI(c, 2, 2, 32);  // 003612e4 addi v0,v0,0x20
+    br = B_NE(c, 2, 3);  // 003612e8 bne v0,v1,0x003612d0 /003612ec nop
+    ;
+    if (br) { goto L_003612d0; }
+    I_LW(c, 2, 28, static_cast<int32_t>(G.frame_counter - t.gp));  // 003612f0 lw v0,0x2fa8(gp)
+    c.set32(1, static_cast<int32_t>(hi(G.world_spr_consts)));  // 003612f4 lui at,0x1b
+    I_ADDIU(c, 1, 1, lo(G.world_spr_consts));  // 003612f8 addiu at,at,-0x2dd0
+    I_SW(c, 2, 31, 15904);  // 003612fc sw v0,0x3e20(ra)
+    I_LQ(c, 2, 1, 0);  // 00361300 lq v0,0x0(at)
+    I_LQ(c, 3, 1, 16);  // 00361304 lq v1,0x10(at)
+    I_SQ(c, 2, 31, 15872);  // 00361308 sq v0,0x3e00(ra)
+    I_SQ(c, 3, 31, 15888);  // 0036130c sq v1,0x3e10(ra)
+    I_LUI(c, 2, 0x4480u);  // 00361310 lui v0,0x4480
+    c.set32(1, static_cast<int32_t>(hi(G.camera)));  // 00361314 lui at,0x1c
+    I_ADDIU(c, 1, 1, lo(G.camera));  // 00361318 addiu at,at,-0x6c80
+    { VUState& s = VS; const u128 g = c.gpr[2]; VP[1].u[0] = static_cast<uint32_t>(g.lo); VP[1].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[1].u[2] = static_cast<uint32_t>(g.hi); VP[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0036131c qmtc2 v0,vf1
+    vp_lqc2(c, VP, 24, 1, 320);  // 00361320 lqc2 vf24,0x140(at)
+    vp_lqc2(c, VP, 25, 1, 0);  // 00361324 lqc2 vf25,0x0(at)
+    vp_lqc2(c, VP, 26, 1, 16);  // 00361328 lqc2 vf26,0x10(at)
+    vp_lqc2(c, VP, 27, 1, 32);  // 0036132c lqc2 vf27,0x20(at)
+    vp_lqc2(c, VP, 28, 1, 128);  // 00361330 lqc2 vf28,0x80(at)
+    vp_lqc2(c, VP, 29, 1, 144);  // 00361334 lqc2 vf29,0x90(at)
+    vp_lqc2(c, VP, 30, 1, 160);  // 00361338 lqc2 vf30,0xa0(at)
+    vp_lqc2(c, VP, 31, 1, 176);  // 0036133c lqc2 vf31,0xb0(at)
+    vp_lqc2(c, VP, 12, 1, 256);  // 00361340 lqc2 vf12,0x100(at)
+    vp_lqc2(c, VP, 13, 1, 272);  // 00361344 lqc2 vf13,0x110(at)
+    vp_lqc2(c, VP, 14, 1, 288);  // 00361348 lqc2 vf14,0x120(at)
+    vp_lqc2(c, VP, 15, 1, 304);  // 0036134c lqc2 vf15,0x130(at)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vmul(a_, b_)); st4m<8>(VP[24], r_); }  // 00361350 vmulx.w vf24,vf0,vf1
+    ;  // 00361354 nop 
+    vp_lqc2(c, VP, 1, 1, 192);  // 00361358 lqc2 vf1,0xc0(at)
+    vp_lqc2(c, VP, 2, 1, 208);  // 0036135c lqc2 vf2,0xd0(at)
+    vp_lqc2(c, VP, 3, 1, 224);  // 00361360 lqc2 vf3,0xe0(at)
+    vp_lqc2(c, VP, 4, 1, 240);  // 00361364 lqc2 vf4,0xf0(at)
+    vp_sqc2(c, VP, 1, 31, 16192);  // 00361368 sqc2 vf1,0x3f40(ra)
+    vp_sqc2(c, VP, 2, 31, 16208);  // 0036136c sqc2 vf2,0x3f50(ra)
+    vp_sqc2(c, VP, 3, 31, 16224);  // 00361370 sqc2 vf3,0x3f60(ra)
+    vp_sqc2(c, VP, 4, 31, 16240);  // 00361374 sqc2 vf4,0x3f70(ra)
+    c.set32(1, static_cast<int32_t>(hi(G.projection)));  // 00361378 lui at,0x1c
+    I_ADDIU(c, 1, 1, lo(G.projection));  // 0036137c addiu at,at,-0x2640
+    vp_lqc2(c, VP, 18, 1, 544);  // 00361380 lqc2 vf18,0x220(at)
+    vp_lqc2(c, VP, 19, 1, 160);  // 00361384 lqc2 vf19,0xa0(at)
+    vp_lqc2(c, VP, 20, 1, 176);  // 00361388 lqc2 vf20,0xb0(at)
+    vp_lqc2(c, VP, 22, 1, 480);  // 0036138c lqc2 vf22,0x1e0(at)
+    vp_lqc2(c, VP, 23, 1, 496);  // 00361390 lqc2 vf23,0x1f0(at)
+    I_LUI(c, 1, 0x3a80u);  // 00361394 lui at,0x3a80
+    { VUState& s = VS; const u128 g = c.gpr[1]; VP[1].u[0] = static_cast<uint32_t>(g.lo); VP[1].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[1].u[2] = static_cast<uint32_t>(g.hi); VP[1].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00361398 qmtc2 at,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[19])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[19], r_); }  // 0036139c vmulx.xy vf19,vf19,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[23])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[23], r_); }  // 003613a0 vmulx.xy vf23,vf23,vf1
+    vp_lqc2(c, VP, 21, 28, static_cast<int32_t>(G.tie_cull_vec - t.gp));  // 003613a4 lqc2 vf21,-0x1c10(gp)
+    I_SQ(c, 0, 29, 0);  // 003613a8 sq zero,0x0(sp)
+    c.set32(2, static_cast<int32_t>(hi(G.tie_vu1_size)));  // 003613ac lui v0,0x11
+    I_ADDIU(c, 2, 2, lo(G.tie_vu1_size));  // 003613b0 addiu v0,v0,-0x70f0
+    c.set32(1, static_cast<int32_t>(hi(G.tie_vu1)));  // 003613b4 lui at,0x11
+    I_ADDIU(c, 1, 1, lo(G.tie_vu1));  // 003613b8 addiu at,at,-0x70e0
+    I_LW(c, 2, 2, 0);  // 003613bc lw v0,0x0(v0)
+    I_SW(c, 1, 29, 4);  // 003613c0 sw at,0x4(sp)
+    I_LUI(c, 1, 0x3000u);  // 003613c4 lui at,0x3000
+    I_SW(c, 1, 29, 0);  // 003613c8 sw at,0x0(sp)
+    I_ADDI(c, 30, 30, 16);  // 003613cc addi s8,s8,0x10
+    I_SH(c, 2, 29, 0);  // 003613d0 sh v0,0x0(sp)
+    I_ADDI(c, 29, 29, 16);  // 003613d4 addi sp,sp,0x10
+    c.set32(1, static_cast<int32_t>(hi(G.tie_depth)));  // 003613d8 lui at,0x29
+    I_ADDIU(c, 1, 1, lo(G.tie_depth));  // 003613dc addiu at,at,-0x2e70
+    I_LQ(c, 2, 1, 0);  // 003613e0 lq v0,0x0(at)
+    I_LQ(c, 3, 1, 16);  // 003613e4 lq v1,0x10(at)
+    I_LQ(c, 4, 1, 32);  // 003613e8 lq a0,0x20(at)
+    I_LQ(c, 5, 1, 48);  // 003613ec lq a1,0x30(at)
+    I_LQ(c, 6, 1, 64);  // 003613f0 lq a2,0x40(at)
+    I_LQ(c, 7, 1, 80);  // 003613f4 lq a3,0x50(at)
+    I_SQ(c, 2, 29, 0);  // 003613f8 sq v0,0x0(sp)
+    I_SQ(c, 3, 29, 16);  // 003613fc sq v1,0x10(sp)
+    I_SQ(c, 4, 29, 32);  // 00361400 sq a0,0x20(sp)
+    I_SQ(c, 5, 29, 48);  // 00361404 sq a1,0x30(sp)
+    I_SQ(c, 6, 29, 64);  // 00361408 sq a2,0x40(sp)
+    I_SQ(c, 7, 29, 80);  // 0036140c sq a3,0x50(sp)
+    I_ADDI(c, 29, 29, 96);  // 00361410 addi sp,sp,0x60
+    I_ADDI(c, 30, 30, 96);  // 00361414 addi s8,s8,0x60
+    I_SW(c, 30, 31, 16292);  // 00361418 sw s8,0x3fa4(ra)
+    I_ADDI(c, 30, 30, 16);  // 0036141c addi s8,s8,0x10
+    I_SW(c, 30, 28, static_cast<int32_t>(G.tie_word_be8 - t.gp));  // 00361420 sw s8,0x3bf8(gp)
+    I_ADDI(c, 29, 29, 16);  // 00361424 addi sp,sp,0x10
+    I_ADDI(c, 12, 0, 1023);  // 00361428 addi t4,zero,0x3ff
+    ;  // 0036142c nop 
+L_00361430:;
+    I_LW(c, 1, 31, 16256);  // 00361430 lw at,0x3f80(ra)
+    I_LW(c, 2, 31, 16260);  // 00361434 lw v0,0x3f84(ra)
+    br = B_EQ(c, 1, 0);  // 00361438 beq at,zero,0x00361e50 /0036143c addi at,at,-0x1
+    I_ADDI(c, 1, 1, -1);
+    if (br) { goto L_00361e50; }
+    I_LW(c, 16, 2, 0);  // 00361440 lw s0,0x0(v0)
+    I_ADDI(c, 2, 2, 4);  // 00361444 addi v0,v0,0x4
+    I_SW(c, 1, 31, 16256);  // 00361448 sw at,0x3f80(ra)
+    I_SW(c, 2, 31, 16260);  // 0036144c sw v0,0x3f84(ra)
+    I_LHU(c, 1, 16, 60);  // 00361450 lhu at,0x3c(s0)
+    I_LUI(c, 2, 0x5000u);  // 00361454 lui v0,0x5000
+    { VUState& s = VS; const u128 g = c.gpr[2]; VP[17].u[0] = static_cast<uint32_t>(g.lo); VP[17].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[17].u[2] = static_cast<uint32_t>(g.hi); VP[17].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00361458 qmtc2 v0,vf17
+    I_ADDI(c, 11, 0, 0);  // 0036145c addi t3,zero,0x0
+    I_LW(c, 22, 16, 32);  // 00361460 lw s6,0x20(s0)
+    I_ANDI(c, 2, 1, 0x9u);  // 00361464 andi v0,at,0x9
+    I_LHU(c, 23, 16, 62);  // 00361468 lhu s7,0x3e(s0)
+    I_ANDI(c, 13, 1, 0x6u);  // 0036146c andi t5,at,0x6
+    br = B_NE(c, 2, 0);  // 00361470 bne v0,zero,0x00361d60 /00361474 lqc2 vf16,0x10(s0)
+    vp_lqc2(c, VP, 16, 16, 16);
+    if (br) { goto L_00361d60; }
+    { vp_store(VS, VP); world_lod_tie_class(c); vp_load(VS, VP); }  // (host: the class's LOD distances scaled, world_lod.cpp)
+    I_DADDU(c, 18, 0, 0);  // 00361478 move s2,zero
+    I_DADDU(c, 19, 0, 0);  // 0036147c move s3,zero
+    I_DADDU(c, 20, 0, 0);  // 00361480 move s4,zero
+    I_ADDI(c, 21, 31, 4096);  // 00361484 addi s5,ra,0x1000
+    I_ADDI(c, 22, 22, -32);  // 00361488 addi s6,s6,-0x20
+    I_SLL(c, 23, 23, 5);  // 0036148c sll s7,s7,0x5
+    I_ADD(c, 23, 23, 22);  // 00361490 add s7,s7,s6
+    I_SRL(c, 13, 13, 1);  // 00361494 srl t5,t5,0x1
+    br = B_EQ(c, 22, 23);  // 00361498 beq s6,s7,0x00361d60 /0036149c nop
+    ;
+    if (br) { goto L_00361d60; }
+L_003614a0:;
+    br = B_EQ(c, 22, 23);  // 003614a0 beq s6,s7,0x00361d60 /003614a4 lbu v0,0x3c(s6)
+    I_LBU(c, 2, 22, 60);
+    if (br) { goto L_00361d60; }
+    vp_lqc2(c, VP, 1, 22, 32);  // 003614a8 lqc2 vf1,0x20(s6)
+    I_ADDI(c, 22, 22, 32);  // 003614ac addi s6,s6,0x20
+    I_PMINW(c, 2, 2, 17);  // 003614b0 pminw v0,v0,s1
+    world_lod_tie_inst(c);  // (host: the instance's draw distance scaled)
+    I_LBU(c, 1, 22, 17);  // 003614b4 lbu at,0x11(s6)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(ld4(VP[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(VP[2], r_); }  // 003614b8 vsub.xyz vf2,vf1,vf24
+    I_DSLL32(c, 2, 2, 4);  // 003614bc dsll32 v0,v0,0x4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[3], r_); }  // 003614c0 vaddw.x vf3,vf0,vf1
+    I_LBU(c, 3, 22, 16);  // 003614c4 lbu v1,0x10(s6)
+    { VUState& s = VS; const u128 g = c.gpr[2]; VP[4].u[0] = static_cast<uint32_t>(g.lo); VP[4].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[4].u[2] = static_cast<uint32_t>(g.hi); VP[4].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003614c8 qmtc2 v0,vf4
+    I_ADD(c, 1, 1, 31);  // 003614cc add at,at,ra
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(VP[3], r_); }  // 003614d0 vsubw.y vf3,vf0,vf1
+    I_LBU(c, 1, 1, 15360);  // 003614d4 lbu at,0x3c00(at)
+    { VUState& s = VS; using namespace vun; const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(VP[4].u[1])) * 1.0f); VP[4].u[1] = r1; }  // 003614d8 vitof0.y vf4,vf4
+    I_LHU(c, 25, 22, 18);  // 003614dc lhu t9,0x12(s6)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[25])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 003614e0 vmulax.xyz ACC,vf25,vf2
+    ;  // 003614e4 pref 0x0,0x40(s6)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[26])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 003614e8 vmadday.xyz ACC,vf26,vf2
+    I_AND(c, 1, 1, 3);  // 003614ec and at,at,v1
+    br = B_EQ(c, 1, 0);  // 003614f0 beq at,zero,0x003614a0 /003614f4 vmaddz.xyz vf2,vf27,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[27])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[2], r_); }
+    if (br) { goto L_003614a0; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[22])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[8], r_); }  // 003614f8 vmulw.xy vf8,vf22,vf1
+    I_LW(c, 1, 31, 16264);  // 003614fc lw at,0x3f88(ra)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(VP[19], r_); }  // 00361500 vsubw.y vf19,vf4,vf1
+    I_SLL(c, 15, 25, 6);  // 00361504 sll t7,t9,0x6
+    I_ADD(c, 15, 15, 1);  // 00361508 add t7,t7,at
+    I_ADDI(c, 14, 0, 1);  // 0036150c addi t6,zero,0x1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(a_, b_)); st4m<3>(VP[1], r_); }  // 00361510 vaddz.xy vf1,vf3,vf2
+    I_ADDI(c, 1, 31, 6144);  // 00361514 addi at,ra,0x1800
+    br = B_EQ(c, 1, 21);  // 00361518 beq at,s5,0x003614a0 /0036151c vmulz.xy vf5,vf20,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[20])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[5], r_); }
+    if (br) { goto L_003614a0; }
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = (VP[2].u[0] & 0x7fffffffu); const uint32_t r1 = (VP[2].u[1] & 0x7fffffffu); VP[2].u[0] = r0; VP[2].u[1] = r1; }  // 00361520 vabs.xy vf2,vf2
+    I_LBU(c, 1, 22, 30);  // 00361524 lbu at,0x1e(s6)
+    br = B_LEZ(c, 12);  // 00361528 blez t4,0x003614a0 /0036152c nop
+    ;
+    if (br) { goto L_003614a0; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[19])); const I4 b_ = cop4(ld4(VP[1])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(VP[3], r_); }  // 00361530 vsub.xy vf3,vf19,vf1
+    I_ANDI(c, 1, 1, 0x4u);  // 00361534 andi at,at,0x4
+    br = B_NE(c, 1, 0);  // 00361538 bne at,zero,0x003614a0 /0036153c vsub.xy vf4,vf1,vf23
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(ld4(VP[23])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(VP[4], r_); }
+    if (br) { goto L_003614a0; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(ld4(VP[8])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(VP[6], r_); }  // 00361540 vsub.xy vf6,vf2,vf8
+    ;  // 00361544 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(ld4(VP[8])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(a_, b_)); st4m<3>(VP[8], r_); }  // 00361548 vadd.xy vf8,vf2,vf8
+    ;  // 0036154c nop 
+    { VUState& s = VS; using namespace vun; const uint32_t r2 = fmax_u(VP[0].u[2], VP[2].u[2]); VP[1].u[2] = r2; }  // 00361550 vmax.z vf1,vf0,vf2
+    ;  // 00361554 nop 
+    { const VUState& s = VS; c.gpr[1].lo = (static_cast<uint64_t>(VP[3].u[1]) << 32) | VP[3].u[0]; c.gpr[1].hi = (static_cast<uint64_t>(VP[3].u[3]) << 32) | VP[3].u[2]; }  // 00361558 qmfc2 at,vf3
+    ;  // 0036155c nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(ld4(VP[6])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(VP[7], r_); }  // 00361560 vsub.xy vf7,vf5,vf6
+    I_LUI(c, 5, 0x4000u);  // 00361564 lui a1,0x4000
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(ld4(VP[8])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(VP[8], r_); }  // 00361568 vsub.xy vf8,vf5,vf8
+    I_DSLL32(c, 2, 1, 0);  // 0036156c dsll32 v0,at,0x0
+    br = B_LTZ(c, 1);  // 00361570 bltz at,0x003614a0 /00361574 qmfc2 a0,vf4
+    { const VUState& s = VS; c.gpr[4].lo = (static_cast<uint64_t>(VP[4].u[1]) << 32) | VP[4].u[0]; c.gpr[4].hi = (static_cast<uint64_t>(VP[4].u[3]) << 32) | VP[4].u[2]; }
+    if (br) { goto L_003614a0; }
+    br = B_GEZ(c, 2);  // 00361578 bgez v0,0x003614a0 /0036157c vmr32.xy vf1,vf1
+    { VUState& s = VS; const uint32_t f[4] = {VP[1].u[0], VP[1].u[1], VP[1].u[2], VP[1].u[3]}; VP[1].u[0] = f[1]; VP[1].u[1] = f[2]; }
+    if (br) { goto L_003614a0; }
+    { VUState& s = VS; using namespace vun; const uint32_t r1 = ftoi(VP[3].u[1], 16.0f); VP[19].u[1] = r1; }  // 00361580 vftoi4.y vf19,vf3
+    ;  // 00361584 nop 
+    { const VUState& s = VS; c.gpr[2].lo = (static_cast<uint64_t>(VP[7].u[1]) << 32) | VP[7].u[0]; c.gpr[2].hi = (static_cast<uint64_t>(VP[7].u[3]) << 32) | VP[7].u[2]; }  // 00361588 qmfc2 v0,vf7
+    I_DADDU(c, 5, 5, 5);  // 0036158c daddu a1,a1,a1
+    { const VUState& s = VS; c.gpr[3].lo = (static_cast<uint64_t>(VP[8].u[1]) << 32) | VP[8].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(VP[8].u[3]) << 32) | VP[8].u[2]; }  // 00361590 qmfc2 v1,vf8
+    I_XOR(c, 4, 4, 5);  // 00361594 xor a0,a0,a1
+    br = B_LTZ(c, 2);  // 00361598 bltz v0,0x003614a0 /0036159c dsll32 v0,v0,0x0
+    I_DSLL32(c, 2, 2, 0);
+    if (br) { goto L_003614a0; }
+    br = B_LTZ(c, 2);  // 003615a0 bltz v0,0x003614a0 /003615a4 or v1,v1,a0
+    I_OR(c, 3, 3, 4);
+    if (br) { goto L_003614a0; }
+    br = B_LTZ(c, 3);  // 003615a8 bltz v1,0x00361a78 /003615ac dsll32 v1,v1,0x0
+    I_DSLL32(c, 3, 3, 0);
+    if (br) { goto L_00361a78; }
+    br = B_LTZ(c, 3);  // 003615b0 bltz v1,0x00361a78 /003615b4 nop
+    ;
+    if (br) { goto L_00361a78; }
+L_003615b8:;
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[16])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(VP[2], r_); }  // 003615b8 vsuby.xyz vf2,vf16,vf1
+    ;  // 003615bc pref 0x0,0x0(t7)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[3], r_); }  // 003615c0 vmulw.x vf3,vf1,vf24
+    I_LBU(c, 1, 22, 30);  // 003615c4 lbu at,0x1e(s6)
+    { vp_store(VS, VP); rc::cop2(c, 0x4a9202bcu); vp_load(VS, VP); }  // 003615c8 vadda.y ACC,vf0,vf18
+    I_LHU(c, 2, 22, 26);  // 003615cc lhu v0,0x1a(s6)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[18]), 0)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(c_, vmul(a_, b_))); st4m<2>(VP[4], r_); }  // 003615d0 vmaddx.y vf4,vf1,vf18
+    I_ANDI(c, 1, 1, 0x1u);  // 003615d4 andi at,at,0x1
+    br = B_NE(c, 1, 0);  // 003615d8 bne at,zero,0x003615e8 /003615dc ori v1,zero,0xffff
+    I_ORI(c, 3, 0, 0xffffu);
+    if (br) { goto L_003615e8; }
+    br = B_EQ(c, 2, 3);  // 003615e0 beq v0,v1,0x00361608 /003615e4 nop
+    ;
+    if (br) { goto L_00361608; }
+L_003615e8:;
+    I_LW(c, 1, 31, 16276);  // 003615e8 lw at,0x3f94(ra)
+    ;  // 003615ec nop 
+    I_ADDI(c, 2, 31, 14334);  // 003615f0 addi v0,ra,0x37fe
+    ;  // 003615f4 nop 
+    br = B_EQ(c, 1, 2);  // 003615f8 beq at,v0,0x00361608 /003615fc addi v0,at,0x2
+    I_ADDI(c, 2, 1, 2);
+    if (br) { goto L_00361608; }
+    I_SH(c, 25, 1, 0);  // 00361600 sh t9,0x0(at)
+    I_SW(c, 2, 31, 16276);  // 00361604 sw v0,0x3f94(ra)
+L_00361608:;
+    { const VUState& s = VS; c.gpr[2].lo = (static_cast<uint64_t>(VP[2].u[1]) << 32) | VP[2].u[0]; c.gpr[2].hi = (static_cast<uint64_t>(VP[2].u[3]) << 32) | VP[2].u[2]; }  // 00361608 qmfc2 v0,vf2
+    I_ADDI(c, 12, 12, -1);  // 0036160c addi t4,t4,-0x1
+    I_LBU(c, 5, 22, 31);  // 00361610 lbu a1,0x1f(s6)
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = fmin_u(VP[3].u[0], VP[17].u[0]); VP[17].u[0] = r0; }  // 00361614 vmini.x vf17,vf3,vf17
+    { const VUState& s = VS; c.gpr[10].lo = (static_cast<uint64_t>(VP[19].u[1]) << 32) | VP[19].u[0]; c.gpr[10].hi = (static_cast<uint64_t>(VP[19].u[3]) << 32) | VP[19].u[2]; }  // 00361618 qmfc2 t2,vf19
+    I_DSLL32(c, 1, 2, 0);  // 0036161c dsll32 at,v0,0x0
+    br = B_GEZ(c, 1);  // 00361620 bgez at,0x003616f8 /00361624 prot3w v1,v0
+    I_PROT3W(c, 3, 0, 2);
+    if (br) { goto L_003616f8; }
+    br = B_LTZ(c, 3);  // 00361628 bltz v1,0x00361738 /0036162c nop
+    ;
+    if (br) { goto L_00361738; }
+    br = B_GEZ(c, 2);  // 00361630 bgez v0,0x00361698 /00361634 nop
+    ;
+    if (br) { goto L_00361698; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[16])); const I4 b_ = cop4(VUN_BC(ld4(VP[16]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(VP[3], r_); }  // 00361638 vsuby.z vf3,vf16,vf16
+    I_SH(c, 25, 21, 0);  // 0036163c sh t9,0x0(s5)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[2])); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(VP[3], r_); }  // 00361640 vsub.y vf3,vf0,vf2
+    I_SH(c, 24, 21, 2);  // 00361644 sh t8,0x2(s5)
+    { VUState& s = VS; using namespace vun; const uint32_t r1 = fmin_u(VP[4].u[1], VP[18].u[2]); VP[4].u[1] = r1; }  // 00361648 vminiz.y vf4,vf4,vf18
+    I_SW(c, 19, 21, 4);  // 0036164c sw s3,0x4(s5)
+    I_DADDU(c, 19, 21, 0);  // 00361650 move s3,s5
+    I_ADDI(c, 21, 21, 8);  // 00361654 addi s5,s5,0x8
+    { vp_put(VS, VP, 3); rc::cop2(c, 0x4b231bbcu); }  // 00361658 vdiv Q,vf3y,vf3z
+    I_XORI(c, 5, 5, 0x1u);  // 0036165c xori a1,a1,0x1
+    { VUState& s = VS; using namespace vun; const uint32_t r3 = fmax_u(VP[18].u[3], VP[4].u[1]); VP[4].u[3] = r3; }  // 00361660 vmaxy.w vf4,vf18,vf4
+    I_ADDI(c, 6, 0, 1);  // 00361664 addi a2,zero,0x1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<14>(s, vmul(a_, b_)); st4m<14>(VP[3], r_); }  // 00361668 vmulx.yzw vf3,vf0,vf0
+    ;  // 0036166c nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(VP[4], r_); }  // 00361670 vadd.xyz vf4,vf0,vf0
+    ;  // 00361674 nop 
+    rc::cop2(c, 0x4a0003bfu);  // 00361678 vwaitq 
+    ;  // 0036167c nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[3], r_); }  // 00361680 vaddq.x vf3,vf0,Q
+    ;  // 00361684 nop 
+    br = B_EQ(c, 14, 0);  // 00361688 beq t6,zero,0x00361c90 /0036168c sqc2 vf4,0x50(sp)
+    vp_sqc2(c, VP, 4, 29, 80);
+    if (br) { goto L_00361c90; }
+    vp_sqc2(c, VP, 3, 29, 64);  // 00361690 j 0x00361778 /00361694 sqc2 vf3,0x40(sp)
+    goto L_00361778;
+L_00361698:;
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[16])); const I4 b_ = cop4(VUN_BC(ld4(VP[16]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(VP[3], r_); }  // 00361698 vsubx.y vf3,vf16,vf16
+    I_SH(c, 25, 21, 0);  // 0036169c sh t9,0x0(s5)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[2])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(VP[3], r_); }  // 003616a0 vsub.x vf3,vf0,vf2
+    I_SH(c, 24, 21, 2);  // 003616a4 sh t8,0x2(s5)
+    { VUState& s = VS; using namespace vun; const uint32_t r1 = fmin_u(VP[4].u[1], VP[18].u[2]); VP[4].u[1] = r1; }  // 003616a8 vminiz.y vf4,vf4,vf18
+    I_SW(c, 18, 21, 4);  // 003616ac sw s2,0x4(s5)
+    I_DADDU(c, 18, 21, 0);  // 003616b0 move s2,s5
+    I_ADDI(c, 21, 21, 8);  // 003616b4 addi s5,s5,0x8
+    { vp_put(VS, VP, 3); rc::cop2(c, 0x4a831bbcu); }  // 003616b8 vdiv Q,vf3x,vf3y
+    I_XORI(c, 5, 5, 0x0u);  // 003616bc xori a1,a1,0x0
+    { VUState& s = VS; using namespace vun; const uint32_t r3 = fmax_u(VP[18].u[3], VP[4].u[1]); VP[4].u[3] = r3; }  // 003616c0 vmaxy.w vf4,vf18,vf4
+    I_ADDI(c, 6, 0, 0);  // 003616c4 addi a2,zero,0x0
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<14>(s, vmul(a_, b_)); st4m<14>(VP[3], r_); }  // 003616c8 vmulx.yzw vf3,vf0,vf0
+    ;  // 003616cc nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(VP[4], r_); }  // 003616d0 vadd.xyz vf4,vf0,vf0
+    ;  // 003616d4 nop 
+    rc::cop2(c, 0x4a0003bfu);  // 003616d8 vwaitq 
+    ;  // 003616dc nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = vun::vq(s.q); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[3], r_); }  // 003616e0 vaddq.x vf3,vf0,Q
+    ;  // 003616e4 nop 
+    br = B_EQ(c, 14, 0);  // 003616e8 beq t6,zero,0x00361c70 /003616ec sqc2 vf4,0x50(sp)
+    vp_sqc2(c, VP, 4, 29, 80);
+    if (br) { goto L_00361c70; }
+    vp_sqc2(c, VP, 3, 29, 64);  // 003616f0 j 0x00361778 /003616f4 sqc2 vf3,0x40(sp)
+    goto L_00361778;
+L_003616f8:;
+    I_POR(c, 1, 0, 0);  // 003616f8 clear at
+    I_SH(c, 25, 21, 0);  // 003616fc sh t9,0x0(s5)
+    { VUState& s = VS; using namespace vun; const uint32_t r1 = fmin_u(VP[4].u[1], VP[18].u[2]); VP[4].u[1] = r1; }  // 00361700 vminiz.y vf4,vf4,vf18
+    I_SH(c, 24, 21, 2);  // 00361704 sh t8,0x2(s5)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(VP[3], r_); }  // 00361708 vadd.xyz vf3,vf0,vf0
+    I_SW(c, 18, 21, 4);  // 0036170c sw s2,0x4(s5)
+    { VUState& s = VS; using namespace vun; const uint32_t r3 = fmax_u(VP[18].u[3], VP[4].u[1]); VP[3].u[3] = r3; }  // 00361710 vmaxy.w vf3,vf18,vf4
+    ;  // 00361714 nop 
+    I_XORI(c, 5, 5, 0x0u);  // 00361718 xori a1,a1,0x0
+    I_ADDI(c, 6, 0, 0);  // 0036171c addi a2,zero,0x0
+    I_DADDU(c, 18, 21, 0);  // 00361720 move s2,s5
+    I_ADDI(c, 21, 21, 8);  // 00361724 addi s5,s5,0x8
+    br = B_EQ(c, 14, 0);  // 00361728 beq t6,zero,0x00361c50 /0036172c sq zero,0x40(sp)
+    I_SQ(c, 0, 29, 64);
+    if (br) { goto L_00361c50; }
+    vp_sqc2(c, VP, 3, 29, 80);  // 00361730 j 0x00361778 /00361734 sqc2 vf3,0x50(sp)
+    goto L_00361778;
+L_00361738:;
+    I_POR(c, 1, 0, 0);  // 00361738 clear at
+    I_SH(c, 25, 21, 0);  // 0036173c sh t9,0x0(s5)
+    { VUState& s = VS; using namespace vun; const uint32_t r1 = fmin_u(VP[4].u[1], VP[18].u[2]); VP[4].u[1] = r1; }  // 00361740 vminiz.y vf4,vf4,vf18
+    I_SH(c, 24, 21, 2);  // 00361744 sh t8,0x2(s5)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[0])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(a_, b_)); st4m<7>(VP[3], r_); }  // 00361748 vadd.xyz vf3,vf0,vf0
+    I_SW(c, 20, 21, 4);  // 0036174c sw s4,0x4(s5)
+    { VUState& s = VS; using namespace vun; const uint32_t r3 = fmax_u(VP[18].u[3], VP[4].u[1]); VP[3].u[3] = r3; }  // 00361750 vmaxy.w vf3,vf18,vf4
+    ;  // 00361754 nop 
+    I_XORI(c, 5, 5, 0x2u);  // 00361758 xori a1,a1,0x2
+    I_ADDI(c, 6, 0, 2);  // 0036175c addi a2,zero,0x2
+    I_DADDU(c, 20, 21, 0);  // 00361760 move s4,s5
+    I_ADDI(c, 21, 21, 8);  // 00361764 addi s5,s5,0x8
+    I_SQ(c, 0, 29, 64);  // 00361768 sq zero,0x40(sp)
+    ;  // 0036176c nop 
+    br = B_EQ(c, 14, 0);  // 00361770 beq t6,zero,0x00361cb0 /00361774 sqc2 vf3,0x50(sp)
+    vp_sqc2(c, VP, 3, 29, 80);
+    if (br) { goto L_00361cb0; }
+L_00361778:;
+    br = B_NE(c, 5, 0);  // 00361778 bne a1,zero,0x00361a38 /0036177c lqc2 vf4,0x30(t7)
+    vp_lqc2(c, VP, 4, 15, 48);
+    if (br) { goto L_00361a38; }
+L_00361780:;
+    vp_lqc2(c, VP, 1, 15, 0);  // 00361780 lqc2 vf1,0x0(t7)
+    I_ADDI(c, 1, 0, 128);  // 00361784 addi at,zero,0x80
+    vp_lqc2(c, VP, 2, 15, 16);  // 00361788 lqc2 vf2,0x10(t7)
+    I_DSRA32(c, 10, 10, 0);  // 0036178c dsra32 t2,t2,0x0
+    vp_lqc2(c, VP, 3, 15, 32);  // 00361790 lqc2 vf3,0x20(t7)
+    I_PMINW(c, 10, 10, 1);  // 00361794 pminw t2,t2,at
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[1], r_); }  // 00361798 vmulw.xyz vf1,vf1,vf4
+    I_SW(c, 10, 29, 68);  // 0036179c sw t2,0x44(sp)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[2], r_); }  // 003617a0 vmulw.xyz vf2,vf2,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[3], r_); }  // 003617a4 vmulw.xyz vf3,vf3,vf4
+    br = B_NE(c, 13, 0);  // 003617a8 bne t5,zero,0x003618b0 /003617ac vsub.xyz vf4,vf4,vf24
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(ld4(VP[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(VP[4], r_); }
+    if (br) { goto L_003618b0; }
+L_003617b0:;
+    br = B_EQ(c, 14, 0);  // 003617b0 beq t6,zero,0x00361d08 /003617b4 addi s8,s8,0x60
+    I_ADDI(c, 30, 30, 96);
+    if (br) { goto L_00361d08; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[28])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 003617b8 vmulax.xyzw ACC,vf28,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[29])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 003617bc vmadday.xyzw ACC,vf29,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[30])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[1], r_); }  // 003617c0 vmaddz.xyzw vf1,vf30,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[4], r_); }  // 003617c4 vmulw.xyz vf4,vf4,vf24
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[28])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 003617c8 vmulax.xyzw ACC,vf28,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[29])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 003617cc vmadday.xyzw ACC,vf29,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[30])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[2], r_); }  // 003617d0 vmaddz.xyzw vf2,vf30,vf2
+    ;  // 003617d4 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[28])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 003617d8 vmulax.xyzw ACC,vf28,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[29])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 003617dc vmadday.xyzw ACC,vf29,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[30])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[3], r_); }  // 003617e0 vmaddz.xyzw vf3,vf30,vf3
+    ;  // 003617e4 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[28])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 003617e8 vmulax.xyzw ACC,vf28,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[29])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 003617ec vmadday.xyzw ACC,vf29,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[30])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 003617f0 vmaddaz.xyzw ACC,vf30,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[31])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[4], r_); }  // 003617f4 vmaddw.xyzw vf4,vf31,vf0
+L_003617f8:;
+    I_LHU(c, 3, 16, 60);  // 003617f8 lhu v1,0x3c(s0)
+    ;  // 003617fc nop 
+    vp_sqc2(c, VP, 1, 29, 0);  // 00361800 sqc2 vf1,0x0(sp)
+    I_ANDI(c, 3, 3, 0x20u);  // 00361804 andi v1,v1,0x20
+    vp_sqc2(c, VP, 2, 29, 16);  // 00361808 sqc2 vf2,0x10(sp)
+    I_ADDI(c, 24, 24, 6);  // 0036180c addi t8,t8,0x6
+    vp_sqc2(c, VP, 3, 29, 32);  // 00361810 sqc2 vf3,0x20(sp)
+    I_ANDI(c, 1, 29, 0x600u);  // 00361814 andi at,sp,0x600
+    vp_sqc2(c, VP, 4, 29, 48);  // 00361818 sqc2 vf4,0x30(sp)
+    I_ADDI(c, 2, 0, 1536);  // 0036181c addi v0,zero,0x600
+    br = B_EQ(c, 3, 0);  // 00361820 beq v1,zero,0x00361870 /00361824 nop
+    ;
+    if (br) { goto L_00361870; }
+    vp_lqc2(c, VP, 1, 15, 0);  // 00361828 lqc2 vf1,0x0(t7)
+    vp_lqc2(c, VP, 2, 15, 16);  // 0036182c lqc2 vf2,0x10(t7)
+    vp_lqc2(c, VP, 3, 15, 32);  // 00361830 lqc2 vf3,0x20(t7)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[25])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 00361834 vmulax.xyz ACC,vf25,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[26])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 00361838 vmadday.xyz ACC,vf26,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[27])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[1], r_); }  // 0036183c vmaddz.xyz vf1,vf27,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[25])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 00361840 vmulax.xyz ACC,vf25,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[26])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 00361844 vmadday.xyz ACC,vf26,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[27])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[2], r_); }  // 00361848 vmaddz.xyz vf2,vf27,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[25])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 0036184c vmulax.xyz ACC,vf25,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[26])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 00361850 vmadday.xyz ACC,vf26,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[27])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[3], r_); }  // 00361854 vmaddz.xyz vf3,vf27,vf3
+    vp_sqc2(c, VP, 1, 29, 96);  // 00361858 sqc2 vf1,0x60(sp)
+    I_ADDI(c, 24, 24, 3);  // 0036185c addi t8,t8,0x3
+    vp_sqc2(c, VP, 2, 29, 112);  // 00361860 sqc2 vf2,0x70(sp)
+    I_ADDI(c, 30, 30, 48);  // 00361864 addi s8,s8,0x30
+    vp_sqc2(c, VP, 3, 29, 128);  // 00361868 sqc2 vf3,0x80(sp)
+    I_ADDI(c, 29, 29, 48);  // 0036186c addi sp,sp,0x30
+L_00361870:;
+    br = B_NE(c, 1, 2);  // 00361870 bne at,v0,0x003614a0 /00361874 addi sp,sp,0x60
+    I_ADDI(c, 29, 29, 96);
+    if (br) { goto L_003614a0; }
+    I_ADDI(c, 2, 31, 0);  // 00361878 addi v0,ra,0x0
+    I_LUI(c, 4, 0x1001u);  // 0036187c lui a0,0x1001
+    I_SUB(c, 1, 29, 2);  // 00361880 sub at,sp,v0
+    ;  // 00361884 nop 
+    I_SW(c, 2, 4, -12160);  // 00361888 sw v0,-0x2f80(a0)
+    I_SUB(c, 3, 30, 1);  // 0036188c sub v1,s8,at
+    I_SW(c, 3, 4, -12272);  // 00361890 sw v1,-0x2ff0(a0)
+    I_SRL(c, 3, 1, 4);  // 00361894 srl v1,at,0x4
+    I_SW(c, 3, 4, -12256);  // 00361898 sw v1,-0x2fe0(a0)
+    I_ORI(c, 3, 0, 0x100u);  // 0036189c ori v1,zero,0x100
+    setw(c, 31, F + 0x6b0u);  // 003618a0 jal 0x00362048 /003618a4 sw v1,-0x3000(a0)
+    I_SW(c, 3, 4, -12288);
+    goto L_00362048;
+L_003618a8:;
+    I_DADDU(c, 29, 2, 0);  // 003618a8 j 0x003614a0 /003618ac move sp,v0
+    goto L_003614a0;
+L_003618b0:;
+    vp_lqc2(c, VP, 9, 31, 15888);  // 003618b0 lqc2 vf9,0x3e10(ra)
+    vp_lqc2(c, VP, 8, 31, 15872);  // 003618b4 lqc2 vf8,0x3e00(ra)
+    vp_sqc2(c, VP, 12, 31, 15920);  // 003618b8 sqc2 vf12,0x3e30(ra)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[11], r_); }  // 003618bc vaddw.x vf11,vf0,vf0
+    I_LW(c, 5, 31, 15904);  // 003618c0 lw a1,0x3e20(ra)
+    I_SRL(c, 1, 13, 1);  // 003618c4 srl at,t5,0x1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(ld4(VP[4])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[12], r_); }  // 003618c8 vmul.xyz vf12,vf4,vf4
+    I_ORI(c, 6, 31, 0x3d00u);  // 003618cc ori a2,ra,0x3d00
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[12])); const I4 b_ = cop4(VUN_BC(ld4(VP[12]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[kVpAcc], r_); }  // 003618d0 vadday.x ACC,vf12,vf12
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[11])); const I4 b_ = cop4(VUN_BC(ld4(VP[12]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(VP[12], r_); }  // 003618d4 vmaddz.x vf12,vf11,vf12
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[9])); const I4 b_ = cop4(VUN_BC(ld4(VP[12]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); }  // 003618d8 vsubx.y vf0,vf9,vf12
+    VS;  // 003618dc vnop 
+    VS;  // 003618e0 vnop 
+    VS;  // 003618e4 vnop 
+    VS;  // 003618e8 vnop 
+    rc::cop2(c, 0x48448800u);  // 003618ec cfc2 a0,vc1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[12])); const I4 b_ = cop4(VUN_BC(ld4(VP[9]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[12], r_); }  // 003618f0 vmulz.x vf12,vf12,vf9
+    I_ANDI(c, 4, 4, 0x40u);  // 003618f4 andi a0,a0,0x40
+    br = B_NE(c, 4, 0);  // 003618f8 bne a0,zero,0x00361a28 /003618fc vsubx.w vf12,vf0,vf12
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[12]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(VP[12], r_); }
+    if (br) { goto L_00361a28; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[5], r_); }  // 00361900 vmulx.xyzw vf5,vf0,vf0
+    I_SRL(c, 7, 7, 9);  // 00361904 srl a3,a3,0x9
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[6], r_); }  // 00361908 vmulx.xyzw vf6,vf0,vf0
+    I_ANDI(c, 7, 7, 0x1ffu);  // 0036190c andi a3,a3,0x1ff
+    { VUState& s = VS; const uint32_t f[4] = {VP[0].u[0], VP[0].u[1], VP[0].u[2], VP[0].u[3]}; VP[7].u[0] = f[1]; VP[7].u[1] = f[2]; VP[7].u[2] = f[3]; VP[7].u[3] = f[0]; }  // 00361910 vmr32.xyzw vf7,vf0
+    I_SLL(c, 2, 7, 6);  // 00361914 sll v0,a3,0x6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[5], r_); }  // 00361918 vaddw.x vf5,vf5,vf0
+    I_SLL(c, 4, 7, 1);  // 0036191c sll a0,a3,0x1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(VP[6], r_); }  // 00361920 vaddw.y vf6,vf6,vf0
+    I_ADDU(c, 2, 2, 4);  // 00361924 addu v0,v0,a0
+    I_ADDU(c, 2, 2, 7);  // 00361928 addu v0,v0,a3
+    I_SLL(c, 3, 7, 7);  // 0036192c sll v1,a3,0x7
+    I_SLL(c, 4, 7, 2);  // 00361930 sll a0,a3,0x2
+    I_SUBU(c, 3, 3, 4);  // 00361934 subu v1,v1,a0
+    I_SUBU(c, 3, 3, 7);  // 00361938 subu v1,v1,a3
+    I_ADDU(c, 2, 2, 5);  // 0036193c addu v0,v0,a1
+    br = B_EQ(c, 1, 0);  // 00361940 beq at,zero,0x00361950 /00361944 addu v1,v1,a1
+    I_ADDU(c, 3, 3, 5);
+    if (br) { goto L_00361950; }
+    ;  // 00361948 nop 
+    I_ADDU(c, 3, 3, 5);  // 0036194c addu v1,v1,a1
+L_00361950:;
+    I_ANDI(c, 4, 2, 0xffu);  // 00361950 andi a0,v0,0xff
+    I_ADDU(c, 4, 4, 6);  // 00361954 addu a0,a0,a2
+    I_LB(c, 4, 4, 0);  // 00361958 lb a0,0x0(a0)
+    I_SLL(c, 4, 4, 5);  // 0036195c sll a0,a0,0x5
+    { VUState& s = VS; const u128 g = c.gpr[4]; VP[10].u[0] = static_cast<uint32_t>(g.lo); VP[10].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[10].u[2] = static_cast<uint32_t>(g.hi); VP[10].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 00361960 qmtc2 a0,vf10
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[3])) * (1.0f / 4096.0f)); VP[10].u[0] = r0; VP[10].u[1] = r1; VP[10].u[2] = r2; VP[10].u[3] = r3; }  // 00361964 vitof12.xyzw vf10,vf10
+    I_SRL(c, 4, 2, 1);  // 00361968 srl a0,v0,0x1
+    I_ANDI(c, 4, 4, 0xffu);  // 0036196c andi a0,a0,0xff
+    I_ADDU(c, 4, 4, 6);  // 00361970 addu a0,a0,a2
+    I_LB(c, 4, 4, 0);  // 00361974 lb a0,0x0(a0)
+    I_SLL(c, 4, 4, 5);  // 00361978 sll a0,a0,0x5
+    { VUState& s = VS; const u128 g = c.gpr[4]; VP[11].u[0] = static_cast<uint32_t>(g.lo); VP[11].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[11].u[2] = static_cast<uint32_t>(g.hi); VP[11].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 0036197c qmtc2 a0,vf11
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[3])) * (1.0f / 4096.0f)); VP[11].u[0] = r0; VP[11].u[1] = r1; VP[11].u[2] = r2; VP[11].u[3] = r3; }  // 00361980 vitof12.xyzw vf11,vf11
+    ;  // 00361984 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[10])); const I4 b_ = cop4(ld4(VP[11])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[7], r_); }  // 00361988 vmul.x vf7,vf10,vf11
+    I_ADDIU(c, 4, 3, 64);  // 0036198c addiu a0,v1,0x40
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[9]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<8>(s, vsub(a_, b_)); st4m<8>(VP[7], r_); }  // 00361990 vsubx.w vf7,vf0,vf9
+    I_ANDI(c, 4, 4, 0xffu);  // 00361994 andi a0,a0,0xff
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[9]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[7], r_); }  // 00361998 vmulx.x vf7,vf7,vf9
+    I_ADDU(c, 4, 4, 6);  // 0036199c addu a0,a0,a2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[7], r_); }  // 003619a0 vaddw.x vf7,vf7,vf7
+    I_LB(c, 4, 4, 0);  // 003619a4 lb a0,0x0(a0)
+    I_SLL(c, 4, 4, 5);  // 003619a8 sll a0,a0,0x5
+    { VUState& s = VS; const u128 g = c.gpr[4]; VP[10].u[0] = static_cast<uint32_t>(g.lo); VP[10].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[10].u[2] = static_cast<uint32_t>(g.hi); VP[10].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003619ac qmtc2 a0,vf10
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(VP[10].u[3])) * (1.0f / 4096.0f)); VP[10].u[0] = r0; VP[10].u[1] = r1; VP[10].u[2] = r2; VP[10].u[3] = r3; }  // 003619b0 vitof12.xyzw vf10,vf10
+    I_SRL(c, 4, 3, 1);  // 003619b4 srl a0,v1,0x1
+    I_ANDI(c, 4, 4, 0xffu);  // 003619b8 andi a0,a0,0xff
+    I_ADDU(c, 4, 4, 6);  // 003619bc addu a0,a0,a2
+    I_LB(c, 4, 4, 0);  // 003619c0 lb a0,0x0(a0)
+    I_SLL(c, 4, 4, 5);  // 003619c4 sll a0,a0,0x5
+    { VUState& s = VS; const u128 g = c.gpr[4]; VP[11].u[0] = static_cast<uint32_t>(g.lo); VP[11].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[11].u[2] = static_cast<uint32_t>(g.hi); VP[11].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003619c8 qmtc2 a0,vf11
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[0])) * (1.0f / 4096.0f)); const uint32_t r1 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[1])) * (1.0f / 4096.0f)); const uint32_t r2 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[2])) * (1.0f / 4096.0f)); const uint32_t r3 = u_of(static_cast<float>(static_cast<int32_t>(VP[11].u[3])) * (1.0f / 4096.0f)); VP[11].u[0] = r0; VP[11].u[1] = r1; VP[11].u[2] = r2; VP[11].u[3] = r3; }  // 003619cc vitof12.xyzw vf11,vf11
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[7], r_); }  // 003619d0 vmulx.x vf7,vf7,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[10])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[kVpAcc], r_); }  // 003619d4 vmulay.x ACC,vf10,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(VP[10], r_); }  // 003619d8 vmaddz.x vf10,vf7,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[10])); const I4 b_ = cop4(VUN_BC(ld4(VP[12]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[10], r_); }  // 003619dc vmulw.x vf10,vf10,vf12
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[11])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[kVpAcc], r_); }  // 003619e0 vmulay.x ACC,vf11,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(c_, vmul(a_, b_))); st4m<1>(VP[11], r_); }  // 003619e4 vmaddw.x vf11,vf7,vf8
+    br = B_NE(c, 1, 0);  // 003619e8 bne at,zero,0x003619f8 /003619ec vmulw.x vf11,vf11,vf12
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[11])); const I4 b_ = cop4(VUN_BC(ld4(VP[12]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[11], r_); }
+    if (br) { goto L_003619f8; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[10])); const I4 b_ = cop4(VUN_BC(ld4(VP[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[10], r_); }  // 003619f0 vmulw.x vf10,vf10,vf9
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[11])); const I4 b_ = cop4(VUN_BC(ld4(VP[9]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vmul(a_, b_)); st4m<1>(VP[11], r_); }  // 003619f4 vmulw.x vf11,vf11,vf9
+L_003619f8:;
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vadd(a_, b_)); st4m<1>(VP[7], r_); }  // 003619f8 vaddx.x vf7,vf0,vf10
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(VUN_BC(ld4(VP[11]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vadd(a_, b_)); st4m<2>(VP[7], r_); }  // 003619fc vaddx.y vf7,vf0,vf11
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 00361a00 vmulax.xyz ACC,vf5,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 00361a04 vmadday.xyz ACC,vf6,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[1], r_); }  // 00361a08 vmaddz.xyz vf1,vf7,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 00361a0c vmulax.xyz ACC,vf5,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 00361a10 vmadday.xyz ACC,vf6,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[2], r_); }  // 00361a14 vmaddz.xyz vf2,vf7,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[kVpAcc], r_); }  // 00361a18 vmulax.xyz ACC,vf5,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[kVpAcc], r_); }  // 00361a1c vmadday.xyz ACC,vf6,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vadd(c_, vmul(a_, b_))); st4m<7>(VP[3], r_); }  // 00361a20 vmaddz.xyz vf3,vf7,vf3
+    ;  // 00361a24 nop 
+L_00361a28:;
+    vp_lqc2(c, VP, 12, 31, 15920);  // 00361a28 lqc2 vf12,0x3e30(ra)
+    ;  // 00361a2c nop 
+    ;  // 00361a30 j 0x003617b0 /00361a34 nop
+    goto L_003617b0;
+L_00361a38:;
+    I_SRL(c, 5, 5, 7);  // 00361a38 srl a1,a1,0x7
+    I_SB(c, 6, 22, 31);  // 00361a3c sb a2,0x1f(s6)
+    I_SLTI(c, 5, 5, 1);  // 00361a40 slti a1,a1,0x1
+    I_SLL(c, 6, 6, 1);  // 00361a44 sll a2,a2,0x1
+    I_LW(c, 1, 31, 16272);  // 00361a48 lw at,0x3f90(ra)
+    I_ADD(c, 6, 6, 16);  // 00361a4c add a2,a2,s0
+    I_LHU(c, 6, 6, 36);  // 00361a50 lhu a2,0x24(a2)
+    I_SLL(c, 5, 5, 15);  // 00361a54 sll a1,a1,0xf
+    I_ADDI(c, 2, 31, 8190);  // 00361a58 addi v0,ra,0x1ffe
+    I_OR(c, 5, 5, 25);  // 00361a5c or a1,a1,t9
+    br = B_EQ(c, 1, 2);  // 00361a60 beq at,v0,0x00361780 /00361a64 sh a2,0x16(s6)
+    I_SH(c, 6, 22, 22);
+    if (br) { goto L_00361780; }
+    I_SH(c, 5, 1, 0);  // 00361a68 sh a1,0x0(at)
+    I_ADDI(c, 2, 1, 2);  // 00361a6c addi v0,at,0x2
+    I_SW(c, 2, 31, 16272);  // 00361a70 j 0x00361780 /00361a74 sw v0,0x3f90(ra)
+    goto L_00361780;
+L_00361a78:;
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[9], r_); }  // 00361a78 vmulw.xyzw vf9,vf1,vf0
+    ;  // 00361a7c nop 
+    vp_lqc2(c, VP, 4, 15, 48);  // 00361a80 lqc2 vf4,0x30(t7)
+    vp_lqc2(c, VP, 1, 15, 0);  // 00361a84 lqc2 vf1,0x0(t7)
+    vp_lqc2(c, VP, 2, 15, 16);  // 00361a88 lqc2 vf2,0x10(t7)
+    vp_lqc2(c, VP, 3, 15, 32);  // 00361a8c lqc2 vf3,0x20(t7)
+    vp_lqc2(c, VP, 5, 16, 128);  // 00361a90 lqc2 vf5,0x80(s0)
+    vp_lqc2(c, VP, 6, 16, 144);  // 00361a94 lqc2 vf6,0x90(s0)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[1], r_); }  // 00361a98 vmulw.xyz vf1,vf1,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[2], r_); }  // 00361a9c vmulw.xyz vf2,vf2,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[3], r_); }  // 00361aa0 vmulw.xyz vf3,vf3,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(ld4(VP[24])); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vsub(a_, b_)); st4m<7>(VP[4], r_); }  // 00361aa4 vsub.xyz vf4,vf4,vf24
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[12])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361aa8 vmulax.xyzw ACC,vf12,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[13])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361aac vmadday.xyzw ACC,vf13,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[14])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[1], r_); }  // 00361ab0 vmaddz.xyzw vf1,vf14,vf1
+    ;  // 00361ab4 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[4], r_); }  // 00361ab8 vmulw.xyz vf4,vf4,vf24
+    ;  // 00361abc nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[12])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361ac0 vmulax.xyzw ACC,vf12,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[13])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361ac4 vmadday.xyzw ACC,vf13,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[14])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[2], r_); }  // 00361ac8 vmaddz.xyzw vf2,vf14,vf2
+    vp_lqc2(c, VP, 7, 16, 160);  // 00361acc lqc2 vf7,0xa0(s0)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[12])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361ad0 vmulax.xyzw ACC,vf12,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[13])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361ad4 vmadday.xyzw ACC,vf13,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[14])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[3], r_); }  // 00361ad8 vmaddz.xyzw vf3,vf14,vf3
+    vp_lqc2(c, VP, 8, 16, 176);  // 00361adc lqc2 vf8,0xb0(s0)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[12])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361ae0 vmulax.xyzw ACC,vf12,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[13])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361ae4 vmadday.xyzw ACC,vf13,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[14])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361ae8 vmaddaz.xyzw ACC,vf14,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[15])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[4], r_); }  // 00361aec vmaddw.xyzw vf4,vf15,vf0
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[5]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361af0 vmulax.xyzw ACC,vf1,vf5
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[5]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361af4 vmadday.xyzw ACC,vf2,vf5
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[5]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361af8 vmaddaz.xyzw ACC,vf3,vf5
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[5], r_); }  // 00361afc vmaddw.xyzw vf5,vf4,vf0
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[6]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361b00 vmulax.xyzw ACC,vf1,vf6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[6]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b04 vmadday.xyzw ACC,vf2,vf6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[6]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b08 vmaddaz.xyzw ACC,vf3,vf6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[6], r_); }  // 00361b0c vmaddw.xyzw vf6,vf4,vf0
+    { VUState& s = VS; using namespace vun; clip(s, VP[5].u[0], VP[5].u[1], VP[5].u[2], VP[5].u[3]); }  // 00361b10 vclipw.xyz vf5,vf5
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361b14 vmulax.xyzw ACC,vf1,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b18 vmadday.xyzw ACC,vf2,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b1c vmaddaz.xyzw ACC,vf3,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[7], r_); }  // 00361b20 vmaddw.xyzw vf7,vf4,vf0
+    { VUState& s = VS; using namespace vun; clip(s, VP[6].u[0], VP[6].u[1], VP[6].u[2], VP[6].u[3]); }  // 00361b24 vclipw.xyz vf6,vf6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361b28 vmulax.xyzw ACC,vf1,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b2c vmadday.xyzw ACC,vf2,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b30 vmaddaz.xyzw ACC,vf3,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[8], r_); }  // 00361b34 vmaddw.xyzw vf8,vf4,vf0
+    { VUState& s = VS; using namespace vun; clip(s, VP[7].u[0], VP[7].u[1], VP[7].u[2], VP[7].u[3]); }  // 00361b38 vclipw.xyz vf7,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[5], r_); }  // 00361b3c vmul.xy vf5,vf5,vf21
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[6], r_); }  // 00361b40 vmul.xy vf6,vf6,vf21
+    { VUState& s = VS; using namespace vun; clip(s, VP[8].u[0], VP[8].u[1], VP[8].u[2], VP[8].u[3]); }  // 00361b44 vclipw.xyz vf8,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[7], r_); }  // 00361b48 vmul.xy vf7,vf7,vf21
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[8])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[8], r_); }  // 00361b4c vmul.xy vf8,vf8,vf21
+    vp_lqc2(c, VP, 10, 16, 192);  // 00361b50 lqc2 vf10,0xc0(s0)
+    vp_lqc2(c, VP, 11, 16, 208);  // 00361b54 lqc2 vf11,0xd0(s0)
+    rc::cop2(c, 0x48419000u);  // 00361b58 cfc2 at,vc2
+    { VUState& s = VS; using namespace vun; clip(s, VP[5].u[0], VP[5].u[1], VP[5].u[2], VP[5].u[3]); }  // 00361b5c vclipw.xyz vf5,vf5
+    { VUState& s = VS; using namespace vun; clip(s, VP[6].u[0], VP[6].u[1], VP[6].u[2], VP[6].u[3]); }  // 00361b60 vclipw.xyz vf6,vf6
+    { VUState& s = VS; using namespace vun; clip(s, VP[7].u[0], VP[7].u[1], VP[7].u[2], VP[7].u[3]); }  // 00361b64 vclipw.xyz vf7,vf7
+    { VUState& s = VS; using namespace vun; clip(s, VP[8].u[0], VP[8].u[1], VP[8].u[2], VP[8].u[3]); }  // 00361b68 vclipw.xyz vf8,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[10]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361b6c vmulax.xyzw ACC,vf1,vf10
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[10]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b70 vmadday.xyzw ACC,vf2,vf10
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[10]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b74 vmaddaz.xyzw ACC,vf3,vf10
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[5], r_); }  // 00361b78 vmaddw.xyzw vf5,vf4,vf0
+    rc::cop2(c, 0x48439000u);  // 00361b7c cfc2 v1,vc2
+    vp_lqc2(c, VP, 7, 16, 224);  // 00361b80 lqc2 vf7,0xe0(s0)
+    vp_lqc2(c, VP, 8, 16, 240);  // 00361b84 lqc2 vf8,0xf0(s0)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[11]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361b88 vmulax.xyzw ACC,vf1,vf11
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[11]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b8c vmadday.xyzw ACC,vf2,vf11
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[11]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361b90 vmaddaz.xyzw ACC,vf3,vf11
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[6], r_); }  // 00361b94 vmaddw.xyzw vf6,vf4,vf0
+    { VUState& s = VS; using namespace vun; clip(s, VP[5].u[0], VP[5].u[1], VP[5].u[2], VP[5].u[3]); }  // 00361b98 vclipw.xyz vf5,vf5
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361b9c vmulax.xyzw ACC,vf1,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361ba0 vmadday.xyzw ACC,vf2,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[7]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361ba4 vmaddaz.xyzw ACC,vf3,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[7], r_); }  // 00361ba8 vmaddw.xyzw vf7,vf4,vf0
+    { VUState& s = VS; using namespace vun; clip(s, VP[6].u[0], VP[6].u[1], VP[6].u[2], VP[6].u[3]); }  // 00361bac vclipw.xyz vf6,vf6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[1])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361bb0 vmulax.xyzw ACC,vf1,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[2])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361bb4 vmadday.xyzw ACC,vf2,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[8]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361bb8 vmaddaz.xyzw ACC,vf3,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[8], r_); }  // 00361bbc vmaddw.xyzw vf8,vf4,vf0
+    { VUState& s = VS; using namespace vun; clip(s, VP[7].u[0], VP[7].u[1], VP[7].u[2], VP[7].u[3]); }  // 00361bc0 vclipw.xyz vf7,vf7
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[5], r_); }  // 00361bc4 vmul.xy vf5,vf5,vf21
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[6], r_); }  // 00361bc8 vmul.xy vf6,vf6,vf21
+    { VUState& s = VS; using namespace vun; clip(s, VP[8].u[0], VP[8].u[1], VP[8].u[2], VP[8].u[3]); }  // 00361bcc vclipw.xyz vf8,vf8
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[7], r_); }  // 00361bd0 vmul.xy vf7,vf7,vf21
+    I_SRL(c, 5, 1, 6);  // 00361bd4 srl a1,at,0x6
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[8])); const I4 b_ = cop4(ld4(VP[21])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[8], r_); }  // 00361bd8 vmul.xy vf8,vf8,vf21
+    I_SRL(c, 6, 1, 12);  // 00361bdc srl a2,at,0xc
+    I_SRL(c, 7, 1, 18);  // 00361be0 srl a3,at,0x12
+    I_AND(c, 1, 1, 5);  // 00361be4 and at,at,a1
+    I_AND(c, 6, 6, 7);  // 00361be8 and a2,a2,a3
+    ;  // 00361bec nop 
+    rc::cop2(c, 0x48429000u);  // 00361bf0 cfc2 v0,vc2
+    I_AND(c, 1, 1, 6);  // 00361bf4 and at,at,a2
+    { VUState& s = VS; using namespace vun; clip(s, VP[5].u[0], VP[5].u[1], VP[5].u[2], VP[5].u[3]); }  // 00361bf8 vclipw.xyz vf5,vf5
+    ;  // 00361bfc nop 
+    { VUState& s = VS; using namespace vun; clip(s, VP[6].u[0], VP[6].u[1], VP[6].u[2], VP[6].u[3]); }  // 00361c00 vclipw.xyz vf6,vf6
+    I_SRL(c, 5, 2, 6);  // 00361c04 srl a1,v0,0x6
+    { VUState& s = VS; using namespace vun; clip(s, VP[7].u[0], VP[7].u[1], VP[7].u[2], VP[7].u[3]); }  // 00361c08 vclipw.xyz vf7,vf7
+    I_SRL(c, 6, 2, 12);  // 00361c0c srl a2,v0,0xc
+    { VUState& s = VS; using namespace vun; clip(s, VP[8].u[0], VP[8].u[1], VP[8].u[2], VP[8].u[3]); }  // 00361c10 vclipw.xyz vf8,vf8
+    I_SRL(c, 7, 2, 18);  // 00361c14 srl a3,v0,0x12
+    I_AND(c, 2, 2, 5);  // 00361c18 and v0,v0,a1
+    I_AND(c, 6, 6, 7);  // 00361c1c and a2,a2,a3
+    I_AND(c, 2, 2, 6);  // 00361c20 and v0,v0,a2
+    ;  // 00361c24 nop 
+    I_AND(c, 1, 1, 2);  // 00361c28 and at,at,v0
+    ;  // 00361c2c nop 
+    I_ANDI(c, 1, 1, 0x3fu);  // 00361c30 andi at,at,0x3f
+    ;  // 00361c34 nop 
+    br = B_NE(c, 1, 0);  // 00361c38 bne at,zero,0x003614a0 /00361c3c cfc2 a0,vc2
+    { vp_store(VS, VP); rc::cop2(c, 0x48449000u); vp_load(VS, VP); }
+    if (br) { goto L_003614a0; }
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[9])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[1], r_); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
+    I_OR(c, 3, 3, 4);  // 00361c44 or v1,v1,a0
+    I_SLTI(c, 14, 3, 1);  // 00361c48 j 0x003615b8 /00361c4c slti t6,v1,0x1
+    if (mrp::world_native_on() && mrp::world_state_check() == 0 && mrp::world_sides_on() &&
+        ((c.gpr[3].lo & 0x820820u) == 0 || rd<uint32_t>(0x70003f98u) == 0x70003c00u))
+        c.set32(14, 1);
+    goto L_003615b8;
+L_00361c50:;
+    I_LW(c, 18, 18, 4);  // 00361c50 lw s2,0x4(s2)
+    I_ADDI(c, 21, 21, -8);  // 00361c54 addi s5,s5,-0x8
+    I_LW(c, 3, 16, 0);  // 00361c58 lw v1,0x0(s0)
+    ;  // 00361c5c nop 
+    I_LBU(c, 4, 16, 12);  // 00361c60 lbu a0,0xc(s0)
+    ;  // 00361c64 nop 
+    vp_sqc2(c, VP, 3, 29, 80);  // 00361c68 j 0x00361cc8 /00361c6c sqc2 vf3,0x50(sp)
+    goto L_00361cc8;
+L_00361c70:;
+    I_LW(c, 18, 18, 4);  // 00361c70 lw s2,0x4(s2)
+    I_ADDI(c, 21, 21, -8);  // 00361c74 addi s5,s5,-0x8
+    I_LW(c, 3, 16, 0);  // 00361c78 lw v1,0x0(s0)
+    ;  // 00361c7c nop 
+    I_LBU(c, 4, 16, 12);  // 00361c80 lbu a0,0xc(s0)
+    ;  // 00361c84 nop 
+    vp_sqc2(c, VP, 3, 29, 64);  // 00361c88 j 0x00361cc8 /00361c8c sqc2 vf3,0x40(sp)
+    goto L_00361cc8;
+L_00361c90:;
+    I_LW(c, 19, 19, 4);  // 00361c90 lw s3,0x4(s3)
+    I_ADDI(c, 21, 21, -8);  // 00361c94 addi s5,s5,-0x8
+    I_LW(c, 3, 16, 4);  // 00361c98 lw v1,0x4(s0)
+    ;  // 00361c9c nop 
+    I_LBU(c, 4, 16, 13);  // 00361ca0 lbu a0,0xd(s0)
+    ;  // 00361ca4 nop 
+    vp_sqc2(c, VP, 3, 29, 64);  // 00361ca8 j 0x00361cc8 /00361cac sqc2 vf3,0x40(sp)
+    goto L_00361cc8;
+L_00361cb0:;
+    I_LW(c, 20, 20, 4);  // 00361cb0 lw s4,0x4(s4)
+    I_ADDI(c, 21, 21, -8);  // 00361cb4 addi s5,s5,-0x8
+    I_LW(c, 3, 16, 8);  // 00361cb8 lw v1,0x8(s0)
+    ;  // 00361cbc nop 
+    I_LBU(c, 4, 16, 14);  // 00361cc0 lbu a0,0xe(s0)
+    ;  // 00361cc4 nop 
+L_00361cc8:;
+    I_LW(c, 1, 31, 16280);  // 00361cc8 lw at,0x3f98(ra)
+    I_ADDI(c, 2, 31, 15360);  // 00361ccc addi v0,ra,0x3c00
+    br = B_EQ(c, 1, 2);  // 00361cd0 beq at,v0,0x00361778 /00361cd4 lw v0,0x1c(s0)
+    I_LW(c, 2, 16, 28);
+    if (br) { goto L_00361778; }
+    I_SW(c, 3, 1, 8);  // 00361cd8 sw v1,0x8(at)
+    I_ADDI(c, 11, 11, 1);  // 00361cdc addi t3,t3,0x1
+    I_SW(c, 4, 1, 12);  // 00361ce0 sw a0,0xc(at)
+    ;  // 00361ce4 nop 
+    I_LW(c, 3, 21, 0);  // 00361ce8 lw v1,0x0(s5)
+    ;  // 00361cec nop 
+    I_SW(c, 2, 1, 4);  // 00361cf0 sw v0,0x4(at)
+    ;  // 00361cf4 nop 
+    I_SW(c, 3, 1, 0);  // 00361cf8 sw v1,0x0(at)
+    I_ADDI(c, 1, 1, 16);  // 00361cfc addi at,at,0x10
+    I_SW(c, 1, 31, 16280);  // 00361d00 j 0x00361778 /00361d04 sw at,0x3f98(ra)
+    goto L_00361778;
+L_00361d08:;
+    vp_lqc2(c, VP, 5, 31, 16192);  // 00361d08 lqc2 vf5,0x3f40(ra)
+    vp_lqc2(c, VP, 6, 31, 16208);  // 00361d0c lqc2 vf6,0x3f50(ra)
+    vp_lqc2(c, VP, 7, 31, 16224);  // 00361d10 lqc2 vf7,0x3f60(ra)
+    vp_lqc2(c, VP, 8, 31, 16240);  // 00361d14 lqc2 vf8,0x3f70(ra)
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361d18 vmulax.xyzw ACC,vf5,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361d1c vmadday.xyzw ACC,vf6,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[1]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[1], r_); }  // 00361d20 vmaddz.xyzw vf1,vf7,vf1
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[4])); const I4 b_ = cop4(VUN_BC(ld4(VP[24]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<7>(s, vmul(a_, b_)); st4m<7>(VP[4], r_); }  // 00361d24 vmulw.xyz vf4,vf4,vf24
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361d28 vmulax.xyzw ACC,vf5,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361d2c vmadday.xyzw ACC,vf6,vf2
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[2], r_); }  // 00361d30 vmaddz.xyzw vf2,vf7,vf2
+    ;  // 00361d34 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361d38 vmulax.xyzw ACC,vf5,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361d3c vmadday.xyzw ACC,vf6,vf3
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[3]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[3], r_); }  // 00361d40 vmaddz.xyzw vf3,vf7,vf3
+    ;  // 00361d44 nop 
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[5])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[kVpAcc], r_); }  // 00361d48 vmulax.xyzw ACC,vf5,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[6])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 1)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361d4c vmadday.xyzw ACC,vf6,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[7])); const I4 b_ = cop4(VUN_BC(ld4(VP[4]), 2)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[kVpAcc], r_); }  // 00361d50 vmaddaz.xyzw ACC,vf7,vf4
+    { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[8])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); const I4 c_ = cop4(ld4(VP[kVpAcc])); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vadd(c_, vmul(a_, b_))); st4m<15>(VP[4], r_); }  // 00361d54 vmaddw.xyzw vf4,vf8,vf0
+    ;  // 00361d58 j 0x003617f8 /00361d5c nop
+    goto L_003617f8;
+L_00361d60:;
+    { VUState& s = VS; using namespace vun; const uint32_t r0 = ftoi(VP[17].u[0], 1.0f); VP[17].u[0] = r0; }  // 00361d60 vftoi0.x vf17,vf17
+    I_LW(c, 1, 31, 16284);  // 00361d64 lw at,0x3f9c(ra)
+    I_LW(c, 2, 31, 16268);  // 00361d68 lw v0,0x3f8c(ra)
+    I_ADDI(c, 3, 21, -4096);  // 00361d6c addi v1,s5,-0x1000
+    I_LW(c, 4, 31, 16288);  // 00361d70 lw a0,0x3fa0(ra)
+    I_ANDI(c, 3, 3, 0xfffu);  // 00361d74 andi v1,v1,0xfff
+    I_SQ(c, 0, 1, 0);  // 00361d78 sq zero,0x0(at)
+    I_ADDI(c, 5, 1, 16);  // 00361d7c addi a1,at,0x10
+    I_SW(c, 5, 31, 16284);  // 00361d80 sw a1,0x3f9c(ra)
+    ;  // 00361d84 nop 
+    { const VUState& s = VS; c.gpr[5].lo = (static_cast<uint64_t>(VP[17].u[1]) << 32) | VP[17].u[0]; c.gpr[5].hi = (static_cast<uint64_t>(VP[17].u[3]) << 32) | VP[17].u[2]; }  // 00361d88 qmfc2 a1,vf17
+    ;  // 00361d8c nop 
+    I_SW(c, 5, 4, 0);  // 00361d90 sw a1,0x0(a0)
+    I_ADDI(c, 4, 4, 4);  // 00361d94 addi a0,a0,0x4
+    I_SW(c, 4, 31, 16288);  // 00361d98 sw a0,0x3fa0(ra)
+    I_ADDI(c, 5, 2, -8192);  // 00361d9c addi a1,v0,-0x2000
+    br = B_EQ(c, 3, 0);  // 00361da0 beq v1,zero,0x00361430 /00361da4 sw s0,0x0(at)
+    I_SW(c, 16, 1, 0);
+    if (br) { goto L_00361430; }
+    I_ANDI(c, 5, 5, 0xfffu);  // 00361da8 andi a1,a1,0xfff
+    I_SB(c, 11, 1, 15);  // 00361dac sb t3,0xf(at)
+    I_SH(c, 5, 1, 8);  // 00361db0 sh a1,0x8(at)
+    ;  // 00361db4 nop 
+    br = B_EQ(c, 18, 0);  // 00361db8 beq s2,zero,0x00361de8 /00361dbc move v1,zero
+    I_DADDU(c, 3, 0, 0);
+    if (br) { goto L_00361de8; }
+L_00361dc0:;
+    I_LW(c, 4, 18, 0);  // 00361dc0 lw a0,0x0(s2)
+    ;  // 00361dc4 nop 
+    I_LW(c, 18, 18, 4);  // 00361dc8 lw s2,0x4(s2)
+    ;  // 00361dcc nop 
+    I_SW(c, 4, 2, 0);  // 00361dd0 sw a0,0x0(v0)
+    I_ADDI(c, 2, 2, 4);  // 00361dd4 addi v0,v0,0x4
+    br = B_NE(c, 18, 0);  // 00361dd8 bne s2,zero,0x00361dc0 /00361ddc addi v1,v1,0x1
+    I_ADDI(c, 3, 3, 1);
+    if (br) { goto L_00361dc0; }
+    I_SB(c, 3, 1, 12);  // 00361de0 sb v1,0xc(at)
+    ;  // 00361de4 nop 
+L_00361de8:;
+    br = B_EQ(c, 19, 0);  // 00361de8 beq s3,zero,0x00361e18 /00361dec move v1,zero
+    I_DADDU(c, 3, 0, 0);
+    if (br) { goto L_00361e18; }
+L_00361df0:;
+    I_LW(c, 4, 19, 0);  // 00361df0 lw a0,0x0(s3)
+    ;  // 00361df4 nop 
+    I_LW(c, 19, 19, 4);  // 00361df8 lw s3,0x4(s3)
+    ;  // 00361dfc nop 
+    I_SW(c, 4, 2, 0);  // 00361e00 sw a0,0x0(v0)
+    I_ADDI(c, 2, 2, 4);  // 00361e04 addi v0,v0,0x4
+    br = B_NE(c, 19, 0);  // 00361e08 bne s3,zero,0x00361df0 /00361e0c addi v1,v1,0x1
+    I_ADDI(c, 3, 3, 1);
+    if (br) { goto L_00361df0; }
+    I_SB(c, 3, 1, 13);  // 00361e10 sb v1,0xd(at)
+    ;  // 00361e14 nop 
+L_00361e18:;
+    br = B_EQ(c, 20, 0);  // 00361e18 beq s4,zero,0x00361e48 /00361e1c move v1,zero
+    I_DADDU(c, 3, 0, 0);
+    if (br) { goto L_00361e48; }
+L_00361e20:;
+    I_LW(c, 4, 20, 0);  // 00361e20 lw a0,0x0(s4)
+    ;  // 00361e24 nop 
+    I_LW(c, 20, 20, 4);  // 00361e28 lw s4,0x4(s4)
+    ;  // 00361e2c nop 
+    I_SW(c, 4, 2, 0);  // 00361e30 sw a0,0x0(v0)
+    I_ADDI(c, 2, 2, 4);  // 00361e34 addi v0,v0,0x4
+    br = B_NE(c, 20, 0);  // 00361e38 bne s4,zero,0x00361e20 /00361e3c addi v1,v1,0x1
+    I_ADDI(c, 3, 3, 1);
+    if (br) { goto L_00361e20; }
+    I_SB(c, 3, 1, 14);  // 00361e40 sb v1,0xe(at)
+    ;  // 00361e44 nop 
+L_00361e48:;
+    I_SW(c, 2, 31, 16268);  // 00361e48 j 0x00361430 /00361e4c sw v0,0x3f8c(ra)
+    goto L_00361430;
+L_00361e50:;
+    I_ADDI(c, 2, 31, 0);  // 00361e50 addi v0,ra,0x0
+    I_LUI(c, 4, 0x1001u);  // 00361e54 lui a0,0x1001
+    I_SUB(c, 1, 29, 2);  // 00361e58 sub at,sp,v0
+    ;  // 00361e5c nop 
+    I_SW(c, 2, 4, -12160);  // 00361e60 sw v0,-0x2f80(a0)
+    I_SUB(c, 3, 30, 1);  // 00361e64 sub v1,s8,at
+    I_SW(c, 3, 4, -12272);  // 00361e68 sw v1,-0x2ff0(a0)
+    I_SRL(c, 3, 1, 4);  // 00361e6c srl v1,at,0x4
+    br = B_EQ(c, 3, 0);  // 00361e70 beq v1,zero,0x00361e88 /00361e74 nop
+    ;
+    if (br) { goto L_00361e88; }
+    I_SW(c, 3, 4, -12256);  // 00361e78 sw v1,-0x2fe0(a0)
+    I_ORI(c, 3, 0, 0x100u);  // 00361e7c ori v1,zero,0x100
+    setw(c, 31, F + 0xc90u);  // 00361e80 jal 0x00362048 /00361e84 sw v1,-0x3000(a0)
+    I_SW(c, 3, 4, -12288);
+    goto L_00362048;
+L_00361e88:;
+    I_ADDI(c, 1, 31, 14336);  // 00361e88 addi at,ra,0x3800
+    I_LW(c, 2, 31, 16280);  // 00361e8c lw v0,0x3f98(ra)
+    br = B_EQ(c, 1, 2);  // 00361e90 beq at,v0,0x00361ec0 /00361e94 lw v1,0x3f8c(ra)
+    I_LW(c, 3, 31, 16268);
+    if (br) { goto L_00361ec0; }
+L_00361e98:;
+    I_LW(c, 4, 1, 0);  // 00361e98 lw a0,0x0(at)
+    ;  // 00361e9c nop 
+    I_ADDI(c, 1, 1, 16);  // 00361ea0 addi at,at,0x10
+    ;  // 00361ea4 nop 
+    I_SW(c, 4, 3, 0);  // 00361ea8 sw a0,0x0(v1)
+    ;  // 00361eac nop 
+    br = B_NE(c, 1, 2);  // 00361eb0 bne at,v0,0x00361e98 /00361eb4 addi v1,v1,0x4
+    I_ADDI(c, 3, 3, 4);
+    if (br) { goto L_00361e98; }
+    I_SW(c, 3, 31, 16268);  // 00361eb8 sw v1,0x3f8c(ra)
+    ;  // 00361ebc nop 
+L_00361ec0:;
+    I_LW(c, 1, 31, 16292);  // 00361ec0 lw at,0x3fa4(ra)
+    ;  // 00361ec4 nop 
+    I_SQ(c, 0, 1, 0);  // 00361ec8 sq zero,0x0(at)
+    I_LUI(c, 2, 0x2000u);  // 00361ecc lui v0,0x2000
+    I_SW(c, 2, 1, 0);  // 00361ed0 sw v0,0x0(at)
+    I_SW(c, 30, 1, 4);  // 00361ed4 sw s8,0x4(at)
+    I_LW(c, 1, 31, 16284);  // 00361ed8 lw at,0x3f9c(ra)
+    ;  // 00361edc nop 
+    I_SQ(c, 0, 1, 0);  // 00361ee0 sq zero,0x0(at)
+    ;  // 00361ee4 nop 
+    I_SW(c, 30, 28, static_cast<int32_t>(G.packet_cursor - t.gp));  // 00361ee8 sw s8,0x3cd8(gp)
+    ;  // 00361eec nop 
+    I_LUI(c, 4, 0x1001u);  // 00361ef0 lui a0,0x1001
+    I_ORI(c, 5, 0, 0x100u);  // 00361ef4 ori a1,zero,0x100
+    I_LHU(c, 16, 31, 16268);  // 00361ef8 lhu s0,0x3f8c(ra)
+    I_LHU(c, 17, 31, 16280);  // 00361efc lhu s1,0x3f98(ra)
+    I_LHU(c, 18, 31, 16276);  // 00361f00 lhu s2,0x3f94(ra)
+    I_LHU(c, 19, 31, 16272);  // 00361f04 lhu s3,0x3f90(ra)
+    I_ADDI(c, 16, 16, -8192);  // 00361f08 addi s0,s0,-0x2000
+    I_ADDI(c, 17, 17, -14336);  // 00361f0c addi s1,s1,-0x3800
+    I_ADDI(c, 18, 18, -13312);  // 00361f10 addi s2,s2,-0x3400
+    I_ADDI(c, 19, 19, -6144);  // 00361f14 addi s3,s3,-0x1800
+    I_SW(c, 16, 28, static_cast<int32_t>(G.tie_list_a_n - t.gp));  // 00361f18 sw s0,0x3bfc(gp)
+    I_SW(c, 17, 28, static_cast<int32_t>(G.tie_list_b_n - t.gp));  // 00361f1c sw s1,0x3c08(gp)
+    I_SW(c, 18, 28, static_cast<int32_t>(G.tie_list_light_n - t.gp));  // 00361f20 sw s2,0x3c0c(gp)
+    I_SW(c, 19, 28, static_cast<int32_t>(G.tie_list_c_n - t.gp));  // 00361f24 sw s3,0x3c00(gp)
+    I_ADDI(c, 1, 31, 2048);  // 00361f28 addi at,ra,0x800
+    c.set32(2, static_cast<int32_t>(hi(G.tie_class_marks)));  // 00361f2c lui v0,0x23
+    I_ADDIU(c, 2, 2, lo(G.tie_class_marks));  // 00361f30 addiu v0,v0,-0x5700
+    I_ADDI(c, 3, 0, 128);  // 00361f34 addi v1,zero,0x80
+    I_SW(c, 1, 4, -12160);  // 00361f38 sw at,-0x2f80(a0)
+    I_SW(c, 2, 4, -12272);  // 00361f3c sw v0,-0x2ff0(a0)
+    I_SW(c, 3, 4, -12256);  // 00361f40 sw v1,-0x2fe0(a0)
+    I_SW(c, 5, 4, -12288);  // 00361f44 sw a1,-0x3000(a0)
+    setw(c, 31, F + 0xd58u);  // 00361f48 jal 0x00362048 /00361f4c nop
+    ;
+    goto L_00362048;
+L_00361f50:;
+    I_ADDI(c, 1, 31, 8192);  // 00361f50 addi at,ra,0x2000
+    c.set32(2, static_cast<int32_t>(hi(G.tie_list_a)));  // 00361f54 lui v0,0x23
+    I_ADDIU(c, 2, 2, lo(G.tie_list_a));  // 00361f58 addiu v0,v0,-0x6f00
+    I_ADDI(c, 16, 16, 12);  // 00361f5c addi s0,s0,0xc
+    I_SW(c, 1, 4, -12160);  // 00361f60 sw at,-0x2f80(a0)
+    I_SRL(c, 16, 16, 4);  // 00361f64 srl s0,s0,0x4
+    br = B_EQ(c, 16, 0);  // 00361f68 beq s0,zero,0x00361f80 /00361f6c sw v0,-0x2ff0(a0)
+    I_SW(c, 2, 4, -12272);
+    if (br) { goto L_00361f80; }
+    I_SW(c, 16, 4, -12256);  // 00361f70 sw s0,-0x2fe0(a0)
+    I_SW(c, 5, 4, -12288);  // 00361f74 sw a1,-0x3000(a0)
+    setw(c, 31, F + 0xd88u);  // 00361f78 jal 0x00362048 /00361f7c nop
+    ;
+    goto L_00362048;
+L_00361f80:;
+    I_ADDI(c, 1, 31, 14336);  // 00361f80 addi at,ra,0x3800
+    c.set32(2, static_cast<int32_t>(hi(G.tie_list_b)));  // 00361f84 lui v0,0x23
+    I_ADDIU(c, 2, 2, lo(G.tie_list_b));  // 00361f88 addiu v0,v0,-0x4f00
+    I_SRL(c, 3, 17, 4);  // 00361f8c srl v1,s1,0x4
+    br = B_EQ(c, 3, 0);  // 00361f90 beq v1,zero,0x00361fb0 /00361f94 sw at,-0x2f80(a0)
+    I_SW(c, 1, 4, -12160);
+    if (br) { goto L_00361fb0; }
+    I_SW(c, 2, 4, -12272);  // 00361f98 sw v0,-0x2ff0(a0)
+    ;  // 00361f9c nop 
+    I_SW(c, 3, 4, -12256);  // 00361fa0 sw v1,-0x2fe0(a0)
+    I_SW(c, 5, 4, -12288);  // 00361fa4 sw a1,-0x3000(a0)
+    setw(c, 31, F + 0xdb8u);  // 00361fa8 jal 0x00362048 /00361fac nop
+    ;
+    goto L_00362048;
+L_00361fb0:;
+    I_ADDI(c, 1, 31, 13312);  // 00361fb0 addi at,ra,0x3400
+    c.set32(2, static_cast<int32_t>(hi(G.tie_list_light)));  // 00361fb4 lui v0,0x23
+    I_ADDIU(c, 2, 2, lo(G.tie_list_light));  // 00361fb8 addiu v0,v0,-0x4b00
+    I_ADDI(c, 3, 18, 14);  // 00361fbc addi v1,s2,0xe
+    I_SW(c, 1, 4, -12160);  // 00361fc0 sw at,-0x2f80(a0)
+    I_SRL(c, 3, 3, 4);  // 00361fc4 srl v1,v1,0x4
+    br = B_EQ(c, 3, 0);  // 00361fc8 beq v1,zero,0x00361fe0 /00361fcc sw v0,-0x2ff0(a0)
+    I_SW(c, 2, 4, -12272);
+    if (br) { goto L_00361fe0; }
+    I_SW(c, 3, 4, -12256);  // 00361fd0 sw v1,-0x2fe0(a0)
+    I_SW(c, 5, 4, -12288);  // 00361fd4 sw a1,-0x3000(a0)
+    setw(c, 31, F + 0xde8u);  // 00361fd8 jal 0x00362048 /00361fdc nop
+    ;
+    goto L_00362048;
+L_00361fe0:;
+    I_ADDI(c, 1, 31, 6144);  // 00361fe0 addi at,ra,0x1800
+    c.set32(2, static_cast<int32_t>(hi(G.tie_list_c)));  // 00361fe4 lui v0,0x23
+    I_ADDIU(c, 2, 2, lo(G.tie_list_c));  // 00361fe8 addiu v0,v0,-0x5f00
+    I_ADDI(c, 3, 19, 14);  // 00361fec addi v1,s3,0xe
+    I_SW(c, 1, 4, -12160);  // 00361ff0 sw at,-0x2f80(a0)
+    I_SRL(c, 3, 3, 4);  // 00361ff4 srl v1,v1,0x4
+    br = B_EQ(c, 3, 0);  // 00361ff8 beq v1,zero,0x00362010 /00361ffc sw v0,-0x2ff0(a0)
+    I_SW(c, 2, 4, -12272);
+    if (br) { goto L_00362010; }
+    I_SW(c, 3, 4, -12256);  // 00362000 sw v1,-0x2fe0(a0)
+    I_SW(c, 5, 4, -12288);  // 00362004 sw a1,-0x3000(a0)
+    setw(c, 31, F + 0xe18u);  // 00362008 jal 0x00362048 /0036200c nop
+    ;
+    goto L_00362048;
+L_00362010:;
+    I_LUI(c, 1, 0x7000u);  // 00362010 lui at,0x7000
+    I_LD(c, 31, 1, 16376);  // 00362014 ld ra,0x3ff8(at)
+    I_LD(c, 30, 1, 16368);  // 00362018 ld s8,0x3ff0(at)
+    I_LD(c, 29, 1, 16360);  // 0036201c ld sp,0x3fe8(at)
+    I_LD(c, 23, 1, 16352);  // 00362020 ld s7,0x3fe0(at)
+    I_LD(c, 22, 1, 16344);  // 00362024 ld s6,0x3fd8(at)
+    I_LD(c, 21, 1, 16336);  // 00362028 ld s5,0x3fd0(at)
+    I_LD(c, 20, 1, 16328);  // 0036202c ld s4,0x3fc8(at)
+    I_LD(c, 19, 1, 16320);  // 00362030 ld s3,0x3fc0(at)
+    I_LD(c, 18, 1, 16312);  // 00362034 ld s2,0x3fb8(at)
+    I_LD(c, 17, 1, 16304);  // 00362038 ld s1,0x3fb0(at)
+    I_LD(c, 16, 1, 16296);  // 0036203c ld s0,0x3fa8(at)
+    { const uint32_t to = W(c, 31);  // 00362040 jr ra /00362044 nop
+      ;
+      switch (to - F) {
+      case 0x6b0u: goto L_003618a8;
+      case 0xc90u: goto L_00361e88;
+      case 0xd58u: goto L_00361f50;
+      case 0xd88u: goto L_00361f80;
+      case 0xdb8u: goto L_00361fb0;
+      case 0xde8u: goto L_00361fe0;
+      case 0xe18u: goto L_00362010;
+      default: { vp_store(VS, VP); return; } } }
+L_00362048:;
+    I_LW(c, 1, 4, -12288);  // 00362048 lw at,-0x3000(a0)
+    ;  // 0036204c nop 
+    ;  // 00362050 nop 
+    ;  // 00362054 nop 
+    I_ANDI(c, 1, 1, 0x100u);  // 00362058 andi at,at,0x100
+    ;  // 0036205c nop 
+    br = B_NE(c, 1, 0);  // 00362060 bne at,zero,0x00362048 /00362064 nop
+    ;
+    if (br) { goto L_00362048; }
+    { const uint32_t to = W(c, 31);  // 00362068 jr ra /0036206c lui ra,0x7000
+      I_LUI(c, 31, 0x7000u);
+      switch (to - F) {
+      case 0x6b0u: goto L_003618a8;
+      case 0xc90u: goto L_00361e88;
+      case 0xd58u: goto L_00361f50;
+      case 0xd88u: goto L_00361f80;
+      case 0xdb8u: goto L_00361fb0;
+      case 0xde8u: goto L_00361fe0;
+      case 0xe18u: goto L_00362010;
+      default: { vp_store(VS, VP); return; } } }
+    // (not reached: the last block jumps back or returns)
+    vp_store(VS, VP);
+}
+
+// ---- tools/recomp/promote_vu.py: end ----
 
 }  // namespace rac2::game

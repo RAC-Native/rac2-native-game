@@ -3,6 +3,7 @@
 #include "game/moby_native.h"
 
 #include <runtime/mrp/moby_native.h>
+#include <runtime/recomp/rc_port_check.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,7 @@ namespace {
 std::vector<MobySceneEntry> g_scene, g_building;
 size_t g_next_pose = 0;  // (the skinning walks the ring in the draw loop's order: the entry expected next)
 bool g_stats = false;
+bool g_installed = false;  // (the scene's observers installed: moby_native_init then puts its own in front, calling them)
 uint64_t g_frames = 0, g_mobys = 0, g_far = 0, g_deferred = 0, g_record_qw = 0;
 
 void on_draw(const MobyDraw& d) {
@@ -77,7 +79,10 @@ uint32_t MobySkip::next(uint32_t rec) {
             // (a record the MRP cannot draw without its skinning is skinned, and so is the one before a record it cannot draw: such
             // a record reads VU0 matrices or vertices the one before wrote -- level 4's crates' pieces)
             const uint32_t next = rec + g_building[i].draw.qwords * 16;
-            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) return 0;
+            if (!moby_native_record_drawable(rec) || (rc::rd<uint16_t>(next) != 0 && !moby_native_record_drawable(next))) {
+                ++kept_drawable;
+                return 0;
+            }
             if (!verify) moby_native_skipped(rec);
             return next;
         }
@@ -98,7 +103,13 @@ void moby_scene_init() {
     // skinned vertices: with the skinning skipped it clipped stale ones, the picture full of huge polygons)
     const char* clip = std::getenv("RAC2_MRP_MOBYS_CLIP");
     const bool clip_off = clip != nullptr && std::atoi(clip) == 0;
-    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on() && !clip_off;
+    // (nor when the port checker checks a port that skinning runs inside: the skip leaves the chains' vertices unwritten, which the
+    // generated function writes -- the GS-only output, proved apart -- and the calls compared differed there: docs/image-table.md)
+    bool checked = false;
+    for (const char* f : {"moby_skin_all", "moby_joints", "moby_pass", "moby_pass_end", "render_frame"}) checked = checked || rc::port_check_wanted(f);
+    if (checked && (skip == nullptr || *skip == 0) && mrp::moby_native_on())
+        std::fprintf(stderr, "[moby-skip] the skinning kept: the port checker compares the skinning's output (RAC2_MOBY_SKIP=1 skips it anyway)\n");
+    const bool by_default = (skip == nullptr || *skip == 0) && mrp::moby_native_on() && !clip_off && !checked;
     if (by_default) skip = "1";
     if (skip != nullptr && *skip != 0 && std::strcmp(skip, "0") != 0) {
         const char* parts = std::getenv("RAC2_MOBY_SKIP_PARTS");
@@ -116,7 +127,11 @@ void moby_scene_init() {
                      g_moby_skip.slots && !g_moby_skip.verify ? "skipped" : "kept", g_moby_skip.verify ? " (verify: the skinning runs, its next record checked)" : "");
         if (g_moby_skip.verify) g_moby_skip.slots = false;
         std::atexit([] {
-            std::fprintf(stderr, "[moby-skip] next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n", static_cast<unsigned long long>(g_moby_skip.ok),
+            std::fprintf(stderr, "[moby-skip] records skipped %llu (%llu with a shadow mesh), skinned %llu (the MRP cannot draw it or the next) and %llu (its shadow mesh "
+                                 "not the reference's); next records: %llu right, %llu wrong, %llu unknown (the skinning ran)\n",
+                         static_cast<unsigned long long>(g_moby_skip.skipped), static_cast<unsigned long long>(g_moby_skip.shadows),
+                         static_cast<unsigned long long>(g_moby_skip.kept_drawable), static_cast<unsigned long long>(g_moby_skip.kept_shadow),
+                         static_cast<unsigned long long>(g_moby_skip.ok),
                          static_cast<unsigned long long>(g_moby_skip.bad), static_cast<unsigned long long>(g_moby_skip.unknown));
         });
     } else if (v == nullptr || *v == 0) {
@@ -125,11 +140,20 @@ void moby_scene_init() {
     g_stats = v != nullptr && std::strcmp(v, "stats") == 0;
     g_moby_draw_observer = on_draw;
     g_moby_pose_observer = on_pose;
+    g_installed = true;
 }
 
 void moby_scene_begin_frame() {
     moby_native_begin_frame();
-    if (g_moby_draw_observer != on_draw) return;
+    // (0.1: solid 60; RAC2_MOBY_SCENE_FRAME, 1 by default) a frame begun whenever the scene's observers are installed. The test was the
+    // draw observer itself, which moby_native_init replaces with its own (calling the scene's): with the MRP's native mobys no frame
+    // began, the scene kept every moby drawn since the level's start (about 70 a vsync on level 13: 65,536 entries by vsync 5,224) and
+    // each doubling of it copied 6 .. 12 MB on the game's thread (level 13's 25 .. 30 ms frames at 4,349 and 5,224). 0: as before
+    static const bool by_install = [] {
+        const char* e = std::getenv("RAC2_MOBY_SCENE_FRAME");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    if (by_install ? !g_installed : g_moby_draw_observer != on_draw) return;
     g_scene.swap(g_building);
     g_building.clear();
     g_next_pose = 0;

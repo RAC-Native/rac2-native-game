@@ -4,14 +4,14 @@
 //
 // The method (rac1-native's src/game/enhance/graphics.cpp, on rac2's menu; level 13's addresses):
 //  - The pause menu is one object (its pointer at 0x1a904c) holding a widget per page kind at fixed offsets; a page
-//    (0x100 bytes: its frame's boxes, +0xe0 its parent, +0xe8 its handlers' record) is static data of the level. The
+//    (more than 0x100 bytes: its frame's boxes, +0xe0 its parent, +0xe8 its handlers' record) is static data of the level. The
 //    menu's state (0x1ff740) holds the current page at +0x14, the next at +0x18.
 //  - The Options list (8 entries of 0x14 bytes {alpha 1.0, text id, action, page, 0}: HelpDesk 0x2d93, Save, Load,
 //    Controls, Sound, Camera 0x2d98, Subtitles, Quit Game 0x2d9b) is shown by the menu's list widget (+0x3be08), with a
 //    help text and an icon per entry from tables of the level (0x2999d0, 0x299a30). Its frame is a model with 8 bars and
-//    no more, so the list stays 8 long: a window over the 9 entries (Graphics after Camera) that scrolls past either end,
+//    no more, so the list stays 8 long: a window over the entries (ours after Camera) that scrolls past either end,
 //    the level's own tables rewritten in place with the window's entries (rc::menu_lists, rc::menu_list_update).
-//  - The Graphics entry opens our page: a copy of the Camera page (action 3, our page; its parent the Options page). The
+//  - Our entries (Display, Graphics: menu_set_pages) open our pages: each a copy of the Camera page (action 3, our page; its parent the Options page). The
 //    Camera page's widget (+0x3d060) draws 4 rows "name: value" (texts 0x2de2, 0x2de1, 0x2f18, 0x31e4, the selected one
 //    lit by +0x2a8) under the title at +0x1e0; its update moves the selection and toggles the camera's settings. When the
 //    current page is ours, the widget's update runs with no presses (its frame's animation) and ours moves the selection
@@ -40,10 +40,14 @@ struct MenuPage {
     // (the game thread) row i stepped: +1 / -1 (left / right: to the ends), 0 the next value round (cross)
     void (*step)(void* user, int i, int dir);
     void* user;
+    // (the game thread; optional) the rows now, when they change as the page is stepped (else `rows`)
+    int (*count)(void* user) = nullptr;
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
 void menu_set_page(const MenuPage* page);
+// Our pages, in this order after Camera in the Options list (four at most: Display, Graphics, PC Controls). Before the game runs.
+void menu_set_pages(const MenuPage* const* pages, int n);
 
 }  // namespace rac2::rc
 

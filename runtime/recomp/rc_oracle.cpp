@@ -189,7 +189,12 @@ void register_port_copies(const std::vector<Site>& copies, Fn port, const char* 
     for (const Site& s : copies)
         if (generated(s.image, s.addr) != nullptr) sites.push_back(s);
         else std::fprintf(stderr, "[oracle] %s: no generated function at %s 0x%08x (the port's address?)\n", name, s.image, s.addr);
-    if (!sites.empty()) register_sites(sites[0].image, sites[0].addr, std::move(sites), port, name, ret);
+    if (sites.empty()) return;
+    // (the first site's image and address read before the call: the arguments' order is unspecified, and GCC moved `sites`
+    // into the parameter first -- sites[0] read from an empty vector, a crash at boot)
+    const char* image = sites[0].image;
+    const auto addr = sites[0].addr;
+    register_sites(image, addr, std::move(sites), port, name, ret);
 }
 
 namespace {

@@ -47,7 +47,12 @@ struct SkyFrame {
     std::vector<uint64_t> tex0;            // each sky texture's TEX0 this frame (0: not uploaded)
 };
 
-bool sky_native_on();
+// (asked for every transfer the DMA's sink hands on: inline, made at the first call, as fx_marks_on)
+bool sky_native_env();
+inline bool sky_native_on() {
+    static const bool on = sky_native_env();
+    return on;
+}
 
 // (the game's thread) the sky pass wrote its chain into [first, end) of the packet buffer: `f` its record (level `level`'s sky,
 // the sky header at EE address `sky`); false when the level's sky.mrps is not the sky in memory (the replica draws it)

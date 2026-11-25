@@ -1,13 +1,16 @@
 // See game.h.
+#include "host/behav_trace.h"
 #include "host/game.h"
 #include "host/progress.h"
 
 #include <formats/iso9660.h>
+#include <game/image_table.h>
 #include <game/ports.h>
 #include <profiler/host_profiler.h>
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
+#include <runtime/ipu/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <cstdlib>
 #include <runtime/recomp/rc_game.h>
@@ -20,6 +23,9 @@
 #include <runtime/recomp/rc_runtime.h>
 
 #include <algorithm>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 #ifdef __APPLE__
 #include <pthread.h>
 #include <sys/qos.h>
@@ -88,14 +94,74 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     rc::gpu_install();
     ps2fpu::enter_ee_rounding();
     rc::kernel_boot(entry, "cdrom0:\\" + name + ";1");
+    behav_trace_init();  // (RAC2_BEHAV_TRACE, docs/verify.md)
+    if (behav_trace_active()) std::atexit(behav_trace_shutdown);
     return true;
 }
 
+#if defined(__linux__)
+namespace {
+// (RAC2_VSYNC_RUSAGE=<ms>, testing) a vsync of the game's thread longer than <ms>: its wall time, its CPU time (user, system), its
+// page faults and context switches (voluntary: it waited; involuntary: it was preempted) on stderr -- what a slow vsync waited for
+struct VsyncRusage {
+    double limit = -1;
+    rusage r0{};
+    std::chrono::steady_clock::time_point t0;
+    VsyncRusage() {
+        static const double lim = [] {
+            const char* e = std::getenv("RAC2_VSYNC_RUSAGE");
+            return e != nullptr ? std::atof(e) : -1.0;
+        }();
+        limit = lim;
+        if (limit < 0) return;
+        getrusage(RUSAGE_THREAD, &r0);
+        t0 = std::chrono::steady_clock::now();
+    }
+    ~VsyncRusage() {
+        if (limit < 0) return;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (ms < limit) return;
+        rusage r1{};
+        getrusage(RUSAGE_THREAD, &r1);
+        auto tv = [](const timeval& a, const timeval& b) { return (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_usec - a.tv_usec) * 1e-3; };
+        std::fprintf(stderr, "[vsync-rusage] vsync %llu: %.2f ms, user %.2f, system %.2f; faults major %ld minor %ld; switches voluntary %ld involuntary %ld\n",
+                     static_cast<unsigned long long>(rc::kernel_vsyncs()), ms, tv(r0.ru_utime, r1.ru_utime), tv(r0.ru_stime, r1.ru_stime),
+                     r1.ru_majflt - r0.ru_majflt, r1.ru_minflt - r0.ru_minflt, r1.ru_nvcsw - r0.ru_nvcsw, r1.ru_nivcsw - r0.ru_nivcsw);
+    }
+};
+}  // namespace
+#endif
+
+bool game_speed_applies() {
+    // the game's mode (docs/graphics.md, "Game Speed"): 0 in play; 1, 4 the front end's menus and loads, 2 an in-engine cutscene,
+    // 3 the pause menu and the map, 5 a vendor, 6 a level's start (the landing). The front end's image never applies (its
+    // logos, its menus), nor a movie
+    const game::ImageTable* t = game::image_table();
+    const int mode = t != nullptr ? rc::rd<std::int32_t>(t->g.game_mode) : -1;
+    const bool front = t == nullptr || std::strcmp(t->image, "front") == 0, movie = movie_hw_is_open();
+    const bool applies = !front && mode == 0 && !movie;
+    static const bool log = std::getenv("RAC2_SPEED_LOG") != nullptr;
+    static int last_mode = -2, last = -1;
+    static bool last_movie = false;
+    static const game::ImageTable* last_t = nullptr;
+    if (log && (t != last_t || mode != last_mode || movie != last_movie || static_cast<int>(applies) != last)) {
+        std::fprintf(stderr, "[speed] vsync %llu: %s, game mode %d, movie %d: Game Speed %s\n", static_cast<unsigned long long>(rc::kernel_vsyncs()),
+                     t != nullptr ? t->image : "-", mode, movie, applies ? "applies" : "not (full speed)");
+        last_t = t, last_mode = mode, last_movie = movie, last = applies;
+    }
+    return applies;
+}
+
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*), void* arg) {
+#if defined(__linux__)
+    VsyncRusage vsync_rusage;
+#endif
     RAC2_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
+    static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
+    if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
-    if (drawn != nullptr) drawn(arg);
+    if (drawn != nullptr && !async) drawn(arg);
     snd989_stream_vsync();
     running = rc::kernel_frame();
     progress_vsync();
@@ -103,11 +169,16 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
        // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
         RAC2_PROF_ZONE(kGameSound);
         static std::int16_t pcm[800 * 2];
-        snd989_iop_render(pcm, 800);
-        snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
         static std::FILE* const dump = std::getenv("RAC2_PCM_DUMP") != nullptr ? std::fopen(std::getenv("RAC2_PCM_DUMP"), "wb") : nullptr;
-        if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
         static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
+        // rendered beside the game's next work (snd989_iop_render_begin), up to the game's next sound command; in place with
+        // RAC2_SOUND_SYNC=1
+        static const bool in_place = std::getenv("RAC2_SOUND_SYNC") != nullptr;
+        if (in_place) snd989_iop_render(pcm, 800);
+        else snd989_iop_render_begin(pcm, 800);
+        if (dump != nullptr || stats) snd989_iop_render_end();  // (its samples read here)
+        snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
+        if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
         if (stats) {
             // the game's 52 sound slots (0x70 bytes from 0x1886d0, every level; state byte +4) and the SPU2 voices sounding:
             // their peaks (tools/recomp/fixes.py: the slots fill in a busy fight)
@@ -138,7 +209,16 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
             n = 0;
         }
     }
+    if (behav_trace_active()) behav_trace_frame(rc::kernel_vsyncs());  // (the vsync's game frame and its sound commands done)
     return shown;
+}
+
+std::chrono::nanoseconds pace_spin_us() {
+    static const long us = [] {
+        const char* e = std::getenv("RAC2_PACE_SPIN_US");
+        return e != nullptr && *e != 0 ? std::max(0L, std::atol(e)) : 500L;
+    }();
+    return std::chrono::microseconds(us);
 }
 
 GameThread::~GameThread() {
@@ -208,6 +288,7 @@ void GameThread::run() {
     const auto period = std::chrono::nanoseconds(1000000000LL / 60);  // 1 / 60.0 s
     auto next = clock::now();
     const bool stats = std::getenv("RAC2_PACE_STATS") != nullptr;
+    const auto spin = pace_spin_us();
     int st_n = 0, st_late = 0, st_resync = 0, st_ticks = 0, st_untimed = 0;
     auto st_t0 = next;
     std::vector<std::uint32_t> pic;
@@ -259,7 +340,11 @@ void GameThread::run() {
         // wakes late by up to a timer tick, more on Windows); late by more than half a vsync, the slots start again from
         // now - no catching up (a burst of fast vsyncs after a stall: the game's speed spikes), the game slows as the
         // console's does
-        const float speed = speed_.load();
+        // (the debug tools' speed, times the player's Game Speed while the game is in play: the menus, the loads, the
+        // movies and the cutscenes at full speed, on the display's refresh again)
+        const float player = player_speed_.load();
+        const float speed = speed_.load() * (player != 1.0f && game_speed_applies() ? player : 1.0f);
+        pace_speed_.store(speed, std::memory_order_relaxed);
         next += speed == 1.0f ? period : std::chrono::duration_cast<clock::duration>(period / static_cast<double>(speed));
         auto now = clock::now();
         if (unpaced_) {  // (the debug tools: no pacing)
@@ -305,7 +390,7 @@ void GameThread::run() {
             continue;
         }
         RAC2_PROF_ZONE(kGamePacing);
-        if (next - now > std::chrono::microseconds(1000)) std::this_thread::sleep_until(next - std::chrono::microseconds(500));
+        if (next - now > spin * 2) std::this_thread::sleep_until(next - spin);
         while (clock::now() < next) std::this_thread::yield();
     }
     rc::gpu_stop();  // (the GS thread done before the backend goes)

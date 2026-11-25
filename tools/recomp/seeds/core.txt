@@ -1,2 +1,4 @@
 # Function starts the discovery misses in core (its lui / addiu pair too far apart). One address per line.
 0x001246e0  # libcdvd: sceCdRead's end function (the unaligned bytes copied, then the busy flag cleared)
+# a function after the stack restores and nops of the one before (merged into it; reached through pointers, e.g. the weapons' pickups: tools found them by that pattern)
+0x00130428

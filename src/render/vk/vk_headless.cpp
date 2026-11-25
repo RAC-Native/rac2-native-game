@@ -3,7 +3,9 @@
 // present stalls its drawing).
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
+#include "render/gpu_select.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -56,10 +58,17 @@ public:
         vkEnumeratePhysicalDevices(c_.instance, &pn, nullptr);
         std::vector<VkPhysicalDevice> pds(pn);
         vkEnumeratePhysicalDevices(c_.instance, &pn, pds.data());
+        // RAC2_GPU=<part of a name, or a UUID> (render/gpu_select.h): the first such device with Vulkan 1.3; none, or "auto": the first
+        const char* want = std::getenv("RAC2_GPU");
+        if (want != nullptr && (*want == '\0' || std::strcmp(want, "auto") == 0)) want = nullptr;
+        for (int pass = want != nullptr ? 0 : 1; pass < 2 && c_.physical == VK_NULL_HANDLE; ++pass)
         for (VkPhysicalDevice pd : pds) {
-            VkPhysicalDeviceProperties props;
-            vkGetPhysicalDeviceProperties(pd, &props);
+            VkPhysicalDeviceIDProperties idp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, nullptr, {}, {}, {}, 0, VK_FALSE};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &idp, {}};
+            vkGetPhysicalDeviceProperties2(pd, &p2);
+            const VkPhysicalDeviceProperties& props = p2.properties;
             if (props.apiVersion < VK_API_VERSION_1_3) continue;
+            if (pass == 0 && !gpu_contains(props.deviceName, want) && !gpu_contains(gpu_uuid_text(idp.deviceUUID), want)) continue;
             std::uint32_t qn = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, nullptr);
             std::vector<VkQueueFamilyProperties> qf(qn);
@@ -71,6 +80,18 @@ public:
                     break;
                 }
             if (c_.physical != VK_NULL_HANDLE) break;
+        }
+        if (c_.physical != VK_NULL_HANDLE) {
+            VkPhysicalDeviceIDProperties idp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, nullptr, {}, {}, {}, 0, VK_FALSE};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &idp, {}};
+            vkGetPhysicalDeviceProperties2(c_.physical, &p2);
+            const char* name = p2.properties.deviceName;
+            if (want == nullptr)
+                std::fprintf(stderr, "[gpu] rac2-boot: %s (the first with Vulkan 1.3)\n", name);
+            else if (gpu_contains(name, want) || gpu_contains(gpu_uuid_text(idp.deviceUUID), want))
+                std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: %s\n", want, name);
+            else
+                std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: not found, the first with Vulkan 1.3 instead: %s\n", want, name);
         }
         if (c_.physical == VK_NULL_HANDLE) {
             error = "no Vulkan 1.3 GPU";

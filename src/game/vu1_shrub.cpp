@@ -22,6 +22,8 @@
 #include "game/vu1_mrp.h"
 
 #include <runtime/mrp/tie_mrp.h>
+#include <runtime/mrp/world_direct.h>
+#include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_native_fast.h>
 
 #include <algorithm>
@@ -175,5 +177,75 @@ bool vu1_shrub_instances(VUState& s, const std::function<void(uint32_t)>& kick) 
     s.vf[22].u[3] = words(s, r + 5)[3];
     return true;
 }
+
+// (the MRP's world straight from the chain, runtime/mrp/world_direct.h) `n` batches of the class in VU1's memory, of `counts[i]`
+// instances each, whose records were made from the chain, left out: what their tags and starts would leave besides the records'
+// memory (which a later batch of the same half writes over, world_direct.cpp) -- the unpacks' and the start's count of the data
+// memory's writes, the VIF's double buffer, vu1_shrub_instances's registers and its record base at mem[1].y.
+//
+// An entry with bit 31 is a class left out whole (the world off VU1, world_direct.h world_resident_mode): its start (0x011 / 0x015,
+// bits 0..11) and the BASE its tag sets (bits 12..21). What the class start leaves that the next class VU1 draws reads: the VIF's
+// BASE, OFFSET 0 (TOPS = BASE, DBF 0) and the start; vi11, the class buffer, swapped (0x002 / 0x078: the chain's BASEs alternate with
+// it); vf17's x and z, the output buffers (vf0 - vf17.x, less vf17.y, plus vf30.x); the record base at mem[1].y (0x17b / 0x0ee). The
+// rest it sets the next class start sets anew.
+static void vu1_shrub_class_skip(vu1::Vu1& vu, uint32_t start, uint32_t base) {
+    VUState& s = vu.st;
+    vu.base = base & 0x3ff;
+    vu.ofst = 0;
+    vu.dbf = false;
+    vu.tops = vu.base;
+    vu.top = vu.tops;  // (vu1.cpp start_program)
+    vu.itop = vu.itops;
+    vu.dbf = !vu.dbf;
+    vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+    s.xtop = vu.top;
+    s.data_gen += 2;  // (the class's unpack, the start)
+    vu.next_pc = start;
+    s.vi[11] = static_cast<int16_t>(122 - s.vi[11]);
+    const uint32_t x0 = s.vf[17].u[0];
+    uint32_t x = fin1(cop(s.vf[0].u[0]) - cop(x0)), z = fin1(cop(s.vf[0].u[2]) - cop(x0));
+    x = fin1(cop(x) - cop(s.vf[17].u[1]));
+    z = fin1(cop(z) - cop(s.vf[17].u[1]));
+    s.vf[17].u[0] = add1(x, s.vf[30].u[0]);
+    s.vf[17].u[2] = add1(z, s.vf[30].u[0]);
+    s.vi[13] = static_cast<int16_t>(start == 0x011 ? 379 : 238);
+    reinterpret_cast<uint32_t*>(&s.mem[1 * 16])[1] = static_cast<uint16_t>(s.vi[13]);  // ISW.y
+}
+void vu1_shrub_skip(vu1::Vu1& vu, const uint32_t* counts, uint32_t n) {
+    VUState& s = vu.st;
+    for (uint32_t b = 0; b < n; ++b) {
+        if ((counts[b] >> 31) != 0) {
+            vu1_shrub_class_skip(vu, counts[b] & 0xfff, (counts[b] >> 12) & 0x3ff);
+            continue;
+        }
+        const uint32_t count = counts[b];
+        s.data_gen += 1 + 2 * count;  // (the count's and the instances' unpacks: absolute addresses)
+        vu.top = vu.tops;             // (vu1.cpp start_program)
+        vu.itop = vu.itops;
+        vu.dbf = !vu.dbf;
+        vu.tops = (vu.base + (vu.dbf ? vu.ofst : 0)) & 0x3ff;
+        s.xtop = vu.top;
+        ++s.data_gen;
+        const int16_t base = static_cast<int16_t>(0x269 - static_cast<int16_t>(words(s, 1)[1] & 0xffff));
+        reinterpret_cast<uint32_t*>(&s.mem[1 * 16])[1] = static_cast<uint16_t>(base);  // ISW.y
+        for (uint32_t k = 0; k < count; ++k) {
+            const VUVector o = s.vf[17];
+            s.vf[17].u[0] = o.u[1];
+            s.vf[17].u[1] = o.u[2];
+            s.vf[17].u[2] = o.u[3];
+            s.vf[17].u[3] = o.u[0];
+            s.vf[28].u[0] = add1(0, s.vf[28].u[1]);
+        }
+        const uint32_t r = static_cast<uint16_t>(base + 28 * static_cast<int32_t>(count));
+        for (int i = 0; i < 4; ++i) st4(s.vf[18 + i], qload(s, r + 1 + static_cast<uint32_t>(i)));
+        s.vf[22].u[3] = words(s, r + 5)[3];
+    }
+}
+namespace {
+const bool g_shrub_skip_set = [] {
+    mrp::g_shrub_skip = vu1_shrub_skip;
+    return true;
+}();
+}  // namespace
 
 }  // namespace rac2::game

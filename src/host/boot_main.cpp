@@ -5,9 +5,12 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "host/controls_menu.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
-#include "host/progress.h"
+#ifdef RAC2_DEVTOOLS
+#include "_devtools/dev_game.h"
+#endif
 
 #include <formats/iso9660.h>
 #include <runtime/recomp/rc_game.h>
@@ -26,9 +29,16 @@
 #include <runtime/vu/vu1.h>
 #include <runtime/vu/vu_prof.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
+#if !defined(_WIN32)
+#include <dlfcn.h>  // (NVML for RAC2_HWMON_LOG; not on Windows)
+#endif
 #include <string>
 #include <vector>
 
@@ -80,12 +90,19 @@ int main(int argc, char** argv) {
     }
 #endif
     if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
-    if (const char* p = std::getenv("RAC2_PROGRESS")) rac2::host::progress_enable(p);  // (testing: only when set)
+#ifdef RAC2_DEVTOOLS
+    if (std::getenv("RAC2_DEVTOOLS_SCRIPT") != nullptr) rac2::devtools::game_tools_install();  // (testing: the debug tools' actions)
+#endif
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
-    if (graphics_page) graphics_menu.attach();
+    // (and Options > PC Controls: its file RAC2_CONTROLS_FILE, else the player's; no devices: a rebinding times out)
+    std::unique_ptr<rac2::host::ControlsMenu> controls_menu;
+    if (graphics_page) {
+        controls_menu = std::make_unique<rac2::host::ControlsMenu>();
+        graphics_menu.attach({controls_menu->page()});
+    }
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
         return 1;
@@ -93,10 +110,126 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> picture;
     int pw = 0, ph = 0;
     rac2::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
+    // (testing) RAC2_BOOT_PACE=<vsync>: from that vsync on (1: all), each vsync paced to 1/59.94 s as the window's game thread paces it (GameThread::run: the next slot
+    // slept to; a vsync more than half a slot late starts the slots again from now) -- what a player at 60 gets, not the uncapped rate.
+    // The frames a second the profiler prints are then at most 59.94; a vsync over its slot shows as a longer host frame.
+    using pace_clock = std::chrono::steady_clock;
+    const int pace_from = std::getenv("RAC2_BOOT_PACE") != nullptr ? std::atoi(std::getenv("RAC2_BOOT_PACE")) : 0;
+    const bool pace = pace_from > 0;
+    const auto period = std::chrono::duration_cast<pace_clock::duration>(std::chrono::duration<double>(1001.0 / 60000.0));
+    auto next = pace_clock::now();
+    uint64_t pace_late = 0, pace_resync = 0;
+    const auto pace_spin = rac2::host::pace_spin_us();
+    uint64_t pace_over[4] = {}, pace_past[3] = {};
+    // (testing) RAC2_HWMON_LOG=<file>: ten times a second the GPU's clock and the APU's power (the amdgpu hwmon's freq1_input, power1_average)
+    // and the device's VRAM and GTT in use, with the vsync, from a thread of its own -- a slow frame at a low clock is the power limit, at the full clock the content
+    std::atomic<bool> hwmon_stop{false};
+    std::thread hwmon_thread;
+    if (const char* hw = std::getenv("RAC2_HWMON_LOG"); hw != nullptr && *hw != 0) {
+        std::string freq, power;
+        std::error_code ec;
+        for (const auto& card : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+            const std::filesystem::path h = card.path() / "device" / "hwmon";
+            if (!std::filesystem::is_directory(h, ec) || card.path().filename().string().find('-') != std::string::npos) continue;
+            for (const auto& m : std::filesystem::directory_iterator(h, ec))
+                if (std::filesystem::exists(m.path() / "freq1_input", ec)) freq = (m.path() / "freq1_input").string(), power = (m.path() / "power1_average").string();
+            if (!freq.empty()) break;
+        }
+        hwmon_thread = std::thread([path = std::string(hw), freq, power, dev = freq.empty() ? std::string() : std::filesystem::path(freq).parent_path().parent_path().parent_path().string(), &hwmon_stop] {
+            std::FILE* out = std::fopen(path.c_str(), "w");
+            if (out == nullptr) return;
+            // (the NVIDIA GPU, through NVML when its library is there: the GS's device is the discrete GPU when there is one -- the amdgpu
+            // columns are then the APU's integrated GPU and package; nv_*: the graphics clock, the board's power, its memory in use,
+            // the busy share and the performance state, P0 the fastest)
+            struct NvMem { unsigned long long total, free, used; };
+            struct NvUtil { unsigned gpu, memory; };
+            using NvInit = int (*)();
+            using NvHandle = int (*)(unsigned, void**);
+            using NvClock = int (*)(void*, int, unsigned*);
+            using NvPower = int (*)(void*, unsigned*);
+            using NvMemInfo = int (*)(void*, NvMem*);
+            using NvUtilFn = int (*)(void*, NvUtil*);
+            using NvPstate = int (*)(void*, int*);
+            void* nv = nullptr;
+            NvClock nv_clock = nullptr;
+            NvPower nv_power = nullptr;
+            NvMemInfo nv_mem = nullptr;
+            NvUtilFn nv_util = nullptr;
+            NvPstate nv_pstate = nullptr;
+#if !defined(_WIN32)  // (Linux: the NVIDIA columns through NVML; Windows: left empty)
+            if (void* lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL); lib != nullptr) {
+                auto init = reinterpret_cast<NvInit>(dlsym(lib, "nvmlInit_v2"));
+                auto handle = reinterpret_cast<NvHandle>(dlsym(lib, "nvmlDeviceGetHandleByIndex_v2"));
+                if (init != nullptr && handle != nullptr && init() == 0 && handle(0, &nv) == 0) {
+                    nv_clock = reinterpret_cast<NvClock>(dlsym(lib, "nvmlDeviceGetClockInfo"));
+                    nv_power = reinterpret_cast<NvPower>(dlsym(lib, "nvmlDeviceGetPowerUsage"));
+                    nv_mem = reinterpret_cast<NvMemInfo>(dlsym(lib, "nvmlDeviceGetMemoryInfo"));
+                    nv_util = reinterpret_cast<NvUtilFn>(dlsym(lib, "nvmlDeviceGetUtilizationRates"));
+                    nv_pstate = reinterpret_cast<NvPstate>(dlsym(lib, "nvmlDeviceGetPerformanceState"));
+                } else {
+                    nv = nullptr;
+                }
+            }
+#endif
+            std::fprintf(out, "seconds,vsync,sclk_mhz,power_w,vram_mb,gtt_mb,nv_mhz,nv_w,nv_mem_mb,nv_util,nv_pstate\n");
+            auto read = [](const std::string& f) -> double {
+                std::FILE* in = f.empty() ? nullptr : std::fopen(f.c_str(), "r");
+                if (in == nullptr) return -1;
+                double v = -1;
+                if (std::fscanf(in, "%lf", &v) != 1) v = -1;
+                std::fclose(in);
+                return v;
+            };
+            const auto t0 = std::chrono::steady_clock::now();
+            while (!hwmon_stop.load()) {
+                const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                std::fprintf(out, "%.2f,%llu,%.0f,%.1f,%.0f,%.0f", sec, static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()), read(freq) / 1e6, read(power) / 1e6,
+                             read(dev + "/mem_info_vram_used") / 1048576.0, read(dev + "/mem_info_gtt_used") / 1048576.0);
+                unsigned mhz = 0, mw = 0;
+                NvMem mem{};
+                NvUtil util{};
+                int ps = -1;
+                if (nv != nullptr) {
+                    if (nv_clock != nullptr) nv_clock(nv, 0, &mhz);  // (NVML_CLOCK_GRAPHICS)
+                    if (nv_power != nullptr) nv_power(nv, &mw);
+                    if (nv_mem != nullptr) nv_mem(nv, &mem);
+                    if (nv_util != nullptr) nv_util(nv, &util);
+                    if (nv_pstate != nullptr) nv_pstate(nv, &ps);
+                }
+                std::fprintf(out, ",%u,%.1f,%.0f,%u,%d\n", mhz, mw / 1000.0, static_cast<double>(mem.used) / 1048576.0, util.gpu, ps);
+                std::fflush(out);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            std::fclose(out);
+        });
+    }
     for (int f = 0; f < frames; ++f) {
+        if (pace && f + 1 < pace_from) next = pace_clock::now();
+        if (pace && f + 1 >= pace_from) {
+            next += period;
+            auto now = pace_clock::now();
+            if (now > next) {
+                ++pace_late;
+                if (now > next + period / 2) next = now, ++pace_resync;
+            } else {
+                if (next - now > pace_spin * 2) {
+                    std::this_thread::sleep_until(next - pace_spin);
+                    // (the sleep's overshoot past its target: 0.5, 1, 2, 4 ms and more)
+                    const auto over = pace_clock::now() - (next - pace_spin);
+                    for (int b = 0; b < 4 && over > std::chrono::microseconds(500 << b); ++b) ++pace_over[b];
+                }
+                while (pace_clock::now() < next) std::this_thread::yield();
+                // (the yield past the slot: 0.5, 1, 2 ms and more)
+                const auto past = pace_clock::now() - next;
+                for (int b = 0; b < 3 && past > std::chrono::microseconds(500 << b); ++b) ++pace_past[b];
+            }
+        }
         rac2::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
+        if (speed_log) rac2::host::game_speed_applies();
+        if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);
         if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"}))
             std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d\n", f + 1,
                          graphics_settings.render_scale, graphics_settings.aspect, graphics_settings.fit, graphics_settings.hud,
@@ -120,6 +253,13 @@ int main(int argc, char** argv) {
         static const bool chain = std::getenv("RAC2_VU0_CHAIN") != nullptr;  // testing: the VU0 state's hash chain, every 100 vsyncs
         if (chain && f % 100 == 99) std::printf("rac2-boot: vsync %d vu0 chain %016llx\n", f + 1, static_cast<unsigned long long>(rac2::vu0::chain_hash()));
         if (!running) {
+            hwmon_stop.store(true);
+            if (hwmon_thread.joinable()) hwmon_thread.join();
+            if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again); the sleep %lld us before the slot woke over 0.5 / 1 / 2 / 4 ms late %llu / %llu / %llu / %llu times, the yield left the slot over 0.5 / 1 / 2 ms late %llu / %llu / %llu times\n",
+                                   static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync),
+                                   static_cast<long long>(pace_spin.count() / 1000), static_cast<unsigned long long>(pace_over[0]), static_cast<unsigned long long>(pace_over[1]),
+                                   static_cast<unsigned long long>(pace_over[2]), static_cast<unsigned long long>(pace_over[3]),
+                                   static_cast<unsigned long long>(pace_past[0]), static_cast<unsigned long long>(pace_past[1]), static_cast<unsigned long long>(pace_past[2]));
             std::printf("rac2-boot: the game exited at vsync %llu\n", static_cast<unsigned long long>(rac2::rc::kernel_vsyncs()));
             rac2::rc::gpu_stop();
             rac2::vu0::fallback_report();
@@ -130,6 +270,13 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
+    hwmon_stop.store(true);
+    if (hwmon_thread.joinable()) hwmon_thread.join();
+    if (pace) std::fprintf(stderr, "rac2-boot: paced to 59.94 Hz: %llu vsyncs late, %llu of them past half a slot (the slots started again); the sleep %lld us before the slot woke over 0.5 / 1 / 2 / 4 ms late %llu / %llu / %llu / %llu times, the yield left the slot over 0.5 / 1 / 2 ms late %llu / %llu / %llu times\n",
+                           static_cast<unsigned long long>(pace_late), static_cast<unsigned long long>(pace_resync),
+                                   static_cast<long long>(pace_spin.count() / 1000), static_cast<unsigned long long>(pace_over[0]), static_cast<unsigned long long>(pace_over[1]),
+                                   static_cast<unsigned long long>(pace_over[2]), static_cast<unsigned long long>(pace_over[3]),
+                                   static_cast<unsigned long long>(pace_past[0]), static_cast<unsigned long long>(pace_past[1]), static_cast<unsigned long long>(pace_past[2]));
     std::printf("rac2-boot: %d vsyncs\n", frames);
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::mrp::tfrag_check_report();

@@ -1,1 +1,27 @@
 0x00281360  # reached through a pointer (after the save prompt)
+# a function after the stack restores and nops of the one before (merged into it; reached through pointers, e.g. the weapons' pickups: tools found them by that pattern)
+0x0026f840
+0x002bebc8
+0x002bee78
+0x002c38a8
+0x002c43d0
+0x002de0e0
+0x002eda58
+0x00302ad0
+0x00304278
+0x00309730
+0x0030c458
+0x0030e038
+0x003173e8
+0x00318390
+0x0031d5a0
+0x003205a0
+0x003261f0
+0x00328200
+0x0032a340
+0x0032eb80
+0x00331808
+0x00332680
+0x003334f0
+0x00334a90
+0x003351b8

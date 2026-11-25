@@ -439,10 +439,16 @@ def _options_menu(image, seg_words, log):
     # page's last row (its draw's 4th call after `li a0,0x31e4`: the text's lookup, its value's, the sprintf, the draw)
     # drawn empty, and the display list's 16:9 and Progressive Scan entries dropped as the list is set
     rows = [next(i for i in range(draw, draw + 0x400, 4) if word.get(i) == r) for r in _CAMERA_ROWS]
-    jals = [[i for i in range(r, r + 0x80, 4) if word.get(i, 0) >> 26 == 0x03][:4] for r in rows[2:]]
-    if len(jals[1]) != 4 or word[jals[1][3]] != word[jals[0][3]]:
+    jals = [[i for i in range(r, r + 0x80, 4) if word.get(i, 0) >> 26 == 0x03][:4] for r in rows]
+    if len(jals[3]) != 4 or len(jals[2]) != 4 or word[jals[3][3]] != word[jals[2][3]]:
         raise SystemExit("fixes: Options: the Camera page's 16:9 row's draw not found")
-    image.hooks[jals[1][3]] = "rc::menu_wide_row(c);"
+    image.hooks[jals[3][3]] = "rc::menu_wide_row(c);"
+    # our pages' rows past their count (the Graphics page when Original) drawn empty: each row's draw, the same call
+    for k in range(3):
+        if len(jals[k]) == 4 and word[jals[k][3]] == word[jals[3][3]]:
+            image.hooks[jals[k][3]] = "rc::menu_row(c, %d);" % k
+        else:
+            log("Options: the Camera page's row %d's draw not found: shown as \":\" past our rows" % k)
     display = []
     for seg in image.segments:
         d = seg.data
@@ -464,6 +470,41 @@ def _options_menu(image, seg_words, log):
     log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x); the game's "
         "16:9 hidden (the Camera row's draw %08x, the display list %08x set at %08x)" % (update, draw, state, jals[1][3],
                                                                                         display[0], sets[0]))
+
+
+# The 2D from the game's calls (runtime/mrp/d2_native.h, runtime/recomp/rc_2d.cpp): the textured rectangle (level 1's 0x2dd870 --
+# a0 / a1 its first texel, a2 / a3 its texels across and down, t0 its four colours, t1 TEX0, f12 .. f15 its place and size), found
+# by its packet's register list (CLAMP_1, TEX0_1, PRIM, then RGBAQ / UV / XYZ2 four times, CLAMP_1: `ori s1,zero,0x8531`,
+# `dsll s1,s1,0x11`, `ori s1,s1,0xa62a`) and its PRIM (`li s0,0x15c`). A host call at its start and one at its return (its one
+# `jr ra` popping its frame) with the 2D packet cursor: its primitive made from its arguments.
+_D2_RECT = (0x34118531, 0x00118C78, 0x3631A62A)
+
+
+def _d2_rect(image, seg_words, log):
+    n = 0
+    cur = None
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_D2_RECT)):
+            if tuple(words[k:k + len(_D2_RECT)]) != _D2_RECT or 0x2410015C not in words[k:k + 12]:
+                continue
+            start = next((i for i in range(k, max(k - 120, -1), -1) if words[i] >> 16 == 0x27BD and words[i] & 0x8000), None)
+            if start is None:
+                raise SystemExit("fixes: the 2D rectangle at %08x: its start not found" % (seg.addr + k * 4))
+            frame = 0x10000 - (words[start] & 0xFFFF)
+            ret = next((i for i in range(k, min(k + 200, len(words) - 1)) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame), None)
+            if ret is None:
+                raise SystemExit("fixes: the 2D rectangle at %08x: its return not found" % (seg.addr + k * 4))
+            cur = cur or _hud_cursor(seg_words)
+            if cur is None:
+                raise SystemExit("fixes: the 2D rectangle at %08x: the packet cursor not found" % (seg.addr + k * 4))
+            if not any(w >> 26 == 0x23 and (w & 0xFFFF) == (cur & 0xFFFF) for w in words[start:ret]):
+                raise SystemExit("fixes: the 2D rectangle at %08x does not use the packet cursor %08x" % (seg.addr + start * 4, cur))
+            for a, call in ((start, "rc::d2_rect_in(c, 0x%08xu);" % cur), (ret, "rc::d2_rect_out(c, 0x%08xu);" % cur)):
+                addr = seg.addr + a * 4
+                image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+            n += 1
+    if n:
+        log("2D calls: %d textured rectangle(s) hooked (the packet cursor %08x)" % (n, cur))
 
 
 # (testing) RAC2_RECOMP_TRACE=<image>:<addr>,...: a host call at those functions' starts that prints the call
@@ -510,6 +551,7 @@ def apply(image, log=print):
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

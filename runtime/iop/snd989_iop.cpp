@@ -27,6 +27,7 @@
 #include <runtime/sif/sif_rpc.h>
 
 #include "game/sound/989snd/player.h"
+#include "game/sound/989snd/util.h"
 
 #include <algorithm>
 #include <atomic>
@@ -40,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <vector>
 
 namespace rac2 {
@@ -247,11 +249,72 @@ void render(Iop& io, int16_t* out, int frames) {
     }
 }
 
+// The game's IOP's 1/60 s rendered beside the game's thread (snd989_iop_render_begin): the player's state is the game's only
+// through the servers' replies, so the render needs only finish before the next command, bank load or stop (settle). The
+// order of the player's work stays the game's: render, then that vsync's commands; RAC2_SOUND_SYNC=1 renders on the game's thread.
+// orig: (host) ADR 0013
+struct Beside {
+    std::mutex m;
+    std::condition_variable cv;
+    std::atomic<bool> busy{false};
+    int16_t* out = nullptr;
+    int frames = 0;
+    snd::RandState* rand = nullptr;  // the game's thread's generator (989snd's Rand: the sequence the commands share)
+    bool started = false;
+};
+Beside& beside() {
+    static Beside* const b = new Beside;  // (never destroyed: its thread runs to the process's end)
+    return *b;
+}
+
+void settle() {
+    Beside& b = beside();
+    if (!b.busy.load(std::memory_order_acquire)) return;
+    std::unique_lock lock(b.m);
+    b.cv.wait(lock, [&] { return !b.busy.load(std::memory_order_relaxed); });
+}
+
+void beside_start(int16_t* out, int frames) {
+    Beside& b = beside();
+    settle();
+    if (!b.started) {
+        b.started = true;
+        std::atexit([] { settle(); });  // (before the players' destruction: game() was made before)
+        std::thread([&b] {
+            for (;;) {
+                std::unique_lock lock(b.m);
+                b.cv.wait(lock, [&] { return b.busy.load(std::memory_order_relaxed) && b.out != nullptr; });
+                int16_t* const out = b.out;
+                const int frames = b.frames;
+                snd::RandShare(b.rand);
+                lock.unlock();
+                render(game(), out, frames);
+                lock.lock();
+                b.out = nullptr;
+                b.busy.store(false, std::memory_order_release);
+                lock.unlock();
+                b.cv.notify_all();
+            }
+        }).detach();
+    }
+    {
+        std::scoped_lock lock(b.m);
+        b.out = out;
+        b.frames = frames;
+        b.rand = snd::RandOwn();
+        b.busy.store(true, std::memory_order_relaxed);
+    }
+    b.cv.notify_all();
+}
+
 // The command server: 0x4d a batch (word 0 the count, then u16 id, u16 size, the data padded
 // to words), its replies [-1, results..., -1]; any other function one command, reply [-1, r, -1].
+void (*g_trace_hook)(uint32_t, const uint32_t*, int32_t) = nullptr;  // (snd989_set_trace_hook)
+
 void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
     (void)ssize;
     (void)rsize;
+    settle();
     Iop& io = game();
     const bool rec = g_rec.on.load(std::memory_order_relaxed);
     struct Refill {  // the streams' reader after the call (each frame's batch)
@@ -273,6 +336,7 @@ void cmd_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint
         for (uint32_t i = 0; i < kArgWords; ++i) op.w[i] = at != 0 ? ee_read<uint32_t>(at + i * 4) : 0;  // (no send buffer: none)
         op.reply = command(io, id, op.w);
         const int32_t r = op.reply;
+        if (g_trace_hook != nullptr && (id == 0x11 || (id >= 0x13 && id <= 0x18) || (id >= 0x2c && id <= 0x2f))) g_trace_hook(id, op.w, r);
         if (rec) record(std::move(op));
         return r;
     };
@@ -319,6 +383,7 @@ uint32_t bank_load(std::vector<u8> d, const char* where, uint32_t at) {
 void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, uint32_t rsize) {
     (void)ssize;
     (void)rsize;
+    settle();
     uint32_t handle = 0;
     auto word = [](uint32_t a) { return ee_read<uint32_t>(a); };
     if (fno == 3) {
@@ -375,6 +440,8 @@ void make(Iop& io) {
 }
 }  // namespace
 
+void snd989_set_trace_hook(void (*hook)(uint32_t id, const uint32_t* args, int32_t reply)) { g_trace_hook = hook; }
+
 void snd989_iop_start() {
     make(game());
     sif_rpc_register(CMD_SERVER, cmd_server);
@@ -382,6 +449,7 @@ void snd989_iop_start() {
 }
 
 void snd989_iop_stop() {
+    settle();
     for (Iop* io : {&game(), &mirror()}) {
         std::scoped_lock lock(io->render_lock);
         if (io->streams != nullptr) snd989_stream_reset(io->streams);
@@ -391,9 +459,17 @@ void snd989_iop_stop() {
 }
 
 void snd989_iop_render(int16_t* out, int frames) {
+    settle();
     ++g_renders;
     render(game(), out, frames);
 }
+
+void snd989_iop_render_begin(int16_t* out, int frames) {
+    ++g_renders;
+    beside_start(out, frames);
+}
+
+void snd989_iop_render_end() { settle(); }
 
 int snd989_iop_live_voices() {
     Iop& io = game();
@@ -427,6 +503,7 @@ bool snd989_mirror_enabled() { return g_rec.on.load(std::memory_order_relaxed); 
 // orig: (host) ADR 0013: a vsync of the game, recorded
 void snd989_mirror_vsync(const int16_t* movie, int movie_frames, float movie_gl, float movie_gr, const int16_t* game_pcm) {
     if (!g_rec.on.load(std::memory_order_relaxed)) return;
+    if (g_rec.verify) settle();  // (the game's mix compared: rendered first)
     Op op{Op::Vsync};
     if (movie != nullptr && movie_frames > 0) op.movie.assign(movie, movie + movie_frames * 2);
     op.gl = movie_gl;

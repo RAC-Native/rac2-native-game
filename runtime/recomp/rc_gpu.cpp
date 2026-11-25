@@ -8,11 +8,16 @@
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/chain_2d.h>
+#include <runtime/mrp/d2_native.h>
 #include <runtime/mrp/fx_native.h>
+#include <runtime/mrp/fx_particles.h>
+#include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/sky_native.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
+#include <runtime/mrp/world_direct.h>
+#include <runtime/mrp/world_tfrag_direct.h>
 #include <runtime/mrp/world_state.h>
 #include <runtime/vu/vu1_instead.h>
 #include <runtime/mrp/tfrag_mrp.h>
@@ -20,8 +25,14 @@
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
 #include <profiler/host_profiler.h>
+#include <profiler/stall_dump.h>
 
 #include <algorithm>
+#if defined(__aarch64__) || defined(__arm64__)
+#include <sse2neon.h>  // (_mm_pause)
+#else
+#include <immintrin.h>
+#endif
 #include <cmath>
 #include <atomic>
 #include <chrono>
@@ -36,6 +47,15 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
+#if defined(__linux__) || defined(__APPLE__)
+#include <pthread.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#define RAC2_VIF1_REF_PTR_OK 1
+#endif
 
 namespace rac2::mrp {
 void asset_check_start();  // (runtime/mrp/asset_check.cpp)
@@ -68,6 +88,10 @@ struct GifStat {
     uint64_t ns = 0, packets = 0, qw = 0;
 };
 GifStat g_gif_image, g_gif_hud, g_gif_sprite, g_gif_rest;
+// (RAC2_PASS_STATS) the records the GS stage turns into primitives (Gs::tie_draw): the mobys' (kMobyPtr) and the ties' and shrubs' (kTie),
+// whatever program tag they carry -- ns, records, their groups (packets: records; qw: groups)
+GifStat g_rec_moby, g_rec_tie;
+GifStat g_draw_moby, g_draw_tie;  // (the drawing thread's side of them: ns, primitives -- a group each)
 uint64_t g_pass_vsyncs = 0;
 uint64_t pass_now() {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -83,6 +107,16 @@ uint64_t pass_area(const gs::Primitive& p) {
     }
     return static_cast<uint64_t>(sum);
 }
+// (the window's pacing, src/host/game.cpp) told as the last of the GS threads finishes a vsync (its picture published), when they
+// may be behind the game's by more than one (gpu_vsync_drawn_async)
+std::atomic<void (*)(void*)> g_drawn_fn{nullptr};
+std::atomic<void*> g_drawn_arg{nullptr};
+void drawn_notify(uint64_t vsyncs) {
+    void (*fn)(void*) = g_drawn_fn.load(std::memory_order_acquire);
+    if (fn == nullptr) return;
+    void* arg = g_drawn_arg.load(std::memory_order_acquire);
+    for (uint64_t i = 0; i < vsyncs; ++i) fn(arg);
+}
 // --- the GS threads -------------------------------------------------------------------------------------------------
 // The GS's work in two stages after the game thread, each on its own thread, fed copies in batches:
 //   the VU1 stage: the VIF1 data (VIF codes, the VU1 programs), the path 3 GIF data passed on in their order;
@@ -91,10 +125,32 @@ uint64_t pass_area(const gs::Primitive& p) {
 // What reads the GS or the VIF1 from the game thread (CSR FINISH, VIF1_STAT, the GS -> EE image, the testing pictures)
 // drains both first. A vsync waits for the one before it: at most a frame in flight. RAC2_GS_THREAD=0: all on the game
 // thread; RAC2_GS_THREAD=1: the GS stage only (the VIF1 / VU1 on the game thread).
+// (the stages' batches) bytes a resize leaves as they are: every byte of a record is written by put / put_open, the zero-fill was a
+// third of put's time on the game's thread
+template <class T>
+struct NoFill : std::allocator<T> {
+    template <class U>
+    struct rebind {
+        using other = NoFill<U>;
+    };
+    NoFill() = default;
+    template <class U>
+    NoFill(const NoFill<U>&) noexcept {}
+    template <class U>
+    void construct(U* p) noexcept {
+        ::new (static_cast<void*>(p)) U;
+    }
+    template <class U, class... A>
+    void construct(U* p, A&&... a) {
+        ::new (static_cast<void*>(p)) U(std::forward<A>(a)...);
+    }
+};
+using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
+    bool last = false;  // (the last of the GS threads: drawn_notify at its vsyncs)
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
     void start(Handler h, prof::Stage zone, const char* name) {
         handler_ = h;
@@ -112,10 +168,20 @@ public:
         if (n2 != 0) std::memcpy(cur_.data() + at + 16 + static_cast<size_t>(n1) * 16, p2, static_cast<size_t>(n2) * 16);
         if (cur_.size() >= (256u << 10)) flush();
     }
+    // (the producer's thread only) a record of `n` quadwords the caller fills at the pointer before its next put (the batch handed on
+    // before, not after: nothing reads it while it is being filled)
+    uint8_t* put_open(Kind k, uint32_t n, uint32_t start) {
+        if (cur_.size() >= (256u << 10)) flush();
+        const uint32_t h[4] = {k, n, start, 0};
+        const size_t at = cur_.size();
+        cur_.resize(at + 16 + static_cast<size_t>(n) * 16);
+        std::memcpy(cur_.data() + at, h, 16);
+        return cur_.data() + at + 16;
+    }
     // (the producer's thread only) the batch being filled handed on
     void flush() {
         if (cur_.empty()) return;
-        std::vector<uint8_t> next;
+        StageBuf next;
         {
             std::lock_guard<std::mutex> lock(m_);
             queue_.push_back(std::move(cur_));
@@ -130,10 +196,13 @@ public:
     }
     void wait_vsync(uint64_t n) {  // until n vsyncs are done
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("a stage's vsync done (obj: the vsync, arg: its queue; the stage's name next)", n, queue_.size());
+        rac2::stall::Wait sw_name(name_);
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     void wait_idle() {  // until what was handed on is done (the producer flushed it)
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("a stage idle (wait_idle; obj: the stage, arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void stop() {
@@ -152,9 +221,10 @@ private:
     void run() {
         prof::thread_name(name_);
         for (;;) {
-            std::vector<uint8_t> b;
+            StageBuf b;
             {
                 std::unique_lock<std::mutex> lock(m_);
+                rac2::stall::Wait sw("work: an empty queue (obj: the stage)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
                 work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
                 if (queue_.empty()) return;
                 b = std::move(queue_.front());
@@ -182,16 +252,17 @@ private:
                 if (free_.size() < 8) free_.push_back(std::move(b));
             }
             done_cv_.notify_all();
+            if (last && vsyncs != 0) drawn_notify(vsyncs);
         }
     }
     Handler handler_ = nullptr;
     prof::Stage zone_ = prof::kGsReplica;
     const char* name_ = "GS stage";
-    std::vector<uint8_t> cur_;
+    StageBuf cur_;
     std::mutex m_;
     std::condition_variable work_cv_, done_cv_;
-    std::deque<std::vector<uint8_t>> queue_;
-    std::vector<std::vector<uint8_t>> free_;
+    std::deque<StageBuf> queue_;
+    std::vector<StageBuf> free_;
     uint64_t done_vsyncs_ = 0;
     bool busy_ = false, stop_ = false;
     std::thread t_;
@@ -265,6 +336,21 @@ void gs_unlocked(F&& f) {
 
 void race_tex_check(uint64_t tex0);  // (RAC2_RACE_CHECK) a texture decoded again: its bytes
 
+// (RAC2_MRP_READER_FAST, 1 by default: the MRP reader's -- the GS stage's thread's -- cheaper ways, each beside the one it replaces;
+// 0 the ones before, docs/mrp-performance.md "The MRP reader (round 7)")
+bool reader_fast() {
+    static const bool on = std::getenv("RAC2_MRP_READER_FAST") == nullptr || std::atoi(std::getenv("RAC2_MRP_READER_FAST")) != 0;
+    return on;
+}
+// (a line asked for to be written: held by this core alone when it comes -- __builtin_prefetch's write hint is prefetcht0 without
+// -mprfchw, a shared line written then asks the other core again)
+inline void prefetch_w(const void* p) {
+#if defined(__x86_64__) || defined(__i386__)
+    asm volatile("prefetchw %0" : : "m"(*static_cast<const char*>(p)));
+#else
+    __builtin_prefetch(p, 1, 3);
+#endif
+}
 class DrawStage {
 public:
     enum Kind : uint32_t { kPrim, kUpload, kStore, kVsync };
@@ -311,6 +397,7 @@ public:
                 lock.unlock();
                 gs_unlocked([&] {
                     std::unique_lock<std::mutex> l2(m_);
+                    rac2::stall::Wait sw("the drawing's queue: room (64 batches queued)", reinterpret_cast<uintptr_t>(this), queue_.size());
                     done_cv_.wait(l2, [&] { return queue_.size() < 64; });
                 });
                 lock.lock();
@@ -321,10 +408,12 @@ public:
     }
     void wait_idle() {
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("the drawing idle (arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void wait_vsync(uint64_t n) {
         std::unique_lock<std::mutex> lock(m_);
+        rac2::stall::Wait sw("the drawing's vsync (obj: the vsync waited for, arg: its queue)", n, queue_.size());
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     // (the GS stage's thread) the items made so far, numbered from 1 (the last one made: made()); those done
@@ -335,6 +424,7 @@ public:
         flush();
         std::unique_lock<std::mutex> lock(m_);
         want_.store(n, std::memory_order_seq_cst);
+        rac2::stall::Wait sw("the drawing's item (obj: the item, arg: those done)", n, done_.load());
         done_cv_.wait(lock, [&] { return done_.load(std::memory_order_seq_cst) >= n; });
         want_.store(0, std::memory_order_relaxed);
     }
@@ -399,6 +489,7 @@ void DrawStage::run() {
         Batch* b;
         {
             std::unique_lock<std::mutex> lock(m_);
+            rac2::stall::Wait sw("work: the drawing's queue empty (arg: vsyncs done)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
             work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
             if (queue_.empty()) return;
             b = queue_.front();
@@ -430,16 +521,22 @@ void DrawStage::run() {
                     const uint64_t t = pass_now();
                     g_backend->draw(gs, p);
                     PassStat& ps = g_pass[std::min(p.vu_start >> 12, vu1::kStatProgs - 1)];
-                    ps.draw_ns += pass_now() - t;
+                    const uint64_t dt = pass_now() - t;
+                    ps.draw_ns += dt;
+                    if (p.type == 9 && p.tie != nullptr && p.tie->t != nullptr) {  // (the records' primitives, by kind: the drawing's side)
+                        GifStat& g = p.tie->t->moby ? g_draw_moby : g_draw_tie;
+                        g.ns += dt, ++g.packets;
+                    }
                     ps.prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
                     ps.pixels += pass_area(p);
                 } else {
                     g_backend->draw(gs, p);
                 }
-                p.tex.reset();
-                for (auto& m : p.mip_tex) m.reset();
-                p.tie.reset();
-                p.tfrag.reset();
+                // (nothing let go here: the instances' records are not freed on this thread from the GS stage's heap -- a quarter of
+                // this thread's samples on level 1, the heap's lock between the two --, a TieDraw given back by tie_keep, a TfragDraw
+                // where the GS stage fills this item again, it.p = ...; nor the textures' counts taken down here that the GS stage took
+                // up -- the same count's cache line between the two threads, 16 % of this one on level 1 --: the GS stage's it.p = ...
+                // too)
                 break;
             }
             case kUpload: {
@@ -462,10 +559,12 @@ void DrawStage::run() {
                 break;
             }
             }
-            // (one more done: a transfer waiting for it woken)
+            // (one more done: a transfer waiting for it woken. A release store, not a full fence each item -- it waited for this item's
+            // writes into the GPU's buffers, 12 % of this thread on level 1: a waiter that sets want_ just as this reads it is woken
+            // at the batch's end instead, done_cv_ under m_ there)
             const uint64_t d = done_.load(std::memory_order_relaxed) + 1;
-            done_.store(d, std::memory_order_seq_cst);
-            if (const uint64_t w = want_.load(std::memory_order_seq_cst); w != 0 && d >= w) {
+            done_.store(d, std::memory_order_release);
+            if (const uint64_t w = want_.load(std::memory_order_acquire); w != 0 && d >= w) {
                 { std::lock_guard<std::mutex> lock(m_); }
                 done_cv_.notify_all();
             }
@@ -480,12 +579,28 @@ void DrawStage::run() {
             free_.push_back(b);
         }
         done_cv_.notify_all();
+        if (vsyncs != 0) drawn_notify(vsyncs);
     }
 }
 
 // (RAC2_THREAD_STATS) the image transfers that waited for the drawing, and how long
 std::atomic<uint64_t> g_xfer_waits{0}, g_xfer_wait_ns{0};
 
+void ref_pages_release();
+void ref_read(const uint8_t* d);
+// (0.1: solid 60) the vsyncs the GS threads may be behind the game's: RAC2_GS_DEPTH=<n> (1 by default: the vsync before drawn first).
+// With two, a slow vsync in one stage (the VU1 stage, the MRP reader, the drawing, the GPU) overlaps the game's next one instead of
+// holding it: what the stages are handed is theirs (copies, records, REF pieces by address under their pages' guard), and what reads
+// the GS from the game's thread drains them first, as before. Measured headless (docs/mrp-performance.md, "0.1: solid 60"): the 1 %
+// lows the same, a picture a vsync later -- so not the default.
+uint64_t gs_depth() {
+    static const uint64_t d = [] {
+        const char* e = std::getenv("RAC2_GS_DEPTH");
+        const long v = e != nullptr ? std::strtol(e, nullptr, 10) : 1;
+        return static_cast<uint64_t>(std::clamp<long>(v, 1, 4));
+    }();
+    return d;
+}
 class GsThreads {
 public:
     bool on() const { return on_; }
@@ -496,6 +611,7 @@ public:
     void put(Stage::Kind k, const void* p1, uint32_t n1, uint32_t start, const void* p2 = nullptr, uint32_t n2 = 0) {
         first().put(k, p1, n1, start, p2, n2);
     }
+    uint8_t* put_open(Stage::Kind k, uint32_t n, uint32_t start) { return first().put_open(k, n, start); }
     void vsync(const gs::Pcrtc& c) {
         static_assert(sizeof(gs::Pcrtc) <= 64);
         uint8_t q[64] = {};
@@ -506,8 +622,11 @@ public:
         const auto t0 = std::chrono::steady_clock::now();
         {
             RAC2_PROF_ZONE(kGameGsWait);
-            if (draw_on_) draw_.wait_vsync(vsyncs_ - 1);
-            else gs_.wait_vsync(vsyncs_ - 1);
+            const uint64_t d = gs_depth();
+            if (vsyncs_ > d) {
+                if (draw_on_) draw_.wait_vsync(vsyncs_ - d);
+                else gs_.wait_vsync(vsyncs_ - d);
+            }
         }
         wait_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         static const bool stats = std::getenv("RAC2_THREAD_STATS") != nullptr;  // (testing) the stages' load a second
@@ -524,18 +643,20 @@ public:
             wait_ns_ = drain_ns_ = 0;
         }
     }
-    void drain() {
+    // (draw: the drawing waited for too; not when what is read next is memory the drawing does not write)
+    void drain(bool draw = true) {
         if (!on_) return;
         RAC2_PROF_ZONE(kGameDrain);
         const auto t0 = std::chrono::steady_clock::now();
         first().flush();
         if (vu_on_) vu_.wait_idle();
         gs_.wait_idle();
-        if (draw_on_) draw_.wait_idle();
+        if (draw_on_ && draw) draw_.wait_idle();
         drain_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     }
     void stop() {
         if (!on_) return;
+        ref_pages_release();  // (RAC2_VIF1_REF_PTR: the memory writable again before the stages go)
         drain();
         if (vu_on_) vu_.stop();
         gs_.stop();
@@ -593,6 +714,9 @@ uint64_t hazard_item(const std::vector<Hazard>& v, uint32_t lo, uint32_t hi) {
 }
 std::vector<Target> g_targets;
 std::vector<Hazard> g_reread;  // (since the drawing was last idle) the textures and CLUTs it may read
+// (the GS stage's: whether the last image read from the memory -- the store hook -- was of rows the drawing may write; when not, the
+// game's read of it waits for the GS stage alone)
+std::atomic<bool> g_store_drawn{true};
 bool g_download = false;  // (since the drawing was last idle) it may download a target to the memory (one made or grown)
 uint64_t g_download_item = 0;  // (g_download) the last item that may
 std::vector<Hazard> g_dl_rows;  // (since the drawing was last idle) the targets' rows it may download for a texture
@@ -634,6 +758,13 @@ void upload_bytes_handed() {
     UploadOpen& u = g_upload_open;
     if (!u.open) return;
     u.open = false;
+    if (u.hi <= u.lo || u.hi > 0x400000u) {  // (an empty or wrong range: nothing to hand on -- it threw length_error, level 17)
+        static int logged = 0;
+        if (logged++ < 4)
+            std::fprintf(stderr, "[gs] an upload's bytes %x..%x (bp %x bw %u psm %x at %u,%u %ux%u): not handed on\n", u.lo, u.hi, u.a[0], u.a[1], u.a[2],
+                         u.a[3], u.a[4], u.a[5], u.a[6]);
+        return;
+    }
     const uint8_t* mem = gs::gs_global().vram();
     if (!g_gs_thread.split()) {
         g_backend->upload_bytes(gs::gs_global(), u.lo, mem + u.lo, u.hi - u.lo);
@@ -931,6 +1062,18 @@ bool note_reread(const gs::Primitive& p) {
 // (five quadwords), its colours (RGBA, a byte each: what the GS reads of RGBAQ's words)
 // (RAC2_MRP_TIE_PRIMS=0, testing: the packets made on the GS stage's thread and read as kicks)
 const bool g_tie_prims = std::getenv("RAC2_MRP_TIE_PRIMS") == nullptr || std::atoi(std::getenv("RAC2_MRP_TIE_PRIMS")) != 0;
+// (RAC2_MRP_WORLD_SHADOW, the VU1 stage's thread) the records the chain made, waiting for the VU1's
+std::deque<std::vector<uint8_t>> g_shadow;
+uint64_t g_shadow_n = 0, g_shadow_bad = 0, g_shadow_left = 0;
+// (mrp::g_particle_sink: the VU1 stage's thread) a particle batch's primitives handed on in place of its kick (mrp/fx_particles.h);
+// `check` in the start's bit 31
+void particles_put(const mrp::FxParticle* p, uint32_t n, bool check) {
+    if (n == 0) return;
+    g_gs_thread.gs_.put(Stage::kParticles, p, n * static_cast<uint32_t>(sizeof(mrp::FxParticle) / 16),
+                        (vu1::g_last_start | vu1::g_last_prog << 12) | (check ? 0x80000000u : 0u));
+}
+// (the GS stage, the particles' check) the next VU1 kick is the program's a checked batch's particles are compared with
+bool g_particles_kick_next = false;
 void tie_put(const mrp::TieInstance& in) {
     alignas(16) uint32_t head[20];
     const uint64_t t = reinterpret_cast<uintptr_t>(in.t);
@@ -948,47 +1091,179 @@ void tie_put(const mrp::TieInstance& in) {
     for (size_t i = 0; i < nv; ++i)
         col[i] = (in.col[i * 4] & 0xff) | (in.col[i * 4 + 1] & 0xff) << 8 | (in.col[i * 4 + 2] & 0xff) << 16 | (in.col[i * 4 + 3] & 0xff) << 24;
     g_gs_thread.gs_.put(Stage::kTie, head, 5, vu1::g_last_start | vu1::g_last_prog << 12, col.data(), static_cast<uint32_t>(col.size() / 4));
+    if (mrp::world_direct_pending_key() != 0) mrp::world_direct_learn(in.t, vu1::g_last_start | vu1::g_last_prog << 12);
+    if (!g_shadow.empty()) {  // (RAC2_MRP_WORLD_SHADOW) the record the chain made for this instance
+        const std::vector<uint8_t> r = std::move(g_shadow.front());
+        g_shadow.pop_front();
+        ++g_shadow_n;
+        const size_t ncol = std::min(in.col.size() / 4, (r.size() - 80) / 4);
+        bool same = r.size() >= 80 && std::memcmp(r.data(), head, 80) == 0 && in.col.size() / 4 <= (r.size() - 80) / 4 &&
+                    std::memcmp(r.data() + 80, col.data(), ncol * 4) == 0;
+        if (!same && ++g_shadow_bad <= 12) {
+            uint32_t a[20];
+            std::memcpy(a, r.data(), 80);
+            std::fprintf(stderr, "[world-shadow] record %llu differs (start %x):", static_cast<unsigned long long>(g_shadow_n), vu1::g_last_start);
+            for (int i = 0; i < 20; ++i)
+                if (a[i] != head[i]) std::fprintf(stderr, " w%d %08x/%08x", i, a[i], head[i]);
+            for (size_t i = 0; i < ncol; ++i) {
+                uint32_t x;
+                std::memcpy(&x, r.data() + 80 + i * 4, 4);
+                if (x != col[i]) {
+                    std::fprintf(stderr, " col%zu %08x/%08x", i, x, col[i]);
+                    break;
+                }
+            }
+            std::fprintf(stderr, " (chain / VU1)\n");
+        }
+        if ((g_shadow_n & (g_shadow_n - 1)) == 0 && g_shadow_n >= 1024)
+            std::fprintf(stderr, "[world-shadow] %llu records compared, %llu different\n", static_cast<unsigned long long>(g_shadow_n),
+                         static_cast<unsigned long long>(g_shadow_bad));
+    }
 }
 // (the GS stage's thread) a record of tie_put back as an instance
 // (the GS stage's records, tie_get / moby_get) the TieDraws used again, their vectors' storage kept: each record made three or four
-// allocations on the GS stage's thread, freed on the drawing's (a seventh of the GS stage on level 4). Given back by the last
-// reference's release (the drawing's thread, or the GS stage's), emptied there.
+// allocations on the GS stage's thread, freed on the drawing's (a seventh of the GS stage on level 4). Given back by its one owner's
+// release (tie_keep's, once drawn; a unique pointer: no shared pointer's control block made and counted for each), emptied there.
+class TieDrawPool;
+struct TieDrawBack {
+    TieDrawPool* pool = nullptr;
+    void operator()(mrp::TieDraw* p) const;
+};
+using TieDrawPtr = std::unique_ptr<mrp::TieDraw, TieDrawBack>;
 class TieDrawPool {
 public:
-    std::shared_ptr<mrp::TieDraw> get() {
+    TieDrawPtr get() {
+        // (the GS stage's thread takes them; the ones it gives back -- the drawing's thread no longer lets them go, rc_gpu.cpp's
+        // DrawStage -- come back to its own list, no lock: the lock a take and a give were 14 % of that thread on level 1)
+        const std::thread::id me = std::this_thread::get_id();
+        std::thread::id none;
+        // (RAC2_MRP_READER_FAST: the owner set once; the locked exchange each take waited for the copies' stores before it, 3 % of
+        // the MRP reader on level 1)
+        if (!reader_fast() || owner_.load(std::memory_order_relaxed) == none) owner_.compare_exchange_strong(none, me, std::memory_order_relaxed);
         mrp::TieDraw* d = nullptr;
-        {
+        if (owner_.load(std::memory_order_relaxed) == me && reader_fast()) {
+            // (RAC2_MRP_READER_FAST: taken oldest first, from head_ on. Each take's record was a miss -- last read by the drawing's
+            // thread --, a fifth of the MRP reader on level 1; the coming ones' lines are asked for now, to be written, well ahead (the
+            // takes come one after another): the sixteenth one's record, the eighth one's colours' first lines, its record asked for
+            // eight takes ago. Newest first, as before, the ones given back in a burst every 256 records went on top of those asked for)
+            if (head_ == local_.size()) {
+                local_.clear();
+                head_ = 0;
+                std::lock_guard<std::mutex> lock(m_);
+                local_.swap(shared_);
+            }
+            if (head_ < local_.size()) {
+                d = local_[head_++];
+                const size_t n = local_.size() - head_;
+                if (n >= 16) {
+                    const char* r = reinterpret_cast<const char*>(local_[head_ + 15]);
+                    for (size_t b = 0; b < sizeof(mrp::TieDraw); b += 64) prefetch_w(r + b);
+                }
+                if (n >= 8) {
+                    const char* c = reinterpret_cast<const char*>(local_[head_ + 7]->col.data());
+                    if (c != nullptr)
+                        for (size_t b = 0; b < 512; b += 64) prefetch_w(c + b);
+                }
+                if (head_ >= 4096 && 2 * head_ >= local_.size()) {  // (the taken ones' slots let go)
+                    local_.erase(local_.begin(), local_.begin() + static_cast<std::ptrdiff_t>(head_));
+                    head_ = 0;
+                }
+            }
+        } else if (owner_.load(std::memory_order_relaxed) == me) {
+            if (local_.empty()) {
+                std::lock_guard<std::mutex> lock(m_);
+                local_.swap(shared_);
+            }
+            if (!local_.empty()) {
+                d = local_.back();
+                local_.pop_back();
+            }
+        } else {
             std::lock_guard<std::mutex> lock(m_);
-            if (!free_.empty()) {
-                d = free_.back();
-                free_.pop_back();
+            if (!shared_.empty()) {
+                d = shared_.back();
+                shared_.pop_back();
             }
         }
-        if (d == nullptr) d = new mrp::TieDraw();
-        return std::shared_ptr<mrp::TieDraw>(d, [this](mrp::TieDraw* p) { put(p); });
+        if (d == nullptr) {
+            d = new mrp::TieDraw();
+        } else {  // (emptied here, where it is written next anyway, not when given back: one cache miss for it, not two)
+            std::vector<uint32_t> col = std::move(d->col), mv = std::move(d->mv);
+            std::vector<float> gq = std::move(d->group_q);
+            std::vector<const mrp::TieDraw*> batch;
+            if (reader_fast()) batch = std::move(d->batch);  // (a batch's first's storage kept too: it was freed and made again)
+            *d = mrp::TieDraw{};
+            col.clear();
+            mv.clear();
+            gq.clear();
+            batch.clear();
+            d->col = std::move(col);
+            d->mv = std::move(mv);
+            d->group_q = std::move(gq);
+            d->batch = std::move(batch);
+        }
+        return TieDrawPtr(d, TieDrawBack{this});
     }
-
-private:
     void put(mrp::TieDraw* p) {
-        std::vector<uint32_t> col = std::move(p->col), mv = std::move(p->mv);
-        *p = mrp::TieDraw{};
-        col.clear();
-        mv.clear();
-        p->col = std::move(col);
-        p->mv = std::move(mv);
+        if (std::this_thread::get_id() == owner_.load(std::memory_order_relaxed)) {
+            if (local_.size() - head_ < 65536) local_.push_back(p);
+            else delete p;
+            return;
+        }
         std::lock_guard<std::mutex> lock(m_);
-        if (free_.size() < 65536) free_.push_back(p);
+        if (shared_.size() < 65536) shared_.push_back(p);
         else delete p;
     }
+    std::atomic<std::thread::id> owner_{};  // (the first to take one)
+    std::vector<mrp::TieDraw*> local_;  // (the owner's thread only)
+    size_t head_ = 0;  // (RAC2_MRP_READER_FAST: local_'s first not taken yet; 0 otherwise)
     std::mutex m_;
-    std::vector<mrp::TieDraw*> free_;
+    std::vector<mrp::TieDraw*> shared_;  // (given back on another thread)
 };
+void TieDrawBack::operator()(mrp::TieDraw* p) const { pool->put(p); }
 TieDrawPool& tie_draw_pool() {
     static auto* pool = new TieDrawPool;  // (never destroyed: records may outlive the statics at exit)
     return *pool;
 }
+// (the VU1 stage's: the mobys' records it makes and hands on by their pointer, given back by the GS stage)
+TieDrawPool& moby_draw_pool() {
+    static auto* pool = new TieDrawPool;
+    return *pool;
+}
 
-std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
+// the record's colours' alpha bounds (TieDraw::col_alpha), worked out here as they are copied in -- by the drawing's thread on its
+// first primitive, the colours cold there, it was 14 % of that thread on level 1
+void tie_col_alpha(mrp::TieDraw& d) {
+    uint32_t lo = 255, hi = 0;
+    for (const uint32_t c : d.col) {
+        lo = std::min(lo, c >> 24);
+        hi = std::max(hi, c >> 24);
+    }
+    d.col_alpha = lo | hi << 8;
+}
+// (RAC2_MRP_READER_FAST) the alphas' lowest | highest << 8 of `n` colours, read where they come from, before they are copied: the
+// copy then reads them from the cache, and the copied colours are not read again (their second read, tie_col_alpha's, was 16 % of
+// the MRP reader on level 1 -- the copy's large stores had left them out of the cache)
+uint32_t col_alpha_of(const uint32_t* c, size_t n) {
+    __m128i lo4 = _mm_set1_epi32(-1), hi4 = _mm_setzero_si128();
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {  // (bytewise: each colour's alpha its lane's top byte)
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(c + i)), b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(c + i + 4));
+        lo4 = _mm_min_epu8(lo4, _mm_min_epu8(a, b));
+        hi4 = _mm_max_epu8(hi4, _mm_max_epu8(a, b));
+    }
+    alignas(16) uint32_t l[4], h[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(l), _mm_srli_epi32(lo4, 24));
+    _mm_store_si128(reinterpret_cast<__m128i*>(h), _mm_srli_epi32(hi4, 24));
+    uint32_t lo = std::min(std::min(l[0], l[1]), std::min(l[2], l[3])), hi = std::max(std::max(h[0], h[1]), std::max(h[2], h[3]));
+    for (; i < n; ++i) {
+        lo = std::min(lo, c[i] >> 24);
+        hi = std::max(hi, c[i] >> 24);
+    }
+    return lo | hi << 8;
+}
+
+TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     static uint64_t serial = 0;
     auto in = tie_draw_pool().get();
     uint32_t head[20];
@@ -1001,9 +1276,22 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
     in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[12]));
     in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
     in->serial = ++serial;
+    in->batch.clear();
     const size_t nv = std::min(in->t->verts.size(), static_cast<size_t>(qwc - 5) * 4);
-    in->col.assign(in->t->verts.size(), 0);
-    std::memcpy(in->col.data(), d + 5 * 16, nv * 4);
+    // (the colours copied, only the ones past the record's zeroed: the whole vector filled first was a tenth of the reader's samples)
+    const uint32_t* src = reinterpret_cast<const uint32_t*>(d + 5 * 16);
+    if (reader_fast()) {
+        const size_t nt = in->t->verts.size();
+        uint32_t a = col_alpha_of(src, nv);
+        if (nv < nt) a &= 0xff00u;  // (the zeroed ones past the record's: alpha 0)
+        in->col_alpha = nv == 0 ? (nt == 0 ? 255u : 0u) : a;
+        in->col.assign(src, src + nv);
+        in->col.resize(nt, 0);
+        return in;
+    }
+    in->col.assign(src, src + nv);
+    in->col.resize(in->t->verts.size(), 0);
+    tie_col_alpha(*in);
     return in;
 }
 
@@ -1011,80 +1299,217 @@ std::shared_ptr<mrp::TieDraw> tie_get(const uint8_t* d, uint32_t qwc) {
 // occurrences' count, rows and offset, its native data (a pointer to a copy of TieDraw::native, or 0), the lighting's entries
 // (eight quadwords), its occurrences (two quadwords each), its colours (RGBA, four to a quadword); with its lighting left to the
 // GPU (TieDraw::lit) then the light rows and the entries
+thread_local bool g_moby_batch_open = false;
+thread_local std::vector<uint64_t> g_moby_batch_q;
+// (RAC2_MRP_MOBY_WORKER, 1 by default; 0: on the VU1 stage's thread, as before) a moby record's skipped skinning's fill
+// (moby_native_fill), its mip bounds (moby_groups_q) and its colours' alpha bounds made on a thread of their own: they were a third of the
+// VU1 stage's thread on level 17, which binds it. The record goes on to the GS stage at once; the GS stage waits for its
+// TieDraw::pending to fall before it draws it (moby_ready). The worker runs them with the VU1 stage's MXCSR, so they come out the same
+bool moby_worker_on() {
+    static const bool on = std::getenv("RAC2_MRP_MOBY_WORKER") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_WORKER")) != 0;
+    return on;
+}
+void moby_finish(mrp::TieDraw& r) {
+    if (r.fill) mrp::moby_native_fill(r);
+    tie_col_alpha(r);
+    if (mrp::moby_group_q_early()) mrp::moby_groups_q(r, r.group_q);
+}
+struct MobyWorker {
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<std::pair<mrp::TieDraw*, unsigned>> q, mine;  // (the record, the MXCSR to run it with)
+    void run() {
+        prof::thread_name("moby worker");
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> lock(m);
+                rac2::stall::Wait sw("work: the moby worker's queue empty");
+                cv.wait(lock, [&] { return !q.empty(); });
+                mine.swap(q);
+            }
+            for (const auto& [r, csr] : mine) {
+                const unsigned was = _mm_getcsr();
+                if (was != csr) _mm_setcsr(csr);
+                moby_finish(*r);
+                if (was != csr) _mm_setcsr(was);
+                std::atomic_ref<uint32_t>(r->pending).store(0, std::memory_order_release);
+            }
+            mine.clear();
+        }
+    }
+    void add(mrp::TieDraw* r) {
+        std::atomic_ref<uint32_t>(r->pending).store(1, std::memory_order_relaxed);
+        {
+            std::lock_guard<std::mutex> lock(m);
+            q.emplace_back(r, _mm_getcsr());
+        }
+        cv.notify_one();
+    }
+};
+MobyWorker& moby_worker() {
+    static MobyWorker* w = [] {
+        auto* x = new MobyWorker;  // (never destroyed: the thread runs to the process's end)
+        std::thread([x] { x->run(); }).detach();
+        return x;
+    }();
+    return *w;
+}
+// (the GS stage, before a moby record is read) its worker's part done
+inline void moby_ready(const mrp::TieDraw& r) {
+    std::atomic_ref<uint32_t> p(const_cast<uint32_t&>(r.pending));  // (read only: libc++ has no atomic_ref<const T>)
+    for (int spin = 0; p.load(std::memory_order_acquire) != 0; ++spin) {
+        if (spin < 64) {
+            _mm_pause();
+        } else {
+            if (spin == 64 && rac2::stall::on()) {  // (RAC2_STALL_DUMP: a record the moby worker has not filled yet)
+                rac2::stall::Wait sw("the moby worker: a record's fill (spinning; obj: the record, arg: its serial)",
+                                     reinterpret_cast<uintptr_t>(&r), r.serial);
+                while (p.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+                return;
+            }
+            std::this_thread::yield();
+        }
+    }
+}
 void moby_put(const mrp::TieDraw& d) {
-    alignas(16) uint32_t head[32] = {};
-    const uint64_t t = reinterpret_cast<uintptr_t>(d.t);
-    head[0] = static_cast<uint32_t>(t);
-    head[1] = static_cast<uint32_t>(t >> 32);
-    head[2] = d.num;
-    head[3] = d.fog;
-    head[4] = d.fog_adc;
-    head[5] = static_cast<uint32_t>(d.serial);
-    head[6] = static_cast<uint32_t>(d.serial >> 32);
-    head[7] = d.t->nocc;
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[8]), d.m.r0);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[12]), d.m.r1);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[16]), d.m.r2);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[20]), d.m.r3c);
-    _mm_store_si128(reinterpret_cast<__m128i*>(&head[24]), d.off);
-    if (d.native != nullptr) {
-        const uint64_t nat = reinterpret_cast<uintptr_t>(new std::shared_ptr<const mrp::MobyNativeChunk>(d.native));
-        head[28] = static_cast<uint32_t>(nat);
-        head[29] = static_cast<uint32_t>(nat >> 32);
+    // (by its pointer: a record from the VU1 stage's pool, its fields copied once; the GS stage gives it back when it is drawn -- the
+    // record's occurrences and colours were copied into the queue and out of it again, a tenth of the GS stage on level 1)
+    TieDrawPtr r = moby_draw_pool().get();
+    r->t = d.t;
+    r->num = d.num;
+    r->fog = d.fog;
+    r->fog_adc = d.fog_adc;
+    r->serial = d.serial;
+    r->m = d.m;
+    r->off = d.off;
+    r->native = d.native;
+    r->lit = d.lit;
+    // (the fill made on the record's copy as on `d`'s: the same vertices when the copy keeps them all -- else here, before it)
+    const bool same_n = d.mv.size() == size_t{d.t->nocc} * 8 && d.col.size() == d.t->nocc;
+    if (d.fill && !(same_n && moby_worker_on())) mrp::moby_native_fill(const_cast<mrp::TieDraw&>(d));
+    // (RAC2_MRP_MOBY_TAKE, 1 by default; 0: copied) the moby draw's own record's vectors taken -- the pool's record's given in their place,
+    // their room kept --, not copied: the copies were a tenth of the VU1 stage's thread on level 17
+    static const bool take_on = std::getenv("RAC2_MRP_MOBY_TAKE") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_TAKE")) != 0;
+    if (take_on && d.give && same_n) {
+        r->mv.swap(const_cast<mrp::TieDraw&>(d).mv);
+        r->col.swap(const_cast<mrp::TieDraw&>(d).col);
+    } else {
+        r->mv.assign(d.mv.begin(), d.mv.begin() + std::min<size_t>(d.mv.size(), size_t{d.t->nocc} * 8));
+        r->col.assign(d.col.begin(), d.col.begin() + std::min<size_t>(d.col.size(), d.t->nocc));
+        r->mv.resize(size_t{d.t->nocc} * 8);
+        r->col.resize(d.t->nocc);
     }
-    const size_t ne = d.lit != nullptr ? d.lit->nrm.size() / 4 : 0;
-    head[30] = static_cast<uint32_t>(ne);
-    head[31] = d.lit != nullptr ? 1 : 0;
-    const size_t n = d.t->nocc;
-    const size_t cq = (n + 3) / 4 * 4;
-    thread_local std::vector<uint32_t> body;
-    body.assign(n * 8 + cq + (d.lit != nullptr ? 32 + ne * 4 : 0), 0);
-    std::memcpy(body.data(), d.mv.data(), n * 32);
-    std::memcpy(body.data() + n * 8, d.col.data(), n * 4);
-    if (d.lit != nullptr) {
-        std::memcpy(body.data() + n * 8 + cq, d.lit->light, 128);
-        std::memcpy(body.data() + n * 8 + cq + 32, d.lit->nrm.data(), ne * 16);
+    r->fill = d.fill && same_n && moby_worker_on();
+    if (moby_worker_on()) moby_worker().add(r.get());
+    else moby_finish(*r);  // (here, not on the GS stage's thread: a quarter of it on level 17)
+    const uint32_t start = vu1::g_last_start | vu1::g_last_prog << 12;
+    if (g_moby_batch_open) {  // (a moby's: gathered, handed on with the rest of it)
+        g_moby_batch_q.insert(g_moby_batch_q.end(), {reinterpret_cast<uintptr_t>(r.release()), start});
+        return;
     }
-    g_gs_thread.gs_.put(Stage::kMoby, head, 8, vu1::g_last_start | vu1::g_last_prog << 12, body.data(), static_cast<uint32_t>(body.size() / 4));
+    alignas(16) uint64_t q[2] = {reinterpret_cast<uintptr_t>(r.release()), 0};
+    g_gs_thread.gs_.put(Stage::kMobyPtr, q, 1, start);
 }
-// (the GS stage's thread) a record of moby_put back as a chunk
-std::shared_ptr<mrp::TieDraw> moby_get(const uint8_t* d) {
-    auto in = tie_draw_pool().get();
-    uint32_t head[32];
-    std::memcpy(head, d, sizeof head);
-    in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
-    in->num = head[2];
-    in->fog = head[3];
-    in->fog_adc = head[4];
-    in->serial = head[5] | static_cast<uint64_t>(head[6]) << 32;
-    const size_t n = head[7];
-    in->m.r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[8]));
-    in->m.r1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[12]));
-    in->m.r2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[16]));
-    in->m.r3c = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[20]));
-    in->off = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[24]));
-    if (const uint64_t nat = head[28] | static_cast<uint64_t>(head[29]) << 32; nat != 0) {
-        auto* p = reinterpret_cast<std::shared_ptr<const mrp::MobyNativeChunk>*>(static_cast<uintptr_t>(nat));
-        in->native = std::move(*p);
-        delete p;
-    }
-    in->mv.resize(n * 8);
-    std::memcpy(in->mv.data(), d + 8 * 16, n * 32);
-    in->col.resize(n);
-    std::memcpy(in->col.data(), d + 8 * 16 + n * 32, n * 4);
-    if (head[31] != 0) {
-        const uint8_t* l = d + 8 * 16 + n * 32 + (n + 3) / 4 * 16;
-        in->lit = std::make_shared<mrp::MobyLight>();
-        std::memcpy(in->lit->light, l, 128);
-        in->lit->nrm.resize(static_cast<size_t>(head[30]) * 4);
-        std::memcpy(in->lit->nrm.data(), l + 128, static_cast<size_t>(head[30]) * 16);
-    }
-    return in;
+// (mrp::g_moby_batch) a moby's records gathered, then handed on as one item: per record a quadword, its pointer and its start
+bool moby_batch_on() {
+    static const bool on = std::getenv("RAC2_MRP_MOBY_BATCH") == nullptr || std::atoi(std::getenv("RAC2_MRP_MOBY_BATCH")) != 0;
+    return on;
 }
-
+void moby_batch(bool begin) {
+    if (!g_moby_batch_q.empty()) {
+        g_gs_thread.gs_.put(Stage::kMobyBatch, g_moby_batch_q.data(), static_cast<uint32_t>(g_moby_batch_q.size() / 2), 0);
+        g_moby_batch_q.clear();
+    }
+    g_moby_batch_open = begin && moby_batch_on();
+}
 // (the MRP, mrp::g_tfrag_sink: the VU1 stage's thread) a tfrag start handed on as its record (docs/mrp-roadmap.md, phase 1): a
 // quadword {start, base}, the image, the constants
+// (RAC2_MRP_WORLD_TFRAG_SHADOW, testing: mrp/world_tfrag_direct.h) the records the walk made, compared with VU1's as they come: the
+// quadwords the expansion reads (tfrag_touched), told apart by whether the walk's run wrote them; the VIF's state at a run's start
+struct TfragShadow {
+    mrp::TfragRecord r;
+    uint8_t own[mrp::kTfragImageQw];
+};
+std::deque<TfragShadow> g_tf_shadow;
+struct TfragShadowStats {
+    uint64_t compared = 0, unmatched = 0, start_bad = 0, base_bad = 0, packets_bad = 0, reads_stale = 0, own_bad = 0, stale_bad = 0, consts_bad = 0;
+    uint64_t begins = 0, begin_bad = 0, syncs = 0, sync_bad = 0, left = 0;
+} g_tfs;
+void tfrag_shadow_report() {
+    const TfragShadowStats& t = g_tfs;
+    std::fprintf(stderr, "[tfrag-shadow] %llu left to VU1; %llu records compared (%llu with none), start %llu / base %llu different, packets different %llu; reading quadwords "
+                 "the run did not write %llu (different there %llu), different where it wrote %llu, constants %llu; VIF at %llu starts: %llu "
+                 "different, syncs %llu: %llu different\n", (unsigned long long)t.left, (unsigned long long)t.compared, (unsigned long long)t.unmatched, (unsigned long long)t.start_bad,
+                 (unsigned long long)t.base_bad, (unsigned long long)t.packets_bad, (unsigned long long)t.reads_stale, (unsigned long long)t.stale_bad,
+                 (unsigned long long)t.own_bad, (unsigned long long)t.consts_bad, (unsigned long long)t.begins, (unsigned long long)t.begin_bad,
+                 (unsigned long long)t.syncs, (unsigned long long)t.sync_bad);
+}
+bool tfrag_vif_same(const mrp::TfragVif& a, const mrp::TfragVif& b, char* why, size_t n) {
+    const uint32_t* x = reinterpret_cast<const uint32_t*>(&a);
+    const uint32_t* y = reinterpret_cast<const uint32_t*>(&b);
+    static const char* const names[] = {"cl", "wl", "mode", "mask", "row0", "row1", "row2", "row3", "col0", "col1", "col2", "col3",
+                                        "base", "ofst", "tops", "top", "itops", "itop", "dbf", "xtop"};
+    size_t at = 0;
+    bool same = true;
+    for (size_t i = 0; i < sizeof(mrp::TfragVif) / 4; ++i)
+        if (x[i] != y[i]) {
+            same = false;
+            if (at + 32 < n) at += static_cast<size_t>(std::snprintf(why + at, n - at, " %s %x/%x", names[i], x[i], y[i]));
+        }
+    return same;
+}
+void tfrag_shadow_compare(const mrp::TfragRecord& r) {
+    TfragShadowStats& t = g_tfs;
+    if (g_tf_shadow.empty()) {
+        ++t.unmatched;
+        return;
+    }
+    const TfragShadow m = std::move(g_tf_shadow.front());
+    g_tf_shadow.pop_front();
+    if (m.r.start == 0xfff) {  // (a start the walk left to VU1)
+        ++t.left;
+        return;
+    }
+    ++t.compared;
+    const bool start_bad = m.r.start != r.start, base_bad = m.r.base != r.base;
+    t.start_bad += start_bad, t.base_bad += base_bad;
+    thread_local std::vector<mrp::TfragPacket> pa, pb;
+    const bool ea = mrp::tfrag_expand(r, pa), eb = mrp::tfrag_expand(m.r, pb);
+    bool same = ea == eb && pa.size() == pb.size();
+    for (size_t i = 0; same && i < pa.size(); ++i) same = pa[i].q == pb[i].q;
+    t.packets_bad += !same;
+    uint8_t touched[0x400];
+    mrp::tfrag_touched(r, touched);
+    bool stale = false, stale_bad = false, own_bad = false, consts_bad = false;
+    char where[256];
+    size_t at = 0;
+    for (uint32_t q = 0; q < mrp::kTfragImageQw; ++q) {
+        if (touched[(r.base + q) & 0x3ff] == 0) continue;
+        const bool differ = std::memcmp(&r.image[q * 4], &m.r.image[q * 4], 16) != 0;
+        if (m.own[q] == 0) stale = true;
+        if (differ) {
+            (m.own[q] != 0 ? own_bad : stale_bad) = true;
+            if (at + 16 < sizeof where) at += static_cast<size_t>(std::snprintf(where + at, sizeof where - at, " %03x%s", q, m.own[q] != 0 ? "" : "s"));
+        }
+    }
+    for (uint32_t q = 0; q < mrp::kTfragConstQw; ++q)
+        if (touched[0x290 + q] != 0 && std::memcmp(&r.consts[q * 4], &m.r.consts[q * 4], 16) != 0) consts_bad = true;
+    t.reads_stale += stale, t.stale_bad += stale_bad, t.own_bad += own_bad, t.consts_bad += consts_bad;
+    static int said = 0;
+    if ((start_bad || base_bad || !same || own_bad || consts_bad) && said++ < 12)
+        std::fprintf(stderr, "[tfrag-shadow] vsync %llu record %llu: start %03x/%03x base %03x/%03x, packets %s, constants %s, different at%s\n",
+                     static_cast<unsigned long long>(kernel_vsyncs()), static_cast<unsigned long long>(t.compared), r.start, m.r.start, r.base,
+                     m.r.base, same ? "same" : "different", consts_bad ? "different" : "same", where);
+    if ((t.compared & (t.compared - 1)) == 0 && t.compared >= 1024) tfrag_shadow_report();
+}
+
+// (the walk's lean records, mrp/world_tfrag_direct.h) a record's image and constants as one run of quadwords, handed on as tfrag_put's
+void tfrag_put_raw(uint32_t start, uint32_t base, const uint8_t* image_consts) {
+    alignas(16) const uint32_t head[4] = {start, base, 0, 0};
+    g_gs_thread.gs_.put(Stage::kTfrag, head, 1, start | vu1::g_last_prog << 12, image_consts, mrp::kTfragImageQw + mrp::kTfragConstQw);
+}
 void tfrag_put(const mrp::TfragRecord& r) {
+    if (mrp::tfrag_direct_shadow()) tfrag_shadow_compare(r);
     alignas(16) const uint32_t head[4] = {r.start, r.base, 0, 0};
     thread_local std::vector<uint32_t> body;
     body.resize(sizeof r.image / 4 + sizeof r.consts / 4);
@@ -1122,11 +1547,28 @@ void world_check_prim_body(const gs::Primitive& p) {
         const mrp::TieDraw& d = *p.tie;
         wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.tie_group, 4);
         if (d.t != nullptr) wmix(&d.t->hash, 8);
-        if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
+        // (RAC2_MRP_WORLD_STATE_SHRUB6=1: a 6-vertex shrub's vertex 3 colour left out -- the program reads it from outside the record,
+        // memory the world off VU1 leaves otherwise: docs/mrp-world.md, "The world off VU1")
+        static const bool shrub6 = std::getenv("RAC2_MRP_WORLD_STATE_SHRUB6") != nullptr;
+        if (shrub6 && d.col.size() == 6 && d.t != nullptr && !d.t->moby) {
+            uint32_t c[6];
+            std::memcpy(c, d.col.data(), sizeof c);
+            c[3] = 0;
+            wmix(c, sizeof c);
+        } else if (!d.col.empty()) wmix(d.col.data(), d.col.size() * 4);
         if (!d.mv.empty()) wmix(d.mv.data(), d.mv.size() * 4);
         wmix(&d.num, 4), wmix(&d.fog_adc, 4), wmix(&d.off, 16);
     }
-    if (p.type == 10 && p.tfrag != nullptr) {
+    // (RAC2_MRP_WORLD_STATE_TFRAG=1: a tfrag's record by what it draws -- its packets as tfrag_expand makes them, the ST quadwords' w
+    // left out -- not by its image's bytes, some of which (memory its unpacks leave as it was) no start reads)
+    static const bool tfrag_drawn = std::getenv("RAC2_MRP_WORLD_STATE_TFRAG") != nullptr;
+    if (p.type == 10 && p.tfrag != nullptr && tfrag_drawn) {
+        thread_local std::vector<mrp::TfragPacket> pk;
+        if (mrp::tfrag_expand(p.tfrag->r, pk))
+            for (const mrp::TfragPacket& x : pk)
+                for (size_t q = 0; q < x.part.size(); ++q) wmix(&x.q[q * 4], x.part[q] == 2 ? 12 : 16);
+        wmix(&p.tie_group, 4);
+    } else if (p.type == 10 && p.tfrag != nullptr) {
         wmix(&p.tfrag->r.start, 4), wmix(&p.tfrag->r.base, 4), wmix(p.tfrag->r.image, sizeof p.tfrag->r.image), wmix(p.tfrag->r.consts, sizeof p.tfrag->r.consts);
         wmix(&p.tie_group, 4);
     }
@@ -1247,6 +1689,55 @@ bool g_wcheck_vu_have = false;
 // VU1); it starts as VU1 was at the first world's chain. data_gen goes on rising across the two (the MRP's caches by it).
 vu1::Vu1 g_world_vu;
 bool g_world_vu_made = false;
+// (testing) the world's VU1 at each run's end -- its data memory, registers, the VIF's state -- as a hash a line:
+// RAC2_MRP_WORLD_VU_HASH=<file> writes them; RAC2_MRP_WORLD_VU_REF=<file> compares them with a run's file and stops at the first
+// that differs (mrp/world_direct.h: the instances left out of VU1 must leave it as it was)
+void world_vu_hash(const vu1::Vu1& vu) {
+    static FILE* const out = std::getenv("RAC2_MRP_WORLD_VU_HASH") != nullptr ? std::fopen(std::getenv("RAC2_MRP_WORLD_VU_HASH"), "w") : nullptr;
+    static FILE* const ref = std::getenv("RAC2_MRP_WORLD_VU_REF") != nullptr ? std::fopen(std::getenv("RAC2_MRP_WORLD_VU_REF"), "r") : nullptr;
+    // (RAC2_MRP_WORLD_VU_DUMP=<run>:<file>: that run's world VU1 -- its data memory, then vf, vi, the VIF's state -- into the file)
+    static const char* const dump = std::getenv("RAC2_MRP_WORLD_VU_DUMP");
+    if (out == nullptr && ref == nullptr && dump == nullptr) return;
+    static uint64_t run = 0;
+    ++run;
+    if (dump != nullptr && std::strtoull(dump, nullptr, 10) == run && std::strchr(dump, ':') != nullptr)
+        if (FILE* f = std::fopen(std::strchr(dump, ':') + 1, "wb")) {
+            std::fwrite(vu.st.mem.data(), 1, vu.st.mem.size(), f);
+            std::fwrite(vu.st.vf.data(), 1, sizeof vu.st.vf, f);
+            std::fwrite(vu.st.vi.data(), 1, sizeof vu.st.vi, f);
+            const uint32_t vif[12] = {vu.cl, vu.wl, vu.mode, vu.mask, vu.base, vu.ofst, vu.tops, vu.top, vu.itops, vu.itop, vu.dbf ? 1u : 0u, vu.next_pc};
+            std::fwrite(vif, 1, sizeof vif, f);
+            std::fclose(f);
+        }
+    uint64_t h = 0xcbf29ce484222325ull;
+    auto mix = [&](const void* p, size_t n) {
+        for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(p)[i]) * 0x100000001b3ull;
+    };
+    mix(vu.st.mem.data(), vu.st.mem.size());
+    const uint64_t hm = h;
+    mix(vu.st.vf.data(), sizeof vu.st.vf), mix(vu.st.vi.data(), sizeof vu.st.vi), mix(&vu.st.acc, sizeof vu.st.acc), mix(&vu.st.xtop, 4);
+    const uint32_t vif[12] = {vu.cl, vu.wl, vu.mode, vu.mask, vu.base, vu.ofst, vu.tops, vu.top, vu.itops, vu.itop, vu.dbf ? 1u : 0u, vu.next_pc};
+    mix(vif, sizeof vif);
+    if (out != nullptr) {
+        std::fprintf(out, "%llu %016llx %016llx vsync %llu\n", static_cast<unsigned long long>(run), static_cast<unsigned long long>(hm),
+                     static_cast<unsigned long long>(h), static_cast<unsigned long long>(kernel_vsyncs()));
+        std::fflush(out);
+    }
+    if (ref != nullptr) {
+        unsigned long long r = 0, a = 0, b = 0;
+        char line[160];
+        if (std::fgets(line, sizeof line, ref) == nullptr || std::sscanf(line, "%llu %llx %llx", &r, &a, &b) != 3) return;
+        if (a != hm || b != h) {
+            std::fprintf(stderr, "[world-vu] run %llu (vsync %llu): the world's VU1 differs from the reference's (%s): stopped\n",
+                         static_cast<unsigned long long>(run), static_cast<unsigned long long>(kernel_vsyncs()), a != hm ? "memory" : "registers");
+            for (uint32_t q = 0; q < 0x400; ++q) {
+                (void)q;
+            }
+            std::fflush(stderr);
+            std::_Exit(3);
+        }
+    }
+}
 void world_vu_chain(bool begin) {
     vu1::Vu1& vu = vu1::vu1_global();
     if (begin) {
@@ -1261,6 +1752,7 @@ void world_vu_chain(bool begin) {
         vu1::set_vu1_instead(&g_world_vu);
     } else {
         vu1::set_vu1_instead(nullptr);
+        world_vu_hash(g_world_vu);
         // (and back: the world's next run in the frame reads what its runs before wrote -- the tie and shrub passes come after
         // other chains; what follows the world does not read it, docs/mrp-world.md)
         std::memcpy(vu1::vu1_global().st.mem.data(), g_world_vu.st.mem.data(), g_world_vu.st.mem.size());
@@ -1286,8 +1778,65 @@ void world_vu_mark(bool begin) {
     vu.st.data_gen = gen + 1;  // (the MRP's caches of what VU1's memory holds: anew)
 }
 
+// (the GS stage's thread) the records whose primitives the drawing has not drawn yet: kept here until it has, then let go here, on the
+// thread that made them -- their primitives hold them by plain pointers (Primitive::tie)
+struct TieKept {
+    uint64_t made;  // (the drawing's items made once its primitives were)
+    TieDrawPtr d;
+};
+std::deque<TieKept> g_tie_kept;
+void tie_keep(TieDrawPtr&& d) {
+    if (!g_gs_thread.split()) return;  // (drawn as they were made)
+    // (the drawing's count asked once in 256 records: it is written by the drawing's thread for each item, and asked for each record
+    // it went back and forth between the two threads' caches -- 13 % of the drawing's thread on level 1)
+    static uint32_t n = 0;
+    if ((++n & 255) == 0) {
+        const uint64_t done = g_gs_thread.draw_.done();
+        while (!g_tie_kept.empty() && g_tie_kept.front().made <= done) g_tie_kept.pop_front();
+    }
+    g_tie_kept.push_back({g_gs_thread.draw_.made(), std::move(d)});
+}
+
+// (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
+// batch -- gs::Gs::tie_draw_batch, a primitive per group for all of them --; 0 each as before. Not with the testing that reads each
+// primitive: the world's state check, RAC2_DUAL)
+bool tie_batch_on() {
+    static const bool on = mrp::world_native_on() && mrp::world_state_check() == 0 && std::getenv("RAC2_DUAL") == nullptr &&
+                           (std::getenv("RAC2_MRP_TIE_BATCH") == nullptr || std::atoi(std::getenv("RAC2_MRP_TIE_BATCH")) != 0);
+    return on;
+}
+std::vector<TieDrawPtr> g_tie_batch;  // (the GS stage's thread: the batch being gathered)
+uint32_t g_tie_batch_start = 0;
+void tie_batch_flush(gs::Gs& gs) {
+    if (g_tie_batch.empty()) return;
+    std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+    if (g_gs_thread.split()) {
+        lock.lock();
+        g_gs_lock = &lock;
+    }
+    const bool pass = g_pass_on.load(std::memory_order_relaxed);
+    const uint64_t t = pass ? pass_now() : 0;
+    mrp::TieDraw& first = *g_tie_batch.front();
+    if (g_tie_batch.size() == 1) {
+        gs.tie_draw(&first, g_tie_batch_start);
+    } else {
+        first.batch.clear();
+        for (const TieDrawPtr& e : g_tie_batch) first.batch.push_back(e.get());
+        gs.tie_draw_batch(&first, g_tie_batch_start);
+    }
+    if (pass) g_pass[std::min(g_tie_batch_start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+    g_gs_lock = nullptr;
+    for (TieDrawPtr& e : g_tie_batch) tie_keep(std::move(e));
+    g_tie_batch.clear();
+}
+
 void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     gs::Gs& gs = gs::gs_global();
+    if (k != Stage::kTie && !g_tie_batch.empty()) tie_batch_flush(gs);
+    if (k == Stage::kChainEnd) {  // (a VIF1 chain ended: vif1_chain)
+        gs.gif_chain_end();
+        return;
+    }
     if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
         world_gs_mark(gs, start != 0);
         return;
@@ -1350,8 +1899,64 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         gs.set_fx_kind(static_cast<uint8_t>(start));
         return;
     }
-    if (k == Stage::kMoby) {
-        std::shared_ptr<mrp::TieDraw> in = moby_get(d);
+    if (k == Stage::kD2) {  // (a game call's 2D primitive in its packet's place, or ahead of it to be compared: mrp/d2_native.h)
+        mrp::D2Quad q;
+        std::memcpy(&q, d, sizeof q);
+        mrp::chain_2d_quad(gs, q, start != 0);
+        return;
+    }
+    if (k == Stage::kParticles) {  // (the particle program's batch, its primitives from the hand port's records: mrp/fx_particles.h)
+        const bool check = (start & 0x80000000u) != 0;
+        start &= 0x7fffffffu;
+        std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+        if (g_gs_thread.split()) {
+            lock.lock();
+            g_gs_lock = &lock;
+        }
+        const bool pass = g_pass_on.load(std::memory_order_relaxed);
+        const uint64_t t = pass ? pass_now() : 0;
+        mrp::chain_2d_particles(gs, reinterpret_cast<const mrp::FxParticle*>(d), qwc / static_cast<uint32_t>(sizeof(mrp::FxParticle) / 16), start, check);
+        if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+        g_gs_lock = nullptr;
+        if (check) g_particles_kick_next = true;
+        return;
+    }
+    if (k == Stage::kMobyBatch) {  // (a moby's records, moby_batch: each as kMobyPtr's, under one lock)
+        const uint64_t* e = reinterpret_cast<const uint64_t*>(d);
+        if (gs.tie_ok() && g_tie_prims) {
+            std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
+            if (g_gs_thread.split()) {
+                lock.lock();
+                g_gs_lock = &lock;
+            }
+            const bool pass = g_pass_on.load(std::memory_order_relaxed);
+            for (uint32_t i = 0; i < qwc; ++i) {
+                TieDrawPtr in(reinterpret_cast<mrp::TieDraw*>(static_cast<uintptr_t>(e[2 * i])), TieDrawBack{&moby_draw_pool()});
+                moby_ready(*in);
+                const uint32_t st = static_cast<uint32_t>(e[2 * i + 1]);
+                const uint64_t t = pass ? pass_now() : 0;
+                gs.tie_draw(in.get(), st);
+                if (pass) {
+                    const uint64_t dt = pass_now() - t;
+                    g_pass[std::min(st >> 12, vu1::kStatProgs - 1)].gs_ns += dt;
+                    g_rec_moby.ns += dt, ++g_rec_moby.packets, g_rec_moby.qw += in->t->plan.groups.size();
+                }
+                tie_keep(std::move(in));
+            }
+            g_gs_lock = nullptr;
+            return;
+        }
+        for (uint32_t i = 0; i < qwc; ++i) {  // (each on its own)
+            alignas(16) const uint64_t q[2] = {e[2 * i], 0};
+            gs_stage(Stage::kMobyPtr, reinterpret_cast<const uint8_t*>(q), 1, static_cast<uint32_t>(e[2 * i + 1]));
+        }
+        return;
+    }
+    if (k == Stage::kMobyPtr) {  // (moby_put's record, by its pointer)
+        uint64_t p = 0;
+        std::memcpy(&p, d, 8);
+        TieDrawPtr in(reinterpret_cast<mrp::TieDraw*>(static_cast<uintptr_t>(p)), TieDrawBack{&moby_draw_pool()});
+        moby_ready(*in);
         if (gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9; its plan made, or no record)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {
@@ -1360,9 +1965,14 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             }
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             const uint64_t t = pass ? pass_now() : 0;
-            gs.tie_draw(in, start);
-            if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+            gs.tie_draw(in.get(), start);
+            if (pass) {
+                const uint64_t dt = pass_now() - t;
+                g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += dt;
+                g_rec_moby.ns += dt, ++g_rec_moby.packets, g_rec_moby.qw += in->t->plan.groups.size();
+            }
             g_gs_lock = nullptr;
+            tie_keep(std::move(in));
             return;
         }
         // (its packets made here, then as the VU1's kicks)
@@ -1377,7 +1987,15 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kTie) {
-        std::shared_ptr<mrp::TieDraw> in = tie_get(d, qwc);
+        TieDrawPtr in = tie_get(d, qwc);
+        if (tie_batch_on() && in->t->plan.ok && !in->t->moby && ((in->fog >> 15) & 1) == 0 && gs.tie_ok() && g_tie_prims) {
+            if (!g_tie_batch.empty() && (g_tie_batch.front()->t != in->t || g_tie_batch_start != start || g_tie_batch.size() >= 256))
+                tie_batch_flush(gs);
+            g_tie_batch_start = start;
+            g_tie_batch.push_back(std::move(in));
+            return;
+        }
+        if (!g_tie_batch.empty()) tie_batch_flush(gs);
         if (in->t->plan.ok && gs.tie_ok() && g_tie_prims) {  // (the template's strips as primitives of type 9)
             std::unique_lock<std::mutex> lock(g_mem_mu, std::defer_lock);
             if (g_gs_thread.split()) {
@@ -1386,9 +2004,14 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             }
             const bool pass = g_pass_on.load(std::memory_order_relaxed);
             const uint64_t t = pass ? pass_now() : 0;
-            gs.tie_draw(in, start);
-            if (pass) g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += pass_now() - t;
+            gs.tie_draw(in.get(), start);
+            if (pass) {
+                const uint64_t dt = pass_now() - t;
+                g_pass[std::min(start >> 12, vu1::kStatProgs - 1)].gs_ns += dt;
+                g_rec_tie.ns += dt, ++g_rec_tie.packets, g_rec_tie.qw += in->t->plan.groups.size();
+            }
             g_gs_lock = nullptr;
+            tie_keep(std::move(in));
             return;
         }
         // (its packet made here, then as the VU1's kick)
@@ -1431,9 +2054,15 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     } else if (g_gs_thread.split()) {
         std::unique_lock<std::mutex> lock(g_mem_mu);
         g_gs_lock = &lock;
+        const bool fx_check = k == Stage::kVuKick && g_particles_kick_next;
+        if (fx_check) mrp::chain_2d_particles_kick(true);
         const bool pass = g_pass_on.load(std::memory_order_relaxed);
         const uint64_t t = pass ? pass_now() : 0;
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+        if (fx_check) {
+            mrp::chain_2d_particles_kick(false);
+            g_particles_kick_next = false;
+        }
         if (pass) {
             const uint64_t dt = pass_now() - t;
             g_pass[k == Stage::kVuKick ? std::min(start >> 12, vu1::kStatProgs - 1) : 0].gs_ns += dt;
@@ -1462,11 +2091,243 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         }
         g_gs_lock = nullptr;
     } else {
+        const bool fx_check = k == Stage::kVuKick && g_particles_kick_next;
+        if (fx_check) mrp::chain_2d_particles_kick(true);
         gs.gif_kicked(d, qwc, k == Stage::kVuKick, start);
+        if (fx_check) {
+            mrp::chain_2d_particles_kick(false);
+            g_particles_kick_next = false;
+        }
     }
+}
+// (mrp/world_direct.h world_tie_b_learn; the VU1 stage's thread) VU1 as world_tie_chain_a's first block found it -- its program and
+// constants loaded -- and a class learnt on a copy of it: the class part's codes (its unpacks, the class start: chain a's program's
+// generated port), then the template the instance draw would find (mrp::g_tie_learn), known under the walk's key from then on
+vu1::Vu1& tie_learn_base() {
+    static vu1::Vu1* const b = new vu1::Vu1();
+    return *b;
+}
+bool g_tie_learn_ok = false;
+struct TieLearnStats {
+    uint64_t tries = 0, learnt = 0, no_base = 0, not_a = 0, no_template = 0, same = 0, differ = 0;
+} g_tls;
+void tie_learn_report() {
+    if (g_tls.tries != 0)
+        std::fprintf(stderr, "[world-direct] chain b classes: %llu tries, %llu learnt; not learnt: %llu no copy of VU1, %llu not chain a's program, "
+                     "%llu no template; checked against chain a's (RAC2_MRP_TIE_B_LEARN=2): %llu the same, %llu different\n", (unsigned long long)g_tls.tries,
+                     (unsigned long long)g_tls.learnt, (unsigned long long)g_tls.no_base, (unsigned long long)g_tls.not_a, (unsigned long long)g_tls.no_template,
+                     (unsigned long long)g_tls.same, (unsigned long long)g_tls.differ);
+}
+void tie_learn(uint64_t key, const uint8_t* vif, uint32_t bytes) {
+    if (g_tls.tries++ == 0) std::atexit(tie_learn_report);
+    if (!g_tie_learn_ok || mrp::g_tie_learn == nullptr) {
+        ++g_tls.no_base;
+        return;
+    }
+    // (chain a's program, 884397c4944830c3, in the copy's micro memory: its port's range 0x000..0x096, as registered)
+    if (vu1::code_hash(tie_learn_base().micro.data(), 151) != 0xe69a22593ba80e82ull) {
+        ++g_tls.not_a;
+        return;
+    }
+    static vu1::Vu1* const w = new vu1::Vu1();
+    *w = tie_learn_base();
+    const vu1::KickSink none = [](const uint8_t*, uint32_t) {};
+    const uint32_t start0 = vu1::g_last_start, prog0 = vu1::g_last_prog;
+    uint32_t prog = 0;
+    for (uint32_t at = 0; at + 4 <= bytes;) {
+        uint32_t code;
+        std::memcpy(&code, vif + at, 4);
+        at += 4;
+        const uint32_t n = vu1::vif_data_bytes(*w, code);
+        if (at + n > bytes) break;
+        const uint32_t cmd = (code >> 24) & 0x7f, imm = code & 0xffff;
+        if ((cmd == 0x14 || cmd == 0x15) && imm == 4) {  // (start 0x004: [E] NOP after a jump out of the port's range -- the VIF's part only)
+            ++w->st.data_gen;
+            w->top = w->tops;
+            w->itop = w->itops;
+            w->dbf = !w->dbf;
+            w->tops = (w->base + (w->dbf ? w->ofst : 0)) & 0x3ff;
+            w->st.xtop = w->top;
+            w->next_pc = imm;
+        } else {
+            if (cmd == 0x14 || cmd == 0x15 || cmd == 0x17) prog = 0;  // (any other start but the class start's: nothing learnt)
+            vu1::vif1_command(*w, code, vif + at, none);
+            if ((cmd == 0x14 || cmd == 0x15) && (imm == 6 || imm == 8)) prog = vu1::g_last_prog;
+        }
+        at += n;
+    }
+    vu1::g_last_start = start0, vu1::g_last_prog = prog0;
+    if (prog == 0 || vu1::program_hash(prog) != 0xe69a22593ba80e82ull) {  // (the class start not chain a's program's: nothing learnt)
+        ++g_tls.not_a;
+        return;
+    }
+    const mrp::TieTemplate* t = mrp::g_tie_learn(w->st);
+    if (const mrp::TieTemplate* had = mrp::world_tie_b_learn_mode() == 2 ? mrp::world_direct_known(key) : nullptr) {
+        ++(t == had ? g_tls.same : g_tls.differ);
+        if (t != had && g_tls.differ <= 4)
+            std::fprintf(stderr, "[world-direct] chain b class %016llx: the template learnt (%zu vertices) not chain a's (%zu)\n", (unsigned long long)key,
+                         t != nullptr ? t->verts.size() : 0, had->verts.size());
+        return;
+    }
+    if (t == nullptr) {
+        ++g_tls.no_template;
+        return;
+    }
+    ++g_tls.learnt;
+    const uint64_t pending = mrp::world_direct_pending_key();
+    mrp::world_direct_set_pending(key);
+    mrp::world_direct_learn(t, prog << 12);
+    mrp::world_direct_set_pending(pending);
 }
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kWorld) world_vu_mark(start != 0);  // (and on to the GS stage, below)
+    if (k == Stage::kTfragBegin) {  // (mrp/world_tfrag_direct.h: a run of the walk's tfrag records begins)
+        mrp::TfragVif v;
+        std::memcpy(&v, d, sizeof v);
+        const vu1::Vu1& vu = vu1::vu1_global();
+        ++g_tfs.begins;
+        if (vu.mode != v.mode) {  // (the walk takes the tfrag chain's first unpacks with no row added, as the game does)
+            ++g_tfs.begin_bad;
+            static int said = 0;
+            if (said++ < 8) std::fprintf(stderr, "[tfrag-direct] vsync %llu: a run begins with VU1's STMOD %u (the walk's %u)\n",
+                                         static_cast<unsigned long long>(kernel_vsyncs()), vu.mode, v.mode);
+        }
+        if (start != 0) {
+            if (!g_tf_shadow.empty()) g_tfs.unmatched += g_tf_shadow.size();
+            g_tf_shadow.clear();
+        }
+        return;
+    }
+    if (k == Stage::kTfragSync) {  // (mrp/world_tfrag_direct.h: what the walk's records wrote and set: applied, or compared)
+        mrp::TfragSync sy;
+        std::memcpy(&sy, d, sizeof sy);
+        const uint32_t* q = reinterpret_cast<const uint32_t*>(d + sizeof sy);
+        const uint32_t* data = q + (sy.nq + 3) / 4 * 4;
+        vu1::Vu1& vu = vu1::vu1_global();
+        if (start != 0) {  // (the shadow: VU1 has done it all itself)
+            ++g_tfs.syncs;
+            mrp::TfragVif real;
+            mrp::tfrag_vif_of(vu, real);
+            mrp::TfragVif want = real;
+            thread_local vu1::Vu1 tmp;
+            mrp::tfrag_vif_to(real, ~0u, tmp);
+            mrp::tfrag_vif_to(sy.vif, sy.set, tmp);
+            mrp::tfrag_vif_of(tmp, want);
+            char why[256] = "";
+            bool same = tfrag_vif_same(want, real, why, sizeof why);
+            if ((sy.set & mrp::kTfragSetStart) != 0 && sy.next_pc != vu.next_pc) same = false;
+            uint32_t bad = 0;
+            size_t at = std::strlen(why);
+            for (uint32_t i = 0; i < sy.nq; ++i)
+                if (std::memcmp(&vu.st.mem[(q[i] & 0x3ff) * 16], data + i * 4, 16) != 0) {
+                    ++bad;
+                    if (at + 12 < sizeof why) at += static_cast<size_t>(std::snprintf(why + at, sizeof why - at, " @%03x", q[i] & 0x3ff));
+                }
+            if (!same || bad != 0) {
+                ++g_tfs.sync_bad;
+                static int said = 0;
+                if (said++ < 12)
+                    std::fprintf(stderr, "[tfrag-shadow] vsync %llu: a sync of %u quadwords: %u different from VU1's; the VIF (walk / VU1):%s\n",
+                                 static_cast<unsigned long long>(kernel_vsyncs()), sy.nq, bad, why);
+            }
+            return;
+        }
+        for (uint32_t i = 0; i < sy.nq; ++i) std::memcpy(&vu.st.mem[(q[i] & 0x3ff) * 16], data + i * 4, 16);
+        mrp::tfrag_vif_to(sy.vif, sy.set, vu);
+        if ((sy.set & mrp::kTfragSetStart) != 0) vu.next_pc = sy.next_pc;
+        vu.st.data_gen += sy.gen;
+        return;
+    }
+    if (k == Stage::kTfragRaw) {  // (mrp/world_tfrag_direct.h, tfrag_stage_on: a tag of the lean walk's, unpacked here; its records)
+        mrp::tfrag_stage_tag(d, qwc, start != 0, [](uint32_t s, uint32_t base, const uint8_t* mem) {
+            if (base == mrp::kTfragImageQw) {  // (the image's half right before the constants: one piece)
+                tfrag_put_raw(s, base, mem + base * 16);
+                return;
+            }
+            thread_local std::vector<uint8_t> rec;
+            rec.resize(static_cast<size_t>(mrp::kTfragImageQw + mrp::kTfragConstQw) * 16);
+            std::memcpy(rec.data(), mem + base * 16, mrp::kTfragImageQw * 16);
+            std::memcpy(rec.data() + mrp::kTfragImageQw * 16, mem + 0x290 * 16, mrp::kTfragConstQw * 16);
+            tfrag_put_raw(s, base, rec.data());
+        });
+        return;
+    }
+    if (k == Stage::kTfragRec) {  // (mrp/world_tfrag_direct.h: a record the walk made)
+        if ((start >> 30) == 1) {  // (lean: its image, then its constants; the start and the base in `start`)
+            tfrag_put_raw(start & 0xfff, (start >> 12) & 0x3ff, d);
+            return;
+        }
+        TfragShadow m;
+        uint32_t head[4];
+        std::memcpy(head, d, 16);
+        m.r.start = head[0];
+        m.r.base = head[1];
+        std::memcpy(m.r.image, d + 16, sizeof m.r.image);
+        std::memcpy(m.r.consts, d + 16 + sizeof m.r.image, sizeof m.r.consts);
+        if (start != 0) {
+            std::memcpy(m.own, d + 16 + sizeof m.r.image + sizeof m.r.consts, sizeof m.own);
+            g_tf_shadow.push_back(std::move(m));
+            return;
+        }
+        tfrag_put(m.r);
+        return;
+    }
+    if (k == Stage::kShrubSkip) {  // (mrp/world_direct.h: shrub batches whose records the chain made, left out of VU1: their counts)
+        if (mrp::g_shrub_skip != nullptr) mrp::g_shrub_skip(vu1::vu1_global(), reinterpret_cast<const uint32_t*>(d), start);
+        return;
+    }
+    if (k == Stage::kMobyDirect) {  // (mrp/moby_direct.h: a moby straight from the chain, its records made by the VU1 stage)
+        if (mrp::g_moby_direct_run != nullptr) mrp::g_moby_direct_run(vu1::vu1_global(), d, qwc);
+        return;
+    }
+    if (k == Stage::kTieSkip) {  // (mrp/world_direct.h: tie instances whose records the chain made, left out of VU1)
+        if (mrp::g_tie_skip != nullptr) mrp::g_tie_skip(vu1::vu1_global(), start);
+        return;
+    }
+    if (k == Stage::kShadow || k == Stage::kShadowMark) {  // (RAC2_MRP_WORLD_SHADOW: kept to be compared in tie_put)
+        if (k == Stage::kShadowMark) {
+            if (!g_shadow.empty() && g_shadow_left++ < 10)
+                std::fprintf(stderr, "[world-shadow] %zu records made from the chain had no record of the VU1's\n", g_shadow.size());
+            g_shadow.clear();
+            return;
+        }
+        std::vector<uint8_t> r(d, d + static_cast<size_t>(qwc) * 16);
+        if ((start >> 31) != 0) {  // (a shrub's: its fog)
+            uint32_t w;
+            std::memcpy(&w, r.data() + 12, 4);
+            w = mrp::world_direct_shrub_fog(vu1::vu1_global().st, w);
+            std::memcpy(r.data() + 12, &w, 4);
+        }
+        g_shadow.push_back(std::move(r));
+        return;
+    }
+    if (k == Stage::kShrubRaw) {  // (mrp/world_direct.h: a shrub's record from the chain, its fog worked out with the pass's constants)
+        thread_local std::vector<uint8_t> r;
+        r.assign(d, d + static_cast<size_t>(qwc) * 16);
+        uint32_t w;
+        std::memcpy(&w, r.data() + 12, 4);
+        w = mrp::world_direct_shrub_fog(vu1::vu1_global().st, w);
+        std::memcpy(r.data() + 12, &w, 4);
+        g_gs_thread.gs_.put(Stage::kTie, r.data(), qwc, start);
+        return;
+    }
+    if (k == Stage::kTieSnap) {  // (mrp/world_direct.h world_tie_b_learn: chain a's first block, VU1 chain a's)
+        tie_learn_base() = vu1::vu1_global();
+        g_tie_learn_ok = true;
+        return;
+    }
+    if (k == Stage::kTieLearn) {  // (the same: a chain b class learnt from its class part, replayed on that copy)
+        uint64_t key;
+        std::memcpy(&key, d, 8);
+        tie_learn(key, d + 16, start);
+        return;
+    }
+    if (k == Stage::kWorldKey) {  // (mrp/world_direct.h: the class whose template the next tie record shows; 0 none)
+        uint64_t key;
+        std::memcpy(&key, d, 8);
+        mrp::world_direct_set_pending(key);
+        return;
+    }
     // (a HUD side marker goes on in its place: rc::hud_side_at)
     if (k == Stage::kMobyMark) {  // (the MRP's native mobys: the moby program's next starts are this moby's parts)
         uint64_t m;
@@ -1475,6 +2336,7 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
+    else if (k == Stage::kVif1Ref) ref_read(d);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
 }
 void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
@@ -1491,6 +2353,7 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
         return r != nullptr && std::string(r) == "mrp";
     }();
     if (mrp_frame) prof::name_gs_lane("MRP reader", "MRP reader: GIF data, uploads, records");
+    gs_.last = !draw_on_;
     gs_.start(gs_stage, prof::kGsReplica, mrp_frame ? "MRP reader" : "GS replica");
     if (vu_on_) {
         vu_.next = &gs_;
@@ -1501,6 +2364,191 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
 // VIF1: a chain's tag with CHCR.TTE hands its upper 8 bytes (two VIF codes) before its data; gs_emu reads them as one stream
 uint8_t g_tag[16];
 bool g_tag_pending = false;
+
+// (RAC2_VIF1_REF_PTR, 1 by default on Linux and macOS; 0 every piece copied as before) The VIF1 chain's REF data -- the levels' models,
+// three quarters of the 1.2 MB a vsync Stage::put copied for the VU1 stage on the game's thread -- handed on by their address, not
+// copied, when the memory they lie in is known not to change until the VU1 stage has read them: the pages a REF reads are made
+// read-only (the first time copied as before); while a page stays read-only nothing has written it, and a piece all of whose pages are
+// read-only goes by its address (kVif1Ref, its tag beside it). A write into such a page faults: the handler waits until the VU1 stage
+// has read every piece handed on from it (the game's thread first hands on what it gathered), then makes the page writable for good --
+// written pages are copied from then on, the game's per-frame buffers among them. At each change of the overlay (a level's code
+// loaded) the stage is drained and every page made writable and unknown again. Only whole pages inside EE memory; the scratchpad and
+// the chain's own data (CNT, NEXT) are copied as before. RAC2_VIF1_REF_CHECK=1: each piece's bytes hashed when handed on and when
+// read, compared (every 600 vsyncs the counts); docs/mrp-performance.md, "The VIF1 chain's REF data by address (round 8)".
+#ifdef RAC2_VIF1_REF_PTR_OK
+bool ref_ptr_on() {
+    static const bool on = std::getenv("RAC2_VIF1_REF_PTR") == nullptr || std::atoi(std::getenv("RAC2_VIF1_REF_PTR")) != 0;
+    return on;
+}
+#else
+bool ref_ptr_on() { return false; }
+#endif
+bool ref_check_on() {
+    static const bool on = std::getenv("RAC2_VIF1_REF_CHECK") != nullptr && std::atoi(std::getenv("RAC2_VIF1_REF_CHECK")) != 0;
+    return on;
+}
+uint64_t ref_hash(const uint8_t* p, size_t n) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (size_t i = 0; i + 8 <= n; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x100000001b3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+constexpr uint32_t kRefMinQw = 16;  // (a smaller piece copied: its bookkeeping would cost about as much)
+enum : uint8_t { kPageUnknown = 0, kPageRead = 1, kPageWritten = 2 };
+struct RefPages {
+    uintptr_t base = 0;  // (the first whole page inside EE memory)
+    size_t page = 4096, n = 0;
+    std::atomic<uint8_t>* state = nullptr;
+    std::atomic<uint64_t>* last = nullptr;  // (per page: the last piece handed on by address that reads it)
+    std::atomic<uint64_t> seq{0}, done{0};  // (pieces handed on by address; read by the VU1 stage)
+    std::atomic<bool> releasing{false};
+    const char* overlay = nullptr;
+    uint64_t pieces = 0, bytes = 0, copied = 0, faults = 0, protects = 0, bad = 0, checked = 0;
+#ifdef RAC2_VIF1_REF_PTR_OK
+    pthread_t producer{};
+    struct sigaction old_segv {}, old_bus {};
+#endif
+};
+RefPages g_ref;
+
+#ifdef RAC2_VIF1_REF_PTR_OK
+void ref_fault(int sig, siginfo_t* si, void* uc) {
+    RefPages& r = g_ref;
+    const uintptr_t a = reinterpret_cast<uintptr_t>(si->si_addr);
+    if (r.state != nullptr && a >= r.base && a < r.base + r.n * r.page) {
+        const size_t p = (a - r.base) / r.page;
+        if (r.state[p].load(std::memory_order_acquire) == kPageRead) {
+            // (the pieces read from it read first: the game's thread hands on what it gathered, the VU1 stage reads up to the last)
+            if (!r.releasing.load(std::memory_order_acquire)) {
+                if (pthread_equal(pthread_self(), r.producer)) g_gs_thread.vu_.flush();
+                const uint64_t want = r.last[p].load(std::memory_order_acquire);
+                while (r.done.load(std::memory_order_acquire) < want) {
+                    const timespec ts{0, 20000};
+                    nanosleep(&ts, nullptr);
+                }
+            }
+            r.state[p].store(kPageWritten, std::memory_order_release);
+            mprotect(reinterpret_cast<void*>(r.base + p * r.page), r.page, PROT_READ | PROT_WRITE);
+            ++r.faults;
+            return;
+        }
+        if (r.state[p].load(std::memory_order_acquire) != kPageRead && r.releasing.load(std::memory_order_acquire)) return;  // (made writable meanwhile)
+    }
+    const struct sigaction& o = sig == SIGBUS ? r.old_bus : r.old_segv;
+    if ((o.sa_flags & SA_SIGINFO) != 0 && o.sa_sigaction != nullptr) {
+        o.sa_sigaction(sig, si, uc);
+    } else if (o.sa_handler != SIG_DFL && o.sa_handler != SIG_IGN && o.sa_handler != nullptr) {
+        o.sa_handler(sig);
+    } else {  // (not ours: as it would have been, the fault again with no handler)
+        signal(sig, SIG_DFL);
+    }
+}
+void ref_init() {
+    RefPages& r = g_ref;
+    r.page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    const uintptr_t lo = reinterpret_cast<uintptr_t>(ee_detail::g_ram), hi = lo + 0x2000000;
+    r.base = (lo + r.page - 1) / r.page * r.page;
+    r.n = (hi - r.base) / r.page;
+    r.state = new std::atomic<uint8_t>[r.n];
+    r.last = new std::atomic<uint64_t>[r.n];
+    for (size_t i = 0; i < r.n; ++i) r.state[i].store(kPageUnknown), r.last[i].store(0);
+    r.producer = pthread_self();
+    r.overlay = rc::overlay_name();
+    struct sigaction sa {};
+    sa.sa_sigaction = ref_fault;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &r.old_segv);
+    sigaction(SIGBUS, &sa, &r.old_bus);
+}
+#endif
+// every page writable and unknown again (a level change; the end), the pieces handed on read first
+void ref_pages_release() {
+#ifdef RAC2_VIF1_REF_PTR_OK
+    RefPages& r = g_ref;
+    if (r.state == nullptr) return;
+    r.releasing.store(true, std::memory_order_release);
+    g_gs_thread.vu_.flush();
+    const uint64_t want = r.seq.load(std::memory_order_acquire);
+    while (r.done.load(std::memory_order_acquire) < want && g_gs_thread.vu()) std::this_thread::sleep_for(std::chrono::microseconds(20));
+    mprotect(reinterpret_cast<void*>(r.base), r.n * r.page, PROT_READ | PROT_WRITE);
+    for (size_t i = 0; i < r.n; ++i) r.state[i].store(kPageUnknown, std::memory_order_relaxed), r.last[i].store(0, std::memory_order_relaxed);
+    r.releasing.store(false, std::memory_order_release);
+#endif
+}
+// (the game's thread) a REF piece's data: true when handed on by address (its pages read-only, untouched since); its unknown pages made
+// read-only for the next time
+bool ref_by_address(const uint8_t* data, uint32_t qwc) {
+#ifdef RAC2_VIF1_REF_PTR_OK
+    RefPages& r = g_ref;
+    if (r.state == nullptr) ref_init();
+    if (rc::overlay_name() != r.overlay) {  // (another level's code: everything unknown again)
+        ref_pages_release();
+        r.overlay = rc::overlay_name();
+    }
+    const uintptr_t a = reinterpret_cast<uintptr_t>(data), e = a + static_cast<uintptr_t>(qwc) * 16;
+    if (a < r.base || e > r.base + r.n * r.page) return false;
+    const size_t p0 = (a - r.base) / r.page, p1 = (e - 1 - r.base) / r.page;
+    bool all = true;
+    for (size_t p = p0; p <= p1; ++p) {
+        const uint8_t st = r.state[p].load(std::memory_order_relaxed);
+        if (st == kPageWritten) return false;
+        if (st == kPageUnknown) all = false;
+    }
+    if (!all) {  // (the unknown ones read-only from now: this time copied)
+        for (size_t p = p0; p <= p1; ++p) {
+            if (r.state[p].load(std::memory_order_relaxed) != kPageUnknown) continue;
+            r.state[p].store(kPageRead, std::memory_order_release);
+            mprotect(reinterpret_cast<void*>(r.base + p * r.page), r.page, PROT_READ);
+            ++r.protects;
+        }
+        return false;
+    }
+    static uint64_t said_at = 0;  // (RAC2_VIF1_REF_CHECK: the counts every 600 vsyncs)
+    if (ref_check_on() && kernel_vsyncs() >= said_at + 600) {
+        said_at = kernel_vsyncs();
+        std::fprintf(stderr, "[vif1-ref] vsync %llu: %llu pieces by address (%llu KiB), %llu copied; pages made read-only %llu, written after %llu; "
+                     "%llu pieces read and compared, %llu changed\n", static_cast<unsigned long long>(said_at), static_cast<unsigned long long>(r.pieces),
+                     static_cast<unsigned long long>(r.bytes >> 10), static_cast<unsigned long long>(r.copied), static_cast<unsigned long long>(r.protects),
+                     static_cast<unsigned long long>(r.faults), static_cast<unsigned long long>(r.checked), static_cast<unsigned long long>(r.bad));
+    }
+    const uint64_t seq = r.seq.load(std::memory_order_relaxed) + 1;
+    for (size_t p = p0; p <= p1; ++p) r.last[p].store(seq, std::memory_order_release);
+    r.seq.store(seq, std::memory_order_release);
+    uint64_t q[4] = {static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data)), qwc, seq, ref_check_on() ? ref_hash(data, static_cast<size_t>(qwc) * 16) : 0};
+    g_gs_thread.put(Stage::kVif1Ref, q, 2, 0, g_tag, 1);
+    ++r.pieces, r.bytes += static_cast<uint64_t>(qwc) * 16;
+    return true;
+#else
+    (void)data, (void)qwc;
+    return false;
+#endif
+}
+// (the VU1 stage) a piece handed on by address: its tag's codes and its data read, as kVif1's
+void ref_read(const uint8_t* d) {
+    uint64_t q[4];
+    std::memcpy(q, d, 32);
+    const uint8_t* data = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(q[0]));
+    const uint32_t qwc = static_cast<uint32_t>(q[1]);
+    if (ref_check_on()) {
+        ++g_ref.checked;
+        if (ref_hash(data, static_cast<size_t>(qwc) * 16) != q[3] && ++g_ref.bad <= 8)
+            std::fprintf(stderr, "[vif1-ref] piece %llu (ee %08llx, %u qw): its bytes changed between handed on and read\n", static_cast<unsigned long long>(q[2]),
+                         static_cast<unsigned long long>(data - ee_detail::g_ram), qwc);
+    }
+    gs::Gs& gs = gs::gs_global();
+    if (!gs.vif1_packet_split(d + 32, data, qwc * 16)) {  // (the tag's code at 8 has data: put together)
+        thread_local std::vector<uint8_t> b;
+        b.assign(d + 32, d + 48);
+        b.insert(b.end(), data, data + static_cast<size_t>(qwc) * 16);
+        gs.vif1_packet(b.data(), static_cast<uint32_t>(b.size()));
+    }
+    g_ref.done.store(q[2], std::memory_order_release);
+}
 std::vector<uint8_t> g_buf;
 
 // The HUD's side elements (rc::hud_side_at): the side of the data the DMA hands on, told to the GS replica when it
@@ -1528,6 +2576,29 @@ void fx_mark(const uint8_t* data) {
     g_fx_sent = kind;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kFx, nullptr, 0, kind);
     else gs::gs_global().set_fx_kind(kind);
+}
+
+// (the MRP's 2D from the game's calls, mrp/d2_native.h) a transfer whose data a call's primitive was noted for -- a DMA tag's DIRECT of
+// the call's packet, nothing else in the tag's codes --: the primitive handed on in its place (true: the data not sent), or ahead of
+// it for the check
+bool d2_mark(const uint8_t* data, uint32_t qwc) {
+    if (mrp::d2_mode() == 0 || !g_tag_pending || qwc == 0) return false;
+    const uint8_t* ram = ee_detail::g_ram;
+    if (data < ram || data >= ram + 0x2000000) return false;
+    uint32_t c0, c1;
+    std::memcpy(&c0, g_tag + 8, 4);
+    std::memcpy(&c1, g_tag + 12, 4);
+    if (c0 != 0 || ((c1 >> 24) & 0x7f) != 0x50 || (c1 & 0xffff) != qwc) return false;
+    const mrp::D2Quad* q = mrp::d2_at(static_cast<uint32_t>(data - ram), qwc);
+    if (q == nullptr) return false;
+    const bool check = mrp::d2_mode() == 2;
+    static_assert(sizeof(mrp::D2Quad) % 16 == 0);
+    if (g_gs_thread.on()) g_gs_thread.put(Stage::kD2, q, sizeof(mrp::D2Quad) / 16, check ? 1u : 0u);
+    else mrp::chain_2d_quad(gs::gs_global(), *q, check);
+    if (check) return false;
+    mrp::d2_sent();
+    g_tag_pending = false;
+    return true;
 }
 
 // (the MRP's native mobys, runtime/mrp/moby_native.h) the data of a moby's chain, the first sent: its mark ahead of it, to the VU1
@@ -1567,6 +2638,8 @@ bool g_in_world = false;
 void world_mark(bool world) {
     if (world == g_in_world) return;
     g_in_world = world;
+    static const bool log = std::getenv("RAC2_MRP_WORLD_MARK_LOG") != nullptr;  // (testing: each change, its vsync and tag)
+    if (log) std::fprintf(stderr, "[world-mark] %d vsync %llu tag %08x\n", world ? 1 : 0, static_cast<unsigned long long>(kernel_vsyncs()), hw_dma_tag());
     if (mrp::world_state_check() == 0 && mrp::world_chain_mode() == 0) return;
     if (world) ++g_wcheck_runs;
     if (g_gs_thread.vu()) {
@@ -1595,6 +2668,158 @@ void sky_mark() {
     }
 }
 
+// (the game's thread, mrp/world_direct.h) a tie instance's record made from the chain: into the VU1 stage's queue, in the data's
+// order, inside the world's marks -- as tie_put's from the VU1 stage
+// (RAC2_MRP_WALK_FAST, 1 by default; 0: as before) the record written straight into the stage's batch: no colour vector filled
+// with zeros, copied and copied again (docs/mrp-world.md, "The world's walk on the game's thread")
+void direct_rec_open(Stage::Kind kind, const mrp::TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) {
+    const uint32_t nq = (ncol + 3) / 4;
+    uint8_t* d = g_gs_thread.put_open(kind, 5 + nq, start);
+    const uint64_t tp = reinterpret_cast<uintptr_t>(t);
+    uint32_t head[2] = {static_cast<uint32_t>(tp), static_cast<uint32_t>(tp >> 32)};
+    std::memcpy(d, head, 8);
+    std::memcpy(d + 8, rec, 18 * 4);
+    std::memset(d + 80 + static_cast<size_t>(ncol) * 4, 0, static_cast<size_t>(nq * 4 - ncol) * 4);
+    std::memcpy(d + 80, col, static_cast<size_t>(ncol) * 4);
+}
+void direct_tie(const mrp::TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) {
+    world_mark(true);
+    if (mrp::world_walk_fast()) return direct_rec_open(Stage::kTie, t, start, rec, col, ncol);
+    alignas(16) uint32_t head[20];
+    const uint64_t tp = reinterpret_cast<uintptr_t>(t);
+    head[0] = static_cast<uint32_t>(tp);
+    head[1] = static_cast<uint32_t>(tp >> 32);
+    std::memcpy(&head[2], rec, 18 * 4);
+    thread_local std::vector<uint32_t> c;
+    c.assign((ncol + 3) / 4 * 4, 0);
+    std::memcpy(c.data(), col, static_cast<size_t>(ncol) * 4);
+    g_gs_thread.put(Stage::kTie, head, 5, start, c.data(), static_cast<uint32_t>(c.size() / 4));
+}
+void direct_shrub(const mrp::TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) {
+    world_mark(true);
+    if (mrp::world_walk_fast()) return direct_rec_open(Stage::kShrubRaw, t, start, rec, col, ncol);
+    alignas(16) uint32_t head[20];
+    const uint64_t tp = reinterpret_cast<uintptr_t>(t);
+    head[0] = static_cast<uint32_t>(tp);
+    head[1] = static_cast<uint32_t>(tp >> 32);
+    std::memcpy(&head[2], rec, 18 * 4);
+    thread_local std::vector<uint32_t> c;
+    c.assign((ncol + 3) / 4 * 4, 0);
+    std::memcpy(c.data(), col, static_cast<size_t>(ncol) * 4);
+    g_gs_thread.put(Stage::kShrubRaw, head, 5, start, c.data(), static_cast<uint32_t>(c.size() / 4));
+}
+void direct_shadow(bool shrub, const mrp::TieTemplate* t, uint32_t start, const uint32_t rec[24], const uint8_t* col, uint32_t ncol) {
+    alignas(16) uint32_t head[20];
+    const uint64_t tp = reinterpret_cast<uintptr_t>(t);
+    head[0] = static_cast<uint32_t>(tp);
+    head[1] = static_cast<uint32_t>(tp >> 32);
+    std::memcpy(&head[2], rec, 18 * 4);
+    thread_local std::vector<uint32_t> c;
+    c.assign((ncol + 3) / 4 * 4, 0);
+    std::memcpy(c.data(), col, static_cast<size_t>(ncol) * 4);
+    g_gs_thread.put(Stage::kShadow, head, 5, (start & 0x7fffffffu) | (shrub ? 0x80000000u : 0u), c.data(), static_cast<uint32_t>(c.size() / 4));
+}
+void direct_shrub_skip(const uint32_t* counts, uint32_t n) {
+    thread_local std::vector<uint32_t> q;
+    q.assign((n + 3) / 4 * 4, 0);
+    std::memcpy(q.data(), counts, n * 4u);
+    g_gs_thread.put(Stage::kShrubSkip, q.data(), static_cast<uint32_t>(q.size() / 4), n);
+}
+void direct_tie_skip(uint32_t n) { g_gs_thread.put(Stage::kTieSkip, nullptr, 0, n); }
+// (the game's thread, mrp/world_tfrag_direct.h) the walk's tfrag runs: their VIF state, their records, what they wrote
+void direct_tfrag_begin(const mrp::TfragVif& v) {
+    world_mark(true);
+    static_assert(sizeof(mrp::TfragVif) == 80);
+    alignas(16) uint32_t q[20] = {};
+    std::memcpy(q, &v, sizeof v);
+    g_gs_thread.put(Stage::kTfragBegin, q, 5, mrp::tfrag_direct_shadow() ? 1 : 0);
+}
+void direct_tfrag_record_raw(uint32_t start, uint32_t base, const uint8_t* mem) {
+    world_mark(true);
+    g_gs_thread.put(Stage::kTfragRec, mem + base * 16, mrp::kTfragImageQw, 1u << 30 | (base & 0x3ff) << 12 | (start & 0xfff), mem + 0x290 * 16,
+                    mrp::kTfragConstQw);
+}
+void direct_tfrag_raw(const mrp::TfragVif& v, uint32_t how, const uint8_t* p, uint32_t n) {
+    if (how == 2) world_mark(true);  // (as record_raw's)
+    uint8_t* d = g_gs_thread.put_open(Stage::kTfragRaw, 5 + n / 16, how == 1 ? 1 : 0);
+    std::memcpy(d, &v, sizeof v);
+    std::memcpy(d + sizeof v, p, n);
+}
+void direct_tfrag_record(const mrp::TfragRecord& r, const uint8_t* own, bool shadow) {
+    world_mark(true);
+    alignas(16) const uint32_t head[4] = {r.start, r.base, 0, 0};
+    thread_local std::vector<uint32_t> body;
+    constexpr size_t kOwnWords = (mrp::kTfragImageQw + 15) / 16 * 4;
+    body.resize(sizeof r.image / 4 + sizeof r.consts / 4 + (shadow ? kOwnWords : 0));
+    std::memcpy(body.data(), r.image, sizeof r.image);
+    std::memcpy(body.data() + sizeof r.image / 4, r.consts, sizeof r.consts);
+    if (shadow) std::memcpy(body.data() + sizeof r.image / 4 + sizeof r.consts / 4, own, mrp::kTfragImageQw);
+    g_gs_thread.put(Stage::kTfragRec, head, 1, shadow ? 1 : 0, body.data(), static_cast<uint32_t>(body.size() / 4));
+}
+void direct_tfrag_sync(const mrp::TfragSync& s, const uint32_t* q, bool shadow) {
+    world_mark(true);
+    static_assert(sizeof(mrp::TfragSync) == 96);
+    thread_local std::vector<uint32_t> body;
+    body.assign(24, 0);
+    std::memcpy(body.data(), &s, sizeof s);
+    if (q != nullptr) body.insert(body.end(), q, q + (s.nq + 3) / 4 * 4 + static_cast<size_t>(s.nq) * 4);
+    g_gs_thread.put(Stage::kTfragSync, body.data(), static_cast<uint32_t>(body.size() / 4), shadow ? 1 : 0);
+}
+// (mrp/moby_direct.h) a moby straight from the chain, to the VU1 stage in the chain's place
+void moby_direct_put(const void* item, uint32_t qwc) { g_gs_thread.put(Stage::kMobyDirect, item, qwc, 0); }
+// the DMAC's walk of the VIF1 chain: the mobys straight from the chain, then the world's instances
+uint32_t vif1_chain(uint32_t tadr) {
+    // (RAC2_GIF_CHAIN_END, 1 by default; 0: as before) the chain's end, in the data's order: Gs::gif_chain_end
+    static const bool chain_end = std::getenv("RAC2_GIF_CHAIN_END") == nullptr || std::atoi(std::getenv("RAC2_GIF_CHAIN_END")) != 0;
+    if (tadr == kDmaChainEnd && chain_end) {
+        if (g_gs_thread.on()) g_gs_thread.put(Stage::kChainEnd, nullptr, 0, 0);
+        else gs::gs_global().gif_chain_end();
+    }
+    const uint32_t on = mrp::moby_direct_chain(tadr);
+    return on != tadr ? on : mrp::world_direct_chain(tadr);
+}
+void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); }
+void direct_key(uint64_t key) {
+    alignas(16) uint64_t q[2] = {key, 0};
+    g_gs_thread.put(Stage::kWorldKey, q, 1, 0);
+}
+void direct_tie_snap() { g_gs_thread.put(Stage::kTieSnap, nullptr, 0, 0); }
+void direct_tie_learn(uint64_t key, const uint8_t* vif, uint32_t bytes) {
+    thread_local std::vector<uint8_t> b;
+    b.assign(16 + (bytes + 15) / 16 * 16, 0);
+    std::memcpy(b.data(), &key, 8);
+    std::memcpy(b.data() + 16, vif, bytes);
+    g_gs_thread.put(Stage::kTieLearn, b.data(), static_cast<uint32_t>(b.size() / 16), bytes);
+}
+
+// (testing, RAC2_VIF1_STATS=<vsyncs>) the VIF1 data the VU1 stage is handed (Stage::put's copies) by the chain tag's id and by where
+// they lie, quadwords a vsync, printed every <vsyncs> vsyncs
+void vif1_stats(const uint8_t* data, uint32_t qwc, long every) {
+    static uint64_t by_id[9], by_at[4], pieces = 0, from = kernel_vsyncs();
+    const uint32_t t = hw_dma_tag();
+    const uint8_t* ram = ee_detail::g_ram;
+    uint32_t w = 0;
+    if (t != 0 && (t & 0x80000000u) == 0) std::memcpy(&w, ram + (t & 0x01fffff0u), 4);
+    const uint32_t id = t != 0 && (t & 0x80000000u) == 0 ? (w >> 28) & 7 : 8;
+    by_id[id] += qwc;
+    const uint64_t at = data >= ram && data < ram + 0x2000000 ? static_cast<uint64_t>(data - ram) : ~0ull;
+    by_at[at == ~0ull ? 3 : at < 0x100000 ? 0 : at < 0x1000000 ? 1 : 2] += qwc;
+    ++pieces;
+    const uint64_t vs = kernel_vsyncs();
+    if (vs >= from + static_cast<uint64_t>(every)) {
+        const double n = static_cast<double>(vs - from);
+        std::fprintf(stderr, "[vif1] vsync %llu: %.0f pieces, KiB a vsync: refe %.0f cnt %.0f next %.0f ref %.0f refs %.0f call %.0f ret %.0f end %.0f "
+                     "untagged %.0f; below 1M %.0f, below 16M %.0f, above %.0f, outside %.0f\n",
+                     static_cast<unsigned long long>(vs), pieces / n, by_id[0] / n / 64, by_id[1] / n / 64, by_id[2] / n / 64, by_id[3] / n / 64,
+                     by_id[4] / n / 64, by_id[5] / n / 64, by_id[6] / n / 64, by_id[7] / n / 64, by_id[8] / n / 64, by_at[0] / n / 64,
+                     by_at[1] / n / 64, by_at[2] / n / 64, by_at[3] / n / 64);
+        std::memset(by_id, 0, sizeof by_id);
+        std::memset(by_at, 0, sizeof by_at);
+        pieces = 0;
+        from = vs;
+    }
+}
+
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
     world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x01ffffffu));
@@ -1613,7 +2838,20 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     hud_mark(data);
     fx_mark(data);
     moby_mark(data, qwc);
+    if (d2_mark(data, qwc)) return;
     if (g_gs_thread.vu()) {  // (the VU1 stage: the tag's codes and the data as one packet)
+        static const long stats_every = std::getenv("RAC2_VIF1_STATS") != nullptr ? std::atol(std::getenv("RAC2_VIF1_STATS")) : 0;
+        if (stats_every > 0) vif1_stats(data, qwc, stats_every);
+        if (g_tag_pending && qwc >= kRefMinQw && ref_ptr_on() && hw_dma_tag() != 0 && (hw_dma_tag() & 0x80000000u) == 0) {
+            uint32_t w;  // (a REF / REFS tag's data: elsewhere than the chain)
+            std::memcpy(&w, ee_detail::g_ram + (hw_dma_tag() & 0x01fffff0u), 4);
+            const uint32_t id = (w >> 28) & 7;
+            if ((id == 3 || id == 4) && ref_by_address(data, qwc)) {
+                g_tag_pending = false;
+                return;
+            }
+            if (id == 3 || id == 4) ++g_ref.copied;
+        }
         if (g_tag_pending) g_gs_thread.put(Stage::kVif1, g_tag, 1, 0, data, qwc);
         else if (qwc != 0) g_gs_thread.put(Stage::kVif1, data, qwc, 0);
         g_tag_pending = false;
@@ -1839,6 +3077,17 @@ void gpu_install() {
                 return;
             }
             upload_bytes_handed();
+            // (a read of memory no target holds -- the depth the lens flares test, each frame --: the drawing writes nothing there, so
+            // neither it nor the GPU is waited for; the game's read of it then waits for this thread alone, link.read below. It
+            // waited for the drawing, the GPU too, each frame: 13 % of the game's thread on level 7)
+            const uint64_t pos = gs::gs_global().reg(0x51), trx = gs::gs_global().reg(0x52);
+            const auto [lo, hi] = gs::transfer_bytes(bp, bw, psm, static_cast<uint32_t>(pos & 0x7ff), static_cast<uint32_t>((pos >> 16) & 0x7ff),
+                                                     static_cast<uint32_t>(trx & 0xfff), static_cast<uint32_t>((trx >> 32) & 0xfff));
+            if (!in_target(lo, hi) && !g_download && hazard_item(g_dl_rows, lo, hi) == 0) {
+                g_store_drawn.store(false, std::memory_order_release);
+                return;
+            }
+            g_store_drawn.store(true, std::memory_order_release);
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kStore;
             it.a[0] = bp, it.a[1] = bw, it.a[2] = psm;
@@ -1923,11 +3172,12 @@ void gpu_install() {
         return gs::gs_global().finish_count();
     };
     link.read_pending = [] {
-        g_gs_thread.drain();
+        g_gs_thread.drain(g_store_drawn.load(std::memory_order_acquire));
         return gs::gs_global().image_read_pending();
     };
     link.read = [](uint8_t* dst, uint32_t qwc) {
-        g_gs_thread.drain();
+        g_gs_thread.drain(g_store_drawn.load(std::memory_order_acquire));
+        std::lock_guard<std::mutex> lock(g_mem_mu);  // (the drawing may be writing other rows of the memory meanwhile)
         return gs::gs_global().read_image(dst, qwc);
     };
     hw_set_gs_link(link);
@@ -1944,10 +3194,35 @@ void gpu_install() {
         // (RAC2_VU1_HAND_VERIFY: the hand ports checked against the generated ones' kicks, none handed on as records)
         if ((mrp::tie_mode() == 1 || mrp::shrub_mode() == 1) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tie_sink = tie_put;
         if (mrp::tfrag_mode() == 1 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_tfrag_sink = tfrag_put;
-        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put;
+        if (mrp::fx_particles_mode() != 0 && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_particle_sink = particles_put;
+        if ((mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && std::getenv("RAC2_VU1_HAND_VERIFY") == nullptr) mrp::g_moby_sink = moby_put, mrp::g_moby_batch = moby_batch, mrp::g_moby_fill_later = true;
         mrp::asset_check_start();  // (testing, RAC2_MRP_ASSET_CHECK)
+        hw_set_vif1_chain_hook(vif1_chain);  // (the mobys' and the world's instances straight from the chain: mrp/moby_direct.h, world_direct.h)
         const char* dt = std::getenv("RAC2_DRAW_THREAD");
         g_gs_thread.start(std::atoi(t != nullptr ? t : "2") >= 2, dt == nullptr || std::atoi(dt) != 0);
+        if (g_gs_thread.vu() && mrp::g_moby_sink != nullptr && mrp::moby_native_on() && mrp::moby_direct_on())
+            mrp::moby_direct_install_put(moby_direct_put);
+        if (g_gs_thread.vu() && mrp::world_direct_mode() != 0) {  // (the world's instances straight from the chain: mrp/world_direct.h)
+            mrp::WorldDirectLink wl;
+            wl.tie = direct_tie;
+            wl.key = direct_key;
+            wl.shrub = direct_shrub;
+            wl.shadow = direct_shadow;
+            wl.shadow_mark = direct_shadow_mark;
+            wl.tie_skip = direct_tie_skip;
+            wl.shrub_skip = direct_shrub_skip;
+            wl.tie_snap = direct_tie_snap;
+            wl.tie_learn = direct_tie_learn;
+            mrp::world_direct_install(wl);
+            mrp::TfragDirectLink tl;
+            tl.begin = direct_tfrag_begin;
+            tl.record = direct_tfrag_record;
+            tl.sync = direct_tfrag_sync;
+            tl.record_raw = direct_tfrag_record_raw;
+            tl.raw = direct_tfrag_raw;
+            mrp::tfrag_direct_install(tl);
+            if (mrp::tfrag_direct_shadow()) std::atexit(tfrag_shadow_report);
+        }
         std::atexit(gpu_stop);
     }
 }
@@ -1975,6 +3250,12 @@ void pass_report() {
                                    {"sprites (copies, 2D)", g_gif_sprite}, {"the rest", g_gif_rest}})
         std::fprintf(stderr, "[pass] EE GIF path, %-16s GS %.2f ms, %.0f packets, %.0f quadwords a vsync\n", name,
                      static_cast<double>(g.ns) * per, static_cast<double>(g.packets) / g_pass_vsyncs, static_cast<double>(g.qw) / g_pass_vsyncs);
+    for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"mobys", g_rec_moby}, {"ties and shrubs", g_rec_tie}})
+        std::fprintf(stderr, "[pass] records, %-15s GS %.2f ms, %.0f records, %.0f groups a vsync\n", name, static_cast<double>(g.ns) * per,
+                     static_cast<double>(g.packets) / g_pass_vsyncs, static_cast<double>(g.qw) / g_pass_vsyncs);
+    for (const auto& [name, g] : {std::pair<const char*, const GifStat&>{"mobys", g_draw_moby}, {"ties and shrubs", g_draw_tie}})
+        std::fprintf(stderr, "[pass] records, %-15s drawing %.2f ms, %.0f primitives a vsync\n", name, static_cast<double>(g.ns) * per,
+                     static_cast<double>(g.packets) / g_pass_vsyncs);
     std::fprintf(stderr, "[pass] %-28s %7s %7s %7s %9s %11s %8s\n", "program", "VU1", "GS", "draw", "prims/vs", "pixels/vs", "runs/vs");
     for (const Row& r : rows) {
         const PassStat& ps = g_pass[r.prog];
@@ -1987,8 +3268,10 @@ void pass_report() {
 void gpu_stop() {
     g_gs_thread.stop();
     mrp::g_tie_sink = nullptr;
+    mrp::g_particle_sink = nullptr;
     mrp::g_tfrag_sink = nullptr;
     mrp::g_moby_sink = nullptr;
+    mrp::g_moby_batch = nullptr;
     gs::gs_global().set_gif_out(nullptr);
     if (g_pass_on.exchange(false)) pass_report();
     mrp::moby_native_report();
@@ -1998,6 +3281,12 @@ uint64_t gpu_primitives() { return g_prims; }
 
 void gpu_set_backend(gs::Backend* backend) { g_backend = backend; }
 
+bool gpu_vsync_drawn_async(void (*fn)(void*), void* arg) {
+    if (!g_gs_thread.on() || gs_depth() < 2) return false;
+    g_drawn_arg.store(arg, std::memory_order_release);
+    g_drawn_fn.store(fn, std::memory_order_release);
+    return true;
+}
 bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     gs::Pcrtc c;
     c.pmode = hw_gs_priv(0x00);
@@ -2011,6 +3300,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::sky_vsync();
     mrp::world_chain_vsync();
     mrp::fx_vsync();
+    mrp::d2_vsync();
     if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);

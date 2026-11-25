@@ -37,7 +37,10 @@ int lod();
 // a value's scale: 1 at 0, 16^(v / 100) between, 0 (no limit) at 100 (rac1-native's mrp_lod_scale)
 float lod_scale(int v);
 // (the draw loop's hooks: moby_lod.cpp)
-void moby_lod_begin();
+void moby_lod_begin(std::uint32_t a3, std::uint32_t cur, std::uint32_t limit);
+void moby_lod_end(std::uint32_t cur);
+// (the near-end check's: the last moby pass's cursor at its start, its scaled mobys' bytes)
+void moby_lod_last_pass(std::uint32_t& start, std::uint32_t& scaled_bytes);
 void moby_lod_dist(rc::Ctx& c);
 void moby_lod_test(rc::Ctx& c);
 void moby_lod_out(rc::Ctx& c);
@@ -88,6 +91,8 @@ extern MobyPoseObserver g_moby_pose_observer;
 struct MobySkip {
     bool skinning = false, slots = false, verify = false;
     uint64_t ok = 0, bad = 0, unknown = 0;  // (verify: the next records right, wrong; records the scene did not know)
+    uint64_t skipped = 0, shadows = 0;      // (the records skipped, of them with a shadow mesh)
+    uint64_t kept_drawable = 0, kept_shadow = 0;  // (the records skinned: the MRP cannot draw it or the one after; its shadow mesh not the reference's)
     uint32_t next(uint32_t rec);            // the record after `rec`, 0 when unknown (the skinning then runs)
     void checked(uint32_t predicted, uint32_t actual);
 };

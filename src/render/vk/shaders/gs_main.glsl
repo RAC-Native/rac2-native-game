@@ -5,6 +5,7 @@
 layout(location = 0) noperspective in vec4 v_color;  // 0..255
 layout(location = 1) noperspective in vec3 v_stq;
 layout(location = 2) noperspective in float v_fog;
+layout(location = 3) flat in uint v_cell;  // (tfilter bit 30: the primitive's glyph cell, wrap_modes)
 
 layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_src1;
@@ -40,7 +41,8 @@ layout(push_constant) uniform Push {
     uint blend;      // see below
     uint texa;       // TA0 | AEM << 8 | TA1 << 16 (a CT24 or 16-bit frame sampled)
     uint t8;         // a T8 texture inside a frame: its pages a row | the frame's << 8 | its first block from the frame's << 16
-    uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K
+    uint tfilter;    // bilinear: bit 0 on, 1 MMAG linear, 2 MMIN linear, 3 LCM, 4-5 L, 8-19 K, 20 a scaled frame's zero-weight taps not read; (the MRP's 2D) 30 the glyph cells in the
+                     // vertices, 31 the crisp magnification: see wrap_modes, crisp
     uint mip;        // mipmapped (an atlas: see gs_core.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
                      // 4 two levels blended (MMIN 3 / 5), 5-6 MXL, 7 on
     uint mip_pad;
@@ -71,6 +73,27 @@ uint ipix32(uint w) { return (bit(w, 0u) | bit(w, 2u) << 1 | bit(w, 3u) << 2) | 
 // blend: bit 0 ABE; 1-2 the Cs coefficient's C (0 As, 1 FIX, 2 Ad of a 24-bit frame: 1.0, 3 Ad read: gs_fetch / gs_dst.frag); 3 A is Cs, 4 B is Cs, 5 D is Cs;
 // 6 negate (the hardware subtracts the source term), 7 PABE; 8-15 FIX
 
+// The wrap modes and REGION_CLAMP's bounds the texel reads use: CLAMP's (tsize.zw, region), or (the MRP's 2D, tfilter bit 30) the
+// primitive's glyph cell from its vertices, REGION_CLAMP both ways -- MINU 10 bits, MINV 10, the width - 1 6, the height - 1 6: a
+// font's glyph or a HUD element's piece of its atlas sampled only inside its own rectangle (rac1-native's issue #76), the cell in the
+// vertices so that a string's glyphs are one draw.
+int g_wms, g_wmt;
+ivec4 g_region;
+void wrap_modes() {
+    if ((pc.tfilter & (1u << 30)) != 0u) {
+        int x0 = int(v_cell & 0x3ffu), y0 = int((v_cell >> 10) & 0x3ffu);
+        g_wms = 2, g_wmt = 2;
+        g_region = ivec4(x0, x0 + int((v_cell >> 20) & 0x3fu), y0, y0 + int(v_cell >> 26));
+    } else {
+        g_wms = pc.tsize.z, g_wmt = pc.tsize.w;
+        g_region = pc.region;
+    }
+}
+// (the MRP's 2D, tfilter bit 31: a texture the game does not stretch -- the text, the HUD's pieces --, magnified to the window: the
+// bilinear's fraction through a smoothstep, its texels' edges crisp, not a blur over several of the window's pixels nor the
+// nearest filter's steps)
+vec2 crisp(vec2 f) { return (pc.tfilter & (1u << 31)) != 0u ? f * f * (3.0 - 2.0 * f) : f; }
+
 int wrap(int c, int size, int mode, int mn, int mx) {
     if (mode == 0) return c & (size - 1);
     if (mode == 1) return clamp(c, 0, size - 1);
@@ -80,7 +103,11 @@ int wrap(int c, int size, int mode, int mn, int mx) {
 
 // (the MRP's 3D, flag 27: none of the GS's integer steps -- its bilinear's 4 fraction bits, its colours rounded at each
 // step --, which at a high resolution show as a faint pattern of blocks: the GPU's precision)
+#ifdef SIMPLE
+bool smooth_mrp() { return true; }
+#else
 bool smooth_mrp() { return (pc.flags & (1u << 27)) != 0u; }
+#endif
 vec4 qfloor(vec4 v) { return smooth_mrp() ? v : floor(v); }
 vec3 qfloor(vec3 v) { return smooth_mrp() ? v : floor(v); }
 float qfloor(float v) { return smooth_mrp() ? v : floor(v); }
@@ -90,8 +117,11 @@ float qfrac(float f) { return smooth_mrp() ? f : floor(f * 16.0) / 16.0; }
 #ifndef FETCH
 // the texel at (cx, cy) (before the wrap modes); `sub`: the position inside it (an upscaled frame's pixels)
 vec4 texel_at(ivec2 cxy, vec2 sub) {
-    int x = wrap(cxy.x, pc.tsize.x, pc.tsize.z, pc.region.x, pc.region.y);
-    int y = wrap(cxy.y, pc.tsize.y, pc.tsize.w, pc.region.z, pc.region.w);
+    int x = wrap(cxy.x, pc.tsize.x, g_wms, g_region.x, g_region.y);
+    int y = wrap(cxy.y, pc.tsize.y, g_wmt, g_region.z, g_region.w);
+#ifdef SIMPLE
+    vec2 s = vec2(1.0);
+#else
     vec2 s = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
     if ((pc.flags & (1u << 21)) != 0u) {  // the T8 texel's byte, found in the frame's pixels; its colour from the CLUT
         uint ux = uint(x), uy = uint(y);
@@ -121,9 +151,11 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
         uint e = pc.pal[idx];
         return vec4(float(e & 0xffu), float((e >> 8) & 0xffu), float((e >> 16) & 0xffu), float(e >> 24));
     }
+#endif
     ivec2 at = ivec2((vec2(x + pc.toff.x, y + pc.toff.y) + sub) * s);
     at = clamp(at, ivec2(0), textureSize(tex, 0) - 1);
     vec4 t = floor(texelFetch(tex, at, 0) * 255.0 + 0.5);
+#ifndef SIMPLE
     if ((pc.flags & (1u << 20)) != 0u) {  // a CT24 frame read as a texture: TEXA's alpha
         bool aem = (pc.texa & 0x100u) != 0u;
         t.a = (aem && t.r == 0.0 && t.g == 0.0 && t.b == 0.0) ? 0.0 : float(pc.texa & 0xffu);
@@ -134,6 +166,7 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
         if (t.a >= 128.0) t.a = float((pc.texa >> 16) & 0xffu);
         else t.a = (aem && t.r == 0.0 && t.g == 0.0 && t.b == 0.0) ? 0.0 : float(pc.texa & 0xffu);
     }
+#endif
     return t;
 }
 #endif
@@ -144,9 +177,9 @@ vec4 texel_mip(ivec2 cxy, int rel) {
     if (rel == 0) return texel_at(cxy, vec2(0.0));
     ivec2 sz = max(pc.tsize.xy >> rel, ivec2(1));
     int sh = int((pc.mip >> 2) & 3u) + rel;  // (REGION_CLAMP's bounds are level 0's)
-    bool rx = pc.tsize.z == 2, ry = pc.tsize.w == 2;
-    int x = wrap(cxy.x, sz.x, pc.tsize.z, rx ? pc.region.x >> sh : pc.region.x, rx ? pc.region.y >> sh : pc.region.y);
-    int y = wrap(cxy.y, sz.y, pc.tsize.w, ry ? pc.region.z >> sh : pc.region.z, ry ? pc.region.w >> sh : pc.region.w);
+    bool rx = g_wms == 2, ry = g_wmt == 2;
+    int x = wrap(cxy.x, sz.x, g_wms, rx ? g_region.x >> sh : g_region.x, rx ? g_region.y >> sh : g_region.y);
+    int y = wrap(cxy.y, sz.y, g_wmt, ry ? g_region.z >> sh : g_region.z, ry ? g_region.w >> sh : g_region.w);
     int y0 = 0;
     for (int j = 1; j < rel; ++j) y0 += max(pc.tsize.y >> j, 1);
     ivec2 at = clamp(ivec2(pc.tsize.x + x, y0 + y), ivec2(0), textureSize(tex, 0) - 1);
@@ -156,12 +189,16 @@ vec4 texel_mip(ivec2 cxy, int rel) {
 // (the MRP's precision, flag 27, and a texture of its own image: not a frame read as one, 20 / 24, nor a T8 inside one, 21) the
 // bilinear filter may be the GPU's (the descriptor's sampler is linear: texelFetch ignores it)
 bool gpu_bilinear() {
+#ifdef SIMPLE
+    return true;
+#endif
     return smooth_mrp() && (pc.flags & ((1u << 20) | (1u << 21) | (1u << 24))) == 0u && intBitsToFloat(pc.toff.z) == 1.0 && intBitsToFloat(pc.toff.w) == 1.0;
 }
 
 // one level at (u, v) (its texels): nearest or bilinear
 vec4 sample_level(vec2 uv, bool lin, int rel) {
     if (!lin) return rel == 0 ? texel_at(ivec2(floor(uv)), fract(uv)) : texel_mip(ivec2(floor(uv)), rel);
+#ifndef SIMPLE
     vec2 fs = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
     if (rel == 0 && fs != vec2(1.0) && (pc.flags & (1u << 21)) == 0u) {
         // a scaled frame read as a texture: bilinear between its own pixels (s to a texel), not the texels' first ones
@@ -169,6 +206,18 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         vec2 hp = uv * fs - 0.5;
         ivec2 hi = ivec2(floor(hp));
         vec2 hfr = qfrac(fract(hp));
+        if ((pc.tfilter & (1u << 20)) != 0u && (hfr.x == 0.0 || hfr.y == 0.0)) {
+            // (tfilter bit 20: a tap whose weight is zero not read -- mix(a, b, 0.0) is a exactly; a pixel's centre on the frame's
+            // pixels' gives one or two of the four)
+            ivec2 d = hfr.x == 0.0 ? ivec2(0, 1) : ivec2(1, 0);
+            ivec2 t0 = ivec2(floor(vec2(hi) / fs));
+            vec4 a = texel_at(t0, (vec2(hi) + 0.5) / fs - vec2(t0));
+            if (hfr == vec2(0.0)) return qfloor(a);
+            ivec2 h1 = hi + d;
+            ivec2 t1 = ivec2(floor(vec2(h1) / fs));
+            vec4 b = texel_at(t1, (vec2(h1) + 0.5) / fs - vec2(t1));
+            return qfloor(mix(a, b, hfr.x == 0.0 ? hfr.y : hfr.x));
+        }
         vec4 q[4];
         for (int k = 0; k < 4; ++k) {
             ivec2 h = hi + ivec2(k & 1, k >> 1);
@@ -177,6 +226,7 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         }
         return qfloor(mix(mix(q[0], q[1], hfr.x), mix(q[2], q[3], hfr.x), hfr.y));
     }
+#endif
     vec2 p = uv - 0.5;
     ivec2 i = ivec2(floor(p));
     if (gpu_bilinear() && (pc.flags & (1u << 30)) == 0u) {
@@ -190,11 +240,11 @@ vec4 sample_level(vec2 uv, bool lin, int rel) {
         ivec2 isz = textureSize(tex, 0);
         // (REPEAT: the four's first texel wrapped -- the sizes are powers of two -- the other three then where it is, when it is not
         // the level's last row or column)
-        ivec2 iw = ivec2(pc.tsize.z == 0 ? i.x & (sz.x - 1) : i.x, pc.tsize.w == 0 ? i.y & (sz.y - 1) : i.y);
-        if (pc.tsize.z <= 1 && pc.tsize.w <= 1 && all(greaterThanEqual(iw, ivec2(0))) && all(lessThan(iw + 1, sz)) && all(lessThan(base + iw + 1, isz)))
-            return textureLod(tex, (vec2(base + iw) + (p - vec2(i)) + 0.5) / vec2(isz), 0.0) * 255.0;
+        ivec2 iw = ivec2(g_wms == 0 ? i.x & (sz.x - 1) : i.x, g_wmt == 0 ? i.y & (sz.y - 1) : i.y);
+        if (g_wms <= 1 && g_wmt <= 1 && all(greaterThanEqual(iw, ivec2(0))) && all(lessThan(iw + 1, sz)) && all(lessThan(base + iw + 1, isz)))
+            return textureLod(tex, (vec2(base + iw) + crisp(p - vec2(i)) + 0.5) / vec2(isz), 0.0) * 255.0;
     }
-    vec2 fr = qfrac(fract(p));  // (the GS's 4 fraction bits)
+    vec2 fr = qfrac(crisp(fract(p)));  // (the GS's 4 fraction bits)
     vec4 a = texel_mip(i, rel), b = texel_mip(i + ivec2(1, 0), rel);
     vec4 c = texel_mip(i + ivec2(0, 1), rel), d = texel_mip(i + ivec2(1, 1), rel);
     return qfloor(mix(mix(a, b, fr.x), mix(c, d, fr.x), fr.y));
@@ -247,6 +297,7 @@ void main() {
         if (hi != ((pc.flags & (1u << 23)) != 0u)) discard;
     }
 #endif
+    wrap_modes();
     vec4 c = clamp(smooth_mrp() ? v_color : floor(v_color + 0.5), 0.0, 255.0);  // (the GS's colours are integers)
     if ((pc.flags & 1u) != 0u) {
         vec2 uv;

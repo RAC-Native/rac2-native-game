@@ -7,6 +7,8 @@
 #include "render/vk/vk_gpu_timer.h"
 #include "render/vk/vk_tfrag.h"
 #include "profiler/host_profiler.h"
+#include "profiler/stall_dump.h"
+#include "platform/platform.h"
 
 #include <runtime/mrp/tfrag_mrp.h>
 
@@ -18,6 +20,7 @@
 #include <string>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -34,11 +37,20 @@ const std::uint32_t kGsFrag[] = {
 const std::uint32_t kGsEarlyFrag[] = {
 #include "gs_early.frag.spv.inc"
 };
+const std::uint32_t kGsSimpleFrag[] = {
+#include "gs_simple.frag.spv.inc"
+};
+const std::uint32_t kGsSimpleEarlyFrag[] = {
+#include "gs_simple_early.frag.spv.inc"
+};
 const std::uint32_t kMrpTieVert[] = {
 #include "mrp_tie.vert.spv.inc"
 };
 const std::uint32_t kMrpTieCheckVert[] = {
 #include "mrp_tie_check.vert.spv.inc"
+};
+const std::uint32_t kMrpTieInstVert[] = {
+#include "mrp_tie_inst.vert.spv.inc"
 };
 const std::uint32_t kMrpGsVert[] = {
 #include "mrp_gs.vert.spv.inc"
@@ -91,6 +103,9 @@ struct VkImg final : GsImage {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkPicture pic;  // (Present)
+    std::uint32_t sub_key = 0;  // (a texture in a shared block, VkGsDevice::sub_alloc: its type and size class; 0 its own memory)
+    VkDeviceMemory sub_mem = VK_NULL_HANDLE;  // (the block)
+    VkDeviceSize sub_off = 0;
 };
 
 struct VkBuf final : GsBuffer {
@@ -164,12 +179,18 @@ public:
         vkCmdEndRendering(cmd_);
     }
     bool draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) override;
+    bool draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) override;
+    bool draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const GsBuffer* ib, const GsBuffer* inst, std::uint32_t first, std::uint32_t count,
+                        std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) override;
+    bool bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal);  // (draw's state: false, no pipeline)
+    VkBuffer bound_ibuf_ = VK_NULL_HANDLE, bound_vbuf1_ = VK_NULL_HANDLE;  // (vbuf1: binding 1, kGsPipeInst's instances)
     void present_copy(GsImage* target, GsImage* shown, std::int32_t sx, std::int32_t sy, std::int32_t w, std::int32_t h) override;
     void present_upload(GsImage* shown, const GsBuffer* src, std::uint64_t off) override;
     void read_image(GsImage* im, GsBuffer* dst) override;
 
     bool init_mrp(bool tie_verify, std::string& error) override;
     GsTfrag* tfrag() override { return tfrag_on_ ? &tfrag_ : nullptr; }
+    void warm_pipelines() override;
     void clear_target(GsImage* color) override;
     void copy_image(GsImage* src, GsRect s, GsImage* dst, std::int32_t dx, std::int32_t dy) override;
     void blit_image(GsImage* src, GsRect s, GsImage* dst, GsRect d, bool linear) override;
@@ -211,8 +232,10 @@ private:
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkShaderModule vert_ = VK_NULL_HANDLE, frag_ = VK_NULL_HANDLE, fetch_frag_ = VK_NULL_HANDLE, dst_frag_ = VK_NULL_HANDLE,
-                   tie_vert_ = VK_NULL_HANDLE, early_frag_ = VK_NULL_HANDLE;
+                   tie_vert_ = VK_NULL_HANDLE, early_frag_ = VK_NULL_HANDLE,
+                   simple_frag_ = VK_NULL_HANDLE, simple_early_frag_ = VK_NULL_HANDLE;
     // (the MRP's frame) mrp_tie.vert, mrp_gs.vert (the depth from 1 / w), mrp_gsz.vert (from the GS's Z)
+    VkShaderModule mrp_tie_inst_vert_ = VK_NULL_HANDLE;  // (kGsPipeInst; none with RAC2_MRP_TIE_VERIFY)
     VkShaderModule mrp_tie_vert_ = VK_NULL_HANDLE, mrp_gs_vert_ = VK_NULL_HANDLE, mrp_gsz_vert_ = VK_NULL_HANDLE;
     VkGsTfrag tfrag_;
     bool tfrag_on_ = false;
@@ -224,6 +247,7 @@ private:
         VkDeviceMemory mem = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE, view0 = VK_NULL_HANDLE;
         std::uint32_t w = 0, h = 0, mips = 0;
+        VkFormat fmt = VK_FORMAT_UNDEFINED;
         VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     bool ao_init();
@@ -237,14 +261,55 @@ private:
     VkShaderModule ao_mods_[4] = {};
     VkPipeline ao_pyr_pipe_ = VK_NULL_HANDLE, ao_mx_pipe_ = VK_NULL_HANDLE, ao_blur_pipe_ = VK_NULL_HANDLE, ao_mul_pipe_ = VK_NULL_HANDLE,
                ao_show_pipe_ = VK_NULL_HANDLE;
+    VkPipeline ao_mx2_pipe_ = VK_NULL_HANDLE, ao_blur2_pipe_ = VK_NULL_HANDLE;  // (MXAO 1/2's: RG16F, the occlusion and its distance)
     VkSampler ao_near_ = VK_NULL_HANDLE, ao_lin_ = VK_NULL_HANDLE;
-    AoImg ao_pyr_, ao_occ_, ao_tmp_;
+    // the passes' images, a set per size: the game's 3D and a cutscene's smaller target both take the occlusion each vsync,
+    // and one set remade at each size change waited for the GPU twice a vsync and freed images the slot being recorded still
+    // drew with (a GPUVM fault, the device lost). A set put out of use is freed kGsSlots + 1 slot starts later.
+    struct AoSet {
+        AoImg pyr, occ, tmp;
+        std::uint64_t used = 0;
+    };
+    static constexpr int kAoSizes = 4;
+    std::array<AoSet, kAoSizes> ao_imgs_{};
+    std::uint64_t ao_use_ = 0;
+    struct AoDead {
+        AoImg img;
+        int starts;  // slot starts left before it is freed
+    };
+    std::vector<AoDead> ao_dead_;
     VkImageView ao_depth_view_ = VK_NULL_HANDLE;  // (the pass's: the depth image's view)
-    static constexpr int kAoSets = 32;  // (a slot's: 4 a pass)
+    static constexpr int kAoSets = 32;  // (a slot's: 4 an application, MXAO 1/2's 5)
     std::array<std::array<VkDescriptorSet, kAoSets>, kGsSlots> ao_sets_{};
     std::array<int, kGsSlots> ao_next_{};
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
+    // (0.1: solid 60; RAC2_PIPE_WARM, 1 by default: the data folder's gpu-cache/; a path: that folder; 0: none, as before) A pipeline was
+    // made the first time a draw wanted it, on the drawing thread: 15 .. 55 ms each for a third of a level's 30 .. 40 (level 9's at vsync
+    // 4,353: its frame 28 .. 80 ms). Now each key made is noted in gs-pipelines.keys, the pipeline cache's data kept in gs-pipelines.cache
+    // when the device goes, and both read back at the next start: the keys' pipelines made before the first frame, from the cache.
+    std::filesystem::path warm_dir_;
+    bool warming_ = false, cache_dirty_ = false;
+    std::FILE* warm_keys_ = nullptr;  // (the keys file, appended to)
+    void warm_note(std::uint32_t key);
+    void warm_save();
+    // The textures' memory in shared blocks (RAC2_TEX_SUBALLOC, 1 by default; 0: an allocation each, as before). A level makes and
+    // frees thousands of small textures; each vkAllocateMemory was a kernel buffer object, dearer as they piled up (0.45 ms on
+    // average on level 4, 0.8 s of the drawing thread every 4 s). Power-of-two size classes from 4 KB to 4 MB, each aligned to
+    // its size, carved from 32 MB blocks; a freed one kept for the next of its class. The blocks freed with the device.
+    struct SubBlock {
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        VkDeviceSize used = 0;
+    };
+    static constexpr VkDeviceSize kSubBlock = 32ull << 20, kSubMax = 4ull << 20;
+    std::vector<SubBlock> sub_blocks_;
+    std::unordered_map<std::uint32_t, std::size_t> sub_cur_;  // (by memory type: the block being carved)
+    std::unordered_map<std::uint32_t, std::vector<std::pair<VkDeviceMemory, VkDeviceSize>>> sub_free_;  // (by type << 8 | class)
+    bool sub_on_ = [] {
+        const char* e = std::getenv("RAC2_TEX_SUBALLOC");
+        return e == nullptr || e[0] != '0';
+    }();
+    bool sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key);
     std::unordered_map<std::uint32_t, VkPipeline> pipes_;
     // (the last pipelines looked up: the next draw's mostly; pipelines live as long as this)
     std::uint32_t pipe_key_[2] = {~0u, ~0u};
@@ -276,8 +341,10 @@ VkGsDevice::~VkGsDevice() {
     timer_.destroy();
     passes_.destroy();
     if (tfrag_on_) tfrag_.t.destroy();
-    for (AoImg* im : {&ao_pyr_, &ao_occ_, &ao_tmp_}) ao_free(*im);
-    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mul_pipe_, ao_show_pipe_})
+    for (AoSet& st : ao_imgs_)
+        for (AoImg* im : {&st.pyr, &st.occ, &st.tmp}) ao_free(*im);
+    for (AoDead& d : ao_dead_) ao_free(d.img);
+    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mx2_pipe_, ao_blur2_pipe_, ao_mul_pipe_, ao_show_pipe_})
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     for (VkShaderModule m : ao_mods_)
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
@@ -289,16 +356,52 @@ VkGsDevice::~VkGsDevice() {
         if (s.fence) vkDestroyFence(dev_, s.fence, nullptr);
         if (s.pool) vkDestroyCommandPool(dev_, s.pool, nullptr);
     }
+    warm_save();
     for (auto& [k, p] : pipes_)
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
-    for (VkShaderModule m : {vert_, frag_, fetch_frag_, dst_frag_, tie_vert_, early_frag_, mrp_tie_vert_, mrp_gs_vert_, mrp_gsz_vert_})
+    for (VkShaderModule m : {vert_, frag_, fetch_frag_, dst_frag_, tie_vert_, early_frag_, simple_frag_, simple_early_frag_, mrp_tie_vert_, mrp_tie_inst_vert_, mrp_gs_vert_,
+                           mrp_gsz_vert_})
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
     if (sampler_) vkDestroySampler(dev_, sampler_, nullptr);
     if (pool_) vkDestroyDescriptorPool(dev_, pool_, nullptr);
     if (layout_) vkDestroyPipelineLayout(dev_, layout_, nullptr);
     for (VkDescriptorSetLayout l : {set_layout_, fb_layout_, tie_layout_})
         if (l) vkDestroyDescriptorSetLayout(dev_, l, nullptr);
+    for (SubBlock& b : sub_blocks_)
+        if (b.mem) vkFreeMemory(dev_, b.mem, nullptr);
+    sub_blocks_.clear();
+}
+
+bool VkGsDevice::sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key) {
+    VkDeviceSize size = 4096;
+    int cls = 12;
+    while (size < req.size || size < req.alignment) size <<= 1, ++cls;
+    if (size > kSubMax || type > 0xffffffu) return false;
+    key = type << 8 | static_cast<std::uint32_t>(cls);
+    auto& fl = sub_free_[key];
+    if (!fl.empty()) {
+        mem = fl.back().first;
+        off = fl.back().second;
+        fl.pop_back();
+        return true;
+    }
+    auto cur = sub_cur_.find(type);
+    SubBlock* b = cur != sub_cur_.end() ? &sub_blocks_[cur->second] : nullptr;
+    if (b == nullptr || ((b->used + size - 1) & ~(size - 1)) + size > kSubBlock) {
+        auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        mai.allocationSize = kSubBlock;
+        mai.memoryTypeIndex = type;
+        SubBlock nb;
+        if (vkAllocateMemory(dev_, &mai, nullptr, &nb.mem) != VK_SUCCESS) return false;
+        sub_blocks_.push_back(nb);
+        sub_cur_[type] = sub_blocks_.size() - 1;
+        b = &sub_blocks_.back();
+    }
+    off = (b->used + size - 1) & ~(size - 1);
+    b->used = off + size;
+    mem = b->mem;
+    return true;
 }
 
 std::uint32_t VkGsDevice::memory_type(std::uint32_t type_bits, VkMemoryPropertyFlags want) const {
@@ -309,7 +412,8 @@ std::uint32_t VkGsDevice::memory_type(std::uint32_t type_bits, VkMemoryPropertyF
 
 GsBuffer* VkGsDevice::make_buffer(GsBufferKind kind, std::uint64_t size) {
     static constexpr VkBufferUsageFlags kUsage[] = {VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+                                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT};
     auto b = std::make_unique<VkBuf>();
     auto bci = vk_struct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     bci.size = size;
@@ -344,7 +448,46 @@ void VkGsDevice::destroy(GsBuffer* gb) {
     delete b;
 }
 
+namespace {
+double g_img_part_ms[4];  // (RAC2_IMAGE_STATS) vkCreateImage, the memory, the view, the descriptors
+std::chrono::steady_clock::time_point g_img_t;
+void img_part(int i) {
+    const auto now = std::chrono::steady_clock::now();
+    g_img_part_ms[i] += std::chrono::duration<double, std::milli>(now - g_img_t).count();
+    g_img_t = now;
+}
+}  // namespace
+
+bool mrp_input_att();
+
 GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t h) {
+    // (RAC2_IMAGE_STATS=1, testing: the images made, by kind, their time and their bytes, a line every 4 s)
+    static const bool stats = std::getenv("RAC2_IMAGE_STATS") != nullptr;
+    struct Timed {
+        bool on;
+        GsImageKind kind;
+        std::uint64_t bytes;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~Timed() {
+            if (!on) return;
+            static std::uint64_t n[8] = {}, b[8] = {};
+            static double ms[8] = {};
+            static auto last = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            const int k = static_cast<int>(kind) & 7;
+            ++n[k], b[k] += bytes, ms[k] += std::chrono::duration<double, std::milli>(now - t0).count();
+            if (now - last > std::chrono::seconds(4)) {
+                last = now;
+                std::fprintf(stderr, "[gs-vk] images made:");
+                for (int i = 0; i < 8; ++i)
+                    if (n[i] != 0) std::fprintf(stderr, " kind %d: %llu (%.1f MB, %.1f ms)", i, static_cast<unsigned long long>(n[i]), b[i] / 1048576.0, ms[i]);
+                std::fprintf(stderr, "; image %.1f, memory %.1f, view %.1f, descriptors %.1f ms\n", g_img_part_ms[0], g_img_part_ms[1],
+                             g_img_part_ms[2], g_img_part_ms[3]);
+                for (int i = 0; i < 8; ++i) n[i] = b[i] = 0, ms[i] = 0;
+                for (double& x : g_img_part_ms) x = 0;
+            }
+        }
+    } timed{stats, kind, static_cast<std::uint64_t>(w) * h * 4};
     VkFormat fmt = kColorFormat;
     VkImageUsageFlags usage = 0;
     bool sampled = false;
@@ -373,7 +516,8 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         break;
     case GsImageKind::MrpTarget:
-        usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                (caps_.fetch && mrp_input_att() ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0u);
         sampled = true;
         break;
     }
@@ -396,20 +540,31 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = usage;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    g_img_t = std::chrono::steady_clock::now();
     if (vkCreateImage(dev_, &ici, nullptr, &im->image) != VK_SUCCESS) {
         im->image = VK_NULL_HANDLE;
         return fail();
     }
+    if (stats) img_part(0);
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(dev_, im->image, &req);
     auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
-        im->mem = VK_NULL_HANDLE;
-        return fail();
+    if (mai.memoryTypeIndex == UINT32_MAX) return fail();
+    VkDeviceMemory shared = VK_NULL_HANDLE;
+    if (kind == GsImageKind::Texture && sub_on_ && sub_alloc(req, mai.memoryTypeIndex, shared, im->sub_off, im->sub_key)) {
+        im->sub_mem = shared;  // (im->mem stays null: the block is the device's)
+        vkBindImageMemory(dev_, im->image, shared, im->sub_off);
+    } else {
+        im->sub_key = 0;
+        if (vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
+            im->mem = VK_NULL_HANDLE;
+            return fail();
+        }
+        vkBindImageMemory(dev_, im->image, im->mem, 0);
     }
-    vkBindImageMemory(dev_, im->image, im->mem, 0);
+    if (stats) img_part(1);
     auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
     vci.image = im->image;
     vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -419,6 +574,7 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         im->view = VK_NULL_HANDLE;
         return fail();
     }
+    if (stats) img_part(2);
     if (!sampled && (usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0) {
         auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
         ai.descriptorPool = pool_;
@@ -461,7 +617,23 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         wr.pImageInfo = &di;
         vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+        if ((usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0) {  // (an MRP target read pixel by pixel: its input attachment too, as a Target's)
+            VkDescriptorImageInfo ia{VK_NULL_HANDLE, im->view, att_layout_};
+            wr.dstBinding = 1;
+            wr.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+            wr.pImageInfo = &ia;
+            vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+            ai.pSetLayouts = &fb_layout_;
+            if (vkAllocateDescriptorSets(dev_, &ai, &im->fbset) != VK_SUCCESS) {
+                im->fbset = VK_NULL_HANDLE;
+                return fail();
+            }
+            wr.dstSet = im->fbset;
+            wr.dstBinding = 0;
+            vkUpdateDescriptorSets(dev_, 1, &wr, 0, nullptr);
+        }
     }
+    if (stats) img_part(3);
     im->pic.image = im->image;
     im->pic.view = im->view;
     return im.release();
@@ -475,11 +647,50 @@ void VkGsDevice::destroy(GsImage* gi) {
     if (im->view) vkDestroyImageView(dev_, im->view, nullptr);
     if (im->image) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
+    if (im->sub_key != 0) sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});  // (kept for the next of its class)
     delete im;
 }
 
+// RAC2_VK_TRANSFER_BARRIERS (1 by default; 0 as before): a transfer's write after another into the same image, in the same layout,
+// ordered by a barrier -- to_layout put none when the layout did not change (the validation layer's WRITE_AFTER_WRITE: the replica's
+// rows uploaded twice into a target, the picture shown cleared then copied; the replica's GPU hang on level 18, docs/mrp-performance.md,
+// the ninth round)
+// RAC2_VK_MRP_INPUT_ATT (testing, 0 by default: as before): an MRP target made an input attachment too, its set's binding 1 and its
+// own framebuffer set written. The MRP's reads of its target (gs_fetch.frag, gs_dst.frag) read a descriptor never written, and its
+// RENDERING_LOCAL_READ layout wants that usage (the validation layer's VUID-vkCmdDraw-None-08114 and
+// VUID-VkImageMemoryBarrier-srcQueueFamilyIndex-09550). Not on by default: with the reads seeing the target, the draws that read it
+// change the pictures (level 1: Ratchet's blob shadow on the water drawn, in blocks -- a draw's primitives read what its earlier ones
+// wrote, the barrier being between draws only); docs/mrp-performance.md, the ninth round
+bool mrp_input_att() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_VK_MRP_INPUT_ATT");
+        return e != nullptr && std::atoi(e) != 0;
+    }();
+    return on;
+}
+bool transfer_barriers() {
+    static const bool on = [] {
+        const char* e = std::getenv("RAC2_VK_TRANSFER_BARRIERS");
+        return e == nullptr || std::atoi(e) != 0;
+    }();
+    return on;
+}
+void transfer_write_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect) {
+    auto b = vk_struct<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    b.oldLayout = b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = {aspect, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
 void VkGsDevice::to_layout(VkCommandBuffer cmd, VkImg& im, VkImageLayout to) {
-    if (im.layout == to) return;
+    if (im.layout == to) {
+        if (to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && transfer_barriers()) transfer_write_barrier(cmd, im.image, im.aspect);
+        return;
+    }
     auto b = vk_struct<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
     b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -556,6 +767,30 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     efs.codeSize = sizeof kGsEarlyFrag;
     efs.pCode = kGsEarlyFrag;
     auto cci = vk_struct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+    std::vector<char> cache_data;  // (RAC2_PIPE_WARM: the last run's pipeline cache; the driver checks its header, other data ignored)
+    {
+        const char* w = std::getenv("RAC2_PIPE_WARM");
+        if (w == nullptr || std::strcmp(w, "1") == 0) {
+            const std::filesystem::path d = platform::data_dir();
+            if (!d.empty()) warm_dir_ = d / "gpu-cache";
+        } else if (std::strcmp(w, "0") != 0 && *w != 0) {
+            warm_dir_ = w;
+        }
+        if (!warm_dir_.empty()) {
+            if (std::FILE* f = std::fopen((warm_dir_ / "gs-pipelines.cache").string().c_str(), "rb")) {
+                std::fseek(f, 0, SEEK_END);
+                const long n = std::ftell(f);
+                std::fseek(f, 0, SEEK_SET);
+                if (n > 32 && n < (64l << 20)) {
+                    cache_data.resize(static_cast<size_t>(n));
+                    if (std::fread(cache_data.data(), 1, cache_data.size(), f) != cache_data.size()) cache_data.clear();
+                }
+                std::fclose(f);
+            }
+            cci.initialDataSize = cache_data.size();
+            cci.pInitialData = cache_data.empty() ? nullptr : cache_data.data();
+        }
+    }
     if (vkCreatePipelineLayout(dev_, &lci, nullptr, &layout_) != VK_SUCCESS || vkCreateDescriptorPool(dev_, &pci, nullptr, &pool_) != VK_SUCCESS ||
         vkCreateSampler(dev_, &sci, nullptr, &sampler_) != VK_SUCCESS || vkCreateShaderModule(dev_, &vs, nullptr, &vert_) != VK_SUCCESS ||
         vkCreateShaderModule(dev_, &fs, nullptr, &frag_) != VK_SUCCESS || vkCreateShaderModule(dev_, &efs, nullptr, &early_frag_) != VK_SUCCESS ||
@@ -574,7 +809,20 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     }
     caps_.fetch = fetch_frag_ != VK_NULL_HANDLE;
     caps_.early_z = early_frag_ != VK_NULL_HANDLE;
+    {
+        auto sfs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        sfs.codeSize = sizeof kGsSimpleFrag;
+        sfs.pCode = kGsSimpleFrag;
+        if (vkCreateShaderModule(dev_, &sfs, nullptr, &simple_frag_) != VK_SUCCESS) simple_frag_ = VK_NULL_HANDLE;
+        sfs.codeSize = sizeof kGsSimpleEarlyFrag;
+        sfs.pCode = kGsSimpleEarlyFrag;
+        if (simple_frag_ != VK_NULL_HANDLE && vkCreateShaderModule(dev_, &sfs, nullptr, &simple_early_frag_) != VK_SUCCESS)
+            simple_early_frag_ = VK_NULL_HANDLE;
+    }
+    caps_.simple = simple_early_frag_ != VK_NULL_HANDLE;
+    caps_.indexed = true;
     caps_.dst_read = dst_frag_ != VK_NULL_HANDLE;
+    caps_.cell_vertex = true;  // (gs_vert.glsl / gs_main.glsl's v_cell)
     for (Slot& s : slots_) {
         auto cp = vk_struct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
         cp.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -618,8 +866,15 @@ bool VkGsDevice::init_mrp(bool tie_verify, std::string& error) {
         error = "GS: the MRP frame's shaders";
         return false;
     }
+    if (!tie_verify) {  // (the instanced draws' vertex shader: RAC2_MRP_TIE_INST, gs_core.cpp)
+        sm.codeSize = sizeof kMrpTieInstVert;
+        sm.pCode = kMrpTieInstVert;
+        if (vkCreateShaderModule(dev_, &sm, nullptr, &mrp_tie_inst_vert_) != VK_SUCCESS) mrp_tie_inst_vert_ = VK_NULL_HANDLE;
+        caps_.instanced = mrp_tie_inst_vert_ != VK_NULL_HANDLE;
+    }
     caps_.mrp = true;
     caps_.ao = true;  // (its objects made at its first use: ao_init)
+    caps_.present_view = true;  // (vk_renderer.cpp's picture.vert / picture.frag: GpuPicture::v1)
     // (the MRP's tfrags: their records worked out by a compute shader, vk_tfrag.h; RAC2_MRP_TFRAG_GPU=0 their packets on the CPU)
     if (mrp::tfrag_mode() == 1 && (std::getenv("RAC2_MRP_TFRAG_GPU") == nullptr || std::atoi(std::getenv("RAC2_MRP_TFRAG_GPU")) != 0)) {
         tfrag_on_ = tfrag_.t.init(c_.physical, dev_, kGsSlots);
@@ -658,9 +913,17 @@ bool VkGsDevice::set_tie_buffers(int slot, GsBuffer* templates, GsBuffer* instan
 
 // ---- the slots ----
 
+// (RAC2_STALL_DUMP) a fence's state, from the dump's thread
+static int stall_fence(const void* dev, std::uint64_t fence) {
+    const VkResult r = vkGetFenceStatus(static_cast<VkDevice>(const_cast<void*>(dev)), reinterpret_cast<VkFence>(fence));
+    return r == VK_SUCCESS ? 1 : r == VK_NOT_READY ? 0 : -1;
+}
+
 void VkGsDevice::wait_slot(int slot) {
     Slot& s = slots_[static_cast<std::size_t>(slot)];
     if (!s.submitted) return;
+    rac2::stall::Wait sw("the GS device's slot fence (arg: the slot)", reinterpret_cast<std::uint64_t>(s.fence), static_cast<std::uint64_t>(slot),
+                         stall_fence, dev_);
     vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
     vkResetFences(dev_, 1, &s.fence);
     s.submitted = false;
@@ -681,12 +944,20 @@ void VkGsDevice::begin_slot(int slot) {
     passes_.begin(s.cmd, slot);
     if (tfrag_on_) tfrag_.t.begin(slot);
     ao_next_[static_cast<std::size_t>(slot)] = 0;
+    for (size_t i = 0; i < ao_dead_.size();) {  // (the AO's images put out of use: freed once no slot can still draw with them)
+        if (--ao_dead_[i].starts > 0) {
+            ++i;
+            continue;
+        }
+        ao_free(ao_dead_[i].img);
+        ao_dead_.erase(ao_dead_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
     s.up_used = false;
     cmd_ = s.cmd;
     bound_pal_ = 0;
     bound_pipe_ = VK_NULL_HANDLE;
     bound_set_ = bound_fbset_ = VK_NULL_HANDLE;
-    bound_vbuf_ = VK_NULL_HANDLE;
+    bound_vbuf_ = bound_ibuf_ = bound_vbuf1_ = VK_NULL_HANDLE;
     push_valid_ = false;
     bound_sc_ = VkRect2D{};
     bound_cmp_ = bound_dwrite_ = -1;
@@ -711,8 +982,12 @@ std::uint64_t VkGsDevice::submit_slot(int slot) {
         std::unique_lock<std::mutex> lock(*c_.queue_mutex, std::defer_lock);
         {
             RAC2_PROF_ZONE(kDrawQueueWait);  // (the window's present holds it: on Wayland a present can wait for the display)
+            rac2::stall::Wait sw("the Vulkan queue's lock (the GS device's submit; arg: the slot)", reinterpret_cast<std::uint64_t>(c_.queue_mutex),
+                                 static_cast<std::uint64_t>(slot));
             lock.lock();
         }
+        rac2::stall::submit("the GS device's slot", reinterpret_cast<std::uint64_t>(c_.queue), reinterpret_cast<std::uint64_t>(s.fence),
+                            static_cast<std::uint64_t>(slot));
         waited = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
         if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
             std::fprintf(stderr, "[gs-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
@@ -722,6 +997,7 @@ std::uint64_t VkGsDevice::submit_slot(int slot) {
 }
 
 void VkGsDevice::wait_idle() {
+    rac2::stall::Wait sw("the Vulkan queue's lock, then vkQueueWaitIdle (the GS device's wait_idle)", reinterpret_cast<std::uint64_t>(c_.queue));
     std::lock_guard<std::mutex> lock(*c_.queue_mutex);
     vkQueueWaitIdle(c_.queue);
 }
@@ -839,6 +1115,7 @@ void VkGsDevice::present_copy(GsImage* gt, GsImage* gs, std::int32_t sx, std::in
     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd_, shown.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     if (w > 0 && h > 0) {
+        if (transfer_barriers()) transfer_write_barrier(cmd_, shown.image, VK_IMAGE_ASPECT_COLOR_BIT);  // (the clear's, before the copy)
         VkImageCopy region{};
         region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.srcOffset = {sx, sy, 0};
@@ -1002,7 +1279,8 @@ bool VkGsDevice::ao_init() {
     };
     if (!make(ao_mods_[1], VK_FORMAT_R16G16B16A16_SFLOAT, false, ao_pyr_pipe_) || !make(ao_mods_[2], VK_FORMAT_R8_UNORM, false, ao_mx_pipe_) ||
         !make(ao_mods_[3], VK_FORMAT_R8_UNORM, false, ao_blur_pipe_) || !make(ao_mods_[3], kColorFormat, true, ao_mul_pipe_) ||
-        !make(ao_mods_[3], kColorFormat, false, ao_show_pipe_))
+        !make(ao_mods_[3], kColorFormat, false, ao_show_pipe_) || !make(ao_mods_[2], VK_FORMAT_R16G16_SFLOAT, false, ao_mx2_pipe_) ||
+        !make(ao_mods_[3], VK_FORMAT_R16G16_SFLOAT, false, ao_blur2_pipe_))
         return false;
     for (auto& sets : ao_sets_) {
         std::array<VkDescriptorSetLayout, kAoSets> l;
@@ -1019,10 +1297,10 @@ bool VkGsDevice::ao_init() {
 }
 
 bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t mips) {
-    if (im.image != VK_NULL_HANDLE && im.w == w && im.h == h && im.mips == mips) return true;
-    if (im.image != VK_NULL_HANDLE) {
-        wait_idle();  // (a new size: rare)
-        ao_free(im);
+    if (im.image != VK_NULL_HANDLE && im.w == w && im.h == h && im.mips == mips && im.fmt == fmt) return true;
+    if (im.image != VK_NULL_HANDLE) {  // (another size: the old images freed once no slot draws with them)
+        ao_dead_.push_back({im, kGsSlots + 1});
+        im = AoImg{};
     }
     auto ici = vk_struct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
     ici.imageType = VK_IMAGE_TYPE_2D;
@@ -1052,6 +1330,7 @@ bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_
     im.w = w;
     im.h = h;
     im.mips = mips;
+    im.fmt = fmt;
     im.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return true;
 }
@@ -1135,14 +1414,42 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     if (!ao_init() || ao.w < 8 || ao.h < 8) return false;
     VkImg &color = *img(gc), &depth = *img(gd);
     const std::uint32_t aw = ao.half ? std::max(4u, ao.w / 2) : ao.w, ah = ao.half ? std::max(4u, ao.h / 2) : ao.h;
+    // (MXAO 1/2: the blur at the occlusion's size, the distance beside the occlusion, then the upsample onto the target -- the blur's two
+    // passes at the target's size, each reading the depth 9 times a pixel, were 1.3 of its 2.4 ms at 5120 x 1440. RAC2_AO_BLUR_FULL=1: the
+    // blur at the target's size, as before; 2 (testing) the two by turns)
+    static const int blur_full = [] {
+        const char* e = std::getenv("RAC2_AO_BLUR_FULL");
+        return e != nullptr ? std::atoi(e) : 0;
+    }();
+    static unsigned turn = 0;
+    const bool small = ao.half && (blur_full == 0 || (blur_full == 2 && (++turn & 1) != 0));
+    const std::uint32_t tw = small ? aw : ao.w, th = small ? ah : ao.h;
+    const VkFormat ofmt = small ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R8_UNORM;
     // the pyramid: levels 1 to 4 of the occlusion's size (fewer for a small one)
     std::uint32_t levels = 1;
     while (levels < 5 && (aw >> levels) >= 4 && (ah >> levels) >= 4) ++levels;
     const std::uint32_t pmips = std::max(1u, levels - 1);
+    // this size's set: the one made for it, else an unused one, else the one used longest ago
+    AoSet* set = nullptr;
+    for (AoSet& st : ao_imgs_)
+        if (st.occ.image != VK_NULL_HANDLE && st.occ.w == aw && st.occ.h == ah && st.occ.fmt == ofmt && st.tmp.w == tw && st.tmp.h == th &&
+            st.pyr.mips == pmips)
+            set = &st;
+    if (set == nullptr)
+        for (AoSet& st : ao_imgs_)
+            if (set == nullptr || (set->occ.image != VK_NULL_HANDLE && (st.occ.image == VK_NULL_HANDLE || st.used < set->used))) set = &st;
+    set->used = ++ao_use_;
+    AoImg &ao_pyr_ = set->pyr, &ao_occ_ = set->occ, &ao_tmp_ = set->tmp;
     if (!ao_image(ao_pyr_, VK_FORMAT_R16G16B16A16_SFLOAT, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) ||
-        !ao_image(ao_occ_, VK_FORMAT_R8_UNORM, aw, ah, 1) || !ao_image(ao_tmp_, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1))
+        !ao_image(ao_occ_, ofmt, aw, ah, 1) || !ao_image(ao_tmp_, ofmt, tw, th, 1))
         return false;
     ao_depth_view_ = depth.view;
+    // (RAC2_GPU_PASSES: the passes apart -- the caller's segment, outside kind 3, is the pyramid's; 4 the occlusion, 5 and 6 the blur at the
+    // target's size, 8 and 9 at the occlusion's, 7 the upsample)
+    const std::uint64_t pass_base = passes_.key() & ~(15ull << 58);
+    auto pass_sub = [&](std::uint64_t kind) {
+        if (passes_.on() && (pass_base >> 62) == 1) passes_.mark(cmd_, slot_i_, pass_base | kind << 58, false);
+    };
     to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);  // (the pyramid's pass's second binding: unread)
     struct Push {
@@ -1186,18 +1493,33 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
         ao_layout(ao_pyr_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     // the occlusion
+    pass_sub(4);
     ao_layout(ao_occ_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    ao_pass(ao_occ_.view0, VK_FORMAT_R8_UNORM, aw, ah, ao_mx_pipe_, ao_pyr_.view, &pu);
+    ao_pass(ao_occ_.view0, ofmt, aw, ah, small ? ao_mx2_pipe_ : ao_mx_pipe_, ao_pyr_.view, &pu);
     ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    // the blur: across into the copy (at the region's size: MXAO 1/2's upsample), then down multiplying the target's region
+    // the blur: across into the copy (at the region's size: MXAO 1/2's upsample), then down multiplying the target's region; MXAO 1/2,
+    // across into the copy and down into the occlusion's image (read by the pass before, done) at the occlusion's size -- a texel a step
+    // both ways --, then the upsample multiplying the target's region
+    pass_sub(small ? 8 : 5);
     pu.blur[0] = 1.0f / static_cast<float>(aw);
+    pu.lin[1] = small ? 1.0f : 0.0f;
     ao_layout(ao_tmp_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    ao_pass(ao_tmp_.view0, VK_FORMAT_R8_UNORM, ao.w, ao.h, ao_blur_pipe_, ao_occ_.view, &pu);
+    ao_pass(ao_tmp_.view0, ofmt, tw, th, small ? ao_blur2_pipe_ : ao_blur_pipe_, ao_occ_.view, &pu);
     ao_layout(ao_tmp_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     pu.blur[0] = 0.0f;
-    pu.blur[1] = 1.0f / static_cast<float>(ao.h);
+    pu.blur[1] = 1.0f / static_cast<float>(th);
+    pass_sub(small ? 9 : 6);
+    if (small) {
+        ao_layout(ao_occ_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        ao_pass(ao_occ_.view0, ofmt, aw, ah, ao_blur2_pipe_, ao_tmp_.view, &pu);
+        ao_layout(ao_occ_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        pu.blur[1] = 0.0f;
+        pu.blur[3] = 1.0f;
+        pu.lin[1] = 0.0f;
+        pass_sub(7);
+    }
     to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, ao_tmp_.view, &pu);
+    ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, small ? ao_occ_.view : ao_tmp_.view, &pu);
     return true;
 }
 
@@ -1215,10 +1537,19 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     }
     const bool tie = (key & kGsPipeTie) != 0;
     VkPipelineShaderStageCreateInfo stages[2]{};
-    const VkShaderModule vs = (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_ : (key & kGsPipeMrp) != 0 ? (tie ? mrp_tie_vert_ : mrp_gs_vert_) : tie ? tie_vert_ : vert_;
+    const bool inst = tie && (key & kGsPipeMrp) != 0 && (key & kGsPipeInst) != 0;
+    const VkShaderModule vs = (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_
+                              : (key & kGsPipeMrp) != 0 ? (tie ? (inst ? mrp_tie_inst_vert_ : mrp_tie_vert_) : mrp_gs_vert_)
+                              : tie                     ? tie_vert_
+                                                        : vert_;
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
-                 (key & kGsPipeFetch) != 0 ? fetch_frag_ : (key & kGsPipeDst) != 0 ? dst_frag_ : (key & kGsPipeEarlyZ) != 0 ? early_frag_ : frag_, "main",
+                 (key & kGsPipeFetch) != 0 ? fetch_frag_
+                 : (key & kGsPipeDst) != 0 ? dst_frag_
+                 : (key & kGsPipeSimple) != 0 ? ((key & kGsPipeEarlyZ) != 0 ? simple_early_frag_ : simple_frag_)
+                 : (key & kGsPipeEarlyZ) != 0 ? early_frag_
+                                              : frag_,
+                 "main",
                  nullptr};
     if (vs == VK_NULL_HANDLE || stages[1].module == VK_NULL_HANDLE) {
         pipes_[key] = VK_NULL_HANDLE;
@@ -1241,6 +1572,15 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     if (tie) {
         vi.vertexAttributeDescriptionCount = 1;
         vi.pVertexAttributeDescriptions = &tie_attr;
+    }
+    // (kGsPipeInst: binding 0 the vertices' refs, location 1; binding 1 the instances' records, location 0, one a draw's instance)
+    const VkVertexInputBindingDescription inst_bind[2] = {{0, 4, VK_VERTEX_INPUT_RATE_VERTEX}, {1, 4, VK_VERTEX_INPUT_RATE_INSTANCE}};
+    const VkVertexInputAttributeDescription inst_attr[2] = {{0, 1, VK_FORMAT_R32_UINT, 0}, {1, 0, VK_FORMAT_R32_UINT, 0}};
+    if (inst) {
+        vi.vertexBindingDescriptionCount = 2;
+        vi.pVertexBindingDescriptions = inst_bind;
+        vi.vertexAttributeDescriptionCount = 2;
+        vi.pVertexAttributeDescriptions = inst_attr;
     }
     auto ia = vk_struct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
     ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -1291,12 +1631,89 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ci.pDynamicState = &dy;
     ci.layout = layout_;
     VkPipeline p = VK_NULL_HANDLE;
+    const auto t0 = std::chrono::steady_clock::now();
     if (VkResult r = vkCreateGraphicsPipelines(dev_, cache_, 1, &ci, nullptr, &p); r != VK_SUCCESS) {
         std::fprintf(stderr, "[gs-vk] vkCreateGraphicsPipelines failed (%d), key %x\n", static_cast<int>(r), key);
         p = VK_NULL_HANDLE;
     }
+    {  // (RAC2_PIPE_STATS=1, testing: each pipeline made on first use, how long it took; the count and the total)
+        static const bool stats = std::getenv("RAC2_PIPE_STATS") != nullptr;
+        if (stats) {
+            static int n = 0;
+            static double total = 0;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            total += ms;
+            std::fprintf(stderr, "[gs-vk] pipeline %d (key %08x) made in %.2f ms, %.1f ms in all (vsync %llu)\n", ++n, key, ms, total, static_cast<unsigned long long>(prof::vsyncs_total()));
+        }
+    }
     pipes_[key] = p;
+    if (p != VK_NULL_HANDLE && !warming_) warm_note(key);
     return p;
+}
+
+// (RAC2_PIPE_WARM) the keys the boot and levels 1 .. 26 made in the tours and at 5120 x 1440 with the original graphics (polish
+// dca5cba): made at the first start too, before any level was seen on this machine
+constexpr std::uint32_t kWarmKeys[] = {
+    0x0001f209, 0x0015e009, 0x001de009, 0x0020f209, 0x0021f209, 0x00231209, 0x0023ed09, 0x0024f209, 0x0025f209, 0x0040e000,
+    0x0040f209, 0x0041e000, 0x0041e109, 0x0041ed09, 0x0041f209, 0x00611209, 0x0061e000, 0x0061f209, 0x0090e109, 0x0090f209,
+    0x0091e109, 0x0091f209, 0x0098f209, 0x0099f209, 0x00a0e109, 0x00a0f209, 0x00a1e109, 0x00a1f209, 0x00d0e109, 0x00d0f209,
+    0x00d1e009, 0x00d1e109, 0x00d1f209, 0x00d81209, 0x00d8e109, 0x00d8f209, 0x00d9e009, 0x00d9e109, 0x00d9f209, 0x00e0e000,
+    0x00e0e009, 0x00e0e109, 0x00e0ed09, 0x00e0f209, 0x00e1e000, 0x00e1e009, 0x00e1e109, 0x00e1ed09, 0x00e1f209, 0x0198f209,
+    0x0199f209, 0x01d8f209, 0x01d9e009, 0x01d9e109, 0x01d9f209
+};
+
+void VkGsDevice::warm_pipelines() {
+    if (warm_dir_.empty()) return;
+    std::vector<std::uint32_t> keys(std::begin(kWarmKeys), std::end(kWarmKeys));
+    if (std::FILE* f = std::fopen((warm_dir_ / "gs-pipelines.keys").string().c_str(), "r")) {
+        unsigned k = 0;
+        while (std::fscanf(f, "%x", &k) == 1) keys.push_back(k);
+        std::fclose(f);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    warming_ = true;
+    size_t made = 0;
+    for (const std::uint32_t k : keys)
+        if (pipes_.find(k) == pipes_.end()) made += pipeline(k) != VK_NULL_HANDLE;
+    warming_ = false;
+    cache_dirty_ = cache_dirty_ || made != 0;  // (the cache's data saved at the end: those made from it or into it)
+    if (made != 0)
+        std::fprintf(stderr, "[%s] pipelines made before the first frame: %zu of %zu (built in, and noted in %s), %.0f ms\n", tag(), made, keys.size(),
+                     (warm_dir_ / "gs-pipelines.keys").string().c_str(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void VkGsDevice::warm_note(std::uint32_t key) {
+    if (warm_dir_.empty()) return;
+    cache_dirty_ = true;
+    if (warm_keys_ == nullptr) {
+        std::error_code ec;
+        std::filesystem::create_directories(warm_dir_, ec);
+        warm_keys_ = std::fopen((warm_dir_ / "gs-pipelines.keys").string().c_str(), "a");
+        if (warm_keys_ == nullptr) {
+            warm_dir_.clear();
+            return;
+        }
+    }
+    std::fprintf(warm_keys_, "%08x\n", key);
+    std::fflush(warm_keys_);
+}
+
+void VkGsDevice::warm_save() {
+    if (warm_keys_ != nullptr) std::fclose(warm_keys_), warm_keys_ = nullptr;
+    if (warm_dir_.empty() || !cache_dirty_ || cache_ == VK_NULL_HANDLE) return;
+    size_t n = 0;
+    if (vkGetPipelineCacheData(dev_, cache_, &n, nullptr) != VK_SUCCESS || n == 0) return;
+    std::vector<char> data(n);
+    if (vkGetPipelineCacheData(dev_, cache_, &n, data.data()) != VK_SUCCESS) return;
+    std::error_code dir_ec;
+    std::filesystem::create_directories(warm_dir_, dir_ec);
+    const std::filesystem::path tmp = warm_dir_ / "gs-pipelines.cache.tmp";
+    if (std::FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
+        const bool ok = std::fwrite(data.data(), 1, n, f) == n;
+        std::fclose(f);
+        std::error_code ec;
+        if (ok) std::filesystem::rename(tmp, warm_dir_ / "gs-pipelines.cache", ec);
+    }
 }
 
 void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
@@ -1326,6 +1743,43 @@ void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
 }
 
 bool VkGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) {
+    if (!bind_draw(k, vb, pal)) return false;
+    vkCmdDraw(cmd_, count, 1, first, 0);
+    passes_.draw(count);
+    return true;
+}
+
+bool VkGsDevice::draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) {
+    if (!bind_draw(k, vb, pal)) return false;
+    const VkBuffer ibuf = vbuf(ib);
+    if (ibuf != bound_ibuf_) {
+        vkCmdBindIndexBuffer(cmd_, ibuf, 0, VK_INDEX_TYPE_UINT32);
+        bound_ibuf_ = ibuf;
+    }
+    vkCmdDrawIndexed(cmd_, count, 1, first, 0, 0);
+    passes_.draw(count);
+    return true;
+}
+
+bool VkGsDevice::draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const GsBuffer* ib, const GsBuffer* inst, std::uint32_t first, std::uint32_t count,
+                                std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) {
+    if ((k.pipe & kGsPipeInst) == 0 || !bind_draw(k, refs, pal)) return false;
+    const VkBuffer ibuf = vbuf(ib), b1 = vbuf(inst);
+    if (ibuf != bound_ibuf_) {
+        vkCmdBindIndexBuffer(cmd_, ibuf, 0, VK_INDEX_TYPE_UINT32);
+        bound_ibuf_ = ibuf;
+    }
+    if (b1 != bound_vbuf1_) {
+        const VkDeviceSize zero = 0;
+        vkCmdBindVertexBuffers(cmd_, 1, 1, &b1, &zero);
+        bound_vbuf1_ = b1;
+    }
+    vkCmdDrawIndexed(cmd_, count, ninst, first, vbase, first_inst);
+    passes_.draw(count * ninst);
+    return true;
+}
+
+bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal) {
     const VkPipeline pipe = pipeline(k.pipe);
     if (pipe == VK_NULL_HANDLE) return false;
     if (k.pad & 1u) {  // reads its target: after what was drawn before (by region: each pixel its own)
@@ -1383,8 +1837,6 @@ bool VkGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t firs
         vkCmdBindVertexBuffers(cmd_, 0, 1, &buf, &zero);
         bound_vbuf_ = buf;
     }
-    vkCmdDraw(cmd_, count, 1, first, 0);
-    passes_.draw(count);
     return true;
 }
 

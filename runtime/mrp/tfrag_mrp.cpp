@@ -64,10 +64,16 @@ struct V4 {
     uint32_t v[4] = {};
 };
 
+// (tfrag_touched) the quadwords the routines read or write, by their VU address; null: not kept
+thread_local uint8_t* t_touched = nullptr;
+
 // VU data memory: a copy the routines change as the program does
 struct Mem {
     uint32_t q[0x400][4] = {};
-    uint32_t* at(uint32_t a) { return q[a & 0x3ff]; }
+    uint32_t* at(uint32_t a) {
+        if (t_touched != nullptr) t_touched[a & 0x3ff] = 1;
+        return q[a & 0x3ff];
+    }
     V4 ld(uint32_t a) {
         V4 r;
         std::memcpy(r.v, at(a), 16);
@@ -158,13 +164,17 @@ void tf_fix(Mem& m, uint32_t base, uint32_t list, uint32_t idx2, uint32_t count,
 
 // E and S: the strips' packets. `far`: 0x652 (the records transformed here, the colours raw, the guard band's ADC);
 // otherwise 0x45d (the morphed records).
-bool tf_emit(Mem& m, uint32_t base, bool far, std::vector<TfragPacket>& out) {
+// (`walk`: the strips and vertices visited, what they read touched, nothing worked out: tfrag_after_reads)
+bool tf_emit(Mem& m, uint32_t base, bool far, std::vector<TfragPacket>& out, bool walk = false) {
     const uint32_t tex = base + hdr(m, base, 4, 3), strips = base + hdr(m, base, 4, 2), index = base + hdr(m, base, 3, 1);
     const V4 c0 = m.ld(0x290), c4 = m.ld(0x298), c5 = m.ld(0x295), c6 = m.ld(0x296);
     const uint32_t stoff = m.at(0x291)[2];
     const uint32_t one_plus = add(add(0, kOne), stoff);  // (ADDw.z vf0, vf0w; ADDz.z +vf2z: the vertex info's z)
+    if (walk && far)
+        for (uint32_t r = 0; r < 4; ++r) m.at(base + 5 + r);
     TfragPacket cur;
     auto put = [&](const uint32_t* q, uint8_t part) {
+        if (walk) return;
         cur.q.insert(cur.q.end(), q, q + 4);
         cur.part.push_back(part);
     };
@@ -193,6 +203,10 @@ bool tf_emit(Mem& m, uint32_t base, bool far, std::vector<TfragPacket>& out) {
             if (ix / 4 >= kTfragImageQw) return false;
             const uint32_t via = base + (m.at(index + ix / 4)[ix % 4] & 0xffff);
             const uint32_t rec = base + m.u16(via, 3);
+            if (walk) {
+                m.at(rec), m.at(rec + 1);
+                continue;
+            }
             V4 P, C;
             if (!far) {
                 P = m.ld(rec);
@@ -266,6 +280,7 @@ bool tf_emit(Mem& m, uint32_t base, bool far, std::vector<TfragPacket>& out) {
         // (the packet's end -- the strips' end, or y < 0 -- puts EOP on the last strip tag: ILWR, IADD vi11, ISWR, then
         // XGKICK; a new texture inside the packet leaves the tag as it is)
         auto end_packet = [&] {
+            if (walk) return;
             cur.q[tag_at * 4] = (cur.q[tag_at * 4] + 0x8000u) & 0xffff;
             out.push_back(std::move(cur));
             cur = TfragPacket{};
@@ -322,6 +337,57 @@ bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out) {
     }
 }
 
+bool tfrag_after_reads(const TfragRecord& r, uint32_t* image, uint8_t* touched) {
+    if (!tfrag_start_known(r.start) || (r.base != 0 && r.base != kTfragImageQw)) return false;
+    thread_local Mem m;
+    std::memcpy(m.q[r.base], r.image, sizeof r.image);
+    std::memcpy(m.q[0x290], r.consts, sizeof r.consts);
+    std::memset(touched, 0, 0x400);
+    t_touched = touched;
+    const uint32_t b = r.base;
+    auto H = [&](int q, int l) { return hdr(m, b, q, l); };
+    const uint32_t common = H(0, 0), lod01 = H(0, 2), lod0 = H(1, 0), recs = H(1, 2);
+    bool far = false;
+    switch (r.start) {
+    case 0x006: case 0x00c: case 0x014: far = true; break;
+    case 0x008:
+        tf_transform(m, b, recs, common);
+        tf_morph(m, b, H(2, 1), H(3, 2), lod01, 0x29a, true);
+        tf_fix(m, b, H(2, 2), H(3, 3), H(0, 3), m.at(0x29a)[3]);
+        break;
+    case 0x00a:
+        tf_transform(m, b, recs, common);
+        tf_morph(m, b, H(2, 1), H(3, 2), lod01, 0x29a, false);
+        break;
+    case 0x00e:
+        tf_transform(m, b, recs, common);
+        tf_morph(m, b, H(2, 1), H(3, 2), lod01, 0x29a, false);
+        tf_morph(m, b, H(2, 3), H(4, 0), lod0, 0x29b, true);
+        tf_fix(m, b, H(3, 0), H(4, 1), H(1, 1), m.at(0x29b)[3]);
+        break;
+    case 0x010:
+        tf_transform(m, b, recs, common + lod01);
+        tf_morph(m, b, H(2, 3), H(4, 0), lod0, 0x29b, false);
+        break;
+    default: t_touched = nullptr; return false;
+    }
+    std::memcpy(image, m.q[b], sizeof r.image);
+    thread_local std::vector<TfragPacket> none;
+    const bool ok = tf_emit(m, b, far, none, true);
+    t_touched = nullptr;
+    return ok;
+}
+
+bool tfrag_touched(const TfragRecord& r, uint8_t* touched) {
+    std::memset(touched, 0, 0x400);
+    thread_local std::vector<TfragPacket> pk;
+    t_touched = touched;
+    const bool ok = tfrag_expand(r, pk);
+    t_touched = nullptr;
+    // (the memcpy into the copy is not a read)
+    return ok;
+}
+
 bool tfrag_after(const TfragRecord& r, uint32_t* image) {
     if (!tfrag_start_known(r.start) || (r.base != 0 && r.base != kTfragImageQw)) return false;
     thread_local Mem m;
@@ -359,9 +425,54 @@ bool tfrag_after(const TfragRecord& r, uint32_t* image) {
 
 // ---- The layout: tf_emit's walk without its arithmetic ----
 
+namespace {
+// TfragLayout's alpha_lo / alpha_hi: the records' alphas, when the colour scale (0x298) is 1 and the morph's bands mix (0x291's
+// bounds 0.5 and 1; per band, 0x29a / 0x29b's k and 0x29c / 0x29d's c with f1 = 1 - 2 f0: c1 = 1 - 2 c0, k1 = -2 k0, so that
+// 2 f0 + f1 = 1 however the bounds clamp them). Otherwise 0 .. 255.
+void tfrag_alpha_bounds(const TfragRecord& r, TfragLayout& out) {
+    out.alpha_lo = 0, out.alpha_hi = 255;
+    auto cf = [&](uint32_t q, int l) { return vun::f_of(r.consts[(q - 0x290) * 4 + static_cast<uint32_t>(l)]); };
+    if (cf(0x298, 3) != 1.0f || cf(0x291, 0) != 0.5f || cf(0x291, 1) != 1.0f) return;
+    // (k as the game's floats have it: within a millionth -- 2 f0 + f1 then 1 within ~1e-7 at the depths drawn, what the one less covers)
+    for (uint32_t b = 0; b < 2; ++b) {
+        const double c0 = cf(0x29c + b, 0), c1 = cf(0x29c + b, 1), k0 = cf(0x29a + b, 0), k1 = cf(0x29a + b, 1);
+        if (std::fabs(2.0 * c0 + c1 - 1.0) > 1e-6 || std::fabs(2.0 * k0 + k1) > 1e-6 * std::fabs(k1)) return;
+    }
+    const uint32_t* img = r.image;
+    auto u16 = [&](uint32_t q, int l) { return static_cast<uint32_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff); };
+    const uint32_t common = u16(0, 0), lod01 = u16(0, 2), lod0 = u16(1, 0), recs = u16(1, 2);
+    int32_t lo = 255, hi = 0;
+    for (uint32_t k = 0; k < common + lod01 + lod0; ++k) {
+        const uint32_t a = recs + 2 * k + 1;  // (the record's colour, integers)
+        if (a >= kTfragImageQw) return;
+        const int32_t w = static_cast<int32_t>(img[a * 4 + 3]);
+        if (w < 0 || w > 255) return;
+        lo = std::min(lo, w);
+        hi = std::max(hi, w);
+    }
+    if (lo > hi) return;
+    // (a mix's sum rounded may be a little under 1, its alpha one under: only where a band's factor is between its bounds. Past them
+    // both -- the records' w all clear of the bands' ramps --, the factors are 0, 0.5 or 1 exactly and the alphas the records'; the
+    // far starts mix nothing)
+    bool exact = r.start == 0x006 || r.start == 0x00c || r.start == 0x014;
+    double wl = 0, wh = 0;
+    if (!exact && tfrag_w_bounds(r, wl, wh)) {
+        exact = true;
+        for (uint32_t b = 0; b < 2 && exact; ++b) {
+            const double c0 = cf(0x29c + b, 0), k0 = cf(0x29a + b, 0);
+            const double fa = c0 + k0 * wl, fb = c0 + k0 * wh;
+            exact = (fa < -1e-3 && fb < -1e-3) || (fa > 0.5 + 1e-3 && fb > 0.5 + 1e-3);
+        }
+    }
+    out.alpha_lo = static_cast<uint8_t>(exact || lo == 0 ? lo : lo - 1);
+    out.alpha_hi = static_cast<uint8_t>(hi);
+}
+}  // namespace
+
 bool tfrag_layout(const TfragRecord& r, TfragLayout& out) {
     out.groups.clear();
     out.nverts = out.ntris = 0;
+    out.alpha_lo = 0, out.alpha_hi = 255;
     if (!tfrag_start_known(r.start) || (r.base != 0 && r.base != kTfragImageQw)) return false;
     const uint32_t* img = r.image;
     auto u16 = [&](uint32_t q, int l) { return static_cast<uint32_t>(img[q * 4 + static_cast<uint32_t>(l)] & 0xffff); };
@@ -405,7 +516,10 @@ bool tfrag_layout(const TfragRecord& r, TfragLayout& out) {
         }
         const int32_t eop = i16(si, 1), tz = i16(si, 2);
         ++si;
-        if (nx == 0) return true;
+        if (nx == 0) {
+            tfrag_alpha_bounds(r, out);
+            return true;
+        }
         n = nx + 0x80;
         if ((eop >= 0 || tz >= 0) && !group(tz)) return false;
     }

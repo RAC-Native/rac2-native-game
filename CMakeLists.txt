@@ -53,7 +53,7 @@ endif()
 target_include_directories(rac2_platform PUBLIC src)
 
 # ---- src/profiler/: the host's profiler (docs/profiler.md); its view is the debug tools' (src/_devtools) ----
-add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp src/profiler/sample_prof.cpp)
+add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp src/profiler/sample_prof.cpp src/profiler/stall_dump.cpp)
 target_include_directories(rac2_profiler PUBLIC src)
 target_link_libraries(rac2_profiler PUBLIC rac2_platform)
 
@@ -97,14 +97,18 @@ add_library(rac2_runtime STATIC
     runtime/mrp/tfrag_assets.cpp
     runtime/mrp/tfrag_mrp.cpp
     runtime/mrp/moby_mrp.cpp
+    runtime/mrp/moby_direct.cpp
     runtime/mrp/moby_native.cpp
     runtime/mrp/texture_assets.cpp
     runtime/mrp/world_assets.cpp
     runtime/mrp/world_chain.cpp
+    runtime/mrp/world_direct.cpp
+    runtime/mrp/world_tfrag_direct.cpp
     runtime/mrp/world_state.cpp
     runtime/mrp/sky_native.cpp
     runtime/mrp/fx_native.cpp
     runtime/mrp/chain_2d.cpp
+    runtime/mrp/d2_native.cpp
     runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp
@@ -189,12 +193,15 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/gs.vert
         src/render/vk/shaders/gs.frag
         src/render/vk/shaders/gs_early.frag
+        src/render/vk/shaders/gs_simple.frag
+        src/render/vk/shaders/gs_simple_early.frag
         src/render/vk/shaders/gs_fetch.frag
         src/render/vk/shaders/gs_dst.frag
         src/render/vk/shaders/tie.vert
         src/render/vk/shaders/tie_check.vert
         src/render/vk/shaders/mrp_tie.vert
         src/render/vk/shaders/mrp_tie_check.vert
+        src/render/vk/shaders/mrp_tie_inst.vert
         src/render/vk/shaders/mrp_gs.vert
         src/render/vk/shaders/mrp_gsz.vert
         src/render/vk/shaders/mrp_tfrag.comp
@@ -216,8 +223,12 @@ if(APPLE)
 endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
-add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp)
+add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp src/host/controls.cpp)
 target_link_libraries(rac2-native PRIVATE rac2_render rac2_platform rac2_profiler imgui SDL3::SDL3)
+# the controls' checks (no game data, no devices: tests/host/controls_tests.cpp)
+add_executable(rac2-controls-tests tests/host/controls_tests.cpp src/host/controls.cpp)
+target_include_directories(rac2-controls-tests PRIVATE src)
+target_link_libraries(rac2-controls-tests PRIVATE rac2_platform SDL3::SDL3)
 # the debug tools (src/_devtools/README.md: openly invented, ImGui; RAC2_DEVTOOLS=OFF leaves them out)
 if(RAC2_DEVTOOLS)
     target_sources(rac2-native PRIVATE src/_devtools/dev_menu.cpp src/_devtools/dev_profiler.cpp)
@@ -244,6 +255,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
+    runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
     runtime/recomp/rc_pad.cpp
@@ -262,18 +274,22 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB_RECURSE RAC2_GEN_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/*.cpp")
     add_library(rac2_gen STATIC ${RAC2_GEN_SOURCES})
     target_link_libraries(rac2_gen PUBLIC rac2_recomp)
-    # (generated code: no warnings; -O1 keeps the compile time of the huge functions in check; no debug info, which made
-    # its compile ~40% slower and its link and binaries several times larger: a backtrace still names f_<address>)
-    target_compile_options(rac2_gen PRIVATE -w -O1 -g0)
+    # (generated code: no warnings; -O2, as rac1-native's: about a fifth more compile time than -O1 (13 against 11 s for a 3 MB
+    # file, the same memory); no debug info, which made its compile ~40% slower and its link and binaries several times
+    # larger: a backtrace still names f_<address>)
+    target_compile_options(rac2_gen PRIVATE -w -O2 -g0)
     # (the VU micro programs, tools/codegen/gen_vu.py: the game's hottest code, optimised)
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp src/game/vu1_tfrag.cpp src/game/moby_skin.cpp src/game/dma_send.cpp src/game/image_table.cpp src/game/render_frame.cpp src/game/render_view.cpp src/game/moby_pass.cpp src/game/moby_draw.cpp src/game/moby_lod.cpp src/game/world_lod.cpp src/game/moby_scene.cpp src/game/moby_joints.cpp src/game/moby_native.cpp src/game/world_shrub.cpp src/game/world_tfrag.cpp src/game/world_tie.cpp src/game/collision.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_particles.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp src/game/vu1_tfrag.cpp src/game/moby_skin.cpp src/game/dma_send.cpp src/game/image_table.cpp src/game/render_frame.cpp src/game/render_view.cpp src/game/moby_pass.cpp src/game/moby_draw.cpp src/game/moby_lod.cpp src/game/world_lod.cpp src/game/moby_scene.cpp src/game/moby_joints.cpp src/game/moby_native.cpp src/game/world_shrub.cpp src/game/world_tfrag.cpp src/game/world_tie.cpp src/game/collision.cpp src/game/update_vu0.cpp src/game/update_mobys.cpp src/game/update_pose.cpp src/game/update_joints.cpp src/game/collision_native.cpp src/game/vu0_helpers.cpp src/game/world_tie_light.cpp src/game/draw_vu0.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
     add_executable(rac2-boot src/host/boot_main.cpp)
     target_link_libraries(rac2-boot PRIVATE rac2_game)
+    # (Options > PC Controls, RAC2_GRAPHICS_PAGE: the page with no devices)
+    target_sources(rac2-boot PRIVATE src/host/controls.cpp src/host/controls_menu.cpp)
+    target_link_libraries(rac2-boot PRIVATE SDL3::SDL3)
     # the windowed game
     # the GS on the GPU (src/render/gs_renderer.h)
     add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/gs/gs_core.cpp)
@@ -284,6 +300,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
         target_link_libraries(rac2_render_gs PRIVATE Vulkan::Vulkan rac2_render_shaders)
     endif()
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
+    target_sources(rac2-native PRIVATE src/host/controls_menu.cpp)  # (Options > PC Controls)
     if(APPLE)  # (the GS's Metal device)
         rac2_add_metal_shaders(rac2_gs_msl SOURCES src/render/metal/shaders/gs.metal src/render/metal/shaders/tie.metal)
         target_sources(rac2_render_gs PRIVATE src/render/metal/metal_gs_device.mm)
@@ -296,6 +313,10 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_compile_definitions(rac2-native PRIVATE RAC2_HAVE_GAME=1)
     if(RAC2_DEVTOOLS)
         target_sources(rac2-native PRIVATE src/_devtools/dev_game.cpp)  # (the debug tools' tabs on the game's state)
+        # (rac2-boot: their RAC2_DEVTOOLS_SCRIPT, for the tests)
+        target_sources(rac2-boot PRIVATE src/_devtools/dev_game.cpp)
+        target_link_libraries(rac2-boot PRIVATE imgui)
+        target_compile_definitions(rac2-boot PRIVATE RAC2_DEVTOOLS=1)
     endif()
     if(WIN32)
         # a main thread's stack of 64 MB reserved (Linux gives 8 MB or more, Windows 1 MB), as rac1-native's

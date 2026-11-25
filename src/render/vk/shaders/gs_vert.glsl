@@ -16,6 +16,7 @@ layout(push_constant) uniform Push {
 layout(location = 0) noperspective out vec4 v_color;
 layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
+layout(location = 3) flat out uint v_cell;  // (the MRP's 2D, gs_main.glsl's cells: the fog's bits)
 
 void main() {
     // +0.5: the GS samples a pixel at its integer position, Vulkan at its centre
@@ -40,4 +41,5 @@ void main() {
     v_color = in_color * 255.0;
     v_stq = in_stq;
     v_fog = in_fog;
+    v_cell = floatBitsToUint(in_fog);
 }

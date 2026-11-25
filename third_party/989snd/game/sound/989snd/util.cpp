@@ -141,31 +141,41 @@ std::pair<s16, s16> PitchBend(Tone& tone,
 }
 
 // rac1: glibc's random() (TYPE_3: degree 31, separation 3) from srand(1), per thread
+struct RandState {
+  u32 r[34];
+  int i = 0;
+  RandState() {
+    s32 w[34];
+    w[0] = 1;
+    for (int k = 1; k < 31; k++) {  // (16807 * w[k - 1]) % 2147483647, as glibc computes it
+      const s32 hi = w[k - 1] / 127773, lo = w[k - 1] % 127773;
+      s32 word = 16807 * lo - 2836 * hi;
+      if (word < 0) word += 2147483647;
+      w[k] = word;
+    }
+    for (int k = 31; k < 34; k++) w[k] = w[k - 31];
+    for (int k = 0; k < 34; k++) r[k] = static_cast<u32>(w[k]);
+    for (int k = 0; k < 310; k++) Next();  // (glibc discards the first 310 outputs)
+  }
+  u32 Next() {  // r[n] = r[n - 31] + r[n - 3], a ring of the last 34
+    const u32 v = r[(i + 34 - 31) % 34] + r[(i + 34 - 3) % 34];
+    r[i] = v;
+    i = (i + 1) % 34;
+    return v;
+  }
+};
+namespace {
+thread_local RandState t_own;
+thread_local RandState* t_shared = nullptr;
+}  // namespace
+RandState* RandOwn() {
+  return &t_own;
+}
+void RandShare(RandState* s) {
+  t_shared = s;
+}
 int Rand() {
-  struct State {
-    u32 r[34];
-    int i = 0;
-    State() {
-      s32 w[34];
-      w[0] = 1;
-      for (int k = 1; k < 31; k++) {  // (16807 * w[k - 1]) % 2147483647, as glibc computes it
-        const s32 hi = w[k - 1] / 127773, lo = w[k - 1] % 127773;
-        s32 word = 16807 * lo - 2836 * hi;
-        if (word < 0) word += 2147483647;
-        w[k] = word;
-      }
-      for (int k = 31; k < 34; k++) w[k] = w[k - 31];
-      for (int k = 0; k < 34; k++) r[k] = static_cast<u32>(w[k]);
-      for (int k = 0; k < 310; k++) Next();  // (glibc discards the first 310 outputs)
-    }
-    u32 Next() {  // r[n] = r[n - 31] + r[n - 3], a ring of the last 34
-      const u32 v = r[(i + 34 - 31) % 34] + r[(i + 34 - 3) % 34];
-      r[i] = v;
-      i = (i + 1) % 34;
-      return v;
-    }
-  };
-  thread_local State st;
+  RandState& st = t_shared != nullptr ? *t_shared : t_own;
   return static_cast<int>(st.Next() >> 1);
 }
 

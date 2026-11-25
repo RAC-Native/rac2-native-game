@@ -48,6 +48,13 @@ bool tfrag_expand(const TfragRecord& r, std::vector<TfragPacket>& out);
 // what their unpacks do not write over): into `image` (kTfragImageQw quadwords); false as tfrag_expand
 bool tfrag_after(const TfragRecord& r, uint32_t* image);
 
+// The quadwords tfrag_expand reads or writes of the record's memory (`touched`: 0x400 flags by VU address, the image at r.base, the
+// constants at 0x290): what a record made elsewhere must hold as VU1's memory does (runtime/mrp/world_tfrag_direct.h)
+bool tfrag_touched(const TfragRecord& r, uint8_t* touched);
+// tfrag_after, and what the start reads or writes (its steps', then its emission's walk: the same quadwords as tfrag_touched, without
+// the emission's arithmetic); false as tfrag_after or a walk past the buffer
+bool tfrag_after_reads(const TfragRecord& r, uint32_t* image, uint8_t* touched);
+
 // What the GS reads of a record's packets that is not the program's arithmetic (the strip list, the texture table, the two GIF
 // tags), for the record drawn without its packets (the MRP's tfrags on the GPU, src/render/vk/vk_tfrag.cpp): the texture
 // switches and the strips' triangles. A group: the strips after a texture switch (its five A+D quadwords), up to the next one.
@@ -61,6 +68,10 @@ struct TfragLayout {
     uint64_t strip_prim = 0;         // the strips' tag's PRIM (its PRE)
     bool tex_pre = false;            // (the texture switches' tag writes PRIM too: tex_prim)
     uint64_t tex_prim = 0;
+    // the bounds of the alpha of the colours mrp_tfrag.comp works out (0 .. 255: not known): the records' own, as the morph (its
+    // factors f0 f0 f1 summing to 1) mixes them -- one less for the truncation of a mix. The alpha test is then known to pass or fail
+    // for a whole group whose texture's alphas are known too: one half, its depth tested before the shader (gs_core.cpp)
+    uint8_t alpha_lo = 0, alpha_hi = 255;
 };
 // false: a start or an image it does not stand for (tfrag_expand's), or tags the GS would read otherwise (the packets then)
 bool tfrag_layout(const TfragRecord& r, TfragLayout& out);
