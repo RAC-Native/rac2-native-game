@@ -7,7 +7,8 @@ From a fresh clone and your own disc image to the game, with one command: **`./s
 2. checks your disc image (and remembers its path in `assets/iso-path.txt`);
 3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`);
 4. builds the game (`build/rac2-native`);
-5. offers to start the game.
+5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`);
+6. offers to start the game.
 
 It can be run again at any time (after a `git pull`, say): the build only recompiles what changed, and the code is
 translated again only when the disc or the recompiler's sources (`tools/recomp/`, `tools/codegen/`, `tools/disc/`)
@@ -39,7 +40,7 @@ newer, not in Ubuntu 24.04. Without FFmpeg the game is built without the movies 
 ## Step by step
 
 ```sh
-git clone git@github.com:RAC-Native/rac2-native-game.git && cd rac2-native-game
+git clone https://github.com/RAC-Native/rac2-native-game.git && cd rac2-native-game
 ./setup.sh --iso ~/Games/going-commando.iso
 ```
 
@@ -79,8 +80,8 @@ The logs of the last run are in `build/setup-recomp.log` and `build/setup-build.
    again, as `build/gen/` may hold the new version's).
 
 The channel is `stable` (the latest release) unless `--channel development` was given once; while there is no
-release, the update takes `main`. The repository is private: the source zip and the release check need a GitHub
-login, the GitHub CLI's (`gh auth login`) or a token in `GH_TOKEN`; git uses its own.
+release, the update takes `main`. No GitHub login is needed; when GitHub limits requests without one, the update
+uses the GitHub CLI's login (`gh auth login`) or a token in `GH_TOKEN`, if there is one.
 
 ## On Windows
 
@@ -131,4 +132,5 @@ cmake -S . -B build -G Ninja && cmake --build build      # the tools and the run
 build/rac2-extract <your image>.iso identify             # checks the disc
 python3 tools/recomp/recomp.py <your image>.iso build/gen   # the game's code, from your disc
 cmake -S . -B build && cmake --build build                # links the game into rac2-native
+build/rac2-extract <your image>.iso export assets/generated/mrp   # the new renderer's assets
 ```

@@ -20,9 +20,10 @@ goto play
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\windows\ask_setup.ps1" "%DUE%"
 set "CHOICE=%errorlevel%"
 del "%DUE%" >nul 2>nul
+rem (blocks read whole before they run: the setup may update this file meanwhile)
 if "%CHOICE%"=="0" (
     call "%~dp0setup.cmd"
-    exit /b %errorlevel%
+    exit /b
 )
 if "%CHOICE%"=="2" exit /b 0
 
@@ -31,10 +32,14 @@ if not "%~1"=="" (
     "build\rac2-native.exe" %*
     exit /b %errorlevel%
 )
+rem (the setup writes the path in UTF-8: read in that code page, a name like José stays one)
+chcp 65001 >nul
 set /p ISO=<"assets\iso-path.txt"
 "build\rac2-native.exe" "%ISO%"
 exit /b %errorlevel%
 
 :setup
-call "%~dp0setup.cmd"
-exit /b %errorlevel%
+(
+    call "%~dp0setup.cmd"
+    exit /b
+)

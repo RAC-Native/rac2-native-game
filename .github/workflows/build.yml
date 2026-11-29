@@ -34,6 +34,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-controls-tests
 
   linux:
     name: Linux x86-64 (clang, Debian trixie)
@@ -61,6 +62,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-controls-tests
 
   linux-gcc:
     name: Linux x86-64 (GCC, Debian trixie)
@@ -81,6 +83,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-controls-tests
 
   linux-arm64:
     name: Linux arm64 (clang, Debian trixie)
@@ -101,6 +104,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-controls-tests
 
   windows:
     # (the build and the tests; the game itself has not been run on a Windows machine yet: docs/plan.md, M9)
@@ -139,3 +143,4 @@ jobs:
         run: |
           build/rac2-runtime-tests.exe
           build/rac2-mmi-tests.exe
+          build/rac2-controls-tests.exe

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(rac2-native VERSION 0.0.1 LANGUAGES C CXX ASM)
+project(rac2-native VERSION 0.1.0 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -137,6 +137,9 @@ endif()
 # ---- the tools of the setup: identify and extract the disc ----
 add_executable(rac2-extract src/setup/extract_main.cpp)
 target_link_libraries(rac2-extract PRIVATE rac2_formats)
+if(WIN32)  # (the UTF-8 manifest: a disc image or a folder with any characters in its path opens)
+    target_sources(rac2-extract PRIVATE src/platform/win32/rac2-native.rc)
+endif()
 
 # ---- tests (no game data) ----
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)

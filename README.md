@@ -1,7 +1,7 @@
 # rac2-native
 
-A native port of **Ratchet & Clank: Going Commando** (PlayStation 2, 2003) in C++, for Windows and Linux first, with later
-support restarted for MacOS (Apple Silicon, Metal), then Linux and Windows (Vulkan).
+A native port of **Ratchet & Clank: Going Commando** (PlayStation 2, 2003) in C++, for Windows and Linux (Vulkan) and
+macOS (Apple Silicon, Metal).
 
 At setup, a static recompiler translates the game's code from your own disc into C++: the resident code, the
 front end, all 27 level overlays, and the VU micro programs. The North American release is the one supported
@@ -11,17 +11,16 @@ emulator: the game's code runs as native code. The hardware layer comes from
 [rac1-native](https://github.com/daino-selvatico/rac1-native-game). Hand ports of single functions, proved against
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
-**Status (Current):** the game is playable from start to end on Windows arm64/Clang and not yet fully playtested on Linux
-arm64. The game can be played naturally or from the boot to every level via debug tools, with audio and the FMV movies, at 1x
-to 4x resolution. The game runs on the MRP (Modern Rendering Pipeline) established by RAC1-Native with some notable bugs.
-
-**Status (Old):** the game is playable on macOS arm64, from the boot to every level, with audio and the FMV movies, at 1x
-to 4x resolution. Linux (arm64 and x86-64) builds and runs headless; the window on Linux is not tested yet. See
-[Plan](docs/plan.md).
+**Status (0.1.0):** the game is playable from start to end, with audio and the FMV movies, at 1x to 4x resolution, on
+the MRP (the Modern Rendering Pipeline established by rac1-native). It has been playtested on Windows (Clang) and Linux
+(x86-64); macOS (arm64) ran the earlier builds and is not retested for this release. Every level can also be reached
+from the boot with the debug tools. The known issues of the 0.1.x versions are on the
+[milestone](https://github.com/RAC-Native/rac2-native-game/milestone/1). See [Plan](docs/plan.md).
 
 ## Legal
 
-This repository contains no game assets and none of the game's code. You need your own copy of the game as an ISO
+This repository contains no game assets and no code or data copied from the game: the game's code is translated from
+your own disc on your machine, and the few functions ported by hand are reimplementations. You need your own copy of the game as an ISO
 image. *Ratchet & Clank* is a trademark of Sony Interactive Entertainment; this project is not affiliated with,
 authorised or endorsed by Sony Interactive Entertainment or Insomniac Games.
 
@@ -40,6 +39,7 @@ cmake -S . -B build -G Ninja && cmake --build build      # the tools and the run
 build/rac2-extract iso/<your image>.iso identify          # checks the disc
 python3 tools/recomp/recomp.py iso/<your image>.iso build/gen   # the game's code, from your disc
 cmake -S . -B build && cmake --build build                # links the game into rac2-native
+build/rac2-extract iso/<your image>.iso export assets/generated/mrp   # the new renderer's assets
 build/rac2-native iso/<your image>.iso
 ```
 

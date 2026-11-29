@@ -1,5 +1,5 @@
 // Insomniac's "WAD" LZ77 stream: "WAD", the stream's size (u32, header included), 9 more header bytes,
-// then packets. The algorithm of ReRAC's wad.rs (ISC; see NOTICE). Spec: docs/formats/disc.md.
+// then packets. The algorithm of ReRAC's wad.rs (ISC, © 2026 ReRAC contributors; the licence in THIRD_PARTY_NOTICES.md). Spec: docs/formats/disc.md.
 #pragma once
 
 #include <cstddef>
