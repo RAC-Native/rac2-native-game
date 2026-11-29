@@ -86,7 +86,7 @@ uses the GitHub CLI's login (`gh auth login`) or a token in `GH_TOKEN`, if there
 ## On Windows
 
 The Windows build is made with **clang** from **MSYS2** (its CLANG64 environment), not with Visual Studio's compiler.
-The Windows port has not been run on a Windows machine yet (docs/plan.md, M9).
+The game has been played on Windows by its playtesters (0.1.0); the setup's scripts are tested there less than on Linux.
 
 1. Get the repository and **double-click `setup.cmd`** in its folder (or drop your disc image on it, or run
    `setup.cmd --iso "C:\Users\you\Games\going-commando.iso"`).
@@ -105,8 +105,8 @@ The Windows port has not been run on a Windows machine yet (docs/plan.md, M9).
    that the setup is up to date (`tools/setup.py --check`): after a new version, or when a setup did not finish, a
    window offers to run the setup again (**Run the setup**) or to start the game as it is (**Play anyway**).
 
-The settings and the memory card are in `%APPDATA%\rac2-native\` (instead of `~/.config/rac2-native/` and
-`~/.local/share/rac2-native/`). The Vulkan driver is the GPU's own (its Windows driver).
+The settings, the controls and the memory card are in `%APPDATA%\rac2-native\` (instead of
+`~/.local/share/rac2-native/` on Linux, `~/Library/Application Support/rac2-native/` on macOS). The Vulkan driver is the GPU's own (its Windows driver).
 
 ## The graphics card
 

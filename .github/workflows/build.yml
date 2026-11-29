@@ -107,7 +107,7 @@ jobs:
           build/rac2-controls-tests
 
   windows:
-    # (the build and the tests; the game itself has not been run on a Windows machine yet: docs/plan.md, M9)
+    # (the build and the tests; the game itself is played on Windows by the playtesters, with the disc: docs/plan.md, M9)
     name: Windows (MSYS2 CLANG64, clang)
     runs-on: windows-2022
     defaults:

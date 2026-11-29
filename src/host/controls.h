@@ -74,7 +74,7 @@ std::string bindings_to_text(const Bindings& b);
 // inputs are skipped with a message in *warnings.
 Bindings bindings_from_text(std::string_view text, std::vector<std::string>* warnings = nullptr);
 
-// The file: $RAC2_CONTROLS_FILE, else controls.txt in the settings' folder (platform::config_dir)
+// The file: $RAC2_CONTROLS_FILE, else controls.txt in the settings' folder (SDL_GetPrefPath's: ~/.local/share/rac2-native on Linux)
 std::string controls_path();
 // Reads the file; when it does not exist, writes the defaults there and returns them.
 Bindings load_or_create(const std::string& path);

@@ -1106,6 +1106,7 @@ void VulkanRenderer::draw_picture(const std::uint32_t* rgba, int w, int h, float
 void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
     if (!in_frame_ || pic.handle == nullptr || pic.w <= 0 || pic.h <= 0) return;
     const VkPicture& vp = *static_cast<const VkPicture*>(pic.handle);
+    if (vp.view == VK_NULL_HANDLE) return;  // (an image not made yet: nothing to sample)
     Frame& f = frames_[frame_index_];
     if (f.gpu_sets_used >= kGpuSetsPerFrame) {
         std::fprintf(stderr, "[vk] draw_gpu_picture: more than %d pictures in a frame\n", kGpuSetsPerFrame);
