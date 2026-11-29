@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace rac2::formats {
 
@@ -71,6 +72,10 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
         }
         t.width = static_cast<std::uint16_t>(h[0] | h[1] << 8);
         t.height = static_cast<std::uint16_t>(h[2] | h[3] << 8);
+        if (t.width > 4096 || t.height > 4096) {  // (a damaged file: not a 4 GB picture)
+            error = path + ": damaged (a texture of " + std::to_string(t.width) + "x" + std::to_string(t.height) + ")";
+            return false;
+        }
         for (int m = 0; m < h[4]; ++m) {
             std::vector<std::uint8_t> px(static_cast<std::size_t>(t.width >> m) * static_cast<std::size_t>(t.height >> m));
             if (!get(px.data(), px.size())) {

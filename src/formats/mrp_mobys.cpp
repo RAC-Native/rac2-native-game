@@ -104,11 +104,17 @@ bool read_mobys(const std::string& path, std::vector<MobyClass>& mobys, std::str
             p.transfer_count = ph[1];
             p.tex_unpack = static_cast<std::uint16_t>(ph[2] | ph[3] << 8);
             const std::uint32_t nv = u32();
-            if (!ok || nv > (1u << 20)) break;
+            if (!ok || nv > (1u << 20)) {
+                ok = false;
+                break;
+            }
             p.vif.resize(nv);
             get(p.vif.data(), nv);
             const std::uint32_t nd = u32();
-            if (!ok || nd > (1u << 20)) break;
+            if (!ok || nd > (1u << 20)) {
+                ok = false;
+                break;
+            }
             p.vdata.resize(nd);
             get(p.vdata.data(), nd);
             m.packets.push_back(std::move(p));

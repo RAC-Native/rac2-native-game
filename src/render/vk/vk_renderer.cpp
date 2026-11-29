@@ -41,6 +41,7 @@ const std::uint32_t kPictureFrag[] = {
 
 // Two frames in flight: the CPU records frame N+1 while the GPU draws frame N.
 constexpr int kFramesInFlight = 2;
+constexpr int kGpuSetsPerFrame = 8;  // (draw_gpu_picture's calls in one frame, at most; the pool: 1 + 2 x 8 sets)
 
 // The test pipeline's push constants (both shaders read the same block).
 struct TrianglePush {
@@ -140,6 +141,10 @@ private:
         VkDeviceMemory staging_mem = VK_NULL_HANDLE;
         void* staging_ptr = nullptr;
         VkDeviceSize staging_size = 0;
+        // draw_gpu_picture's descriptor sets: written again each frame (the frame's fence waited for, none in use);
+        // a cache by image view ran out of sets after a few dozen window sizes, and could meet a freed view's handle
+        std::array<VkDescriptorSet, kGpuSetsPerFrame> gpu_sets{};
+        int gpu_sets_used = 0;
     };
 
     bool create_instance(std::string& error);
@@ -216,7 +221,6 @@ private:
     bool imgui_ready_ = false;
 
     std::mutex queue_mutex_;
-    std::map<VkImageView, VkDescriptorSet> gpu_sets_;  // draw_gpu_picture's images (never many: kept)
 
     // the profiler (src/profiler): the frames' GPU time, the device's names and memory
     GpuTimer timer_;
@@ -841,6 +845,7 @@ bool VulkanRenderer::begin_frame() {
     if (r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;  // draw this one, rebuild before the next
 
     vkResetFences(device_, 1, &f.done);  // only now: a skipped frame must leave the fence signalled
+    f.gpu_sets_used = 0;
     vkResetCommandPool(device_, f.pool, 0);
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1101,17 +1106,25 @@ void VulkanRenderer::draw_picture(const std::uint32_t* rgba, int w, int h, float
 void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
     if (!in_frame_ || pic.handle == nullptr || pic.w <= 0 || pic.h <= 0) return;
     const VkPicture& vp = *static_cast<const VkPicture*>(pic.handle);
-    VkDescriptorSet& set = gpu_sets_[vp.view];
+    Frame& f = frames_[frame_index_];
+    if (f.gpu_sets_used >= kGpuSetsPerFrame) {
+        std::fprintf(stderr, "[vk] draw_gpu_picture: more than %d pictures in a frame\n", kGpuSetsPerFrame);
+        return;
+    }
+    VkDescriptorSet& set = f.gpu_sets[f.gpu_sets_used];
     if (set == VK_NULL_HANDLE) {
         auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
         ai.descriptorPool = picture_pool_;
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &picture_set_layout_;
         if (vkAllocateDescriptorSets(device_, &ai, &set) != VK_SUCCESS) {
-            gpu_sets_.erase(vp.view);
+            set = VK_NULL_HANDLE;
             std::fprintf(stderr, "[vk] draw_gpu_picture: no descriptor set left\n");
             return;
         }
+    }
+    ++f.gpu_sets_used;
+    {
         VkDescriptorImageInfo di{picture_sampler_, vp.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         auto wr = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
         wr.dstSet = set;

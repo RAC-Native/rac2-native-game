@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -223,7 +224,18 @@ int dump_texture(int argc, char** argv) {
 
 }  // namespace
 
+int run(int argc, char** argv);
+
 int main(int argc, char** argv) {
+    try {  // (a folder that cannot be made, say: said, not an abort without a word)
+        return run(argc, argv);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "rac2-extract: %s\n", e.what());
+        return 1;
+    }
+}
+
+int run(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr, "usage: rac2-extract <iso> identify|list | <iso> export <out> [level ...] | <iso> core <level> <dir> | texture <mrpt> <index> <out.pam> [mip]\n");
         return 2;
