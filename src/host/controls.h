@@ -74,7 +74,7 @@ std::string bindings_to_text(const Bindings& b);
 // inputs are skipped with a message in *warnings.
 Bindings bindings_from_text(std::string_view text, std::vector<std::string>* warnings = nullptr);
 
-// The file: $RAC2_CONTROLS_FILE, else controls.txt in the settings' folder (platform::config_dir)
+// The file: $RAC2_CONTROLS_FILE, else controls.txt in the settings' folder (SDL_GetPrefPath's: ~/.local/share/rac2-native on Linux)
 std::string controls_path();
 // Reads the file; when it does not exist, writes the defaults there and returns them.
 Bindings load_or_create(const std::string& path);
@@ -169,6 +169,7 @@ public:
 private:
     int row_ = -1, step_ = 0;
     double waited_ = 0.0;
+    double release_waited_ = 0.0;  // (how long the end's wait for everything let go has lasted)
     Device device_ = Device::kPad;
     bool armed_ = false, releasing_ = false;
     float mouse_x_ = 0.0f, mouse_y_ = 0.0f;

@@ -52,6 +52,7 @@ bool Iso::walk(std::uint32_t lba, std::uint32_t size, const std::string& prefix,
         off += n;
         const std::uint8_t flags = r[25];
         const std::uint8_t name_len = r[32];
+        if (33u + name_len > n) return false;  // (a damaged record: its name past its end)
         if (name_len == 1 && (r[33] == 0 || r[33] == 1)) continue;  // . and ..
         std::string name(reinterpret_cast<const char*>(r + 33), name_len);
         if (auto semi = name.find(';'); semi != std::string::npos) name.resize(semi);

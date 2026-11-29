@@ -144,7 +144,7 @@ snd::VolPair stream_volume(const Stream& s) {
     }
     auto group = [&](int32_t in) -> int16_t {
         int32_t x = in;
-        if (s.group >= 15) return static_cast<int16_t>(x);
+        if (s.group < 0 || s.group >= 15) return static_cast<int16_t>(x);
         if (x >= 0x7fff) x = 0x7ffe;
         x = x * st().master[static_cast<size_t>(s.group)] / 0x400;
         const int sign = x < 0 ? -1 : 1;

@@ -1687,6 +1687,7 @@ void* GsCore::add_units_indexed(const GsDrawKey& k1, const GsDrawKey* k2, std::u
     Slot& s = slots_[slot_i_];
     constexpr std::uint32_t unit = 8;
     const std::uint64_t vbytes = static_cast<std::uint64_t>(nv) * unit, ibytes = static_cast<std::uint64_t>(ni) * 4;
+    if (vbytes + unit > kChunk || ibytes > kChunk) return nullptr;  // (more than a whole chunk: refused, not written past it)
     const bool same = batch_open_ && b_indexed_ && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
                       (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(GsDrawKey)) == 0 && !two_exact_));
     const std::uint64_t vstart = (s.voff + unit - 1) / unit * unit;
@@ -1922,6 +1923,7 @@ bool GsCore::add_instanced(const GsDrawKey& k1, const GsDrawKey* k2, const GsBuf
 void* GsCore::add_units(const GsDrawKey& k1, const GsDrawKey* k2, std::uint32_t n, std::uint32_t unit) {
     Slot& s = slots_[slot_i_];
     const std::uint64_t bytes = static_cast<std::uint64_t>(n) * unit;
+    if (bytes + unit > kChunk) return nullptr;  // (more than a whole chunk: refused, not written past it)
     const bool same = batch_open_ && !b_indexed_ && b_unit_ == unit && std::memcmp(&bk1_, &k1, sizeof(GsDrawKey)) == 0 && b_two_ == (k2 != nullptr) &&
                       (k2 == nullptr || (std::memcmp(&bk2_, k2, sizeof(GsDrawKey)) == 0 && !two_exact_));
     // (a new batch starts at a multiple of its unit: its first vertex)
@@ -4005,12 +4007,22 @@ void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t, std::uint32_t) {
 
 GsCore::Present* GsCore::present_target(std::uint32_t w, std::uint32_t h) {
     if (w != ring_w_ || h != ring_h_) {
+        // (the ring's holders kept, their images of the old size trashed: a new set at each window size had grown the
+        // GPU's memory with the session; an image that fails leaves the ring empty, its size unset, for the next try)
         for (int i = 0; i < kPresent; ++i) {
-            auto p = std::make_unique<Present>();
-            p->img = dev_->make_image(GsImageKind::Present, w, h);
-            if (p->img == nullptr) return nullptr;
-            ring_[i] = p.get();
-            present_.push_back(std::move(p));
+            if (ring_[i] == nullptr) {
+                present_.push_back(std::make_unique<Present>());
+                ring_[i] = present_.back().get();
+            }
+            if (ring_[i]->img != nullptr) trash(ring_[i]->img);
+        }
+        for (int i = 0; i < kPresent; ++i) {
+            ring_[i]->img = dev_->make_image(GsImageKind::Present, w, h);
+            if (ring_[i]->img == nullptr) {
+                for (int k = 0; k < i; ++k) trash(ring_[k]->img);
+                ring_w_ = ring_h_ = 0;
+                return nullptr;
+            }
         }
         ring_w_ = w;
         ring_h_ = h;

@@ -319,6 +319,11 @@ def discover(code, extra_seeds=()):
                 t = i.jump_target
             if t is not None and code.own(t) and not (fstart <= t < nxt[fstart]) and t not in seeds:
                 new.add(t)
+            # (a branch or a call whose delay slot starts the next function: the slot runs here, with the branch, and
+            # the way on is the word after it -- a function too, or the next function's would run the slot again)
+            if (i.has_delay and not i.ends_flow and pc + 4 in seeds and pc + 8 in code.ins and pc + 8 not in seeds
+                    and code.own(pc + 8)):
+                new.add(pc + 8)
         if not new:
             break
         seeds |= new
@@ -557,8 +562,14 @@ class Emitter:
                 out.append("L_%08x:;" % ds_pc)
                 out.append("    " + ds_code + comment(ds))
             pc += 8
-        out.append("    " + self.tail_stmt(f.end) if f.end in self.starts else
-                   '    rc::bad(c, 0x%08xu, 0, "fell off the end of the code");' % f.end)
+        if pc > f.end:  # (the last word a branch: its delay slot is the next function's first word, already run here;
+            # discover() makes the word after it a function)
+            out.append("    " + self.tail_stmt(pc))
+            if pc not in self.starts and not code.ins[f.end - 4].ends_flow:
+                self.bad["no function after a delay slot"] += 1
+        else:
+            out.append("    " + self.tail_stmt(f.end) if f.end in self.starts else
+                       '    rc::bad(c, 0x%08xu, 0, "fell off the end of the code");' % f.end)
         out.append("}")
         return out
 

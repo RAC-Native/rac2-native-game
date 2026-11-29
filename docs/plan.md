@@ -127,5 +127,5 @@ Not done yet:
 | M6 | Speed: 60 fps everywhere at 1x | done |
 | M7 | FMV movies | done (high level, no IPU model) |
 | M8 | Self-contained setup: the VU programs rebuilt from the disc | done |
-| M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 and x86-64 run headless; Windows builds in CI (the game not run yet) |
+| M9 | Linux (arm64, x86-64) and Windows builds that run | Linux arm64 and x86-64 run headless; Windows builds in CI; the game played on Windows by the playtesters (0.1.0) |
 | M10 | Hand ports, proved by the oracle | started: the oracle runs in the game; `rand`, `vec3_set_length` |

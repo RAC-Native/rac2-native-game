@@ -18,6 +18,8 @@ namespace rac2::host::controls {
 
 namespace {
 
+bool is_digit(char c) { return c >= '0' && c <= '9'; }  // (::isdigit on a UTF-8 byte, a negative char, is undefined)
+
 constexpr ControlInfo kControls[kControlCount] = {
     {"select", "Select", 0x0100},
     {"l3", "L3", 0x0200},
@@ -121,14 +123,14 @@ bool key_code(std::string_view s, int& code) {
         code = SDL_SCANCODE_0;
         return true;
     }
-    if (s.size() >= 2 && s[0] == 'f' && std::all_of(s.begin() + 1, s.end(), ::isdigit)) {
+    if (s.size() >= 2 && s[0] == 'f' && s.size() <= 3 && std::all_of(s.begin() + 1, s.end(), is_digit)) {
         const int n = std::atoi(std::string(s.substr(1)).c_str());
         if (n < 1 || n > 12) return false;
         code = SDL_SCANCODE_F1 + n - 1;
         return true;
     }
     if (code_of(kKeys, s, code)) return true;
-    if (!s.empty() && std::all_of(s.begin(), s.end(), ::isdigit)) {
+    if (!s.empty() && s.size() <= 3 && std::all_of(s.begin(), s.end(), is_digit)) {
         code = std::atoi(std::string(s).c_str());
         return code > 0 && code < 512;
     }
@@ -380,7 +382,11 @@ bool save(const Bindings& b, const std::string& path) {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
         f << bindings_to_text(b);
-        if (!f) return false;
+        f.close();  // (the text is written here: a full disk fails now, not in the destructor)
+        if (f.fail()) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
     std::filesystem::rename(tmp, p, ec);
     return !ec;
@@ -390,6 +396,11 @@ Bindings load_or_create(const std::string& path) {
     std::ifstream f(path);
     if (!f) {
         const Bindings d = default_bindings();
+        std::error_code ec;
+        if (std::filesystem::exists(path, ec) || ec) {  // (there but unreadable: the player's bindings are not overwritten)
+            std::fprintf(stderr, "rac2-native: %s could not be read: the default controls, not saved\n", path.c_str());
+            return d;
+        }
         if (save(d, path)) std::fprintf(stderr, "rac2-native: the default controls written to %s\n", path.c_str());
         return d;
     }
@@ -785,6 +796,7 @@ void Remapper::cancel() {
     if (row_ < 0) return;
     row_ = -1;
     releasing_ = true;
+    release_waited_ = 0.0;
     result_ = Result::kCancelled;
 }
 
@@ -796,13 +808,18 @@ Remapper::Result Remapper::take_result(std::vector<int>* swapped) {
 }
 
 bool Remapper::frame(Bindings& b, const HostState& s, double dt_ms) {
+    // (Waiting for everything to be let go gives up after kTimeoutMs too: a pad whose worn stick rests past the dead
+    // zone would otherwise keep the game's input idle for the rest of the session.)
     if (releasing_) {  // (the frame everything is let go is still idle: the game sees no press of the new input)
-        releasing_ = any_held(s);
+        release_waited_ += dt_ms;
+        releasing_ = any_held(s) && release_waited_ <= kTimeoutMs;
+        if (!releasing_) release_waited_ = 0.0;
         return true;
     }
     if (row_ < 0) return false;
     if (!armed_) {  // everything let go first (the button that started it, the last direction's key)
-        if (!any_held(s)) {
+        waited_ += dt_ms;
+        if (!any_held(s) || waited_ > kTimeoutMs) {
             armed_ = true;
             waited_ = 0.0;
             mouse_x_ = mouse_y_ = 0.0f;

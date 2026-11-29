@@ -7,7 +7,8 @@ v1.01) to the game, on macOS, Linux and Windows:
   2. checks your disc image;
   3. translates the game's code from your disc into C++ (tools/recomp/recomp.py into build/gen/);
   4. builds the game (build/rac2-native);
-  5. offers to start the game.
+  5. writes the new renderer's assets from your disc (assets/generated/mrp);
+  6. offers to start the game.
 
 Re-runnable: the build only recompiles what changed, and the recompiler runs again only when the disc or its own
 sources (tools/recomp/, tools/codegen/, tools/disc/) changed since it last ran, or when it is forced (--force).
@@ -692,6 +693,13 @@ def setup_due():
         due.append("the game's code, translated from the disc")
     if newest_mtime(BUILD_INPUTS) > EXE.stat().st_mtime:
         due.append("the game's program (its sources are newer)")
+    stamp = MRP_ASSETS / "version.txt"
+    try:
+        assets_ok = stamp.read_text().strip() == MRP_ASSETS_VERSION
+    except OSError:
+        assets_ok = False
+    if not assets_ok:  # (a setup stopped while writing them, or an update rolled back)
+        due.append("the new renderer's assets, written from the disc")
     return due
 
 
@@ -708,8 +716,8 @@ GITHUB_API = f"https://api.github.com/repos/{REPO}"
 
 
 def github_token():
-    """A GitHub token for the API (the repository is private): GH_TOKEN / GITHUB_TOKEN, else the GitHub CLI's login;
-    None without one."""
+    """A GitHub token for the API (only tried after an anonymous request was refused: a fork kept private, or the rate
+    limit): GH_TOKEN / GITHUB_TOKEN, else the GitHub CLI's login; None without one."""
     for name in ("GH_TOKEN", "GITHUB_TOKEN"):
         if os.environ.get(name):
             return os.environ[name]
@@ -727,10 +735,15 @@ def github_request(path, timeout):
     import urllib.request
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "rac2-native-setup-update",
                "X-GitHub-Api-Version": "2022-11-28"}
-    token = github_token()
-    if token:
+    import urllib.error
+    try:  # (anonymous first: the repository is public, and a stale token would be refused where no token is not)
+        return urllib.request.urlopen(urllib.request.Request(GITHUB_API + path, headers=headers), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        token = github_token()
+        if e.code not in (401, 403, 404) or not token:
+            raise
         headers["Authorization"] = f"Bearer {token}"
-    return urllib.request.urlopen(urllib.request.Request(GITHUB_API + path, headers=headers), timeout=timeout)
+        return urllib.request.urlopen(urllib.request.Request(GITHUB_API + path, headers=headers), timeout=timeout)
 
 
 def github_get_json(path):
@@ -741,12 +754,14 @@ def github_get_json(path):
 def latest_release_tag():
     """The latest release's tag from GitHub (or from the fetched git tags when offline / rate-limited); None when there
     is no release yet."""
+    lookup_error = None
     try:
         tag = str(github_get_json("/releases/latest").get("tag_name") or "").strip()
         if tag:
             return tag
-    except Exception:
-        pass
+    except Exception as e:  # (404: no release yet; anything else, the check failed: the git tags, else an error)
+        if getattr(e, "code", None) != 404:
+            lookup_error = e
     if git_problem() is None:
         subprocess.run(["git", "fetch", "--tags", "origin"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         out = subprocess.run(["git", "tag", "-l", "v*"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
@@ -757,6 +772,9 @@ def latest_release_tag():
                 tags.append(((int(m.group(1)), int(m.group(2)), int(m.group(3))), t.strip()))
         if tags:
             return max(tags)[1]
+    if lookup_error is not None:
+        fail(f"Could not find the latest release on GitHub ({lookup_error}). Your current build was not changed; "
+             "try the update again later.")
     return None
 
 
@@ -982,9 +1000,9 @@ def update_zip(channel, tag, over_git=False):
         archive.unlink(missing_ok=True)
         shutil.rmtree(unpack_dir, ignore_errors=True)
         hint = ""
-        if getattr(e, "code", None) == 404 and not github_token():
-            hint = ("\n         The repository is private: sign in with the GitHub CLI (gh auth login), or set GH_TOKEN to "
-                    "a token that can read it, then run the update again.")
+        if getattr(e, "code", None) in (403, 429) and not github_token():
+            hint = ("\n         GitHub may be limiting requests without a login: wait an hour, or sign in with the GitHub "
+                    "CLI (gh auth login) or set GH_TOKEN, then run the update again.")
         fail(f"Could not download or unpack {label} ({e}). Your current build was not changed.{hint}")
     archive.unlink(missing_ok=True)
     subdirs = [d for d in unpack_dir.iterdir() if d.is_dir()]
@@ -1133,7 +1151,7 @@ def run_update(args):
 # --- main ---------------------------------------------------------------------------------------
 
 def main():
-    if sys.argv[1:] == ["--check"]:  # exit status 10 when a setup is due (what it would redo, one per line)
+    if "--check" in sys.argv[1:]:  # exit status 10 when a setup is due (what it would redo, one per line)
         due = setup_due()
         print("\n".join(due) if due else "up to date")
         sys.exit(10 if due else 0)

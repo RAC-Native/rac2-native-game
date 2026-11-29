@@ -5,6 +5,7 @@
 #include <runtime/mrp/moby_native.h>
 #include <runtime/recomp/rc_port_check.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -62,7 +63,7 @@ void on_pose(uint32_t rec) {
     if (e == nullptr) return;
     ++g_next_pose;
     const int16_t n = rc::rd<int16_t>(rec + 0x10);
-    const uint32_t count = n <= 0 ? 1u : static_cast<uint32_t>(n);  // (none: one identity matrix)
+    const uint32_t count = n <= 0 ? 1u : std::min<uint32_t>(static_cast<uint32_t>(n), 0x4000u / 0x40u);  // (none: one identity matrix; at most the scratchpad's)
     e->joints.resize(size_t{count} * 16);
     for (uint32_t i = 0; i < count * 16; ++i) {
         const uint32_t u = rc::rd<uint32_t>(0x70000000u + 4 * i);

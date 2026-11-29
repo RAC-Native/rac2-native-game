@@ -65,7 +65,7 @@ class Iso:
 
 
 def wad_decompress(b, off=0):
-    """Insomniac's WAD LZ77 stream at b[off:] -> bytes (the algorithm of ReRAC's wad.rs, ISC)."""
+    """Insomniac's WAD LZ77 stream at b[off:] -> bytes (the algorithm of ReRAC's wad.rs, ISC, © 2026 ReRAC contributors: THIRD_PARTY_NOTICES.md)."""
     if b[off:off + 3] != b"WAD":
         raise ValueError("not a WAD stream")
     total = struct.unpack_from("<I", b, off + 3)[0]

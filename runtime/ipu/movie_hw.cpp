@@ -285,6 +285,16 @@ struct Load {
     bool complete() const { return got >= bytes || !ok; }
 };
 Load g_load;
+// (The program's end during a movie: the loader stopped before g_load and the locks above go -- statics are destroyed
+// in the reverse order, and ~Movie would join it only after they had.)
+struct LoaderStop {
+    ~LoaderStop() {
+        if (g_movie.loader.joinable()) {
+            g_movie.stop.store(true);
+            g_movie.loader.join();
+        }
+    }
+} g_loader_stop;
 
 constexpr size_t kChunk = 256 * 1024;  // bytes read at a time
 

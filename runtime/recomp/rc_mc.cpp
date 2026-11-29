@@ -25,6 +25,7 @@
 #include <runtime/sif/sif_rpc.h>
 #include <platform/platform.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -114,7 +115,9 @@ fs::path host_path(uint32_t port, std::string name, bool reading = false) {
             part += ch;
             continue;
         }
-        if (!part.empty() && part != "." && part != "..") parts.push_back(part);
+        // (a part with a Windows separator or a drive is dropped too: the path stays in the card's folder)
+        if (!part.empty() && part != "." && part != ".." && part.find_first_of("\\:") == std::string::npos)
+            parts.push_back(part);
         part.clear();
     }
     fs::path p = card_root(port);
@@ -261,7 +264,7 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
             w32(area + 4, 0);
         }
         if (it == g_fds.end()) return kBadFd;
-        const uint32_t n = r32(s + 0xc), buf = r32(s + 0x18);
+        const uint32_t n = std::min<uint32_t>(r32(s + 0xc), 8u * 1024 * 1024), buf = r32(s + 0x18);  // (a card holds 8 MB)
         std::vector<char> data(n);
         it->second.f.clear();
         it->second.f.read(data.data(), n);
