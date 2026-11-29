@@ -211,7 +211,8 @@ struct Holds {  // (set by the window, read on the game's thread)
 // `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>` (a teleport that high above the hero), `boosts` (all ten),
 // `hide <0..4>` (the layers: none, the ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab), `say` (the level, the hero's position,
 // nanotech, bolts), `mobys <metres>` (the live mobys that near the hero: class, position, distance), `goto <x> <y> <z>` (a teleport there),
-// `near <class> <metres>` (a teleport that far short of the nearest live moby of that class, facing it)
+// `near <class> <metres>` (a teleport that far short of the nearest live moby of that class, facing it), `pokeh <address> <value>` /
+// `pokew <address> <value>` (a halfword / a word of EE memory written; 0x.. for hex)
 struct ScriptStep {
     std::uint64_t vsync;
     std::string cmd;
@@ -277,6 +278,8 @@ void run_script(std::uint64_t vs) {
         else if (st.cmd == "tab") g_script_tab = static_cast<int>(st.arg);
         else if (st.cmd == "health") wr<std::int32_t>(kHealth, static_cast<std::int32_t>(st.arg));
         else if (st.cmd == "unlock") unlock_everything();
+        else if (st.cmd == "pokeh") wr<std::int16_t>(static_cast<std::uint32_t>(st.arg), static_cast<std::int16_t>(st.arg2));
+        else if (st.cmd == "pokew") wr<std::int32_t>(static_cast<std::uint32_t>(st.arg), static_cast<std::int32_t>(st.arg2));
         else if (st.cmd == "variant") wr<std::uint8_t>(kVariant + static_cast<std::uint32_t>(st.arg), static_cast<std::uint8_t>(st.arg2));
         else if (st.cmd == "ammo") wr<std::int32_t>(kAmmo + 4u * static_cast<std::uint32_t>(st.arg), static_cast<std::int32_t>(st.arg2));
         else if (st.cmd == "infammo") g_holds.ammo = st.arg != 0.0;
@@ -314,6 +317,36 @@ void run_script(std::uint64_t vs) {
     }
 }
 
+// (testing) RAC2_DEVTOOLS_WATCH="<b|h|w><hex address>,...": each one, a byte, a halfword or a word of EE memory (signed), said on
+// stderr at every vsync it changed: `[watch] vsync <n> <address>=<value>`
+void watch_memory(std::uint64_t vs) {
+    struct Watch {
+        char size;
+        std::uint32_t addr;
+        std::int64_t last;
+    };
+    static std::vector<Watch> w = [] {
+        std::vector<Watch> out;
+        const char* e = std::getenv("RAC2_DEVTOOLS_WATCH");
+        for (const char* p = e; p != nullptr && *p != '\0';) {
+            const char size = *p;
+            char* end = nullptr;
+            const auto addr = static_cast<std::uint32_t>(std::strtoul(p + 1, &end, 16));
+            if ((size == 'b' || size == 'h' || size == 'w') && end != p + 1) out.push_back({size, addr, INT64_MIN});
+            p = end != nullptr && *end == ',' ? end + 1 : nullptr;
+        }
+        return out;
+    }();
+    for (Watch& x : w) {
+        const std::int64_t v = x.size == 'b'   ? rd<std::int8_t>(x.addr)
+                               : x.size == 'h' ? rd<std::int16_t>(x.addr)
+                                               : rd<std::int32_t>(x.addr);
+        if (v == x.last) continue;
+        x.last = v;
+        std::fprintf(stderr, "[watch] vsync %llu %08x=%lld\n", static_cast<unsigned long long>(vs), x.addr, static_cast<long long>(v));
+    }
+}
+
 void game_hook(rc::Ctx& c) {
     static std::uint64_t last = ~0ull;
     const std::uint64_t vs = rc::kernel_vsyncs();
@@ -321,6 +354,7 @@ void game_hook(rc::Ctx& c) {
     last = vs;
     g_gp.store(static_cast<std::uint32_t>(c.gpr[28].lo), std::memory_order_relaxed);
     run_script(vs);
+    watch_memory(vs);
     std::vector<std::function<void(rc::Ctx&)>> jobs;
     {
         std::lock_guard<std::mutex> lock(g_jobs_m);

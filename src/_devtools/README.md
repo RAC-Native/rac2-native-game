@@ -100,7 +100,16 @@ experience and variant), `hide <0..4>` (the layers: none, the
 ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab, from 0), `say`, `mobys <metres>` (the live mobys
 within that distance: class, position, distance, nearest first), `goto <x> <y> <z>` (a teleport), `near <class> <metres>` (a teleport
 that far short of the nearest live moby of that class, facing it: `near 11 2.5` puts the hero at a Gadgetron vendor, class 11 --
-docs/mrp-sky-fx-hud.md, "The screens in scripted runs").
+docs/mrp-sky-fx-hud.md, "The screens in scripted runs"), `pokeh <address> <value>` / `pokew <address> <value>` (a halfword / a
+word of EE memory written; `0x..` for hex).
+
+`RAC2_DEVTOOLS_WATCH="<b|h|w><hex address>,..."` (testing; same builds) says a byte, halfword or word of EE memory (signed) on
+stderr at each vsync it changed: `[watch] vsync <n> <address>=<value>`. The hero's hit (issue #29), for example:
+`RAC2_DEVTOOLS_WATCH=h189ffc,w18c0b4,w18c0bc,w18c2ec`, which watches these words of the hero block (0x189e20):
+- +0x1dc: the hit's invulnerability, 77 vsyncs from a hit, counted down one a vsync. A hit is taken only at 0
+  (level 0's 0x2b2cc8).
+- +0x2294 and +0x229c: the hero's states (7 is hurt).
+- +0x24cc: the nanotech.
 
 ## What rac1-native's tools have that rac2-native's do not (yet)
 
