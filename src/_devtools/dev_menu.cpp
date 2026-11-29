@@ -249,7 +249,12 @@ void next_env_load() {
         while (!l.empty() && (l.back() == '\n' || l.back() == '\r' || l.back() == ' ')) l.pop_back();
         const std::size_t eq = l.find('=');
         if (l.empty() || l[0] == '#' || eq == std::string::npos || l.compare(0, 5, "RAC2_") != 0) continue;
-        g_next_env.emplace_back(l.substr(0, eq), l.substr(eq + 1));
+        // (only the Rendering tab's own switches: a file from elsewhere sets no dump's path, no script)
+        const std::string name = l.substr(0, eq);
+        bool known = name == "RAC2_RENDERER" || name == "RAC2_SOFT_GS";
+        for (const StartSwitch& w : kStartSwitches) known |= name == w.var;
+        if (!known) continue;
+        g_next_env.emplace_back(name, l.substr(eq + 1));
     }
     std::fclose(f);
 }

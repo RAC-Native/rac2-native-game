@@ -127,7 +127,7 @@ std::string read_boot2() {
                 o = (o / 2048 + 1) * 2048;
                 continue;
             }
-            if (o + len > dir.size() || len < 34) break;
+            if (o + len > dir.size() || len < 34 || 33u + dir[o + 32] > len) break;
             const std::string name(reinterpret_cast<const char*>(&dir[o + 33]), dir[o + 32]);
             if (name.rfind("SYSTEM.CNF", 0) == 0) {
                 uint32_t flba = 0, fsize = 0;
@@ -211,6 +211,7 @@ bool disc_read_level_wad(int level, std::vector<std::byte>& out) {
     uint32_t low = UINT32_MAX, high = 0;
     for (const auto& r : lv->ranges) {
         if (r.second == 0) continue;
+        if (uint64_t(r.first) + r.second > 0x200000u) return false;  // (past a 4 GB image: a damaged level header)
         low = std::min(low, r.first);
         high = std::max(high, r.first + r.second);
     }

@@ -169,6 +169,7 @@ public:
 private:
     int row_ = -1, step_ = 0;
     double waited_ = 0.0;
+    double release_waited_ = 0.0;  // (how long the end's wait for everything let go has lasted)
     Device device_ = Device::kPad;
     bool armed_ = false, releasing_ = false;
     float mouse_x_ = 0.0f, mouse_y_ = 0.0f;

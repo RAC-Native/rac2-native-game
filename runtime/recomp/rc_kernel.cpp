@@ -194,6 +194,10 @@ void run_handlers(std::map<int, std::vector<Handler>>& m, uint32_t mask, int cau
     if (it == m.end()) return;
     const std::vector<Handler> hs = it->second;  // (a handler may remove itself)
     for (const Handler& h : hs) {
+        if (K().handler_depth >= 4) {  // (run_handler refuses: no context of it to read)
+            run_handler(h.fn, h.gp, static_cast<uint32_t>(cause), h.arg, 0);
+            break;
+        }
         run_handler(h.fn, h.gp, static_cast<uint32_t>(cause), h.arg, 0);
         // (a negative return stops the chain)
         if (static_cast<int32_t>(K().handler_ctx[K().handler_depth].gpr[2].lo) < 0) break;

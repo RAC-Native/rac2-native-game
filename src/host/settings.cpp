@@ -8,8 +8,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 
 namespace rac2::host {
+
+namespace {
+
+// A setting's number: strtol's, clamped (atoi's overflow is undefined, and the nearest-value searches subtract it).
+int num(const char* value) {
+    const long v = std::strtol(value, nullptr, 10);
+    return static_cast<int>(std::clamp(v, -1000000L, 1000000L));
+}
+
+}  // namespace
 
 std::string Settings::path() {
     char* dir = SDL_GetPrefPath(nullptr, "rac2-native");
@@ -31,40 +43,40 @@ void Settings::load() {
         *eq = '\0';
         char* value = eq + 1;
         value[std::strcspn(value, "\r\n")] = '\0';
-        if (std::strcmp(line, "aa") == 0) aa = std::clamp(std::atoi(value), 0, 1);
-        else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(std::atoi(value), 0, 1);
-        else if (std::strcmp(line, "hud") == 0) hud = std::clamp(std::atoi(value), 0, 3);
-        else if (std::strcmp(line, "screen") == 0) aspect = std::atoi(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
-        else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(std::atoi(value), 0, 2);
-        else if (std::strcmp(line, "fit") == 0) fit = std::clamp(std::atoi(value), 0, 1);
+        if (std::strcmp(line, "aa") == 0) aa = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "hud") == 0) hud = std::clamp(num(value), 0, 3);
+        else if (std::strcmp(line, "screen") == 0) aspect = num(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
+        else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(num(value), 0, 2);
+        else if (std::strcmp(line, "fit") == 0) fit = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fov") == 0) {  // (percent: the nearest of kFovs)
-            const int pc = std::atoi(value);
+            const int pc = num(value);
             for (int i = 0; i < kFovCount; ++i)
                 if (std::abs(kFovs[i] - pc) < std::abs(kFovs[fov] - pc)) fov = i;
         }
         else if (std::strcmp(line, "lod") == 0) {  // (the slider's value: the nearest of kLods)
-            const int v = std::atoi(value);
+            const int v = num(value);
             for (int i = 0; i < kLodCount; ++i)
                 if (std::abs(kLods[i] - v) < std::abs(kLods[lod] - v)) lod = i;
         }
         else if (std::strcmp(line, "game_speed") == 0) {  // (percent: the nearest of kGameSpeeds)
-            const int pc = std::atoi(value);
+            const int pc = num(value);
             game_speed = 0;
             for (int i = 0; i < kGameSpeedCount; ++i)
                 if (std::abs(kGameSpeeds[i] - pc) < std::abs(kGameSpeeds[game_speed] - pc)) game_speed = i;
         }
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
-        else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(std::atoi(value), 0, 1);
+        else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "ambient_occlusion") == 0) {
-            ao = std::clamp(std::atoi(value), 0, 2);
+            ao = std::clamp(num(value), 0, 2);
             has_ao = true;
         }
         else if (std::strcmp(line, "graphics") == 0) {
-            graphics = std::clamp(std::atoi(value), 0, 1);
+            graphics = std::clamp(num(value), 0, 1);
             has_graphics = true;
         }
         else if (std::strcmp(line, "ao_intensity") == 0) {  // (percent: the nearest of kAoIntensities)
-            const int pc = std::atoi(value);
+            const int pc = num(value);
             ao_intensity = 0;
             for (int i = 0; i < 5; ++i)
                 if (std::abs(kAoIntensities[i] - pc) < std::abs(kAoIntensities[ao_intensity] - pc)) ao_intensity = i;
@@ -72,7 +84,7 @@ void Settings::load() {
         else if (std::strcmp(line, "renderer") == 0) renderer = 1;  // (the MRP's: a file from when Options > Display offered the GS replica
                                                                      // starts on the MRP's -- the replica is the debug tools' now)
         else if (std::strcmp(line, "render_scale") == 0) {
-            const int pc = std::atoi(value);
+            const int pc = num(value);
             for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)
                 if (kRenderScales[i] == pc) render_scale = i;
         } else if (std::strcmp(line, "window") == 0) {
@@ -82,9 +94,9 @@ void Settings::load() {
                 for (int i = 0; i < kSizeCount; ++i)
                     if (kSizes[i].w == w && kSizes[i].h == h) window_size = i;
         }
-        else if (std::strcmp(line, "fullscreen") == 0) fullscreen = std::clamp(std::atoi(value), 0, 1);
-        else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(std::atoi(value), 0, 1);
-        else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(std::atoi(value), 0, 5);
+        else if (std::strcmp(line, "fullscreen") == 0) fullscreen = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(num(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
         else if (std::strcmp(line, "gpu_name") == 0) gpu_name = value;
         else if (std::strcmp(line, "gpu_uuid") == 0) gpu_uuid = value;
@@ -100,7 +112,8 @@ void Settings::load() {
 
 bool Settings::save() const {
     const std::string p = path();
-    std::FILE* f = p.empty() ? nullptr : std::fopen(p.c_str(), "w");
+    const std::string tmp = p + ".tmp";  // (through a temporary file: a full disk or a crash never leaves it half written)
+    std::FILE* f = p.empty() ? nullptr : std::fopen(tmp.c_str(), "w");
     if (f == nullptr) {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", p.empty() ? SDL_GetError() : p.c_str());
         return false;
@@ -114,7 +127,19 @@ bool Settings::save() const {
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
-    std::fclose(f);
+    const bool written = std::ferror(f) == 0;
+    if (std::fclose(f) != 0 || !written) {
+        std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", tmp.c_str());
+        std::remove(tmp.c_str());
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, p, ec);  // (replaces the old file, on Windows too)
+    if (ec) {
+        std::fprintf(stderr, "rac2-native: the settings could not be written (%s: %s)\n", p.c_str(), ec.message().c_str());
+        std::remove(tmp.c_str());
+        return false;
+    }
     return true;
 }
 

@@ -126,6 +126,7 @@ struct GamePictures {
         wr<uint32_t>(end_tag + 4, at);
     }
     void show(Ctx& c, const std::vector<uint8_t>& rgba, int w, int h) {
+        if (w <= 0 || h <= 0 || rgba.size() < static_cast<size_t>(w) * h * 4) return;  // (a picture smaller than the header said)
         const int mw = w / 16, mh = h / 16;
         uint8_t* pic = ee_detail::g_ram + (buf & 0x01ffffffu);
         for (int x = 0; x < mw; ++x)

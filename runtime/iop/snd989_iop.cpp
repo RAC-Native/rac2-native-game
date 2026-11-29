@@ -50,6 +50,7 @@ float g_snd989_gain = 1.0f;
 bool g_snd989_trace = std::getenv("RAC2_SND_TRACE") != nullptr;
 
 namespace {
+constexpr uint64_t kMaxBankBytes = 16u * 1024 * 1024;  // (well past the IOP's and the SPU's 2 MB: a bank header asking for more is damaged)
 constexpr uint32_t CMD_SERVER = 0x123456, LOADER_SERVER = 0x123457;
 constexpr int kArgWords = 16;  // (the longest command, 0x2c, has 7)
 
@@ -393,15 +394,15 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, u
             const uint32_t o = off % 2048;
             uint32_t chunks = 0;
             std::memcpy(&chunks, &head[o + 4], 4);
-            uint32_t end = 8 + chunks * 8;
+            uint64_t end = 8 + uint64_t(chunks) * 8;
             for (uint32_t i = 0; i < chunks && i < 8 && o + 16 + i * 8 <= head.size(); ++i) {
                 uint32_t co = 0, cs = 0;
                 std::memcpy(&co, &head[o + 8 + i * 8], 4);
                 std::memcpy(&cs, &head[o + 12 + i * 8], 4);
-                end = std::max(end, co + cs);
+                end = std::max(end, uint64_t(co) + cs);
             }
-            std::vector<u8> all(((o + end + 2047) / 2048) * 2048);
-            if (disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data())) {
+            std::vector<u8> all(end <= kMaxBankBytes ? ((o + end + 2047) / 2048) * 2048 : 0);  // (a damaged header: none)
+            if (!all.empty() && disc_read(lsn + off / 2048, static_cast<uint32_t>(all.size() / 2048), all.data())) {
                 std::vector<u8> d(all.begin() + o, all.begin() + o + end);
                 handle = bank_load(d, "sector", lsn);
             }
@@ -409,11 +410,12 @@ void loader_server(uint32_t fno, uint32_t send, uint32_t ssize, uint32_t recv, u
     } else if (fno == 0x57) {
         const uint32_t addr = word(send);
         const uint32_t chunks = word(addr + 4);
-        uint32_t end = 8 + chunks * 8;
-        for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, word(addr + 8 + i * 8) + word(addr + 12 + i * 8));
+        uint64_t end = 8 + uint64_t(chunks) * 8;
+        for (uint32_t i = 0; i < chunks && i < 8; ++i) end = std::max(end, uint64_t(word(addr + 8 + i * 8)) + word(addr + 12 + i * 8));
+        if (end > kMaxBankBytes) end = 0;  // (a damaged header: no bank)
         std::vector<u8> d(end);
         for (uint32_t i = 0; i < end; ++i) d[i] = ee_read<uint8_t>(addr + i);
-        handle = bank_load(d, "EE", addr);
+        handle = d.empty() ? 0 : bank_load(d, "EE", addr);
     } else if (fno == 0x59) {  // snd_BankLoadFromIOP: the bank the EE put in IOP memory by SIF DMA (a weapon's, as it is equipped)
         const uint32_t addr = word(send);
         const uint8_t* ram = iop_ram();

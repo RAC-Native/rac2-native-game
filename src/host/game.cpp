@@ -44,6 +44,8 @@ namespace rac2::host {
 
 namespace {
 
+constexpr std::uint64_t kElfRamSize = 64ull * 1024 * 1024;  // (runtime/kernel/ee_memory.cpp's RAM_SIZE: the EE's RAM as built)
+
 std::uint32_t rd32(const std::vector<std::uint8_t>& b, std::size_t o) {
     std::uint32_t v;
     std::memcpy(&v, b.data() + o, 4);
@@ -72,11 +74,30 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
         error = "no boot ELF on the disc";
         return false;
     }
-    init_memory();
-    std::uint8_t* ram = ee_detail::g_ram;
+    // The ELF's header and segments checked against the file and the EE's RAM first (a damaged or wrong image is an
+    // error, not a write outside RAM).
+    if (elf.size() < 0x34 || std::memcmp(elf.data(), "\x7f" "ELF", 4) != 0 || elf[4] != 1 /*ELFCLASS32*/) {
+        error = "the disc's boot program (" + name + ") is not a PS2 ELF";
+        return false;
+    }
     const std::uint32_t entry = rd32(elf, 0x18), phoff = rd32(elf, 0x1c);
     std::uint16_t phnum;
     std::memcpy(&phnum, elf.data() + 0x2c, 2);
+    if (std::uint64_t(phoff) + 32ull * phnum > elf.size()) {
+        error = "the disc's boot program (" + name + ") is damaged";
+        return false;
+    }
+    for (std::uint32_t i = 0; i < phnum; ++i) {
+        const std::size_t ph = phoff + 32u * i;
+        if (rd32(elf, ph) != 1) continue;
+        const std::uint64_t off = rd32(elf, ph + 4), vaddr = rd32(elf, ph + 8), filesz = rd32(elf, ph + 16), memsz = rd32(elf, ph + 20);
+        if (off + filesz > elf.size() || filesz > memsz || vaddr + memsz > kElfRamSize) {
+            error = "the disc's boot program (" + name + ") is damaged";
+            return false;
+        }
+    }
+    init_memory();
+    std::uint8_t* ram = ee_detail::g_ram;
     for (std::uint32_t i = 0; i < phnum; ++i) {
         const std::size_t ph = phoff + 32u * i;
         if (rd32(elf, ph) != 1) continue;  // PT_LOAD

@@ -987,6 +987,13 @@ int run(const Options& opt) {
                 }
                 if (!running) break;
                 if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+#ifdef RAC2_HAVE_GAME
+                    if (game) {  // (the game runs on: nothing held, or a key held at Alt-Tab stays held while minimized)
+                        rc::PadState idle{};
+                        idle.connected = true;
+                        game->set_pad(idle);
+                    }
+#endif
                     SDL_Delay(16);  // nothing to present into; do not spin
                     continue;
                 }
