@@ -807,9 +807,20 @@ void Gs::squeeze_2d_(Primitive& p) {
     }
     // a HUD element anchored to a side: moved toward it, by whole pixels of the frame (as sharp)
     float dx = 0.0f;
-    if (hud_side_ == 1 || hud_side_ == 2) {
+    uint8_t side = hud_side_;
+    if (side == 4) {  // (the ship's HUD, tools/recomp/fixes.py _ship_hud) each primitive's side from its place in the 4:3 frame
+        const float fx = w / 512.0f, fy = static_cast<float>(rows) / 448.0f;
+        // the top bar: its corners' boxes with their wings, cut where a wing meets the shield's frame (x 147, 365); the frame stays
+        if (bottom <= 80.0f * fy)
+            side = lo < 146.0f * fx && hi <= 170.0f * fx ? 1 : hi > 366.0f * fx && lo >= 342.0f * fx ? 2 : 0;
+        else if (top >= 260.0f * fy)  // the bottom: the enemy and wave panels at the left, the radar at the right
+            side = hi <= 256.0f * fx ? 1 : lo >= 256.0f * fx ? 2 : 0;
+        else
+            side = 0;  // (the middle: the reticle, the messages)
+    }
+    if (side == 1 || side == 2) {
         const float widen = std::min(g_hud_widen.load(std::memory_order_relaxed), k);
-        dx = std::round(c * (widen - 1.0f) * inv) * (hud_side_ == 1 ? -1.0f : 1.0f);
+        dx = std::round(c * (widen - 1.0f) * inv) * (side == 1 ? -1.0f : 1.0f);
     }
     for (Vertex& v : p.v) v.x = c + (v.x - c) * inv + dx;
     // its scissor with it, when narrower than the screen (a panel's text clipped to the panel)

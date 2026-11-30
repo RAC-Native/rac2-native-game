@@ -537,6 +537,43 @@ def _traces(image, log):
             log("trace: %s" % addr)
 
 
+# The ship's HUD in the space battles (Feltzin, Hrugis, Gorn, Wupash: level05 0x41df58, level10 0x421790, level15 0x42e1b0, level25
+# 0x40d208): one function draws all of it -- the top bar (the ships' box, the shield, the weapon's box), the enemy and wave panels,
+# the radar -- not through the slots or the widgets. It is found by its icons: five calls of the icon draw (a0 the icon, a1 / a2 its
+# place, a3 / t0 its size: 30 x 30), at x 0x15 (the left box's) and 0x1ce (the right box's). A host call at its start and one at its
+# return note its packets as the ship's HUD (side 4): the GS replica moves each of its primitives by its own place
+# (runtime/gs/gs_emu.cpp, Gs::squeeze_2d_).
+def _ship_hud(image, seg_words, log):
+    n = 0
+    cur = None
+    for seg, words in seg_words:
+        starts = [i for i, w in enumerate(words) if w >> 16 == 0x27BD and w & 0x8000]  # addiu sp,sp,-n
+        for si, start in enumerate(starts):
+            end = starts[si + 1] if si + 1 < len(starts) else len(words)
+            body = words[start:end]
+            if 0x240501CE not in body or 0x24050015 not in body:  # li a1,0x1ce; li a1,0x15
+                continue
+            calls = {}
+            for w in body:
+                if w >> 26 == 0x03:
+                    calls[w] = calls.get(w, 0) + 1
+            if 5 not in calls.values():  # (the icon draw)
+                continue
+            frame = 0x10000 - (words[start] & 0xFFFF)
+            rets = [i for i in range(start, end - 1) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame]
+            if len(rets) != 1:
+                raise SystemExit("fixes: the ship's HUD at %08x: %d returns" % (seg.addr + start * 4, len(rets)))
+            cur = cur or _hud_cursor(seg_words)
+            if cur is None:
+                raise SystemExit("fixes: the ship's HUD at %08x: the packet cursor not found" % (seg.addr + start * 4))
+            for a, call in ((start, "rc::hud_element_in(c, 0x%08xu, 4u);" % cur), (rets[0], "rc::hud_element_out(c, 0x%08xu);" % cur)):
+                addr = seg.addr + a * 4
+                image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+            n += 1
+            log("ship's HUD: %08x hooked (the packet cursor %08x)" % (seg.addr + start * 4, cur))
+    return n
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -550,6 +587,7 @@ def apply(image, log=print):
     _render_window(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _ship_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))

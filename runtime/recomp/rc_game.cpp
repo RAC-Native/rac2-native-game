@@ -682,7 +682,7 @@ void set_view_fov(float scale) {
 namespace {
 struct HudNote {
     uint32_t first, end;
-    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is)
+    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is), 4 by place (the ship's HUD, fixes.py _ship_hud)
     uint64_t vsync;
 };
 std::vector<HudNote> g_hud_notes;
@@ -811,7 +811,7 @@ uint8_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     uint8_t side = 0;
     for (const HudNote& n : g_hud_notes) {
         mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);
-        if (a >= n.first && a < n.end && side != 1 && side != 2) side = n.side;
+        if (a >= n.first && a < n.end && (side == 0 || side == 3)) side = n.side;
     }
     return side;
 }
