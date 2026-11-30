@@ -210,7 +210,12 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         return 0;
     case 0x01: {
         const uint32_t port = r32(s + 4), area = r32(s + 0x1c);
-        if (port != 0) return kNoCard;
+        if (port != 0) {  // no card: its type, free space and format 0 (the area is shared: else slot 1's were read again,
+            w32(area + 0, 0);  // and the Gadgetron vendor on Barlow asked slot 2 for RC1's saves every 25 vsyncs, its
+            w32(area + 4, 0);  // "No RC1 save data found." over the weapons' names)
+            w32(area + 0x90, 0);
+            return kNoCard;
+        }
         std::error_code ec;
         fs::create_directories(card_root(port), ec);
         w32(area + 0, 2);  // a PS2 memory card
