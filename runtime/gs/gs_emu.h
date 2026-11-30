@@ -123,8 +123,12 @@ public:
     // Host (rc::hud_side_at, in the GIF data's order): the primitives that follow belong to a HUD element anchored to the
     // frame's left (1) or right (2) side, moved toward the wide picture's side (set_hud_widen); to the HUD where it is
     // (3: narrowed with the 2D whatever their depth test, as the HUD's 3D models); to the ship's HUD in the space battles (4: each
-    // primitive to the side its place in the 4:3 frame says, Gs::squeeze_2d_); or to no HUD element (0)
-    void set_hud_side(uint8_t side) { hud_side_ = side; }
+    // primitive to the side its place in the 4:3 frame says, Gs::squeeze_2d_); to a lock-on box (5: narrowed about its middle, x on
+    // the 512-wide screen in sixteenths above the low byte); or to no HUD element (0). `mark`: rc::hud_mark_at's
+    void set_hud_side(uint32_t mark) {
+        hud_side_ = static_cast<uint8_t>(mark & 0xff);
+        hud_middle_ = static_cast<float>(mark >> 8) / 16.0f;
+    }
     // Host (the MRP's effects, mrp/fx_native.h, in the GIF data's order): the primitives that follow are effect producer `kind`'s
     // (Primitive::fx; 0 none). A producer whose primitives are the world's (mrp::fx_world) is not narrowed with the 2D
     void set_fx_kind(uint8_t kind) { fx_now_ = kind; }
@@ -421,6 +425,7 @@ private:
     uint32_t vif_cl_ = 1, vif_wl_ = 1;
     bool vu_kick_ = false;    // the GIF data being read comes from the VU1 (path 1)
     uint8_t hud_side_ = 0;    // (set_hud_side)
+    float hud_middle_ = 0.0f;  // (set_hud_side: a lock-on box's middle, x on the 512-wide screen)
     GifReader* reader_ = nullptr;  // (set_gif_reader)
     int reader_mode_ = 0;
     bool reading_gif_ = false;     // (inside gif(): its register writes are the data's)

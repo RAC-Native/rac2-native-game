@@ -718,7 +718,7 @@ void Gs::squeeze_2d(Primitive& p) {
 
 void Gs::squeeze_2d_(Primitive& p) {
     // (an effect producer's primitive, the world's: projected in the frame's widened view, where the game put it -- mrp/fx_native.h)
-    if (mrp::fx_world(fx_now_) && mrp::fx_native_on()) return;
+    if (mrp::fx_world(fx_now_) && mrp::fx_native_on() && hud_side_ != 5) return;  // (a lock-on box: the HUD's)
     const float k = g_hud_squeeze.load(std::memory_order_relaxed);
     if (k <= 1.0001f || (p.v.empty() && p.type != 9 && p.type != 10)) return;
     const DrawState& s = p.st;
@@ -821,6 +821,9 @@ void Gs::squeeze_2d_(Primitive& p) {
     if (side == 1 || side == 2) {
         const float widen = std::min(g_hud_widen.load(std::memory_order_relaxed), k);
         dx = std::round(c * (widen - 1.0f) * inv) * (side == 1 ? -1.0f : 1.0f);
+    } else if (side == 5) {  // a lock-on box: narrowed about its middle -- where the game put it, its shape kept
+        const float cp = hud_middle_ * w / 512.0f;
+        dx = cp - c - (cp - c) * inv;
     }
     for (Vertex& v : p.v) v.x = c + (v.x - c) * inv + dx;
     // its scissor with it, when narrower than the screen (a panel's text clipped to the panel)

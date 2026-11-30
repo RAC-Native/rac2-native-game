@@ -682,7 +682,9 @@ void set_view_fov(float scale) {
 namespace {
 struct HudNote {
     uint32_t first, end;
-    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is), 4 by place (the ship's HUD, fixes.py _ship_hud)
+    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is), 4 by place (the ship's HUD, fixes.py _ship_hud), 5 about
+                   // its middle (a lock-on box, fixes.py _lock_box)
+    uint16_t middle;  // (side 5) the box's middle, x on the 512-wide screen in sixteenths
     uint64_t vsync;
 };
 std::vector<HudNote> g_hud_notes;
@@ -695,6 +697,7 @@ mrp::MarkCache g_hud_cache;
 struct HudOpen {
     uint8_t side;
     uint32_t at;
+    uint16_t middle;
 };
 std::vector<HudOpen> g_hud_open;
 bool hud_wide() {
@@ -706,23 +709,23 @@ bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f /
 // 18.5; health in the middle stays). The bounds are tight: the Load Game page's first slot frame is at 87, 74, the weapons
 // page's first icon at 34 .. 50, 59 .. 77.
 uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 40.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
-void hud_note(uint32_t first, uint32_t end, uint8_t side) {
+void hud_note(uint32_t first, uint32_t end, uint8_t side, uint16_t middle = 0) {
     const uint64_t now = kernel_vsyncs();
     ++g_hud_gen;
-    if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side)
+    if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side && g_hud_notes.back().middle == middle)
         g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
     else
-        g_hud_notes.push_back({first, end, side, now});
+        g_hud_notes.push_back({first, end, side, middle, now});
     g_hud_pages.add(first, end);
 }
-void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, float y = 0) {
+void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, float y = 0, uint16_t middle = 0) {
     static const bool log = std::getenv("RAC2_HUD_LOG") != nullptr;  // (testing) each element with a side
     if (log && c != nullptr && side != 0)
         std::fprintf(stderr, "[hud] vsync %llu: side %u at %.1f, %.1f, ra %08x, depth %zu\n", static_cast<unsigned long long>(kernel_vsyncs()),
                      side, x, y, static_cast<uint32_t>(c->gpr[31].lo), g_hud_open.size());
     if (g_hud_open.size() >= 16) g_hud_open.clear();  // (unbalanced: never expected)
     const uint8_t parent = g_hud_open.empty() ? 0 : g_hud_open.back().side;
-    g_hud_open.push_back({parent != 0 ? parent : side, rd<uint32_t>(cursor) & 0x01ffffffu});
+    g_hud_open.push_back({parent != 0 && side != 5 ? parent : side, rd<uint32_t>(cursor) & 0x01ffffffu, middle});
 }
 void hud_end(uint32_t cursor) {
     if (g_hud_open.empty()) return;
@@ -730,7 +733,8 @@ void hud_end(uint32_t cursor) {
     g_hud_open.pop_back();
     const uint32_t end = rd<uint32_t>(cursor) & 0x01ffffffu;
     if (end <= o.at || end - o.at >= 0x100000u) return;
-    if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
+    if (o.side == 5) hud_note(o.at, end, 5, o.middle);  // (a lock-on box: its own, wherever it is drawn)
+    else if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
     else hud_note(o.at, end, 3);
 }
 }  // namespace
@@ -780,6 +784,16 @@ void hud_element_in(Ctx&, uint32_t cursor, uint32_t side) {
 }
 void hud_element_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
+// (fixes.py _lock_box) a lock-on box: four corners turned about its middle (f12, f13: its place on the 512-wide screen), drawn on
+// the 4:3 screen where the widened view puts the enemy -- its place right, its corners stretched with the 2D; noted with its middle,
+// the GS replica narrows its primitives about it (whatever the HUD option: a shape, not a place)
+void hud_lock_in(Ctx& c, uint32_t cursor) {
+    if (!view_wide()) return g_hud_open.clear();
+    const float x = std::clamp(c.fpr[12], 0.0f, 4095.0f);
+    hud_begin(5, cursor, &c, x, c.fpr[13], static_cast<uint16_t>(x * 16.0f));
+}
+void hud_lock_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+
 // the HUD's model draw (fixes.py _wide_hud), within a slot or a widget or not (the weapon's icon): its packets the HUD's,
 // in the 2D list and in the 3D one (the icons' models)
 namespace {
@@ -802,22 +816,22 @@ void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
 }
 
 namespace {
-// the scan (an address on a page the notes touch): the side of the notes covering `a` (a note with a side wins); `e` the range it
-// holds for (mrp/mark_cache.h)
-uint8_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
+// the scan (an address on a page the notes touch): the mark of the notes covering `a` (a note with a side wins), its side and
+// (side 5) its middle above (hud_mark_at); `e` the range it holds for (mrp/mark_cache.h)
+uint32_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     e.gen = g_hud_gen;
     e.check = 0;
     e.lo = 0, e.hi = 0x02000000u;
-    uint8_t side = 0;
+    uint32_t mark = 0;
     for (const HudNote& n : g_hud_notes) {
         mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);
-        if (a >= n.first && a < n.end && (side == 0 || side == 3)) side = n.side;
+        if (a >= n.first && a < n.end && ((mark & 0xff) == 0 || (mark & 0xff) == 3)) mark = n.side | static_cast<uint32_t>(n.middle) << 8;
     }
-    return side;
+    return mark;
 }
 }  // namespace
 
-uint8_t hud_side_at(uint32_t a) {
+uint32_t hud_mark_at(uint32_t a) {
     if (g_hud_notes.empty()) return 0;
     const uint64_t now = kernel_vsyncs();
     if (g_hud_notes.front().vsync + 2 < now) {
@@ -834,12 +848,12 @@ uint8_t hud_side_at(uint32_t a) {
             mrp::MarkCache::Entry e;
             mrp::marks_check(0, hud_scan(a, e) == c->val);
         }
-        return static_cast<uint8_t>(c->val);
+        return c->val;
     }
     mrp::MarkCache::Entry e;
     e.val = hud_scan(a, e);
     g_hud_cache.put(e);
-    return static_cast<uint8_t>(e.val);
+    return e.val;
 }
 
 void trace_call(Ctx& c, uint32_t addr) {

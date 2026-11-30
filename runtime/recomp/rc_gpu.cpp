@@ -1892,7 +1892,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kHud) {
-        gs.set_hud_side(static_cast<uint8_t>(start));
+        gs.set_hud_side(start);
         return;
     }
     if (k == Stage::kFx) {  // (an effect producer's data begins, its kind; 0 ends: mrp/fx_native.h)
@@ -2553,11 +2553,11 @@ std::vector<uint8_t> g_buf;
 
 // The HUD's side elements (rc::hud_side_at): the side of the data the DMA hands on, told to the GS replica when it
 // changes, in the data's order (through the stages)
-uint8_t g_hud_side_sent = 0;
+uint32_t g_hud_side_sent = 0;
 void hud_mark(const uint8_t* data) {
     const uint8_t* ram = ee_detail::g_ram;
-    uint8_t side = data >= ram && data < ram + 0x2000000 ? hud_side_at(static_cast<uint32_t>(data - ram)) : 0;
-    if (side == 0 && hw_dma_tag() != 0) side = hud_side_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    uint32_t side = data >= ram && data < ram + 0x2000000 ? hud_mark_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (side == 0 && hw_dma_tag() != 0) side = hud_mark_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
     if (side == g_hud_side_sent) return;
     g_hud_side_sent = side;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kHud, nullptr, 0, side);

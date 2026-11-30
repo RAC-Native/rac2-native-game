@@ -22,9 +22,10 @@ void set_view_fov(float scale);
 // elements are anchored to, centred in the picture and never wider than it (0 or 4:3: the original, in the 4:3 middle;
 // a huge value: the picture's whole width).
 void set_hud_aspect(float aspect);
-// (the DMA's sinks, the game thread) the side the HUD element whose packets are at EE address `a` is anchored to:
-// 1 left, 2 right, 3 the HUD's where it is, 0 not the HUD's
-uint8_t hud_side_at(uint32_t a);
+// (the DMA's sinks, the game thread) the mark of the HUD element whose packets are at EE address `a`: its side in the low byte
+// (1 left, 2 right, 3 the HUD's where it is, 4 by its primitives' places -- the ship's HUD --, 5 narrowed about its middle -- a
+// lock-on box --, 0 not the HUD's), a lock-on box's middle above it (x on the 512-wide screen, in sixteenths); gs::Gs::set_hud_side
+uint32_t hud_mark_at(uint32_t a);
 
 }  // namespace rac2::rc
 

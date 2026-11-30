@@ -574,6 +574,42 @@ def _ship_hud(image, seg_words, log):
     return n
 
 
+# A lock-on box (the ship's, in the space battles and the orbits: level05 0x444df8, level10 0x446bf8, level15 0x451790, level22,
+# level23, level25): four corners turned about its middle (f12, f13), the reticle's texture (`li a0,0x3f`, 0x41 on level 20) drawn
+# four times by one corner draw (`li a0,0x3f; li a1,0x3f` before each). Drawn on the 4:3 screen at the widened view's place of the
+# enemy, depth tested as the world: the 2D's narrowing left it out, stretched. A host call at its start (its middle) and one at its
+# return note its packets: the GS replica narrows them about its middle (rc::hud_lock_in, Gs::squeeze_2d_).
+def _lock_box(image, seg_words, log):
+    n = 0
+    cur = None
+    for seg, words in seg_words:
+        starts = [i for i, w in enumerate(words) if w >> 16 == 0x27BD and w & 0x8000]  # addiu sp,sp,-n
+        for si, start in enumerate(starts):
+            end = starts[si + 1] if si + 1 < len(starts) else len(words)
+            body = words[start:end]
+            if body.count(0x2404003F) < 5 or body.count(0x2405003F) != 4:  # li a0,0x3f; li a1,0x3f
+                continue
+            calls = {}
+            for w in body:
+                if w >> 26 == 0x03:
+                    calls[w] = calls.get(w, 0) + 1
+            if 4 not in calls.values():  # (the corner draw)
+                continue
+            frame = 0x10000 - (words[start] & 0xFFFF)
+            rets = [i for i in range(start, end - 1) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame]
+            if len(rets) != 1:
+                raise SystemExit("fixes: the lock-on box at %08x: %d returns" % (seg.addr + start * 4, len(rets)))
+            cur = cur or _hud_cursor(seg_words)
+            if cur is None:
+                raise SystemExit("fixes: the lock-on box at %08x: the packet cursor not found" % (seg.addr + start * 4))
+            for a, call in ((start, "rc::hud_lock_in(c, 0x%08xu);" % cur), (rets[0], "rc::hud_lock_out(c, 0x%08xu);" % cur)):
+                addr = seg.addr + a * 4
+                image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+            n += 1
+            log("lock-on box: %08x hooked (the packet cursor %08x)" % (seg.addr + start * 4, cur))
+    return n
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -588,6 +624,7 @@ def apply(image, log=print):
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _ship_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _lock_box(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
