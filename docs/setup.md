@@ -20,7 +20,15 @@ changed since it last ran. The record is `assets/setup-state.json`. Nothing it m
 ### Your game disc, as an ISO image
 
 *Ratchet & Clank: Going Commando*, the North American disc (`SCUS-97268`, v1.01), as a plain `.iso` dump (not
-`.chd`, `.cso` or `.bin`/`.cue`). The European and Japanese discs are recognised but not supported yet.
+`.chd`, `.cso` or `.bin`/`.cue`). The European and Japanese discs are recognised but not supported yet to play; they can
+give the game their voices (below).
+
+### Other discs, for their voices (optional)
+
+The North American disc speaks English only. The European disc (`SCES-51607`) adds French, German, Spanish and Italian
+voices, the Japanese one (`SCPS-15056`) Japanese voices: Options > Language > Voice ([Language](languages.md)). Give them
+to the setup with `--data-disc <image>` (once per disc), or put them beside your game's image or in `assets/iso/`: the
+game finds them there by itself. The texts in the five European languages are on the North American disc already.
 
 ### The tools and libraries
 
@@ -54,6 +62,7 @@ job per core, but no more than one per GB of free memory (the generated code's l
 | | |
 |---|---|
 | `--iso <path>` | your disc image (the first time; later runs use the one remembered, or `RAC2_ISO`) |
+| `--data-disc <path>` | the European or Japanese disc, for its voices (kept in `assets/data-discs.txt`; again for the other) |
 | `--force` | translate the game's code again, even if it is up to date |
 | `-j N` | parallel jobs (the recompiler and the build) |
 | `--no-build` | skip the build |

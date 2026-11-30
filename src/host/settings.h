@@ -99,6 +99,17 @@ struct Settings {
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
+    // Options > Language (runtime/kernel/languages.h): the texts' language, kTextLanguages[text_language] (the game's byte:
+    // 0 English, 2 French, 3 German, 4 Spanish, 5 Italian), and the voices': 0 the same as the texts, else
+    // kVoiceLanguages[voice_language] (6 Japanese: ours). Kept as text_language=en .. / voice_language=same, en ..
+    int text_language = 0;
+    int voice_language = 0;
+    static constexpr int kTextLanguages[] = {0, 2, 3, 4, 5};
+    static constexpr int kTextLanguageCount = 5;
+    static constexpr int kVoiceLanguages[] = {-1, 0, 2, 3, 4, 5, 6};
+    static constexpr int kVoiceLanguageCount = 7;
+    int text_language_value() const { return kTextLanguages[text_language < 0 || text_language >= kTextLanguageCount ? 0 : text_language]; }
+    int voice_language_value() const { return kVoiceLanguages[voice_language < 0 || voice_language >= kVoiceLanguageCount ? 0 : voice_language]; }
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
     float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }

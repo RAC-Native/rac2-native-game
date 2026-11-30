@@ -1,5 +1,7 @@
 # Options > Display and Options > Graphics
 
+(The pause menu's other pages of ours: PC Controls, docs/controls.md, and Language, docs/languages.md.)
+
 Two pages of the game's own pause menu, after Camera in the Options list (`runtime/recomp/rc_menu.*`: the entries, the pages
 as copies of the Camera page, 4 rows shown at a time; `src/host/graphics_menu.*`: the rows), as rac1-native's two pages
 (its `src/game/enhance/graphics.cpp`, docs/settings.md "Graphics"). `rac2-boot` shows them with `RAC2_GRAPHICS_PAGE=1`, on

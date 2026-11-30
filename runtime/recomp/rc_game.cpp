@@ -1,4 +1,5 @@
 // The replaced game functions: see rc_game.h.
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_ops.h>
@@ -180,7 +181,10 @@ void play_movie(Ctx& c, const MoviePlayer& player) {
     const uint32_t lba = static_cast<uint32_t>(c.gpr[4].lo), bytes = static_cast<uint32_t>(c.gpr[5].lo);
     const int track = static_cast<int>(c.gpr[8].lo);
     static const bool off = std::getenv("RAC2_NO_MOVIES") != nullptr;
-    if (off || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track)) {
+    uint32_t s_lba = 0, s_bytes = 0;  // (the voices' language: another disc's sound, languages.h)
+    int s_track = 0;
+    if (!movie_voice(lba, s_lba, s_bytes, s_track)) s_bytes = 0;
+    if (off || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track, s_lba, s_bytes, s_track)) {
         std::fprintf(stderr, "[game] movie at sector %#x (%u bytes) skipped\n", lba, bytes);
         c.set32(2, 1);
         return;

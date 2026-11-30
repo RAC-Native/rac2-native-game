@@ -275,6 +275,7 @@ bool movie_hw_available() {
 struct Load {
     uint32_t lba = 0, bytes = 0;
     int track = 0;
+    bool video = true, sound = true;  // what is taken from this file (the sound from another PSS: movie_hw_open's sound_lba)
     std::vector<uint8_t> d;  // the file, read so far
     size_t got = 0;          // bytes read
     Demux dx;
@@ -285,6 +286,7 @@ struct Load {
     bool complete() const { return got >= bytes || !ok; }
 };
 Load g_load;
+Load g_sound;  // (the sound's own PSS, when another disc's: its sound only)
 // (The program's end during a movie: the loader stopped before g_load and the locks above go -- statics are destroyed
 // in the reverse order, and ~Movie would join it only after they had.)
 struct LoaderStop {
@@ -308,29 +310,31 @@ void load_step(Load& L, Movie& m) {
     const bool complete = L.complete();
     const size_t avail = std::min<size_t>(L.got, L.bytes);
     L.dx.step(L.d.data(), avail, complete,
-              [&m](const uint8_t* p, size_t n) {
+              [&m, &L](const uint8_t* p, size_t n) {
+                  if (!L.video) return;
                   const size_t at = m.video_len.load(std::memory_order_relaxed);
                   std::memcpy(m.video.data() + at, p, n);
                   m.video_len.store(at + n, std::memory_order_release);
               },
               [&L](int t, const uint8_t* p, size_t n) {
+                  if (!L.sound) return;
                   if (L.tracks.size() <= static_cast<size_t>(t)) L.tracks.resize(static_cast<size_t>(t) + 1);
                   L.tracks[static_cast<size_t>(t)].insert(L.tracks[static_cast<size_t>(t)].end(), p, p + n);
               });
     const bool all = complete && L.dx.ended;  // (the demux's end is the file's: every track is whole)
-    if (L.chosen < 0) {
+    if (L.sound && L.chosen < 0) {
         if (static_cast<size_t>(L.track) < L.tracks.size() && !L.tracks[static_cast<size_t>(L.track)].empty()) L.chosen = L.track;
         else if (all)
             for (size_t k = 0; L.chosen < 0 && k < L.tracks.size(); ++k)
                 if (!L.tracks[k].empty()) L.chosen = static_cast<int>(k);
     }
-    if (L.chosen >= 0)
+    if (L.sound && L.chosen >= 0)
         L.dec.step(L.tracks[static_cast<size_t>(L.chosen)], all, [&m](const int16_t* pcm, size_t frames) {
             std::scoped_lock lock(g_audio_lock);
             m.audio.insert(m.audio.end(), pcm, pcm + frames * 2);
         });
-    if (all) {
-        m.video_done.store(true, std::memory_order_release);
+    if (all && L.video) m.video_done.store(true, std::memory_order_release);
+    if (all && L.sound) {
         {
             std::scoped_lock lock(g_audio_lock);
             m.audio_done.store(true, std::memory_order_release);
@@ -347,10 +351,16 @@ void load_step(Load& L, Movie& m) {
 
 // orig: (host) the rest of the file (the worker thread)
 void load_rest(Movie& m) {
-    while (!m.stop.load(std::memory_order_relaxed) && !m.video_done.load(std::memory_order_relaxed)) load_step(g_load, m);
+    const bool apart = !g_load.sound;
+    while (!m.stop.load(std::memory_order_relaxed)) {
+        const bool video = !m.video_done.load(std::memory_order_relaxed), sound = apart && !m.audio_done.load(std::memory_order_relaxed);
+        if (!video && !sound) break;
+        if (video) load_step(g_load, m);
+        if (sound) load_step(g_sound, m);
+    }
 }
 
-bool movie_hw_open(uint32_t lba, uint32_t bytes, int track) {
+bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t sound_lba, uint32_t sound_bytes, int sound_track) {
     LoadProf prof_all("movie_hw_open");
     movie_hw_close();
     if (!movie_hw_available()) {
@@ -366,6 +376,15 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track) {
     L.track = track;
     L.d.resize((static_cast<size_t>(bytes) + 2047) / 2048 * 2048);
     if (L.d.empty()) return false;
+    g_sound = Load{};
+    if (sound_bytes != 0) {  // (the voices' language: another disc's PSS of the same cut, its sound only)
+        L.sound = false;
+        g_sound.lba = sound_lba;
+        g_sound.bytes = sound_bytes;
+        g_sound.track = sound_track;
+        g_sound.video = false;
+        g_sound.d.resize((static_cast<size_t>(sound_bytes) + 2047) / 2048 * 2048);
+    }
     m.video.resize(bytes);
     m.video_len.store(0);
     m.stop.store(false);
@@ -410,7 +429,7 @@ bool movie_hw_open(uint32_t lba, uint32_t bytes, int track) {
         std::scoped_lock lock(g_audio_lock);
         m.open = true;
     }
-    if (!m.video_done.load()) m.loader = std::thread([&m] { load_rest(m); });
+    if (!m.video_done.load() || (!L.sound && !m.audio_done.load())) m.loader = std::thread([&m] { load_rest(m); });
     std::printf("[movie] sector %u, %u bytes: %d x %d, %.2f fps (the rest read as it plays)\n", lba, bytes, m.width, m.height, m.fps);
     return true;
 }

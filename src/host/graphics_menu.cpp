@@ -1,6 +1,8 @@
 // See graphics_menu.h.
 #include "host/graphics_menu.h"
 
+#include <runtime/kernel/languages.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -69,6 +71,9 @@ std::string gpu_text(int v, const Lists& l) {
     return s;
 }
 
+const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
+const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
+
 const char* const kHelpDisplay = "Window and picture of the PC version.";
 const char* const kHelpGpu = "The GPU changes at the next start.";
 
@@ -110,6 +115,14 @@ const Option kGraphics[] = {
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
+// Options > Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
+// disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
+const Option kLanguage[] = {
+    {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},
+    {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
+};
+constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
+bool voice_offered(int v) { return v == 0 || voice_available(Settings::kVoiceLanguages[v]); }
 
 int option_hi(const Option& o, const Lists& l) {
     if (o.field == &Settings::monitor) return o.lo + std::max(static_cast<int>(l.monitors.size()), 1) - 1;
@@ -118,9 +131,12 @@ int option_hi(const Option& o, const Lists& l) {
 }
 
 // a page's rows: Graphics's only its switch when Original
-int page_rows(const Settings& s, int page) { return page == 0 ? kDisplayCount : s.graphics != 0 ? kGraphicsCount : 1; }
+int page_rows(const Settings& s, int page) {
+    return page == 0 ? kDisplayCount : page == 2 ? kLanguageCount : s.graphics != 0 ? kGraphicsCount : 1;
+}
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
+    if (page == 2) return i >= 0 && i < kLanguageCount ? &kLanguage[i] : nullptr;
     return i >= 0 && i < kGraphicsCount ? &kGraphics[i] : nullptr;
 }
 int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
@@ -139,7 +155,16 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
     }
     int& v = s.*o->field;
     const int hi = option_hi(*o, lists);
-    const int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
+    int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
+    if (o->field == &Settings::voice_language)  // (past the voices without their disc; none left that way: as it was)
+        while (!voice_offered(n)) {
+            const int m = dir == 0 ? (n >= hi ? o->lo : n + 1) : std::clamp(n + dir, o->lo, hi);
+            if (m == n) {
+                n = v;
+                break;
+            }
+            n = m;
+        }
     const bool changed = n != v;
     v = n;
     if (changed && o->field == &Settings::gpu) {  // (the device kept by its name and UUID; Automatic: both empty)
@@ -157,11 +182,19 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[0].help = kHelpDisplay;
     pages_[1].entry = "Graphics";
     pages_[1].help = "Original, or the PC version's additions.";
-    for (int p = 0; p < 2; ++p) {
+    pages_[2].entry = "Language";
+    pages_[2].help = "Text changes at the next load.";
+    pages_[0].row = &GraphicsMenu::row_fn<0>;
+    pages_[0].step = &GraphicsMenu::step_fn<0>;
+    pages_[0].count = &GraphicsMenu::count_fn<0>;
+    pages_[1].row = &GraphicsMenu::row_fn<1>;
+    pages_[1].step = &GraphicsMenu::step_fn<1>;
+    pages_[1].count = &GraphicsMenu::count_fn<1>;
+    pages_[2].row = &GraphicsMenu::row_fn<2>;
+    pages_[2].step = &GraphicsMenu::step_fn<2>;
+    pages_[2].count = &GraphicsMenu::count_fn<2>;
+    for (int p = 0; p < 3; ++p) {
         pages_[p].rows = page_rows(settings, p);
-        pages_[p].row = p == 0 ? &GraphicsMenu::row_fn<0> : &GraphicsMenu::row_fn<1>;
-        pages_[p].step = p == 0 ? &GraphicsMenu::step_fn<0> : &GraphicsMenu::step_fn<1>;
-        pages_[p].count = p == 0 ? &GraphicsMenu::count_fn<0> : &GraphicsMenu::count_fn<1>;
         pages_[p].user = this;
     }
 }
@@ -169,6 +202,7 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
 void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more) {
     std::vector<const rc::MenuPage*> pages = {&pages_[0], &pages_[1]};
     pages.insert(pages.end(), more.begin(), more.end());
+    pages.push_back(&pages_[2]);  // (Language, last)
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 

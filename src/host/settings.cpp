@@ -1,6 +1,8 @@
 // See settings.h.
 #include "host/settings.h"
 
+#include <runtime/kernel/languages.h>
+
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 
@@ -98,6 +100,15 @@ void Settings::load() {
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(num(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
+        else if (std::strcmp(line, "text_language") == 0) {
+            const int l = language_from_code(value);
+            for (int i = 0; i < kTextLanguageCount; ++i)
+                if (kTextLanguages[i] == l) text_language = i;
+        } else if (std::strcmp(line, "voice_language") == 0) {
+            const int l = language_from_code(value);
+            for (int i = 0; i < kVoiceLanguageCount; ++i)
+                if (kVoiceLanguages[i] == l) voice_language = i;
+        }
         else if (std::strcmp(line, "gpu_name") == 0) gpu_name = value;
         else if (std::strcmp(line, "gpu_uuid") == 0) gpu_uuid = value;
     }
@@ -127,6 +138,7 @@ bool Settings::save() const {
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
+    std::fprintf(f, "text_language=%s\nvoice_language=%s\n", language_code(text_language_value()), language_code(voice_language_value()));
     const bool written = std::ferror(f) == 0;
     if (std::fclose(f) != 0 || !written) {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", tmp.c_str());

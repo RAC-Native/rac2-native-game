@@ -25,6 +25,7 @@
 #include "host/progress.h"
 #include "render/gs_renderer.h"
 
+#include <runtime/kernel/languages.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
 #include <runtime/ipu/movie_hw.h>
@@ -754,6 +755,7 @@ int run(const Options& opt) {
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
             rc::set_hud_aspect(settings.hud_aspect());
+            languages_set(settings.text_language_value(), settings.voice_language_value());
 #endif
 
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
@@ -840,7 +842,7 @@ int run(const Options& opt) {
                 } else if (const std::filesystem::path d = platform::data_dir(); !d.empty()) {
                     progress_enable((d / "progress.json").string());
                 }
-                graphics_menu.attach({controls_menu.page()});  // (Options > Display, Graphics, PC Controls in the game's pause menu)
+                graphics_menu.attach({controls_menu.page()});  // (Options > Display, Graphics, PC Controls, Language in the game's pause menu)
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
                     status = 1;
@@ -1028,6 +1030,7 @@ int run(const Options& opt) {
                 rc::set_view_aspect(view_aspect);
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_hud_aspect(settings.hud_aspect());
+                languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)
                     static int applied = -1;
                     if (settings.lod_value() != applied && std::getenv("RAC2_LOD") == nullptr) game::set_lod(settings.lod_value());

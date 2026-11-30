@@ -1,0 +1,75 @@
+# Options > Language
+
+The pause menu's Options list has a Language page after PC Controls: **Text** and **Voice**, as rac1-native's Language page
+(its docs/settings.md "Language" and "Voice"). The code is `runtime/kernel/languages.{h,cpp}`; the rows are
+`src/host/graphics_menu.cpp`'s (`kLanguage`).
+
+| Row | Values | When |
+|---|---|---|
+| Text | English, French, German, Spanish, Italian | from the next load (a level's texts are chosen as it loads) |
+| Voice | Same as Text (the default), English, French, German, Spanish, Italian, Japanese | at once; a level's scenes from its next load |
+
+Voice offers only the languages it has a disc for: English always, French .. Italian with the European disc, Japanese
+with the Japanese one (the setup's `--data-disc`, below). "Same as Text" with no disc for the text's language speaks English.
+
+Kept in settings.ini as `text_language=en|fr|de|es|it` and `voice_language=same|en|fr|de|es|it|ja`. For one run (also
+`rac2-boot`): `RAC2_TEXT_LANGUAGE` and `RAC2_VOICE_LANGUAGE`, the same names; they win over the page.
+
+With English text and "Same as Text" the game is the original: nothing is written or rewritten.
+
+## What the game has
+
+The game has one language, a byte of the core: **0x1a7bb4** (0 US English, 1 UK English, 2 French, 3 German, 4 Spanish,
+5 Italian). The North American code reads it as the European does; the disc decides what there is to read.
+
+- **The texts**: every level's text block holds eight tables (US English, UK English, French, German, Spanish, Italian,
+  Japanese, Korean: an offset each, the first 0x20) and the North American disc fills the five European ones. The front
+  end's loader takes the byte's (front 0x26f180 / 0x26f330: the table at 0x1b1840, its count at 0x254ea4), each level's
+  the same in its own code. So the page writes the byte when a load starts: each read of the table of contents
+  (RC2.HDR, sector 1001: the boot's, and each level's header sectors).
+- **The voices**: the North American disc has the English only. The European disc (SCES-51607) has the five, the Japanese
+  (SCPS-15056) the Japanese in the English places. With the byte at 5 and the North American data alone, Aranos's first
+  scene stops at its first line (its Italian place empty).
+
+## Where the voices are read
+
+All in the table of contents, RC2.HDR (sector 1001, 0x63b7c bytes; kept in the EE at 0x14b540): the global WADs' headers
+one after the other (`{size, sector, ...}`: MPEG, MISC, HUD, BONUS, AUDIO at +0x2620, SPACE at +0x3e20, SCENE, GADGET,
+ARMOR), then from +0x4ff8 the levels' table (0x18 bytes each), whose header sectors are inside RC2.HDR too.
+
+| Header | The voices |
+|---|---|
+| a level's SCENE WAD (0x137c bytes) | 15 records of 83 words from word 2: a scene's voice for the language L at its word 2 L (sectors from the WAD's start; one VAG, the scene's whole line), its data from word 12 (the same in every language) |
+| SPACE.WAD (0xba8) | the ship's flights: 8 records the same, from word 22 (its words 686 .. are the landing's sounds: the same on every disc) |
+| AUDIO.WAD (0x1800) | the dialogue in play (Clank, the vendors, the radio): five blocks of 256 lines from word 256, the block `lang < 2 ? 0 : lang - 1` |
+| MPEG.WAD (0x328) | the movies: `{sector, bytes, subtitles' sector, bytes}` from word 4; the game asks the PSS's sound track by the byte (the European PSS carry 0, 2, 3, 4, 5) |
+
+The other headers (MISC, HUD, BONUS, SCENE, GADGET, ARMOR) are the same on the North American and European discs.
+
+## How
+
+- **The data discs** are read as sectors past the game's disc: the European from **0x200000**, the Japanese from
+  **0x400000** (`kPalBase`, `kJaBase`; the game's disc is under 4 GB). The disc's readers (rc_iop's cdvd and fileio,
+  the kernel's `disc_read`: the sound streams, the movies) read those from the data disc's image.
+- **The voice's places**: as RC2.HDR's sectors are read, every language's place in the SCENE, SPACE and AUDIO headers
+  is written with the voice language's: the data disc's sector, as a sector from the game disc's WAD (32-bit, it wraps
+  as the game adds it). A line the voice language lacks keeps the English; a line the game's disc lacks is not added.
+  So the text's language and the voice's are apart: whatever language the game asks, it gets the voice's.
+- **A change in play**: the copies already in the EE (RC2.HDR's AUDIO and SPACE, the level's SCENE header) are found by
+  their first words and written again at the game's next pad poll (`languages_frame`).
+- **The movies**: the pictures are the game's disc's; the sound is the data disc's movie of the same cut (at its place
+  or one off: the North American disc has one more, its 43rd, 108 s, not on the others), when its sound is as long
+  within a second (the Japanese lines are up to 0.5 s longer or shorter), its track the voice's (`movie_hw_open`'s
+  `sound_lba`). Otherwise the movie's own sound.
+- Not taken: the Japanese disc's levels' sound banks (AUDIOn.WAD, about 0.3 MB larger: Ratchet's efforts, as on
+  rac1-native's Japanese disc).
+
+## Checking it
+
+`RAC2_DISC_LOG=1` says each read's first sector and count (`[disc] <lba> <sectors>`; a stream's sector-by-sector
+reads once per run of sectors). The scripted run (`tools/test/pad_scripted_run.txt`) with `RAC2_TEXT_LANGUAGE=it`: Aranos's
+first scene plays its line from sector 0x3022ee (the European disc's Italian VAG) and goes on; without the European
+disc, from 0x13c880 (the English). `RAC2_VOICE_LANGUAGE=ja`: from 0x52fde0 ("speech0_j"). `RAC2_MOVIES=1` with
+`RAC2_VOICE_LANGUAGE=it`: `[lang] movie 33: the it voices' movie 33 (23.40 s against 23.40 s)`. The page:
+`RAC2_GRAPHICS_PAGE=1`, `RAC2_WARP=1`, Start at 3,600, five downs and cross (Options), nine downs and cross (Language).
+The tours with neither variable are the golden traces.

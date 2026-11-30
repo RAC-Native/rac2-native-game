@@ -1,4 +1,5 @@
 // See rc_pad.h.
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -50,6 +51,7 @@ void get_act_profile(Ctx& c) {
 
 // 0x128a50 Read(socket, out): 18 bytes
 void read_pad(Ctx& c) {
+    languages_frame();  // (a voice language changed: its places in the EE's copies)
     if (GameHook h = g_game_hook.load(std::memory_order_acquire); h != nullptr) h(c);
     const int p = port_of(arg(c, 0));
     if (p < 0 || !g_pad[p].connected) {

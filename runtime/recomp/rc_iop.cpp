@@ -7,6 +7,7 @@
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/stash_iop.h>
 #include <runtime/kernel/disc.h>
+#include <runtime/kernel/languages.h>
 #include <runtime/sif/sif_rpc.h>
 
 #include <formats/iso9660.h>
@@ -95,7 +96,14 @@ void warp_toc(uint32_t lba, uint32_t sectors, uint32_t ee) {
 // Sectors from the disc into EE memory. False past the end of the image.
 bool disc_to_ee(uint32_t lba, uint32_t sectors, uint32_t ee) {
     std::vector<uint8_t> buf;
-    if (g_iso == nullptr || !g_iso->read(lba, static_cast<uint64_t>(sectors) * formats::kSector, buf)) return false;
+    disc_log_read(lba, sectors);
+    if (data_disc_sector(lba)) {
+        buf.resize(static_cast<size_t>(sectors) * formats::kSector);
+        if (!data_disc_read(lba, sectors, buf.data())) return false;
+    } else {
+        if (g_iso == nullptr || !g_iso->read(lba, static_cast<uint64_t>(sectors) * formats::kSector, buf)) return false;
+        languages_after_read(lba, buf.size(), buf.data());
+    }
     const uint32_t a = phys(ee);
     if (a + buf.size() > 0x02000000u) return false;
     std::memcpy(ee_detail::g_ram + a, buf.data(), buf.size());
@@ -228,7 +236,9 @@ void fileio(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize
         const uint32_t n = std::min(want, f.size - std::min(f.pos, f.size));
         std::vector<uint8_t> data;
         const uint32_t first = f.pos / formats::kSector, skip = f.pos % formats::kSector;
+        if (n > 0) disc_log_read(f.lba + first, (skip + n + formats::kSector - 1) / formats::kSector);
         if (n > 0 && g_iso->read(f.lba + first, skip + n, data) && data.size() >= skip + n) {
+            languages_after_read(f.lba + first, data.size(), data.data());
             for (uint32_t i = 0; i < n; ++i) wr<uint8_t>(phys(buf + i), data[skip + i]);
             f.pos += n;
             result = static_cast<int32_t>(n);
@@ -296,6 +306,7 @@ void iop_trace(bool on) { g_trace = on; }
 
 void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     g_iso = iso;
+    languages_init(iso, iso_path_for_disc != nullptr ? iso_path_for_disc : "");
     if (const char* e = std::getenv("RAC2_TRACE_IOP")) g_trace = g_trace || std::atoi(e) != 0;
     sif_rpc_register(0x80000592u, traced<cd_init>("cdvd init"));
     sif_rpc_register(0x80000593u, traced<cd_s>("cdvd S"));

@@ -26,7 +26,7 @@ class GraphicsMenu {
 public:
     explicit GraphicsMenu(Settings& settings);
 
-    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them, before the game runs.
+    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them and Language last, before the game runs.
     void attach(std::initializer_list<const rc::MenuPage*> more = {});
 
     // (host thread, once a frame) The player's changes applied to the settings: true when one changed (the caller
@@ -62,7 +62,7 @@ private:
         int page, row, dir;
     };
     Settings& settings_;
-    rc::MenuPage pages_[2]{};  // Display, Graphics
+    rc::MenuPage pages_[3]{};  // Display, Graphics, Language
     std::mutex m_;
     Settings shown_;  // (the game's thread's copy, sync's)
     Lists lists_;  // (the monitors: sync's; the GPUs: set_gpus')

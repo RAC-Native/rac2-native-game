@@ -40,6 +40,7 @@ GEN_DIR = BUILD_DIR / "gen"  # (CMakeLists.txt RAC2_GEN_DIR: the recompiler's ou
 ASSETS_DIR = ROOT / "assets"
 STATE_FILE = ASSETS_DIR / "setup-state.json"
 ISO_PATH_FILE = ASSETS_DIR / "iso-path.txt"  # (the disc image the game is started with: play.cmd reads it)
+DATA_DISCS_FILE = ASSETS_DIR / "data-discs.txt"  # (the data discs: Options > Language's other voices, docs/languages.md)
 RECOMP = ROOT / "tools/recomp/recomp.py"
 SECTOR = 2048
 
@@ -436,7 +437,8 @@ def check_disc(arg):
     serial, region, supported = KNOWN_DISCS[boot]
     if not supported:
         fail(f"This is Going Commando's {region} disc ({serial}). Only the North American disc, SCUS-97268, is "
-             "supported for now.")
+             f"supported for now. Your {region} disc can still give the game its voices: {SETUP_CMD} --iso <the North "
+             f"American disc> --data-disc {iso}")
     version = cnf.get("VER", "")
     if version not in SUPPORTED_VERSIONS:
         fail(f"This is version {version or '?'} of the North American disc; the supported one is v1.01.")
@@ -444,6 +446,45 @@ def check_disc(arg):
     ISO_PATH_FILE.parent.mkdir(parents=True, exist_ok=True)
     ISO_PATH_FILE.write_text(f"{iso}\n", encoding="utf-8")
     return iso
+
+
+# The data discs: their voices for Options > Language (runtime/kernel/languages.h): the European disc's French, German,
+# Spanish and Italian, the Japanese disc's Japanese
+DATA_DISCS = {"SCES_516.07": "French, German, Spanish and Italian voices", "SCPS_150.56": "Japanese voices"}
+
+
+def disc_boot(path):
+    cnf = system_cnf(path)
+    return None if cnf is None else re.sub(r"^cdrom0:\\?", "", cnf.get("BOOT2", "")).split(";")[0]
+
+
+def check_data_discs(given, iso):
+    """The data discs: the ones given (--data-disc, kept in assets/data-discs.txt), else the ones kept, and the images beside
+    the game's disc (the game finds those by itself)."""
+    kept = []
+    if given:
+        for g in given:
+            p = Path(g).expanduser().resolve()
+            if not p.is_file():
+                fail(f"File not found: {p}")
+            boot = disc_boot(p)
+            if boot not in DATA_DISCS:
+                fail(f"{p} is not a data disc of Going Commando (the European SCES-51607 or the Japanese SCPS-15056 disc).")
+            kept.append(p)
+        DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
+    else:
+        try:
+            kept = [Path(l.strip()) for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+        except OSError:
+            kept = []
+    seen = set()
+    for p in kept + sorted(set(iso.parent.glob("*.iso")) | set(iso.parent.glob("*.ISO"))):
+        boot = disc_boot(p) if p.is_file() else None
+        if boot in DATA_DISCS and boot not in seen:
+            seen.add(boot)
+            ok(f"Data disc {KNOWN_DISCS[boot][0]}: {DATA_DISCS[boot]} ({p})")
+    if not seen:
+        print("  No data disc: the voices in English (the European or Japanese disc adds theirs: --data-disc <image>)")
 
 
 def disc_fingerprint(iso):
@@ -1120,6 +1161,8 @@ def run_update(args):
     child = [sys.executable, str(ROOT / "tools/setup.py"), "--no-play"]
     if args.iso:
         child += ["--iso", args.iso]
+    for d in args.data_disc or []:
+        child += ["--data-disc", d]
     if args.jobs:
         child += ["-j", str(args.jobs)]
     if args.force:
@@ -1158,6 +1201,9 @@ def main():
     ap = argparse.ArgumentParser(description="Sets up rac2-native: checks the system and your disc image, translates "
                                              "the game's code from it, and builds the game.")
     ap.add_argument("--iso", help="your disc image (Ratchet & Clank: Going Commando, NTSC-U SCUS-97268 v1.01)")
+    ap.add_argument("--data-disc", action="append", metavar="IMAGE",
+                    help="the European (SCES-51607) or Japanese (SCPS-15056) disc image, for its voices (Options > Language); "
+                         "again for both")
     ap.add_argument("--force", action="store_true", help="translate the game's code again even if it is up to date")
     ap.add_argument("-j", "--jobs", type=int, default=None, help="parallel jobs (the recompiler and the build)")
     ap.add_argument("--no-build", action="store_true", help="skip the build")
@@ -1171,6 +1217,8 @@ def main():
     args = ap.parse_args()
     if args.iso:
         args.iso = str(Path(args.iso).expanduser().resolve())  # (relative to where the user ran the setup)
+    if args.data_disc:
+        args.data_disc = [str(Path(d).expanduser().resolve()) for d in args.data_disc]
     os.chdir(ROOT)
     if args.update:
         run_update(args)
@@ -1182,6 +1230,7 @@ def main():
     check_system()
     step(2, 5, "Checking your disc image")
     iso = check_disc(args.iso)
+    check_data_discs(args.data_disc, iso)
     step(3, 5, "Translating the game's code from your disc")
     prepare_code(iso, args.force, jobs)
     step(4, 5, "Building the game")

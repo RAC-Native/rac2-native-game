@@ -26,7 +26,9 @@ bool movie_hw_enabled();
 // Opens a movie: `bytes` bytes of PSS from sector `lba` of the disc; `track` the sound track to
 // play (the PSS of R&C1 carry one per language: 0 English, 2 French, 3 German, 4 Spanish, 5
 // Italian; a missing track falls back to the first). False if it cannot be read or decoded.
-bool movie_hw_open(uint32_t lba, uint32_t bytes, int track);
+// `sound_bytes` not 0: the sound from another PSS (`sound_bytes` bytes from sector `sound_lba`, its track `sound_track`: a
+// data disc's movie of the same cut, the voices' language, languages.h movie_voice), the pictures from this one.
+bool movie_hw_open(uint32_t lba, uint32_t bytes, int track, uint32_t sound_lba = 0, uint32_t sound_bytes = 0, int sound_track = 0);
 bool movie_hw_is_open();
 // The pictures' size and rate (frames per second).
 int movie_hw_width();

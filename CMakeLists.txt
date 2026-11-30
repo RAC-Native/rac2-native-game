@@ -79,6 +79,7 @@ target_link_libraries(rac2_formats PUBLIC rac2_platform)
 add_library(rac2_runtime STATIC
     runtime/kernel/ee_memory.cpp
     runtime/kernel/disc.cpp
+    runtime/kernel/languages.cpp
     runtime/ipu/movie_hw.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp

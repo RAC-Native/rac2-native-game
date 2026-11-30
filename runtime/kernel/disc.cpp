@@ -1,6 +1,7 @@
 #include "disc.h"
 
 #include "ee_memory.h"
+#include "languages.h"
 
 #include <platform/platform.h>
 
@@ -174,10 +175,22 @@ bool disc_open(const std::string& path) {
 
 bool disc_is_open() { return g_iso != nullptr; }
 
+// (testing) RAC2_DISC_LOG=1: each read's first sector and count on stderr, "[disc] <lba> <sectors>" (a stream's
+// sector-by-sector reads said once per run of consecutive sectors)
+void disc_log_read(uint32_t lba, uint32_t sectors) {
+    static const bool on = std::getenv("RAC2_DISC_LOG") != nullptr;
+    static uint32_t next = 0;
+    if (!on) return;
+    if (lba != next) std::fprintf(stderr, "[disc] %u %u\n", lba, sectors);
+    next = lba + sectors;
+}
+
 // a positional read (pread; ReadFile at an offset on Windows), no shared position: the game's thread and the host's
 // audio thread (the IOP mirror's stream reader, ADR 0013) read at the same time
 bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
     if (g_iso == nullptr && !disc_open()) return false;
+    disc_log_read(lba, sectors);
+    if (data_disc_sector(lba)) return data_disc_read(lba, sectors, dst);
     const size_t n = static_cast<size_t>(sectors) * 2048;
     size_t got = 0;
     while (got < n) {
@@ -185,6 +198,7 @@ bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
         if (r <= 0) return false;
         got += static_cast<size_t>(r);
     }
+    languages_after_read(lba, n, static_cast<uint8_t*>(dst));
     return true;
 }
 

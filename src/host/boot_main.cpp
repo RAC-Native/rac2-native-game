@@ -13,6 +13,7 @@
 #endif
 
 #include <formats/iso9660.h>
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_iop.h>
@@ -230,10 +231,13 @@ int main(int argc, char** argv) {
         static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
         if (speed_log) rac2::host::game_speed_applies();
         if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);
-        if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"}))
-            std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d\n", f + 1,
+        if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"})) {
+            std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d, text %s, voice %s\n", f + 1,
                          graphics_settings.render_scale, graphics_settings.aspect, graphics_settings.fit, graphics_settings.hud,
-                         graphics_settings.vsync, graphics_settings.fps_cap);
+                         graphics_settings.vsync, graphics_settings.fps_cap, rac2::language_code(graphics_settings.text_language_value()),
+                         rac2::language_code(graphics_settings.voice_language_value()));
+            rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
+        }
         rac2::prof::vsync_mark();
         // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin
         static const std::string ram_dump = std::getenv("RAC2_RAM_DUMP") != nullptr ? "," + std::string(std::getenv("RAC2_RAM_DUMP")) + "," : "";

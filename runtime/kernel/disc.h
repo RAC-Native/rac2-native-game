@@ -27,6 +27,8 @@ bool disc_other_region();
 // Opens the ISO (default disc_path()). False if it cannot be read.
 bool disc_open(const std::string& path = "");
 bool disc_is_open();
+// (testing, RAC2_DISC_LOG) says a read on stderr
+void disc_log_read(uint32_t lba, uint32_t sectors);
 // Reads `sectors` sectors from `lba` to the host buffer `dst`. False past the end of the image.
 bool disc_read(uint32_t lba, uint32_t sectors, void* dst);
 // Reads to EE memory at `ee_dst`.
