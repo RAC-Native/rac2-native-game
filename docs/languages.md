@@ -6,7 +6,7 @@ The pause menu's Options list has a Language page after PC Controls: **Text** an
 
 | Row | Values | When |
 |---|---|---|
-| Text | English, French, German, Spanish, Italian | from the next load (a level's texts are chosen as it loads) |
+| Text | English, French, German, Spanish, Italian | from the next load (a level's texts are chosen as it loads): the row reads "Text (next load)" until then, and a note under the rows says so |
 | Voice | Same as Text (the default), English, French, German, Spanish, Italian, Japanese | at once; a level's scenes from its next load |
 
 Voice offers only the languages it has a disc for: English always, French .. Italian with the European disc, Japanese
@@ -44,6 +44,8 @@ ARMOR), then from +0x4ff8 the levels' table (0x18 bytes each), whose header sect
 | a level's SCENE WAD (0x137c bytes) | 15 records of 83 words from word 2: a scene's voice for the language L at its word 2 L (sectors from the WAD's start; one VAG, the scene's whole line), its data from word 12 (the same in every language) |
 | SPACE.WAD (0xba8) | the ship's flights: 8 records the same, from word 22 (its words 686 .. are the landing's sounds: the same on every disc) |
 | AUDIO.WAD (0x1800) | the dialogue in play (Clank, the vendors, the radio): five blocks of 256 lines from word 256, the block `lang < 2 ? 0 : lang - 1` |
+| AUDIO.WAD's first table (words 2 .. 255) | the sounds 1000 .. (the vendors' lines): a line in five languages, five sectors in a row, read at `id - 1000 + (lang ? lang - 1 : 0)` |
+| a level's AUDIOn.WAD (0x1018, read into RC2.HDR's +0x52f8 as the level loads) | `{sector, bytes}` from word 2: the sounds 2000 .. (the announcers', Maktar's arena, the tractor beams'...) the same, five in a row at `id - 2000 + (lang ? lang - 1 : 0)`; 3000 .. one each |
 | MPEG.WAD (0x328) | the movies: `{sector, bytes, subtitles' sector, bytes}` from word 4; the game asks the PSS's sound track by the byte (the European PSS carry 0, 2, 3, 4, 5) |
 
 The other headers (MISC, HUD, BONUS, SCENE, GADGET, ARMOR) are the same on the North American and European discs.
@@ -57,7 +59,16 @@ The other headers (MISC, HUD, BONUS, SCENE, GADGET, ARMOR) are the same on the N
   is written with the voice language's: the data disc's sector, as a sector from the game disc's WAD (32-bit, it wraps
   as the game adds it). A line the voice language lacks keeps the English; a line the game's disc lacks is not added.
   So the text's language and the voice's are apart: whatever language the game asks, it gets the voice's.
-- **A change in play**: the copies already in the EE (RC2.HDR's AUDIO and SPACE, the level's SCENE header) are found by
+- **The sound tables** (AUDIO.WAD's first, the levels' AUDIOn.WAD): the North American disc has the five languages
+  of most lines already, but not every disc's tables are alike (its level 11's lines are English alone, a line and an
+  empty place: a place further is the next line; the Japanese disc's level 3 lacks a line). A line is known by its
+  VAG's name ("l2_winner_e", "L2_winner_J", cut at 16 characters; the language's letter and the case aside, one letter
+  of difference allowed: "v_embarassed" / "v_embarrassed_f"): five in a row with one name are a line in five languages
+  (a music's two channels have one name too, but the same bytes). The game disc's lines are matched in order with the
+  data disc's, and each takes the voice language's place of its match (the Japanese disc's first). The game reads every
+  line's first place: `fixes.py` `_voice_place` makes the sound player's two loads of the byte (its 1000 .. and 2000 ..
+  cases, one player in every image) `move v0,zero`; with English text that is what it read.
+- **A change in play**: the copies already in the EE (RC2.HDR's AUDIO and SPACE, the level's SCENE and sound headers) are found by
   their first words and written again at the game's next pad poll (`languages_frame`).
 - **The movies**: the pictures are the game's disc's; the sound is the data disc's movie of the same cut (at its place
   or one off: the North American disc has one more, its 43rd, 108 s, not on the others), when its sound is as long

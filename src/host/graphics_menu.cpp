@@ -122,6 +122,9 @@ const Option kLanguage[] = {
     {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
+// (a row after them, not selected: the voice changes at once, the text as a level or a save loads)
+constexpr const char* kLanguageNote = "Note";  // (drawn "Note: <value>")
+constexpr const char* kLanguageNoteText = "Text changes when a level or save loads";
 bool voice_offered(int v) { return v == 0 || voice_available(Settings::kVoiceLanguages[v]); }
 
 int option_hi(const Option& o, const Lists& l) {
@@ -132,7 +135,7 @@ int option_hi(const Option& o, const Lists& l) {
 
 // a page's rows: Graphics's only its switch when Original
 int page_rows(const Settings& s, int page) {
-    return page == 0 ? kDisplayCount : page == 2 ? kLanguageCount : s.graphics != 0 ? kGraphicsCount : 1;
+    return page == 0 ? kDisplayCount : page == 2 ? kLanguageCount + 1 : s.graphics != 0 ? kGraphicsCount : 1;
 }
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
@@ -183,7 +186,8 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[1].entry = "Graphics";
     pages_[1].help = "Original, or the PC version's additions.";
     pages_[2].entry = "Language";
-    pages_[2].help = "Text changes at the next load.";
+    pages_[2].help = "Text and voice languages.";
+    pages_[2].notes = 1;
     pages_[0].row = &GraphicsMenu::row_fn<0>;
     pages_[0].step = &GraphicsMenu::step_fn<0>;
     pages_[0].count = &GraphicsMenu::count_fn<0>;
@@ -211,15 +215,18 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
     const Option* o = i < page_rows(m->shown_, P) ? page_row(P, i) : nullptr;
-    if (o == nullptr) {  // (a row past the page's: drawn empty)
-        name.clear();
-        value.clear();
+    if (o == nullptr) {  // (a row past the page's: drawn empty; Language's note)
+        const bool note = P == 2 && i == kLanguageCount;
+        name = note ? kLanguageNote : "";
+        value = note ? kLanguageNoteText : "";
         return;
     }
     const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->lists_));
     name = o->label;
     // (the GPU is taken at the start only: a value other than the one the game started with says so)
     if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
+    // (the texts are a level's, chosen as it loads: a language other than the loaded one's says so)
+    if (o->field == &Settings::text_language && Settings::kTextLanguages[v] != text_language_loaded()) name = "Text (next load)";
     value = o->text != nullptr ? o->text(v, m->lists_) : o->values[v - o->lo];
 }
 

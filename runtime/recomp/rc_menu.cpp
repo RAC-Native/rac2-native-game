@@ -115,6 +115,8 @@ bool ours(uint32_t state) {
 }
 // a page's rows now (its count may change as it is stepped)
 int rows(const MenuPage* page) { return page->count != nullptr ? page->count(page->user) : page->rows; }
+// the rows the selection moves over (the notes after them)
+int selectable(const MenuPage* page) { return std::max(rows(page) - page->notes, 1); }
 
 void sound(Ctx& c, uint32_t snd, uint32_t which) {
     c.set32(4, static_cast<int32_t>(which));
@@ -240,7 +242,7 @@ bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
     g_in_update = false;
     int& g_sel = g_sels[g_cur];
     int& g_top = g_tops[g_cur];
-    const int n = std::max(rows(g_page), 1);
+    const int n = selectable(g_page);
     g_sel = std::min(g_sel, n - 1);  // (the rows fewer since)
     g_top = std::clamp(g_top, std::max(g_sel - kPageRows + 1, 0), g_sel);
     if ((pad & (kUp | kDown)) != 0) {
@@ -260,7 +262,7 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     const uint32_t widget = arg(c, 4);
     // the widget's draw with our title, our selection among the rows shown, our rows' texts (menu_text)
     const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0);
-    const int n = std::max(rows(g_page), 1);
+    const int n = selectable(g_page);
     int& g_sel = g_sels[g_cur];
     int& g_top = g_tops[g_cur];
     g_sel = std::min(g_sel, n - 1);

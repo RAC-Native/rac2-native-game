@@ -11,7 +11,10 @@
 //   at the boot and kept in the EE at 0x14b540; each level's scene header read as the level loads):
 //     - the scenes' (SCENEn.WAD, 15 records of 83 words from word 2) and the ship's flights' (SPACE.WAD, 8 from word 22):
 //       a record's voice for the language L at its word 2 L (sectors from the WAD's start; one VAG each);
-//     - the dialogue table (AUDIO.WAD, 0x1800 bytes): five blocks of 256 lines from word 256, the block lang < 2 ? 0 : lang - 1.
+//     - the dialogue table (AUDIO.WAD, 0x1800 bytes): five blocks of 256 lines from word 256, the block lang < 2 ? 0 : lang - 1;
+//     - the sound tables of five languages in a row (AUDIO.WAD's words 2 .. 255, the vendors'; each level's AUDIOn.WAD
+//       header, the announcers' and the like): lines matched with the data disc's by their VAGs' names, and the game
+//       made to read a line's first place (fixes.py _voice_place).
 //   Every language's place is rewritten with the voice language's, as the sectors are read: from the European or the
 //   Japanese disc (a data disc, its sectors seen past the game's disc: kPalBase, kJaBase), the English one where the
 //   voice language has no line.
@@ -50,6 +53,8 @@ bool voice_available(int lang);
 // the language the voices are read in now
 int voice_language();
 int text_language();
+// the text language the last load started with (the texts shown now)
+int text_language_loaded();
 // "en" .. "ja", "same" (the settings' and the variables' names); -2 for an unknown name
 const char* language_code(int lang);
 int language_from_code(const std::string& code);

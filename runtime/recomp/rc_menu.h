@@ -42,6 +42,8 @@ struct MenuPage {
     void* user;
     // (the game thread; optional) the rows now, when they change as the page is stepped (else `rows`)
     int (*count)(void* user) = nullptr;
+    // the last rows: a note, drawn and not selected
+    int notes = 0;
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.

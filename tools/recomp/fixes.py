@@ -610,6 +610,31 @@ def _lock_box(image, seg_words, log):
     return n
 
 
+# --- the voices' place (every level and front) ------------------------------------------------------------------
+# Not a bug: Options > Language's Voice (runtime/kernel/languages.h). The sound player (level 2's 0x333d60) finds a sound's
+# sectors by its id: 1000 .. in AUDIO.WAD's first table, 2000 .. in the level's sound table, both a line in five
+# languages in a row read at `id + (lang ? lang - 1 : 0)` with the text's byte (0x1a7bb4). Not every disc's tables have
+# the five (the North American level 11's lines are English alone: a place further is the next line), so the game reads
+# a line's first place, which the host writes with the voice language's (its lines matched by their names): the byte's
+# load becomes `move v0,zero`. With English text (the byte 0) it reads what it read.
+_VOICE_PLACE = (0x3C02001A, 0x90427BB4, 0x3C030015, 0x2463B540, 0x2444FFFF, 0x0082100B)  # lui v0,0x1a; lbu v0,0x7bb4(v0); lui v1,0x15; addiu v1,v1,-0x4ac0; addiu a0,v0,-1; movn v0,a0,v0
+_VOICE_BASES = (0x2442FC18, 0x2442F830)  # addiu v0,v0,-0x3e8 (1000 ..) / -0x7d0 (2000 ..)
+_MOVE_V0_ZERO = 0x0000102D
+
+
+def _voice_place(seg_words, log):
+    found = []
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_VOICE_PLACE)):
+            if tuple(words[k:k + len(_VOICE_PLACE)]) == _VOICE_PLACE and words[k + len(_VOICE_PLACE)] in _VOICE_BASES:
+                words[k + 1] = _MOVE_V0_ZERO
+                found.append(seg.addr + (k + 1) * 4)
+    if found:
+        if len(found) != 2:
+            raise SystemExit("fixes: the voices' place: %d reads (two expected)" % len(found))
+        log("voices' place: %s read the first" % ", ".join("%08x" % a for a in found))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -625,6 +650,7 @@ def apply(image, log=print):
     _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _ship_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _lock_box(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _voice_place(seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
