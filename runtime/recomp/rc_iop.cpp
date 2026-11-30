@@ -103,6 +103,7 @@ bool disc_to_ee(uint32_t lba, uint32_t sectors, uint32_t ee) {
     } else {
         if (g_iso == nullptr || !g_iso->read(lba, static_cast<uint64_t>(sectors) * formats::kSector, buf)) return false;
         languages_after_read(lba, buf.size(), buf.data());
+        languages_load_starts(lba, buf.size());
     }
     const uint32_t a = phys(ee);
     if (a + buf.size() > 0x02000000u) return false;
@@ -239,6 +240,7 @@ void fileio(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize
         if (n > 0) disc_log_read(f.lba + first, (skip + n + formats::kSector - 1) / formats::kSector);
         if (n > 0 && g_iso->read(f.lba + first, skip + n, data) && data.size() >= skip + n) {
             languages_after_read(f.lba + first, data.size(), data.data());
+            languages_load_starts(f.lba + first, data.size());
             for (uint32_t i = 0; i < n; ++i) wr<uint8_t>(phys(buf + i), data[skip + i]);
             f.pos += n;
             result = static_cast<int32_t>(n);

@@ -58,8 +58,10 @@ int language_from_code(const std::string& code);
 bool data_disc_sector(uint32_t lba);
 bool data_disc_read(uint32_t lba, uint32_t sectors, void* dst);
 // after `bytes` bytes from sector `lba` of the game's disc were read into `dst`: the table of contents' voices rewritten
-// (and, a load starting, the text byte written)
 void languages_after_read(uint32_t lba, uint64_t bytes, uint8_t* dst);
+// (the game's own reads: cdvd, fileio, the sound driver's reads for the EE) a read of the table of contents: a load starts,
+// the text byte written
+void languages_load_starts(uint32_t lba, uint64_t bytes);
 // (the game thread, once a frame) a voice changed: the copies in the EE rewritten
 void languages_frame();
 

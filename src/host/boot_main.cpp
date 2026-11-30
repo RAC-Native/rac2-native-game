@@ -231,6 +231,14 @@ int main(int argc, char** argv) {
         static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
         if (speed_log) rac2::host::game_speed_applies();
         if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);
+        {  // (testing) RAC2_VOICE_CHANGE=<vsync>:<code>: the voice changed there, as the Language page would (docs/languages.md)
+            static const std::string vc = std::getenv("RAC2_VOICE_CHANGE") != nullptr ? std::getenv("RAC2_VOICE_CHANGE") : "";
+            const size_t colon = vc.find(':');
+            if (colon != std::string::npos && std::atoi(vc.c_str()) == f + 1) {
+                rac2::languages_set(rac2::text_language(), rac2::language_from_code(vc.substr(colon + 1)));
+                std::fprintf(stderr, "rac2-boot: vsync %d: voice %s\n", f + 1, vc.substr(colon + 1).c_str());
+            }
+        }
         if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"})) {
             std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d, text %s, voice %s\n", f + 1,
                          graphics_settings.render_scale, graphics_settings.aspect, graphics_settings.fit, graphics_settings.hud,

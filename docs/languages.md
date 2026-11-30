@@ -25,8 +25,10 @@ The game has one language, a byte of the core: **0x1a7bb4** (0 US English, 1 UK 
 - **The texts**: every level's text block holds eight tables (US English, UK English, French, German, Spanish, Italian,
   Japanese, Korean: an offset each, the first 0x20) and the North American disc fills the five European ones. The front
   end's loader takes the byte's (front 0x26f180 / 0x26f330: the table at 0x1b1840, its count at 0x254ea4), each level's
-  the same in its own code. So the page writes the byte when a load starts: each read of the table of contents
-  (RC2.HDR, sector 1001: the boot's, and each level's header sectors).
+  the same in its own code. So the page writes the byte when a load starts: each of the game's reads of the table of
+  contents (RC2.HDR, sector 1001: the boot's, and each level's header sectors; `languages_load_starts`), English too: a
+  save carries the byte, and one made in Italian, loaded with English text and no European disc, would have the scenes
+  ask for their empty Italian places.
 - **The voices**: the North American disc has the English only. The European disc (SCES-51607) has the five, the Japanese
   (SCPS-15056) the Japanese in the English places. With the byte at 5 and the North American data alone, Aranos's first
   scene stops at its first line (its Italian place empty).
@@ -70,6 +72,8 @@ The other headers (MISC, HUD, BONUS, SCENE, GADGET, ARMOR) are the same on the N
 reads once per run of sectors). The scripted run (`tools/test/pad_scripted_run.txt`) with `RAC2_TEXT_LANGUAGE=it`: Aranos's
 first scene plays its line from sector 0x3022ee (the European disc's Italian VAG) and goes on; without the European
 disc, from 0x13c880 (the English). `RAC2_VOICE_LANGUAGE=ja`: from 0x52fde0 ("speech0_j"). `RAC2_MOVIES=1` with
-`RAC2_VOICE_LANGUAGE=it`: `[lang] movie 33: the it voices' movie 33 (23.40 s against 23.40 s)`. The page:
+`RAC2_VOICE_LANGUAGE=it`: `[lang] movie 33: the it voices' movie 33 (23.40 s against 23.40 s)`. A change in play:
+`RAC2_VOICE_CHANGE=<vsync>:<code>` (rac2-boot, testing) changes the voice there as the page would; with `RAC2_WARP=1` and
+`2100:it` Oozla's first dialogue line (AUDIO.WAD) plays from 0x2fa1cd, the European disc's Italian. The page:
 `RAC2_GRAPHICS_PAGE=1`, `RAC2_WARP=1`, Start at 3,600, five downs and cross (Options), nine downs and cross (Language).
 The tours with neither variable are the golden traces.

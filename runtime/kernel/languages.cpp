@@ -47,7 +47,6 @@ std::mutex g_m;
 int g_text = kLangEn, g_voice = kVoiceSameAsText;
 std::vector<uint8_t> g_patched;  // RC2.HDR with the voice's places (empty: as on the disc)
 std::atomic<bool> g_ee_dirty{false};
-int g_text_written = -1;  // (the byte as we last wrote it)
 
 uint32_t le32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
 void put32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); }
@@ -271,14 +270,19 @@ void languages_after_read(uint32_t lba, uint64_t bytes, uint8_t* dst) {
     const uint64_t toc0 = static_cast<uint64_t>(kHdrLba) * kSector, toc1 = toc0 + g_toc.size();
     if (end <= toc0 || start >= toc1) return;
     std::lock_guard<std::mutex> l(g_m);
-    // a load starts: the text
-    if (g_text != kLangEn || g_text_written >= 0) {
-        ee_write<uint8_t>(kTextByte, static_cast<uint8_t>(g_text));
-        g_text_written = g_text;
-    }
     if (g_patched.empty()) return;
     const uint64_t from = std::max(start, toc0), to = std::min(end, toc1);
     std::memcpy(dst + (from - start), g_patched.data() + (from - toc0), to - from);
+}
+
+void languages_load_starts(uint32_t lba, uint64_t bytes) {
+    if (g_toc.empty() || bytes == 0) return;
+    const uint64_t start = static_cast<uint64_t>(lba) * kSector, toc0 = static_cast<uint64_t>(kHdrLba) * kSector;
+    if (start + bytes <= toc0 || start >= toc0 + g_toc.size()) return;
+    // (always, English too: a save carries the byte -- one made in Italian, loaded with English text and no European
+    // disc, would have the scenes ask for their empty Italian places)
+    std::lock_guard<std::mutex> l(g_m);
+    ee_write<uint8_t>(kTextByte, static_cast<uint8_t>(g_text));
 }
 
 void languages_frame() {
