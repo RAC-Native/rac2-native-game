@@ -108,6 +108,11 @@ from the widened projection and keeps between frames (0x1b93c0 on level 1). None
 those runs. What is not checked: every level's update for what else it reads of the drawing.
 
 Found and fixed in the pictures:
+- Maktar's arena's challenge menu (its panels, its texts: "Prize", "prev." / "next") was stretched with the picture at 32:9: the
+  level draws it from RC2's fifth draw list (`callbacks_draw`; level 2's menu 0x3fe250, registered by 0x2ea180 into the list at
+  0x1bf800), whose primitives were taken as the world's effects (`mrp::fx_world`) and never narrowed. The list draws nothing in
+  play on levels 2 and 11 (`RAC2_MRP_FX_STATS=1`, to vsync 4,300): it now takes the 2D's rules, which leave the fogged and the
+  depth-tested at the world's depths to the world.
 - Feltzin's ship's shield (a fogged strip the EE draws in the world's projection) was narrowed with the 2D: a fogged
   primitive is the world's (the 2D has no fog), left as it is unless it is a HUD element's.
 

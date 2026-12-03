@@ -42,8 +42,11 @@ void fx_note(uint8_t kind, uint32_t first, uint32_t end);
 // the producer of a chain tag at `addr` (the last two frames' notes), 0 none
 uint8_t fx_at(uint32_t addr);
 void fx_vsync();
-// whether a producer's primitives are the world's: projected in the frame's widened view (all but the screen effects)
-inline bool fx_world(uint8_t kind) { return kind != 0 && kind != kFxScreen; }
+// whether a producer's primitives are the world's: projected in the frame's widened view (all but the screen effects and RC2's fifth
+// list: its callbacks are the levels' own 2D, Maktar's arena's challenge menu (level 2's 0x3fe250, registered by 0x2ea180) among
+// them -- its panels and texts were stretched with the picture --; they take the 2D's rules, which leave the world's to the world:
+// fogged, depth tested at its depths)
+inline bool fx_world(uint8_t kind) { return kind != 0 && kind != kFxScreen && kind != kFxCallbacks; }
 
 }  // namespace rac2::mrp
 
