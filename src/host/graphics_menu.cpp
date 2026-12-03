@@ -21,6 +21,9 @@ const char* const kAspects[] = {"4:3 Original", "16:9", "Fill Screen"};
 const char* const kFits[] = {"Black Bars", "Stretch"};
 const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
 const char* const kDisplays[] = {"Window", "Fullscreen"};
+#ifdef __linux__
+const char* const kVideoDriverNames[] = {"Automatic", "Wayland", "X11"};
+#endif
 const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
 const char* const kTextures[] = {"Full", "Original (PS2)"};
 const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2"};
@@ -75,7 +78,7 @@ const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Ita
 const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
 
 const char* const kHelpDisplay = "Window and picture of the PC version.";
-const char* const kHelpGpu = "The GPU changes at the next start.";
+const char* const kHelpGpu = "The GPU or video driver changes at the next start.";
 
 struct Option {
     const char* label;
@@ -103,6 +106,9 @@ const Option kDisplay[] = {
     {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
+#ifdef __linux__
+    {"Video Driver", &Settings::video_driver, 0, 2, kVideoDriverNames, nullptr},
+#endif
 };
 constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay[0]);
 // Options > Graphics: the switch, the preset (kPresetRow, not a field: Settings::preset), then the additions' rows, shown
@@ -181,6 +187,7 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
 }  // namespace
 
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
+    lists_.video_driver_start = settings.video_driver;
     pages_[0].entry = "Display";
     pages_[0].help = kHelpDisplay;
     pages_[1].entry = "Graphics";
@@ -225,6 +232,7 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
     name = o->label;
     // (the GPU is taken at the start only: a value other than the one the game started with says so)
     if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
+    if (o->field == &Settings::video_driver && v != m->lists_.video_driver_start) name = "Video Driver (next start)";
     // (the texts are a level's, chosen as it loads: a language other than the loaded one's says so)
     if (o->field == &Settings::text_language && Settings::kTextLanguages[v] != text_language_loaded()) name = "Text (next load)";
     value = o->text != nullptr ? o->text(v, m->lists_) : o->values[v - o->lo];
@@ -240,7 +248,8 @@ void GraphicsMenu::step_fn(void* self, int i, int dir) {
     std::lock_guard<std::mutex> lock(m->m_);
     step(m->shown_, m->lists_, P, i, dir);  // (shown at once; the settings' own at sync)
     // (the Display entry's help, read as the page is left: a GPU other than the one the game started with says when it applies)
-    if (P == 0) m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start ? kHelpGpu : kHelpDisplay;
+    if (P == 0)
+        m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start || m->shown_.video_driver != m->lists_.video_driver_start ? kHelpGpu : kHelpDisplay;
     m->steps_.push_back({P, i, dir});
 }
 

@@ -48,6 +48,7 @@ public:
         std::vector<std::string> monitors;
         std::vector<GpuValue> gpus{GpuValue{"Automatic", {}, {}}};
         int gpu_start = 0;  // (the GPU row's value when the game started)
+        int video_driver_start = 0;  // (the Video Driver row's)
     };
 
 private:

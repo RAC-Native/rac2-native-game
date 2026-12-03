@@ -694,13 +694,18 @@ void window_size(const Settings& settings, SDL_DisplayID d, int& win_w, int& win
 }
 
 int run(const Options& opt) {
+    Settings settings;
+    settings.load();
+    // (Linux: Options > Display > Video Driver, before SDL starts; SDL_VIDEO_DRIVER wins)
+#ifdef __linux__
+    if (settings.video_driver != 0) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, Settings::kVideoDrivers[std::clamp(settings.video_driver, 0, 2)]);
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "rac2-native: SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
+    std::fprintf(stderr, "rac2-native: video driver %s\n", SDL_GetCurrentVideoDriver() != nullptr ? SDL_GetCurrentVideoDriver() : "?");
     // the window on its display (Options > Graphics: Monitor, Window Size), centred
-    Settings settings;
-    settings.load();
     if (std::getenv("RAC2_RENDERER") == nullptr) setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
     SDL_DisplayID display = 0;
     settings.monitor = monitor_index(settings, display);
@@ -715,6 +720,10 @@ int run(const Options& opt) {
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
                           static_cast<Sint64>(render::window_flags(api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+    // full screen from its creation, not made so after it: on GNOME's Wayland a window made full screen once the renderer
+    // has drawn into it commits a frame of its old size before the compositor's new configuration is acknowledged, and
+    // the compositor closes the connection ("Wayland display connection closed by server")
+    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, settings.fullscreen != 0);
     SDL_Window* window = SDL_CreateWindowWithProperties(wp);
     SDL_DestroyProperties(wp);
     if (!window) {
@@ -722,6 +731,9 @@ int run(const Options& opt) {
         SDL_Quit();
         return 1;
     }
+    // (X11 through XWayland may take the creation's full screen as a maximized window: asked again, before any drawing)
+    if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
+    SDL_SyncWindow(window);  // (its size and state as the compositor has them, before the renderer's swap chain)
 
     int status = 0;
     {
@@ -739,7 +751,6 @@ int run(const Options& opt) {
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
             renderer->set_vsync(settings.vsync != 0);
-            if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
             float view_aspect = window_aspect(window, settings);  // (the game's view)
             float aspect = picture_aspect(window, settings, view_aspect);  // (the picture's box)
             {

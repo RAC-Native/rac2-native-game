@@ -1,0 +1,16 @@
+# GNOME (mutter) composes on the GPU that drives the monitor, whatever order the GPUs come up in at boot.
+#
+# On a PC whose monitor is on one GPU (here the integrated AMD, PCI 0000:c5:00.0) and whose games run on another (an
+# NVIDIA, internal or external), mutter picks /dev/dri/card0 as its primary GPU. When the NVIDIA comes up first it is
+# card0: mutter then composes on it, and a game in full screen on Wayland is closed by mutter ("failed to import supplied
+# dmabufs: Could not bind the given EGLImage to a CoglTexture2D"; rac2-native: "Wayland display connection closed by
+# server"), because for full screen it asks the game's driver for buffers the monitor's GPU can show, which its own
+# NVIDIA renderer cannot import.
+#
+# Put your monitor's GPU's PCI address below (`udevadm info -q property -n /dev/dri/cardN | grep ID_PATH`, the card
+# with the monitor: `ls /sys/class/drm/` shows cardN-DP-1 and the like), then:
+#   sudo cp 61-mutter-primary-gpu.rules.example /etc/udev/rules.d/61-mutter-primary-gpu.rules
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=drm
+# and log out and back in. GNOME's log then says "GPU /dev/dri/cardN selected as primary" for that card:
+#   journalctl -b --no-pager | grep "selected as primary"
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="0000:c5:00.0", TAG+="mutter-device-preferred-primary"

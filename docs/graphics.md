@@ -11,7 +11,7 @@ settings of the run's own.
 
 The window and the picture, the original's picture whatever they hold: Display, Monitor, Window Size, V-Sync, Frame Rate Cap,
 Render Resolution, Aspect Ratio, Fit to Screen, Field of View, Anti-aliasing, HUD, Texture Detail, Level of Detail, Vibration,
-Game Speed, GPU.
+Game Speed, GPU, and on Linux Video Driver.
 
 No Renderer row (since 2026-11-12, for 0.1.0): players draw with the MRP's renderer. The GS replica is ours: the debug tools'
 Rendering tab (R3; at the next start) or `RAC2_RENDERER=replica`. A settings.ini written when the row was there, with
@@ -74,6 +74,26 @@ The `[display]` line's second line counts how many presents each picture stayed 
 got (`RAC2_MIRROR_DUMP`, 20 s of play each): at x0.50 no sample-to-sample jump above 1,787 (x1.00: 1,941), none above 6,000,
 no 50 ms window near silence (rms below 30: 0 of 400), the same mean jump at the 800-frame blocks' edges as inside them
 (77 against 75; x1.00 79 against 69): the blocks the mirror plays alone join the game's without a click.
+
+## Video Driver (Linux)
+
+How the window reaches the desktop: **Automatic** (the default: SDL's choice, Wayland in a Wayland session), **Wayland**,
+**X11** (through XWayland). `video_driver=auto|wayland|x11` in settings.ini (missing: Automatic); taken at the next start
+(the row reads "Video Driver (next start)" until then); `SDL_VIDEO_DRIVER` wins for one run. The log says which one runs
+(`rac2-native: video driver wayland`).
+
+X11 is for one case: a PC whose monitor is on one GPU and whose game runs on another (an integrated AMD with the screen, an
+NVIDIA for the game), where GNOME composes on the game's GPU. GNOME takes `/dev/dri/card0` as its primary GPU, and which
+card is card0 can change from one boot to the next (found 2026-12-03: an eGPU NVIDIA came up first after a kernel update).
+In full screen GNOME then asks the game's driver for buffers the monitor's GPU can show (linear, 5120 x 1440), cannot import
+them into its own renderer ("failed to import supplied dmabufs: Could not bind the given EGLImage to a CoglTexture2D",
+`WAYLAND_DEBUG=client` shows it) and closes the connection: the game ends with "Wayland display connection closed by server".
+A window works. The fix on such a PC is GNOME's primary GPU, the monitor's: `tools/linux/61-mutter-primary-gpu.rules.example`
+(a udev rule, mutter's `mutter-device-preferred-primary` tag); X11 is the way round it without changing the system.
+
+The window is made full screen from its creation (SDL's create property, then asked again and synced before the renderer's
+swap chain): a window made full screen after the renderer has drawn into it committed a frame of its old size before
+GNOME's new configuration was acknowledged ("Buggy client ... working around" in GNOME's log).
 
 ## GPU
 

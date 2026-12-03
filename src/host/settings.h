@@ -76,6 +76,11 @@ struct Settings {
     // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
     std::string gpu_name, gpu_uuid;
     int gpu = 0;
+    // the video driver (Options > Display > Video Driver, Linux only; taken at the next start, SDL_VIDEO_DRIVER wins): 0 Automatic
+    // (SDL's: Wayland in a Wayland session), 1 Wayland, 2 X11 (through XWayland). X11 is for a PC where GNOME composes on
+    // another GPU than the monitor's and closes a full-screen Wayland game (tools/linux/61-mutter-primary-gpu.rules.example)
+    int video_driver = 0;
+    static constexpr const char* kVideoDrivers[] = {"auto", "wayland", "x11"};
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the

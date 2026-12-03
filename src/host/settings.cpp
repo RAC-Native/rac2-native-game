@@ -109,6 +109,10 @@ void Settings::load() {
             for (int i = 0; i < kVoiceLanguageCount; ++i)
                 if (kVoiceLanguages[i] == l) voice_language = i;
         }
+        else if (std::strcmp(line, "video_driver") == 0) {
+            for (int i = 0; i < 3; ++i)
+                if (std::strcmp(value, kVideoDrivers[i]) == 0) video_driver = i;
+        }
         else if (std::strcmp(line, "gpu_name") == 0) gpu_name = value;
         else if (std::strcmp(line, "gpu_uuid") == 0) gpu_uuid = value;
     }
@@ -138,6 +142,7 @@ bool Settings::save() const {
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
+    if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);
     std::fprintf(f, "text_language=%s\nvoice_language=%s\n", language_code(text_language_value()), language_code(voice_language_value()));
     const bool written = std::ferror(f) == 0;
     if (std::fclose(f) != 0 || !written) {
