@@ -14,3 +14,8 @@
 # and log out and back in. GNOME's log then says "GPU /dev/dri/cardN selected as primary" for that card:
 #   journalctl -b --no-pager | grep "selected as primary"
 SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="0000:c5:00.0", TAG+="mutter-device-preferred-primary"
+
+# Optional, for a GPU that only games should use (an eGPU switched off at times): GNOME leaves it alone entirely, no
+# compositing and no monitors on it. Games still find it through Vulkan (Options > Display > GPU). Matched by its driver,
+# so it holds when an eGPU comes back at another bus address.
+#SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="nvidia", TAG+="mutter-device-ignore"
