@@ -113,6 +113,13 @@ Found and fixed in the pictures:
   0x1bf800), whose primitives were taken as the world's effects (`mrp::fx_world`) and never narrowed. The list draws nothing in
   play on levels 2 and 11 (`RAC2_MRP_FX_STATS=1`, to vsync 4,300): it now takes the 2D's rules, which leave the fogged and the
   depth-tested at the world's depths to the world.
+- That was not all of it (the menu, the battle's panels and the doors' hacking puzzle stayed stretched): the levels draw such 2D
+  from the d880 draw list too, also taken as the world's. An effect list's primitive is now the 2D's when it is a HUD element's
+  (noted) or the EE's, not fogged, its depth test off or always passing, all of it at the front. Measured with a counter of the
+  2D rules' reasons (scripted runs to vsync 4,600): the world's effects of levels 1, 2, 4 and 22 are VU1's, fogged or depth
+  tested, but for level 22's 32,192 EE primitives that always pass, at the world's depths; the puzzle's banners were HUD-noted
+  models (23,460) and front-depth texts (12,240). Checked on the puzzle (the user's save on Maktar, class 3168): banners and
+  texts in the 4:3 box; tours 1, 2, 22 the same traces.
 - Feltzin's ship's shield (a fogged strip the EE draws in the world's projection) was narrowed with the 2D: a fogged
   primitive is the world's (the 2D has no fog), left as it is unless it is a HUD element's.
 

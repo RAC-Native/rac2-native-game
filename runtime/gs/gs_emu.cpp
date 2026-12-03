@@ -718,7 +718,18 @@ void Gs::squeeze_2d(Primitive& p) {
 
 void Gs::squeeze_2d_(Primitive& p) {
     // (an effect producer's primitive, the world's: projected in the frame's widened view, where the game put it -- mrp/fx_native.h)
-    if (mrp::fx_world(fx_now_) && mrp::fx_native_on() && hud_side_ != 5) return;  // (a lock-on box: the HUD's)
+    // -- unless it is 2D the level draws from those lists: a HUD element's (noted: its models, a lock-on box), or the EE's, not fogged,
+    // its depth test off or always passing, all of it at the front (the door's hacking puzzle's banners and texts, Maktar's arena's
+    // menus, from the d880 list: in a wide picture they were stretched). The world's own effects are VU1's, fogged, depth tested, or
+    // (level 22's sprites, the only EE ones that always pass) at the world's depths.
+    if (mrp::fx_world(fx_now_) && mrp::fx_native_on() && hud_side_ == 0) {
+        const DrawState& s = p.st;
+        bool front = !vu_kick_ && bits(s.prim, 5, 1) == 0 && (bits(s.test, 16, 1) == 0 || bits(s.test, 17, 2) == 1) && !p.v.empty();
+        const uint32_t zpsm = bits(s.zbuf, 24, 4);
+        const uint32_t zmax = zpsm == 0 ? 0xffffffffu : zpsm == 1 ? 0xffffffu : 0xffffu;
+        for (const Vertex& v : p.v) front = front && v.z >= zmax - (zmax >> 8);
+        if (!front) return;
+    }
     const float k = g_hud_squeeze.load(std::memory_order_relaxed);
     if (k <= 1.0001f || (p.v.empty() && p.type != 9 && p.type != 10)) return;
     const DrawState& s = p.st;
