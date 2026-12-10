@@ -33,7 +33,7 @@ What each module of `engine-1.0` (`433a309`) is for rac2:
 | `platform` | `src/platform/`: a general fiber API (`fiber_host`, `fiber_create`, `fiber_switch`, `fiber_destroy`; `fiber_posix.cpp` on the hand-written switch rac1's coroutine came from), used by the recompiled game's threads (`runtime/recomp/rc_kernel.cpp`) | not yet | the fiber API in the engine (an addition beside the coroutine, or a third `RAC_KNOB_COROUTINE` value); then a knob for each other difference found file by file (709 lines differ in `platform_posix.cpp` after renames) |
 | `pad` (DualSense output, rumble) | SDL3's gamepad and its rumble | no, by the rule | taking it would add behaviour rac2 does not have: only as an option off for rac2, and only if wanted |
 | `audio` (the limiter), `vk_safety` | neither | no, by the rule | the same: new behaviour; an option off for rac2 at most |
-| `profiler` | `src/profiler/` of its own (with the sampling profiler and the stall dump), 1,086 lines differ | not yet | the engine's profiler needs the game's `glad` and `glfw` targets: rac2 has SDL3 and no OpenGL. A profiler that names no window library, then rac2's differences as options in its `.def` |
+| `profiler` | `src/profiler/` of its own: a third design (stages by thread lanes with self time, GPU time handed in per command buffer, the sampling profiler and the stall dump beside it; 114 call sites) | no, for now | the engine's (since `engine-1.0` `c147186` without OpenGL: `RAC_KNOB_PROFILER_GL 0`) is rac1's and rac3's model (workers, jobs, counters, its own GPU timestamps): taking it changes rac2's tab, CSV and trace, so it is a change of its own, not a stage-A move; rac2 keeps its profiler until the engine's has lanes or the user chooses the engine's |
 | `jobs` | none | nothing to take | |
 | `vk` | its own context and renderer (`src/render/vk/`, SDL3's surface) | not yet | the engine's context needs `volk`, `glfw` and `imgui`'s Vulkan backend from the game; rac2 has SDL3. A context that takes its surface from the game; then rac2's renderer on it, with its own proof |
 | `verify` | R2BT, its own writer and tools | no | the formats merged first (DESIGN.md section 11): switching would make every golden useless |
@@ -42,7 +42,7 @@ So rac2's first attachment is `core`, the plumbing with nothing compiled differe
 needs `rac::platform`, whose knobs rac2 cannot set honestly before the fibers are there). The profiler and the Vulkan context wait
 for the engine to stop needing GLFW.
 
-**Step 0, done (2026-12-10, local branch `native/engine`):** `engine/` at `engine-1.0` `433a309`, rac2's description in
+**Step 0, done (2026-12-10, local branch `native/engine`):** `engine/` at `engine-1.0` `433a309` (since step 1 at `engine-1.0` `c147186`, which holds `platform-fibers`), rac2's description in
 `CMakeLists.txt` (`RAC_GAME_MODULES core`, `RAC_ENGINE_DIR` for local engine work), the setup's `engine_update` / `engine_check` as
 rac1's. All 525 compile commands are the same as `native/1.0`'s and no object is added, so nothing compiles differently.
 
