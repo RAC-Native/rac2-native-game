@@ -75,9 +75,14 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
 
 **The order:**
 
-1. **The layout.** The flat files move into rac1's groups with rac1's file names where a file has a rac1 twin, in one commit of
-   renames and include paths only (no code changed: every object the same machine code, names aside). From then on each port
-   records `from rac1 <commit> <file>:<function>` in a port table (below), as rac3's does.
+1. **The layout. Done (2026-12-10).** `src/game/` in rac1's groups, renames and include paths only: `collision/` (collision,
+   collision_native), `lib/` (libc), `math/` (vecmath, from vec_math; vu0_helpers, vu0_math.h), `ovl/` (the game frame's ports: the
+   mobys' update, poses and joints, the draw passes, the world's passes, dma_send, draw_vu0), `render/` (the VU1 programs' ports);
+   the ports' installation (`ports.*`), the images' table and the shared VU helpers stay at the top. Proof: all 140 objects outside
+   the generated code the same machine code and data before and after (`objdump -d`, `.rodata`, `.data`); the other files changed
+   in comments and include paths only. `tools/recomp/` keeps its comments' old paths (an edit there would make every setup run the
+   recompiler again). From then on each port records `from rac1 <commit> <file>:<function>` in the port table (below), as rac3's
+   does.
 2. **The camera**, the first shared piece (the engine's `docs/camera.md`): rac2's camera update (level 7's 0x2cfbd0, in the update
    driver) matched with rac1's `camera/` functions, ported in rac1's API (`camera/cameras.h`, `cameras_state.*`), proved by the
    tours' camera fields (R2BT's camera position and rows) and a port check mode as rac3's `RAC3_PORT_CHECK`.

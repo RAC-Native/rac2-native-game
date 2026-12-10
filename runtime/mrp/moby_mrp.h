@@ -100,7 +100,7 @@ void skin_packet(const SkinPacket& p, const SkinInput& in, SkinState& st, std::v
 int moby_mode();
 // (modes 4, 5) A record as a job: on the game's thread VU0's matrices as the skinning leaves them (the joints' stored, the
 // blends worked out), the record's light rows and per slot of its parts the matrix's rows, the bind position and the normal;
-// in the chain, for a part the moby program's draw without clipping (start 0x00e: src/game/vu1_moby.cpp) draws, markers in
+// in the chain, for a part the moby program's draw without clipping (start 0x00e: src/game/render/vu1_moby.cpp) draws, markers in
 // place of the positions (the job, the part, the slot: moby_job_vertex); the other parts' vertices worked out here as mode 1
 // does. False (nothing written) when the reference does not do the record (moby_skin_record's cases).
 bool moby_job_record(uint32_t rec, uint32_t* next);
@@ -118,7 +118,7 @@ bool moby_job_vertex(const uint32_t q[3], JobVertex& v, bool defer);
 // (modes 4, 5 with RAC2_MRP_MOBY_LIGHT=1; off by default: on level 22, GS-bound, the records' extra bytes cost more than the
 // lighting saves) whether the colours of the parts drawn from records are left to the GPU: in VU1 memory a
 // vertex's colour quadword then holds its normal (x y z, floats) and its job's tag (w: kLitTag | the serial's low 31 bits; a
-// colour's w is a byte). The moby draw (src/game/vu1_moby.cpp) hands them on in the record (TieDraw::lit), or works them out
+// colour's w is a byte). The moby draw (src/game/render/vu1_moby.cpp) hands them on in the record (TieDraw::lit), or works them out
 // (moby_lit_resolve) where the program reads them
 bool moby_light_deferred();
 constexpr uint32_t kLitTag = 0x80000000u;
@@ -137,7 +137,7 @@ bool moby_jobs_on();
 // the moby's chain data written, VU0's matrices left as the game's skinning leaves them, `next` the record after it.
 // False (nothing written) when it is not one the reference does: a shadow mesh, a part it cannot decode.
 bool moby_skin_record(uint32_t rec, uint32_t* next);
-// (the skinning skipped, RAC2_MOBY_SKIP, src/game/moby_joints.cpp) what the skinning writes of ring record `rec`'s chain that is
+// (the skinning skipped, RAC2_MOBY_SKIP, src/game/ovl/moby_joints.cpp) what the skinning writes of ring record `rec`'s chain that is
 // not its vertices: the bytes after each part's positions and colours to their quadwords' ends, which the VIF reads as its codes
 // (NOPs: left as they were, they are the last frame's data and the VIF reads commands there)
 void moby_skin_pads(uint32_t rec);

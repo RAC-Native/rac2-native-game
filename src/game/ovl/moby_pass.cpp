@@ -7,7 +7,7 @@
 // As render_frame.cpp: the original's stack frame, the saved registers it leaves for its callees and their return
 // addresses are kept, so that EE memory is the generated function's byte for byte.
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_kernel.h>

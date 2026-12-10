@@ -8,7 +8,7 @@
 // of them. The VU's arithmetic is kept lane by lane (each operand clamped: a denormal is a signed zero, Inf / NaN the signed largest
 // float; each result the same; a multiply-add's product rounded before the add), so the numbers are the original's, bit for bit.
 #include "game/image_table.h"
-#include "game/update.h"
+#include "game/ovl/update.h"
 
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/vu/vu_native.h>

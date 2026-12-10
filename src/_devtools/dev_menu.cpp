@@ -6,7 +6,7 @@
 
 #include "host/settings.h"
 #ifdef RAC2_HAVE_GAME
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "host/game.h"
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/ipu/movie_hw.h>
@@ -313,7 +313,7 @@ void tab_rendering() {
 #ifdef RAC2_HAVE_GAME
     ImGui::SeparatorText("Level of Detail (live)");
     {
-        // (src/game/moby_lod.cpp, world_lod.cpp: rac1-native's slider; Options > Graphics sets it at 0 / 25 / 50 / 75 / 100)
+        // (src/game/ovl/moby_lod.cpp, world_lod.cpp: rac1-native's slider; Options > Graphics sets it at 0 / 25 / 50 / 75 / 100)
         int v = game::lod();
         ImGui::SetNextItemWidth(240.0f);
         if (ImGui::SliderInt("Level of Detail", &v, 0, 100, v == 0 ? "Original" : v == 100 ? "Maximum (no limit)" : "%d")) game::set_lod(v);

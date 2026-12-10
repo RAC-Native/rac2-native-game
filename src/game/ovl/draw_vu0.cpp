@@ -94,7 +94,7 @@ struct Sites {
     std::array<uint32_t, kRoutines> at;
 };
 const Sites kSites[] = {
-#include "game/draw_vu0_sites.inc"
+#include "game/ovl/draw_vu0_sites.inc"
 };
 
 // the loaded image's copy of routine r

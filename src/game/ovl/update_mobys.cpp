@@ -10,7 +10,7 @@
 // flags included); the queue's distance test leaves vf2..vf4 and ACC unwritten (its callers read none of VU0's registers).
 #include "game/fpu.h"
 #include "game/image_table.h"
-#include "game/update.h"
+#include "game/ovl/update.h"
 
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_oracle.h>

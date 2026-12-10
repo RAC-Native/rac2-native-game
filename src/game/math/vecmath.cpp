@@ -1,7 +1,7 @@
 // The engine's vector math (VU0 macro code), linked again into every level's overlay and the front end at other
 // addresses: one port each (tools/recomp/overrides.txt `same`).
 #include "game/ports.h"
-#include "game/vu0_math.h"
+#include "game/math/vu0_math.h"
 
 namespace rac2::game {
 

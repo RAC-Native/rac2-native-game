@@ -44,7 +44,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
 1. **tfrag as records.** The terrain, the one world pass without a shortcut yet. Its VU1 program (micro image
    c7b7978a49046dbd) is Ratchet & Clank 1's tfrag program: `runtime/mrp/tfrag_mrp.{h,cpp}` is its reference, with
    rac2-native's VU arithmetic, from a record (the piece's input buffer and the pass's constants), and
-   `src/game/vu1_tfrag.cpp` makes the records (the generated port still runs, so VU1's state stays the original's).
+   `src/game/render/vu1_tfrag.cpp` makes the records (the generated port still runs, so VU1's state stays the original's).
    `RAC2_MRP_TFRAG=2` checks every start's packets against the program's: on every level (the 24 that have
    tfrags; a scripted run of 4,400 vsyncs each), 0 differing starts out of 854,738 (128 million quadwords). `RAC2_MRP_TFRAG=1` hands the records to the GS
    stage, which makes the packets there (the default in the MRP's frame, which works the records out on the GPU: phase 4 B,
@@ -81,7 +81,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
    **B: the records drawn inside the GS replica's drawing (GsCore), as the ties are.**
    - *The moby skinning by the reference* (done): `RAC2_MRP_MOBY=1` replaces the game's skinning (rac1's 0x1ee858;
      every level's copy, listed in tools/recomp/overrides.txt: the copies differ in their globals) with
-     `runtime/mrp/moby_mrp`'s reference (`src/game/moby_skin.cpp`), which writes the same chain data (the positions,
+     `runtime/mrp/moby_mrp`'s reference (`src/game/ovl/moby_skin.cpp`), which writes the same chain data (the positions,
      the colours, the quadwords' padding the VIF reads as NOPs) and leaves VU0's matrices as the game's; the records
      with a shadow mesh (about 9 %) still go to the game's. `RAC2_MRP_MOBY=3` checks it: every level, about 470,000
      records, 0 differing in the chain data, VU0's matrices or the next record; the frames dumped with it on are the

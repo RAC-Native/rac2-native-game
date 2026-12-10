@@ -63,7 +63,7 @@ struct Settings {
         ao = kPresets[i].ao;
         ao_intensity = kPresets[i].ao_intensity;
     }
-    // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/moby_lod.cpp, world_lod.cpp): 0 the original,
+    // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/ovl/moby_lod.cpp, world_lod.cpp): 0 the original,
     // 100 no limit; RAC2_LOD wins
     int lod = 0;
     static constexpr int kLods[] = {0, 25, 50, 75, 100};

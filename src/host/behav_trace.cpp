@@ -22,7 +22,7 @@ constexpr uint32_t kVersion = 1;
 
 // (core: the same in every level) docs/verify.md
 constexpr uint32_t kCurrentLevel = 0x001a79f0u, kBolts = 0x001a79f8u;
-constexpr uint32_t kImpurePtr = 0x00133e74u, kReentRandNext = 0x58u;  // (newlib's rand: src/game/libc.cpp)
+constexpr uint32_t kImpurePtr = 0x00133e74u, kReentRandNext = 0x58u;  // (newlib's rand: src/game/lib/libc.cpp)
 constexpr uint32_t kHero = 0x00189e20u;  // (the player block: +0x80 position, +0x90 angles, +0xf0 velocity, +0x2290 his moby,
                                          // +0x24b4 the item in hand, +0x24cc the nanotech)
 constexpr uint32_t kAmmo = 0x00139688u;  // (a word by the item's number)

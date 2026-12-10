@@ -8,7 +8,7 @@
 // scratch. The arithmetic is VU0's, lane by lane (vu_lanes.h): the numbers are the original's, bit for bit.
 #include "game/image_table.h"
 #include "game/ports.h"
-#include "game/update.h"
+#include "game/ovl/update.h"
 #include "game/vu_lanes.h"
 
 #include <runtime/recomp/rc_runtime.h>

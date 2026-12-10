@@ -17,7 +17,7 @@
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "host/game.h"
 #include "host/controls.h"
 #include "host/controls_menu.h"

@@ -79,7 +79,7 @@ void register_hand_port(uint64_t hash, uint32_t start, uint32_t addr2, uint32_t 
 // (testing) the hand ports' verify counts (stderr), at exit
 void hand_verify_report();
 // (for a hand port, while it runs) the generated port it stands in for, run on `st` from the same start: how a hand port that
-// learns from the original (src/game/vu1_moby.cpp) runs it on states of its own
+// learns from the original (src/game/render/vu1_moby.cpp) runs it on states of its own
 void run_original(VUState& st, const std::function<void(uint32_t)>& kick);
 // (the same) the generated port run on `st` from another of its starts
 void run_original_at(VUState& st, uint32_t start, const std::function<void(uint32_t)>& kick);

@@ -11,7 +11,7 @@
 // the generated copies instead (for comparison).
 #include "game/fpu.h"
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/mrp/fx_native.h>

@@ -16,7 +16,7 @@
 // What a moby drawn only because of the scaled distance changes in the game's state: +0x31 (the moby pass's "drawn",
 // which its updates read: their effects, sounds, random numbers), put back as the culled path leaves it (cleared). Its
 // lighting colours (+0x80 ..) are the drawing's (docs/widescreen.md, "What still differs").
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_kernel.h>

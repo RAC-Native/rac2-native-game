@@ -4,7 +4,7 @@
 // (moby_mrp.h) writes into the chain.
 //
 // How the pieces meet (each on its thread):
-// - the game's thread (src/game/moby_native.cpp): the draw loop's observer and the skinning's give per moby its chain's
+// - the game's thread (src/game/ovl/moby_native.cpp): the draw loop's observer and the skinning's give per moby its chain's
 //   addresses, its record's parts (each part's vertex data, resolved here into its asset's slots: per slot its bind position,
 //   normal, and the VU0 matrix it is skinned with as one joint or a blend of two or three) and its pose; when the DMA sends a
 //   moby's chain to VIF1, a mark goes ahead of it into the VU1 stage (rc_gpu.cpp vif1_sink: moby_native_at);
@@ -156,7 +156,7 @@ uint32_t moby_native_chunk();
 // its starts before would have left it
 void moby_native_cursor(std::shared_ptr<const MobyNativeMoby> m, uint32_t part, uint32_t chunk);
 
-// The game's side's entry points (src/game/moby_native.cpp sets them)
+// The game's side's entry points (src/game/ovl/moby_native.cpp sets them)
 using MobyNativeAt = MobyNativeMoby* (*)(uint32_t a);
 extern MobyNativeAt g_moby_native_at;
 

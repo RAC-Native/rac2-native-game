@@ -20,10 +20,10 @@
 // (tools/recomp/port_body.py), their own subroutines (DMA waits; chain_a's vertex and matrix helpers) reached by a
 // `jal` inside the function and a switch on the return address at its `jr ra`.
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 #include "game/vu_promote.h"
-#include "game/world_pass.h"
+#include "game/ovl/world_pass.h"
 
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_direct.h>

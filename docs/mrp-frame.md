@@ -323,7 +323,7 @@ fragment side is VkGs's own (`gs.frag`: the texture function, the mip from the s
 blending), and the draws are VkGs's type-9 batches (the ties' path): consecutive groups of one state are one draw.
 
 **What each thread does** (`runtime/mrp/moby_native.h`):
-- **The game's thread** (`src/game/moby_native.cpp`). The draw observer (chained after the moby scene's) gives each moby's chain
+- **The game's thread** (`src/game/ovl/moby_native.cpp`). The draw observer (chained after the moby scene's) gives each moby's chain
   range and ring record. The pose observer (`moby_joints.cpp`) gives, per record, the joints on the scratchpad, the light rows
   (+0x40..+0xbf), the flat colour (+0xac) and the normal table (the scratchpad's 0x3800). Each part's vertex data is matched by
   content with its class's packet in `mobys.mrpm`, the armors' or the gadgets' (an index of the parts' hashes, the files read when a
@@ -570,7 +570,7 @@ the alpha test and blend), the mip levels by Q, and VU1's state for the chunks s
 
 ### The mobys straight from the chain (2026-11-09)
 
-`runtime/mrp/moby_direct.{h,cpp}`, `src/game/vu1_moby.cpp` (`direct_run`, `learn`). As the world's instances (docs/mrp-world.md, "The
+`runtime/mrp/moby_direct.{h,cpp}`, `src/game/render/vu1_moby.cpp` (`direct_run`, `learn`). As the world's instances (docs/mrp-world.md, "The
 instances straight from the chain"), the DMAC's walk of the frame's VIF1 chain asks at each tag (`rc_gpu.cpp` `vif1_chain`: the mobys
 first, then the world's walk). At the first tag of a moby's chain (the draw observer's range, its mark not sent yet, its pose taken) it
 reads the whole chain of the moby and puts one item in the VU1 stage's queue in its place; none of its tags reaches the VIF:

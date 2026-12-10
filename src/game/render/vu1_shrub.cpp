@@ -19,7 +19,7 @@
 //
 // The VU's arithmetic exactly (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results clamped.
 #include "game/ports.h"
-#include "game/vu1_mrp.h"
+#include "game/render/vu1_mrp.h"
 
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_direct.h>

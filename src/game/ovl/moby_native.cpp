@@ -5,8 +5,8 @@
 // and the record's parts, each part's vertex data matched with its class's asset by content and resolved into slots (the VU0
 // matrix each slot is skinned with, through the stores of the parts before it: rac1-native's resolve_lod). When the DMA sends
 // the chain to VIF1 (rc_gpu.cpp vif1_sink), the moby's mark goes ahead of it.
-#include "game/moby_draw.h"
-#include "game/moby_native.h"
+#include "game/ovl/moby_draw.h"
+#include "game/ovl/moby_native.h"
 
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/kernel/ee_page_filter.h>

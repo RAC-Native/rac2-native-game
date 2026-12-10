@@ -7,8 +7,8 @@
 // through the dispatch; the scratchpad's DMA started by its registers as the original does. Their own calls go straight to
 // the ports.
 #include "game/image_table.h"
-#include "game/update.h"
-#include "game/world_pass.h"
+#include "game/ovl/update.h"
+#include "game/ovl/world_pass.h"
 
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>

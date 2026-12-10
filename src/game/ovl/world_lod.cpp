@@ -10,7 +10,7 @@
 // far-variant switch byte at +0x17 (at, scaled up to 255). The tfrag cull (L1 0x35f620), as rac1-native's 0x294368: its float
 // draw distance (G.tfrag_word -> vf23.y) and its three integer LOD bands (G.tfrag_qword -> scratchpad 0x3f00). Scaled by
 // lod_scale(): no limit at 100 (the distances' largest).
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_ops.h>

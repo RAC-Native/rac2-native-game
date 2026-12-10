@@ -1,13 +1,13 @@
 // The moby pass's joints (rac1-native's ovl/moby_joints.cpp and moby_skin.h): the pass's end calls moby_joints, which
 // walks the ring of skinning records the draw loop wrote (moby_skin_all): per record its joints posed (moby_pose) on
 // the scratchpad, then the moby's vertices skinned by the EE and VU0 into its VU1 chain (the skinning, L1 0x2d2818:
-// src/game/moby_skin.cpp's sites). Every image's copy replaced through the images' table (image_table.h).
+// src/game/ovl/moby_skin.cpp's sites). Every image's copy replaced through the images' table (image_table.h).
 // docs/image-table.md, "The joints and the skip".
 //
 // The host's additions: the pose observer (moby_draw.h: the joints the skinning reads, per record) and the skip of the
 // work only the GS path reads (the skinning, the texture slots) behind RAC2_MOBY_SKIP, as rac1's g_moby_mrp_skip.
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_ops.h>

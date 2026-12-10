@@ -1,5 +1,5 @@
 // Generated from the recompiler's output (each image's copy of level01's sky_project, sky_cull, shadow_project, shadow_clip, effect_quad, shadow_strip, wad_unpack:
-// the same generated body, its addresses masked); src/game/draw_vu0.cpp. {image, {sky_project, sky_cull, shadow_project, shadow_clip, effect_quad, shadow_strip, wad_unpack}}
+// the same generated body, its addresses masked); src/game/ovl/draw_vu0.cpp. {image, {sky_project, sky_cull, shadow_project, shadow_clip, effect_quad, shadow_strip, wad_unpack}}
     {"front", {0x002e3e54, 0x002e4388, 0x002e0088, 0x002e0ba8, 0x00280b90, 0x002e0558, 0x0029d4d0}},
     {"level00", {0x0035d684, 0x0035dbb8, 0x003598b8, 0x0035a3d8, 0x002eac30, 0x00359d88, 0x0030e550}},
     {"level01", {0x00353a5c, 0x00353f90, 0x0034fc90, 0x003507b0, 0x002e02d8, 0x00350160, 0x00303f80}},

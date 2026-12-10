@@ -22,7 +22,7 @@ namespace rac2::mrp {
 struct TieTemplate;
 struct MobyNativeMoby;
 
-// What the VU1 stage learnt of a chunk whose class packet has a key (src/game/vu1_moby.cpp): the template's packets as the MRP draws
+// What the VU1 stage learnt of a chunk whose class packet has a key (src/game/render/vu1_moby.cpp): the template's packets as the MRP draws
 // them, its occurrences (a vertex and its flags), their s t q integers as the class packet unpacks them, the program's start
 struct MobyDirectTemplate {
     const TieTemplate* mt = nullptr;
@@ -53,7 +53,7 @@ struct MobyDirectTemplate {
 // (the game's thread, rc_hw.cpp's DMAC) the tag at `tadr` of the VIF1 chain: where the walk goes on (tadr: nothing taken)
 uint32_t moby_direct_chain(uint32_t tadr);
 
-// What the walk needs from the game's side (src/game/moby_native.cpp): the moby whose chain begins at `tadr` -- this frame's, not
+// What the walk needs from the game's side (src/game/ovl/moby_native.cpp): the moby whose chain begins at `tadr` -- this frame's, not
 // marked yet --, a copy of its mark (owned by the caller), null when none or not one drawn natively; then, the moby taken or let
 // through with its parts' keys (the keys go with its mark)
 struct MobyDirectGame {
@@ -67,7 +67,7 @@ void moby_direct_install_put(void (*put)(const void* item, uint32_t qwc));
 
 // (the VU1 stage's thread) a chunk of a moby that went through VU1 with its parts' keys: its template learnt for `key`
 void moby_direct_learn(uint64_t key, std::shared_ptr<const MobyDirectTemplate> t);
-// (the VU1 stage's thread, src/game/vu1_moby.cpp sets it) an item of the walk's: its records made, VU1's state as its starts leave it
+// (the VU1 stage's thread, src/game/render/vu1_moby.cpp sets it) an item of the walk's: its records made, VU1's state as its starts leave it
 extern void (*g_moby_direct_run)(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc);
 
 // The item: a header quadword (the mark, a MobyNativeMoby* owned by the item, the entries' count), then its entries, each a quadword

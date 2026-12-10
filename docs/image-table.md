@@ -70,7 +70,7 @@ find it first (its callers' position, as here).
 
 ## render_frame
 
-`src/game/render_frame.cpp`: one port for the 28 copies, registered over each by `register_copies` (image_table.h:
+`src/game/ovl/render_frame.cpp`: one port for the 28 copies, registered over each by `register_copies` (image_table.h:
 `rc::register_port_copies` with the table's addresses, under the oracle's / the port checker's name; `overrides.txt`
 lists them, so the generated callers reach them through the dispatch). `RAC2_GENERATED=<name>[,<name>...]` keeps the
 generated copies of the ports named (the generated function is the same code, its callers still go through the
@@ -93,7 +93,7 @@ start and `rc::view_window_close` before its return (the widened projection whil
 
 ## The view
 
-`src/game/render_view.cpp`:
+`src/game/ovl/render_view.cpp`:
 
 - `render_view_setup` (L1 0x2d96d0; rac1's 0x1f6e48): the camera block's rotation from the camera's rows, its products
   with the projection's matrices, the scaled rows, the view block (the rotation's rows, the camera times 1024). RC2's
@@ -111,14 +111,14 @@ whole run's memory showed it (a temporary left unset changed 4 bytes of a later 
 
 ## The moby pass's frame
 
-`src/game/moby_pass.cpp`: `moby_pass` (L1 0x307b60), `moby_pass_start` (0x3079f0: the moby VU1 programs, the VU0 chain,
+`src/game/ovl/moby_pass.cpp`: `moby_pass` (L1 0x307b60), `moby_pass_start` (0x3079f0: the moby VU1 programs, the VU0 chain,
 the packet limit 64 KB below the buffer's end), `moby_pass_end` (0x307b20: the textures' chain, the joints, the
 shadows when `moby_shadows_on`), `moby_draw_list` (0x307aa0: a list drawn outside the pass). The draw loop
 is ported too (below).
 
 ## The moby draw loop and its observer
 
-`src/game/moby_draw.cpp`: `moby_draw_loop` (L1 0x30db30 .. its out-of-line blocks to 0x30f304, about 1400
+`src/game/ovl/moby_draw.cpp`: `moby_draw_loop` (L1 0x30db30 .. its out-of-line blocks to 0x30f304, about 1400
 instructions; rac1's moby_draw_loop 0x2559c0). It culls the mobys against the view and the visible zones, picks the
 level of detail, lights them and writes per moby the VU1 chain and a skinning record (scratchpad 0x2800 / 0x2c00, sent
 by fromSPR to the ring the joints' pass reads). It is software-pipelined hand-written assembly (VU0 macro code woven into
@@ -139,12 +139,12 @@ next step). Levels 1 / 4 / 22: 16 to 30 mobys a frame, records of 17 to 21 quadw
 
 ## The joints, the pose and the skip
 
-`src/game/moby_joints.cpp`, the pass end's joints (rac1-native's ovl/moby_joints.cpp):
+`src/game/ovl/moby_joints.cpp`, the pass end's joints (rac1-native's ovl/moby_joints.cpp):
 
 - `moby_joints` (L1 0x307920): the scratchpad's joint masks (0x3800, 0x800 bytes from `joint_masks`), then the
   skinning loop over the ring from `moby_records`, the packet buffer's end as its work buffer.
 - `moby_skin_all` (L1 0x30da50, rac1's 0x2558e0): per record its pose, then its skinning (L1 0x2d2818, still generated;
-  `src/game/moby_skin.cpp`'s MRP reference where `RAC2_MRP_MOBY` asks), the record and the work buffer kept in f0 / f1,
+  `src/game/ovl/moby_skin.cpp`'s MRP reference where `RAC2_MRP_MOBY` asks), the record and the work buffer kept in f0 / f1,
   the saved registers at `skin_regs`; the fixes.py `_moby_skin` hooks (`rc::moby_pose` / `rc::moby_skinned`) called
   where the generated copies call them.
 - `moby_pose` (L1 0x309128 .. 0x309e3c, rac1's 0x250fe0): a record's joints posed on the scratchpad (0x40 bytes a
@@ -238,11 +238,11 @@ generated code and rac1-native's ports (its ovl/world_cull.cpp and generated wor
 
 | pass | file | ported by hand | kept instruction for instruction |
 |---|---|---|---|
-| shrub (flag 8, L1 0x350dc8) | `src/game/world_shrub.cpp` | the pass, its packet part | the cull (0x350e30), the textures' packets, the lighting, the end |
-| tfrag (flag 2, L1 0x35f550) | `src/game/world_tfrag.cpp` | the pass (the view to VU1 at 5 and 0x14d), its packet part | the cull (0x35f620), the visible textures, the textures' packets, the lighting, the end |
-| tie (flag 4, L1 0x361098) | `src/game/world_tie.cpp` | the pass, its packet part | the cull (0x3611f8), the textures' packets, RC2's three stages (0x363798, 0x362070, 0x362c20) and chain_a's three subroutines, the lighting, the end |
+| shrub (flag 8, L1 0x350dc8) | `src/game/ovl/world_shrub.cpp` | the pass, its packet part | the cull (0x350e30), the textures' packets, the lighting, the end |
+| tfrag (flag 2, L1 0x35f550) | `src/game/ovl/world_tfrag.cpp` | the pass (the view to VU1 at 5 and 0x14d), its packet part | the cull (0x35f620), the visible textures, the textures' packets, the lighting, the end |
+| tie (flag 4, L1 0x361098) | `src/game/ovl/world_tie.cpp` | the pass, its packet part | the cull (0x3611f8), the textures' packets, RC2's three stages (0x363798, 0x362070, 0x362c20) and chain_a's three subroutines, the lighting, the end |
 
-The packet parts of the shrub and tfrag passes are one helper (`src/game/world_pass.h`, rac1's `world_pass_packets`);
+The packet parts of the shrub and tfrag passes are one helper (`src/game/ovl/world_pass.h`, rac1's `world_pass_packets`);
 the tie's is smaller (the inventory's "The tie pass's stages"). The leaves are hand-written assembly (VU0 macro code woven
 into the EE's, the scratchpad double buffered by its DMA registers, sp and ra used as scratchpad pointers), kept as the
 moby draw loop is, but no longer pasted by hand: **`tools/recomp/port_body.py <iso> <name>`** writes a function's body
@@ -315,7 +315,7 @@ world passes are under a millisecond of the game thread's frame: not where a hea
 
 ## The collision tests
 
-`src/game/collision.cpp`: rac1's `segment_collide_v` (L1 0x2d3c80), `sphere_collide_v` (0x2d4ce0) and the grid walk they share
+`src/game/collision/collision.cpp`: rac1's `segment_collide_v` (L1 0x2d3c80), `sphere_collide_v` (0x2d4ce0) and the grid walk they share
 (0x2d3be0, rac1's 0x1efbd0). render_frame does not reach them, so the table finds them at their offset from the moby skinning,
 which it does (`AT_OFFSET` in image_table.py; the same in all 28 images, their code compared as the callees'). Hand-written VU0
 code kept instruction for instruction by `port_body.py`, with their extents past their first `jr ra` (`EXTENT`). They are

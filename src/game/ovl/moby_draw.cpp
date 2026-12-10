@@ -18,7 +18,7 @@
 // moby_spr_src); 0x3c0 bytes of group depths; the LOD from the moby's +0x62 / +0x63 (rac1 +0x72 / +0x73); the moby
 // side test hooked for the widened view (fixes.py _moby_side: rc::moby_side_in / out, as in the generated copies).
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_ops.h>

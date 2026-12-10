@@ -1,5 +1,5 @@
 // The MRP's ties (docs/mrp.md): a tie class as its VU1 instance program draws it (a template), and an instance as
-// the record the program reads. The template is built from VU1 memory where the class has been unpacked (src/game/vu1_tie.cpp:
+// the record the program reads. The template is built from VU1 memory where the class has been unpacked (src/game/render/vu1_tie.cpp:
 // its vertices in their lists, the GIF packet with its vertex slots); an instance is its matrix rows, its morph factor, its fog
 // and one colour per vertex. tie_expand makes the packet the program would kick from the two, bit for bit (but the ST
 // quadwords' w, a slot address the GS does not read).
@@ -189,7 +189,7 @@ struct TieDraw {
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
 const std::vector<uint32_t>& tie_col(const TieDraw& d);
-// A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
+// A moby chunk's vertex as the moby program (src/game/render/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
 // rows (x y z first when `flags` & 1, else z y x; `flags` & 4: x y z, row 3 last -- the clipping program 0x00a's, past a chunk's first
 // two vertices), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12) times Q -- twice when `flags` & 2. The rows
 // as operands, row 3 clamped (TieRows), `off` an operand.
@@ -304,7 +304,7 @@ int tie_mode();
 // RAC2_MRP_WORLD (with RAC2_RENDERER=mrp): native (the default) the world drawn by the MRP from its own data, in its own projection
 // (docs/mrp-world.md); replica (or 0) the records drawn at the GS's positions, as before -- the reference
 bool world_native_on();
-// RAC2_MRP_SHRUB: the same for the shrubs' instances (src/game/vu1_shrub.cpp; 1, the default, as RAC2_MRP_TIE)
+// RAC2_MRP_SHRUB: the same for the shrubs' instances (src/game/render/vu1_shrub.cpp; 1, the default, as RAC2_MRP_TIE)
 int shrub_mode();
 
 }  // namespace rac2::mrp

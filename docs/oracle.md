@@ -34,7 +34,7 @@ EE interpreter from the same state, and the port must leave the same memory and 
 
 The port is done when the oracle shows no differences on the levels that call it.
 
-VU0 macro code (`lqc2`, `vmul`, `vrsqrt`, ...) is ported with `src/game/vu0_math.h`: VU0's operands and results
+VU0 macro code (`lqc2`, `vmul`, `vrsqrt`, ...) is ported with `src/game/math/vu0_math.h`: VU0's operands and results
 clamped as the generated code does, so the port matches bit for bit. The VU0 registers the original leaves behind
 are not compared: the port says, in its comment, that no caller reads them (a check of the callers in the generated
 code).
@@ -126,7 +126,7 @@ the vsync, the caller and the arguments, then each difference with both values:
 A memory difference reads `[001b2cc8]: original ..., port ...` (up to 8 words, then a count), a register one `v0: original
 ..., port ...`. Only the first DMA difference is printed: the transfers after it mostly follow from it.
 
-**The checker's own proof** (`src/game/dma_send.cpp`, three small ports that start DMA, and copies of them broken on
+**The checker's own proof** (`src/game/ovl/dma_send.cpp`, three small ports that start DMA, and copies of them broken on
 purpose; level 1, `RAC2_VCLOCK=1`):
 
 - The real ports match on every call: `dma_send` (libdma's chain send, the frame's VIF1 chain) 4332 / 4332, `vif0_send`

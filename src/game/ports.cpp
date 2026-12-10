@@ -1,9 +1,9 @@
 // See ports.h.
-#include "game/moby_draw.h"
-#include "game/moby_native.h"
+#include "game/ovl/moby_draw.h"
+#include "game/ovl/moby_native.h"
 #include "game/ports.h"
-#include "game/update.h"
-#include "game/vu1_moby.h"
+#include "game/ovl/update.h"
+#include "game/render/vu1_moby.h"
 
 #include <runtime/recomp/rc_oracle.h>
 #include <runtime/vu/vu1.h>

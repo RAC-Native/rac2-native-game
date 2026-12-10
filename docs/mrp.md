@@ -73,7 +73,7 @@ before writing them).
 
 ## Ties
 
-`src/game/vu1_tie.cpp` (the instance draw, start 0), `runtime/mrp/tie_mrp.*` (templates, records, expansion),
+`src/game/render/vu1_tie.cpp` (the instance draw, start 0), `runtime/mrp/tie_mrp.*` (templates, records, expansion),
 `src/game/vu1_mrp.*` (a template from VU memory), `src/render/vk/shaders/tie_main.glsl` and `src/render/metal/shaders/tie.metal` (the vertex shader, Vulkan's and Metal's).
 
 1. **Template.** When an instance is drawn, its class has been unpacked into VU memory (start 6 / 8): the vertices in
@@ -114,7 +114,7 @@ On level 22 the ties went from 1.29 ms per vsync on the GS replica and 1.45 ms o
 
 ## Shrubs
 
-`src/game/vu1_shrub.cpp`: start 0x063, the instances of a class the same program has unpacked (start 0x11 / 0x15,
+`src/game/render/vu1_shrub.cpp`: start 0x063, the instances of a class the same program has unpacked (start 0x11 / 0x15,
 still the generated port) into the class buffer at vi11. The class becomes a `TieTemplate` (`vu1mrp::template_from`),
 cached per class and output buffer, and each instance a `TieInstance` (rows, fog, colours) handed to the ties' sink: the
 shrubs are drawn by the ties' path from there on. `RAC2_MRP_SHRUB=0` / `1` / `2` as `RAC2_MRP_TIE`; `0` still runs the
@@ -122,7 +122,7 @@ hand port, kicking the packets.
 
 ## Mobys
 
-`src/game/vu1_moby.cpp`: start 0x00e, a moby chunk drawn without culling or clipping (88% of the moby calls on
+`src/game/render/vu1_moby.cpp`: start 0x00e, a moby chunk drawn without culling or clipping (88% of the moby calls on
 level 22). Start 0x00a, the same with back-face culling and the clipper, is data dependent and stays the generated
 port.
 

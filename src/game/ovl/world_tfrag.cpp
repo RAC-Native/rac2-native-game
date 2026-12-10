@@ -9,10 +9,10 @@
 // RC2's differences from rac1's: no render-enables test (rac1's EN + 0x10 / 0xc), no profiler marks; the lighting list
 // copied out by the scratchpad's DMA (spr_to_ram, 0x40 quadwords from 0x3000) after the packet part, as rac1's.
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 #include "game/vu_promote.h"
-#include "game/world_pass.h"
+#include "game/ovl/world_pass.h"
 
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_direct.h>

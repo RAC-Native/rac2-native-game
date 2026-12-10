@@ -18,7 +18,7 @@
 // IEEE single rounding, no fused multiply-add, results clamped. Instances with an alpha other than 0x80 (the program
 // rewrites their colours' alpha first) are left to the generated port.
 #include "game/ports.h"
-#include "game/vu1_mrp.h"
+#include "game/render/vu1_mrp.h"
 
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_direct.h>

@@ -9,7 +9,7 @@
 // for its flags & 0x40 calls (every triangle touched listed: their stores keep registers the native one does not).
 #include "game/image_table.h"
 #include "game/ports.h"
-#include "game/world_pass.h"
+#include "game/ovl/world_pass.h"
 
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>

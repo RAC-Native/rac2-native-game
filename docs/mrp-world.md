@@ -519,7 +519,7 @@ places of the data; the game's thread copies a tag's packed data (V4-16 / V3-16 
 
 `RAC2_MRP_WALK_FAST=1`: bit 1 only; `0`: as before.
 
-### The lighting's VU0 program native (`src/game/world_tie_light.cpp`)
+### The lighting's VU0 program native (`src/game/ovl/world_tie_light.cpp`)
 
 `world_tie_lighting` (the ties' lighting lists) calls VU0's micro 0x058 and 0x084 for four instances each, in a software-pipelined
 loop, and 0x0b0 for the last one. 0x058 and 0x084 ran on the generated program's fast form with its cycle-by-cycle pipeline; 0x0b0 has no fast entry and its
@@ -682,7 +682,7 @@ VU1 stage from its own class part:
   program's REF (V4-8 at 0x01e), as its key is made (`Stage::kTieLearn`, a few tries a key);
 - the VU1 stage replays it on a copy of that copy: the unpacks, start 0x004 (an E-bit NOP behind a jump out of the port's range: its
   VIF part only -- the generated port's resolver would look in VU1's own micro memory, which holds another program then), the class
-  start 0x006 / 0x008 (chain a's program's generated port); then the instance draw's first steps (`vu1_tie_learn`, src/game/vu1_tie.cpp:
+  start 0x006 / 0x008 (chain a's program's generated port); then the instance draw's first steps (`vu1_tie_learn`, src/game/render/vu1_tie.cpp:
   the output buffers swapped, the end markers moved, the lists walked, the template built and interned as `vu1_tie_instance` does),
   nothing drawn. The template is known under the walk's key from then on (`world_direct_learn`), and the next frames take the block
   whole as any chain b block of a known class: its rows turned to the GS's by chain b's viewport, the GPU clipping it.

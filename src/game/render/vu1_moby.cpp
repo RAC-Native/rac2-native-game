@@ -29,8 +29,8 @@
 // vf28), vf27 and vf12.w; the others are the program's scratch (no start reads them first).
 //
 // The VU's arithmetic exactly (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results clamped.
-#include "game/vu1_moby.h"
-#include "game/moby_draw.h"
+#include "game/render/vu1_moby.h"
+#include "game/ovl/moby_draw.h"
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/mrp/moby_direct.h>

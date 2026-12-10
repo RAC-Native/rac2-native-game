@@ -1,6 +1,6 @@
 // The frame's moby scene (moby_draw.h): the draw observer's records, per frame.
-#include "game/moby_draw.h"
-#include "game/moby_native.h"
+#include "game/ovl/moby_draw.h"
+#include "game/ovl/moby_native.h"
 
 #include <runtime/mrp/moby_native.h>
 #include <runtime/recomp/rc_port_check.h>

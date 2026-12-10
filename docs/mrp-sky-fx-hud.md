@@ -136,7 +136,7 @@ smoke on Aranos at 6,150 and 6,450). Nothing moved; level 22's frames have no bi
 ## The particles from their records (2026-11-09)
 
 `RAC2_MRP_FX_PARTICLES=1` (the default with the MRP's 2D reader) / `0` (the particle program's generated port, as before) /
-`check` (testing). `runtime/mrp/fx_particles.h`, `src/game/vu1_particles.cpp`, the reader's side in `runtime/mrp/chain_2d.cpp`.
+`check` (testing). `runtime/mrp/fx_particles.h`, `src/game/render/vu1_particles.cpp`, the reader's side in `runtime/mrp/chain_2d.cpp`.
 
 ### The particle program
 

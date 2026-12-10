@@ -13,10 +13,10 @@
 // scratchpad's DMA (spr_to_ram, 0x40 quadwords from 0x3200) before the packet part, not after; two VU1 chains in the
 // cull (shrub_vu1, shrub_vu1b); the textures' count in shrub_tex_n.
 #include "game/image_table.h"
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 #include "game/vu_promote.h"
-#include "game/world_pass.h"
+#include "game/ovl/world_pass.h"
 
 #include <runtime/mrp/world_direct.h>
 #include <runtime/recomp/rc_ops.h>

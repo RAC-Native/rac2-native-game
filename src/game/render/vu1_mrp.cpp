@@ -1,5 +1,5 @@
 // See vu1_mrp.h.
-#include "game/vu1_mrp.h"
+#include "game/render/vu1_mrp.h"
 
 #include <runtime/vu/vu1.h>
 

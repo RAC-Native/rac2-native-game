@@ -10,7 +10,7 @@
 // (vu_lanes.h), the Euler rows' three sin / cos runs at once, one angle a lane, their flags OR'd into the status flag's sticky
 // bits as the runs' one by one would be. Its callers ported here: the engine's cos / sin (L1 0x2e3a48 / 0x2e3a60) and Euler
 // rows (0x2e3cb8 / 0x2e3cd8), and the moby transform (update_mobys.cpp).
-#include "game/update.h"
+#include "game/ovl/update.h"
 
 #include "game/ports.h"
 #include "game/vu_lanes.h"
