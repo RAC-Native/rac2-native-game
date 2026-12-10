@@ -16,7 +16,12 @@ The record of what was made with what is assets/setup-state.json; the disc image
 
 `tools/setup.py --update` fetches the new sources (git, or GitHub's source zip without git) and sets them up, putting
 the previous version back when that fails. `tools/setup.py --check` (for play.cmd) changes nothing: it prints what
-a setup would redo now, and exits with 10 when that is something (0 when the game is up to date).
+a setup would redo now, and exits with 10 when that is something (0 when the game is up to date); engine/ missing, not
+at the commit this checkout pins, or with local changes is one of those things.
+
+Each run first brings engine/ (the git submodule rac-engine, the engine the native ports share: docs/native.md) to the
+commit this checkout pins: git submodule update --init --recursive; a folder without git (a release package, GitHub's
+source zip) must have engine/ already (engine_update).
 """
 
 import argparse
@@ -703,7 +708,51 @@ def build(jobs):
 
 # What the build compiles (CMake's inputs): a file newer than the program means a new version (a git pull) that was
 # not built yet.
-BUILD_INPUTS = ["CMakeLists.txt", "cmake", "src", "runtime", "third_party"]
+BUILD_INPUTS = ["CMakeLists.txt", "cmake", "src", "runtime", "third_party", "engine"]
+
+
+def engine_check():
+    """engine/ (the submodule rac-engine, the engine the native ports share): (ok, a line saying its state)."""
+    if not (ROOT / "engine" / "CMakeLists.txt").is_file():
+        return False, f"engine/ (the shared engine) is missing or empty: run {SETUP_CMD} (git submodule update --init)"
+    if not (ROOT / ".git").exists():
+        return True, "engine/ present (not a git checkout: as packaged)"
+    try:
+        st = subprocess.run(["git", "submodule", "status", "engine"], cwd=ROOT, capture_output=True, text=True,
+                            check=True).stdout
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT / "engine", capture_output=True, text=True,
+                               check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        return False, f"engine/: git failed ({e})"
+    if not st.strip():
+        return False, "engine/ is not a submodule of this checkout"
+    state, commit = st[0], st[1:].split()[0]
+    if state == "-":
+        return False, f"engine/ (the shared engine) is not initialised: run {SETUP_CMD} (git submodule update --init)"
+    if state == "+":
+        return False, f"engine/ is at {commit[:12]}, not the commit this checkout pins: run {SETUP_CMD} (git submodule update)"
+    if state == "U":
+        return False, "engine/ has merge conflicts"
+    if dirty.strip():
+        return False, f"engine/ at {commit[:12]} has local changes (engine work belongs in rac-engine: -DRAC_ENGINE_DIR)"
+    return True, f"engine/ at {commit[:12]}, the commit this checkout pins, unmodified"
+
+
+def engine_update():
+    """engine/ brought to the commit this checkout pins (in a git checkout; a release package has it already); stops the
+    setup when it is not as pinned after that."""
+    if (ROOT / ".git").exists():
+        try:
+            r = subprocess.run(["git", "submodule", "update", "--init", "--recursive"], cwd=ROOT)
+        except OSError:
+            fail("git is needed to fetch engine/ (the submodule rac-engine, the shared engine): install git.")
+        if r.returncode != 0:
+            fail("git submodule update --init failed: engine/ (the submodule rac-engine, the shared engine) could not be "
+                 "fetched (check your internet connection).")
+    good, line = engine_check()
+    if not good:
+        fail(line)
+    ok(line)
 
 
 def newest_mtime(paths):
@@ -724,6 +773,9 @@ def newest_mtime(paths):
 def setup_due():
     """What a setup would redo now, without doing it ([] when the game is up to date): for play.cmd and
     ./setup.sh --check."""
+    good, line = engine_check()
+    if not good:
+        return [line]
     if not EXE.exists():
         return ["the game is not built yet"]
     iso = known_iso()
@@ -1228,6 +1280,7 @@ def main():
     print(color("1", "\nRatchet & Clank: Going Commando (rac2-native) setup"))
     step(1, 5, "Checking your system")
     check_system()
+    engine_update()
     step(2, 5, "Checking your disc image")
     iso = check_disc(args.iso)
     check_data_discs(args.data_disc, iso)

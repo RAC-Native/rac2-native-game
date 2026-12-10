@@ -43,6 +43,27 @@ include(cmake/dependencies.cmake)
 # ---- third_party/ (THIRD_PARTY_NOTICES.md) ----
 add_subdirectory(third_party/989snd)
 
+# ---- engine/: the shared engine rac-engine (docs/native.md), after the compile options so its targets get them ----
+set(RAC_GAME_ID 2)
+set(RAC_GAME_NAME rac2)
+set(RAC_GAME_APP_NAME rac2-native)
+set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC2_ name)
+set(RAC_GAME_NAMESPACE rac2)
+set(RAC_GAME_ENGINE_API 0)
+set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
+# (the modules taken so far: core alone; io comes with platform, which waits for the engine's fiber API: docs/native.md)
+set(RAC_GAME_MODULES core)
+# (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule)
+set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
+if(RAC_ENGINE_DIR)
+    add_subdirectory(${RAC_ENGINE_DIR} engine)
+else()
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/engine/CMakeLists.txt)
+        message(FATAL_ERROR "engine/ is empty: run git submodule update --init (tools/setup.py does it)")
+    endif()
+    add_subdirectory(engine)
+endif()
+
 # ---- src/platform/: the operating system's calls behind one interface ----
 if(WIN32)
     add_library(rac2_platform STATIC src/platform/platform_win32.cpp)
