@@ -38,8 +38,13 @@ What each module of `engine-1.0` (`433a309`) is for rac2:
 | `vk` | its own context and renderer (`src/render/vk/`, SDL3's surface) | not yet | the engine's context needs `volk`, `glfw` and `imgui`'s Vulkan backend from the game; rac2 has SDL3. A context that takes its surface from the game; then rac2's renderer on it, with its own proof |
 | `verify` | R2BT, its own writer and tools | no | the formats merged first (DESIGN.md section 11): switching would make every golden useless |
 
-So rac2's first attachment is `core` and `io`, the plumbing with nothing compiled differently, then `platform` once the engine has
-the fibers. The profiler and the Vulkan context wait for the engine to stop needing GLFW.
+So rac2's first attachment is `core`, the plumbing with nothing compiled differently; `io` comes with `platform` (the engine's `io`
+needs `rac::platform`, whose knobs rac2 cannot set honestly before the fibers are there). The profiler and the Vulkan context wait
+for the engine to stop needing GLFW.
+
+**Step 0, done (2026-12-10, local branch `native/engine`):** `engine/` at `engine-1.0` `433a309`, rac2's description in
+`CMakeLists.txt` (`RAC_GAME_MODULES core`, `RAC_ENGINE_DIR` for local engine work), the setup's `engine_update` / `engine_check` as
+rac1's. All 525 compile commands are the same as `native/1.0`'s and no object is added, so nothing compiles differently.
 
 **How it is proved** (the same as rac1's and rac3's steps):
 
