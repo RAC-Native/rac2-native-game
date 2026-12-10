@@ -46,6 +46,17 @@ for the engine to stop needing GLFW.
 `CMakeLists.txt` (`RAC_GAME_MODULES core`, `RAC_ENGINE_DIR` for local engine work), the setup's `engine_update` / `engine_check` as
 rac1's. All 525 compile commands are the same as `native/1.0`'s and no object is added, so nothing compiles differently.
 
+**Step 1, done (2026-12-10): `platform` and `io` from the engine** (pinned at `platform-fibers` `cbe56a9`, engine-1.0 with
+rac2's fibers, `utc_time` and `RAC_KNOB_THREAD_NAMES`). `src/platform/platform.h`, `src/io/mapped_file.h` and `byte_reader.h`
+forward (`rac2::platform` an alias of `rac::platform`, `rac2::MappedFile` / `ByteReader` using-declarations), reaching the engine's
+headers by their place in the submodule; `rac2_platform` is an INTERFACE target linking `$<LINK_ONLY:rac::platform>`. Knobs:
+`RAC_KNOB_COROUTINE 1`, `RAC_KNOB_COROUTINE_WIN32 0`, `RAC_KNOB_WIN32_THREAD_LIST 0`, `RAC_KNOB_FIBERS 1`, `RAC_KNOB_THREAD_NAMES 1`.
+Proof: the 525 compile commands unchanged (the four platform sources now the engine's); the 165 other objects the same machine code
+and data, names normalised, but `rc_mc.cpp` (`utc_time` now inline: the same `gmtime_r`) and `host_profiler.cpp` (a section's
+mangled name); the engine's platform functions the same machine code as rac2's own but the coroutine's four, which gain rac1's
+`RAC2_COROUTINE=ucontext` choice (unset: the hand-written switch, as before; one flag tested); tours boot, 1, 2, 7, 11, 22 the
+same traces as `polish-e42754a`'s. Linux only: Windows and macOS not built here.
+
 **How it is proved** (the same as rac1's and rac3's steps):
 
 - the configure: every rac2 target's compile command the same as before (`compile_commands.json`, paths aside), so no generated
@@ -98,6 +109,5 @@ The game code stays in this repository through stage C; it reaches the engine on
 
 ## Asked of the engine
 
-- the fiber API in `rac::platform` (an addition), so rac2 can take the platform;
-- `tests/build/rac2.cmake`, rac2's description, checked in the engine's CI as rac1's is;
+- (done: the fibers, `utc_time`, the thread names, `tests/build/rac2.cmake`, on the engine's `platform-fibers`)
 - later: the profiler and the Vulkan context without GLFW (SDL3's window and surface from the game).

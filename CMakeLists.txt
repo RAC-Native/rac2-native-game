@@ -51,8 +51,13 @@ set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC
 set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
-# (the modules taken so far: core alone; io comes with platform, which waits for the engine's fiber API: docs/native.md)
-set(RAC_GAME_MODULES core)
+# (the modules taken so far: docs/native.md, stage A)
+set(RAC_GAME_MODULES platform io)
+set(RAC_KNOB_COROUTINE 1)          # (the coroutine: the hand-written switch on x86-64 / AArch64 POSIX, ucontext elsewhere)
+set(RAC_KNOB_COROUTINE_WIN32 0)    # (Windows: the coroutine resumed from the thread that started it)
+set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system snapshot at each sample)
+set(RAC_KNOB_FIBERS 1)             # (the fibers: the recompiled game's EE threads, runtime/recomp/rc_kernel.cpp)
+set(RAC_KNOB_THREAD_NAMES 1)       # (thread names cut to 15 on Linux, descriptions on Windows, macOS's threads through Mach)
 # (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule)
 set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
 if(RAC_ENGINE_DIR)
@@ -64,14 +69,11 @@ else()
     add_subdirectory(engine)
 endif()
 
-# ---- src/platform/: the operating system's calls behind one interface ----
-if(WIN32)
-    add_library(rac2_platform STATIC src/platform/platform_win32.cpp)
-    target_link_libraries(rac2_platform PUBLIC winmm)
-else()
-    add_library(rac2_platform STATIC src/platform/platform_posix.cpp src/platform/fiber_posix.cpp src/platform/coroutine_aarch64.S src/platform/coroutine_x86_64.S)
-endif()
-target_include_directories(rac2_platform PUBLIC src)
+# ---- src/platform/: the operating system's calls behind one interface, the engine's rac::platform (src/platform/platform.h
+# forwards; the engine's include path reaches no RAC2 target, so no compile command changes) ----
+add_library(rac2_platform INTERFACE)
+target_include_directories(rac2_platform INTERFACE src)
+target_link_libraries(rac2_platform INTERFACE $<LINK_ONLY:rac::platform>)
 
 # ---- src/profiler/: the host's profiler (docs/profiler.md); its view is the debug tools' (src/_devtools) ----
 add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp src/profiler/sample_prof.cpp src/profiler/stall_dump.cpp)
