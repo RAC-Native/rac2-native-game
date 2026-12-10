@@ -52,7 +52,10 @@ set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io)
+set(RAC_GAME_MODULES platform io profiler)
+set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
+set(RAC_KNOB_PROFILER_GL 0)
+set(RAC_KNOB_PROFILER_TOOLS 1)
 set(RAC_KNOB_COROUTINE 1)          # (the coroutine: the hand-written switch on x86-64 / AArch64 POSIX, ucontext elsewhere)
 set(RAC_KNOB_COROUTINE_WIN32 0)    # (Windows: the coroutine resumed from the thread that started it)
 set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system snapshot at each sample)
@@ -75,10 +78,9 @@ add_library(rac2_platform INTERFACE)
 target_include_directories(rac2_platform INTERFACE src)
 target_link_libraries(rac2_platform INTERFACE $<LINK_ONLY:rac::platform>)
 
-# ---- src/profiler/: the host's profiler (docs/profiler.md); its view is the debug tools' (src/_devtools) ----
-add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp src/profiler/sample_prof.cpp src/profiler/stall_dump.cpp)
-target_include_directories(rac2_profiler PUBLIC src)
-target_link_libraries(rac2_profiler PUBLIC rac2_platform)
+# ---- the profiler: the engine's rac::profiler (docs/profiler.md; RAC2's zones src/rac_game/profiler_zones.def); its view is the debug tools' (src/_devtools) ----
+add_library(rac2_profiler INTERFACE)
+target_link_libraries(rac2_profiler INTERFACE rac::profiler rac2_platform)
 
 # ---- src/formats/: the game's file formats (our own decoders) ----
 add_library(rac2_formats STATIC

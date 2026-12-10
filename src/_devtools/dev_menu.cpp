@@ -19,7 +19,7 @@
 #include "render/gs_renderer.h"
 #endif
 #include <platform/platform.h>
-#include <profiler/host_profiler.h>
+#include "rac_game/prof.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>

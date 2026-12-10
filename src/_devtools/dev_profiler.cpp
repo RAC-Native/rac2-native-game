@@ -4,7 +4,7 @@
 #include "dev_profiler.h"
 
 #include <platform/platform.h>
-#include <profiler/host_profiler.h>
+#include "rac_game/prof.h"
 
 #include <imgui.h>
 
@@ -38,11 +38,20 @@ std::string stamp_name(const char* ext) {
     return std::string(b) + ext;
 }
 
+// the GPU's time a host frame: its lanes' (the command buffers read back), as RAC2's own profiler summed them
+double gpu_lanes(const prof::Summary& m) {
+    double t = 0;
+    for (int g = 0; g < prof::kGpuLaneCount; ++g) t += m.gpu_lane[g];
+    return t;
+}
+// the game's vsyncs a second (the engine's `steps` are the vsyncs a host frame: RAC_PROF_VSYNC)
+double vsync_rate(const prof::Summary& m) { return m.period_avg > 0 ? m.steps * 1000.0 / m.period_avg : 0.0; }
+
 // a frame's busy time on one thread (its stages that are not waits)
 double lane_busy(const prof::FrameRec& r, int lane) {
     double b = 0;
     for (int s = 0; s < prof::kStageCount; ++s)
-        if (prof::stage_info(s).lane == lane && !prof::stage_info(s).wait) b += r.stage[s];
+        if (prof::stage_lane(s) == lane && !prof::stage_info(s).wait) b += r.cpu[s];
     return b;
 }
 
@@ -78,7 +87,7 @@ void frame_graph(int n, float height, bool labels) {
         const float x = p0.x + dx * static_cast<float>(i);
         pp.emplace_back(x, y_of(r.period));
         pw.emplace_back(x, y_of(lane_busy(r, prof::kLaneGame)));
-        pg.emplace_back(x, y_of(r.gpu[prof::kGpuGs] + r.gpu[prof::kGpuWindow]));
+        pg.emplace_back(x, y_of(r.gpu_lane[prof::kGpuGs] + r.gpu_lane[prof::kGpuWindow]));
     }
     dl->AddPolyline(pg.data(), static_cast<int>(pg.size()), IM_COL32(255, 150, 40, 230), 0, 1.5f);
     dl->AddPolyline(pw.data(), static_cast<int>(pw.size()), IM_COL32(80, 170, 255, 230), 0, 1.5f);
@@ -93,7 +102,7 @@ void frame_graph(int n, float height, bool labels) {
         const prof::FrameRec& r = prof::history_at(have - n + i);
         ImGui::SetTooltip("host frame %llu: %.2f ms (%.0f fps)\ngame thread busy %.2f ms\nGPU %.2f ms (GS %.2f, window %.2f)\nvsyncs %d",
                           static_cast<unsigned long long>(r.index), r.period, r.period > 0 ? 1000.0 / r.period : 0.0, lane_busy(r, prof::kLaneGame),
-                          r.gpu[prof::kGpuGs] + r.gpu[prof::kGpuWindow], r.gpu[prof::kGpuGs], r.gpu[prof::kGpuWindow], r.vsyncs);
+                          r.gpu_lane[prof::kGpuGs] + r.gpu_lane[prof::kGpuWindow], r.gpu_lane[prof::kGpuGs], r.gpu_lane[prof::kGpuWindow], r.steps);
     }
 }
 
@@ -125,18 +134,18 @@ void stacked_bar(const char* label, int lane, const prof::Summary& m, double sca
     };
     if (lane < 0) {  // (the GPU)
         const ImU32 cols[prof::kGpuLaneCount] = {IM_COL32(255, 150, 40, 255), IM_COL32(200, 110, 60, 255)};
-        for (int g = 0; g < prof::kGpuLaneCount; ++g) seg(m.gpu[g], cols[g], prof::gpu_lane_name(g), false);
+        for (int g = 0; g < prof::kGpuLaneCount; ++g) seg(m.gpu_lane[g], cols[g], prof::gpu_lane_name(g), false);
         return;
     }
     for (int s = 0; s < prof::kStageCount; ++s)
-        if (prof::stage_info(s).lane == lane) seg(m.stage[s], prof::stage_info(s).color, prof::stage_info(s).name, prof::stage_info(s).wait);
+        if (prof::stage_lane(s) == lane) seg(m.cpu[s], prof::stage_info(s).color, prof::stage_info(s).name, prof::stage_info(s).wait);
 }
 
 void bars(const prof::Summary& m, float height, bool all) {
-    const double scale = std::max(m.period_avg, m.gpu_busy);
+    const double scale = std::max(m.period_avg, gpu_lanes(m));
     const float label_w = height >= 14 ? 120.0f : 70.0f;
     for (int l = 0; l < prof::kLaneCount; ++l) {
-        if (!all && m.busy[l] + m.waits[l] < 0.001) continue;
+        if (!all && m.lane_busy[l] + m.lane_wait[l] < 0.001) continue;
         stacked_bar(prof::lane_name(l), l, m, scale, height, label_w);
     }
     stacked_bar("GPU", -1, m, scale, height, label_w);
@@ -145,13 +154,13 @@ void bars(const prof::Summary& m, float height, bool all) {
 void summary_lines(const prof::Summary& m) {
     ImGui::Text("%.1f fps   host frame %.2f ms  (min %.2f  max %.2f  p99 %.2f)   1%% low %.1f fps", m.fps, m.period_avg, m.period_min, m.period_max, m.period_p99,
                 m.low1_fps);
-    ImGui::Text("Game: %.2f vsyncs a second (%.2f a host frame)   GPU: %.2f ms a host frame (the GS %.2f, the window %.2f)", m.vsync_rate, m.vsyncs, m.gpu_busy,
-                m.gpu[prof::kGpuGs], m.gpu[prof::kGpuWindow]);
+    ImGui::Text("Game: %.2f vsyncs a second (%.2f a host frame)   GPU: %.2f ms a host frame (the GS %.2f, the window %.2f)", vsync_rate(m), m.steps, gpu_lanes(m),
+                m.gpu_lane[prof::kGpuGs], m.gpu_lane[prof::kGpuWindow]);
     if (m.gpu_kernel >= 0) {
         ImGui::SameLine();
         ImGui::TextDisabled("  the kernel's account: %.2f ms (%.0f %% busy)", m.gpu_kernel, prof::resources().gpu_busy_pct);
     }
-    const ImVec4 col = m.vsyncs > 0 && m.vsync_rate < 58.5 ? ImVec4(1.0f, 0.6f, 0.25f, 1.0f) : ImVec4(0.6f, 0.9f, 0.6f, 1.0f);
+    const ImVec4 col = m.steps > 0 && vsync_rate(m) < 58.5 ? ImVec4(1.0f, 0.6f, 0.25f, 1.0f) : ImVec4(0.6f, 0.9f, 0.6f, 1.0f);
     ImGui::TextColored(col, "%s", m.bound_text.c_str());
     if (!prof::resources().gpu_note.empty()) ImGui::TextDisabled("GPU timings: %s", prof::resources().gpu_note.c_str());
 }
@@ -173,16 +182,16 @@ void stage_table(const prof::Summary& m) {
     std::vector<int> rows;
     int top = -1;
     for (int s = 0; s < prof::kStageCount; ++s) {
-        if (m.stage_max[s] < 0.001) continue;
+        if (m.cpu_max[s] < 0.001) continue;
         rows.push_back(s);
-        if (!prof::stage_info(s).wait && (top < 0 || m.stage[s] > m.stage[top])) top = s;
+        if (!prof::stage_info(s).wait && (top < 0 || m.cpu[s] > m.cpu[top])) top = s;
     }
     auto key = [&m](int s, int col) -> double {
         switch (col) {
-            case 0: return -prof::stage_info(s).lane * 100.0 - s;
-            case 2: return m.stage[s];
-            case 3: return m.stage_max[s];
-            case 4: return m.stage[s];
+            case 0: return -prof::stage_lane(s) * 100.0 - s;
+            case 2: return m.cpu[s];
+            case 3: return m.cpu_max[s];
+            case 4: return m.cpu[s];
             default: return -s;
         }
     };
@@ -191,7 +200,7 @@ void stage_table(const prof::Summary& m) {
         const prof::StageInfo& si = prof::stage_info(s);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::TextDisabled("%s", prof::lane_name(si.lane));
+        ImGui::TextDisabled("%s", prof::lane_name(prof::stage_lane(s)));
         ImGui::TableNextColumn();
         const ImVec2 c = ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(c.x, c.y + 3), ImVec2(c.x + 10, c.y + 13), si.color);
@@ -200,12 +209,12 @@ void stage_table(const prof::Summary& m) {
         if (si.wait) ImGui::TextDisabled("%s", si.name);
         else ImGui::TextUnformatted(si.name);
         ImGui::TableNextColumn();
-        if (s == top) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%.3f", m.stage[s]);
-        else ImGui::Text("%.3f", m.stage[s]);
+        if (s == top) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%.3f", m.cpu[s]);
+        else ImGui::Text("%.3f", m.cpu[s]);
         ImGui::TableNextColumn();
-        ImGui::Text("%.3f", m.stage_max[s]);
+        ImGui::Text("%.3f", m.cpu_max[s]);
         ImGui::TableNextColumn();
-        ImGui::Text("%.1f", m.period_avg > 0 ? 100.0 * m.stage[s] / m.period_avg : 0.0);
+        ImGui::Text("%.1f", m.period_avg > 0 ? 100.0 * m.cpu[s] / m.period_avg : 0.0);
     }
     for (int g = 0; g < prof::kGpuLaneCount; ++g) {
         ImGui::TableNextRow();
@@ -214,10 +223,10 @@ void stage_table(const prof::Summary& m) {
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(prof::gpu_lane_name(g));
         ImGui::TableNextColumn();
-        ImGui::Text("%.3f", m.gpu[g]);
+        ImGui::Text("%.3f", m.gpu_lane[g]);
         ImGui::TableNextColumn();
         ImGui::TableNextColumn();
-        ImGui::Text("%.1f", m.period_avg > 0 ? 100.0 * m.gpu[g] / m.period_avg : 0.0);
+        ImGui::Text("%.1f", m.period_avg > 0 ? 100.0 * m.gpu_lane[g] / m.period_avg : 0.0);
     }
     ImGui::EndTable();
 }
@@ -234,14 +243,14 @@ void threads_section(const prof::Summary& m) {
         for (int l = 0; l < prof::kLaneCount; ++l) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (l == m.bottleneck) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", prof::lane_name(l));
+            if (l == m.lane_bound) ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "%s", prof::lane_name(l));
             else ImGui::TextUnformatted(prof::lane_name(l));
             ImGui::TableNextColumn();
-            ImGui::Text("%.3f", m.busy[l]);
+            ImGui::Text("%.3f", m.lane_busy[l]);
             ImGui::TableNextColumn();
-            ImGui::Text("%.3f", m.waits[l]);
+            ImGui::Text("%.3f", m.lane_wait[l]);
             ImGui::TableNextColumn();
-            ImGui::Text("%.1f", m.period_avg > 0 ? 100.0 * m.busy[l] / m.period_avg : 0.0);
+            ImGui::Text("%.1f", m.period_avg > 0 ? 100.0 * m.lane_busy[l] / m.period_avg : 0.0);
         }
         ImGui::EndTable();
     }
@@ -351,7 +360,7 @@ void profiler_overlay() {
         if (m.frames == 0) {
             ImGui::TextDisabled("profiler: recording");
         } else {
-            ImGui::Text("%.1f fps  %.2f ms (max %.1f, 1%% low %.0f fps)  game %.1f vsync/s", m.fps, m.period_avg, m.period_max, m.low1_fps, m.vsync_rate);
+            ImGui::Text("%.1f fps  %.2f ms (max %.1f, 1%% low %.0f fps)  game %.1f vsync/s", m.fps, m.period_avg, m.period_max, m.low1_fps, vsync_rate(m));
             ImGui::TextColored(ImVec4(1, 0.85f, 0.3f, 1), "%s", m.bound_text.c_str());
             frame_graph(120, 46.0f, false);
             bars(m, 8.0f, false);

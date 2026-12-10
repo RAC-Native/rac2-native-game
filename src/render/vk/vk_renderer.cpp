@@ -3,7 +3,7 @@
 #include "render/gpu_select.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
-#include "profiler/stall_dump.h"
+#include <rac/profiler/stall_dump.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -823,7 +823,7 @@ bool VulkanRenderer::begin_frame() {
     }
     Frame& f = frames_[frame_index_];
     {
-        rac2::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
+        rac::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
                              stall_fence, device_);
         vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
     }
@@ -831,7 +831,7 @@ bool VulkanRenderer::begin_frame() {
 
     VkResult r;
     {
-        rac2::stall::Wait sw("the swapchain's next image (vkAcquireNextImageKHR)", reinterpret_cast<std::uint64_t>(swapchain_));
+        rac::stall::Wait sw("the swapchain's next image (vkAcquireNextImageKHR)", reinterpret_cast<std::uint64_t>(swapchain_));
         r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &image_index_);
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1193,10 +1193,10 @@ void VulkanRenderer::end_frame() {
     si.pCommandBuffers = &f.cmd;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &render_finished_[image_index_];
-    rac2::stall::Wait sw("the Vulkan queue's lock, then the window's submit and present", reinterpret_cast<std::uint64_t>(&queue_mutex_),
+    rac::stall::Wait sw("the Vulkan queue's lock, then the window's submit and present", reinterpret_cast<std::uint64_t>(&queue_mutex_),
                          static_cast<std::uint64_t>(frame_index_));
     std::unique_lock<std::mutex> lock(queue_mutex_);
-    rac2::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
+    rac::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
                         static_cast<std::uint64_t>(frame_index_));
     if (VkResult r = vkQueueSubmit(queue_, 1, &si, f.done); r != VK_SUCCESS)
         std::fprintf(stderr, "[vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));

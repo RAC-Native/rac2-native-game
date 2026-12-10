@@ -9,7 +9,7 @@
 //   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools), F11 full screen
 #include "host/debug_overlay.h"
 #include "host/settings.h"
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_menu.h"
 #endif
@@ -230,7 +230,7 @@ private:
             } else {
                 continue;
             }
-            RAC2_PROF_ZONE(kAudioMix);
+            RAC_PROF_ZONE(kAudioMix);
             if (started && queued == 0) ++st_empty_;
             // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
             // frames dropped, so the delay stays short
@@ -905,7 +905,7 @@ int run(const Options& opt) {
             while (running && (opt.frames < 0 || counted() < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
-                phase.to(prof::kFrameCap);
+                phase.to(prof::kPacing);
                 const int cap_fps = settings.fps_cap_applied();
 #ifdef RAC2_HAVE_GAME
                 // the frame's slot. The game on its own clock (V-Sync off; V-Sync on with a display it is not locked to, at

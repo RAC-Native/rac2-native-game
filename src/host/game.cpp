@@ -6,7 +6,7 @@
 #include <formats/iso9660.h>
 #include <game/image_table.h>
 #include <game/ports.h>
-#include <profiler/host_profiler.h>
+#include "rac_game/prof.h"
 #include <runtime/ee/ps2_fpu.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
@@ -177,7 +177,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
 #if defined(__linux__)
     VsyncRusage vsync_rusage;
 #endif
-    RAC2_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
+    RAC_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
@@ -188,7 +188,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
     progress_vsync();
     {  // the IOP's 1/60 s (ADR 0013): the sounds' state the game reads advances (a sound ends, its handle frees), and
        // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
-        RAC2_PROF_ZONE(kGameSound);
+        RAC_PROF_ZONE(kGameSound);
         static std::int16_t pcm[800 * 2];
         static std::FILE* const dump = std::getenv("RAC2_PCM_DUMP") != nullptr ? std::fopen(std::getenv("RAC2_PCM_DUMP"), "wb") : nullptr;
         static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
@@ -316,7 +316,7 @@ void GameThread::run() {
     int w = 0, h = 0;
     while (!stop_) {
         if (paused_ && steps_ == 0) {  // (the debug tools: held between two vsyncs)
-            RAC2_PROF_ZONE(kGamePacing);
+            RAC_PROF_ZONE(kGamePacing);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             next = clock::now();
             continue;
@@ -380,7 +380,7 @@ void GameThread::run() {
             st_t0 = now;
         }
         if (ticking_.load() && speed == 1.0f) {  // the window's refresh paces the vsyncs (display_tick)
-            RAC2_PROF_ZONE(kGamePacing);
+            RAC_PROF_ZONE(kGamePacing);
             std::unique_lock<std::mutex> lock(tick_m_);
             if (!tick_cv_.wait_for(lock, period * 2, [this] { return tick_ || !ticking_.load() || stop_.load(); })) {
                 ticking_ = false;  // the window stopped presenting (a drag, a resize): the clock again, until its next tick
@@ -410,7 +410,7 @@ void GameThread::run() {
             if (now > next + period / 2) next = now, ++st_resync;
             continue;
         }
-        RAC2_PROF_ZONE(kGamePacing);
+        RAC_PROF_ZONE(kGamePacing);
         if (next - now > spin * 2) std::this_thread::sleep_until(next - spin);
         while (clock::now() < next) std::this_thread::yield();
     }

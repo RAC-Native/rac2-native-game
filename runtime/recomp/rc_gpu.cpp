@@ -24,8 +24,8 @@
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
-#include <profiler/host_profiler.h>
-#include <profiler/stall_dump.h>
+#include "rac_game/prof.h"
+#include <rac/profiler/stall_dump.h>
 
 #include <algorithm>
 #if defined(__aarch64__) || defined(__arm64__)
@@ -196,13 +196,13 @@ public:
     }
     void wait_vsync(uint64_t n) {  // until n vsyncs are done
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("a stage's vsync done (obj: the vsync, arg: its queue; the stage's name next)", n, queue_.size());
-        rac2::stall::Wait sw_name(name_);
+        rac::stall::Wait sw("a stage's vsync done (obj: the vsync, arg: its queue; the stage's name next)", n, queue_.size());
+        rac::stall::Wait sw_name(name_);
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     void wait_idle() {  // until what was handed on is done (the producer flushed it)
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("a stage idle (wait_idle; obj: the stage, arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
+        rac::stall::Wait sw("a stage idle (wait_idle; obj: the stage, arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void stop() {
@@ -224,7 +224,7 @@ private:
             StageBuf b;
             {
                 std::unique_lock<std::mutex> lock(m_);
-                rac2::stall::Wait sw("work: an empty queue (obj: the stage)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
+                rac::stall::Wait sw("work: an empty queue (obj: the stage)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
                 work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
                 if (queue_.empty()) return;
                 b = std::move(queue_.front());
@@ -397,7 +397,7 @@ public:
                 lock.unlock();
                 gs_unlocked([&] {
                     std::unique_lock<std::mutex> l2(m_);
-                    rac2::stall::Wait sw("the drawing's queue: room (64 batches queued)", reinterpret_cast<uintptr_t>(this), queue_.size());
+                    rac::stall::Wait sw("the drawing's queue: room (64 batches queued)", reinterpret_cast<uintptr_t>(this), queue_.size());
                     done_cv_.wait(l2, [&] { return queue_.size() < 64; });
                 });
                 lock.lock();
@@ -408,12 +408,12 @@ public:
     }
     void wait_idle() {
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("the drawing idle (arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
+        rac::stall::Wait sw("the drawing idle (arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void wait_vsync(uint64_t n) {
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("the drawing's vsync (obj: the vsync waited for, arg: its queue)", n, queue_.size());
+        rac::stall::Wait sw("the drawing's vsync (obj: the vsync waited for, arg: its queue)", n, queue_.size());
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     // (the GS stage's thread) the items made so far, numbered from 1 (the last one made: made()); those done
@@ -424,7 +424,7 @@ public:
         flush();
         std::unique_lock<std::mutex> lock(m_);
         want_.store(n, std::memory_order_seq_cst);
-        rac2::stall::Wait sw("the drawing's item (obj: the item, arg: those done)", n, done_.load());
+        rac::stall::Wait sw("the drawing's item (obj: the item, arg: those done)", n, done_.load());
         done_cv_.wait(lock, [&] { return done_.load(std::memory_order_seq_cst) >= n; });
         want_.store(0, std::memory_order_relaxed);
     }
@@ -489,7 +489,7 @@ void DrawStage::run() {
         Batch* b;
         {
             std::unique_lock<std::mutex> lock(m_);
-            rac2::stall::Wait sw("work: the drawing's queue empty (arg: vsyncs done)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
+            rac::stall::Wait sw("work: the drawing's queue empty (arg: vsyncs done)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
             work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
             if (queue_.empty()) return;
             b = queue_.front();
@@ -540,19 +540,19 @@ void DrawStage::run() {
                 break;
             }
             case kUpload: {
-                RAC2_PROF_ZONE(kDrawXfers);
+                RAC_PROF_ZONE(kDrawXfers);
                 g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]);
                 g_backend->upload_bytes(gs, it.bytes_lo, it.bytes.data(), static_cast<uint32_t>(it.bytes.size()));
                 if (it.bytes.capacity() > (256u << 10)) std::vector<uint8_t>().swap(it.bytes);  // (an item slot keeps no big buffer)
                 break;
             }
             case kStore: {
-                RAC2_PROF_ZONE(kDrawXfers);
+                RAC_PROF_ZONE(kDrawXfers);
                 g_backend->store(gs, it.a[0], it.a[1], it.a[2]);
                 break;
             }
             case kVsync: {
-                RAC2_PROF_ZONE(kDrawVsync);
+                RAC_PROF_ZONE(kDrawVsync);
                 test_load();
                 g_backend->vsync(gs, it.crtc);
                 ++vsyncs;
@@ -621,7 +621,7 @@ public:
         ++vsyncs_;
         const auto t0 = std::chrono::steady_clock::now();
         {
-            RAC2_PROF_ZONE(kGameGsWait);
+            RAC_PROF_ZONE(kGameGsWait);
             const uint64_t d = gs_depth();
             if (vsyncs_ > d) {
                 if (draw_on_) draw_.wait_vsync(vsyncs_ - d);
@@ -646,7 +646,7 @@ public:
     // (draw: the drawing waited for too; not when what is read next is memory the drawing does not write)
     void drain(bool draw = true) {
         if (!on_) return;
-        RAC2_PROF_ZONE(kGameDrain);
+        RAC_PROF_ZONE(kGameDrain);
         const auto t0 = std::chrono::steady_clock::now();
         first().flush();
         if (vu_on_) vu_.wait_idle();
@@ -1323,7 +1323,7 @@ struct MobyWorker {
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(m);
-                rac2::stall::Wait sw("work: the moby worker's queue empty");
+                rac::stall::Wait sw("work: the moby worker's queue empty");
                 cv.wait(lock, [&] { return !q.empty(); });
                 mine.swap(q);
             }
@@ -1361,8 +1361,8 @@ inline void moby_ready(const mrp::TieDraw& r) {
         if (spin < 64) {
             _mm_pause();
         } else {
-            if (spin == 64 && rac2::stall::on()) {  // (RAC2_STALL_DUMP: a record the moby worker has not filled yet)
-                rac2::stall::Wait sw("the moby worker: a record's fill (spinning; obj: the record, arg: its serial)",
+            if (spin == 64 && rac::stall::on()) {  // (RAC2_STALL_DUMP: a record the moby worker has not filled yet)
+                rac::stall::Wait sw("the moby worker: a record's fill (spinning; obj: the record, arg: its serial)",
                                      reinterpret_cast<uintptr_t>(&r), r.serial);
                 while (p.load(std::memory_order_acquire) != 0) std::this_thread::yield();
                 return;
@@ -2352,7 +2352,10 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
         const char* r = std::getenv("RAC2_RENDERER");
         return r != nullptr && std::string(r) == "mrp";
     }();
-    if (mrp_frame) prof::name_gs_lane("MRP reader", "MRP reader: GIF data, uploads, records");
+    if (mrp_frame) {  // (the GS lane and its stage named after the MRP reader: RAC_PROF_RENAME)
+        prof::rename_lane(prof::kLaneGs, "MRP reader");
+        prof::rename_stage(prof::kGsReplica, "MRP reader: GIF data, uploads, records");
+    }
     gs_.last = !draw_on_;
     gs_.start(gs_stage, prof::kGsReplica, mrp_frame ? "MRP reader" : "GS replica");
     if (vu_on_) {
@@ -2992,7 +2995,7 @@ void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
 
 // (the GS stage's thread) a transfer waits until the drawing is idle
 void xfer_wait_idle() {
-    RAC2_PROF_ZONE(kGsXferWait);
+    RAC_PROF_ZONE(kGsXferWait);
     const auto t0 = std::chrono::steady_clock::now();
     gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
     drawing_idle();

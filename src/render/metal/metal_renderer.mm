@@ -3,7 +3,7 @@
 // shaders/window.metal. Objective-C++ with ARC.
 #include "render/metal/metal_renderer.h"
 
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>

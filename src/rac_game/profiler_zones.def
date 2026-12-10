@@ -1,0 +1,60 @@
+// RAC2's profiler zones (rac-engine's rac/profiler, docs/profiler-lanes.md; src/rac/profiler/zones.def says the format): the
+// stages in the order RAC2's own profiler had them (src/profiler/host_profiler.h until the switch, 6e2013c), its threads as
+// lanes, its GPU's two pushed lanes (the GS's picture, the window's). From rac-engine's draft (tests/profiler_replay/rac2,
+// engine-1.0 858467e). RAC2's kFrameCap is the engine's kPacing; kGameThreadWait and kProfiler, which the engine's code
+// names, come after RAC2's. The profiler's view is the debug tools' Profiler tab (src/_devtools/dev_profiler.cpp).
+#define RAC_PROF_EVENTS 0
+#define RAC_PROF_LANES 1
+#define RAC_PROF_GPU_LANES 1
+#define RAC_PROF_VSYNC 1
+#define RAC_PROF_GPU_INFO 1
+#define RAC_PROF_RENAME 1
+RAC_PROF_LANE(kLaneGame, "game")
+RAC_PROF_LANE(kLaneVu, "VU1 stage")
+RAC_PROF_LANE(kLaneGs, "GS replica")
+RAC_PROF_LANE(kLaneDraw, "drawing")
+RAC_PROF_LANE(kLaneAudio, "sound")
+RAC_PROF_GPU_LANE(kGpuGs, "GPU: the GS (game picture)")
+RAC_PROF_GPU_LANE(kGpuWindow, "GPU: the window (picture, UI)")
+RAC_PROF_STAGE(kEvents, "Events & input", false, false, false, 120, 120, 120)
+RAC_PROF_STAGE(kUi, "UI: overlay, debug tools, menus", false, false, false, 200, 200, 200)
+RAC_PROF_STAGE(kFrameWait, "Wait: frame slot, swapchain image", true, false, false, 230, 60, 60)
+RAC_PROF_STAGE(kPicture, "Picture on the window", false, false, false, 130, 130, 200)
+RAC_PROF_STAGE(kPresent, "Submit & present", false, false, false, 240, 110, 60)
+RAC_PROF_STAGE(kPacing, "Wait: next picture, frame-rate cap", true, false, false, 70, 70, 70)
+RAC_PROF_STAGE(kGameCode, "Game code (EE vsync)", false, false, true, 60, 110, 230)
+RAC_PROF_STAGE(kGameSound, "Sound (IOP, 989snd)", false, false, false, 150, 110, 220)
+RAC_PROF_STAGE(kGameGsWait, "Wait: GS threads (vsync before)", true, false, false, 240, 170, 40)
+RAC_PROF_STAGE(kGameDrain, "Wait: GS threads drained", true, false, false, 230, 210, 60)
+RAC_PROF_STAGE(kGamePacing, "Wait: pacing (59.94 Hz)", true, false, false, 70, 70, 70)
+RAC_PROF_STAGE(kVuStage, "VIF1 / VU1 programs", false, false, false, 80, 200, 240)
+RAC_PROF_STAGE(kGsReplica, "GS replica", false, false, false, 80, 190, 80)
+RAC_PROF_STAGE(kGsXferWait, "Wait: transfer vs drawing", true, false, false, 200, 200, 90)
+RAC_PROF_STAGE(kDrawPrims, "Drawing: primitives", false, false, false, 60, 220, 140)
+RAC_PROF_STAGE(kDrawXfers, "Drawing: image transfers", false, false, false, 40, 150, 160)
+RAC_PROF_STAGE(kDrawVsync, "Drawing: vsync, submit", false, false, false, 110, 200, 170)
+RAC_PROF_STAGE(kDrawFenceWait, "Wait: GPU (command buffer slot)", true, false, false, 190, 120, 70)
+RAC_PROF_STAGE(kDrawQueueWait, "Wait: queue (the window's present)", true, false, false, 220, 90, 150)
+RAC_PROF_STAGE(kAudioMix, "Sound mix (device)", false, false, false, 170, 140, 250)
+RAC_PROF_STAGE(kGameThreadWait, "Wait: game thread", true, false, false, 120, 170, 230)
+RAC_PROF_STAGE(kProfiler, "Profiler", false, false, false, 90, 90, 90)
+RAC_PROF_STAGE_LANE(kGameCode, kLaneGame)
+RAC_PROF_STAGE_LANE(kGameSound, kLaneGame)
+RAC_PROF_STAGE_LANE(kGameGsWait, kLaneGame)
+RAC_PROF_STAGE_LANE(kGameDrain, kLaneGame)
+RAC_PROF_STAGE_LANE(kGamePacing, kLaneGame)
+RAC_PROF_STAGE_LANE(kVuStage, kLaneVu)
+RAC_PROF_STAGE_LANE(kGsReplica, kLaneGs)
+RAC_PROF_STAGE_LANE(kGsXferWait, kLaneGs)
+RAC_PROF_STAGE_LANE(kDrawPrims, kLaneDraw)
+RAC_PROF_STAGE_LANE(kDrawXfers, kLaneDraw)
+RAC_PROF_STAGE_LANE(kDrawVsync, kLaneDraw)
+RAC_PROF_STAGE_LANE(kDrawFenceWait, kLaneDraw)
+RAC_PROF_STAGE_LANE(kDrawQueueWait, kLaneDraw)
+RAC_PROF_STAGE_LANE(kAudioMix, kLaneAudio)
+RAC_PROF_WORKER(kWorkerGame, "Game thread")
+RAC_PROF_WORKER(kWorkerJobs, "Job workers")
+RAC_PROF_LANE_PIPELINE(kLaneGame)
+RAC_PROF_LANE_PIPELINE(kLaneVu)
+RAC_PROF_LANE_PIPELINE(kLaneGs)
+RAC_PROF_LANE_PIPELINE(kLaneDraw)

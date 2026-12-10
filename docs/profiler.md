@@ -1,6 +1,6 @@
 # The profiler
 
-Where the time goes, thread by thread: `src/profiler/host_profiler.{h,cpp}` measures, the debug tools' **Profiler** tab
+Where the time goes, thread by thread: the engine's profiler (rac-engine's `rac/profiler`, `rac::prof`; RAC2's zones in `src/rac_game/profiler_zones.def`, since the switch of docs/native.md stage A) measures, the debug tools' **Profiler** tab
 (`src/_devtools/dev_profiler.cpp`, F2) shows it. It is rac1-native's profiler made for rac2-native's threads: rac1-native
 runs the game and draws on one thread, rac2-native on six.
 
@@ -59,12 +59,12 @@ the same lines with them on), `RAC2_PACE_STATS`, `RAC2_AUDIO_STATS`, and the win
 ## Sampling a thread
 
 `perf` needs `perf_event_paranoid` at 2 or less, and gdb cannot attach to a process it did not start (`ptrace_scope` 1).
-`src/profiler/sample_prof.cpp` (rac1-native's sample_prof) samples one thread's call stack from inside the process:
+The engine's sampler (`rac/profiler/sample_prof.cpp`, from RAC2's own; rac1-native's sample_prof) samples one thread's call stack from inside the process:
 
 | Variable | What |
 |---|---|
 | `RAC2_SAMPLE_PROF=<file>` | sample, every 0.5 ms of wall time (waits included), and write the stacks and `/proc/self/maps` to the file at exit |
-| `RAC2_SAMPLE_THREAD=<name>` | the thread, by its `prof::thread_name` ("drawing" by default; "game", "GS replica", "VU1 stage") |
+| `RAC2_SAMPLE_THREAD=<name>` | the thread, by its `prof::thread_name` ("drawing" by default; "game", "GS replica", "VU1 stage"; in rac2-boot "game (rac2-boot)") |
 | `RAC2_SAMPLE_FROM=<vsync>` | only from that vsync on (in a level, not the boot) |
 | `RAC2_SAMPLE_CLOCK=cpu` | every 0.5 ms of the thread's own CPU time, not wall time (the samples then do not grow with other processes' load) |
 

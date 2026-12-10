@@ -19,7 +19,7 @@
 #include <runtime/recomp/rc_iop.h>
 #if RAC2_HAVE_GPU_GS
 #include "render/gs_renderer.h"
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
     }
     std::vector<uint32_t> picture;
     int pw = 0, ph = 0;
-    rac2::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
+    rac::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
     // (testing) RAC2_BOOT_PACE=<vsync>: from that vsync on (1: all), each vsync paced to 1/59.94 s as the window's game thread paces it (GameThread::run: the next slot
     // slept to; a vsync more than half a slot late starts the slots again from now) -- what a player at 60 gets, not the uncapped rate.
     // The frames a second the profiler prints are then at most 59.94; a vsync over its slot shows as a longer host frame.
@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
                 for (int b = 0; b < 3 && past > std::chrono::microseconds(500 << b); ++b) ++pace_past[b];
             }
         }
-        rac2::prof::frame_mark();
+        rac::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
         static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
                          rac2::language_code(graphics_settings.voice_language_value()));
             rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
         }
-        rac2::prof::vsync_mark();
+        rac::prof::vsync_mark();
         // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin
         static const std::string ram_dump = std::getenv("RAC2_RAM_DUMP") != nullptr ? "," + std::string(std::getenv("RAC2_RAM_DUMP")) + "," : "";
         if (!ram_dump.empty() && ram_dump.find("," + std::to_string(f + 1) + ",") != std::string::npos) {
@@ -278,7 +278,7 @@ int main(int argc, char** argv) {
             rac2::vu1::fallback_report();
             rac2::vu1::hand_verify_report();
             if (rac2::vuprof::enabled()) rac2::vuprof::report();
-            rac2::prof::shutdown();
+            rac::prof::shutdown();
             return 0;
         }
     }
@@ -293,7 +293,7 @@ int main(int argc, char** argv) {
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::mrp::tfrag_check_report();
     rac2::mrp::moby_check_report();
-    rac2::prof::shutdown();
+    rac::prof::shutdown();
     rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
     rac2::vu1::fallback_report();
     rac2::vu1::hand_verify_report();

@@ -15,7 +15,7 @@
 //     a primitive whose alpha (the vertices', the texture's) passes or fails the test throughout is one half only.
 #include "render/gs/gs_core.h"
 
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 
 #include <runtime/gs/gs_raster.h>
 #include <runtime/mrp/mrp_view.h>
@@ -780,7 +780,7 @@ void GsCore::begin_slot() {
     if (s.submitted) {
         const auto t0 = std::chrono::steady_clock::now();
         {
-            RAC2_PROF_ZONE(kDrawFenceWait);
+            RAC_PROF_ZONE(kDrawFenceWait);
             dev_->wait_slot(slot_i_);
         }
         st_fence_us_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());

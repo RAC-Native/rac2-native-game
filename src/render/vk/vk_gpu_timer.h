@@ -3,7 +3,7 @@
 // Only while the profiler records; nothing is written otherwise.
 #pragma once
 
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 
 #include <vulkan/vulkan.h>
 
