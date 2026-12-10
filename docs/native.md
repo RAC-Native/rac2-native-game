@@ -1,0 +1,93 @@
+# RAC2 Native
+
+RAC2 Native is rac2's part of the work rac1-native-game's `native/1.0` and rac3-native-game's `native/1.0` are doing: one shared
+engine for the four games ([rac-engine](https://github.com/RAC-Native/rac-engine), its `docs/DESIGN.md` stages A to D), and the
+game's own code moving off the code generated from the disc, with the file layout and the names rac1's port uses, so that the code
+can later be shared. This page is the plan: where rac2 stands against rac1 and rac3, what of the engine it can take now, what the
+engine must give it first, and the order of the work.
+
+The branch is `native/1.0`, made from `polish` `9883cd7` (2026-12-03, the commit the engine's `docs/compat.md` read rac2 at).
+`main` is not touched until the final merge of the first common engine (the rule for every game).
+
+## Where rac2 stands (2026-12-10)
+
+| | rac1 (`native/1.0`) | rac3 (`native/1.0`) | rac2 (`polish` `9883cd7`) |
+|---|---|---|---|
+| game code | a hand port, function by function (`src/game/`, 1,037 overlay files, `// orig:` on each), proved by the oracle | the disc's code generated per level (41 units), hand ports for the hot paths installed by `LV()` | the disc's code recompiled (`tools/recomp/recomp.py`, 367 generated files), hand ports for the hot paths (`src/game/`, flat: the draw passes, the mobys' update, the joints, collision) |
+| renderer | MRP on OpenGL and Vulkan (GLFW) | MRP on OpenGL and Vulkan (GLFW) | MRP and the GS replica on Vulkan and Metal (SDL3) |
+| behaviour trace | R1BT (`RAC1_BEHAV_TRACE`) | R1BT, the engine's writer since A3 | R2BT (`RAC2_BEHAV_TRACE`, a 156-byte header), its own `verify_trace.py` |
+| tours, goldens | the oracle, 9 tours | `gate.sh`: oracle, 14 tours, guard | `tools/test/run_tours.py`, goldens in `assets/verify/polish-e42754a/` (boot and levels 1 .. 26, 17 and 18 apart) |
+| engine | attached on its local `wip-engine` (stage A whole, pinned at `4d203c4`) | attached (A0 .. A3, pinned at `9512332`) | not attached |
+
+rac2 is closer to rac3 than to rac1: generated code with hand ports beside it. Its stages follow rac3's table (rac3's
+`docs/native.md`), which follows rac1's.
+
+## Stage A: the engine's leaf modules
+
+What each module of `engine-1.0` (`433a309`) is for rac2:
+
+| module | rac2 has | can it take it | what is missing |
+|---|---|---|---|
+| `core` | nothing (`RAC2_` names written out) | yes | nothing: header-only, the description sets `RAC_GAME_ID 2`, `RAC2_`, `rac2-native`, `rac2` |
+| `io` (`MappedFile`, `ByteReader`) | `src/io/` (rac3's copies, renames only) | yes | nothing. No rac2 source includes them today, so the move changes no object; the engine's `ByteReader` has rac1's wrap-safe check (a difference only for a read past the end) |
+| `platform` | `src/platform/`: a general fiber API (`fiber_host`, `fiber_create`, `fiber_switch`, `fiber_destroy`; `fiber_posix.cpp` on the hand-written switch rac1's coroutine came from), used by the recompiled game's threads (`runtime/recomp/rc_kernel.cpp`) | not yet | the fiber API in the engine (an addition beside the coroutine, or a third `RAC_KNOB_COROUTINE` value); then a knob for each other difference found file by file (709 lines differ in `platform_posix.cpp` after renames) |
+| `pad` (DualSense output, rumble) | SDL3's gamepad and its rumble | no, by the rule | taking it would add behaviour rac2 does not have: only as an option off for rac2, and only if wanted |
+| `audio` (the limiter), `vk_safety` | neither | no, by the rule | the same: new behaviour; an option off for rac2 at most |
+| `profiler` | `src/profiler/` of its own (with the sampling profiler and the stall dump), 1,086 lines differ | not yet | the engine's profiler needs the game's `glad` and `glfw` targets: rac2 has SDL3 and no OpenGL. A profiler that names no window library, then rac2's differences as options in its `.def` |
+| `jobs` | none | nothing to take | |
+| `vk` | its own context and renderer (`src/render/vk/`, SDL3's surface) | not yet | the engine's context needs `volk`, `glfw` and `imgui`'s Vulkan backend from the game; rac2 has SDL3. A context that takes its surface from the game; then rac2's renderer on it, with its own proof |
+| `verify` | R2BT, its own writer and tools | no | the formats merged first (DESIGN.md section 11): switching would make every golden useless |
+
+So rac2's first attachment is `core` and `io`, the plumbing with nothing compiled differently, then `platform` once the engine has
+the fibers. The profiler and the Vulkan context wait for the engine to stop needing GLFW.
+
+**How it is proved** (the same as rac1's and rac3's steps):
+
+- the configure: every rac2 target's compile command the same as before (`compile_commands.json`, paths aside), so no generated
+  unit compiles again;
+- the moved code: the objects that include a moved header, `objdump -d` with names normalised, the same machine code;
+- the tours against the unchanged goldens (`run_tours.py --golden assets/verify/polish-e42754a`), one run at a time through
+  `run_guarded.sh`; levels 17 and 18 only on the software driver (`--software 17,18`), never on the GPU.
+
+**The engine is private, rac2 is public.** A public branch that names a private submodule cannot be built by anyone else. As rac1
+does with its `wip-engine`, the commits that add `engine/` stay on a local branch (`native/engine`) until the engine is public or
+the user decides otherwise; `native/1.0` holds the work that needs no engine.
+
+## Stage C: the game code, in rac1's layout
+
+rac1's `src/game/` is grouped by where the code lives and what it does: `camera/`, `collision/`, `hero/`, `level/`, `lib/`, `math/`,
+`render/`, `save/`, `sound/`, `input/`, `boot/`, `ovl/`. rac2's is flat. Its hand ports map onto rac1's groups like this:
+
+| rac2 today | rac1's place | the rac1 functions it already names |
+|---|---|---|
+| `collision.cpp`, `collision_native.cpp` | `collision/` (`collide_sphere.cpp`, `collide_mobys.cpp`, `collision_scene.cpp` ...) | mobys_in_sphere 0x1f2868 and the sphere tests |
+| `update_mobys.cpp`, `moby_native.cpp`, `moby_lod.cpp`, `moby_scene.cpp` | `ovl/` (the mobys' update loop and queue) | the visible mobys' update loop 0x264848, the queue 0x250768, the transform 0x250df8 |
+| `update_pose.cpp`, `update_joints.cpp`, `moby_joints.cpp`, `moby_skin.cpp` | `ovl/` (poses) | moby_pose_matrices_masked 0x254108, moby_pose_eval 0x254b58 |
+| `moby_pass.cpp`, `moby_draw.cpp`, `render_frame.cpp`, `render_view.cpp`, `world_*.cpp`, `vu1_*.cpp`, `draw_vu0.cpp`, `dma_send.cpp` | `render/` and `ovl/` (the draw passes) | render_view, the world's LOD |
+| `vec_math.cpp`, `vu0_helpers.cpp`, `update_vu0.cpp` | `math/vecmath.cpp`, `lib/libvu0.cpp` | |
+| `libc.cpp` | `lib/libc.cpp` | |
+| `image_table.cpp`, `ports.cpp` | rac2's own (the images' table, the ports' installation) | |
+
+**The order:**
+
+1. **The layout.** The flat files move into rac1's groups with rac1's file names where a file has a rac1 twin, in one commit of
+   renames and include paths only (no code changed: every object the same machine code, names aside). From then on each port
+   records `from rac1 <commit> <file>:<function>` in a port table (below), as rac3's does.
+2. **The camera**, the first shared piece (the engine's `docs/camera.md`): rac2's camera update (level 7's 0x2cfbd0, in the update
+   driver) matched with rac1's `camera/` functions, ported in rac1's API (`camera/cameras.h`, `cameras_state.*`), proved by the
+   tours' camera fields (R2BT's camera position and rows) and a port check mode as rac3's `RAC3_PORT_CHECK`.
+3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
+
+The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
+
+## The port table
+
+| rac2 file:function | rac2 address (level 1 / level 7) | from rac1 commit, file:function |
+|---|---|---|
+| (filled as each port lands) | | |
+
+## Asked of the engine
+
+- the fiber API in `rac::platform` (an addition), so rac2 can take the platform;
+- `tests/build/rac2.cmake`, rac2's description, checked in the engine's CI as rac1's is;
+- later: the profiler and the Vulkan context without GLFW (SDL3's window and surface from the game).
