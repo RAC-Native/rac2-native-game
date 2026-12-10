@@ -101,6 +101,19 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
 
+## The match with rac1 (`tools/xmatch/xmatch.py`)
+
+rac3's cross-game matcher with RAC2's side: the core, level 1's overlay and the front end read from the player's disc (the
+recompiler's function starts), matched with rac1's core, Veldin's overlay and the levels its ports name. Its output is
+`assets/generated/xmatch/` (not committed). First run (2026-12-10, rac1 `native/1.0` as checked out beside):
+
+- rac1's ported functions with a RAC2 counterpart: **1,331 / 1,958 (68 %)**, 1,145 of them with high confidence; all pairs
+  2,124 (high 1,868, medium 69, low 187); the checks: 8,623 aligned calls agree with the map, 354 contradict it;
+- the camera: **118 / 126 (94 %)**: `camera.cpp` 26 / 26, `camera_follow.cpp` 53 / 57, `camera_look.cpp` 7 / 7, `camera_mods.cpp`
+  10 / 14, `camera_types.cpp` 22 / 22 (rac3 has 102 / 126). `camera_update` (rac1 0x1ed0a8) is RAC2's level 1 0x2cf340 (low
+  confidence: two aligned calls disagree), its front end copy 0x272368;
+- the spot checks from docs/native-update.md: 5 / 6 (the moby transform's "second half" is inside a function).
+
 ## The port table
 
 | rac2 file:function | rac2 address (level 1 / level 7) | from rac1 commit, file:function |
