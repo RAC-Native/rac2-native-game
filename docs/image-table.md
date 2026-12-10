@@ -66,7 +66,8 @@ functions, 63 globals: all found, one address each.
 
 Adding a function to the table: name its globals in `GLOBALS` (by level01's address) and, if they are not in
 render_frame, add the callee that uses them to `CALLEES`; a function that render_frame does not call needs a way to
-find it first (its callers' position, as here).
+find it first (its callers' position, as here), or is found by its code (`BY_CODE`: the one place in each image whose words
+are level01's copy's with the addresses masked, as the callees are compared; the camera's functions, docs/native.md stage C).
 
 ## render_frame
 

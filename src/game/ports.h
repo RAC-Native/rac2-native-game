@@ -47,6 +47,8 @@ void render_frame_register();
 void render_view_setup(Ctx& c);
 void projection_setup(Ctx& c);
 void render_view_register();
+// ovl/camera.cpp: the camera system's ports (rac1's camera.cpp: ovl/ovl.h), every image's copy
+void camera_register();
 // moby_pass.cpp: the moby pass's frame (its start, end, and moby_draw_list), every image's copy
 void moby_pass(Ctx& c);
 void moby_pass_start(Ctx& c);

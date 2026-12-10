@@ -94,9 +94,28 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    in comments and include paths only. `tools/recomp/` keeps its comments' old paths (an edit there would make every setup run the
    recompiler again). From then on each port records `from rac1 <commit> <file>:<function>` in the port table (below), as rac3's
    does.
-2. **The camera**, the first shared piece (the engine's `docs/camera.md`): rac2's camera update (level 7's 0x2cfbd0, in the update
-   driver) matched with rac1's `camera/` functions, ported in rac1's API (`camera/cameras.h`, `cameras_state.*`), proved by the
-   tours' camera fields (R2BT's camera position and rows) and a port check mode as rac3's `RAC3_PORT_CHECK`.
+2. **The camera**, the first shared piece (the engine's `docs/camera.md`, step C1). **Started (2026-12-10).** rac1's structure
+   (`camera/cameras.h`, `camera/cameras_state.h`, `ovl/camera.cpp`, `ovl/ovl.h` for the declarations), rac1's names and
+   signatures, a port table row per function (below). How RAC2 differs from rac1:
+   - **Every image's copy.** RC2 links the camera code again into the front end and the 27 level overlays. Each function is found
+     in every image by its code (`tools/recomp/image_table.py`'s `BY_CODE`: level 1's copy with its addresses masked, exactly one
+     place per image) and its globals read back from it, so a body reaches the overlay loaded now's addresses through the images'
+     table (`image_table.h`), as rac1's reach Veldin's through `OV()`. `camera_type_row` has no copy in the front end.
+   - **The view** (`cameras.h`): rac1's `camera_view()` / `camera_at()` field objects, EE memory only (`cameras_state.h`: rac1's
+     native storage comes with the engine's step D1). RAC2's layouts are its own under rac1's names, a field listed when a port
+     uses it, its offset read from RAC2's code: the type table's row at the record's +0x8c as rac1's; the camera block (L1
+     0x1b9380, rac1 0x166c80) has 0x20 more bytes before the transition (+0x290, rac1 +0x270).
+   - **The hooks** (top of `camera.cpp`), where RAC2 is not rac1: `camera_type_call` and `camera_callback_call` call into the
+     generated code through the dispatch (the registers and stack depth RAC2's callers leave), `types_base` is the table's
+     overlay copy (rac1's session copy and its level cache, `cached_tables.h`, are rac1's own).
+   - **The ports**: an adapter per function (its argument registers in, `$v0` / `$f0` out) over every image's copy.
+
+   Proof, the oracle on every call (`RAC2_ORACLE_EVERY=1`, the scripted pad), levels 22, 1 and 7: see the port table. One
+   `camera_type_init`'s cases differ on every level, always in the same two words (the w lanes of the camera record's rows
+   +0x10 / +0x20, written by the type's init function it calls): the generated `camera_type_init` put under the oracle in the
+   port's place differs the same way (level 22, with the VU0 helpers' ports off too), so it is the type function run on the
+   interpreter against its generated code, not the port. The tours boot, 1, 2, 7, 11 and 22 with the ports in: trace the same
+   as `polish-e42754a`'s, 0 failed.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -116,9 +135,14 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 
 ## The port table
 
-| rac2 file:function | rac2 address (level 1 / level 7) | from rac1 commit, file:function |
-|---|---|---|
-| (filled as each port lands) | | |
+| rac2 file:function | rac2 address (level 1) | from rac1 commit, file:function | proof |
+|---|---|---|---|
+| `ovl/camera.cpp:camera_spring` | 0x2cd2a0 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_spring` (its velocity an EE address; rac1's cell form not needed) | oracle L22 / L1 / L7 1000/1000 each |
+| `ovl/camera.cpp:camera_callbacks_run` | 0x2cd1e8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_callbacks_run` (the count a view field, `callback_count`) | oracle L22 703/703, L1 / L7 1000/1000 |
+| `ovl/camera.cpp:camera_type_init` | 0x2cd528 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_init` | oracle L22 0/1, L1 0/1, L7 0/3 (the generated code the same: see above) |
+| `ovl/camera.cpp:camera_type_exit` | 0x2cd9d8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_exit` | oracle L22 703/703, L1 / L7 1000/1000 |
+| `ovl/camera.cpp:camera_trans_start_from_end` | 0x2cde80 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_start_from_end` | no call on L22 / L1 / L7 |
+| `ovl/camera.cpp:camera_type_row` | 0x2cf518 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_row` (without rac1's level cache) | oracle L22 8/8, L1 9/9, L7 16/16 |
 
 ## Asked of the engine
 

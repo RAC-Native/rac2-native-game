@@ -1,0 +1,189 @@
+#ifndef RAC2_GAME_CAMERA_CAMERAS_H
+#define RAC2_GAME_CAMERA_CAMERAS_H
+// The cameras' state, by rac1-native's names (its src/game/camera/cameras.h at dad0add0; docs/native.md stage C): the
+// camera records (`Camera`, 0xa0 bytes each), the fixed words (`CameraGlobals`, the camera block: L1 0x1b9380, rac1's
+// 0x166c80), the end-of-update callbacks and their count. `camera_view()` reads and writes them by name, as rac1's does:
+//   camera_view().transition_state        a fixed word by its name (read now; `=` writes it)
+//   camera_at(cam).type_row               a field of the camera record at EE address `cam`
+//   camera_view().callbacks[i]            an element of an array, i at run time (no bounds check, as the original's)
+//   x.copy_from(y)                        vector y's 16 bytes copied into vector x (lq / sq)
+//   .ee_addr()                            a field's EE address, for a callee that takes one
+// The interface names no address. A fixed block's address is its level01 address read from the images' table
+// (image_table.h: the overlay loaded now's row; rac1's `OV()`), plus the field's offset; a record reached through a
+// pointer (a camera handed on as `cam`) is at the EE address the pointer holds. Every read and write is the original's,
+// through the same EE access (a byte lbu / sb, a halfword lh / sh, a word lw / sw, a float lwc1 / swc1, a vector lq / sq).
+// Storage: EE memory only (cameras_state.h).
+//
+// RAC2's layouts are its own, under rac1's names: a field is listed when a port uses it and its offset is read from
+// RAC2's code (the comment says where); rac1's other fields come with the ports that use them. RAC2's camera block has
+// 0x20 more bytes than rac1's before the transition (rac1 +0x270, RAC2 +0x290): the offsets below are RAC2's.
+#include "game/camera/cameras_state.h"
+#include "game/fpu.h"
+#include "game/image_table.h"
+
+#include <runtime/recomp/rc_runtime.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+
+namespace rac2::game {
+
+// One camera, 0xa0 bytes.
+struct Camera {
+    uint8_t pad_000[0x8c];
+    int16_t type_row;  // +0x8c the row of the type table (camera_type_init / camera_type_exit: lh 0x8c(a0), times 0x14)
+    uint8_t pad_08e[0x12];
+};
+static_assert(sizeof(Camera) == 0xa0);
+static_assert(offsetof(Camera, type_row) == 0x8c);
+
+// The camera block's fixed words (L1 0x1b9380; rac1's CameraGlobals at 0x166c80): the fields the ports use.
+struct CameraGlobals {
+    uint8_t pad_000[0x290];
+    int16_t transition_mode;   // +0x290 the transition: mode (rac1 +0x270; L1 0x1b9610, camera_trans_start_from_end)
+    uint8_t transition_state;  // +0x292 its state (lbu 0x2(a2))
+    uint8_t transition_kind;   // +0x293 its kind
+    uint8_t pad_294[0x4c];
+    float v_166f40[4];         // +0x2e0 the blend start's position (rac1 0x166f40: +0x50 of the transition)
+    float v_166f50[4];         // +0x2f0 the blend start's rotation (rac1 0x166f50: +0x60)
+    uint8_t pad_300[0x50];
+    float v_166fb0[4];         // +0x350 the transition end's position (rac1 0x166fb0: +0xc0)
+    float v_166fc0[4];         // +0x360 the transition end's rotation (rac1 0x166fc0: +0xd0)
+};
+static_assert(offsetof(CameraGlobals, transition_mode) == 0x290);
+static_assert(offsetof(CameraGlobals, transition_state) == 0x292);
+static_assert(offsetof(CameraGlobals, transition_kind) == 0x293);
+static_assert(offsetof(CameraGlobals, v_166f40) == 0x2e0);
+static_assert(offsetof(CameraGlobals, v_166f50) == 0x2f0);
+static_assert(offsetof(CameraGlobals, v_166fb0) == 0x350);
+static_assert(offsetof(CameraGlobals, v_166fc0) == 0x360);
+
+namespace cam_detail {
+// the blocks by their level01 address (B), each the images' table's field
+inline constexpr uint32_t kGlobals = 0x001b9380u;    // the camera block (g.camera)
+inline constexpr uint32_t kCallbacks = 0x001b1ec0u;  // the end-of-update callbacks (g.camera_callbacks; rac1 0x168ff0)
+inline constexpr uint32_t kCallbackN = 0x001b1f00u;  // their count (g.camera_callback_n; rac1 0x15ef4c)
+
+// block B's address in the overlay loaded now (rac1's ov_site<B>())
+template <uint32_t B>
+[[gnu::always_inline]] inline uint32_t lv_site() {
+    const ImageTable& t = image_row("cameras");
+    if constexpr (B == kGlobals) return t.g.camera;
+    else if constexpr (B == kCallbacks) return t.g.camera_callbacks;
+    else if constexpr (B == kCallbackN) return t.g.camera_callback_n;
+    else static_assert(B == 0, "cameras.h: a block the images' table does not name");
+}
+// the EE address of the field at `off`: B 0, `off` is the address; else block B's, plus `off`
+template <uint32_t B>
+[[gnu::always_inline]] inline uint32_t at(uint32_t off) {
+    if constexpr (B == 0) return off;
+    else return lv_site<B>() + off;
+}
+// A read of the field at EE address `a` as T, through the EE access the original uses for T.
+template <typename T>
+[[gnu::always_inline]] inline T load(uint32_t a) {
+    if constexpr (std::is_same_v<T, float>) return fpu::lwc1(a);
+    else return rc::rd<T>(a);
+}
+// A write of the field at EE address `a` (T its type).
+template <typename T>
+[[gnu::always_inline]] inline void store(uint32_t a, T v) {
+    if constexpr (std::is_same_v<T, float>) fpu::swc1(a, v);
+    else rc::wr<std::make_unsigned_t<T>>(a, static_cast<std::make_unsigned_t<T>>(v));  // (sw / sh / sb: the run time's unsigned stores)
+}
+}  // namespace cam_detail
+
+// A scalar field of type T.
+template <typename T, uint32_t B>
+class CamScalar {
+public:
+    [[gnu::always_inline]] constexpr explicit CamScalar(uint32_t off) : off_(off) {}
+    CamScalar(const CamScalar&) = delete;
+    CamScalar(CamScalar&&) = delete;
+    // the value, read now
+    [[gnu::always_inline]] operator T() const { return cam_detail::load<T>(cam_detail::at<B>(off_)); }
+    // the same bytes read as U (the original's other load of the field)
+    template <typename U>
+    [[gnu::always_inline]] U as() const {
+        static_assert(sizeof(U) == sizeof(T));
+        return cam_detail::load<U>(cam_detail::at<B>(off_));
+    }
+    // the field written
+    [[gnu::always_inline]] const CamScalar& operator=(T v) const {
+        cam_detail::store<T>(cam_detail::at<B>(off_), v);
+        return *this;
+    }
+    // the field's EE address, for a callee that takes one
+    [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
+
+private:
+    uint32_t off_;
+};
+
+// A vector field (16 bytes).
+template <uint32_t B>
+class CamVec4 {
+public:
+    [[gnu::always_inline]] constexpr explicit CamVec4(uint32_t off) : off_(off) {}
+    CamVec4(const CamVec4&) = delete;
+    CamVec4(CamVec4&&) = delete;
+    // another vector's 16 bytes copied into this one (lq / sq)
+    template <uint32_t B2>
+    [[gnu::always_inline]] void copy_from(const CamVec4<B2>& src) const {
+        fpu::lq_sq(cam_detail::at<B>(off_), src.ee_addr());
+    }
+    [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
+
+private:
+    uint32_t off_;
+};
+
+// An array of fields (E), kStride bytes apart.
+template <typename E, uint32_t kStride>
+class CamArray {
+public:
+    [[gnu::always_inline]] constexpr explicit CamArray(uint32_t off) : off_(off) {}
+    CamArray(const CamArray&) = delete;
+    CamArray(CamArray&&) = delete;
+    [[gnu::always_inline]] E operator[](uint32_t i) const { return E(off_ + i * kStride); }
+    [[gnu::always_inline]] E operator[](int32_t i) const { return E(off_ + static_cast<uint32_t>(i) * kStride); }
+
+private:
+    uint32_t off_;
+};
+
+// One camera's fields (B 0: the record at an EE address).
+template <uint32_t B>
+class CameraView {
+public:
+    [[gnu::always_inline]] constexpr explicit CameraView(uint32_t off) : type_row(off + offsetof(Camera, type_row)), off_(off) {}
+    CameraView(const CameraView&) = delete;
+    CameraView(CameraView&&) = delete;
+    CamScalar<int16_t, B> type_row;
+    [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
+
+private:
+    uint32_t off_;
+};
+
+// The camera system's fixed words and blocks.
+struct CameraSystemView {
+    static constexpr CamScalar<int16_t, cam_detail::kGlobals> transition_mode{offsetof(CameraGlobals, transition_mode)};
+    static constexpr CamScalar<uint8_t, cam_detail::kGlobals> transition_state{offsetof(CameraGlobals, transition_state)};
+    static constexpr CamScalar<uint8_t, cam_detail::kGlobals> transition_kind{offsetof(CameraGlobals, transition_kind)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166f40{offsetof(CameraGlobals, v_166f40)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166f50{offsetof(CameraGlobals, v_166f50)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166fb0{offsetof(CameraGlobals, v_166fb0)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166fc0{offsetof(CameraGlobals, v_166fc0)};
+    // the end-of-update callbacks queued (camera_callbacks_run), their count
+    static constexpr CamArray<CamScalar<uint32_t, cam_detail::kCallbacks>, 4> callbacks{0};
+    static constexpr CamScalar<int32_t, cam_detail::kCallbackN> callback_count{0};
+};
+[[gnu::always_inline]] inline CameraSystemView camera_view() { return CameraSystemView{}; }
+// the camera whose record is at EE address `ee` (a camera handed on: `cam`)
+[[gnu::always_inline]] inline CameraView<0> camera_at(uint32_t ee) { return CameraView<0>(ee); }
+
+}  // namespace rac2::game
+
+#endif  // RAC2_GAME_CAMERA_CAMERAS_H

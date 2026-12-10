@@ -214,6 +214,11 @@ GLOBALS = {
     0x001DA1C0: "joint_tags",       # (moby_pose_masked) the toSPR chain's tags (rac1 0x196f00)
     0x001C3980: "grid_query_out",   # (mobys_in_sphere) the mobys found
     0x001B2180: "coll_mesh",        # (gp+0x3190, sphere_mesh_collide) the collision mesh it tests (rac1's *(gp-0x75e8))
+    # (the camera, docs/native.md stage C: rac1's camera.cpp, its functions found by their code, BY_CODE)
+    0x002A5E00: "camera_types",     # (camera_type_row) the type table, 0x14 a row: id, accept, init, update, exit (rac1 0x1ea880)
+    0x001B1EC0: "camera_callbacks", # (camera_callbacks_run) the end-of-update callbacks queued (rac1 0x168ff0)
+    0x001B1F00: "camera_callback_n",  # (camera_callbacks_run) their count (rac1 0x15ef4c)
+    0x001B9610: "camera_transition",  # (camera_trans_start_from_end) the transition: mode, +2 state (rac1 0x166ef0)
 }
 
 # a `lui` + `ori` that builds a constant below 0x2000000 rather than an address (port_body.py keeps it as it is): the same
@@ -223,7 +228,7 @@ CONSTANTS = {0x003FF000, 0x00010101, 0x000FFC00, 0x00020202, 0x00808080}
 # the blocks a port reads at offsets from a named global (port_body.py writes `G.<name> + offset`): level01's address and
 # size. Every address the table finds inside one must be at the same offset from the block's start in every image.
 BLOCKS = {
-    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x180, 0x001ACC80: 0x40,
+    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x400, 0x001ACC80: 0x40,
     0x001AC840: 0x40, 0x001ACCD0: 0x120,
 }
 
@@ -289,6 +294,10 @@ FUNCTIONS = {
     0x0030C2C0: "moby_pose_masked", 0x0030CD20: "moby_pose_local",
     0x002D68B8: "mobys_in_sphere", 0x00306368: "moby_sound_update", 0x00355780: "sound_event_start",
     0x002D59D0: "capsule_collide_v", 0x002D71E0: "sphere_mesh_collide",
+    # (the camera's, rac1's camera.cpp names (docs/native.md stage C); found by their code, BY_CODE; abs_f its callee)
+    0x002CD1E8: "camera_callbacks_run", 0x002CD2A0: "camera_spring", 0x002CD528: "camera_type_init",
+    0x002CD9D8: "camera_type_exit", 0x002CDE80: "camera_trans_start_from_end", 0x002CF518: "camera_type_row",
+    0x002E33E0: "abs_f",
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
 }
@@ -304,7 +313,9 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_transform", "moby_transform_kept", "moby_grid_move",
            "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
            "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere",
-           "capsule_collide_v", "sphere_mesh_collide")
+           "capsule_collide_v", "sphere_mesh_collide",
+           "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
+           "camera_type_row")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -313,12 +324,12 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate",) + UPDATE}
+NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code)
 NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
 NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
-                    "sound_event_start") + UPDATE
+                    "sound_event_start", "camera_type_row") + UPDATE
 
 _WORDS = {}
 
@@ -368,6 +379,38 @@ for _n, _a, _anchor, _la in (
         ("moby_chain_points", 0x307418, "moby_anim_lerp_slots", 0x3071F0),
         ("moby_chains_world", 0x3074B8, "moby_anim_lerp_slots", 0x3071F0)):
     AT_OFFSET[_n] = (_anchor, _a - _la)  # (the levels' moby code: laid out alike around these, checked; not the front end's)
+
+# functions found by their code: the one place in each image whose words are level01's copy's with the addresses masked (as
+# the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
+BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
+           "camera_type_row")
+
+
+def find_by_code(im, name, ref):
+    """the starts in `im` of the functions whose code is ref's (compare's masking)"""
+    ra, ua = refs(ref)
+    kinds = {k for k, kind, _ in ra if kind != "der"}
+    fixed = [(k, i.w) for k, i in enumerate(ref) if masked(i, k in kinds, k in ua) == i.w and i.w != 0]
+    k0, w0 = fixed[0]
+    pat = struct.pack("<I", w0)
+    found = []
+    for seg in im.code_segments():
+        w = words_of(seg)
+        data = getattr(seg, "orig", seg.data)
+        pos = data.find(pat)
+        while pos >= 0:
+            if pos % 4 == 0:
+                j = pos // 4 - k0
+                if j >= 0 and j + len(ref) <= len(w) and all(w[j + k] == x for k, x in fixed):
+                    cand = seg.addr + 4 * j
+                    try:
+                        compare(name, ref, function(im, cand, EXTENT.get(name)), REF, im.name)
+                        found.append(cand)
+                    except SystemExit:
+                        pass
+            pos = data.find(pat, pos + 1)
+    return found
+
 
 # functions found by a call they make: the one whose instruction at the offset calls the named function (level01's
 # layout; its code compared as the others', exactly one such call site in each image matching)
@@ -583,6 +626,12 @@ def derive(iso):
                         found.append(cand)
                 if len(found) != 1:
                     raise SystemExit("image_table: %s: %s found %d times by its call" % (n, cname, len(found)))
+                fns[la_] = found[0]
+            if cname in BY_CODE:
+                la_ = next(a for a, nm in FUNCTIONS.items() if nm == cname)
+                found = find_by_code(ims[n], cname, function(ims[REF], la_, EXTENT.get(cname)))
+                if len(found) != 1:
+                    raise SystemExit("image_table: %s: %s found %d times by its code" % (n, cname, len(found)))
                 fns[la_] = found[0]
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
             size = EXTENT.get(cname)

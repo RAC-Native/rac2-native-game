@@ -1768,3 +1768,171 @@ level23 0x00318218  # wad_unpack: src/game/draw_vu0.cpp
 level24 0x0030c8a8  # wad_unpack: src/game/draw_vu0.cpp
 level25 0x00320cd8  # wad_unpack: src/game/draw_vu0.cpp
 level26 0x0030e6d8  # wad_unpack: src/game/draw_vu0.cpp
+# the camera's hand ports (docs/native.md stage C: rac1's camera.cpp; every image's copy, image_table.h)
+front 0x00270210  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level00 0x002d7a18  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level01 0x002cd1e8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level02 0x002daee8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level03 0x002d8558  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level04 0x002f8270  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level05 0x002f01b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level06 0x00317100  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level07 0x002cda30  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level08 0x002e3868  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level09 0x002d3b28  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level10 0x002f26b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level11 0x002e9878  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level12 0x002db130  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level13 0x002e2508  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level14 0x002df318  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level15 0x002f07b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level16 0x002d0ca0  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level17 0x002d8ad8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level18 0x002f22c8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level19 0x002d54c0  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level20 0x002eba20  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level21 0x002de8d0  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level22 0x002ddc70  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level23 0x002e2350  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level24 0x002d6a38  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level25 0x002eab38  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level26 0x002d80b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+front 0x002702c8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level00 0x002d7ad0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level01 0x002cd2a0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level02 0x002dafa0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level03 0x002d8610  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level04 0x002f8328  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level05 0x002f0270  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level06 0x003171b8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level07 0x002cdae8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level08 0x002e3920  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level09 0x002d3be0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level10 0x002f2770  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level11 0x002e9930  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level12 0x002db1e8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level13 0x002e25c0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level14 0x002df3d0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level15 0x002f0870  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level16 0x002d0d58  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level17 0x002d8b90  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level18 0x002f2380  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level19 0x002d5578  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level20 0x002ebad8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level21 0x002de988  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level22 0x002ddd28  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level23 0x002e2408  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level24 0x002d6af0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level25 0x002eabf0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level26 0x002d8170  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+front 0x00270550  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level00 0x002d7d58  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level01 0x002cd528  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level02 0x002db228  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level03 0x002d8898  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level04 0x002f85b0  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level05 0x002f04f8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level06 0x00317440  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level07 0x002cdd70  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level08 0x002e3ba8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level09 0x002d3e68  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level10 0x002f29f8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level11 0x002e9bb8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level12 0x002db470  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level13 0x002e2848  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level14 0x002df658  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level15 0x002f0af8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level16 0x002d0fe0  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level17 0x002d8e18  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level18 0x002f2608  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level19 0x002d5800  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level20 0x002ebd60  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level21 0x002dec10  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level22 0x002ddfb0  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level23 0x002e2690  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level24 0x002d6d78  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level25 0x002eae78  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level26 0x002d83f8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+front 0x00270a00  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level00 0x002d8208  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level01 0x002cd9d8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level02 0x002db6d8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level03 0x002d8d48  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level04 0x002f8a60  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level05 0x002f09a8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level06 0x003178f0  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level07 0x002ce220  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level08 0x002e4058  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level09 0x002d4318  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level10 0x002f2ea8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level11 0x002ea068  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level12 0x002db920  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level13 0x002e2cf8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level14 0x002dfb08  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level15 0x002f0fa8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level16 0x002d1490  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level17 0x002d92c8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level18 0x002f2ab8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level19 0x002d5cb0  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level20 0x002ec210  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level21 0x002df0c0  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level22 0x002de460  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level23 0x002e2b40  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level24 0x002d7228  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level25 0x002eb328  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level26 0x002d88a8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+front 0x00270ea8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level00 0x002d86b0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level01 0x002cde80  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level02 0x002dbb80  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level03 0x002d91f0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level04 0x002f8f08  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level05 0x002f0e50  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level06 0x00317d98  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level07 0x002ce6c8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level08 0x002e4500  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level09 0x002d47c0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level10 0x002f3350  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level11 0x002ea510  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level12 0x002dbdc8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level13 0x002e31a0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level14 0x002dffb0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level15 0x002f1450  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level16 0x002d1938  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level17 0x002d9770  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level18 0x002f2f60  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level19 0x002d6158  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level20 0x002ec6b8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level21 0x002df568  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level22 0x002de908  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level23 0x002e2fe8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level24 0x002d76d0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level25 0x002eb7d0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level26 0x002d8d50  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level00 0x002d9d48  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level01 0x002cf518  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level02 0x002dd260  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level03 0x002da8d0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level04 0x002fa5a0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level05 0x002f24e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level06 0x00319430  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level07 0x002cfda8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level08 0x002e5b98  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level09 0x002d5e58  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level10 0x002f49e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level11 0x002ebba8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level12 0x002dd460  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level13 0x002e4838  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level14 0x002e1648  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level15 0x002f2ae8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level16 0x002d3028  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level17 0x002dae08  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level18 0x002f45f8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level19 0x002d77f0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level20 0x002edd50  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level21 0x002e0c00  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level22 0x002dffa0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level23 0x002e4680  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level24 0x002d8d68  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level25 0x002ece68  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level26 0x002da3e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp

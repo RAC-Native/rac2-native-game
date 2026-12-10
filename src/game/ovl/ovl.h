@@ -1,0 +1,22 @@
+// The ported overlay code's functions, by rac1-native's names and signatures (its src/game/ovl/ovl.h; docs/native.md
+// stage C): their bodies take what the original takes, as rac1's, and each is reached from the generated code through a
+// port (an adapter that reads the original's argument registers, calls it and sets what the caller reads back), registered
+// over every image's copy (image_table.h). The camera's: camera.cpp.
+#ifndef RAC2_GAME_OVL_OVL_H
+#define RAC2_GAME_OVL_OVL_H
+
+#include <cstdint>
+
+namespace rac2::game {
+
+// camera.cpp: the camera system (rac1's 0x1eb188 .. 0x1ee6b8; RAC2's L1 0x2cd1e8 ..)
+float camera_spring(float cur, float target, float k, float d, float max, uint32_t vel);  // orig: L1:0x002cd2a0 (rac1 0x001eb240)
+void camera_callbacks_run();                                                              // orig: L1:0x002cd1e8 (rac1 0x001eb188)
+void camera_type_init(uint32_t cam);                                                      // orig: L1:0x002cd528 (rac1 0x001eb4c8)
+void camera_type_exit(uint32_t cam);                                                      // orig: L1:0x002cd9d8 (rac1 0x001eb9d8)
+void camera_trans_start_from_end();                                                       // orig: L1:0x002cde80 (rac1 0x001ebe68)
+int32_t camera_type_row(int32_t type);                                                    // orig: L1:0x002cf518 (rac1 0x001ed230)
+
+}  // namespace rac2::game
+
+#endif
