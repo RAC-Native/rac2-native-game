@@ -230,6 +230,7 @@ CONSTANTS = {0x003FF000, 0x00010101, 0x000FFC00, 0x00020202, 0x00808080}
 BLOCKS = {
     0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x400, 0x001ACC80: 0x40,
     0x001AC840: 0x40, 0x001ACCD0: 0x120,
+    0x00189E20: 0x2400,  # (the player block, `debug_pos`: rac1's hero block 0x13f350 (hero.h); the camera's reads of it)
 }
 
 # level01's callee -> its name (by position in render_frame's calls; docs/port-render-inventory.md)
@@ -297,7 +298,8 @@ FUNCTIONS = {
     # (the camera's, rac1's camera.cpp names (docs/native.md stage C); found by their code, BY_CODE; abs_f its callee)
     0x002CD1E8: "camera_callbacks_run", 0x002CD2A0: "camera_spring", 0x002CD528: "camera_type_init",
     0x002CD9D8: "camera_type_exit", 0x002CDE80: "camera_trans_start_from_end", 0x002CF518: "camera_type_row",
-    0x002E33E0: "abs_f",
+    0x002E33E0: "abs_f", 0x002CD4C8: "camera_marker_update", 0x002CDE08: "camera_trans_end_from_start",
+    0x00378820: "camera_marker_spawn", 0x00306250: "moby_retire",
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
 }
@@ -315,7 +317,7 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere",
            "capsule_collide_v", "sphere_mesh_collide",
            "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
-           "camera_type_row")
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -383,7 +385,7 @@ for _n, _a, _anchor, _la in (
 # functions found by their code: the one place in each image whose words are level01's copy's with the addresses masked (as
 # the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
 BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
-           "camera_type_row")
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start")
 
 
 def find_by_code(im, name, ref):

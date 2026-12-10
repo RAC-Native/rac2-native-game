@@ -11,6 +11,7 @@
 // place), never inside a body. Then the ports: an adapter per function (the original's argument registers in, what its
 // caller reads back out), registered over every image's copy.
 #include "game/camera/cameras.h"
+#include "game/hero/hero.h"
 #include "game/image_table.h"
 #include "game/ovl/ovl.h"
 #include "game/ovl/ovl_common.h"
@@ -19,6 +20,7 @@
 #include <runtime/recomp/rc_oracle.h>
 
 #include <bit>
+#include <cassert>
 #include <cstdint>
 
 namespace rac2::game {
@@ -47,14 +49,15 @@ uint32_t type_fn(uint32_t cam, uint32_t col) {
 float abs_f(float x) { return std::bit_cast<float>(std::bit_cast<uint32_t>(x) & 0x7fffffffu); }
 
 // orig: (helper) jalr to a camera type function (rac1's camera_type_call): the generated code's (or its port's), through
-// the dispatch. RAC2's callers leave $a0 = cam and $a1 = the other camera, or cam itself where rac1's pass 0 (init / exit:
-// `move a1, a0`), and call from a frame 0x10 bytes below the caller's; the accept's -1 / 0 / 1 in $v0.
+// the dispatch, with $a0 = cam, $a1 = other (RAC2's init / exit leave cam there, `move a1, a0`: the oracle shows the type
+// functions do not read it), from a frame 0x10 bytes below the caller's; the accept's -1 / 0 / 1 in $v0.
 int32_t camera_type_call(uint32_t fn, uint32_t cam, uint32_t other) {
+    assert(t_ctx != nullptr && "camera_type_call: no port's context (a body called from native code)");
     rc::Ctx& c = *t_ctx;
     const uint32_t sp = c.r32(29);
     c.set32(29, static_cast<int32_t>(sp - 0x10u));
     c.set32(4, static_cast<int32_t>(cam));
-    c.set32(5, static_cast<int32_t>(other != 0 ? other : cam));
+    c.set32(5, static_cast<int32_t>(other));
     rc::call(c, fn);
     c.set32(29, static_cast<int32_t>(sp));
     return c.s32(2);
@@ -63,12 +66,38 @@ int32_t camera_type_call(uint32_t fn, uint32_t cam, uint32_t other) {
 // orig: (helper) jalr to one of the end-of-update callbacks queued (rac1's camera_callback_call): the generated code's,
 // through the dispatch, from the caller's frame 0x20 bytes down ($a0 as the caller left it).
 void camera_callback_call(uint32_t fn) {
+    assert(t_ctx != nullptr && "camera_callback_call: no port's context (a body called from native code)");
     rc::Ctx& c = *t_ctx;
     const uint32_t sp = c.r32(29);
     c.set32(29, static_cast<int32_t>(sp - 0x20u));
     rc::call(c, fn);
     c.set32(29, static_cast<int32_t>(sp));
 }
+
+// the EE address of a host reference into EE memory (cameras.h's / hero.h's .ref())
+uint32_t ee_of(const void* p) { return static_cast<uint32_t>(static_cast<const uint8_t*>(p) - ee_detail::g_ram); }
+// a call into the generated code (or its port) through the dispatch, $a0..$a2 given, from a frame 0x10 bytes below the
+// caller's (RAC2's callers here: one frame of 0x10); $v0 back
+uint32_t ee_call(uint32_t fn, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, int nargs = 1) {
+    assert(t_ctx != nullptr && "camera.cpp: a call into the game's code with no port's context");
+    rc::Ctx& c = *t_ctx;
+    const uint32_t sp = c.r32(29);
+    c.set32(29, static_cast<int32_t>(sp - 0x10u));
+    c.set32(4, static_cast<int32_t>(a0));
+    if (nargs > 1) c.set32(5, static_cast<int32_t>(a1));
+    if (nargs > 2) c.set32(6, static_cast<int32_t>(a2));
+    rc::call(c, fn);
+    c.set32(29, static_cast<int32_t>(sp));
+    return c.r32(2);
+}
+
+// orig: (helper) the camera marker moby spawned at the view's position (rac1's camera_marker_spawn; L1 0x378820)
+uint32_t camera_marker_spawn(uint32_t pos) { return ee_call(image_row("camera").f.camera_marker_spawn, pos); }
+// orig: (helper) a moby retired (rac1's moby_retire; L1 0x306250)
+void moby_retire(uint32_t moby) { ee_call(image_row("camera").f.moby_retire, moby); }
+// orig: (helper) out = a + b, x / y / z, w a's (rac1's vec3_add over host references): RAC2's libvu0 copy (L1 0x2e3470, its
+// port in math/vu0_helpers.cpp) on their EE addresses, as the original calls it (a0 out, a1 a, a2 b)
+void vec3_add(Vec4& out, const Vec4& a, const Vec4& b) { ee_call(image_row("camera").f.vec3_add, ee_of(&out), ee_of(&a), ee_of(&b), 3); }
 
 // --- the bodies: rac1's ------------------------------------------------------------------------------------------------
 // camera_spring's body over the velocity at EE address `vel`
@@ -104,6 +133,16 @@ void camera_callbacks_run() {
     camera_view().callback_count = 0;
 }
 
+// orig: L1:0x002cd4c8 (rac1 0x001eb468) — the camera marker moby: spawned for the type-0 camera, retired otherwise.
+void camera_marker_update(uint32_t cam) {
+    if (camera_at(cam).type == 0) {
+        if (camera_view().f_166ed4 == 0) camera_view().f_166ed4 = camera_marker_spawn(camera_view().position.ee_addr());
+    } else if (camera_view().f_166ed4 != 0) {
+        moby_retire(camera_view().f_166ed4.as<uint32_t>());
+        camera_view().f_166ed4 = 0;
+    }
+}
+
 // orig: L1:0x002cd528 (rac1 0x001eb4c8) — the type's init function.
 void camera_type_init(uint32_t cam) {
     const uint32_t fn = type_fn(cam, 8);
@@ -114,6 +153,14 @@ void camera_type_init(uint32_t cam) {
 void camera_type_exit(uint32_t cam) {
     const uint32_t fn = type_fn(cam, 0x10);
     if (fn != 0) camera_type_call(fn, cam, 0);
+}
+
+// orig: L1:0x002cde08 (rac1 0x001ebdf0) — the transition end from the blend start (moved with the hero for kind 2).
+void camera_trans_end_from_start() {
+    if (camera_view().transition_state != 0) return;
+    camera_view().v_166fb0.copy_from(camera_view().v_166f40);
+    if (camera_view().transition_kind == 2) vec3_add(camera_view().v_166fb0.ref(), hero_view().vec_140.ref(), camera_view().v_166fb0.ref());
+    camera_view().v_166fc0.copy_from(camera_view().v_166f50);
 }
 
 // orig: L1:0x002cde80 (rac1 0x001ebe68) — the blend start from the transition end (state 1 / 2 restarts).
@@ -160,6 +207,14 @@ void camera_trans_start_from_end_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_trans_start_from_end();
 }
+void camera_marker_update_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_marker_update(c.r32(4));
+}
+void camera_trans_end_from_start_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_trans_end_from_start();
+}
 void camera_type_row_port(rc::Ctx& c) {
     CtxScope s(c);
     c.set32(2, camera_type_row(c.s32(4)));
@@ -173,6 +228,9 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_type_init; }, camera_type_init_port, "camera_type_init", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_type_exit; }, camera_type_exit_port, "camera_type_exit", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_trans_start_from_end; }, camera_trans_start_from_end_port, "camera_trans_start_from_end",
+                    Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_marker_update; }, camera_marker_update_port, "camera_marker_update", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_trans_end_from_start; }, camera_trans_end_from_start_port, "camera_trans_end_from_start",
                     Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_type_row; }, camera_type_row_port, "camera_type_row", Ret::Int);  // (not the front end's)
 }

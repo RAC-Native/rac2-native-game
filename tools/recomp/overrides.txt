@@ -1825,6 +1825,34 @@ level23 0x002e2408  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.c
 level24 0x002d6af0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
 level25 0x002eabf0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
 level26 0x002d8170  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+front 0x002704f0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level00 0x002d7cf8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level01 0x002cd4c8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level02 0x002db1c8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level03 0x002d8838  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level04 0x002f8550  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level05 0x002f0498  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level06 0x003173e0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level07 0x002cdd10  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level08 0x002e3b48  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level09 0x002d3e08  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level10 0x002f2998  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level11 0x002e9b58  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level12 0x002db410  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level13 0x002e27e8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level14 0x002df5f8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level15 0x002f0a98  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level16 0x002d0f80  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level17 0x002d8db8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level18 0x002f25a8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level19 0x002d57a0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level20 0x002ebd00  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level21 0x002debb0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level22 0x002ddf50  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level23 0x002e2630  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level24 0x002d6d18  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level25 0x002eae18  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level26 0x002d8398  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
 front 0x00270550  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
 level00 0x002d7d58  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
 level01 0x002cd528  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
@@ -1881,6 +1909,34 @@ level23 0x002e2b40  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camer
 level24 0x002d7228  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
 level25 0x002eb328  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
 level26 0x002d88a8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+front 0x00270e30  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level00 0x002d8638  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level01 0x002cde08  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level02 0x002dbb08  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level03 0x002d9178  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level04 0x002f8e90  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level05 0x002f0dd8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level06 0x00317d20  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level07 0x002ce650  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level08 0x002e4488  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level09 0x002d4748  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level10 0x002f32d8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level11 0x002ea498  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level12 0x002dbd50  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level13 0x002e3128  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level14 0x002dff38  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level15 0x002f13d8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level16 0x002d18c0  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level17 0x002d96f8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level18 0x002f2ee8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level19 0x002d60e0  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level20 0x002ec640  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level21 0x002df4f0  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level22 0x002de890  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level23 0x002e2f70  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level24 0x002d7658  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level25 0x002eb758  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level26 0x002d8cd8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
 front 0x00270ea8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
 level00 0x002d86b0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
 level01 0x002cde80  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp

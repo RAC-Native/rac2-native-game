@@ -16,6 +16,8 @@ void camera_type_init(uint32_t cam);                                            
 void camera_type_exit(uint32_t cam);                                                      // orig: L1:0x002cd9d8 (rac1 0x001eb9d8)
 void camera_trans_start_from_end();                                                       // orig: L1:0x002cde80 (rac1 0x001ebe68)
 int32_t camera_type_row(int32_t type);                                                    // orig: L1:0x002cf518 (rac1 0x001ed230)
+void camera_marker_update(uint32_t cam);                                                  // orig: L1:0x002cd4c8 (rac1 0x001eb468)
+void camera_trans_end_from_start();                                                       // orig: L1:0x002cde08 (rac1 0x001ebdf0)
 
 }  // namespace rac2::game
 
