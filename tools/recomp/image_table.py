@@ -50,6 +50,8 @@ GLOBALS = {
     0x001A8C58: "debug_fmt2",
     0x001A7344: "screen_h",        # the print's line (its -0x36, -0x28)
     0x001B9380: "camera",          # the camera block (rac1 0x166c80): +0x140 its position
+    0x001BBB30: "camera_work_copy",  # the previous camera's copy of the active camera's work block (rac1 0x169390); the work block 0x280 below it (rac1 0x169110)
+    0x001B1F04: "level_cameras",   # the level cameras, 0x20 each: the table's pointer (rac1 0x15ef50; lvd::camera)
     0x001B9780: "tint_on",         # the colour tint: on, its colour (bytes) and alpha (gp-0x1770, gp-0x176d)
     0x001AD880: "tint_r",
     0x001AD883: "tint_a",
@@ -228,7 +230,7 @@ CONSTANTS = {0x003FF000, 0x00010101, 0x000FFC00, 0x00020202, 0x00808080}
 # the blocks a port reads at offsets from a named global (port_body.py writes `G.<name> + offset`): level01's address and
 # size. Every address the table finds inside one must be at the same offset from the block's start in every image.
 BLOCKS = {
-    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x400, 0x001ACC80: 0x40,
+    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x480, 0x001BBB30: 0x280, 0x001ACC80: 0x40,
     0x001AC840: 0x40, 0x001ACCD0: 0x120,
     0x00189E20: 0x2400,  # (the player block, `debug_pos`: rac1's hero block 0x13f350 (hero.h); the camera's reads of it)
 }
@@ -299,7 +301,8 @@ FUNCTIONS = {
     0x002CD1E8: "camera_callbacks_run", 0x002CD2A0: "camera_spring", 0x002CD528: "camera_type_init",
     0x002CD9D8: "camera_type_exit", 0x002CDE80: "camera_trans_start_from_end", 0x002CF518: "camera_type_row",
     0x002E33E0: "abs_f", 0x002CD4C8: "camera_marker_update", 0x002CDE08: "camera_trans_end_from_start",
-    0x00378820: "camera_marker_spawn", 0x00306250: "moby_retire",
+    0x00378820: "camera_marker_spawn", 0x00306250: "moby_retire", 0x002CD570: "camera_switch",
+    0x002CD188: "sub_001eb128",  # (rac1's name: the work block and the active camera's record saved, rac1 0x1eb128)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
 }
@@ -317,7 +320,7 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere",
            "capsule_collide_v", "sphere_mesh_collide",
            "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
-           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start")
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -385,7 +388,7 @@ for _n, _a, _anchor, _la in (
 # functions found by their code: the one place in each image whose words are level01's copy's with the addresses masked (as
 # the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
 BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
-           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start")
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch")
 
 
 def find_by_code(im, name, ref):

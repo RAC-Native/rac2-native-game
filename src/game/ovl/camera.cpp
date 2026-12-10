@@ -13,6 +13,7 @@
 #include "game/camera/cameras.h"
 #include "game/hero/hero.h"
 #include "game/image_table.h"
+#include "game/level/level_data.h"
 #include "game/ovl/ovl.h"
 #include "game/ovl/ovl_common.h"
 #include "game/ports.h"
@@ -95,6 +96,35 @@ uint32_t ee_call(uint32_t fn, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, int
 uint32_t camera_marker_spawn(uint32_t pos) { return ee_call(image_row("camera").f.camera_marker_spawn, pos); }
 // orig: (helper) a moby retired (rac1's moby_retire; L1 0x306250)
 void moby_retire(uint32_t moby) { ee_call(image_row("camera").f.moby_retire, moby); }
+// a call into the generated code with one float argument ($f12), $v0 back (float_to_int)
+uint32_t ee_call_f(uint32_t fn, float f12) {
+    assert(t_ctx != nullptr && "camera.cpp: a call into the game's code with no port's context");
+    rc::Ctx& c = *t_ctx;
+    const uint32_t sp = c.r32(29);
+    c.set32(29, static_cast<int32_t>(sp - 0x10u));
+    c.fpr[12] = f12;
+    rc::call(c, fn);
+    c.set32(29, static_cast<int32_t>(sp));
+    return c.r32(2);
+}
+
+// orig: (helper) n bytes copied by quadwords, lq / sq (rac1's mem_copy128): RAC2's copy_qwords (L1 0x2e32e8) through the dispatch
+void mem_copy128(uint32_t dst, uint32_t src, int32_t n) {
+    ee_call(image_row("camera").f.copy_qwords, dst, src, static_cast<uint32_t>(n), 3);
+}
+// orig: (helper) cvt.w.s (rac1's float_to_int): RAC2's (L1 0x2e45b8) through the dispatch
+int32_t float_to_int(float v) { return static_cast<int32_t>(ee_call_f(image_row("camera").f.float_to_int, v)); }
+// orig: (helper) rac1's sub_001eb128 (the work block and the active camera's record saved): RAC2's L1 0x2cd188 through the dispatch
+void sub_001eb128() { ee_call(image_row("camera").f.sub_001eb128, 0, 0, 0, 0); }
+
+// RAC2's camera_switch where it is not rac1's (L1 0x2cd570 against rac1 0x1eb510):
+// rac1 slows the default blend on PAL (lw 0x15ed84 == 1) after a copied switch; RAC2 has no such test
+constexpr bool switch_pal_slow() { return false; }
+// rac1 starts a transition (mode) after a copied switch that blends (request 5 or kind 6); RAC2 only sets the speeds
+constexpr bool switch_copy_starts_transition() { return false; }
+// rac1 moves the view to the new camera unless 0x16c06c is set; RAC2 always does
+constexpr bool switch_moves_view() { return true; }
+
 // orig: (helper) out = a + b, x / y / z, w a's (rac1's vec3_add over host references): RAC2's libvu0 copy (L1 0x2e3470, its
 // port in math/vu0_helpers.cpp) on their EE addresses, as the original calls it (a0 out, a1 a, a2 b)
 void vec3_add(Vec4& out, const Vec4& a, const Vec4& b) { ee_call(image_row("camera").f.vec3_add, ee_of(&out), ee_of(&a), ee_of(&b), 3); }
@@ -153,6 +183,70 @@ void camera_type_init(uint32_t cam) {
 void camera_type_exit(uint32_t cam) {
     const uint32_t fn = type_fn(cam, 0x10);
     if (fn != 0) camera_type_call(fn, cam, 0);
+}
+
+// orig: L1:0x002cd570 (rac1 0x001eb510) — make `cam` the active camera, with the transition the old one asks for.
+void camera_switch(uint32_t cam) {
+    int32_t kind = 0;
+    const uint32_t old = camera_view().active;
+    const uint32_t data = lvd::camera_data_of(lvd::camera(camera_at(cam).level_index));
+    const int32_t req = camera_at(old).request;
+    if (data != 0) kind = lbu(data + 0x1d);
+    auto speed = [&](bool pal_slow) {  // the blend speed of the new camera (+0x78, default 0.018)
+        const float f = camera_at(cam).blend_speed;
+        camera_view().transition_kind = 0;
+        if (0.0f < f) {
+            camera_view().f_166f08 = f;
+            camera_view().f_166f14 = f;
+        } else {
+            camera_view().f_166f08 = fpu::u2f(0x3c9374bcu);
+            camera_view().f_166f14 = fpu::u2f(0x3c9374bcu);
+            if (pal_slow && switch_pal_slow()) {
+                camera_view().f_166f08 = fpu::u2f(0x3c23d70au);
+                camera_view().f_166f14 = fpu::u2f(0x3c23d70au);
+            }
+        }
+    };
+    auto mode = [&] { camera_view().transition_mode = camera_view().transition_mode == 0 ? 1 : 2; };
+    if (req == 4) {
+        camera_at(cam).active = 1;
+    } else if (req == 2 || kind == 1 || kind == 5) {
+        if (kind == 1) {
+            speed(false);
+        } else if (kind == 5) {
+            camera_view().transition_kind = 2;
+            const float f = camera_at(cam).blend_speed;
+            camera_view().f_166f74 = 0.0f < f ? static_cast<uint32_t>(float_to_int(f)) : 0x28u;
+        }
+        mode();
+    } else if (req == 3 || req == 5 || kind == 3 || kind == 6) {
+        camera_at(cam).position.copy_from_ee(camera_at(old).position.ee_addr());
+        camera_at(cam).rows[0].copy_from_ee(old);
+        camera_at(cam).rows[1].copy_from_ee(camera_at(old).rows[1].ee_addr());
+        camera_at(cam).rows[2].copy_from_ee(camera_at(old).rows[2].ee_addr());
+        camera_at(cam).switch_state = 2;
+        if (camera_at(old).request == 5 || kind == 6) {
+            speed(true);
+            if (switch_copy_starts_transition()) mode();
+        }
+    } else {
+        camera_at(cam).active = 1;
+    }
+    camera_at(old).request = 0;
+    camera_at(old).switch_state = 0;
+    camera_at(old).active = 0;
+    camera_view().previous = old;
+    mem_copy128(camera_view().work_copy.ee_addr(), camera_view().work.ee_addr(), 0x280);
+    camera_view().previous_camera().work = camera_view().work_copy.ee_addr();
+    camera_view().active = cam;
+    camera_at(cam).work = camera_view().work.ee_addr();
+    camera_view().frames = 0;
+    camera_type_init(cam);
+    sub_001eb128();
+    if (switch_moves_view()) camera_view().position.copy_from_ee(camera_at(cam).position.ee_addr());
+    camera_at(cam).drawn_position[0] = camera_at(cam).position.x;
+    camera_at(cam).drawn_position[1] = camera_at(cam).position.y;
+    camera_at(cam).drawn_position[2] = camera_at(cam).position.z;
 }
 
 // orig: L1:0x002cde08 (rac1 0x001ebdf0) — the transition end from the blend start (moved with the hero for kind 2).
@@ -215,6 +309,10 @@ void camera_trans_end_from_start_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_trans_end_from_start();
 }
+void camera_switch_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_switch(c.r32(4));
+}
 void camera_type_row_port(rc::Ctx& c) {
     CtxScope s(c);
     c.set32(2, camera_type_row(c.s32(4)));
@@ -232,6 +330,7 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_marker_update; }, camera_marker_update_port, "camera_marker_update", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_trans_end_from_start; }, camera_trans_end_from_start_port, "camera_trans_end_from_start",
                     Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_type_row; }, camera_type_row_port, "camera_type_row", Ret::Int);  // (not the front end's)
 }
 

@@ -126,6 +126,16 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    `camera_marker_update`'s one differing case per level is the marker's spawn (the moby's rotation rows: the original's
    on the interpreter set, the port's identity); the generated `camera_marker_update` under the oracle in the port's place
    differs the same way (level 1). Tours boot, 1, 2, 7, 11, 22: trace the same, 0 failed.
+
+   The third lot is `camera_switch` with the first of rac1's level-data facade (`level/level_data.h`, `lvd::camera`,
+   `lvd::camera_data_of`: the level cameras' table, L1 0x1b1f04, EE reads), more of rac1's `Camera` and `CameraGlobals`
+   fields (RAC2's camera block reaches +0x404: `frames`, rac1's +0x398), the work block and its copy (L1 0x1bb8b0 /
+   0x1bbb30), and three calls through the dispatch (`copy_qwords` as rac1's `mem_copy128`, `float_to_int`, rac1's
+   `sub_001eb128`). RAC2's switch is rac1's but for three things, each a hook in camera.cpp: no PAL slow-down of the default
+   blend, no transition started after a copied switch that blends, the view always moved to the new camera. Under the
+   oracle it is called on level 5 only of 22, 1, 7, 2, 3, 4, 5 (the pad's run): 0 / 1, the switched camera's rotation rows
+   (x / y of rows 0 and 1, and the work block's copy of them); the generated `camera_switch` in the port's place differs
+   the same way (level 5), as `camera_type_init` and the marker's spawn do.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -152,6 +162,7 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_type_init` | 0x2cd528 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_init` | oracle L22 0/1, L1 0/1, L7 0/3 (the generated code the same: see above) |
 | `ovl/camera.cpp:camera_type_exit` | 0x2cd9d8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_exit` | oracle L22 703/703, L1 / L7 / L0 1000/1000; $a1 0 (lot 2): L22 303/303, L1 249/249 |
 | `ovl/camera.cpp:camera_trans_start_from_end` | 0x2cde80 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_start_from_end` | unproved: no call on L22 / L1 / L7 (its one caller, camera_trans_begin L1 0x2ce044, when a transition is interrupted) |
+| `ovl/camera.cpp:camera_switch` | 0x2cd570 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_switch` | oracle L5 0/1 (the generated code the same, see above); not called on L22 / L1 / L7 / L2 / L3 / L4 |
 | `ovl/camera.cpp:camera_marker_update` | 0x2cd4c8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_marker_update` | oracle L22 302/303, L1 248/249 (the spawn: the generated code the same, see above) |
 | `ovl/camera.cpp:camera_trans_end_from_start` | 0x2cde08 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_end_from_start` | unproved: no call on L22 / L1 |
 | `ovl/camera.cpp:camera_type_row` | 0x2cf518 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_row` (without rac1's level cache) | oracle L22 8/8, L1 9/9, L7 16/16 |

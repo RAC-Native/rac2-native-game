@@ -31,33 +31,72 @@
 namespace rac2::game {
 
 // One camera, 0xa0 bytes.
+// The offsets are rac1's (camera_switch reads and writes them at the same places).
 struct Camera {
-    uint8_t pad_000[0x86];
-    int16_t type;      // +0x86 the type id (camera_marker_update: lh 0x86(a0))
+    float rows[3][4];          // +0x00 the rotation's rows +0x00 / +0x10 / +0x20
+    float position[4];         // +0x30 the position
+    uint8_t pad_040[0x24];
+    float drawn_position[3];   // +0x64 the drawn position
+    uint32_t work;             // +0x70 the work block (the active camera's, or the previous one's copy)
+    uint8_t pad_074[0x4];
+    float blend_speed;         // +0x78 the blend speed when it becomes the active camera (> 0; else the default)
+    uint8_t pad_07c[0x1];
+    uint8_t switch_state;      // +0x7d the switch state
+    int16_t request;           // +0x7e the active camera's request (camera_switch: lh 0x7e(s3))
+    uint8_t pad_080[0x4];
+    int16_t level_index;       // +0x84 the level camera's index (camera_switch: lh 0x84(s4), times 0x20)
+    int16_t type;              // +0x86 the type id (camera_marker_update: lh 0x86(a0))
     uint8_t pad_088[0x4];
-    int16_t type_row;  // +0x8c the row of the type table (camera_type_init / camera_type_exit: lh 0x8c(a0), times 0x14)
-    uint8_t pad_08e[0x12];
+    int16_t type_row;          // +0x8c the row of the type table (camera_type_init / camera_type_exit: lh 0x8c(a0), times 0x14)
+    int16_t active;            // +0x8e the active flag (camera_switch: sh 0x8e(s4))
+    uint8_t pad_090[0x10];
 };
 static_assert(sizeof(Camera) == 0xa0);
+static_assert(offsetof(Camera, rows) == 0x0);
+static_assert(offsetof(Camera, position) == 0x30);
+static_assert(offsetof(Camera, drawn_position) == 0x64);
+static_assert(offsetof(Camera, work) == 0x70);
+static_assert(offsetof(Camera, blend_speed) == 0x78);
+static_assert(offsetof(Camera, switch_state) == 0x7d);
+static_assert(offsetof(Camera, request) == 0x7e);
+static_assert(offsetof(Camera, level_index) == 0x84);
 static_assert(offsetof(Camera, type) == 0x86);
 static_assert(offsetof(Camera, type_row) == 0x8c);
+static_assert(offsetof(Camera, active) == 0x8e);
 
 // The camera block's fixed words (L1 0x1b9380; rac1's CameraGlobals at 0x166c80): the fields the ports use.
 struct CameraGlobals {
-    uint8_t pad_000[0x264];
+    uint8_t pad_000[0x190];
+    uint32_t active;           // +0x190 the active camera (rac1 0x166e00: +0x180; camera_switch: lw 0x190(s1))
+    uint32_t previous;         // +0x194 the previous one (rac1 +0x184)
+    uint8_t pad_198[0xcc];
     uint32_t f_166ed4;         // +0x264 the camera marker moby (rac1 0x166ed4: +0x254; camera_marker_update's 0xc4(s0), s0 +0x1a0)
     uint8_t pad_268[0x28];
     int16_t transition_mode;   // +0x290 the transition: mode (rac1 +0x270; L1 0x1b9610, camera_trans_start_from_end)
     uint8_t transition_state;  // +0x292 its state (lbu 0x2(a2))
     uint8_t transition_kind;   // +0x293 its kind
-    uint8_t pad_294[0x4c];
+    uint8_t pad_294[0x14];
+    float f_166f08;            // +0x2a8 the blend's speed (rac1 0x166f08: +0x288; camera_switch: swc1 0x2a8)
+    uint8_t pad_2ac[0x8];
+    float f_166f14;            // +0x2b4 the same, the second (rac1 0x166f14: +0x294)
+    uint8_t pad_2b8[0x28];
     float v_166f40[4];         // +0x2e0 the blend start's position (rac1 0x166f40: +0x50 of the transition)
     float v_166f50[4];         // +0x2f0 the blend start's rotation (rac1 0x166f50: +0x60)
-    uint8_t pad_300[0x50];
+    uint8_t pad_300[0x14];
+    uint32_t f_166f74;         // +0x314 the blend's frames for kind 5 (rac1 0x166f74: +0x2f4; camera_switch: sw 0x314(s1))
+    uint8_t pad_318[0x38];
     float v_166fb0[4];         // +0x350 the transition end's position (rac1 0x166fb0: +0xc0)
     float v_166fc0[4];         // +0x360 the transition end's rotation (rac1 0x166fc0: +0xd0)
+    uint8_t pad_370[0x94];
+    int32_t frames;            // +0x404 the frames since the switch (rac1 0x167018: +0x398; camera_switch: sw zero,0x404(s0))
 };
+static_assert(offsetof(CameraGlobals, active) == 0x190);
+static_assert(offsetof(CameraGlobals, previous) == 0x194);
 static_assert(offsetof(CameraGlobals, f_166ed4) == 0x264);
+static_assert(offsetof(CameraGlobals, f_166f08) == 0x2a8);
+static_assert(offsetof(CameraGlobals, f_166f14) == 0x2b4);
+static_assert(offsetof(CameraGlobals, f_166f74) == 0x314);
+static_assert(offsetof(CameraGlobals, frames) == 0x404);
 static_assert(offsetof(CameraGlobals, transition_mode) == 0x290);
 static_assert(offsetof(CameraGlobals, transition_state) == 0x292);
 static_assert(offsetof(CameraGlobals, transition_kind) == 0x293);
@@ -71,6 +110,8 @@ namespace cam_detail {
 inline constexpr uint32_t kGlobals = 0x001b9380u;    // the camera block (g.camera)
 inline constexpr uint32_t kCallbacks = 0x001b1ec0u;  // the end-of-update callbacks (g.camera_callbacks; rac1 0x168ff0)
 inline constexpr uint32_t kCallbackN = 0x001b1f00u;  // their count (g.camera_callback_n; rac1 0x15ef4c)
+inline constexpr uint32_t kWorkCopy = 0x001bbb30u;   // the previous camera's copy of the work block (g.camera_work_copy; rac1 0x169390)
+inline constexpr uint32_t kWork = 0x001bb8b0u;       // the active camera's work block, 0x280 below the copy (rac1 0x169110)
 
 // block B's address in the overlay loaded now (rac1's ov_site<B>())
 template <uint32_t B>
@@ -79,6 +120,8 @@ template <uint32_t B>
     if constexpr (B == kGlobals) return t.g.camera;
     else if constexpr (B == kCallbacks) return t.g.camera_callbacks;
     else if constexpr (B == kCallbackN) return t.g.camera_callback_n;
+    else if constexpr (B == kWorkCopy) return t.g.camera_work_copy;
+    else if constexpr (B == kWork) return t.g.camera_work_copy - 0x280u;
     else static_assert(B == 0, "cameras.h: a block the images' table does not name");
 }
 // the EE address of the field at `off`: B 0, `off` is the address; else block B's, plus `off`
@@ -121,6 +164,10 @@ public:
         cam_detail::store<T>(cam_detail::at<B>(off_), v);
         return *this;
     }
+    // another field's value written to this one (read first)
+    template <uint32_t B2>
+    [[gnu::always_inline]] const CamScalar& operator=(const CamScalar<T, B2>& v) const { return *this = static_cast<T>(v); }
+    [[gnu::always_inline]] const CamScalar& operator=(const CamScalar& v) const { return *this = static_cast<T>(v); }
     // the field's EE address, for a callee that takes one
     [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
 
@@ -132,9 +179,12 @@ private:
 template <uint32_t B>
 class CamVec4 {
 public:
-    [[gnu::always_inline]] constexpr explicit CamVec4(uint32_t off) : off_(off) {}
+    [[gnu::always_inline]] constexpr explicit CamVec4(uint32_t off) : x(off), y(off + 4), z(off + 8), w(off + 12), off_(off) {}
     CamVec4(const CamVec4&) = delete;
     CamVec4(CamVec4&&) = delete;
+    CamScalar<float, B> x, y, z, w;
+    // the 16 bytes at EE address `src` copied into this vector (lq / sq)
+    [[gnu::always_inline]] void copy_from_ee(uint32_t src) const { fpu::lq_sq(cam_detail::at<B>(off_), src); }
     // another vector's 16 bytes copied into this one (lq / sq)
     template <uint32_t B2>
     [[gnu::always_inline]] void copy_from(const CamVec4<B2>& src) const {
@@ -143,6 +193,19 @@ public:
     [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
     // the vector's host reference into EE memory (rac1's V()): for a callee that takes one
     [[gnu::always_inline]] Vec4& ref() const { return *reinterpret_cast<Vec4*>(ee_detail::g_ram + ee_addr()); }
+
+private:
+    uint32_t off_;
+};
+
+// A block of bytes (its address only: for a callee that takes one).
+template <uint32_t B>
+class CamBlock {
+public:
+    [[gnu::always_inline]] constexpr explicit CamBlock(uint32_t off) : off_(off) {}
+    CamBlock(const CamBlock&) = delete;
+    CamBlock(CamBlock&&) = delete;
+    [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
 
 private:
     uint32_t off_;
@@ -166,11 +229,25 @@ private:
 template <uint32_t B>
 class CameraView {
 public:
-    [[gnu::always_inline]] constexpr explicit CameraView(uint32_t off) : type(off + offsetof(Camera, type)), type_row(off + offsetof(Camera, type_row)), off_(off) {}
+    [[gnu::always_inline]] constexpr explicit CameraView(uint32_t off)
+        : rows(off + offsetof(Camera, rows)), position(off + offsetof(Camera, position)),
+          drawn_position(off + offsetof(Camera, drawn_position)), work(off + offsetof(Camera, work)),
+          blend_speed(off + offsetof(Camera, blend_speed)), switch_state(off + offsetof(Camera, switch_state)),
+          request(off + offsetof(Camera, request)), level_index(off + offsetof(Camera, level_index)), type(off + offsetof(Camera, type)),
+          type_row(off + offsetof(Camera, type_row)), active(off + offsetof(Camera, active)), off_(off) {}
     CameraView(const CameraView&) = delete;
     CameraView(CameraView&&) = delete;
+    CamArray<CamVec4<B>, 0x10> rows;
+    CamVec4<B> position;
+    CamArray<CamScalar<float, B>, 4> drawn_position;
+    CamScalar<uint32_t, B> work;
+    CamScalar<float, B> blend_speed;
+    CamScalar<uint8_t, B> switch_state;
+    CamScalar<int16_t, B> request;
+    CamScalar<int16_t, B> level_index;
     CamScalar<int16_t, B> type;
     CamScalar<int16_t, B> type_row;
+    CamScalar<int16_t, B> active;
     [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
 
 private:
@@ -179,6 +256,18 @@ private:
 
 // The camera system's fixed words and blocks.
 struct CameraSystemView {
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> active{offsetof(CameraGlobals, active)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> previous{offsetof(CameraGlobals, previous)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f08{offsetof(CameraGlobals, f_166f08)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f14{offsetof(CameraGlobals, f_166f14)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166f74{offsetof(CameraGlobals, f_166f74)};
+    static constexpr CamScalar<int32_t, cam_detail::kGlobals> frames{offsetof(CameraGlobals, frames)};
+    // the active camera's work block, the previous camera's copy of it (0x280 bytes each; their layouts come with the types' ports)
+    static constexpr CamBlock<cam_detail::kWork> work{0};
+    static constexpr CamBlock<cam_detail::kWorkCopy> work_copy{0};
+    // the camera the pointer names (the pointer read first)
+    [[gnu::always_inline]] static CameraView<0> active_camera() { return CameraView<0>(active); }
+    [[gnu::always_inline]] static CameraView<0> previous_camera() { return CameraView<0>(previous); }
     static constexpr CamVec4<cam_detail::kGlobals> position{0x140};  // the view's position (rac1 0x166dc0: +0x140, the same)
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166ed4{offsetof(CameraGlobals, f_166ed4)};
     static constexpr CamScalar<int16_t, cam_detail::kGlobals> transition_mode{offsetof(CameraGlobals, transition_mode)};
