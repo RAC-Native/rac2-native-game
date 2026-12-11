@@ -34,14 +34,26 @@ const std::uint32_t kGsVert[] = {
 const std::uint32_t kGsFrag[] = {
 #include "gs.frag.spv.inc"
 };
+const std::uint32_t kGsFragNoPal[] = {
+#include "gs.frag.nopal.spv.inc"
+};
 const std::uint32_t kGsEarlyFrag[] = {
 #include "gs_early.frag.spv.inc"
+};
+const std::uint32_t kGsEarlyFragNoPal[] = {
+#include "gs_early.frag.nopal.spv.inc"
 };
 const std::uint32_t kGsSimpleFrag[] = {
 #include "gs_simple.frag.spv.inc"
 };
+const std::uint32_t kGsSimpleFragNoPal[] = {
+#include "gs_simple.frag.nopal.spv.inc"
+};
 const std::uint32_t kGsSimpleEarlyFrag[] = {
 #include "gs_simple_early.frag.spv.inc"
+};
+const std::uint32_t kGsSimpleEarlyFragNoPal[] = {
+#include "gs_simple_early.frag.nopal.spv.inc"
 };
 const std::uint32_t kMrpTieVert[] = {
 #include "mrp_tie.vert.spv.inc"
@@ -74,8 +86,14 @@ const std::uint32_t kMrpAoBlurFrag[] = {
 const std::uint32_t kGsFetchFrag[] = {
 #include "gs_fetch.frag.spv.inc"
 };
+const std::uint32_t kGsFetchFragNoPal[] = {
+#include "gs_fetch.frag.nopal.spv.inc"
+};
 const std::uint32_t kGsDstFrag[] = {
 #include "gs_dst.frag.spv.inc"
+};
+const std::uint32_t kGsDstFragNoPal[] = {
+#include "gs_dst.frag.nopal.spv.inc"
 };
 const std::uint32_t kTieVert[] = {
 #include "tie.vert.spv.inc"
@@ -761,11 +779,11 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     vs.codeSize = sizeof kGsVert;
     vs.pCode = kGsVert;
     auto fs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    fs.codeSize = sizeof kGsFrag;
-    fs.pCode = kGsFrag;
+    fs.codeSize = caps_.palette ? sizeof kGsFrag : sizeof kGsFragNoPal;
+    fs.pCode = caps_.palette ? kGsFrag : kGsFragNoPal;
     auto efs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    efs.codeSize = sizeof kGsEarlyFrag;
-    efs.pCode = kGsEarlyFrag;
+    efs.codeSize = caps_.palette ? sizeof kGsEarlyFrag : sizeof kGsEarlyFragNoPal;
+    efs.pCode = caps_.palette ? kGsEarlyFrag : kGsEarlyFragNoPal;
     auto cci = vk_struct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
     std::vector<char> cache_data;  // (RAC2_PIPE_WARM: the last run's pipeline cache; the driver checks its header, other data ignored)
     {
@@ -800,22 +818,22 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     }
     if (c_.local_read) {
         auto ffs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-        ffs.codeSize = sizeof kGsFetchFrag;
-        ffs.pCode = kGsFetchFrag;
+        ffs.codeSize = caps_.palette ? sizeof kGsFetchFrag : sizeof kGsFetchFragNoPal;
+        ffs.pCode = caps_.palette ? kGsFetchFrag : kGsFetchFragNoPal;
         if (vkCreateShaderModule(dev_, &ffs, nullptr, &fetch_frag_) != VK_SUCCESS) fetch_frag_ = VK_NULL_HANDLE;
-        ffs.codeSize = sizeof kGsDstFrag;
-        ffs.pCode = kGsDstFrag;
+        ffs.codeSize = caps_.palette ? sizeof kGsDstFrag : sizeof kGsDstFragNoPal;
+        ffs.pCode = caps_.palette ? kGsDstFrag : kGsDstFragNoPal;
         if (fetch_frag_ != VK_NULL_HANDLE && vkCreateShaderModule(dev_, &ffs, nullptr, &dst_frag_) != VK_SUCCESS) dst_frag_ = VK_NULL_HANDLE;
     }
     caps_.fetch = fetch_frag_ != VK_NULL_HANDLE;
     caps_.early_z = early_frag_ != VK_NULL_HANDLE;
     {
         auto sfs = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-        sfs.codeSize = sizeof kGsSimpleFrag;
-        sfs.pCode = kGsSimpleFrag;
+        sfs.codeSize = caps_.palette ? sizeof kGsSimpleFrag : sizeof kGsSimpleFragNoPal;
+        sfs.pCode = caps_.palette ? kGsSimpleFrag : kGsSimpleFragNoPal;
         if (vkCreateShaderModule(dev_, &sfs, nullptr, &simple_frag_) != VK_SUCCESS) simple_frag_ = VK_NULL_HANDLE;
-        sfs.codeSize = sizeof kGsSimpleEarlyFrag;
-        sfs.pCode = kGsSimpleEarlyFrag;
+        sfs.codeSize = caps_.palette ? sizeof kGsSimpleEarlyFrag : sizeof kGsSimpleEarlyFragNoPal;
+        sfs.pCode = caps_.palette ? kGsSimpleEarlyFrag : kGsSimpleEarlyFragNoPal;
         if (simple_frag_ != VK_NULL_HANDLE && vkCreateShaderModule(dev_, &sfs, nullptr, &simple_early_frag_) != VK_SUCCESS)
             simple_early_frag_ = VK_NULL_HANDLE;
     }
