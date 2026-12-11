@@ -119,6 +119,7 @@ struct VkImg final : GsImage {
     VkDescriptorSet set = VK_NULL_HANDLE;    // (sampled images; a target's colour with local read: its input attachment)
     VkDescriptorSet fbset = VK_NULL_HANDLE;  // (a target's colour with local read: its input attachment as set 1, gs_dst.frag's)
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    bool input_att = false;  // made an input attachment too: drawn in att_layout_ (RENDERING_LOCAL_READ with local read), else COLOR_ATTACHMENT_OPTIMAL
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkPicture pic;  // (Present)
     std::uint32_t sub_key = 0;  // (a texture in a shared block, VkGsDevice::sub_alloc: its type and size class; 0 its own memory)
@@ -541,6 +542,7 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
     }
     auto im = std::make_unique<VkImg>();
     im->kind = kind;
+    im->input_att = (usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
     im->w = w;
     im->h = h;
     im->aspect = fmt == kDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1737,11 +1739,14 @@ void VkGsDevice::warm_save() {
 void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
     VkImg &color = *img(gt), &depth = *img(gd);
     target_ = &color;
-    to_layout(cmd_, color, att_layout_);
+    // (RENDERING_LOCAL_READ wants the image an input attachment, VUID-VkImageMemoryBarrier-srcQueueFamilyIndex-09550: an MRP
+    // target is one only with RAC2_VK_MRP_INPUT_ATT; nothing reads it as one otherwise, its set's binding never written)
+    const VkImageLayout lay = color.input_att ? att_layout_ : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    to_layout(cmd_, color, lay);
     to_layout(cmd_, depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
     auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     ca.imageView = color.view;
-    ca.imageLayout = att_layout_;
+    ca.imageLayout = lay;
     ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
