@@ -100,7 +100,8 @@ struct CameraGlobals {
     float v_166fa0[4];         // +0x340 the orbit's start rotation (a quaternion)
     float v_166fb0[4];         // +0x350 the transition end's position (rac1 0x166fb0: +0xc0)
     float v_166fc0[4];         // +0x360 the transition end's rotation (rac1 0x166fc0: +0xd0)
-    uint8_t pad_370[0x94];
+    float rows[3][4];          // +0x370 the view's rotation rows (rac1 0x166ff0 .. : the transition step's copy of the camera's)
+    uint8_t pad_3a0[0x64];
     int32_t frames;            // +0x404 the frames since the switch (rac1 0x167018: +0x398; camera_switch: sw zero,0x404(s0))
 };
 static_assert(offsetof(CameraGlobals, active) == 0x190);
@@ -110,6 +111,7 @@ static_assert(offsetof(CameraGlobals, f_166f08) == 0x2a8);
 static_assert(offsetof(CameraGlobals, f_166f14) == 0x2b4);
 static_assert(offsetof(CameraGlobals, f_166f74) == 0x314);
 static_assert(offsetof(CameraGlobals, frames) == 0x404);
+static_assert(offsetof(CameraGlobals, rows) == 0x370);
 static_assert(offsetof(CameraGlobals, transition_mode) == 0x290);
 static_assert(offsetof(CameraGlobals, transition_state) == 0x292);
 static_assert(offsetof(CameraGlobals, transition_kind) == 0x293);
@@ -281,6 +283,12 @@ private:
 };
 
 // The camera system's fixed words and blocks.
+// three rows of vectors (the view's rotation)
+struct CamRows {
+    [[gnu::always_inline]] constexpr explicit CamRows(uint32_t off) : r0(off), r1(off + 0x10), r2(off + 0x20) {}
+    CamVec4<cam_detail::kGlobals> r0, r1, r2;
+};
+
 struct CameraSystemView {
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> active{offsetof(CameraGlobals, active)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> previous{offsetof(CameraGlobals, previous)};
@@ -298,6 +306,8 @@ struct CameraSystemView {
     [[gnu::always_inline]] static CameraView<0> active_camera() { return CameraView<0>(active); }
     [[gnu::always_inline]] static CameraView<0> previous_camera() { return CameraView<0>(previous); }
     static constexpr CamVec4<cam_detail::kGlobals> position{0x140};  // the view's position (rac1 0x166dc0: +0x140, the same)
+    // the view's rotation rows (L1 0x1b96f0: camera_trans_step's / camera_orbit's sq 0x0 .. 0x20 of lui 0x1c - 0x6910)
+    static constexpr CamRows rows{offsetof(CameraGlobals, rows)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166ed4{offsetof(CameraGlobals, f_166ed4)};
     static constexpr CamScalar<int16_t, cam_detail::kGlobals> transition_mode{offsetof(CameraGlobals, transition_mode)};
     static constexpr CamScalar<uint8_t, cam_detail::kGlobals> transition_state{offsetof(CameraGlobals, transition_state)};

@@ -310,11 +310,15 @@ FUNCTIONS = {
     0x002CD810: "camera_accept", 0x002CDA20: "camera_select",
     0x003163C8: "point_in_box",  # (rac1's point_in_box, 0x25f960: the point inside the level's box idx)
     0x002CDB30: "camera_angles", 0x002CDD28: "camera_trans_hero_angles", 0x002CDEB8: "camera_trans_begin",
+    0x002CE108: "camera_blend", 0x002CE2B0: "camera_orbit", 0x002CE890: "camera_trans_step",
     0x002E3A78: "asin_f",  # (math/vecmath.cpp's asin_f: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
     0x002E34A0: "vec3_sub", 0x002E3560: "vec3_dot", 0x002E35A0: "vec3_length", 0x002E3738: "vec3_set_length",
     0x00316820: "vec_rotate_axis", 0x00314CB0: "mat_to_quat_at",
+    0x00310908: "cos_ease", 0x002E40D8: "quat_nlerp", 0x002E4298: "quat_to_mat4", 0x002E4220: "quat_to_mat3",
+    0x002E44A8: "angle_sub", 0x002E4460: "angle_add", 0x002E3588: "vec3_cross_ba", 0x002E30E0: "timer_tick_i32",
+    0x002E34E0: "vec3_scale", 0x002E3F40: "mat3_copy", 0x00314D18: "quat_axis_angle", 0x00316748: "quat_rotate",
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
@@ -331,7 +335,8 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "capsule_collide_v", "sphere_mesh_collide",
            "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
-           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f")
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
+           "camera_trans_step")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -400,7 +405,8 @@ for _n, _a, _anchor, _la in (
 # the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
 BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
-           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f")
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
+           "camera_trans_step")
 
 
 def find_by_code(im, name, ref):

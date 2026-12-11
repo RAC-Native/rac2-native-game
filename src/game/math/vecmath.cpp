@@ -15,6 +15,7 @@ namespace {
 
 constexpr float f32(uint32_t bits) { return std::bit_cast<float>(bits); }
 constexpr float HALF_PI = f32(0x3fc90fdb);
+constexpr float PI = f32(0x40490fdb);
 
 // asin_f's polynomial (the overlay's data at gp-0x2930 in RAC2, rac1's 0x160760): the same four words in all 28 of RAC2's
 // images (tools/recomp/image_table.py's asin_coeffs, read from each)
@@ -53,6 +54,38 @@ float asin_f(float v) {
 // cvt.s.w
 float int_to_float(int32_t v) { return static_cast<float>(v); }
 
+// add.s ; not (s < pi): two sub.s pi ; else s < -pi (compared before): two add.s pi
+float angle_add(float a, float b) {
+    float s = ps2::add(a, b);
+    if (!(s < PI)) s = ps2::sub(ps2::sub(s, PI), PI);
+    else if (s < -PI) s = ps2::add(ps2::add(s, PI), PI);
+    return s;
+}
+// sub.s, the same wrap
+float angle_sub(float a, float b) {
+    float s = ps2::sub(a, b);
+    if (!(s < PI)) s = ps2::sub(ps2::sub(s, PI), PI);
+    else if (s < -PI) s = ps2::add(ps2::add(s, PI), PI);
+    return s;
+}
+
+// t 0: a ; t 1: b ; else a + (b - a) * ((1 - cos_vu(t pi)) * 0.5), the FPU's sub / mul / add
+float cos_ease(float a, float b, float t) {
+    if (t == 0.0f) return a;
+    if (t == 1.0f) return b;
+    const float c = cos_vu(ps2::mul(t, PI));
+    const float k = ps2::mul(ps2::sub(1.0f, c), 0.5f);
+    return ps2::add(a, ps2::mul(ps2::sub(b, a), k));
+}
+
+// lw ; 0: 1 (nothing stored) ; pmaxw with 1, minus 1, stored ; > 0: 0, else 2
+int32_t timer_tick_i32(int32_t& t) {
+    if (t == 0) return 1;
+    const int32_t v = (t > 1 ? t : 1) - 1;
+    t = v;
+    return v > 0 ? 0 : 2;
+}
+
 // --- vectors
 
 // vadd.xyz / vsub.xyz (w a's: the register `a` was loaded into)
@@ -70,6 +103,13 @@ inline float dot3(const Vec4& a, const Vec4& b) {
 }  // namespace
 
 float vec3_dot(const Vec4& a, const Vec4& b) { return dot3(a, b); }
+
+// vopmula.xyz ACC, b, a ; vopmsub.xyz vf3, a, b: (b.y a.z - a.y b.z, b.z a.x - a.z b.x, b.x a.y - a.x b.y). The original's
+// w is whatever VU0's vf3 held (sqc2 of the whole register); the port writes 0, as rac1's does
+void vec3_cross_ba(Vec4& d, const Vec4& a, const Vec4& b) {
+    d = Vec4{ps2::vmsub(ps2::vmul(b.y, a.z), a.y, b.z), ps2::vmsub(ps2::vmul(b.z, a.x), a.z, b.x),
+             ps2::vmsub(ps2::vmul(b.x, a.y), a.x, b.y), 0.0f};
+}
 
 // the dot with itself ; vsqrt Q, vf1x ; vaddq.x vf1, vf0, Q
 float vec3_length(const Vec4& a) { return ps2::vout(0.0f + ps2::vsqrt(dot3(a, a))); }
@@ -116,6 +156,50 @@ void quat_mul(Vec4& d, const Vec4& a, const Vec4& b) {
                   ps2::vmsub(ps2::vmul(a.x, b.y), b.x, a.y), 0.0f};
     d = Vec4{ps2::vadd(ps2::vadd(bw.x, aw.x), cr.x), ps2::vadd(ps2::vadd(bw.y, aw.y), cr.y), ps2::vadd(ps2::vadd(bw.z, aw.z), cr.z),
              ps2::vsub(ww, dot)};
+}
+
+// vf1 = a (1 - t), vf2 = b t (every lane) ; vf4 = vf1 + vf2 ; the dot of vf1, vf2 (((y + x) + 1 z) + 1 w) negative:
+// vf4 = vf1 - vf2 ; vrsqrt Q = 1 / sqrt(|vf4 . vf4|) (((x + y) + 1 z) + 1 w) ; d = vf4 Q
+void quat_nlerp(Vec4& d, const Vec4& a, const Vec4& b, float t) {
+    const float s = ps2::vsub(1.0f, t);
+    const Vec4 p{ps2::vmul(a.x, s), ps2::vmul(a.y, s), ps2::vmul(a.z, s), ps2::vmul(a.w, s)};
+    const Vec4 q{ps2::vmul(b.x, t), ps2::vmul(b.y, t), ps2::vmul(b.z, t), ps2::vmul(b.w, t)};
+    Vec4 r{ps2::vadd(p.x, q.x), ps2::vadd(p.y, q.y), ps2::vadd(p.z, q.z), ps2::vadd(p.w, q.w)};
+    const float dot = ps2::vmadd(ps2::vmadd(ps2::vadd(ps2::vmul(p.y, q.y), ps2::vmul(p.x, q.x)), 1.0f, ps2::vmul(p.z, q.z)), 1.0f,
+                                 ps2::vmul(p.w, q.w));
+    if (std::signbit(dot)) r = Vec4{ps2::vsub(p.x, q.x), ps2::vsub(p.y, q.y), ps2::vsub(p.z, q.z), ps2::vsub(p.w, q.w)};
+    const float l2 = ps2::vmadd(ps2::vmadd(ps2::vadd(ps2::vmul(r.x, r.x), ps2::vmul(r.y, r.y)), 1.0f, ps2::vmul(r.z, r.z)), 1.0f,
+                                ps2::vmul(r.w, r.w));
+    const float k = ps2::vrsqrt(1.0f, l2);
+    d = Vec4{ps2::vmul(r.x, k), ps2::vmul(r.y, k), ps2::vmul(r.z, k), ps2::vmul(r.w, k)};
+}
+
+namespace {
+// the rotation rows of a unit quaternion (L1 0x2e4220 / 0x2e4298's shared sequence): t = q + q ; vf10 = t q.w, vf11 = t q.x,
+// vf12.yz = t q.y, vf13.z = t q.z ; the rows from identity rows by vadd / vsub, in the original's order
+void quat_rows(const Vec4& q, Vec4& r0, Vec4& r1, Vec4& r2) {
+    const Vec4 t{ps2::vadd(q.x, q.x), ps2::vadd(q.y, q.y), ps2::vadd(q.z, q.z), ps2::vadd(q.w, q.w)};
+    const float xw = ps2::vmul(t.x, q.w), yw = ps2::vmul(t.y, q.w), zw = ps2::vmul(t.z, q.w);
+    const float xx = ps2::vmul(t.x, q.x), yx = ps2::vmul(t.y, q.x), zx = ps2::vmul(t.z, q.x);
+    const float yy = ps2::vmul(t.y, q.y), zy = ps2::vmul(t.z, q.y), zz = ps2::vmul(t.z, q.z);
+    r0 = Vec4{ps2::vsub(ps2::vsub(1.0f, yy), zz), ps2::vsub(yx, zw), ps2::vadd(zx, yw), 0.0f};
+    r1 = Vec4{ps2::vadd(ps2::vadd(0.0f, zw), yx), ps2::vsub(ps2::vsub(1.0f, xx), zz), ps2::vsub(zy, xw), 0.0f};
+    r2 = Vec4{ps2::vadd(ps2::vsub(0.0f, yw), zx), ps2::vadd(ps2::vadd(0.0f, xw), zy), ps2::vsub(ps2::vsub(1.0f, xx), yy), 0.0f};
+}
+}  // namespace
+
+// the rows 0..2 (sqc2 vf14 .. vf16)
+void quat_to_mat3(const Vec4& q, Mat4& m) {
+    Vec4 r0, r1, r2;
+    quat_rows(q, r0, r1, r2);
+    m.r[0] = r0;
+    m.r[1] = r1;
+    m.r[2] = r2;
+}
+// and row 3 = vf0 (0, 0, 0, 1)
+void quat_to_mat4(const Vec4& q, Mat4& m) {
+    quat_to_mat3(q, m);
+    m.r[3] = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
 }
 
 // --- trigonometry

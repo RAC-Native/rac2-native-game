@@ -27,12 +27,17 @@ float sqrt_f(float v);                 // orig: L1:0x002e33a8 (rac1 0x001ff1e0):
 float abs_f(float v);                  // orig: L1:0x002e33e0 (rac1 0x001ff218)
 float asin_f(float v);                 // orig: L1:0x002e3a78 (rac1 0x001ff818)
 float int_to_float(int32_t v);         // orig: L1:0x002e45a8 (rac1 0x00200240)
+float angle_add(float a, float b);     // orig: L1:0x002e4460 (rac1 0x002000e8): a + b wrapped into [-pi, pi)
+float angle_sub(float a, float b);     // orig: L1:0x002e44a8 (rac1 0x00200130): a - b wrapped
+float cos_ease(float a, float b, float t);  // orig: L1:0x00310908 (rac1 0x00257e58, an overlay helper there)
+int32_t timer_tick_i32(int32_t& t);    // orig: L1:0x002e30e0 (rac1 0x001fef68): 1 if 0, else max(t, 1) - 1 stored, 0 / 2
 
 // --- vectors (x, y, z; w the first operand's unless said)
 void vec3_add(Vec4& d, const Vec4& a, const Vec4& b);     // orig: L1:0x002e3470 (rac1 0x001ff278)
 void vec3_sub(Vec4& d, const Vec4& a, const Vec4& b);     // orig: L1:0x002e34a0 (rac1 0x001ff2a8)
 void vec3_scale(Vec4& d, const Vec4& a, float s);         // orig: L1:0x002e34e0 (rac1 0x001ff300)
 float vec3_dot(const Vec4& a, const Vec4& b);             // orig: L1:0x002e3560 (rac1 0x001ff398)
+void vec3_cross_ba(Vec4& d, const Vec4& a, const Vec4& b);  // orig: L1:0x002e3588 (rac1 0x001ff3c0): b x a, w 0 (see the body)
 float vec3_length(const Vec4& a);                         // orig: L1:0x002e35a0 (rac1 0x001ff3d8)
 void vec3_set_length(Vec4& d, const Vec4& a, float len);  // orig: L1:0x002e3738 (rac1 0x001ff500)
 
@@ -40,6 +45,9 @@ void vec3_set_length(Vec4& d, const Vec4& a, float len);  // orig: L1:0x002e3738
 void mat3_copy_affine(Mat4& d, const Mat4& s);                // orig: L1:0x002e3f20 (rac1 0x001ffcb8: row 3 = 0, 0, 0, 1)
 void mat3_copy(Mat4& d, const Mat4& s);                       // orig: L1:0x002e3f40 (rac1 0x001ffcd8)
 void quat_mul(Vec4& d, const Vec4& a, const Vec4& b);         // orig: L1:0x002e4098 (rac1 0x001ffe68)
+void quat_nlerp(Vec4& d, const Vec4& a, const Vec4& b, float t);  // orig: L1:0x002e40d8 (rac1 0x001ffea8)
+void quat_to_mat3(const Vec4& q, Mat4& m);                    // orig: L1:0x002e4220 (rac1 0x001fffe8)
+void quat_to_mat4(const Vec4& q, Mat4& m);                    // orig: L1:0x002e4298 (rac1 0x00200060)
 
 // --- trigonometry (VU0 micro programs 0x190 / 0x192)
 float cos_vu(float a);  // orig: L1:0x002e3a48 (rac1 0x001ff7e8)

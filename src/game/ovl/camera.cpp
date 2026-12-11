@@ -137,10 +137,19 @@ constexpr bool switch_moves_view() { return true; }
 // rac1 scales the orbit's frames by the frame rate (frame_scale_i, 0x1fef20); RAC2 takes them as counted (trans_begin's
 // int_to_float of the count, L1 0x2ce0c0: RAC2's library has no frame_scale_i)
 int32_t trans_frames(int32_t n) { return n; }
+// rac1 advances the blend's parameters by their speed times the frame's time (0x15ed60); RAC2 by the speed alone (camera_blend's
+// add.s of +0x10 / +0x4, L1 0x2ce248 / 0x2ce268)
+float trans_rate(float speed) { return speed; }
+// rac1 leaves the view alone while 0x16c06c is set (blend, orbit, trans_step); RAC2 has no such switch: it always moves it
+constexpr bool trans_moves_view() { return true; }
+// the orbit's turn past half a turn (rac1: pi/2 and 2 pi, 0x3fc90fdb / 0x40c90fdb): RAC2's constants are one ulp up
+// (L1 0x2ce5d4: 0x3fc90fdc; 0x2ce64c / 0x2ce660: 0x40c90fdc)
+constexpr uint32_t kOrbitFarBits = 0x3fc90fdcu, kOrbitTurnBits = 0x40c90fdcu;
 
 // orig: (helper) the host reference of a vector / matrix in EE memory at EE address a (rac1's V() / M())
 Vec4& V(uint32_t a) { return *reinterpret_cast<Vec4*>(ee_detail::g_ram + a); }
 Mat4& M(uint32_t a) { return *reinterpret_cast<Mat4*>(ee_detail::g_ram + a); }
+int32_t& I(uint32_t a) { return *reinterpret_cast<int32_t*>(ee_detail::g_ram + a); }
 // orig: (helper) the three unit rows of the hero's moby's matrix (his moby +0xc0 .. +0xe0; rac1's hero_rows)
 void hero_rows(Vec4& r0, Vec4& r1, Vec4& r2) {
     const uint32_t m = hero_view().moby;
@@ -447,6 +456,139 @@ void camera_trans_begin(uint32_t old) {
     camera_view().f_166f70 = fpu::div(1.0f, int_to_float(frames));
 }
 
+// orig: L1:0x002ce108 (rac1 0x001ec0f8) — one frame of the position / rotation blend (kind 0) over the transition's words at
+// EE address t (+0x0 rotation parameter, +0xc position parameter): 1 once both reached 1.
+int32_t camera_blend(uint32_t cam, uint32_t t) {
+    using fpu::lwc1;
+    using fpu::swc1;
+    if (lwc1(t + 0xc) == 1.0f && lwc1(t) == 1.0f) return 1;
+    const float k = cos_ease(0.0f, 1.0f, lwc1(t + 0xc));
+    vec3_add(V(t + 0x30), hero_view().vec_140.ref(), V(t + 0x30));
+    for (uint32_t o = 0; o < 0xc; o += 4) {
+        const float a = lwc1(t + 0x30 + o);
+        swc1(t + 0x40 + o, fpu::add(a, fpu::mul(fpu::sub(lwc1(cam + 0x30 + o), a), k)));
+    }
+    if (trans_moves_view()) camera_view().position.copy_from_ee(t + 0x40);
+    Vec4 q;
+    Mat4 m;
+    mat_to_quat_at_v(q, cam);
+    quat_nlerp(V(t + 0x50), V(t + 0x20), q, cos_ease(0.0f, 1.0f, lwc1(t)));
+    quat_to_mat4(V(t + 0x50), m);
+    if (trans_moves_view()) mat3_copy(M(camera_view().rows.r0.ee_addr()), m);
+    float c = fpu::add(lwc1(t + 0xc), trans_rate(lwc1(t + 0x10)));
+    swc1(t + 0xc, c);
+    if (1.0f < c) swc1(t + 0xc, 1.0f);
+    c = fpu::add(lwc1(t), trans_rate(lwc1(t + 4)));
+    swc1(t, c);
+    if (1.0f < c) swc1(t, 1.0f);
+    return 0;
+}
+
+// orig: L1:0x002ce2b0 (rac1 0x001ec2d8) — one frame of the orbiting transition (kinds 1 / 2) over the words at EE address t:
+// yaw, pitch and distance around the target ease toward the new camera's, the view rows turn with them. 1 when the frame
+// count +0xc ran out.
+int32_t camera_orbit(uint32_t cam, uint32_t t) {
+    using fpu::lwc1;
+    using fpu::swc1;
+    using fpu::u2f;
+    const int32_t n = I(t + 0xc);
+    if (n <= 0) return 1;
+    const float e = cos_ease(1.0f, static_cast<float>(I(t + 0x14)), fpu::mul(static_cast<float>(n), lwc1(t + 0x10)));
+    const float k = fpu::div(1.0f, e);
+    alignas(16) float ang[4];
+    Vec4 centre, r0, r1, r2;
+    if (camera_view().transition_state == 2) {
+        centre = hero_view().pos.ref();
+        r0 = V(t + 0x20);
+        r2 = V(t + 0x30);
+        vec3_cross_ba(r1, r0, r2);
+        camera_angles_v(ang, camera_at(cam).position.ref(), centre, r0, r1, r2);
+    } else {
+        centre = camera_at(cam).position.ref();
+        vec3_set_length(r0, V(hero_view().moby + 0xc0), 1.0f);
+        vec3_set_length(r2, V(hero_view().moby + 0xe0), 1.0f);
+        ang[0] = u2f(0x40490fdbu);
+        ang[1] = 0.0f;
+        ang[2] = 0.0f;
+    }
+    const float dyaw = angle_sub(ang[0], lwc1(t));
+    swc1(t, angle_add(lwc1(t), fpu::mul(dyaw, k)));
+    swc1(t + 4, angle_add(lwc1(t + 4), fpu::mul(angle_sub(ang[1], lwc1(t + 4)), k)));
+    const float d = lwc1(t + 8);
+    swc1(t + 8, fpu::add(d, fpu::mul(fpu::sub(ang[2], d), k)));
+    Vec4 off, side;
+    vec3_set_length(off, r0, lwc1(t + 8));
+    vec_rotate_axis(off, off, r2, lwc1(t));
+    vec3_cross_ba(side, off, r2);
+    vec3_set_length(side, side, 1.0f);
+    vec_rotate_axis(off, off, side, lwc1(t + 4));
+    vec3_add(V(t + 0x50), centre, off);
+    if (trans_moves_view()) camera_view().position.copy_from_ee(t + 0x50);
+    // the current rotation's rows; how far the new camera's x row is turned about row 2
+    Mat4 m;
+    quat_to_mat3(V(t + 0x40), m);
+    Vec4 proj, rest;
+    vec3_scale(proj, m.r[2], vec3_dot(m.r[2], camera_at(cam).rows[0].ref()));
+    vec3_sub(rest, camera_at(cam).rows[0].ref(), proj);
+    const float dt = vec3_dot(m.r[0], rest);
+    float yaw = fpu::sub(u2f(0x3fc90fdbu), asin_f(fpu::div(dt, vec3_length(rest))));
+    const float sgn = (0.0f <= vec3_dot(rest, m.r[1])) ? 1.0f : -1.0f;
+    yaw = fpu::mul(yaw, sgn);
+    const bool far = u2f(kOrbitFarBits) < abs_f(dyaw);
+    if (far && ((0.0f <= dyaw && sgn < 0.0f) || (dyaw < 0.0f && 0.0f <= sgn))) {
+        if (yaw < 0.0f) yaw = fpu::add(yaw, u2f(kOrbitTurnBits));
+        else yaw = fpu::sub(yaw, u2f(kOrbitTurnBits));
+    }
+    const float step = fpu::mul(yaw, k);
+    Vec4 x, y, xr;
+    if (abs_f(step) < u2f(0x3727c5acu)) {
+        x = m.r[0];
+        y = m.r[1];
+    } else {
+        Vec4 q;
+        quat_axis_angle(q, m.r[2], step);
+        quat_rotate(x, m.r[0], q);
+        quat_rotate(y, m.r[1], q);
+    }
+    if (abs_f(yaw) < u2f(0x3727c5acu)) {
+        xr = m.r[0];
+    } else {
+        Vec4 q2;
+        quat_axis_angle(q2, m.r[2], yaw);
+        quat_rotate(xr, m.r[0], q2);
+    }
+    float tilt = fpu::sub(u2f(0x3fc90fdbu), asin_f(vec3_dot(xr, camera_at(cam).rows[0].ref())));
+    tilt = fpu::mul(tilt, (0.0f <= vec3_dot(xr, camera_at(cam).rows[2].ref())) ? 1.0f : -1.0f);
+    vec_rotate_axis(x, x, y, fpu::mul(tilt, k));
+    Vec4& v0 = camera_view().rows.r0.ref();
+    Vec4& v1 = camera_view().rows.r1.ref();
+    Vec4& v2 = camera_view().rows.r2.ref();
+    vec3_set_length(v0, x, 1.0f);
+    vec3_cross_ba(v1, v0, hero_view().up.ref());
+    vec3_set_length(v1, v1, -1.0f);
+    vec3_cross_ba(v2, v1, v0);
+    mat_to_quat_at_v(V(t + 0x60), camera_view().rows.r0.ee_addr());
+    mat_to_quat_at_v(V(t + 0x40), camera_view().rows.r0.ee_addr());
+    timer_tick_i32(I(t + 0xc));
+    return 0;
+}
+
+// orig: L1:0x002ce890 (rac1 0x001ec8b0) — run the transition (blend or orbit); when it ends the view takes the camera's rows
+// and position and the transition mode returns to 0.
+void camera_trans_step(uint32_t cam) {
+    const int32_t done = camera_view().transition_state == 0 ? camera_blend(cam, camera_view().f_166f00.ee_addr())
+                                                              : camera_orbit(cam, camera_view().f_166f60.ee_addr());
+    if (done == 0) return;
+    if (trans_moves_view()) {
+        camera_view().rows.r0.copy_from_ee(cam);
+        camera_view().rows.r1.copy_from_ee(camera_at(cam).rows[1].ee_addr());
+        camera_view().rows.r2.copy_from_ee(camera_at(cam).rows[2].ee_addr());
+        camera_view().position.copy_from_ee(camera_at(cam).position.ee_addr());
+    }
+    camera_view().transition_state = 0;
+    camera_view().transition_mode = 0;
+}
+
 // orig: L1:0x002cf518 (rac1 0x001ed230) — the row of the type table with id `type` (the end row if none).
 int32_t camera_type_row(int32_t type) {
     int32_t i = 0;
@@ -504,6 +646,18 @@ void camera_trans_begin_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_trans_begin(c.r32(4));
 }
+void camera_blend_port(rc::Ctx& c) {
+    CtxScope s(c);
+    c.set32(2, camera_blend(c.r32(4), c.r32(5)));
+}
+void camera_orbit_port(rc::Ctx& c) {
+    CtxScope s(c);
+    c.set32(2, camera_orbit(c.r32(4), c.r32(5)));
+}
+void camera_trans_step_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_trans_step(c.r32(4));
+}
 void camera_accept_port(rc::Ctx& c) {
     CtxScope s(c);
     c.set32(2, camera_accept(c.r32(4), c.r32(5)));
@@ -536,6 +690,9 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_angles; }, camera_angles_port, "camera_angles", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_trans_hero_angles; }, camera_trans_hero_angles_port, "camera_trans_hero_angles", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_trans_begin; }, camera_trans_begin_port, "camera_trans_begin", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_blend; }, camera_blend_port, "camera_blend", Ret::Int);
+    register_copies([](const ImageTable& t) { return t.f.camera_orbit; }, camera_orbit_port, "camera_orbit", Ret::Int);
+    register_copies([](const ImageTable& t) { return t.f.camera_trans_step; }, camera_trans_step_port, "camera_trans_step", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_accept; }, camera_accept_port, "camera_accept", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
