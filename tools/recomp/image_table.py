@@ -311,6 +311,10 @@ FUNCTIONS = {
     0x003163C8: "point_in_box",  # (rac1's point_in_box, 0x25f960: the point inside the level's box idx)
     0x002CDB30: "camera_angles", 0x002CDD28: "camera_trans_hero_angles", 0x002CDEB8: "camera_trans_begin",
     0x002CE108: "camera_blend", 0x002CE2B0: "camera_orbit", 0x002CE890: "camera_trans_step",
+    0x002CEB68: "camera_track", 0x002CF568: "camera_select_first",
+    0x002CD258: "moby_table_find_by_uid",  # (rac1's name, 0x1eb1f8: the camera record of a type)
+    0x002E3A60: "vu0_sin",  # (VU0 microprogram 0x192 on $f12, vu0_tan's neighbour (0x190): camera_fov_reset's f / vu0_tan)
+    0x002CCDC0: "camera_fov_reset",  # (RAC2's only: the view's projection words reset, camera_select_first's last call)
     0x002E3A78: "asin_f",  # (math/vecmath.cpp's asin_f: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
@@ -336,7 +340,8 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
            "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
-           "camera_trans_step")
+           "camera_trans_step", "camera_track", "camera_select_first",
+           "moby_table_find_by_uid", "camera_fov_reset")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -345,12 +350,12 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code)
+NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
 NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
 NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
-                    "sound_event_start", "camera_type_row") + UPDATE
+                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin") + UPDATE
 
 _WORDS = {}
 
@@ -406,7 +411,8 @@ for _n, _a, _anchor, _la in (
 BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
            "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
-           "camera_trans_step")
+           "camera_trans_step", "camera_track", "camera_select_first",
+           "moby_table_find_by_uid", "camera_fov_reset")
 
 
 def find_by_code(im, name, ref):

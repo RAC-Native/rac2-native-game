@@ -174,6 +174,18 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    generated `camera_trans_step` in the port's place gives the same ten cases with the same words (the interpreter's: the
    camera_angles pitch and what follows from it). `vec3_cross_ba`'s w: the original stores whatever VU0's vf3 held, the port 0
    (as rac1's); no case shows it.
+   The sixth lot is the hero's tracking and the level's first camera. `camera_track` is rac1's body over the block's tracking
+   words (`hero_smoothed`, `axis`, `facing`, the move's parts, the last five yaws: rac1's 0x166e10 .. 0x166ed0, 0x10 above
+   rac1's offsets as the whole block from +0x180 on; the hero's `rot` +0x90 and `state` +0x2294, rac1's +0x2084), its springs
+   on their velocities' EE addresses; RAC2's ends with the yaws, rac1's then follows the platform the hero stands on (the hook
+   `track_hero_platform`, empty). `camera_select_first` is rac1's with three hooks: the new camera's switch state cleared,
+   the frames since the switch cleared before its type's init, and RAC2's projection reset at the end (`camera_fov_reset`, L1
+   0x2ccdc0, through the dispatch; its callee `vu0_sin`, VU0 microprogram 0x192); rac1's `moby_table_find_by_uid` (the
+   camera record of a type, L1 0x2cd258) is a helper in camera.cpp. The front end's `camera_select_first` is its own code:
+   the port serves the 27 levels. Under the oracle `camera_track` matches 649 / 649 on level 1 (3000 frames); the one call of
+   `camera_select_first` on level 1 differs in four words, the camera's rows' w lanes (its type's init, as above, and the
+   saved copy of them) and the word at 0x1ac9ec; the generated `camera_select_first` in the port's place differs in the same
+   four and two more (0x1bb6fc, and the projection's 0x1bda70: the interpreter's VU0).
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -212,6 +224,8 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_blend` | 0x2ce108 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_blend` (hooks `trans_rate`, `trans_moves_view`) | through camera_trans_step (forced transitions, see above) |
 | `ovl/camera.cpp:camera_orbit` | 0x2ce2b0 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_orbit` (RAC2's half-turn constants; hero `up` +0x2c0) | through camera_trans_step |
 | `ovl/camera.cpp:camera_trans_step` | 0x2ce890 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_step` | forced transitions: L1 mode 1 990/1000, mode 2 990/1000 (the generated code the same) |
+| `ovl/camera.cpp:camera_track` | 0x2ceb68 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_track` (hook `track_hero_platform`) | oracle L1 649/649 |
+| `ovl/camera.cpp:camera_select_first` | 0x2cf568 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select_first` (hooks `select_first_camera_set`, `select_first_before_init`, `select_first_end`); helper rac1 `src/game/ovl/ovl_1e_1f.cpp:moby_table_find_by_uid` | oracle L1 0/1 (the generated code differs in the same words and two more) |
 | `ovl/camera.cpp:camera_type_row` | 0x2cf518 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_row` (without rac1's level cache) | oracle L22 8/8, L1 9/9, L7 16/16 |
 
 ## Asked of the engine

@@ -2244,3 +2244,58 @@ level23 0x002e4680  # the camera type table's row (rac1 0x1ed230): src/game/ovl/
 level24 0x002d8d68  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
 level25 0x002ece68  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
 level26 0x002da3e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+front 0x00271b90  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level00 0x002d9398  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level01 0x002ceb68  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level02 0x002dc868  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level03 0x002d9ed8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level04 0x002f9bf0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level05 0x002f1b38  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level06 0x00318a80  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level07 0x002cf3b0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level08 0x002e51e8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level09 0x002d54a8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level10 0x002f4038  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level11 0x002eb1f8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level12 0x002dcab0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level13 0x002e3e88  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level14 0x002e0c98  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level15 0x002f2138  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level16 0x002d2620  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level17 0x002da458  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level18 0x002f3c48  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level19 0x002d6e40  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level20 0x002ed3a0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level21 0x002e0250  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level22 0x002df5f0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level23 0x002e3cd0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level24 0x002d83b8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level25 0x002ec4b8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level26 0x002d9a38  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level00 0x002d9d98  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level01 0x002cf568  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level02 0x002dd2b0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level03 0x002da920  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level04 0x002fa5f0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level05 0x002f2538  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level06 0x00319480  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level07 0x002cfdf8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level08 0x002e5be8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level09 0x002d5ea8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level10 0x002f4a38  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level11 0x002ebbf8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level12 0x002dd4b0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level13 0x002e4888  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level14 0x002e1698  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level15 0x002f2b38  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level16 0x002d3078  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level17 0x002dae58  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level18 0x002f4648  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level19 0x002d7840  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level20 0x002edda0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level21 0x002e0c50  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level22 0x002dfff0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level23 0x002e46d0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level24 0x002d8db8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level25 0x002eceb8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level26 0x002da438  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp

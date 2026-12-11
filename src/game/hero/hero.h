@@ -6,12 +6,14 @@
 // EE memory only. RAC2's layout is its own under rac1's names: a field is listed when a port uses it, its offset read
 // from RAC2's code and tools/xmatch's data map (the comment says where). RAC2's block has 0x10 more bytes than rac1's
 // before +0x140.
+#include "game/fpu.h"
 #include "game/image_table.h"
 
 #include <runtime/kernel/vu0.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <cstdint>
+#include <type_traits>
 
 namespace rac2::game {
 
@@ -20,10 +22,28 @@ namespace hero_detail {
 [[gnu::always_inline]] inline uint32_t ee_base() { return image_row("hero").g.debug_pos; }
 }  // namespace hero_detail
 
-// A vector field of the hero's block.
+// A scalar field of the hero's block (T its type), through the EE access the original uses.
+template <typename T>
+class HeroScalar {
+public:
+    [[gnu::always_inline]] constexpr explicit HeroScalar(uint32_t off) : off_(off) {}
+    HeroScalar(const HeroScalar&) = delete;
+    HeroScalar(HeroScalar&&) = delete;
+    [[gnu::always_inline]] operator T() const {
+        if constexpr (std::is_same_v<T, float>) return fpu::lwc1(ee_addr());
+        else return rc::rd<T>(ee_addr());
+    }
+    [[gnu::always_inline]] uint32_t ee_addr() const { return hero_detail::ee_base() + off_; }
+
+private:
+    uint32_t off_;
+};
+
+// A vector field of the hero's block (its components the lanes' floats).
 class HeroVec4 {
 public:
-    [[gnu::always_inline]] constexpr explicit HeroVec4(uint32_t off) : off_(off) {}
+    [[gnu::always_inline]] constexpr explicit HeroVec4(uint32_t off) : x(off), y(off + 4), z(off + 8), w(off + 12), off_(off) {}
+    HeroScalar<float> x, y, z, w;
     HeroVec4(const HeroVec4&) = delete;
     HeroVec4(HeroVec4&&) = delete;
     // the vector's host reference into EE memory (rac1's V())
@@ -34,23 +54,13 @@ private:
     uint32_t off_;
 };
 
-// A scalar field of the hero's block (T its type), through the EE access the original uses.
-template <typename T>
-class HeroScalar {
-public:
-    [[gnu::always_inline]] constexpr explicit HeroScalar(uint32_t off) : off_(off) {}
-    HeroScalar(const HeroScalar&) = delete;
-    HeroScalar(HeroScalar&&) = delete;
-    [[gnu::always_inline]] operator T() const { return rc::rd<T>(ee_addr()); }
-    [[gnu::always_inline]] uint32_t ee_addr() const { return hero_detail::ee_base() + off_; }
-
-private:
-    uint32_t off_;
-};
-
 struct HeroView {
     // his position: rac1's +0x80, RAC2's too (camera_accept's lui 0x19 / -0x6160, L1 0x189ea0; xmatch maps rac1's 0x13f3d0 to it)
     static constexpr HeroVec4 pos{0x80};
+    // his rotation as Euler angles (z: his yaw): rac1's +0x90, RAC2's too (camera_track's lwc1 0x98 of L1 0x189e20)
+    static constexpr HeroVec4 rot{0x90};
+    // his state (rac1's +0x2084): RAC2's +0x2294 (camera_track's lw 0x2294(s4) compared with 0x11, as rac1's)
+    static constexpr HeroScalar<int32_t> state{0x2294};
     // rac1's +0x560 / +0x570 (roles unknown; the rail he rides, compared with a rail's +0x10, and a word tested 0): RAC2's
     // +0x630 / +0x640 (camera_accept's 0x630(a2) / 0x640(a2), a2 the block)
     static constexpr HeroScalar<int32_t> word_560{0x630};

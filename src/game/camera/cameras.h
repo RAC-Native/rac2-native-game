@@ -71,7 +71,25 @@ struct CameraGlobals {
     uint8_t pad_000[0x190];
     uint32_t active;           // +0x190 the active camera (rac1 0x166e00: +0x180; camera_switch: lw 0x190(s1))
     uint32_t previous;         // +0x194 the previous one (rac1 +0x184)
-    uint8_t pad_198[0xcc];
+    uint8_t pad_198[0x8];
+    // (the hero's tracking, camera_track: rac1's 0x166e10 .. 0x166ed0 at +0x1a0 .. +0x260, the same order, 0x10 above rac1's
+    // offsets as the whole block from +0x180 on; L1 0x1b9520 .., camera_track's s5)
+    float hero_smoothed[4];    // +0x1a0 the hero's position, z sprung (w: his z unsprung) (rac1 0x166e10)
+    float f_166e20;            // +0x1b0 the spring's velocity of z
+    uint8_t pad_1b4[0xc];
+    float axis[4];             // +0x1c0 the up axis followed, sprung toward `facing`
+    float facing[4];           // +0x1d0 the hero's down axis now (rac1 0x166e40)
+    float v_166e50[4];         // +0x1e0 the previous frame's `facing`
+    float v_166e60[4];         // +0x1f0 the axis' spring velocities
+    float v_166e70[4];         // +0x200 the hero's position last frame
+    float v_166e80[4];         // +0x210 his move this frame
+    float v_166e90[4];         // +0x220 its part across the axis, unit
+    float v_166ea0[4];         // +0x230 its part along the axis
+    float f_166eb0;            // +0x240 the move's length
+    float f_166eb4;            // +0x244 across
+    float f_166eb8;            // +0x248 along
+    float hero_headings[5];    // +0x24c the hero's last five yaws (rac1 0x166ebc)
+    uint8_t pad_260[0x4];
     uint32_t f_166ed4;         // +0x264 the camera marker moby (rac1 0x166ed4: +0x254; camera_marker_update's 0xc4(s0), s0 +0x1a0)
     uint8_t pad_268[0x28];
     int16_t transition_mode;   // +0x290 the transition: mode (rac1 +0x270; L1 0x1b9610, camera_trans_start_from_end)
@@ -107,6 +125,13 @@ struct CameraGlobals {
 static_assert(offsetof(CameraGlobals, active) == 0x190);
 static_assert(offsetof(CameraGlobals, previous) == 0x194);
 static_assert(offsetof(CameraGlobals, f_166ed4) == 0x264);
+static_assert(offsetof(CameraGlobals, hero_smoothed) == 0x1a0);
+static_assert(offsetof(CameraGlobals, f_166e20) == 0x1b0);
+static_assert(offsetof(CameraGlobals, axis) == 0x1c0);
+static_assert(offsetof(CameraGlobals, v_166e70) == 0x200);
+static_assert(offsetof(CameraGlobals, f_166eb0) == 0x240);
+static_assert(offsetof(CameraGlobals, f_166eb8) == 0x248);
+static_assert(offsetof(CameraGlobals, hero_headings) == 0x24c);
 static_assert(offsetof(CameraGlobals, f_166f08) == 0x2a8);
 static_assert(offsetof(CameraGlobals, f_166f14) == 0x2b4);
 static_assert(offsetof(CameraGlobals, f_166f74) == 0x314);
@@ -183,6 +208,12 @@ public:
     [[gnu::always_inline]] U as() const {
         static_assert(sizeof(U) == sizeof(T));
         return cam_detail::load<U>(cam_detail::at<B>(off_));
+    }
+    // v's bytes written as U (the original's other store of the field)
+    template <typename U>
+    [[gnu::always_inline]] void set_as(U v) const {
+        static_assert(sizeof(U) == sizeof(T));
+        cam_detail::store<U>(cam_detail::at<B>(off_), v);
     }
     // the field written
     [[gnu::always_inline]] const CamScalar& operator=(T v) const {
@@ -296,6 +327,20 @@ struct CameraSystemView {
     static constexpr CamScalar<float, cam_detail::kGlobals> f_166f14{offsetof(CameraGlobals, f_166f14)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166f74{offsetof(CameraGlobals, f_166f74)};
     static constexpr CamScalar<int32_t, cam_detail::kGlobals> frames{offsetof(CameraGlobals, frames)};
+    static constexpr CamVec4<cam_detail::kGlobals> hero_smoothed{offsetof(CameraGlobals, hero_smoothed)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166e20{offsetof(CameraGlobals, f_166e20)};
+    static constexpr CamVec4<cam_detail::kGlobals> axis{offsetof(CameraGlobals, axis)};
+    static constexpr CamVec4<cam_detail::kGlobals> facing{offsetof(CameraGlobals, facing)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166e50{offsetof(CameraGlobals, v_166e50)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166e60{offsetof(CameraGlobals, v_166e60)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166e70{offsetof(CameraGlobals, v_166e70)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166e80{offsetof(CameraGlobals, v_166e80)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166e90{offsetof(CameraGlobals, v_166e90)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166ea0{offsetof(CameraGlobals, v_166ea0)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166eb0{offsetof(CameraGlobals, f_166eb0)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166eb4{offsetof(CameraGlobals, f_166eb4)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166eb8{offsetof(CameraGlobals, f_166eb8)};
+    static constexpr CamArray<CamScalar<float, cam_detail::kGlobals>, 4> hero_headings{offsetof(CameraGlobals, hero_headings)};
     // the active camera's work block, the previous camera's copy of it (0x280 bytes each; their layouts come with the types' ports)
     static constexpr CamBlock<cam_detail::kWork> work{0};
     static constexpr CamBlock<cam_detail::kWorkCopy> work_copy{0};

@@ -27,6 +27,8 @@ int32_t camera_blend(uint32_t cam, uint32_t t);                                 
 int32_t camera_orbit(uint32_t cam, uint32_t t);                                           // orig: L1:0x002ce2b0 (rac1 0x001ec2d8)
 void camera_trans_step(uint32_t cam);                                                     // orig: L1:0x002ce890 (rac1 0x001ec8b0)
 void camera_trans_end_from_start();                                                       // orig: L1:0x002cde08 (rac1 0x001ebdf0)
+void camera_track();                                                                      // orig: L1:0x002ceb68 (rac1 0x001eca70)
+void camera_select_first();                                                               // orig: L1:0x002cf568 (rac1 0x001ed280)
 
 }  // namespace rac2::game
 
