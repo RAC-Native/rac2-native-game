@@ -363,7 +363,7 @@ private:
     }
     // whether the data's register writes and uploads go to the replica's register file and local memory (mode 1: the reader parses in
     // its place) or to the check's log (3)
-    bool forward() const { return !record_ && !capture_ && (chain_2d_mode() == 1 || chain_2d_mode() == 3); }
+    bool forward() const { return !record_ && !capture_ && chain_2d_mode() == 1; }
     void write(gs::Gs& gs, uint32_t r, uint64_t v) {
         r &= 0x7f;
         regs_[r] = v;
@@ -460,10 +460,8 @@ private:
             p.vu = vu_;
             p.vu_start = vu_ ? gs.vu_start() : 0;
             gs.squeeze(p);  // (the wide picture's 2D rules)
-            p.moby = gs.moby_kick();
-            p.fx = gs.fx_kind();
-            if (chain_2d_mode() == 2) gs.check_2d(std::move(p));
-            else if (chain_2d_mode() == 1) gs.emit_2d(p);
+            p.marks = gs::marks::make(gs.moby_kick(), false, 0, gs.fx_kind(), 0);  // (the reader's: no substitute's marks)
+            gs.emit_2d(p);
         }
     }
 
@@ -508,7 +506,7 @@ int chain_2d_mode() {
     static const int mode = [] {
         const char* r = std::getenv("RAC2_RENDERER");
         if (r == nullptr || std::string(r) != "mrp") return 0;
-        if (const char* c = std::getenv("RAC2_MRP_CHAIN_CHECK"); c != nullptr && std::atoi(c) != 0) return std::atoi(c) == 2 ? 3 : 2;
+        // (RAC2_MRP_CHAIN_CHECK, the reader against the replica, went with rac2's own replica: rac-engine docs/gs-g6.md)
         const char* e = std::getenv("RAC2_MRP_CHAIN");
         return e == nullptr || (std::string(e) != "replica" && std::string(e) != "0") ? 1 : 0;
     }();
@@ -550,7 +548,7 @@ void chain_2d_particles(gs::Gs& gs, const FxParticle* p, uint32_t n, uint32_t st
 // (the particles' check, gs_stage) the particle program's kicks compared with the native primitives kept for them
 void chain_2d_particles_kick(bool on) { g_reader.fx_checking_ = on; }
 
-void chain_2d_vsync(gs::Gs& gs) {
+void chain_2d_vsync(gs::Gs&) {
     if (fx_particles_mode() == 2) {
         static uint64_t fv = 0;
         if (++fv % 600 == 0)
@@ -559,16 +557,6 @@ void chain_2d_vsync(gs::Gs& gs) {
     }
     static uint64_t vs = 0;
     if (++vs % 600 == 0 && Reader::stats_on()) g_reader.stats_line();
-    static uint64_t n = 0;
-    if (chain_2d_mode() < 2 || ++n % 600 != 0) return;
-    if (chain_2d_mode() == 3) {
-        std::fprintf(stderr, "[mrp-2d] state check: %llu writes and uploads compared, %llu transfers different\n", (unsigned long long)gs.state_n_[0],
-                     (unsigned long long)gs.state_n_[1]);
-        return;
-    }
-    std::fprintf(stderr, "[mrp-2d] check: %llu kicked primitives compared, %llu different; the replica's without the reader's %llu, the reader's left %llu\n",
-                 (unsigned long long)gs.check_counts(0), (unsigned long long)gs.check_counts(1), (unsigned long long)gs.check_counts(3),
-                 (unsigned long long)gs.check_counts(2));
 }
 
 }  // namespace rac2::mrp

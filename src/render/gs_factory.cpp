@@ -1,7 +1,67 @@
 // The GS on the GPU for the renderer's API, or headless on a given one (src/render/gs_renderer.h).
 #include "render/gs_renderer.h"
+#include "render/gs/gs_core.h"
+
+#include <runtime/gs/gs_emu.h>
+#include <runtime/mrp/chain_2d.h>
+#include <runtime/mrp/moby_native.h>
+#include <runtime/mrp/mrp_view.h>
+#include <runtime/mrp/texture_assets.h>
+#include <runtime/mrp/tie_mrp.h>
+#include <runtime/mrp/world_assets.h>
+#include <runtime/vu/vu1.h>
+
+#include <rac/gs_gpu/gs_hooks.h>
 
 namespace rac2::render {
+
+namespace {
+// What the engine's GS core asks of rac2 (rac-engine src/rac/gs_gpu/gs_hooks.h): what rac2's own core read in place
+struct Rac2GsHooks final : rac::gs_gpu::Hooks {
+    rac::gs_gpu::PrimMarks marks(const gs::Primitive& p) override {
+        rac::gs_gpu::PrimMarks m;
+        m.moby = gs::moby(p), m.wide = gs::wide(p), m.sub = gs::sub(p), m.fx = gs::fx(p), m.fx_id = gs::fx_id(p);
+        return m;
+    }
+    std::uint64_t program_hash(std::uint32_t page) override { return vu1::program_hash(page); }
+    float hud_squeeze() override { return gs::hud_squeeze(); }
+    bool race_checking() override { return gs::g_race_check != nullptr; }
+    void race_check(std::uint32_t lo, std::uint32_t hi, bool write, const char* what) override {
+        if (gs::g_race_check != nullptr) gs::g_race_check(lo, hi, write, what);
+    }
+    int chain_2d_mode() override { return mrp::chain_2d_mode(); }
+    int moby_draw_mode() override { return mrp::moby_draw_mode(); }
+    bool texture_assets_start() override { return mrp::texture_assets_start(); }
+    bool texture_assets_ready() override { return mrp::texture_assets_ready(); }
+    bool world_native_on() override { return mrp::world_native_on(); }
+    bool world_assets_start() override { return mrp::world_assets_start(); }
+    float view_tan_x() override { return mrp::g_view_tan_x.load(std::memory_order_relaxed); }
+    float view_tan_y() override { return mrp::g_view_tan_y.load(std::memory_order_relaxed); }
+#if RAC_GS_GPU_MRP
+    void tie_triangles(const mrp::TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) override {
+        rac::gs_gpu::mrp::tie_triangles_rac2(d, group, xyoffset, flat, out);
+    }
+    bool tfrag_triangles(const mrp::TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<gs::Vertex>& out,
+                         std::vector<std::uint8_t>* adc) override {
+        return rac::gs_gpu::mrp::tfrag_triangles_rac2(d, group, xyoff, flat, out, adc);
+    }
+    const std::vector<std::uint32_t>& tie_col(const mrp::TieDraw& d) override { return mrp::tie_col(d); }
+    void moby_native_cpu(const mrp::TieDraw& d, std::vector<std::uint32_t>& mv, std::vector<std::uint32_t>& col) override {
+        mrp::moby_native_cpu(d, mv, col);
+    }
+    const rac2::formats::Texture* texture_asset(std::uint64_t hash, int& mip, std::uint64_t& id) override { return mrp::texture_asset(hash, mip, id); }
+    const rac2::formats::Texture* world_group_texture(const mrp::TieTemplate& t, std::uint32_t group, std::uint64_t& id) override {
+        return mrp::world_group_texture(t, group, id);
+    }
+#endif
+};
+}  // namespace
+
+std::unique_ptr<GsRenderer> make_gs_core(std::unique_ptr<GsDevice> device, std::string& error) {
+    static Rac2GsHooks hooks;
+    rac::gs_gpu::set_hooks(&hooks);
+    return rac::gs_gpu::create_gs_core(std::move(device), error);
+}
 
 std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error) {
     switch (renderer.api()) {

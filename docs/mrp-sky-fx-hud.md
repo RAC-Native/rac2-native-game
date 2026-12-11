@@ -286,6 +286,8 @@ the GS state machine every primitive is kicked with. The world's state is the MR
 
 ### The check
 
+(Both checks went with rac2's own replica when rac2 moved to the engine's GS, 2026-12-11, rac-engine docs/gs-g6.md; their results below stand for the reader as it is.)
+
 `RAC2_MRP_CHAIN_CHECK=1` (testing, rac1's `RAC1_MRP_CHAIN_CHECK`): the replica's primitives drawn, each kicked one compared with the
 reader's next, field by field (type, the drawing state, every vertex, the texture -- the same decode or the same texels --, the mip
 levels, the marks); a line every 600 vsyncs (the reader's left over counted), the first 20 differences printed.

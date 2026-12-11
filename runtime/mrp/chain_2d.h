@@ -7,8 +7,7 @@
 // game reads them back), the texture decodes from it, and the 3D's state (the VU1 programs' kicks, the records).
 //
 // RAC2_MRP_CHAIN=mrp (the default with RAC2_RENDERER=mrp) / replica (or 0): the replica's 2D primitives, as before.
-// RAC2_MRP_CHAIN_CHECK=1 (testing): the replica's drawn, each compared with the reader's field by field (rac1's RAC1_MRP_CHAIN_CHECK);
-// a line every 600 vsyncs, the first differences printed.
+// (RAC2_MRP_CHAIN_CHECK, the reader compared with rac2's own replica, went with it at the engine's GS: rac-engine docs/gs-g6.md.)
 #ifndef RAC2_RUNTIME_MRP_CHAIN_2D_H
 #define RAC2_RUNTIME_MRP_CHAIN_2D_H
 

@@ -24,10 +24,15 @@
 #include <utility>
 #include <vector>
 
-namespace rac2::gs {
+namespace rac::gs {
 struct DrawState;
 struct Primitive;
 struct TexImage;
+}  // namespace rac::gs
+namespace rac2::gs {
+using rac::gs::DrawState;
+using rac::gs::Primitive;
+using rac::gs::TexImage;
 }
 
 namespace rac2::mrp {

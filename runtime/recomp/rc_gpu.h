@@ -8,8 +8,11 @@
 #include <cstdint>
 #include <vector>
 
-namespace rac2::gs {
+namespace rac::gs_gpu {
 class Backend;
+}
+namespace rac2::gs {
+using rac::gs_gpu::Backend;
 }
 
 namespace rac2::rc {

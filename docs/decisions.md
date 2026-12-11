@@ -45,6 +45,8 @@ by the Metal device at start. The plan: the Metal renderer (window, picture, FXA
 split into a GS core and a Vulkan device, proved by identical frame dumps; then a Metal device for the core; then
 Metal as the default on macOS and MoltenVK dropped from the setup.
 
+*Update (the engine's GS, 2026-12-11):* the replica and the core below are now rac-engine's modules `gs` and `gs_gpu` (rac-engine docs/gs-g6.md, step 3): `runtime/gs/gs_emu` keeps rac2's game parts (the 2D's rules, the substitutes, the effects and skip ranges, the records' primitives, the sky) around `rac::gs::Gs`, `src/render/gs_factory.cpp` gives the core rac2's answers (`rac::gs_gpu::Hooks`), and the devices sit behind the module's `GsDevice`; `src/render/gs/gs_core.cpp` and `runtime/gs/gs_raster.cpp` are gone.
+
 *Update (the GS core):* the GPU GS is two halves. `src/render/gs/gs_core.cpp` holds the GS's semantics (the
 frames the GPU holds, the local memory kept in step, each primitive's state, the batches) and no graphics API;
 a device (`src/render/gs/gs_device.h`) owns the GPU's objects and turns the core's few calls (make an image,

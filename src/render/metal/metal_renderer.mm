@@ -2,6 +2,7 @@
 // test pipelines, ImGui. The same behaviour as the Vulkan backend (src/render/vk/vk_renderer.cpp), its shaders
 // shaders/window.metal. Objective-C++ with ARC.
 #include "render/metal/metal_renderer.h"
+#include <rac/gs_gpu/gs_renderer.h>
 
 #include "rac_game/prof.h"
 

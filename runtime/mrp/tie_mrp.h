@@ -16,8 +16,11 @@
 #include <mutex>
 #include <vector>
 
-namespace rac2::gs {
+namespace rac::gs {
 struct Vertex;
+}
+namespace rac2::gs {
+using rac::gs::Vertex;
 }
 
 namespace rac2::mrp {
@@ -294,8 +297,8 @@ extern bool g_moby_fill_later;
 using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
 extern MobyChunkHook g_moby_chunk_hook;
 // RAC2_MRP_MOBY_DRAW: 0 off, 1 (the default) the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
-// out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, every chunk's
-// primitives checked against those its packets make (testing: Gs::moby_check)
+// out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, the skinning's
+// check (moby_skin_verify; the primitives' check, Gs::moby_check, went with rac2's own replica: rac-engine docs/gs-g6.md)
 int moby_draw_mode();
 
 // RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the

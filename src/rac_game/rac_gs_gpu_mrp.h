@@ -1,7 +1,7 @@
 // docs/gs.md section 13, G4.3: rac2's MRP names for the module's core compiled with RAC_GS_GPU_MRP=1 (gs_hooks.h includes this
 // game header then). The records' types and the functions that read them stay rac2's (section 10: out whole, behind one seam);
 // the core names them as rac::gs_gpu::mrp:: and rac::gs_gpu::formats::, which this brings in. Functions taking rac2's GS vertex
-// take the module's through its layout's twin (static_asserted).
+// take the module's: rac2's GS types are the module's (rac2::gs::Vertex is rac::gs::Vertex).
 #pragma once
 
 #include <runtime/gs/gs_emu.h>
@@ -14,9 +14,7 @@
 
 #include <rac/gs/gs_replica.h>
 
-#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <vector>
 
 namespace rac::gs_gpu::formats {
@@ -39,15 +37,6 @@ using rac2::mrp::TieTemplate;
 using rac2::mrp::TieVertex;
 using rac2::mrp::image_hash;  // (inline in rac2's header: no symbol)
 
-namespace detail {
-static_assert(sizeof(rac::gs::Vertex) == sizeof(rac2::gs::Vertex) && offsetof(rac::gs::Vertex, fog) == offsetof(rac2::gs::Vertex, fog) &&
-              offsetof(rac::gs::Vertex, u) == offsetof(rac2::gs::Vertex, u) && offsetof(rac::gs::Vertex, q) == offsetof(rac2::gs::Vertex, q) &&
-              offsetof(rac::gs::Vertex, r) == offsetof(rac2::gs::Vertex, r) && offsetof(rac::gs::Vertex, z) == offsetof(rac2::gs::Vertex, z));
-inline void to_module(const std::vector<rac2::gs::Vertex>& in, std::vector<rac::gs::Vertex>& out) {
-    out.resize(in.size());
-    if (!in.empty()) std::memcpy(static_cast<void*>(out.data()), in.data(), in.size() * sizeof(rac::gs::Vertex));  // (the layout the same, static_asserted)
-}
-}  // namespace detail
 
 }  // namespace rac::gs_gpu::mrp
 
@@ -55,17 +44,12 @@ inline void to_module(const std::vector<rac2::gs::Vertex>& in, std::vector<rac::
 // module's layout
 namespace rac::gs_gpu::mrp {
 inline void tie_triangles_rac2(const TieDraw& d, std::uint32_t group, std::uint64_t xyoffset, bool flat, std::vector<rac::gs::Vertex>& out) {
-    thread_local std::vector<rac2::gs::Vertex> v;
-    v.clear();
-    rac2::mrp::tie_triangles(d, group, xyoffset, flat, v);
-    detail::to_module(v, out);
+    out.clear();
+    rac2::mrp::tie_triangles(d, group, xyoffset, flat, out);
 }
 inline bool tfrag_triangles_rac2(const TfragDraw& d, std::uint32_t group, std::uint64_t xyoff, bool flat, std::vector<rac::gs::Vertex>& out,
                             std::vector<std::uint8_t>* adc) {
-    thread_local std::vector<rac2::gs::Vertex> v;
-    v.clear();
-    const bool ok = rac2::mrp::tfrag_triangles(d, group, xyoff, flat, v, adc);
-    detail::to_module(v, out);
-    return ok;
+    out.clear();
+    return rac2::mrp::tfrag_triangles(d, group, xyoff, flat, out, adc);
 }
 }  // namespace rac::gs_gpu::mrp

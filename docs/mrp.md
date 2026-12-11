@@ -157,7 +157,7 @@ runs: 3.4M groups, the same levels as per vertex).
 
 | env | |
 |---|---|
-| `RAC2_MRP_MOBY_DRAW=0` / `1` / `2` / `3` | the packets kicked / drawn from records (the default) / the packets kicked, each checked against the one its record makes / drawn from records, each chunk's primitives checked against those its packets make (`Gs::moby_check`) |
+| `RAC2_MRP_MOBY_DRAW=0` / `1` / `2` / `3` | the packets kicked / drawn from records (the default) / the packets kicked, each checked against the one its record makes / drawn from records, the skinning checked (each chunk's primitives against its packets', `Gs::moby_check`, went with rac2's own replica at the engine's GS, rac-engine docs/gs-g6.md) |
 | `RAC2_MRP_MOBY_LIGHT=1` | (with `RAC2_MRP_MOBY=4` / `5`) the skinned vertices' colours lit by tie.vert (below); off by default |
 | `RAC2_MOBY_LIGHT_CPU=1` | (testing, Metal) the device without the lighting: GsCore uploads the colours the CPU works out |
 
@@ -197,6 +197,6 @@ deterministic past ~1400 vsync):
 
 * VU1 hand ports: `RAC2_VU1_HAND_VERIFY=1` on every level (`[vu1-hand]` at exit).
 * Templates against packets: `RAC2_MRP_TIE=2`, `RAC2_MRP_SHRUB=2`, `RAC2_MRP_MOBY_DRAW=2`.
-* The type 9 primitives against the packets': `RAC2_MRP_MOBY_DRAW=3`.
+* The type 9 primitives against the packets': `RAC2_MRP_MOBY_DRAW=3` (until the engine's GS, 2026-12-11: gone with rac2's own replica).
 * The vertex shader against the CPU: `RAC2_MRP_TIE_VERIFY=1`.
-* The pictures: `RAC2_DUAL` (the GPU against the software raster on the same frames) stays within the usual ≤0.8%.
+* The pictures: `RAC2_DUAL` (the GPU against the software raster on the same frames) stayed within the usual ≤0.8% (gone with rac2's own replica at the engine's GS, 2026-12-11: `RAC2_GPU_GS=0` draws with the engine's raster).

@@ -708,7 +708,7 @@ std::unique_ptr<GsRenderer> create_metal_gs(Renderer& renderer, std::string& err
         error = "not a Metal renderer";
         return nullptr;
     }
-    return create_gs_core(std::make_unique<MetalGsDevice>((__bridge id<MTLDevice>)c.device, (__bridge id<MTLCommandQueue>)c.queue), error);
+    return make_gs_core(std::make_unique<MetalGsDevice>((__bridge id<MTLDevice>)c.device, (__bridge id<MTLCommandQueue>)c.queue), error);
 }
 
 std::unique_ptr<GsRenderer> create_headless_metal_gs(std::string& error) {
@@ -722,7 +722,7 @@ std::unique_ptr<GsRenderer> create_headless_metal_gs(std::string& error) {
         error = "newCommandQueue failed";
         return nullptr;
     }
-    return create_gs_core(std::make_unique<MetalGsDevice>(dev, q), error);
+    return make_gs_core(std::make_unique<MetalGsDevice>(dev, q), error);
 }
 
 }  // namespace rac2::render

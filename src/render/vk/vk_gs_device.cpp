@@ -1867,7 +1867,7 @@ bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::ui
 }  // namespace
 
 std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error) {
-    return create_gs_core(std::make_unique<VkGsDevice>(c), error);
+    return make_gs_core(std::make_unique<VkGsDevice>(c), error);
 }
 
 std::unique_ptr<GsRenderer> create_vulkan_gs(Renderer& renderer, std::string& error) {

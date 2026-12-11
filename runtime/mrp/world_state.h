@@ -8,8 +8,11 @@
 
 #include <cstdint>
 
-namespace rac2::gs {
+namespace rac::gs {
 struct DrawState;
+}
+namespace rac2::gs {
+using rac::gs::DrawState;
 }
 
 namespace rac2::mrp {

@@ -140,7 +140,6 @@ add_library(rac2_runtime STATIC
     runtime/mrp/fx_native.cpp
     runtime/mrp/chain_2d.cpp
     runtime/mrp/d2_native.cpp
-    runtime/gs/gs_raster.cpp
     runtime/sif/sif_rpc.cpp
     runtime/iop/snd989_iop.cpp
     runtime/iop/snd989_stream.cpp
@@ -218,6 +217,9 @@ endif()
 add_library(rac2_render STATIC src/render/backend.cpp)
 target_include_directories(rac2_render PUBLIC src)
 target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE imgui)
+# (GpuPicture: the engine's GS core's, rac::gs_gpu)
+target_include_directories(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INTERFACE_COMPILE_DEFINITIONS>)
 if(RAC2_VULKAN)
     rac2_add_spirv(rac2_render_shaders SOURCES
         src/render/vk/shaders/triangle.vert
@@ -333,9 +335,9 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2-boot PRIVATE SDL3::SDL3)
     # the windowed game
     # the GS on the GPU (src/render/gs_renderer.h)
-    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/gs/gs_core.cpp)
+    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp)
     target_include_directories(rac2_render_gs PUBLIC src)
-    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler)
+    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler rac::gs_gpu)  # (the GS core: the engine's)
     if(RAC2_VULKAN)  # (the GS's Vulkan device)
         target_sources(rac2_render_gs PRIVATE src/render/vk/vk_gs_device.cpp src/render/vk/vk_tfrag.cpp src/render/vk/vk_headless.cpp)
         target_link_libraries(rac2_render_gs PRIVATE Vulkan::Vulkan rac2_render_shaders)

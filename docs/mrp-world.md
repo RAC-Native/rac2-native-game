@@ -450,7 +450,7 @@ group's vertex references for each instance in turn -- its record in `tie_inst`,
 and takes a batch apart into its instances wherever one instance's own path is needed (drawn on the CPU, a texture inside its
 target, the coverage checks, the vertex check). So the order changes within a batch only: a template's groups each for every
 instance, where the PS2 drew every group of one instance, then the next. `RAC2_MRP_TIE_BATCH=0` draws each record as before; the
-world's state check and `RAC2_DUAL` turn it off (they read each primitive).
+world's state check turns it off (it reads each primitive; `RAC2_DUAL` did too, until the engine's GS).
 
 A first try took the batch's mip levels together (one primitive per group): the uploaded levels' base moved, the texels 1 .. 2 off on
 every tie (21 % of the pixels on level 1). A second reused the primitive the sink had taken: blurred textures, foliage missing.

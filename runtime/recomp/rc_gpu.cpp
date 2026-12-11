@@ -523,8 +523,8 @@ void DrawStage::run() {
                     PassStat& ps = g_pass[std::min(p.vu_start >> 12, vu1::kStatProgs - 1)];
                     const uint64_t dt = pass_now() - t;
                     ps.draw_ns += dt;
-                    if (p.type == 9 && p.tie != nullptr && p.tie->t != nullptr) {  // (the records' primitives, by kind: the drawing's side)
-                        GifStat& g = p.tie->t->moby ? g_draw_moby : g_draw_tie;
+                    if (p.type == 9 && gs::tie(p) != nullptr && gs::tie(p)->t != nullptr) {  // (the records' primitives, by kind: the drawing's side)
+                        GifStat& g = gs::tie(p)->t->moby ? g_draw_moby : g_draw_tie;
                         g.ns += dt, ++g.packets;
                     }
                     ps.prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
@@ -1543,9 +1543,9 @@ void world_check_prim_body(const gs::Primitive& p) {
         const float f[7] = {v.x, v.y, v.q, v.s, v.t, v.u, v.v};
         wmix(f, sizeof f), wmix(&v.z, 4), wmix(&c, 4), wmix(&v.fog, 1);
     }
-    if (p.type == 9 && p.tie != nullptr) {
-        const mrp::TieDraw& d = *p.tie;
-        wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.tie_group, 4);
+    if (p.type == 9 && gs::tie(p) != nullptr) {
+        const mrp::TieDraw& d = *gs::tie(p);
+        wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.group, 4);
         if (d.t != nullptr) wmix(&d.t->hash, 8);
         // (RAC2_MRP_WORLD_STATE_SHRUB6=1: a 6-vertex shrub's vertex 3 colour left out -- the program reads it from outside the record,
         // memory the world off VU1 leaves otherwise: docs/mrp-world.md, "The world off VU1")
@@ -1562,15 +1562,15 @@ void world_check_prim_body(const gs::Primitive& p) {
     // (RAC2_MRP_WORLD_STATE_TFRAG=1: a tfrag's record by what it draws -- its packets as tfrag_expand makes them, the ST quadwords' w
     // left out -- not by its image's bytes, some of which (memory its unpacks leave as it was) no start reads)
     static const bool tfrag_drawn = std::getenv("RAC2_MRP_WORLD_STATE_TFRAG") != nullptr;
-    if (p.type == 10 && p.tfrag != nullptr && tfrag_drawn) {
+    if (p.type == 10 && gs::tfrag(p) != nullptr && tfrag_drawn) {
         thread_local std::vector<mrp::TfragPacket> pk;
-        if (mrp::tfrag_expand(p.tfrag->r, pk))
+        if (mrp::tfrag_expand(gs::tfrag(p)->r, pk))
             for (const mrp::TfragPacket& x : pk)
                 for (size_t q = 0; q < x.part.size(); ++q) wmix(&x.q[q * 4], x.part[q] == 2 ? 12 : 16);
-        wmix(&p.tie_group, 4);
-    } else if (p.type == 10 && p.tfrag != nullptr) {
-        wmix(&p.tfrag->r.start, 4), wmix(&p.tfrag->r.base, 4), wmix(p.tfrag->r.image, sizeof p.tfrag->r.image), wmix(p.tfrag->r.consts, sizeof p.tfrag->r.consts);
-        wmix(&p.tie_group, 4);
+        wmix(&p.group, 4);
+    } else if (p.type == 10 && gs::tfrag(p) != nullptr) {
+        wmix(&gs::tfrag(p)->r.start, 4), wmix(&gs::tfrag(p)->r.base, 4), wmix(gs::tfrag(p)->r.image, sizeof gs::tfrag(p)->r.image), wmix(gs::tfrag(p)->r.consts, sizeof gs::tfrag(p)->r.consts);
+        wmix(&p.group, 4);
     }
 }
 void world_check_prim(const gs::Primitive& p) {
@@ -1591,8 +1591,8 @@ void world_check_prim(const gs::Primitive& p) {
                      static_cast<unsigned long long>(p.st.texa), static_cast<unsigned long long>(p.st.fba), static_cast<unsigned long long>(p.st.colclamp),
                      static_cast<unsigned long long>(p.st.pabe), static_cast<unsigned long long>(p.st.fogcol), static_cast<unsigned long long>(p.st.dthe),
                      static_cast<unsigned long long>(p.st.miptbp1), static_cast<unsigned long long>(p.st.xyoffset));
-        if (p.type == 10 && p.tfrag != nullptr) {  // (the record's quadwords, each its own hash's low 32 bits)
-            const mrp::TfragRecord& r = p.tfrag->r;
+        if (p.type == 10 && gs::tfrag(p) != nullptr) {  // (the record's quadwords, each its own hash's low 32 bits)
+            const mrp::TfragRecord& r = gs::tfrag(p)->r;
             std::fprintf(stderr, "[world-dump]   tfrag start %x base %x image", r.start, r.base);
             const auto* q = reinterpret_cast<const uint8_t*>(r.image);
             for (size_t k = 0; k < sizeof r.image / 16; ++k) {
@@ -1605,8 +1605,8 @@ void world_check_prim(const gs::Primitive& p) {
             for (size_t k = 0; k < sizeof r.consts / 4; ++k) std::fprintf(stderr, " %08x", cq[k]);
             std::fprintf(stderr, "\n");
         }
-        if (p.type == 9 && p.tie != nullptr) {
-            const mrp::TieDraw& d = *p.tie;
+        if (p.type == 9 && gs::tie(p) != nullptr) {
+            const mrp::TieDraw& d = *gs::tie(p);
             auto hh = [](const void* q, size_t n) {
                 uint64_t h = 0xcbf29ce484222325ull;
                 for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(q)[i]) * 0x100000001b3ull;
@@ -1799,9 +1799,9 @@ void tie_keep(TieDrawPtr&& d) {
 
 // (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
 // batch -- gs::Gs::tie_draw_batch, a primitive per group for all of them --; 0 each as before. Not with the testing that reads each
-// primitive: the world's state check, RAC2_DUAL)
+// primitive: the world's state check)
 bool tie_batch_on() {
-    static const bool on = mrp::world_native_on() && mrp::world_state_check() == 0 && std::getenv("RAC2_DUAL") == nullptr &&
+    static const bool on = mrp::world_native_on() && mrp::world_state_check() == 0 &&
                            (std::getenv("RAC2_MRP_TIE_BATCH") == nullptr || std::atoi(std::getenv("RAC2_MRP_TIE_BATCH")) != 0);
     return on;
 }
@@ -2916,83 +2916,6 @@ static bool prim_dump_at(uint64_t vs) {
 }
 static bool prim_dump_now() { return prim_dump_at(kernel_vsyncs()); }
 
-// RAC2_DUAL=<vsync> (testing, with a GPU backend): from 4 vsyncs before, a copy of the GS replica is fed the same GIF
-// data and drawn by the software raster; at <vsync> both pictures are written (dual_gpu_N.ppm, dual_soft_N.ppm)
-std::unique_ptr<gs::Gs> g_dual;
-// (RAC2_DUAL=<first>:<last>:<step>: every step-th vsync, step >= 8)
-long g_dual_vs = -1, g_dual_last = -1, g_dual_step = 0;
-const bool g_dual_parsed = [] {
-    if (const char* e = std::getenv("RAC2_DUAL")) {
-        if (std::sscanf(e, "%ld:%ld:%ld", &g_dual_vs, &g_dual_last, &g_dual_step) < 3) g_dual_last = g_dual_vs, g_dual_step = 8;
-        g_dual_step = std::max(8L, g_dual_step);
-    }
-    return true;
-}();
-
-void write_ppm(const std::string& path, const std::vector<uint32_t>& rgba, int w, int h) {
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
-        std::fprintf(f, "P6\n%d %d\n255\n", w, h);
-        for (uint32_t px : rgba) {
-            const unsigned char rgb[3] = {static_cast<unsigned char>(px), static_cast<unsigned char>(px >> 8), static_cast<unsigned char>(px >> 16)};
-            std::fwrite(rgb, 1, 3, f);
-        }
-        std::fclose(f);
-    }
-}
-
-void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
-    if (g_backend == nullptr || g_dual_vs < 0) return;
-    const uint64_t vs = kernel_vsyncs();
-    if (vs + 4 == static_cast<uint64_t>(g_dual_vs) || (g_dual != nullptr && vs == static_cast<uint64_t>(g_dual_vs))) g_gs_thread.drain();
-    if (vs + 4 == static_cast<uint64_t>(g_dual_vs)) {
-        g_backend->sync_all(gs);
-        g_dual = std::make_unique<gs::Gs>(gs);
-        g_dual->set_mirror(nullptr);
-        g_dual->drop_snapshots();
-        gs::Gs* d = g_dual.get();
-        g_dual->set_batch_runs(false);  // (the raster takes one triangle at a time)
-        g_dual->set_primitive_sink([d](const gs::Primitive& p) { gs::raster(*d, p); });
-        gs.set_mirror(d);
-        std::fprintf(stderr, "[dual] vsync %llu: the software copy starts\n", static_cast<unsigned long long>(vs));
-    } else if (g_dual != nullptr && vs == static_cast<uint64_t>(g_dual_vs)) {
-        gs.set_mirror(nullptr);
-        g_backend->sync_all(gs);
-        std::vector<uint32_t> rgba;
-        int w = 0, h = 0;
-        if (gs::read_display(gs, c, rgba, w, h)) write_ppm("dual_gpu_" + std::to_string(vs) + ".ppm", rgba, w, h);
-        if (gs::read_display(*g_dual, c, rgba, w, h)) write_ppm("dual_soft_" + std::to_string(vs) + ".ppm", rgba, w, h);
-        if (const char* e = std::getenv("RAC2_DUAL_ALPHA")) {  // (testing) <fbp block>,<fbw>,<w>,<h>: the frame's alpha, both
-            unsigned fbp = 0, fbw = 0, aw = 0, ah = 0;
-            if (std::sscanf(e, "%x,%u,%u,%u", &fbp, &fbw, &aw, &ah) == 4) {
-                gs::Gs* both[2] = {&gs, g_dual.get()};
-                for (int k = 0; k < 2; ++k) {
-                    std::vector<uint32_t> a(static_cast<size_t>(aw) * ah);
-                    for (unsigned y = 0; y < ah; ++y)
-                        for (unsigned x = 0; x < aw; ++x) {
-                            const uint32_t v = std::min(255u, (both[k]->read_pixel(0, fbp, fbw, x, y) >> 24) * 2);
-                            a[static_cast<size_t>(y) * aw + x] = v | v << 8 | v << 16;
-                        }
-                    write_ppm(std::string(k == 0 ? "dual_gpu_alpha_" : "dual_soft_alpha_") + std::to_string(vs) + ".ppm", a, static_cast<int>(aw), static_cast<int>(ah));
-                }
-            }
-        }
-        if (std::getenv("RAC2_DUAL_MEM") != nullptr) {  // (testing) the pages whose bytes differ between the two copies
-            std::fprintf(stderr, "[dual] vsync %llu: pages differing:", static_cast<unsigned long long>(vs));
-            const uint8_t* a = gs.vram();
-            const uint8_t* b = g_dual->vram();
-            for (uint32_t pg = 0; pg < 512; ++pg) {
-                uint32_t n = 0;
-                for (uint32_t i = pg * 8192; i < pg * 8192 + 8192; ++i) n += a[i] != b[i];
-                if (n != 0) std::fprintf(stderr, " %x(%u)", pg * 32, n);
-            }
-            std::fprintf(stderr, "\n");
-        }
-        std::fprintf(stderr, "[dual] vsync %llu: pictures written (%dx%d)\n", static_cast<unsigned long long>(vs), w, h);
-        g_dual.reset();
-        if (g_dual_vs + g_dual_step <= g_dual_last) g_dual_vs += g_dual_step;
-    }
-}
-
 // (the GS stage's thread) a transfer waits until the drawing is idle
 void xfer_wait_idle() {
     RAC_PROF_ZONE(kGsXferWait);
@@ -3308,7 +3231,6 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
     else on = gs::read_display(gs::gs_global(), c, rgba, w, h);
-    dual_vsync(gs::gs_global(), c);
     gs::g_xfer_trace = prim_dump_at(kernel_vsyncs() + 1);
     static const char* dir = std::getenv("RAC2_DUMP_FRAMES");
     static const int every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;

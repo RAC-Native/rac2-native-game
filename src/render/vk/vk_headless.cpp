@@ -146,15 +146,15 @@ public:
         return gs_ != nullptr;
     }
 
-    void draw(gs::Gs& gs, const gs::Primitive& p) override { gs_->draw(gs, p); }
-    void upload(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
+    void draw(rac::gs::Gs& gs, const gs::Primitive& p) override { gs_->draw(gs, p); }
+    void upload(rac::gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm, uint32_t x, uint32_t y, uint32_t w, uint32_t h) override {
         gs_->upload(gs, bp, bw, psm, x, y, w, h);
     }
-    void upload_bytes(gs::Gs& gs, uint32_t lo, const uint8_t* p, uint32_t n) override { gs_->upload_bytes(gs, lo, p, n); }
+    void upload_bytes(rac::gs::Gs& gs, uint32_t lo, const uint8_t* p, uint32_t n) override { gs_->upload_bytes(gs, lo, p, n); }
     bool frame_texture(uint32_t tpsm, uint32_t fpsm) const override { return gs_->frame_texture(tpsm, fpsm); }
-    void store(gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm) override { gs_->store(gs, bp, bw, psm); }
-    void vsync(gs::Gs& gs, const gs::Pcrtc& crtc) override { gs_->vsync(gs, crtc); }
-    void sync_all(gs::Gs& gs) override { gs_->sync_all(gs); }
+    void store(rac::gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm) override { gs_->store(gs, bp, bw, psm); }
+    void vsync(rac::gs::Gs& gs, const gs::Pcrtc& crtc) override { gs_->vsync(gs, crtc); }
+    void sync_all(rac::gs::Gs& gs) override { gs_->sync_all(gs); }
     bool picture(GpuPicture& out) override { return gs_->picture(out); }
     void set_scale(int n) override { gs_->set_scale(n); }
     void set_output_size(int w, int h) override { gs_->set_output_size(w, h); }

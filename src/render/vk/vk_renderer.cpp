@@ -1,5 +1,6 @@
 // The Vulkan backend of the renderer: instance, device, swapchain, frames in flight, the test pipeline.
 #include "render/vk/vk_renderer.h"
+#include <rac/gs_gpu/gs_renderer.h>
 #include "render/gpu_select.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
