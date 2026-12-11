@@ -3,10 +3,12 @@
 # rac2_add_spirv(<target> SOURCES <file.vert|file.frag ...>) makes an INTERFACE target <target> whose
 # include directory holds, for each shader, <file>.spv.inc: the SPIR-V words as a C initialiser list
 # (glslc -mfmt=num), so the code includes it inside an array and the executable needs no shader files.
+# NOPAL_SOURCES: shaders compiled a second time with -DNO_PAL into <file>.nopal.spv.inc (the GS fragment shaders
+# without the CLUT's 1024 bytes of push constants, for a device whose push constants cannot hold them).
 find_program(RAC2_GLSLC glslc HINTS ${Vulkan_GLSLC_EXECUTABLE} REQUIRED)
 
 function(rac2_add_spirv target)
-    cmake_parse_arguments(ARG "" "" "SOURCES" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;NOPAL_SOURCES" ${ARGN})
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/${target})
     file(MAKE_DIRECTORY ${out_dir})
     set(outputs)
@@ -20,6 +22,19 @@ function(rac2_add_spirv target)
             DEPENDS ${abs}
             DEPFILE ${out}.d
             COMMENT "glslc ${name}"
+            VERBATIM)
+        list(APPEND outputs ${out})
+    endforeach()
+    foreach(src IN LISTS ARG_NOPAL_SOURCES)
+        get_filename_component(abs ${src} ABSOLUTE)
+        get_filename_component(name ${src} NAME)
+        set(out ${out_dir}/${name}.nopal.spv.inc)
+        add_custom_command(
+            OUTPUT  ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -DNO_PAL -mfmt=num -MD -MF ${out}.d ${abs} -o ${out}
+            DEPENDS ${abs}
+            DEPFILE ${out}.d
+            COMMENT "glslc ${name} (NO_PAL)"
             VERBATIM)
         list(APPEND outputs ${out})
     endforeach()

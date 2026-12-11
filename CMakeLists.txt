@@ -238,6 +238,13 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/mrp_mxao_pyr.frag
         src/render/vk/shaders/mrp_mxao.frag
         src/render/vk/shaders/mrp_ao_blur.frag
+        NOPAL_SOURCES
+        src/render/vk/shaders/gs.frag
+        src/render/vk/shaders/gs_early.frag
+        src/render/vk/shaders/gs_simple.frag
+        src/render/vk/shaders/gs_simple_early.frag
+        src/render/vk/shaders/gs_fetch.frag
+        src/render/vk/shaders/gs_dst.frag
     )
     target_sources(rac2_render PRIVATE src/render/vk/vk_renderer.cpp)
     target_link_libraries(rac2_render PRIVATE Vulkan::Vulkan rac2_render_shaders)

@@ -46,7 +46,10 @@ layout(push_constant) uniform Push {
     uint mip;        // mipmapped (an atlas: see gs_core.cpp's mip_atlas): bits 0-1 the levels after the first, 2-3 the first (TEX0's),
                      // 4 two levels blended (MMIN 3 / 5), 5-6 MXL, 7 on
     uint mip_pad;
-    uint pal[256];   // its CLUT (texel() returns pal[index])
+#ifndef NO_PAL
+    uint pal[256];   // its CLUT (texel() returns pal[index]); NO_PAL: the device's push constants too small for it (the
+                     // block must fit the layout's range: the T8-in-a-frame path off, gs_core.cpp's pal_ok_)
+#endif
 } pc;
 // (the T8 texture inside a 32-bit frame: runtime/gs/gs_emu.cpp's addr8 / addr32 tables, and addr32's inverse, as bit
 // formulas: constant arrays indexed per pixel become a per-pixel local copy each (glslang, the drivers), which saturated the GPU)
@@ -123,6 +126,7 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
     vec2 s = vec2(1.0);
 #else
     vec2 s = vec2(intBitsToFloat(pc.toff.z), intBitsToFloat(pc.toff.w));
+#ifndef NO_PAL
     if ((pc.flags & (1u << 21)) != 0u) {  // the T8 texel's byte, found in the frame's pixels; its colour from the CLUT
         uint ux = uint(x), uy = uint(y);
         uint ppr = pc.t8 & 0xffu, fbw = max((pc.t8 >> 8) & 0xffu, 1u);
@@ -151,6 +155,7 @@ vec4 texel_at(ivec2 cxy, vec2 sub) {
         uint e = pc.pal[idx];
         return vec4(float(e & 0xffu), float((e >> 8) & 0xffu), float((e >> 16) & 0xffu), float(e >> 24));
     }
+#endif
 #endif
     ivec2 at = ivec2((vec2(x + pc.toff.x, y + pc.toff.y) + sub) * s);
     at = clamp(at, ivec2(0), textureSize(tex, 0) - 1);
