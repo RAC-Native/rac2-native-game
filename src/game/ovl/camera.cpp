@@ -117,6 +117,16 @@ int32_t float_to_int(float v) { return static_cast<int32_t>(ee_call_f(image_row(
 // orig: (helper) rac1's sub_001eb128 (the work block and the active camera's record saved): RAC2's L1 0x2cd188 through the dispatch
 void sub_001eb128() { ee_call(image_row("camera").f.sub_001eb128, 0, 0, 0, 0); }
 
+// orig: (helper) is the point inside the level's box `idx` (rac1's point_in_box_v, 0x25f960): RAC2's (L1 0x3163c8) through
+// the dispatch, on the point's EE address, as the original calls it
+int32_t point_in_box_v(const Vec4& pos, int32_t idx) {
+    return static_cast<int32_t>(ee_call(image_row("camera").f.point_in_box, ee_of(&pos), static_cast<uint32_t>(idx), 0, 2));
+}
+// orig: (helper) rac1's point_in_box_ref: point_in_box_v on a field's host reference (RAC2's original calls it for every
+// idx, -1 too: no skip here)
+template <typename F>
+int32_t point_in_box_ref(const F& field, int32_t idx) { return point_in_box_v(field.ref(), idx); }
+
 // RAC2's camera_switch where it is not rac1's (L1 0x2cd570 against rac1 0x1eb510):
 // rac1 slows the default blend on PAL (lw 0x15ed84 == 1) after a copied switch; RAC2 has no such test
 constexpr bool switch_pal_slow() { return false; }
@@ -249,6 +259,73 @@ void camera_switch(uint32_t cam) {
     camera_at(cam).drawn_position[2] = camera_at(cam).position.z;
 }
 
+// orig: L1:0x002cd810 (rac1 0x001eb810) — may camera `cam` take over from `cur`? (by its type's accept function,
+// then by its trigger kind +0x74: 0 always, 1 / 2 when armed, 4 inside its box, 7 by the
+// hero's state; a higher priority +0x7c than the current camera unless that one asks out)
+int32_t camera_accept(uint32_t cam, uint32_t cur) {
+    if (camera_at(cam).priority == 0) return 0;
+    const uint32_t fn = type_fn(cam, 4);
+    if (fn != 0) {
+        const int32_t r = camera_type_call(fn, cam, cur);
+        if (r == -1) return 0;
+        if (r == 1) return 1;
+    }
+    const uint32_t trig = camera_at(cam).trigger;
+    auto higher = [&] { return camera_at(cur).priority < camera_at(cam).priority; };
+    switch (trig) {
+    case 1:
+    case 2:
+        if (camera_at(cam).switch_state == 0) return 0;
+        [[fallthrough]];
+    case 0:
+        if (cur == 0) return 1;
+        if (camera_at(cur).request != 0) return 1;
+        return higher() ? 1 : 0;
+    case 4: {
+        const uint32_t data = lvd::camera_data_of(lvd::camera(camera_at(cam).level_index));
+        if (cur != 0 && camera_at(cur).request == 0 && !higher()) return 0;
+        return point_in_box_ref(hero_view().pos, lw(data + 0xc)) != 0 ? 1 : 0;
+    }
+    case 7: {
+        const int32_t id = camera_at(cam).type;
+        if (id != hero_view().word_2284) return 0;
+        if (camera_at(cur).request == 0 && !higher()) return 0;
+        if (id != 3) return 1;
+        const int32_t k = lw(lvd::camera_data_of(lvd::camera(camera_at(cam).level_index)) + 0x24);
+        if (k < 0) return 1;
+        if (hero_view().word_560 != lvd::rail_s32(lvd::rail(k) + 0x10)) return 0;
+        return hero_view().word_570 == 0 ? 1 : 0;
+    }
+    default:
+        return 0;
+    }
+}
+
+// orig: L1:0x002cda20 (rac1 0x001eba20) — pick the camera for this frame (switching when a live one accepts) and
+// run its type update; the drawn position +0x64 follows +0x30.
+int32_t camera_select() {
+    uint32_t cur = camera_view().active;
+    bool switched = false;
+    camera_type_exit(cur);
+    uint32_t c = camera_view().cameras[0].ee_addr();
+    for (int32_t i = 0; i < 48; ++i, c += 0xa0) {
+        if (camera_view().live[i] == 0 || c == cur) continue;
+        if (camera_accept(c, cur) != 0) {
+            cur = c;
+            switched = true;
+        }
+    }
+    if (switched) camera_switch(cur);
+    const uint32_t fn = type_fn(cur, 0xc);
+    camera_marker_update(cur);
+    if (fn != 0) camera_type_call(fn, cur, 0);
+    swc1(cur + 0x64, lwc1(cur + 0x30));
+    swc1(cur + 0x68, lwc1(cur + 0x34));
+    swc1(cur + 0x6c, lwc1(cur + 0x38));
+    camera_callbacks_run();
+    return -1;
+}
+
 // orig: L1:0x002cde08 (rac1 0x001ebdf0) — the transition end from the blend start (moved with the hero for kind 2).
 void camera_trans_end_from_start() {
     if (camera_view().transition_state != 0) return;
@@ -309,6 +386,14 @@ void camera_trans_end_from_start_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_trans_end_from_start();
 }
+void camera_accept_port(rc::Ctx& c) {
+    CtxScope s(c);
+    c.set32(2, camera_accept(c.r32(4), c.r32(5)));
+}
+void camera_select_port(rc::Ctx& c) {
+    CtxScope s(c);
+    c.set32(2, camera_select());
+}
 void camera_switch_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_switch(c.r32(4));
@@ -330,6 +415,8 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_marker_update; }, camera_marker_update_port, "camera_marker_update", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_trans_end_from_start; }, camera_trans_end_from_start_port, "camera_trans_end_from_start",
                     Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_accept; }, camera_accept_port, "camera_accept", Ret::Int);
+    register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_type_row; }, camera_type_row_port, "camera_type_row", Ret::Int);  // (not the front end's)
 }

@@ -17,6 +17,8 @@ void camera_type_exit(uint32_t cam);                                            
 void camera_trans_start_from_end();                                                       // orig: L1:0x002cde80 (rac1 0x001ebe68)
 int32_t camera_type_row(int32_t type);                                                    // orig: L1:0x002cf518 (rac1 0x001ed230)
 void camera_marker_update(uint32_t cam);                                                  // orig: L1:0x002cd4c8 (rac1 0x001eb468)
+int32_t camera_accept(uint32_t cam, uint32_t cur);                                        // orig: L1:0x002cd810 (rac1 0x001eb810)
+int32_t camera_select();                                                                  // orig: L1:0x002cda20 (rac1 0x001eba20)
 void camera_switch(uint32_t cam);                                                         // orig: L1:0x002cd570 (rac1 0x001eb510)
 void camera_trans_end_from_start();                                                       // orig: L1:0x002cde08 (rac1 0x001ebdf0)
 

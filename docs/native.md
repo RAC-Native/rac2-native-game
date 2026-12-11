@@ -136,6 +136,15 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    oracle it is called on level 5 only of 22, 1, 7, 2, 3, 4, 5 (the pad's run): 0 / 1, the switched camera's rotation rows
    (x / y of rows 0 and 1, and the work block's copy of them); the generated `camera_switch` in the port's place differs
    the same way (level 5), as `camera_type_init` and the marker's spawn do.
+
+   The fourth lot is `camera_accept` and `camera_select`, rac1's bodies unchanged but for the level data (`lvd::camera`,
+   and the first rail accessors `lvd::rail` / `rail_s32`, the rails' table gp+0x2da0, L1 0x1b1d90), the hero's fields
+   rac1 names `pos`, `word_560`, `word_570`, `word_2284` (RAC2's +0x80, +0x630, +0x640, +0x24a0: read from accept's code),
+   the camera records and their live words (L1 0x1b98d0, 0x1bc030), and `point_in_box` (L1 0x3163c8) through the dispatch
+   (rac1 skips the call for box -1, RAC2's code does not: the port calls it every time). Under the oracle `camera_accept` is
+   only reached from `camera_select` (no direct case); `camera_select` matches 585 / 1000 on level 5 and 0 / 1000 on level 1,
+   the active camera's rotation rows after its type's update; the generated `camera_select` in the port's place differs
+   the same way on level 1, word for word (the type updates, generated code, under the interpreter).
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -162,6 +171,8 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_type_init` | 0x2cd528 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_init` | oracle L22 0/1, L1 0/1, L7 0/3 (the generated code the same: see above) |
 | `ovl/camera.cpp:camera_type_exit` | 0x2cd9d8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_exit` | oracle L22 703/703, L1 / L7 / L0 1000/1000; $a1 0 (lot 2): L22 303/303, L1 249/249 |
 | `ovl/camera.cpp:camera_trans_start_from_end` | 0x2cde80 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_start_from_end` | unproved: no call on L22 / L1 / L7 (its one caller, camera_trans_begin L1 0x2ce044, when a transition is interrupted) |
+| `ovl/camera.cpp:camera_accept` | 0x2cd810 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_accept` | through camera_select only (see above) |
+| `ovl/camera.cpp:camera_select` | 0x2cda20 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select` | oracle L5 585/1000, L1 0/1000 (the generated code the same, see above) |
 | `ovl/camera.cpp:camera_switch` | 0x2cd570 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_switch` | oracle L5 0/1 (the generated code the same, see above); not called on L22 / L1 / L7 / L2 / L3 / L4 |
 | `ovl/camera.cpp:camera_marker_update` | 0x2cd4c8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_marker_update` | oracle L22 302/303, L1 248/249 (the spawn: the generated code the same, see above) |
 | `ovl/camera.cpp:camera_trans_end_from_start` | 0x2cde08 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_end_from_start` | unproved: no call on L22 / L1 |

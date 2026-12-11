@@ -34,7 +34,29 @@ private:
     uint32_t off_;
 };
 
+// A scalar field of the hero's block (T its type), through the EE access the original uses.
+template <typename T>
+class HeroScalar {
+public:
+    [[gnu::always_inline]] constexpr explicit HeroScalar(uint32_t off) : off_(off) {}
+    HeroScalar(const HeroScalar&) = delete;
+    HeroScalar(HeroScalar&&) = delete;
+    [[gnu::always_inline]] operator T() const { return rc::rd<T>(ee_addr()); }
+    [[gnu::always_inline]] uint32_t ee_addr() const { return hero_detail::ee_base() + off_; }
+
+private:
+    uint32_t off_;
+};
+
 struct HeroView {
+    // his position: rac1's +0x80, RAC2's too (camera_accept's lui 0x19 / -0x6160, L1 0x189ea0; xmatch maps rac1's 0x13f3d0 to it)
+    static constexpr HeroVec4 pos{0x80};
+    // rac1's +0x560 / +0x570 (roles unknown; the rail he rides, compared with a rail's +0x10, and a word tested 0): RAC2's
+    // +0x630 / +0x640 (camera_accept's 0x630(a2) / 0x640(a2), a2 the block)
+    static constexpr HeroScalar<int32_t> word_560{0x630};
+    static constexpr HeroScalar<int32_t> word_570{0x640};
+    // rac1's +0x2284 (role unknown; the camera type id he asks for): RAC2's +0x24a0 (camera_accept's 0x24a0(a2))
+    static constexpr HeroScalar<int32_t> word_2284{0x24a0};
     // rac1's +0x140 (role unknown): RAC2's +0x150 (camera_trans_end_from_start's lui 0x19 / -0x6090, L1 0x189f70; xmatch maps
     // rac1's 0x13f490 to it, 7 / 9 votes)
     static constexpr HeroVec4 vec_140{0x150};

@@ -38,9 +38,9 @@ struct Camera {
     uint8_t pad_040[0x24];
     float drawn_position[3];   // +0x64 the drawn position
     uint32_t work;             // +0x70 the work block (the active camera's, or the previous one's copy)
-    uint8_t pad_074[0x4];
+    uint32_t trigger;          // +0x74 how it takes over (camera_accept: 0 always, 1 / 2 when armed, 4 in its box, 7 by the hero)
     float blend_speed;         // +0x78 the blend speed when it becomes the active camera (> 0; else the default)
-    uint8_t pad_07c[0x1];
+    uint8_t priority;          // +0x7c its priority (0: never)
     uint8_t switch_state;      // +0x7d the switch state
     int16_t request;           // +0x7e the active camera's request (camera_switch: lh 0x7e(s3))
     uint8_t pad_080[0x4];
@@ -56,7 +56,9 @@ static_assert(offsetof(Camera, rows) == 0x0);
 static_assert(offsetof(Camera, position) == 0x30);
 static_assert(offsetof(Camera, drawn_position) == 0x64);
 static_assert(offsetof(Camera, work) == 0x70);
+static_assert(offsetof(Camera, trigger) == 0x74);
 static_assert(offsetof(Camera, blend_speed) == 0x78);
+static_assert(offsetof(Camera, priority) == 0x7c);
 static_assert(offsetof(Camera, switch_state) == 0x7d);
 static_assert(offsetof(Camera, request) == 0x7e);
 static_assert(offsetof(Camera, level_index) == 0x84);
@@ -111,6 +113,8 @@ inline constexpr uint32_t kGlobals = 0x001b9380u;    // the camera block (g.came
 inline constexpr uint32_t kCallbacks = 0x001b1ec0u;  // the end-of-update callbacks (g.camera_callbacks; rac1 0x168ff0)
 inline constexpr uint32_t kCallbackN = 0x001b1f00u;  // their count (g.camera_callback_n; rac1 0x15ef4c)
 inline constexpr uint32_t kWorkCopy = 0x001bbb30u;   // the previous camera's copy of the work block (g.camera_work_copy; rac1 0x169390)
+inline constexpr uint32_t kRecords = 0x001b98d0u;    // the 48 camera records (g.camera_records; rac1 0x167150)
+inline constexpr uint32_t kLive = 0x001bc030u;       // their live words (g.camera_live)
 inline constexpr uint32_t kWork = 0x001bb8b0u;       // the active camera's work block, 0x280 below the copy (rac1 0x169110)
 
 // block B's address in the overlay loaded now (rac1's ov_site<B>())
@@ -122,6 +126,8 @@ template <uint32_t B>
     else if constexpr (B == kCallbackN) return t.g.camera_callback_n;
     else if constexpr (B == kWorkCopy) return t.g.camera_work_copy;
     else if constexpr (B == kWork) return t.g.camera_work_copy - 0x280u;
+    else if constexpr (B == kRecords) return t.g.camera_records;
+    else if constexpr (B == kLive) return t.g.camera_live;
     else static_assert(B == 0, "cameras.h: a block the images' table does not name");
 }
 // the EE address of the field at `off`: B 0, `off` is the address; else block B's, plus `off`
@@ -232,7 +238,8 @@ public:
     [[gnu::always_inline]] constexpr explicit CameraView(uint32_t off)
         : rows(off + offsetof(Camera, rows)), position(off + offsetof(Camera, position)),
           drawn_position(off + offsetof(Camera, drawn_position)), work(off + offsetof(Camera, work)),
-          blend_speed(off + offsetof(Camera, blend_speed)), switch_state(off + offsetof(Camera, switch_state)),
+          trigger(off + offsetof(Camera, trigger)), blend_speed(off + offsetof(Camera, blend_speed)),
+          priority(off + offsetof(Camera, priority)), switch_state(off + offsetof(Camera, switch_state)),
           request(off + offsetof(Camera, request)), level_index(off + offsetof(Camera, level_index)), type(off + offsetof(Camera, type)),
           type_row(off + offsetof(Camera, type_row)), active(off + offsetof(Camera, active)), off_(off) {}
     CameraView(const CameraView&) = delete;
@@ -241,7 +248,9 @@ public:
     CamVec4<B> position;
     CamArray<CamScalar<float, B>, 4> drawn_position;
     CamScalar<uint32_t, B> work;
+    CamScalar<uint32_t, B> trigger;
     CamScalar<float, B> blend_speed;
+    CamScalar<uint8_t, B> priority;
     CamScalar<uint8_t, B> switch_state;
     CamScalar<int16_t, B> request;
     CamScalar<int16_t, B> level_index;
@@ -265,6 +274,9 @@ struct CameraSystemView {
     // the active camera's work block, the previous camera's copy of it (0x280 bytes each; their layouts come with the types' ports)
     static constexpr CamBlock<cam_detail::kWork> work{0};
     static constexpr CamBlock<cam_detail::kWorkCopy> work_copy{0};
+    // the camera records and their live words
+    static constexpr CamArray<CameraView<cam_detail::kRecords>, 0xa0> cameras{0};
+    static constexpr CamArray<CamScalar<uint32_t, cam_detail::kLive>, 4> live{0};
     // the camera the pointer names (the pointer read first)
     [[gnu::always_inline]] static CameraView<0> active_camera() { return CameraView<0>(active); }
     [[gnu::always_inline]] static CameraView<0> previous_camera() { return CameraView<0>(previous); }
