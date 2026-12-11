@@ -53,6 +53,7 @@ GLOBALS = {
     0x001BBB30: "camera_work_copy",  # the previous camera's copy of the active camera's work block (rac1 0x169390); the work block 0x280 below it (rac1 0x169110)
     0x001B98D0: "camera_records",  # the 48 camera records, 0xa0 each (rac1's camera_view().cameras: 0x167150)
     0x001BC030: "camera_live",     # their live words, one each (camera_select)
+    0x001AC6C0: "asin_coeffs",     # (gp-0x2930, asin_f) its four polynomial coefficients (rac1 0x160760)
     0x001B1D90: "level_rails",     # (gp+0x2da0) the grind rails, 0x20 each: the table's pointer (rac1 0x15f70c; lvd::rail)
     0x001B1F04: "level_cameras",   # the level cameras, 0x20 each: the table's pointer (rac1 0x15ef50; lvd::camera)
     0x001B9780: "tint_on",         # the colour tint: on, its colour (bytes) and alpha (gp-0x1770, gp-0x176d)
@@ -305,10 +306,15 @@ FUNCTIONS = {
     0x002CD9D8: "camera_type_exit", 0x002CDE80: "camera_trans_start_from_end", 0x002CF518: "camera_type_row",
     0x002E33E0: "abs_f", 0x002CD4C8: "camera_marker_update", 0x002CDE08: "camera_trans_end_from_start",
     0x00378820: "camera_marker_spawn", 0x00306250: "moby_retire", 0x002CD570: "camera_switch",
-    0x002CD188: "sub_001eb128", 0x002CD810: "camera_accept", 0x002CDA20: "camera_select",
-    0x003163C8: "point_in_box",  # (rac1's point_in_box, 0x25f960: the point inside the level's box idx)  # (rac1's name: the work block and the active camera's record saved, rac1 0x1eb128)
+    0x002CD188: "sub_001eb128",  # (rac1's name: the work block and the active camera's record saved, rac1 0x1eb128)
+    0x002CD810: "camera_accept", 0x002CDA20: "camera_select",
+    0x003163C8: "point_in_box",  # (rac1's point_in_box, 0x25f960: the point inside the level's box idx)
+    0x002CDB30: "camera_angles", 0x002CDD28: "camera_trans_hero_angles", 0x002CDEB8: "camera_trans_begin",
+    0x002E3A78: "asin_f",  # (math/vecmath.cpp's asin_f: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
+    0x002E34A0: "vec3_sub", 0x002E3560: "vec3_dot", 0x002E35A0: "vec3_length", 0x002E3738: "vec3_set_length",
+    0x00316820: "vec_rotate_axis", 0x00314CB0: "mat_to_quat_at",
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
@@ -324,7 +330,8 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere",
            "capsule_collide_v", "sphere_mesh_collide",
            "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
-           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select")
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -392,7 +399,8 @@ for _n, _a, _anchor, _la in (
 # functions found by their code: the one place in each image whose words are level01's copy's with the addresses masked (as
 # the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
 BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
-           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select")
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f")
 
 
 def find_by_code(im, name, ref):

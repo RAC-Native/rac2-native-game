@@ -1,29 +1,207 @@
-// The engine's vector math (VU0 macro code), linked again into every level's overlay and the front end at other
-// addresses: one port each (tools/recomp/overrides.txt `same`).
-#include "game/ports.h"
-#include "game/math/vu0_math.h"
+// The games' vector math library: see vecmath.h. Each body's comment gives the original's sequence, then the port (rac1's
+// bodies, with the PS2's rounding and clamping of each step made explicit: math/ps2_arith.h).
+
+#include "game/math/vecmath.h"
+
+#include "game/math/ps2_arith.h"
+
+#include <bit>
+#include <cmath>
+#include <cstdint>
 
 namespace rac2::game {
 
-using namespace vu0m;
+namespace {
 
-// orig: L22:0x002f3d60 (the same code in every level's overlay and the front end)
-// vec3_set_length(Vec4* out a0, const Vec4* in a1, float length f12): `in`'s x, y and z scaled by length / |in|, w
-// copied. A vector whose length squared comes out +0 (zero, or so small it underflows) gives (0, 0, 0, w).
-// VU0's vf1..vf3, ACC, Q and flags are its scratch: none of its callers reads them after the call.
-void vec3_set_length(Ctx& c) {
-    const Quad in = load_quad(c.r32(5));
-    const float x = cop(in.w[0]), y = cop(in.w[1]), z = cop(in.w[2]);
-    // (x * x + y * y) + z * z, each step rounded and clamped as VU0 does
-    const float len2 = res(res(res(x * x) + res(y * y)) + res(z * z));
-    Quad out = {{0, 0, 0, in.w[3]}};
-    if (u_of(len2) != 0) {
-        const float q = res(cop(u_of(c.fpr[12])) / std::sqrt(len2));  // (VRSQRT: length / sqrt(len2) in Q)
-        out.w[0] = u_of(res(x * q));
-        out.w[1] = u_of(res(y * q));
-        out.w[2] = u_of(res(z * q));
+constexpr float f32(uint32_t bits) { return std::bit_cast<float>(bits); }
+constexpr float HALF_PI = f32(0x3fc90fdb);
+
+// asin_f's polynomial (the overlay's data at gp-0x2930 in RAC2, rac1's 0x160760): the same four words in all 28 of RAC2's
+// images (tools/recomp/image_table.py's asin_coeffs, read from each)
+constexpr float ASIN_C0 = f32(0x3fc90da4), ASIN_C1 = f32(0xbe593484), ASIN_C2 = f32(0x3d981627), ASIN_C3 = f32(0xbc996e30);
+
+}  // namespace
+
+// --- scalars
+
+// mfc1 / qmtc2 ; vsqrt Q, vf1x ; vaddq.x vf1, vf0, Q
+float sqrt_f(float v) { return ps2::vout(0.0f + ps2::vsqrt(v)); }
+
+// abs.s
+float abs_f(float v) { return std::bit_cast<float>(std::bit_cast<uint32_t>(v) & 0x7fffffffu); }
+
+// sign * (pi/2 - sqrt(1 - |x|) * (c0 + |x| c1 + x^2 c2 + |x|^3 c3)): the FPU's sub / mul / adda / madda / madd, the root by
+// VU0 (vsqrt, vaddq)
+float asin_f(float v) {
+    float sign = 1.0f;
+    if (v < 0.0f) {
+        v = abs_f(v);
+        sign = -1.0f;
     }
-    store_quad(c.r32(4), out);
+    const float one_minus = ps2::sub(1.0f, v);
+    const float x2 = ps2::mul(v, v);
+    const float q = ps2::vsqrt(one_minus);
+    const float x3 = ps2::mul(v, x2);
+    float acc = ps2::adda(ASIN_C0, 0.0f);
+    acc = ps2::madd(acc, v, ASIN_C1);
+    acc = ps2::madd(acc, x2, ASIN_C2);
+    const float poly = ps2::madd(acc, x3, ASIN_C3);
+    const float root = ps2::vout(0.0f + q);
+    return ps2::mul(sign, ps2::sub(HALF_PI, ps2::mul(poly, root)));
+}
+
+// cvt.s.w
+float int_to_float(int32_t v) { return static_cast<float>(v); }
+
+// --- vectors
+
+// vadd.xyz / vsub.xyz (w a's: the register `a` was loaded into)
+void vec3_add(Vec4& d, const Vec4& a, const Vec4& b) { d = Vec4{ps2::vadd(a.x, b.x), ps2::vadd(a.y, b.y), ps2::vadd(a.z, b.z), a.w}; }
+void vec3_sub(Vec4& d, const Vec4& a, const Vec4& b) { d = Vec4{ps2::vsub(a.x, b.x), ps2::vsub(a.y, b.y), ps2::vsub(a.z, b.z), a.w}; }
+// vmulx.xyz vf1, vf1, vf2 (w a's)
+void vec3_scale(Vec4& d, const Vec4& a, float s) { d = Vec4{ps2::vmul(a.x, s), ps2::vmul(a.y, s), ps2::vmul(a.z, s), a.w}; }
+
+namespace {
+// vmul.xyz ; vadday.x ACC = x + y ; vmaddz.x = ACC + 1 * z (the 1 from vaddw.xyz vf0, vf0)
+inline float dot3(const Vec4& a, const Vec4& b) {
+    const float x = ps2::vmul(a.x, b.x), y = ps2::vmul(a.y, b.y), z = ps2::vmul(a.z, b.z);
+    return ps2::vmadd(ps2::vadd(x, y), 1.0f, z);
+}
+}  // namespace
+
+float vec3_dot(const Vec4& a, const Vec4& b) { return dot3(a, b); }
+
+// the dot with itself ; vsqrt Q, vf1x ; vaddq.x vf1, vf0, Q
+float vec3_length(const Vec4& a) { return ps2::vout(0.0f + ps2::vsqrt(dot3(a, a))); }
+
+// the dot with itself ; a zero (+0, its bits) gives (0, 0, 0, a.w) ; vrsqrt Q = len / sqrt ; vmulq.xyz (w a's)
+void vec3_set_length(Vec4& d, const Vec4& a, float len) {
+    const float l2 = dot3(a, a);
+    if (std::bit_cast<uint32_t>(l2) == 0) {
+        d = Vec4{0.0f, 0.0f, 0.0f, a.w};
+        return;
+    }
+    const float q = ps2::vrsqrt(len, l2);
+    d = Vec4{ps2::vmul(a.x, q), ps2::vmul(a.y, q), ps2::vmul(a.z, q), a.w};
+}
+
+// --- matrices and quaternions
+
+// lq rows 0..2 ; row 3 = vf0 (0, 0, 0, 1)
+void mat3_copy_affine(Mat4& d, const Mat4& s) {
+    const Vec4 r0 = s.r[0], r1 = s.r[1], r2 = s.r[2];
+    d.r[0] = r0;
+    d.r[1] = r1;
+    d.r[2] = r2;
+    d.r[3] = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+}
+
+// lq / sq rows 0..2
+void mat3_copy(Mat4& d, const Mat4& s) {
+    const Vec4 r0 = s.r[0], r1 = s.r[1], r2 = s.r[2];
+    d.r[0] = r0;
+    d.r[1] = r1;
+    d.r[2] = r2;
+}
+
+// vmul.w vf3 = b.w a.w ; vmul.xyz vf4 = b a ; vmulw.xyz vf5 = b a.w ; vmulw.xyz vf6 = a b.w ; vopmula / vopmsub vf7 = a x b ;
+// vadday.x / vmaddz.x vf4.x = (x + y) + 1 z ; vadd.xyz vf8 = (vf5 + vf6) + vf7 ; vsubx.w vf8.w = vf3.w - vf4.x
+void quat_mul(Vec4& d, const Vec4& a, const Vec4& b) {
+    const float ww = ps2::vmul(b.w, a.w);
+    const float dot = ps2::vmadd(ps2::vadd(ps2::vmul(b.x, a.x), ps2::vmul(b.y, a.y)), 1.0f, ps2::vmul(b.z, a.z));
+    const Vec4 bw{ps2::vmul(b.x, a.w), ps2::vmul(b.y, a.w), ps2::vmul(b.z, a.w), 0.0f};
+    const Vec4 aw{ps2::vmul(a.x, b.w), ps2::vmul(a.y, b.w), ps2::vmul(a.z, b.w), 0.0f};
+    // OPMULA ACC = a.yzx * b.zxy ; OPMSUB vf7 = ACC - b.yzx * a.zxy
+    const Vec4 cr{ps2::vmsub(ps2::vmul(a.y, b.z), b.y, a.z), ps2::vmsub(ps2::vmul(a.z, b.x), b.z, a.x),
+                  ps2::vmsub(ps2::vmul(a.x, b.y), b.x, a.y), 0.0f};
+    d = Vec4{ps2::vadd(ps2::vadd(bw.x, aw.x), cr.x), ps2::vadd(ps2::vadd(bw.y, aw.y), cr.y), ps2::vadd(ps2::vadd(bw.z, aw.z), cr.z),
+             ps2::vsub(ww, dot)};
+}
+
+// --- trigonometry
+
+namespace {
+// VU0 micro program 0x192's body (0x190 adds pi/2 first): x folded into [-pi/2, pi/2] with MINI / MAX against pi - x and
+// -pi - x, then the odd polynomial of degree 9 (rac1's vu_sin_kernel)
+float vu_sin_kernel(float x) {
+    constexpr float VPI = f32(0x40490fda), VNPI = f32(0xc0490fda);
+    const float pi = 0.0f + VPI, npi = 0.0f + VNPI;
+    x = ps2::vmax(ps2::vmini(x, ps2::vout(pi - x)), ps2::vout(npi - x));
+    const float x2 = ps2::vout(x * x), x3 = ps2::vout(x * x2), x5 = ps2::vout(x3 * x2), x7 = ps2::vout(x5 * x2), x9 = ps2::vout(x7 * x2);
+    float acc = ps2::vout(x * 1.0f);
+    acc = ps2::vout(acc + ps2::vout(x3 * f32(0xbe2aaaa4)));
+    acc = ps2::vout(acc + ps2::vout(x5 * f32(0x3c08873e)));
+    acc = ps2::vout(acc + ps2::vout(x7 * f32(0xb94fb21d)));
+    return ps2::vout(acc + ps2::vout(x9 * f32(0x362e9c14)));
+}
+constexpr float VU_HALF_PI = f32(0x3fc90fda);
+}  // namespace
+
+float cos_vu(float a) { return vu_sin_kernel(a + VU_HALF_PI); }
+float sin_vu(float a) { return vu_sin_kernel(a); }
+
+// --- rac1's overlay helpers
+
+// The rotation rows 0..2 of m as a quaternion: by the trace when it is positive, else from the largest diagonal element
+// (i, then j and k after it, the table {1, 2, 0}); the FPU's add / sub / mul / div, sqrt_f.
+void mat_to_quat(Vec4& q, const Mat4& m) {
+    const float m00 = m.r[0].x, m11 = m.r[1].y, m22 = m.r[2].z;
+    const float tr = ps2::add(ps2::add(m00, m11), m22);
+    if (0.0f < tr) {
+        const float s = sqrt_f(ps2::add(tr, 1.0f));
+        q.w = ps2::mul(s, 0.5f);
+        const float k = ps2::div(0.5f, s);
+        q.x = ps2::mul(ps2::sub(m.r[2].y, m.r[1].z), k);
+        q.y = ps2::mul(ps2::sub(m.r[0].z, m.r[2].x), k);
+        q.z = ps2::mul(ps2::sub(m.r[1].x, m.r[0].y), k);
+        return;
+    }
+    const float a[9] = {m00, m.r[0].y, m.r[0].z, m.r[1].x, m11, m.r[1].z, m.r[2].x, m.r[2].y, m22};  // 3x3, stride 3
+    static constexpr int32_t next[3] = {1, 2, 0};
+    int32_t i = (m00 < m11) ? 1 : 0;
+    if (a[i * 4] < m22) i = 2;
+    const int32_t j = next[i], k = next[j];
+    float* out = &q.x;
+    const float s = sqrt_f(ps2::add(ps2::sub(a[i * 4], ps2::add(a[j * 4], a[k * 4])), 1.0f));
+    out[i] = ps2::mul(s, 0.5f);
+    const float h = (s == 0.0f) ? s : ps2::div(0.5f, s);
+    const float w = ps2::mul(ps2::sub(a[k * 3 + j], a[j * 3 + k]), h);
+    const float vj = ps2::mul(ps2::add(a[j * 3 + i], a[i * 3 + j]), h);
+    const float vk = ps2::mul(ps2::add(a[k * 3 + i], a[i * 3 + k]), h);
+    q.w = w;
+    out[j] = vj;
+    out[k] = vk;
+}
+
+// h = angle * 0.5 ; q.xyz = axis * sin_vu(h) (w axis's) ; q.w = cos_vu(h)
+void quat_axis_angle(Vec4& q, const Vec4& axis, float angle) {
+    const float h = ps2::mul(angle, 0.5f);
+    vec3_scale(q, axis, sin_vu(h));
+    q.w = cos_vu(h);
+}
+
+// c = q's conjugate (xyz * -1, w q's) ; p = v with w 0 ; d = (q p) c
+void quat_rotate(Vec4& d, const Vec4& v, const Vec4& q) {
+    Vec4 c;
+    vec3_scale(c, q, -1.0f);
+    c.w = q.w;
+    Vec4 p = v;
+    p.w = 0.0f;
+    Vec4 t;
+    quat_mul(t, q, p);
+    quat_mul(d, t, c);
+}
+
+// v rotated by angle about axis (normalised first); a copy of v when |angle| < 1e-5
+void vec_rotate_axis(Vec4& d, const Vec4& v, const Vec4& axis, float angle) {
+    if (abs_f(angle) < f32(0x3727c5acu)) {
+        d = v;
+        return;
+    }
+    Vec4 q;
+    vec3_set_length(q, axis, 1.0f);
+    quat_axis_angle(q, q, angle);
+    quat_rotate(d, v, q);
 }
 
 }  // namespace rac2::game

@@ -77,16 +77,27 @@ struct CameraGlobals {
     int16_t transition_mode;   // +0x290 the transition: mode (rac1 +0x270; L1 0x1b9610, camera_trans_start_from_end)
     uint8_t transition_state;  // +0x292 its state (lbu 0x2(a2))
     uint8_t transition_kind;   // +0x293 its kind
-    uint8_t pad_294[0x14];
+    // (the transition's words below: rac1's 0x166f00 .. 0x166fd0 at +0x2a0 .. +0x370, the same order; L1 0x1b9620 ..)
+    uint8_t pad_294[0xc];
+    float f_166f00;            // +0x2a0 the blend's rotation parameter (0 .. 1)
+    float f_166f04;            // +0x2a4 its speed
     float f_166f08;            // +0x2a8 the blend's speed (rac1 0x166f08: +0x288; camera_switch: swc1 0x2a8)
-    uint8_t pad_2ac[0x8];
+    float f_166f0c;            // +0x2ac the blend's position parameter (0 .. 1)
+    float f_166f10;            // +0x2b0 its speed
     float f_166f14;            // +0x2b4 the same, the second (rac1 0x166f14: +0x294)
-    uint8_t pad_2b8[0x28];
+    uint8_t pad_2b8[0x8];
+    float v_166f20[4];         // +0x2c0 the blend's start rotation (a quaternion)
+    float v_166f30[4];         // +0x2d0 the blend's start position
     float v_166f40[4];         // +0x2e0 the blend start's position (rac1 0x166f40: +0x50 of the transition)
     float v_166f50[4];         // +0x2f0 the blend start's rotation (rac1 0x166f50: +0x60)
-    uint8_t pad_300[0x14];
+    float f_166f60[3];         // +0x300 the orbit's angles and distance (camera_angles' out)
+    int32_t f_166f6c;          // +0x30c the orbit's frames
+    float f_166f70;            // +0x310 1 / frames
     uint32_t f_166f74;         // +0x314 the blend's frames for kind 5 (rac1 0x166f74: +0x2f4; camera_switch: sw 0x314(s1))
-    uint8_t pad_318[0x38];
+    uint8_t pad_318[0x8];
+    float v_166f80[4];         // +0x320 the hero's row 0 at the transition's start
+    float v_166f90[4];         // +0x330 his row 2
+    float v_166fa0[4];         // +0x340 the orbit's start rotation (a quaternion)
     float v_166fb0[4];         // +0x350 the transition end's position (rac1 0x166fb0: +0xc0)
     float v_166fc0[4];         // +0x360 the transition end's rotation (rac1 0x166fc0: +0xd0)
     uint8_t pad_370[0x94];
@@ -105,6 +116,12 @@ static_assert(offsetof(CameraGlobals, transition_kind) == 0x293);
 static_assert(offsetof(CameraGlobals, v_166f40) == 0x2e0);
 static_assert(offsetof(CameraGlobals, v_166f50) == 0x2f0);
 static_assert(offsetof(CameraGlobals, v_166fb0) == 0x350);
+static_assert(offsetof(CameraGlobals, f_166f00) == 0x2a0);
+static_assert(offsetof(CameraGlobals, v_166f20) == 0x2c0);
+static_assert(offsetof(CameraGlobals, f_166f60) == 0x300);
+static_assert(offsetof(CameraGlobals, f_166f6c) == 0x30c);
+static_assert(offsetof(CameraGlobals, v_166f80) == 0x320);
+static_assert(offsetof(CameraGlobals, v_166fa0) == 0x340);
 static_assert(offsetof(CameraGlobals, v_166fc0) == 0x360);
 
 namespace cam_detail {
@@ -285,6 +302,19 @@ struct CameraSystemView {
     static constexpr CamScalar<int16_t, cam_detail::kGlobals> transition_mode{offsetof(CameraGlobals, transition_mode)};
     static constexpr CamScalar<uint8_t, cam_detail::kGlobals> transition_state{offsetof(CameraGlobals, transition_state)};
     static constexpr CamScalar<uint8_t, cam_detail::kGlobals> transition_kind{offsetof(CameraGlobals, transition_kind)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f00{offsetof(CameraGlobals, f_166f00)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f04{offsetof(CameraGlobals, f_166f04)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f0c{offsetof(CameraGlobals, f_166f0c)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f10{offsetof(CameraGlobals, f_166f10)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166f20{offsetof(CameraGlobals, v_166f20)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166f30{offsetof(CameraGlobals, v_166f30)};
+    // the orbit's angles and distance: three floats (a vector's x, y, z: its w is f_166f6c)
+    static constexpr CamVec4<cam_detail::kGlobals> f_166f60{offsetof(CameraGlobals, f_166f60)};
+    static constexpr CamScalar<int32_t, cam_detail::kGlobals> f_166f6c{offsetof(CameraGlobals, f_166f6c)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> f_166f70{offsetof(CameraGlobals, f_166f70)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166f80{offsetof(CameraGlobals, v_166f80)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166f90{offsetof(CameraGlobals, v_166f90)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_166fa0{offsetof(CameraGlobals, v_166fa0)};
     static constexpr CamVec4<cam_detail::kGlobals> v_166f40{offsetof(CameraGlobals, v_166f40)};
     static constexpr CamVec4<cam_detail::kGlobals> v_166f50{offsetof(CameraGlobals, v_166f50)};
     static constexpr CamVec4<cam_detail::kGlobals> v_166fb0{offsetof(CameraGlobals, v_166fb0)};

@@ -57,6 +57,9 @@ struct HeroView {
     static constexpr HeroScalar<int32_t> word_570{0x640};
     // rac1's +0x2284 (role unknown; the camera type id he asks for): RAC2's +0x24a0 (camera_accept's 0x24a0(a2))
     static constexpr HeroScalar<int32_t> word_2284{0x24a0};
+    // his moby (rac1's +0x2080, whose matrix rows +0xc0 .. +0xe0 hero_rows reads): RAC2's +0x2290 (camera_trans_hero_angles'
+    // lw a1, 0x2290(s2), s2 the block)
+    static constexpr HeroScalar<uint32_t> moby{0x2290};
     // rac1's +0x140 (role unknown): RAC2's +0x150 (camera_trans_end_from_start's lui 0x19 / -0x6090, L1 0x189f70; xmatch maps
     // rac1's 0x13f490 to it, 7 / 9 votes)
     static constexpr HeroVec4 vec_140{0x150};

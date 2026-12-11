@@ -20,6 +20,9 @@ void camera_marker_update(uint32_t cam);                                        
 int32_t camera_accept(uint32_t cam, uint32_t cur);                                        // orig: L1:0x002cd810 (rac1 0x001eb810)
 int32_t camera_select();                                                                  // orig: L1:0x002cda20 (rac1 0x001eba20)
 void camera_switch(uint32_t cam);                                                         // orig: L1:0x002cd570 (rac1 0x001eb510)
+void camera_angles(uint32_t out, const Vec4& a, const Vec4& b, const Vec4& x, const Vec4& y, const Vec4& z);  // orig: L1:0x002cdb30 (rac1 0x001ebb30)
+void camera_trans_hero_angles();                                                          // orig: L1:0x002cdd28 (rac1 0x001ebd10)
+void camera_trans_begin(uint32_t old);                                                    // orig: L1:0x002cdeb8 (rac1 0x001ebea0)
 void camera_trans_end_from_start();                                                       // orig: L1:0x002cde08 (rac1 0x001ebdf0)
 
 }  // namespace rac2::game

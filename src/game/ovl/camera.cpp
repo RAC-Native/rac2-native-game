@@ -14,6 +14,7 @@
 #include "game/hero/hero.h"
 #include "game/image_table.h"
 #include "game/level/level_data.h"
+#include "game/math/vecmath.h"
 #include "game/ovl/ovl.h"
 #include "game/ovl/ovl_common.h"
 #include "game/ports.h"
@@ -46,8 +47,6 @@ uint32_t type_fn(uint32_t cam, uint32_t col) {
     const int32_t off = camera_at(cam).type_row * 0x14 + static_cast<int32_t>(col);
     return lwu(types_base() + static_cast<uint32_t>(off));
 }
-// orig: (helper) abs.s (L1 0x2e33e0: `jr ra; abs.s f0, f12`)
-float abs_f(float x) { return std::bit_cast<float>(std::bit_cast<uint32_t>(x) & 0x7fffffffu); }
 
 // orig: (helper) jalr to a camera type function (rac1's camera_type_call): the generated code's (or its port's), through
 // the dispatch, with $a0 = cam, $a1 = other (RAC2's init / exit leave cam there, `move a1, a0`: the oracle shows the type
@@ -135,9 +134,20 @@ constexpr bool switch_copy_starts_transition() { return false; }
 // rac1 moves the view to the new camera unless 0x16c06c is set; RAC2 always does
 constexpr bool switch_moves_view() { return true; }
 
-// orig: (helper) out = a + b, x / y / z, w a's (rac1's vec3_add over host references): RAC2's libvu0 copy (L1 0x2e3470, its
-// port in math/vu0_helpers.cpp) on their EE addresses, as the original calls it (a0 out, a1 a, a2 b)
-void vec3_add(Vec4& out, const Vec4& a, const Vec4& b) { ee_call(image_row("camera").f.vec3_add, ee_of(&out), ee_of(&a), ee_of(&b), 3); }
+// rac1 scales the orbit's frames by the frame rate (frame_scale_i, 0x1fef20); RAC2 takes them as counted (trans_begin's
+// int_to_float of the count, L1 0x2ce0c0: RAC2's library has no frame_scale_i)
+int32_t trans_frames(int32_t n) { return n; }
+
+// orig: (helper) the host reference of a vector / matrix in EE memory at EE address a (rac1's V() / M())
+Vec4& V(uint32_t a) { return *reinterpret_cast<Vec4*>(ee_detail::g_ram + a); }
+Mat4& M(uint32_t a) { return *reinterpret_cast<Mat4*>(ee_detail::g_ram + a); }
+// orig: (helper) the three unit rows of the hero's moby's matrix (his moby +0xc0 .. +0xe0; rac1's hero_rows)
+void hero_rows(Vec4& r0, Vec4& r1, Vec4& r2) {
+    const uint32_t m = hero_view().moby;
+    vec3_set_length(r0, V(m + 0xc0), 1.0f);
+    vec3_set_length(r1, V(m + 0xd0), 1.0f);
+    vec3_set_length(r2, V(m + 0xe0), 1.0f);
+}
 
 // --- the bodies: rac1's ------------------------------------------------------------------------------------------------
 // camera_spring's body over the velocity at EE address `vel`
@@ -341,6 +351,102 @@ void camera_trans_start_from_end() {
     camera_view().v_166f50.copy_from(camera_view().v_166fc0);
 }
 
+// orig: L1:0x002cdb30 (rac1 0x001ebb30) — the two angles and distance of a - b in the frame (x, y, z): out = {yaw
+// about z from x (signed by y), pitch from the z axis plane, distance}.
+void camera_angles_v(float* out, const Vec4& a, const Vec4& b, const Vec4& x, const Vec4& y, const Vec4& z) {
+    Vec4 d, pz, flat, unit, rot;
+    vec3_sub(d, a, b);
+    vec3_set_length(pz, z, vec3_dot(d, z));
+    vec3_sub(flat, d, pz);
+    float dot = vec3_dot(x, flat);
+    float len = vec3_length(flat);
+    if (len == 0.0f) len = fpu::u2f(0x38d1b717u);
+    float yaw = fpu::sub(fpu::u2f(0x3fc90fdbu), asin_f(fpu::div(dot, len)));
+    vec3_set_length(unit, flat, 1.0f);
+    if (vec3_dot(y, unit) < 0.0f) yaw = -yaw;
+    out[0] = yaw;
+    vec_rotate_axis(rot, x, z, yaw);
+    dot = vec3_dot(rot, d);
+    len = vec3_length(d);
+    if (len == 0.0f) len = fpu::u2f(0x38d1b717u);
+    const float p = fpu::sub(fpu::u2f(0x3fc90fdbu), asin_f(fpu::div(dot, len)));
+    vec3_set_length(unit, d, 1.0f);
+    out[1] = vec3_dot(z, unit) < 0.0f ? p : -p;
+    out[2] = vec3_length(d);
+}
+// orig: L1:0x002cdb30 (EE-address form: out at an EE address, as the original's callers hand it)
+void camera_angles(uint32_t out, const Vec4& a, const Vec4& b, const Vec4& x, const Vec4& y, const Vec4& z) {
+    camera_angles_v(reinterpret_cast<float*>(ee_detail::g_ram + out), a, b, x, y, z);
+}
+
+// orig: (helper) the quaternion of the matrix at EE address m (its rows 0..2; rac1's mat_to_quat_at_v, RAC2's L1 0x314cb0):
+// copied with row 3 set, the quaternion of the copy, the copy's rows 0..2 written back
+void mat_to_quat_at_v(Vec4& q, uint32_t m) {
+    Mat4 t;
+    mat3_copy_affine(t, M(m));
+    mat_to_quat(q, t);
+    mat3_copy(M(m), t);
+}
+
+// orig: L1:0x002cdd28 (rac1 0x001ebd10) — the hero-relative angles of the transition end (v_166fb0) into f_166f60.
+void camera_trans_hero_angles() {
+    Vec4 r0, r1, r2;
+    hero_rows(r0, r1, r2);
+    camera_view().v_166f80.ref() = r0;
+    camera_view().v_166f90.ref() = r2;
+    camera_angles(camera_view().f_166f60.ee_addr(), camera_view().v_166fb0.ref(), hero_view().pos.ref(), r0, r1, r2);
+    camera_view().v_166fa0.copy_from(camera_view().v_166fc0);
+}
+
+// orig: L1:0x002cdeb8 (rac1 0x001ebea0) — start a transition from camera `old` (mode 1: fresh, 2: interrupted).
+void camera_trans_begin(uint32_t old) {
+    if (camera_view().transition_mode == 1) {
+        const int32_t kind = camera_view().transition_kind;
+        if (kind == 0) {
+            camera_view().v_166f40.copy_from_ee(camera_at(old).position.ee_addr());
+            mat_to_quat_at_v(camera_view().v_166f50.ref(), old);
+        } else if (kind == 2) {
+            camera_view().v_166fb0.copy_from_ee(camera_at(old).position.ee_addr());
+            mat_to_quat_at_v(camera_view().v_166fc0.ref(), old);
+            camera_trans_hero_angles();
+        } else {
+            Vec4 r0, r1, r2;
+            hero_rows(r0, r1, r2);
+            camera_angles(camera_view().f_166f60.ee_addr(), camera_at(old).position.ref(), camera_view().active_camera().position.ref(), r0, r1, r2);
+            mat_to_quat_at_v(camera_view().v_166fa0.ref(), old);
+            camera_view().v_166fc0.copy_from(camera_view().v_166fa0);
+        }
+    } else {
+        const int32_t kind = camera_view().transition_kind;
+        if (kind == 2) {
+            camera_trans_end_from_start();
+            camera_trans_hero_angles();
+        } else if (kind == 1) {
+            camera_trans_end_from_start();
+            camera_view().v_166fa0.copy_from(camera_view().v_166fc0);
+        } else if (kind == 0) {
+            camera_trans_start_from_end();
+        }
+    }
+    const uint32_t kind = camera_view().transition_kind;
+    camera_view().transition_mode = 3;
+    camera_view().transition_state = kind;
+    if (kind == 0) {
+        camera_view().f_166f0c = 0;
+        camera_view().f_166f10 = camera_view().f_166f14;
+        camera_view().v_166f30.copy_from(camera_view().v_166f40);
+        camera_view().f_166f00 = 0;
+        camera_view().f_166f04 = camera_view().f_166f08;
+        camera_view().v_166f20.copy_from(camera_view().v_166f50);
+        return;
+    }
+    const int32_t n = static_cast<int32_t>(camera_view().f_166f74) + 1;
+    camera_view().f_166f74 = static_cast<uint32_t>(n);
+    const int32_t frames = trans_frames(n);
+    camera_view().f_166f6c = frames;
+    camera_view().f_166f70 = fpu::div(1.0f, int_to_float(frames));
+}
+
 // orig: L1:0x002cf518 (rac1 0x001ed230) — the row of the type table with id `type` (the end row if none).
 int32_t camera_type_row(int32_t type) {
     int32_t i = 0;
@@ -386,6 +492,18 @@ void camera_trans_end_from_start_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_trans_end_from_start();
 }
+void camera_angles_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_angles(c.r32(4), V(c.r32(5)), V(c.r32(6)), V(c.r32(7)), V(c.r32(8)), V(c.r32(9)));
+}
+void camera_trans_hero_angles_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_trans_hero_angles();
+}
+void camera_trans_begin_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_trans_begin(c.r32(4));
+}
 void camera_accept_port(rc::Ctx& c) {
     CtxScope s(c);
     c.set32(2, camera_accept(c.r32(4), c.r32(5)));
@@ -415,6 +533,9 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_marker_update; }, camera_marker_update_port, "camera_marker_update", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_trans_end_from_start; }, camera_trans_end_from_start_port, "camera_trans_end_from_start",
                     Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_angles; }, camera_angles_port, "camera_angles", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_trans_hero_angles; }, camera_trans_hero_angles_port, "camera_trans_hero_angles", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_trans_begin; }, camera_trans_begin_port, "camera_trans_begin", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_accept; }, camera_accept_port, "camera_accept", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);

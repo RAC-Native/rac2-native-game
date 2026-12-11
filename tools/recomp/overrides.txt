@@ -1993,6 +1993,62 @@ level23 0x002e2b88  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/ca
 level24 0x002d7270  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
 level25 0x002eb370  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
 level26 0x002d88f0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+front 0x00270b58  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level00 0x002d8360  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level01 0x002cdb30  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level02 0x002db830  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level03 0x002d8ea0  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level04 0x002f8bb8  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level05 0x002f0b00  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level06 0x00317a48  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level07 0x002ce378  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level08 0x002e41b0  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level09 0x002d4470  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level10 0x002f3000  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level11 0x002ea1c0  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level12 0x002dba78  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level13 0x002e2e50  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level14 0x002dfc60  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level15 0x002f1100  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level16 0x002d15e8  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level17 0x002d9420  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level18 0x002f2c10  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level19 0x002d5e08  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level20 0x002ec368  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level21 0x002df218  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level22 0x002de5b8  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level23 0x002e2c98  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level24 0x002d7380  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level25 0x002eb480  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level26 0x002d8a00  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+front 0x00270d50  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level00 0x002d8558  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level01 0x002cdd28  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level02 0x002dba28  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level03 0x002d9098  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level04 0x002f8db0  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level05 0x002f0cf8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level06 0x00317c40  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level07 0x002ce570  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level08 0x002e43a8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level09 0x002d4668  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level10 0x002f31f8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level11 0x002ea3b8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level12 0x002dbc70  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level13 0x002e3048  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level14 0x002dfe58  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level15 0x002f12f8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level16 0x002d17e0  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level17 0x002d9618  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level18 0x002f2e08  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level19 0x002d6000  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level20 0x002ec560  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level21 0x002df410  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level22 0x002de7b0  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level23 0x002e2e90  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level24 0x002d7578  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level25 0x002eb678  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level26 0x002d8bf8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
 front 0x00270e30  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
 level00 0x002d8638  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
 level01 0x002cde08  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
@@ -2049,6 +2105,34 @@ level23 0x002e2fe8  # the camera transition's blend start (rac1 0x1ebe68): src/g
 level24 0x002d76d0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
 level25 0x002eb7d0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
 level26 0x002d8d50  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+front 0x00270ee0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level00 0x002d86e8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level01 0x002cdeb8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level02 0x002dbbb8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level03 0x002d9228  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level04 0x002f8f40  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level05 0x002f0e88  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level06 0x00317dd0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level07 0x002ce700  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level08 0x002e4538  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level09 0x002d47f8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level10 0x002f3388  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level11 0x002ea548  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level12 0x002dbe00  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level13 0x002e31d8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level14 0x002dffe8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level15 0x002f1488  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level16 0x002d1970  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level17 0x002d97a8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level18 0x002f2f98  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level19 0x002d6190  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level20 0x002ec6f0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level21 0x002df5a0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level22 0x002de940  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level23 0x002e3020  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level24 0x002d7708  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level25 0x002eb808  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level26 0x002d8d88  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
 level00 0x002d9d48  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
 level01 0x002cf518  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
 level02 0x002dd260  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp

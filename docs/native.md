@@ -145,6 +145,22 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    only reached from `camera_select` (no direct case); `camera_select` matches 585 / 1000 on level 5 and 0 / 1000 on level 1,
    the active camera's rotation rows after its type's update; the generated `camera_select` in the port's place differs
    the same way on level 1, word for word (the type updates, generated code, under the interpreter).
+   The fifth lot's first half (5a) is the math layer and the transition's start. `math/vecmath.{h,cpp}` are rac1's vecmath
+   helpers as host functions with rac1's names (`vec3_sub`, `vec3_dot`, `vec3_length`, `vec3_set_length`, `asin_f`,
+   `vec_rotate_axis`, `mat_to_quat`, `quat_axis_angle`, `sin_vu` / `cos_vu`, ...), on `math/ps2_arith.h`'s explicit PS2
+   arithmetic (the EE FPU's rounding toward zero and its round-to-nearest DIV / SQRT, VU0's clamps). They depend on nothing
+   of RAC2's but `Vec4` (the runtime's `vu0.h`): **a lift candidate for rac-engine's shared game code (stage D)** as they are.
+   `asin_f` follows RAC2's own sequence (L1 0x2e3a78: its four coefficients gp-0x2930, the same in all 28 images); the old
+   `vec3_set_length` port (`math/vecmath_port.cpp`) is now a `Ctx` adapter over the host body. The camera's
+   `camera_angles`, `camera_trans_hero_angles` and `camera_trans_begin` are rac1's bodies with one hook, `trans_frames(n)`:
+   rac1 scales the orbit's frames by the frame rate (`frame_scale_i`), RAC2 takes the count as is (`1 / int_to_float(n)`);
+   the transition's words are named in `CameraGlobals` (+0x2a0 .. +0x340, rac1's 0x166f00 .. 0x166fa0 in the same order)
+   and the hero's moby is `hero_view().moby` (+0x2290). No scripted run starts a transition (RAC2's switch never does on
+   levels 1, 2, 3, 5, 7, 11, 22), so they were checked on level 1 with a temporary switch forcing modes 1 / 2 with kinds 0 .. 2
+   every 97 frames: `camera_trans_begin` matches 2 / 6 and 4 / 6, `camera_angles` 0 / 6, each case one word, the pitch
+   (`out[1]`, the transition's +0x304); the generated `camera_angles` in the port's place differs the same way, word for word
+   (the interpreter's), and the port's `vec3_dot`, `vec3_length`, `asin_f`, `sin_vu`, `cos_vu`, `vec_rotate_axis` and
+   `vec3_set_length` match the generated ones on those cases' inputs. `vec3_set_length` alone: L5 / L1 1000/1000.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -176,6 +192,10 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_switch` | 0x2cd570 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_switch` | oracle L5 0/1 (the generated code the same, see above); not called on L22 / L1 / L7 / L2 / L3 / L4 |
 | `ovl/camera.cpp:camera_marker_update` | 0x2cd4c8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_marker_update` | oracle L22 302/303, L1 248/249 (the spawn: the generated code the same, see above) |
 | `ovl/camera.cpp:camera_trans_end_from_start` | 0x2cde08 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_end_from_start` | unproved: no call on L22 / L1 |
+| `ovl/camera.cpp:camera_angles` | 0x2cdb30 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_angles` | forced transitions (see above): L1 0/6, the pitch word (the generated code the same) |
+| `ovl/camera.cpp:camera_trans_hero_angles` | 0x2cdd28 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_hero_angles` (the hero's moby +0x2290) | through camera_trans_begin only (kind 2) |
+| `ovl/camera.cpp:camera_trans_begin` | 0x2cdeb8 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_begin` (hook `trans_frames`: RAC2 has no frame_scale_i) | forced transitions: L1 mode 1 2/6, mode 2 4/6, the pitch word only (camera_angles') |
+| `math/vecmath.cpp` (rac1's names) | callees: vec3_sub 0x2e34a0, vec3_dot 0x2e3560, vec3_length 0x2e35a0, vec3_set_length 0x2e3738, asin_f 0x2e3a78, vec_rotate_axis 0x316820, mat_to_quat_at 0x314cb0 | rac1 dad0add0 `src/game/math/vecmath.cpp` (asin_f: RAC2's sequence) | against the generated ones on the forced cases' inputs, bit for bit; vec3_set_length oracle L5 / L1 1000/1000 |
 | `ovl/camera.cpp:camera_type_row` | 0x2cf518 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_row` (without rac1's level cache) | oracle L22 8/8, L1 9/9, L7 16/16 |
 
 ## Asked of the engine
