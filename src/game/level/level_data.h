@@ -19,6 +19,10 @@ namespace rac2::game::lvd {
 
 // ---- level cameras
 
+// orig: (host) the number of level cameras (L1 0x1b1f08; rac1 0x15ef54)
+inline int32_t camera_count() { return rc::rd<int32_t>(image_row("lvd").g.level_camera_count); }
+// orig: (host) a level camera entry's halfword at EE address `a` (rac1's read API: the EE halfword here)
+inline uint16_t camera_u16(uint32_t a) { return rc::rd<uint16_t>(a); }
 // orig: (host) the EE address of level camera `i`'s 0x20-byte entry (*0x1b1f04; rac1 *0x15ef50)
 inline uint32_t camera(int32_t i) { return rc::rd<uint32_t>(image_row("lvd").g.level_cameras) + static_cast<uint32_t>(i) * 0x20; }
 // orig: (host) the EE address of the data block of the level camera whose entry is at `c` (its +0x1c)

@@ -92,6 +92,7 @@ int32_t timer_tick_i32(int32_t& t) {
 void vec3_add(Vec4& d, const Vec4& a, const Vec4& b) { d = Vec4{ps2::vadd(a.x, b.x), ps2::vadd(a.y, b.y), ps2::vadd(a.z, b.z), a.w}; }
 void vec3_sub(Vec4& d, const Vec4& a, const Vec4& b) { d = Vec4{ps2::vsub(a.x, b.x), ps2::vsub(a.y, b.y), ps2::vsub(a.z, b.z), a.w}; }
 // vmulx.xyz vf1, vf1, vf2 (w a's)
+void vec_clear(Vec4& d) { d = Vec4{0.0f, 0.0f, 0.0f, 0.0f}; }
 void vec3_scale(Vec4& d, const Vec4& a, float s) { d = Vec4{ps2::vmul(a.x, s), ps2::vmul(a.y, s), ps2::vmul(a.z, s), a.w}; }
 
 namespace {

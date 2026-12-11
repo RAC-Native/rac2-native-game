@@ -156,6 +156,26 @@ void track_hero_platform() {}
 // the block; RAC2's code only, through the dispatch, $a0 the active camera as the original leaves it)
 void select_first_camera_set(uint32_t cam) { camera_at(cam).switch_state = 0; }
 void select_first_before_init() { camera_view().frames = 0; }
+// RAC2's camera_init where it is not rac1's (L1 0x2cf650 against rac1 0x1ed358):
+// rac1's 0x15ef40 (0.75; role unknown) is RAC2's gp-0x66f0, 0.85 (0x3f59999a)
+void init_word_15ef40() { fpu::swc1(image_row("camera").g.camera_word_15ef40, fpu::u2f(0x3f59999au)); }
+// after the records' flags: RAC2 calls L1 0x2cc838 (32 bytes cleared 0x40 apart, gp+0x2f54 = -1) and its projection reset
+// (camera_fov_reset), both through the dispatch
+void init_after_records() {
+    ee_call(image_row("camera").f.sub_002cc838, camera_view().active, 0, 0, 1);
+    ee_call(image_row("camera").f.camera_fov_reset, camera_view().active, 0, 0, 1);
+}
+// after the transition's mode: RAC2 clears the block's +0x3c0 (sq zero)
+void init_clear_3c0() { rc::wr128(camera_view().v_3c0.ee_addr(), u128{}); }
+// rac1 then sets its platform words (0x166ed8 / 0x166ee0 / 0x166ee4 / 0x166eec cleared, 0x166ee8 the hero's z); RAC2 has no
+// platform words: it clears +0x284 / +0x288 there
+void init_platform_words(float z) {
+    (void)z;
+    camera_view().w_284 = 0;
+    camera_view().w_288 = 0;
+}
+// rac1 lists the level's cameras in its trace (cam_trace_list, rac1's own); RAC2: nothing
+void cam_trace_list() {}
 void select_first_end() { ee_call(image_row("camera").f.camera_fov_reset, camera_view().active, 0, 0, 1); }
 
 // orig: (helper) the host reference of a vector / matrix in EE memory at EE address a (rac1's V() / M())
@@ -691,6 +711,66 @@ void camera_select_first() {
     select_first_end();
 }
 
+// orig: L1:0x002cf650 (rac1 0x001ed358) — the level's cameras set up: the flags and the hero's tracking reset, each level
+// camera's record filled from its entry, then the first camera selected.
+void camera_init() {
+    camera_view().frames = 0;
+    init_word_15ef40();
+    camera_view().underwater = 0;
+    camera_view().callback_count = 0;
+    for (uint32_t i = 0; i < 48; ++i) {
+        camera_view().cameras[i].active = 0;
+        camera_view().live[i] = 0;
+    }
+    init_after_records();
+    camera_view().previous = 0;
+    camera_view().transition_mode = 0;
+    init_clear_3c0();
+    vec3_set_length(camera_view().axis.ref(), V(hero_view().moby + 0xe0), 1.0f);
+    camera_view().facing.copy_from(camera_view().axis);
+    camera_view().v_166e50.copy_from(camera_view().axis);
+    vec_clear(camera_view().v_166e60.ref());
+    camera_view().v_166e70.copy_from_ee(hero_view().pos.ee_addr());
+    const float z = hero_view().pos.z, g = hero_view().rot.z;
+    camera_view().hero_headings[0u] = g;
+    camera_view().f_166ed4 = 0;
+    camera_view().f_166edc = 0;
+    camera_view().f_166ed0 = 0;
+    init_platform_words(z);
+    camera_view().hero_headings[4u] = g;
+    camera_view().hero_headings[3u] = g;
+    camera_view().hero_headings[2u] = g;
+    camera_view().hero_headings[1u] = g;
+    for (int32_t i = 0; i < lvd::camera_count(); ++i) {
+        const uint32_t cam = camera_view().cameras[i].ee_addr();
+        const uint32_t e = lvd::camera(i);
+        const uint32_t data = lvd::camera_data_of(e);
+        camera_at(cam).level_index = static_cast<int16_t>(i);
+        sw(data + 4, cam);
+        camera_at(cam).active = 0;
+        camera_at(cam).f_89 = 0;
+        camera_at(cam).f_8a = 0;
+        camera_at(cam).f_82 = static_cast<int16_t>(0xffff);
+        camera_at(cam).f_80 = static_cast<int16_t>(0xffff);
+        camera_at(cam).switch_state = 0;
+        camera_at(cam).request = 0;
+        camera_at(cam).blend_speed = -1.0f;
+        camera_at(cam).priority = lbu(data + 0x1c);
+        camera_at(cam).trigger = lbu(data + 0x1f);
+        const uint16_t type = lvd::camera_u16(e + 0xc);
+        camera_view().live[i] = 1;
+        camera_at(cam).type = static_cast<int16_t>(type);
+        camera_at(cam).type_row = static_cast<int16_t>(camera_type_row(static_cast<int16_t>(type)));
+    }
+    camera_select_first();
+    cam_trace_list();
+    camera_view().transition_mode = 0;
+    camera_view().rows.r3.x.set_as<uint32_t>(0);
+    camera_view().follow_hook = 0;
+    camera_view().rows.r3.w.set_as<uint32_t>(0);
+    camera_view().rows.r3.y.set_as<uint32_t>(0);
+}
+
 // orig: L1:0x002cf518 (rac1 0x001ed230) — the row of the type table with id `type` (the end row if none).
 int32_t camera_type_row(int32_t type) {
     int32_t i = 0;
@@ -776,6 +856,10 @@ void camera_track_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_track();
 }
+void camera_init_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_init();
+}
 void camera_select_first_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_select_first();
@@ -807,6 +891,7 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_track; }, camera_track_port, "camera_track", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_init; }, camera_init_port, "camera_init", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_select_first; }, camera_select_first_port, "camera_select_first", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_type_row; }, camera_type_row_port, "camera_type_row", Ret::Int);  // (not the front end's)
 }

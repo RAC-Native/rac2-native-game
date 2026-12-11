@@ -35,6 +35,7 @@ int32_t timer_tick_i32(int32_t& t);    // orig: L1:0x002e30e0 (rac1 0x001fef68):
 // --- vectors (x, y, z; w the first operand's unless said)
 void vec3_add(Vec4& d, const Vec4& a, const Vec4& b);     // orig: L1:0x002e3470 (rac1 0x001ff278)
 void vec3_sub(Vec4& d, const Vec4& a, const Vec4& b);     // orig: L1:0x002e34a0 (rac1 0x001ff2a8)
+void vec_clear(Vec4& d);                                  // orig: L1:0x002e3438 (rac1 0x001ff260)
 void vec3_scale(Vec4& d, const Vec4& a, float s);         // orig: L1:0x002e34e0 (rac1 0x001ff300)
 float vec3_dot(const Vec4& a, const Vec4& b);             // orig: L1:0x002e3560 (rac1 0x001ff398)
 void vec3_cross_ba(Vec4& d, const Vec4& a, const Vec4& b);  // orig: L1:0x002e3588 (rac1 0x001ff3c0): b x a, w 0 (see the body)

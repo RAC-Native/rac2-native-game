@@ -2299,3 +2299,30 @@ level23 0x002e46d0  # the level's first camera (rac1 0x1ed280): src/game/ovl/cam
 level24 0x002d8db8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
 level25 0x002eceb8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
 level26 0x002da438  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level00 0x002d9e80  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level01 0x002cf650  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level02 0x002dd398  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level03 0x002daa08  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level04 0x002fa6d8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level05 0x002f2620  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level06 0x00319568  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level07 0x002cfee0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level08 0x002e5cd0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level09 0x002d5f90  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level10 0x002f4b20  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level11 0x002ebce0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level12 0x002dd598  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level13 0x002e4970  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level14 0x002e1780  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level15 0x002f2c20  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level16 0x002d3160  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level17 0x002daf40  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level18 0x002f4730  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level19 0x002d7928  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level20 0x002ede88  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level21 0x002e0d38  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level22 0x002e00d8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level23 0x002e47b8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level24 0x002d8ea0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level25 0x002ecfa0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level26 0x002da520  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp

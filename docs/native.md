@@ -186,6 +186,14 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    `camera_select_first` on level 1 differs in four words, the camera's rows' w lanes (its type's init, as above, and the
    saved copy of them) and the word at 0x1ac9ec; the generated `camera_select_first` in the port's place differs in the same
    four and two more (0x1bb6fc, and the projection's 0x1bda70: the interpreter's VU0).
+   The seventh lot is `camera_init`, rac1's body with RAC2's hooks: rac1's 0x15ef40 (0.75) is RAC2's gp-0x66f0, 0.85; after
+   the records' flags RAC2 calls L1 0x2cc838 (`sub_002cc838`, its own) and the projection reset; it clears the block's +0x3c0;
+   where rac1 sets its platform words RAC2 clears +0x284 / +0x288; rac1's trace of the level's cameras (`cam_trace_list`) has
+   nothing in RAC2. New names: the records' `f_80` / `f_82` / `f_89` / `f_8a`, the block's `f_166ed0`, `f_166edc`,
+   `follow_hook` (+0x3b0), `underwater` (+0x400, rac1's +0x394 just before the frames as here) and the rows' `r3`;
+   `lvd::camera_count` (L1 0x1b1f08) and `camera_u16`; vecmath's `vec_clear`. The front end's `camera_init` is its own code.
+   Under the oracle its one call on level 1 differs in eight words: `camera_select_first`'s six (the generated code's) and two
+   more of the projection's (0x1bda74 / 0x1bda78, the same VU0 sequence).
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -226,6 +234,7 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_trans_step` | 0x2ce890 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_step` | forced transitions: L1 mode 1 990/1000, mode 2 990/1000 (the generated code the same) |
 | `ovl/camera.cpp:camera_track` | 0x2ceb68 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_track` (hook `track_hero_platform`) | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_select_first` | 0x2cf568 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select_first` (hooks `select_first_camera_set`, `select_first_before_init`, `select_first_end`); helper rac1 `src/game/ovl/ovl_1e_1f.cpp:moby_table_find_by_uid` | oracle L1 0/1 (the generated code differs in the same words and two more) |
+| `ovl/camera.cpp:camera_init` | 0x2cf650 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_init` (hooks `init_word_15ef40`, `init_after_records`, `init_clear_3c0`, `init_platform_words`, `cam_trace_list`) | oracle L1 0/1 (the words camera_select_first's generated code differs in, and the projection's) |
 | `ovl/camera.cpp:camera_type_row` | 0x2cf518 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_row` (without rac1's level cache) | oracle L22 8/8, L1 9/9, L7 16/16 |
 
 ## Asked of the engine

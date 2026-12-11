@@ -43,10 +43,13 @@ struct Camera {
     uint8_t priority;          // +0x7c its priority (0: never)
     uint8_t switch_state;      // +0x7d the switch state
     int16_t request;           // +0x7e the active camera's request (camera_switch: lh 0x7e(s3))
-    uint8_t pad_080[0x4];
+    int16_t f_80;              // +0x80 (rac1's; camera_init: -1)
+    int16_t f_82;              // +0x82 (rac1's; camera_init: -1)
     int16_t level_index;       // +0x84 the level camera's index (camera_switch: lh 0x84(s4), times 0x20)
     int16_t type;              // +0x86 the type id (camera_marker_update: lh 0x86(a0))
-    uint8_t pad_088[0x4];
+    uint8_t pad_088[0x1];
+    uint8_t f_89;              // +0x89 (rac1's; camera_init: 0)
+    int16_t f_8a;              // +0x8a (rac1's; camera_init: 0)
     int16_t type_row;          // +0x8c the row of the type table (camera_type_init / camera_type_exit: lh 0x8c(a0), times 0x14)
     int16_t active;            // +0x8e the active flag (camera_switch: sh 0x8e(s4))
     uint8_t pad_090[0x10];
@@ -89,9 +92,14 @@ struct CameraGlobals {
     float f_166eb4;            // +0x244 across
     float f_166eb8;            // +0x248 along
     float hero_headings[5];    // +0x24c the hero's last five yaws (rac1 0x166ebc)
-    uint8_t pad_260[0x4];
+    uint32_t f_166ed0;         // +0x260 (rac1 0x166ed0; camera_init: 0)
     uint32_t f_166ed4;         // +0x264 the camera marker moby (rac1 0x166ed4: +0x254; camera_marker_update's 0xc4(s0), s0 +0x1a0)
-    uint8_t pad_268[0x28];
+    uint8_t pad_268[0x4];
+    uint32_t f_166edc;         // +0x26c (rac1 0x166edc; camera_init: 0)
+    uint8_t pad_270[0x14];
+    uint32_t w_284;            // +0x284 RAC2's (camera_init clears it where rac1 clears its platform words)
+    uint32_t w_288;            // +0x288 RAC2's (the same)
+    uint8_t pad_28c[0x4];
     int16_t transition_mode;   // +0x290 the transition: mode (rac1 +0x270; L1 0x1b9610, camera_trans_start_from_end)
     uint8_t transition_state;  // +0x292 its state (lbu 0x2(a2))
     uint8_t transition_kind;   // +0x293 its kind
@@ -118,8 +126,13 @@ struct CameraGlobals {
     float v_166fa0[4];         // +0x340 the orbit's start rotation (a quaternion)
     float v_166fb0[4];         // +0x350 the transition end's position (rac1 0x166fb0: +0xc0)
     float v_166fc0[4];         // +0x360 the transition end's rotation (rac1 0x166fc0: +0xd0)
-    float rows[3][4];          // +0x370 the view's rotation rows (rac1 0x166ff0 .. : the transition step's copy of the camera's)
-    uint8_t pad_3a0[0x64];
+    float rows[4][4];          // +0x370 the view's rotation rows (rac1 0x166ff0 .. : the transition step's copy of the camera's), r3 its
+                               // fourth row (camera_init clears r3's x / y / w)
+    uint32_t follow_hook;      // +0x3b0 the follow-camera hook (rac1 0x167010: +0x390)
+    uint8_t pad_3b4[0xc];
+    float v_3c0[4];            // +0x3c0 RAC2's (camera_init: sq zero)
+    uint8_t pad_3d0[0x30];
+    int32_t underwater;        // +0x400 (rac1's +0x394, just before the frames as here; camera_init: 0)
     int32_t frames;            // +0x404 the frames since the switch (rac1 0x167018: +0x398; camera_switch: sw zero,0x404(s0))
 };
 static_assert(offsetof(CameraGlobals, active) == 0x190);
@@ -137,6 +150,15 @@ static_assert(offsetof(CameraGlobals, f_166f14) == 0x2b4);
 static_assert(offsetof(CameraGlobals, f_166f74) == 0x314);
 static_assert(offsetof(CameraGlobals, frames) == 0x404);
 static_assert(offsetof(CameraGlobals, rows) == 0x370);
+static_assert(offsetof(CameraGlobals, follow_hook) == 0x3b0);
+static_assert(offsetof(CameraGlobals, v_3c0) == 0x3c0);
+static_assert(offsetof(CameraGlobals, underwater) == 0x400);
+static_assert(offsetof(CameraGlobals, f_166ed0) == 0x260);
+static_assert(offsetof(CameraGlobals, f_166edc) == 0x26c);
+static_assert(offsetof(CameraGlobals, w_284) == 0x284);
+static_assert(offsetof(Camera, f_80) == 0x80);
+static_assert(offsetof(Camera, f_89) == 0x89);
+static_assert(offsetof(Camera, f_8a) == 0x8a);
 static_assert(offsetof(CameraGlobals, transition_mode) == 0x290);
 static_assert(offsetof(CameraGlobals, transition_state) == 0x292);
 static_assert(offsetof(CameraGlobals, transition_kind) == 0x293);
@@ -290,8 +312,9 @@ public:
           drawn_position(off + offsetof(Camera, drawn_position)), work(off + offsetof(Camera, work)),
           trigger(off + offsetof(Camera, trigger)), blend_speed(off + offsetof(Camera, blend_speed)),
           priority(off + offsetof(Camera, priority)), switch_state(off + offsetof(Camera, switch_state)),
-          request(off + offsetof(Camera, request)), level_index(off + offsetof(Camera, level_index)), type(off + offsetof(Camera, type)),
-          type_row(off + offsetof(Camera, type_row)), active(off + offsetof(Camera, active)), off_(off) {}
+          request(off + offsetof(Camera, request)), f_80(off + offsetof(Camera, f_80)), f_82(off + offsetof(Camera, f_82)),
+          level_index(off + offsetof(Camera, level_index)), type(off + offsetof(Camera, type)), f_89(off + offsetof(Camera, f_89)),
+          f_8a(off + offsetof(Camera, f_8a)), type_row(off + offsetof(Camera, type_row)), active(off + offsetof(Camera, active)), off_(off) {}
     CameraView(const CameraView&) = delete;
     CameraView(CameraView&&) = delete;
     CamArray<CamVec4<B>, 0x10> rows;
@@ -303,8 +326,12 @@ public:
     CamScalar<uint8_t, B> priority;
     CamScalar<uint8_t, B> switch_state;
     CamScalar<int16_t, B> request;
+    CamScalar<int16_t, B> f_80;
+    CamScalar<int16_t, B> f_82;
     CamScalar<int16_t, B> level_index;
     CamScalar<int16_t, B> type;
+    CamScalar<uint8_t, B> f_89;
+    CamScalar<int16_t, B> f_8a;
     CamScalar<int16_t, B> type_row;
     CamScalar<int16_t, B> active;
     [[gnu::always_inline]] uint32_t ee_addr() const { return cam_detail::at<B>(off_); }
@@ -316,8 +343,8 @@ private:
 // The camera system's fixed words and blocks.
 // three rows of vectors (the view's rotation)
 struct CamRows {
-    [[gnu::always_inline]] constexpr explicit CamRows(uint32_t off) : r0(off), r1(off + 0x10), r2(off + 0x20) {}
-    CamVec4<cam_detail::kGlobals> r0, r1, r2;
+    [[gnu::always_inline]] constexpr explicit CamRows(uint32_t off) : r0(off), r1(off + 0x10), r2(off + 0x20), r3(off + 0x30) {}
+    CamVec4<cam_detail::kGlobals> r0, r1, r2, r3;
 };
 
 struct CameraSystemView {
@@ -327,6 +354,13 @@ struct CameraSystemView {
     static constexpr CamScalar<float, cam_detail::kGlobals> f_166f14{offsetof(CameraGlobals, f_166f14)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166f74{offsetof(CameraGlobals, f_166f74)};
     static constexpr CamScalar<int32_t, cam_detail::kGlobals> frames{offsetof(CameraGlobals, frames)};
+    static constexpr CamScalar<int32_t, cam_detail::kGlobals> underwater{offsetof(CameraGlobals, underwater)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> follow_hook{offsetof(CameraGlobals, follow_hook)};
+    static constexpr CamVec4<cam_detail::kGlobals> v_3c0{offsetof(CameraGlobals, v_3c0)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166ed0{offsetof(CameraGlobals, f_166ed0)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166edc{offsetof(CameraGlobals, f_166edc)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> w_284{offsetof(CameraGlobals, w_284)};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> w_288{offsetof(CameraGlobals, w_288)};
     static constexpr CamVec4<cam_detail::kGlobals> hero_smoothed{offsetof(CameraGlobals, hero_smoothed)};
     static constexpr CamScalar<float, cam_detail::kGlobals> f_166e20{offsetof(CameraGlobals, f_166e20)};
     static constexpr CamVec4<cam_detail::kGlobals> axis{offsetof(CameraGlobals, axis)};
