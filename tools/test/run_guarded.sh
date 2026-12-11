@@ -5,6 +5,9 @@
 # The log gets the command's output; <log>.rss its resident memory every 2 s (time, KB, the last vsync seen).
 log=$1
 shift
+# the integrated GPU unless RAC2_GPU says otherwise (Daino's rule: the iGPU is the target the performance is signed off on, the
+# eGPU runs his AI models; take it, RAC2_GPU=NVIDIA, only when the iGPU is busy and nvidia-smi shows the card free)
+export RAC2_GPU=${RAC2_GPU:-Radeon}
 max_kb=$(( ${RAC2_RUN_MAX_GB:-4} * 1048576 ))
 exec 9>/tmp/rac2-gpu.lock
 flock 9
