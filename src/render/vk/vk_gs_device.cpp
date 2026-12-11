@@ -675,16 +675,17 @@ void VkGsDevice::destroy(GsImage* gi) {
 // ordered by a barrier -- to_layout put none when the layout did not change (the validation layer's WRITE_AFTER_WRITE: the replica's
 // rows uploaded twice into a target, the picture shown cleared then copied; the replica's GPU hang on level 18, docs/mrp-performance.md,
 // the ninth round)
-// RAC2_VK_MRP_INPUT_ATT (testing, 0 by default: as before): an MRP target made an input attachment too, its set's binding 1 and its
-// own framebuffer set written. The MRP's reads of its target (gs_fetch.frag, gs_dst.frag) read a descriptor never written, and its
-// RENDERING_LOCAL_READ layout wants that usage (the validation layer's VUID-vkCmdDraw-None-08114 and
-// VUID-VkImageMemoryBarrier-srcQueueFamilyIndex-09550). Not on by default: with the reads seeing the target, the draws that read it
-// change the pictures (level 1: Ratchet's blob shadow on the water drawn, in blocks -- a draw's primitives read what its earlier ones
-// wrote, the barrier being between draws only); docs/mrp-performance.md, the ninth round
+// RAC2_VK_MRP_INPUT_ATT (1 by default; 0 as before, for comparison): an MRP target made an input attachment too, its set's binding 1
+// and its own framebuffer set written, so the MRP's reads of its target (gs_fetch.frag, gs_dst.frag: the DATE's fetch draws, which
+// gs_core.cpp makes of an untextured DATE) read it. Without it they read a descriptor never written (undefined: on level 7 the shadow
+// under Ratchet came out lighter, up to 59 a channel, than the GS draws it; the engine's GS module, which binds it, draws it right).
+// The core's coverage check splits a batch whose pixels a reading primitive covers twice, so a draw's primitives see what its
+// earlier ones wrote. (Off before 2026-12-11, after docs/mrp-performance.md's ninth round saw level 1's shadow on the water drawn in
+// blocks with it on; on now, the tours' pictures show Ratchet's shadow drawn whole on levels 1, 2, 7, 11 and 22.)
 bool mrp_input_att() {
     static const bool on = [] {
         const char* e = std::getenv("RAC2_VK_MRP_INPUT_ATT");
-        return e != nullptr && std::atoi(e) != 0;
+        return e == nullptr || std::atoi(e) != 0;
     }();
     return on;
 }
@@ -1740,7 +1741,7 @@ void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
     VkImg &color = *img(gt), &depth = *img(gd);
     target_ = &color;
     // (RENDERING_LOCAL_READ wants the image an input attachment, VUID-VkImageMemoryBarrier-srcQueueFamilyIndex-09550: an MRP
-    // target is one only with RAC2_VK_MRP_INPUT_ATT; nothing reads it as one otherwise, its set's binding never written)
+    // target is one unless RAC2_VK_MRP_INPUT_ATT=0 or the device has no local read; then nothing reads it as one)
     const VkImageLayout lay = color.input_att ? att_layout_ : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     to_layout(cmd_, color, lay);
     to_layout(cmd_, depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
