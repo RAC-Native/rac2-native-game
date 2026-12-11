@@ -6,6 +6,7 @@
 #include "rc_port_check.h"
 
 #include <runtime/ee/ee_interpreter.h>
+#include <runtime/vu/vu0.h>
 
 #include <algorithm>
 #include <array>
@@ -82,6 +83,11 @@ void check(const Port& port, Ctx& c) {
     // the original, on the interpreter: its memory kept, then put back
     ee->cpu() = in;
     ee->vu0() = vu0_sync();
+    {  // (the game's micro memory: its programs as they are now)
+        auto& mm = ee_interp_vu0_micromem();
+        const auto& gm = vu0::global().micro;
+        mm.assign(gm.begin(), gm.end());
+    }
     undo.clear();
     ee->set_undo_log(&undo);
     const bool ran = ee->run(port.addr, 200'000'000);

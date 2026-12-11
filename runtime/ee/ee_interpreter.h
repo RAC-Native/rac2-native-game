@@ -154,6 +154,10 @@ private:
 // mirrors, or scratchpad). Returns nullptr for hardware registers.
 void* ee_interp_ptr(uint32_t addr);
 
+// The interpreter's VU0 micro memory (512 words; filled from the MPG packets at its first use): the oracle sets it to the
+// game's before it runs an original, whose micro programs (sin / cos ...) else run on what the packets held then
+std::vector<uint64_t>& ee_interp_vu0_micromem();
+
 }  // namespace rac2
 
 #endif

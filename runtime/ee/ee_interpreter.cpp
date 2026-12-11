@@ -73,7 +73,9 @@ void* ee_interp_ptr(uint32_t addr) {
     return ee_get_ram_base() + phys;
 }
 
-static std::vector<uint64_t>& vu0_micromem() {
+std::vector<uint64_t>& ee_interp_vu0_micromem();
+static std::vector<uint64_t>& vu0_micromem() { return ee_interp_vu0_micromem(); }
+std::vector<uint64_t>& ee_interp_vu0_micromem() {
     static std::vector<uint64_t> mem;
     if (mem.empty()) {
         mem.assign(512, 0);  // VU0 micro memory: 4 KB
