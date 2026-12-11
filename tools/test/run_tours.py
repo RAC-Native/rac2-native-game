@@ -11,10 +11,11 @@ tours on Mesa's software Vulkan driver (VK_DRIVER_FILES, lavapipe) at 1280 x 360
 scripted pad (tools/test/pad_scripted_run.txt), RAC2_VCLOCK=1, the MRP's frame at 2560 x 720 (32:9), the original graphics (no
 RAC2_LOD / RAC2_AO). Out: DIR/<tour>.r2bt.zst (zstd when it is installed, else .gz), DIR/<tour>/picture_*.png, DIR/<tour>.log.
 
-Before each run: no game of these tours may still run, and the GPU's memory in use (/sys/class/drm/card*/device/mem_info_{gtt,vram}
-_used) must be within --gpu-grow MB (512) of the first run's -- given a minute to come back (the driver frees a run's memory some
-seconds after it ends) --, else the tours stop: a run left something behind. A run past its time is killed with its whole process
-group: no game is left running.
+Before each run: no game of these tours may still run. During a run: the game's own GPU memory (its DRM clients' drm-total-gtt /
+drm-total-vram in /proc/<pid>/fdinfo, every 2 s; not the card's counters, which count the desktop's and other sessions' too: on
+the shared iGPU they moved with everything else) must stay under --gpu-max MB (4096, GTT and VRAM together), else the run is
+killed and the tours stop; its peak is in the tour's line. A run past its time is killed with its whole process group: no game is
+left running.
 """
 import argparse
 import glob
@@ -44,15 +45,30 @@ def pictures_of(tour):
     return (1200, 1200) if tour == "boot" else (3600, 400)  # (the first, then every)
 
 
-def gpu_mem():
-    for d in sorted(glob.glob("/sys/class/drm/card*/device")):
-        try:
-            gtt = int(open(d + "/mem_info_gtt_used").read()) >> 20
-            vram = int(open(d + "/mem_info_vram_used").read()) >> 20
-            return gtt, vram
-        except OSError:
-            continue
-    return None
+_UNITS = {"B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}
+
+
+def gpu_mem(pids):
+    """the GPU memory (GTT, VRAM, in MB) the processes' DRM clients hold, each client once (/proc/<pid>/fdinfo: drm-total-*, else
+    the older drm-memory-*); None when none of them has one"""
+    seen, gtt, vram = set(), 0, 0
+    for pid in pids:
+        for f in glob.glob("/proc/%d/fdinfo/*" % pid):
+            try:
+                fields = dict(l.split(":", 1) for l in open(f).read().splitlines() if l.startswith("drm-"))
+            except (OSError, ValueError):
+                continue
+            key = (fields.get("drm-pdev", "").strip(), fields.get("drm-client-id", "").strip())
+            if not key[1] or key in seen:
+                continue
+            seen.add(key)
+
+            def size(kind):
+                v = fields.get("drm-total-" + kind, fields.get("drm-memory-" + kind, "0")).split()
+                return int(v[0]) * _UNITS.get(v[1] if len(v) > 1 else "B", 1) if v else 0
+            gtt += size("gtt")
+            vram += size("vram")
+    return (gtt >> 20, vram >> 20) if seen else None
 
 
 def ours_running(out):
@@ -114,17 +130,29 @@ def run_tour(tour, a):
         os.path.abspath(a.bin), a.iso, "--frames", str(frames_of(level, software))]
     t0 = time.time()
     p = subprocess.Popen(cmd, cwd=work, start_new_session=True)  # (its own process group: killed whole past its time)
-    try:
-        rc = p.wait(timeout=a.timeout * (8 if software else 1))
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
-        rc = "timeout"
+    limit = a.timeout * (8 if software else 1)
+    peak = None
+    rc = None
+    while rc is None:
+        try:
+            rc = p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            mem = gpu_mem(ours_running(work))
+            if mem is not None:
+                peak = mem if peak is None or sum(mem) > sum(peak) else peak
+                if sum(mem) > a.gpu_max:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+                    rc = "GPU memory: GTT %d / VRAM %d MB, over %d MB" % (mem + (a.gpu_max,))
+            if rc is None and time.time() - t0 > limit:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                rc = "timeout"
     pictures_to_png(os.path.join(work, "pics"))
     shutil.rmtree(os.path.join(work, "saves"), ignore_errors=True)
     os.remove(os.path.join(work, "assets"))
     out = compress(trace) if os.path.exists(trace) else None
-    return rc, out, time.time() - t0
+    return rc, out, time.time() - t0, peak
 
 
 def main():
@@ -135,7 +163,7 @@ def main():
     ap.add_argument("--iso", default=None, help="the disc image (default: the assets' iso-path.txt, else iso/*.iso)")
     ap.add_argument("--tours", default=",".join(tours_all()))
     ap.add_argument("--golden", default=None, help="a directory of traces to compare with (verify_trace.py)")
-    ap.add_argument("--gpu-grow", type=int, default=512)
+    ap.add_argument("--gpu-max", type=int, default=4096, help="the game's own GPU memory past which its run is killed (MB)")
     ap.add_argument("--timeout", type=int, default=1500, help="a run's seconds (eight times that on the software driver)")
     ap.add_argument("--software", default="", help="levels whose tours also run on the software Vulkan driver at 1280 x 360, as tour "
                     "<level>-sw (17: its whole tour; 18)")
@@ -153,7 +181,6 @@ def main():
     tours += [t.strip() + "-sw" for t in a.software.split(",") if t.strip()]
     if "18" in tours:
         raise SystemExit("level 18 hangs the GPU: only on the software driver (--software 18, tour 18-sw)")
-    base = None
     results = []
     for tour in tours:
         left = ours_running(a.out)
@@ -161,23 +188,7 @@ def main():
             print("STOP: a game of these tours still runs (pids %s)" % left, flush=True)
             results.append((tour, "stopped: a game left", ""))
             break
-        mem = gpu_mem()
-        if mem is not None:
-            if base is None:
-                base = mem
-            else:
-                # (the driver frees a run's memory some seconds after it ends, and another session's run may hold some: up to a minute
-                # for it to come back)
-                for _ in range(30):
-                    if mem[0] - base[0] <= a.gpu_grow and mem[1] - base[1] <= a.gpu_grow:
-                        break
-                    time.sleep(2)
-                    mem = gpu_mem()
-                else:
-                    print("STOP: the GPU's memory grew from GTT %d / VRAM %d MB to %d / %d MB" % (base + mem), flush=True)
-                    results.append((tour, "stopped: GPU memory", ""))
-                    break
-        rc, trace, secs = run_tour(tour, a)
+        rc, trace, secs, peak = run_tour(tour, a)
         verdict = "run %s" % ("ok" if rc == 0 else "FAILED (%s)" % rc)
         ok = rc == 0 and trace is not None
         if ok and a.golden:
@@ -190,8 +201,11 @@ def main():
                 ok = v.returncode == 0
                 if not ok:
                     print(v.stdout, flush=True)
-        print("[tour] %-4s %s (%.0f s; GPU before: %s)" % (tour, verdict, secs, "GTT %d / VRAM %d MB" % mem if mem else "-"), flush=True)
+        print("[tour] %-4s %s (%.0f s; its GPU memory at most: %s)" % (tour, verdict, secs, "GTT %d / VRAM %d MB" % peak if peak else "-"), flush=True)
         results.append((tour, verdict, trace or ""))
+        if isinstance(rc, str) and rc.startswith("GPU memory"):
+            print("STOP: the run's GPU memory went past --gpu-max", flush=True)
+            break
         if not ok and not a.keep_going:
             break
     bad = [r for r in results if "FAILED" in r[1] or "DIFFERENT" in r[1] or "stopped" in r[1]]
