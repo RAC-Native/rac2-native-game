@@ -194,6 +194,12 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    `lvd::camera_count` (L1 0x1b1f08) and `camera_u16`; vecmath's `vec_clear`. The front end's `camera_init` is its own code.
    Under the oracle its one call on level 1 differs in eight words: `camera_select_first`'s six (the generated code's) and two
    more of the projection's (0x1bda74 / 0x1bda78, the same VU0 sequence).
+   The eighth lot is `camera_masks` and `camera_ground_check`. The masks are rac1's with RAC2's hero fields (the sub-state
+   +0x229c, the water's height +0x330, the surface flags +0x1494 ..), its state 0x70 for rac1's 0x73, and a box of level 6
+   that sets 0x34 (`masks_level_box`). The ground check is rac1's, its segment on the EE stack (`EeFrame`: the collision
+   reads it by address), the collision, the hit's surface kind and the water's height through the dispatch. image_table.py
+   follows the camera block's lui kept in s2 into the check's loop (`KEEP_SAVED`: refs() follows forward branches only).
+   Oracle L1, 3000 frames: 649/649 each.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -234,6 +240,8 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_trans_step` | 0x2ce890 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_step` | forced transitions: L1 mode 1 990/1000, mode 2 990/1000 (the generated code the same) |
 | `ovl/camera.cpp:camera_track` | 0x2ceb68 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_track` (hook `track_hero_platform`) | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_select_first` | 0x2cf568 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select_first` (hooks `select_first_camera_set`, `select_first_before_init`, `select_first_end`); helper rac1 `src/game/ovl/ovl_1e_1f.cpp:moby_table_find_by_uid` | oracle L1 0/1 (the generated code differs in the same words and two more) |
+| `ovl/camera.cpp:camera_masks` | 0x2cefb0 (27 images, not the front end) | rac1 dad0add0 `camera_masks` (hook `masks_level_box`, `kMasksState`) | oracle L1 649/649 |
+| `ovl/camera.cpp:camera_ground_check` | 0x2cee60 (27 images, not the front end) | rac1 dad0add0 `camera_ground_check` | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_init` | 0x2cf650 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_init` (hooks `init_word_15ef40`, `init_after_records`, `init_clear_3c0`, `init_platform_words`, `cam_trace_list`) | oracle L1 0/1 (the words camera_select_first's generated code differs in, and the projection's) |
 | `ovl/camera.cpp:camera_type_row` | 0x2cf518 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_type_row` (without rac1's level cache) | oracle L22 8/8, L1 9/9, L7 16/16 |
 

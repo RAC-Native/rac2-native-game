@@ -57,6 +57,11 @@ GLOBALS = {
     0x001B1D90: "level_rails",     # (gp+0x2da0) the grind rails, 0x20 each: the table's pointer (rac1 0x15f70c; lvd::rail)
     0x001B1F08: "level_camera_count",  # their number (rac1 0x15ef54; lvd::camera_count)
     0x001A8900: "camera_word_15ef40",  # (gp-0x66f0) camera_init's 0.85 (rac1's 0x15ef40, 0.75 there; role unknown)
+    0x001B1F10: "camera_word_15ef5c",  # camera_masks' mask (gp+0x2f20; rac1 0x15ef5c)
+    0x001B1F14: "camera_word_15ef60",  # its copy before | 0x80 (rac1 0x15ef60)
+    0x001B1F0C: "camera_word_15ef58",  # camera_masks' second word (gp+0x2f1c; rac1 0x15ef58)
+    0x001A79F0: "level_id",        # the level's number (camera_masks compares it with 6)
+    0x001BF920: "coll_hit_point",  # the collision's hit point (rac1's g_coll_state.hit.point; camera_ground_check)
     0x001B1F04: "level_cameras",   # the level cameras, 0x20 each: the table's pointer (rac1 0x15ef50; lvd::camera)
     0x001B9780: "tint_on",         # the colour tint: on, its colour (bytes) and alpha (gp-0x1770, gp-0x176d)
     0x001AD880: "tint_r",
@@ -318,7 +323,10 @@ FUNCTIONS = {
     0x002E3A60: "vu0_sin",  # (VU0 microprogram 0x192 on $f12, vu0_tan's neighbour (0x190): camera_fov_reset's f / vu0_tan)
     0x002CC838: "sub_002cc838",  # (RAC2's only: camera_init's, 32 bytes cleared 0x40 apart and gp+0x2f54 = -1)
     0x002E3438: "vec_clear", 0x002CF650: "camera_init",
-    0x002CCDC0: "camera_fov_reset",  # (RAC2's only: the view's projection words reset, camera_select_first's last call)
+    0x002CCDC0: "camera_fov_reset",
+    0x002CEFB0: "camera_masks", 0x002CEE60: "camera_ground_check",
+    0x002D77E8: "sub_001f35d8",  # (rac1's name, 0x1f35d8: the hit's surface kind tested, 0 for water)
+    0x00312608: "surface_height_at",  # (rac1's name: the water surface's height at a point)  # (RAC2's only: the view's projection words reset, camera_select_first's last call)
     0x002E3A78: "asin_f",  # (math/vecmath.cpp's asin_f: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
@@ -345,7 +353,8 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
            "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
            "camera_trans_step", "camera_track", "camera_select_first",
-           "moby_table_find_by_uid", "camera_fov_reset", "camera_init")
+           "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
+           "camera_masks", "camera_ground_check")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -354,12 +363,12 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
-NOT_IN_GLOBALS = ("level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
+NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
+NOT_IN_GLOBALS = ("camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
 NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
-                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear") + UPDATE
+                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at") + UPDATE
 
 _WORDS = {}
 
@@ -416,12 +425,17 @@ BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
            "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
            "camera_trans_step", "camera_track", "camera_select_first",
-           "moby_table_find_by_uid", "camera_fov_reset", "camera_init")
+           "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
+           "camera_masks", "camera_ground_check")
 
 
 def find_by_code(im, name, ref):
     """the starts in `im` of the functions whose code is ref's (compare's masking)"""
-    ra, ua = refs(ref)
+    _KEEP[0] = KEEP_SAVED.get(name, ())
+    try:
+        ra, ua = refs(ref)
+    finally:
+        _KEEP[0] = ()
     kinds = {k for k, kind, _ in ra if kind != "der"}
     fixed = [(k, i.w) for k, i in enumerate(ref) if masked(i, k in kinds, k in ua) == i.w and i.w != 0]
     k0, w0 = fixed[0]
@@ -494,6 +508,7 @@ def refs(ins, lui_of=None):
     pending = {}  # index -> the states branched there
     reachable = True
     start = ins[0].pc
+    last_known = {}
 
     def merge(a, b):
         return {r: (a[r][0] | b[r][0], a[r][1], a[r][2]) for r in a if r in b and a[r][1:] == b[r][1:]}
@@ -501,7 +516,7 @@ def refs(ins, lui_of=None):
     for k, i in enumerate(ins):
         ins_states = pending.pop(k, [])
         states = ([known] if reachable else []) + ins_states
-        known = states[0] if states else {}
+        known = states[0] if states else {r: v for r, v in last_known.items() if r in _KEEP[0]}
         for st in states[1:]:
             known = merge(known, st)
         reachable = True
@@ -527,6 +542,8 @@ def refs(ins, lui_of=None):
                     val = a
         elif i.name in ("DADDU", "ADDU", "OR") and i.rt == 0 and i.rs in known:  # (move: a lui's high half moves as one)
             val = known[i.rs]
+        if states:
+            last_known = known
         r = writes(i)
         known = dict(known)
         if i.name == "LUI":
@@ -564,15 +581,22 @@ def masked(i, ref_kinds, used):
 # functions whose jumps out of their extent are tail calls (their targets named as the callees'), not jumps at a fixed offset
 TAIL_CALLS = {"moby_anim_advance"}
 _TAIL = [False]
+# functions whose loop heads are reached only by a backward branch (refs() follows the forward ones), with the saved
+# registers they set once before the loop and use in it: at such a head those keep what they held before the jump into
+# the loop (camera_ground_check: s2, the camera block's lui)
+KEEP_SAVED = {"camera_ground_check": (18,)}
+_KEEP = [()]
 
 
 def compare(name, a, b, a_im, b_im):
     """b's copy of a: the same words with the addresses masked, its refs at the same places. -> b's refs."""
     _TAIL[0] = name in TAIL_CALLS
+    _KEEP[0] = KEEP_SAVED.get(name, ())
     try:
         return _compare(name, a, b, a_im, b_im)
     finally:
         _TAIL[0] = False
+        _KEEP[0] = ()
 
 
 def _compare(name, a, b, a_im, b_im):

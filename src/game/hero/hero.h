@@ -61,6 +61,16 @@ struct HeroView {
     static constexpr HeroVec4 rot{0x90};
     // his state (rac1's +0x2084): RAC2's +0x2294 (camera_track's lw 0x2294(s4) compared with 0x11, as rac1's)
     static constexpr HeroScalar<int32_t> state{0x2294};
+    // his sub-state (rac1's +0x208c): RAC2's +0x229c (camera_masks' lw 0x229c(a1) compared with 0x11, as rac1's)
+    static constexpr HeroScalar<int32_t> substate{0x229c};
+    // the height of the water he is in (rac1's +0x2f0): RAC2's +0x330 (camera_masks' lwc1 0x330(a0) against the view's z)
+    static constexpr HeroScalar<float> water_z{0x330};
+    // rac1's +0x12e4 .. +0x12ec (camera_masks' flags, in rac1's order): RAC2's +0x1494 .. +0x149c (lbu 0x1494 .. 0x149c(a1))
+    static constexpr HeroScalar<uint8_t> byte_12e4{0x1494};
+    static constexpr HeroScalar<uint8_t> byte_12e5{0x1495};
+    static constexpr HeroScalar<uint8_t> lava{0x1496};
+    static constexpr HeroScalar<uint8_t> quicksand{0x149b};
+    static constexpr HeroScalar<uint8_t> byte_12ec{0x149c};
     // rac1's +0x560 / +0x570 (roles unknown; the rail he rides, compared with a rail's +0x10, and a word tested 0): RAC2's
     // +0x630 / +0x640 (camera_accept's 0x630(a2) / 0x640(a2), a2 the block)
     static constexpr HeroScalar<int32_t> word_560{0x630};

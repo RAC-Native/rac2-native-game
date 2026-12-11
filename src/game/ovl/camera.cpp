@@ -156,6 +156,58 @@ void track_hero_platform() {}
 // the block; RAC2's code only, through the dispatch, $a0 the active camera as the original leaves it)
 void select_first_camera_set(uint32_t cam) { camera_at(cam).switch_state = 0; }
 void select_first_before_init() { camera_view().frames = 0; }
+// a call into the generated code with $a0..$t0 given (segment_collide_v's five), from a frame 0x10 bytes below the caller's
+uint32_t ee_call5(uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t t0) {
+    assert(t_ctx != nullptr && "camera.cpp: a call into the game's code with no port's context");
+    rc::Ctx& c = *t_ctx;
+    const uint32_t sp = c.r32(29);
+    c.set32(29, static_cast<int32_t>(sp - 0x10u));
+    c.set32(4, static_cast<int32_t>(a0));
+    c.set32(5, static_cast<int32_t>(a1));
+    c.set32(6, static_cast<int32_t>(a2));
+    c.set32(7, static_cast<int32_t>(a3));
+    c.set32(8, static_cast<int32_t>(t0));
+    rc::call(c, fn);
+    c.set32(29, static_cast<int32_t>(sp));
+    return c.r32(2);
+}
+// the port's own frame on the EE stack (`n` bytes, quadword aligned): the vectors an original keeps on its stack and passes
+// by address (camera_ground_check's segment), so the callees read them where the original's read them
+struct EeFrame {
+    explicit EeFrame(uint32_t n) : c(*t_ctx), sp(c.r32(29)) { c.set32(29, static_cast<int32_t>(sp - n)); }
+    ~EeFrame() { c.set32(29, static_cast<int32_t>(sp)); }
+    EeFrame(const EeFrame&) = delete;
+    EeFrame& operator=(const EeFrame&) = delete;
+    uint32_t at(uint32_t off) const { return c.r32(29) + off; }
+    rc::Ctx& c;
+    uint32_t sp;
+};
+// the frame's vector at `a` (EE address), as the host's Vec4
+Vec4& ee_vec(uint32_t a) { return *reinterpret_cast<Vec4*>(ee_detail::g_ram + a); }
+
+// orig: (helper) rac1's segment_collide_v (0x1efc70; RAC2 L1 0x2d3c80) through the dispatch, on the segment's EE addresses
+int32_t segment_collide_ee(uint32_t a, uint32_t b, uint32_t mask) {
+    return static_cast<int32_t>(ee_call5(image_row("camera").f.segment_collide_v, a, b, mask, 0, 0));
+}
+// orig: (helper) rac1's sub_001f35d8 (the hit's surface kind: 0 water; RAC2 L1 0x2d77e8) through the dispatch
+int32_t sub_001f35d8() { return static_cast<int32_t>(ee_call(image_row("camera").f.sub_001f35d8, 0, 0, 0, 0)); }
+// orig: (helper) rac1's surface_height_at (RAC2 L1 0x312608) through the dispatch: the water's height at the hit point, $f0
+float surface_height_at_hit() {
+    ee_call(image_row("camera").f.surface_height_at, image_row("camera").g.coll_hit_point, 0, 0, 2);
+    return t_ctx->fpr[0];
+}
+
+// RAC2's camera_masks where it is not rac1's (L1 0x2cefb0 against rac1 0x1ecf40):
+// the hero's state that sets 0x34 with the sub-states 0x11 / 0x12: rac1's 0x73, RAC2's 0x70
+constexpr int32_t kMasksState = 0x70;
+// after the water test: RAC2's level 6 sets 0x34 inside a box of the hero's x / y (486.7 .. 570.7, 250 .. 334.5)
+void masks_level_box() {
+    if (rc::rd<int32_t>(image_row("camera").g.level_id) != 6) return;
+    const float x = hero_view().pos.x, y = hero_view().pos.y;
+    if (fpu::u2f(0x43f2d99au) < x && x < fpu::u2f(0x440eaccdu) && fpu::u2f(0x437a0000u) < y && y < fpu::u2f(0x43a74000u))
+        sw(image_row("camera").g.camera_word_15ef5c, 0x34);
+}
+
 // RAC2's camera_init where it is not rac1's (L1 0x2cf650 against rac1 0x1ed358):
 // rac1's 0x15ef40 (0.75; role unknown) is RAC2's gp-0x66f0, 0.85 (0x3f59999a)
 void init_word_15ef40() { fpu::swc1(image_row("camera").g.camera_word_15ef40, fpu::u2f(0x3f59999au)); }
@@ -711,6 +763,64 @@ void camera_select_first() {
     select_first_end();
 }
 
+// orig: L1:0x002cee60 (rac1 0x001ecdf0) — is the view under water: off for the fixed type 6 and the game's other modes;
+// else a segment 0.75 above / below the view, down through at most six hits, until the first water hit: under water when
+// the view is below its surface + 0.04
+void camera_ground_check() {
+    const uint32_t cam = camera_view().active;
+    if (camera_at(cam).type == 6 || rc::rd<int32_t>(image_row("camera").g.game_mode) != 0) {
+        camera_view().underwater = 0;
+        return;
+    }
+    EeFrame f(0x40);
+    Vec4& a = ee_vec(f.at(0x0));
+    Vec4& b = ee_vec(f.at(0x10));
+    a = camera_view().position.ref();
+    b = camera_view().position.ref();
+    a.z = fpu::add(a.z, 0.75f);
+    b.z = fpu::sub(b.z, 0.75f);
+    for (int32_t i = 0; i < 6; ++i) {
+        if (segment_collide_ee(f.at(0x0), f.at(0x10), 0x12) == 0) return;
+        if (sub_001f35d8() == 0) {
+            const float h = surface_height_at_hit();
+            camera_view().underwater = camera_view().position.z < fpu::add(h, fpu::u2f(0x3d23d70au)) ? 1 : 0;
+            return;
+        }
+        a = ee_vec(image_row("camera").g.coll_hit_point);
+        a.z = fpu::sub(a.z, fpu::u2f(0x3c23d70au));
+    }
+}
+
+// orig: L1:0x002cefb0 (rac1 0x001ecf40) — the collision masks the view uses this frame by the hero's state and surface: the swim / water mask
+// (0x14 / 0x34) and the surface's (lava, quicksand, ...; f_166ed0 the last one kept)
+void camera_masks() {
+    const auto& g = image_row("camera").g;
+    sw(g.camera_word_15ef5c, 0x14);
+    if (static_cast<uint32_t>(hero_view().substate - 0x11) < 2u || hero_view().state == kMasksState) sw(g.camera_word_15ef5c, 0x34);
+    if (hero_view().substate != 0x11 && hero_view().water_z < camera_view().position.z) sw(g.camera_word_15ef5c, 0x14);
+    masks_level_box();
+    const uint32_t m = lwu(g.camera_word_15ef5c);
+    sw(g.camera_word_15ef60, m);
+    sw(g.camera_word_15ef5c, m | 0x80);
+    sw(g.camera_word_15ef58, 0xb4);
+    uint32_t v, w;
+    if (hero_view().byte_12e5 != 0) { v = 0x100; w = 0x1b4; }
+    else if (hero_view().quicksand != 0) { v = 0xb00; w = 0xbb4; }
+    else if (hero_view().lava != 0) { v = 0x300; w = 0x3b4; }
+    else if (hero_view().byte_12ec != 0) { v = 0xd00; w = 0xdb4; }
+    else {
+        if (hero_view().byte_12e4 != 0) {
+            camera_view().f_166ed0 = 0;
+            sw(g.camera_word_15ef58, 0xb4);
+        } else {
+            sw(g.camera_word_15ef58, camera_view().f_166ed0 | 0xb4);
+        }
+        return;
+    }
+    camera_view().f_166ed0 = v;
+    sw(g.camera_word_15ef58, w);
+}
+
 // orig: L1:0x002cf650 (rac1 0x001ed358) — the level's cameras set up: the flags and the hero's tracking reset, each level
 // camera's record filled from its entry, then the first camera selected.
 void camera_init() {
@@ -856,6 +966,14 @@ void camera_track_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_track();
 }
+void camera_ground_check_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_ground_check();
+}
+void camera_masks_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_masks();
+}
 void camera_init_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_init();
@@ -891,6 +1009,8 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_track; }, camera_track_port, "camera_track", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_ground_check; }, camera_ground_check_port, "camera_ground_check", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_masks; }, camera_masks_port, "camera_masks", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_init; }, camera_init_port, "camera_init", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_select_first; }, camera_select_first_port, "camera_select_first", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_type_row; }, camera_type_row_port, "camera_type_row", Ret::Int);  // (not the front end's)

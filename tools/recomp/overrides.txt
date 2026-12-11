@@ -2326,3 +2326,57 @@ level23 0x002e47b8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/c
 level24 0x002d8ea0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
 level25 0x002ecfa0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
 level26 0x002da520  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level00 0x002d9690  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level01 0x002cee60  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level02 0x002dcb60  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level03 0x002da1d0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level04 0x002f9ee8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level05 0x002f1e30  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level06 0x00318d78  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level07 0x002cf6a8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level08 0x002e54e0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level09 0x002d57a0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level10 0x002f4330  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level11 0x002eb4f0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level12 0x002dcda8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level13 0x002e4180  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level14 0x002e0f90  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level15 0x002f2430  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level16 0x002d2918  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level17 0x002da750  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level18 0x002f3f40  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level19 0x002d7138  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level20 0x002ed698  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level21 0x002e0548  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level22 0x002df8e8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level23 0x002e3fc8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level24 0x002d86b0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level25 0x002ec7b0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level26 0x002d9d30  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level00 0x002d97e0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level01 0x002cefb0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level02 0x002dccb0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level03 0x002da320  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level04 0x002fa038  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level05 0x002f1f80  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level06 0x00318ec8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level07 0x002cf7f8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level08 0x002e5630  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level09 0x002d58f0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level10 0x002f4480  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level11 0x002eb640  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level12 0x002dcef8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level13 0x002e42d0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level14 0x002e10e0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level15 0x002f2580  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level16 0x002d2a68  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level17 0x002da8a0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level18 0x002f4090  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level19 0x002d7288  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level20 0x002ed7e8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level21 0x002e0698  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level22 0x002dfa38  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level23 0x002e4118  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level24 0x002d8800  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level25 0x002ec900  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level26 0x002d9e80  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp

@@ -30,6 +30,8 @@ void camera_trans_end_from_start();                                             
 void camera_track();                                                                      // orig: L1:0x002ceb68 (rac1 0x001eca70)
 void camera_select_first();                                                               // orig: L1:0x002cf568 (rac1 0x001ed280)
 void camera_init();                                                                       // orig: L1:0x002cf650 (rac1 0x001ed358)
+void camera_ground_check();                                                               // orig: L1:0x002cee60 (rac1 0x001ecdf0)
+void camera_masks();                                                                      // orig: L1:0x002cefb0 (rac1 0x001ecf40)
 
 }  // namespace rac2::game
 
