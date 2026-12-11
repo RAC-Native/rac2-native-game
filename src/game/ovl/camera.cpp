@@ -182,8 +182,6 @@ struct EeFrame {
     rc::Ctx& c;
     uint32_t sp;
 };
-// the frame's vector at `a` (EE address), as the host's Vec4
-Vec4& ee_vec(uint32_t a) { return *reinterpret_cast<Vec4*>(ee_detail::g_ram + a); }
 
 // orig: (helper) rac1's segment_collide_v (0x1efc70; RAC2 L1 0x2d3c80) through the dispatch, on the segment's EE addresses
 int32_t segment_collide_ee(uint32_t a, uint32_t b, uint32_t mask) {
@@ -195,6 +193,26 @@ int32_t sub_001f35d8() { return static_cast<int32_t>(ee_call(image_row("camera")
 float surface_height_at_hit() {
     ee_call(image_row("camera").f.surface_height_at, image_row("camera").g.coll_hit_point, 0, 0, 2);
     return t_ctx->fpr[0];
+}
+
+// RAC2's camera_shake where it is not rac1's (L1 0x2ce930 against rac1 0x1ec960): RAC2's third shake (axis 2) rolls the
+// view about its x row: an angle growing with the frames shaken (the rate gp-0x66e8 in degrees a frame, from -10 frames'
+// worth, wrapped), its sine times the amplitude, the decay cubed and a ramp over the first 10 frames; a quaternion about
+// the x row with that sine, its matrix applied to the rows
+void shake_roll(uint32_t s, float frac) {
+    const float rate = fpu::mul(fpu::lwc1(image_row("camera").g.shake_roll_rate), fpu::u2f(0x3c8efa36u));
+    const float t = fpu::mul(int_to_float(lw(s + 0xc) - lw(s + 8)), fpu::u2f(0x3c888889u));
+    float ramp = fpu::mul(t, 6.0f);
+    if (1.0f < ramp) ramp = 1.0f;
+    const float sn = sin_vu(angle_wrap(fpu::sub(fpu::mul(t, rate), fpu::mul(rate, 10.0f))));
+    const float off = fpu::mul(fpu::mul(fpu::mul(fpu::lwc1(s), sn), fpu::mul(fpu::mul(frac, frac), frac)), ramp);
+    fpu::swc1(s + 4, off);
+    alignas(16) Vec4 q;
+    quat_from_axis_sin(q, camera_view().rows.r0.ref(), off);
+    alignas(16) Mat4 m;
+    quat_to_mat3(q, m);
+    Mat4& rows = *reinterpret_cast<Mat4*>(&camera_view().rows.r0.ref());
+    mat3_mul(rows, m, rows);
 }
 
 // RAC2's camera_masks where it is not rac1's (L1 0x2cefb0 against rac1 0x1ecf40):
@@ -773,8 +791,8 @@ void camera_ground_check() {
         return;
     }
     EeFrame f(0x40);
-    Vec4& a = ee_vec(f.at(0x0));
-    Vec4& b = ee_vec(f.at(0x10));
+    Vec4& a = V(f.at(0x0));
+    Vec4& b = V(f.at(0x10));
     a = camera_view().position.ref();
     b = camera_view().position.ref();
     a.z = fpu::add(a.z, 0.75f);
@@ -786,7 +804,7 @@ void camera_ground_check() {
             camera_view().underwater = camera_view().position.z < fpu::add(h, fpu::u2f(0x3d23d70au)) ? 1 : 0;
             return;
         }
-        a = ee_vec(image_row("camera").g.coll_hit_point);
+        a = V(image_row("camera").g.coll_hit_point);
         a.z = fpu::sub(a.z, fpu::u2f(0x3c23d70au));
     }
 }
@@ -819,6 +837,38 @@ void camera_masks() {
     }
     camera_view().f_166ed0 = v;
     sw(g.camera_word_15ef58, w);
+}
+
+// orig: L1:0x002ce930 (rac1 0x001ec960) — one camera shake (amplitude +0, offset +4, frames left +8, of +0xc): a decaying
+// cosine along the view's z row (axis 0) or x row (axis 1) added to the view's position; RAC2's axis 2 rolls the view
+// (shake_roll)
+void camera_shake(uint32_t s, int32_t axis) {
+    const uint32_t cam = camera_view().active;
+    if (cam != 0 && camera_at(cam).type == 6) {
+        sw(s + 0xc, 0);
+        sw(s + 8, 0);
+        return;
+    }
+    const int32_t left = lw(s + 8);
+    if (left == 0) {
+        sw(s + 0xc, 0);
+        return;
+    }
+    if (lw(s + 0xc) < left) sw(s + 0xc, static_cast<uint32_t>(left));
+    timer_tick_i32(I(s + 8));
+    const float f = fpu::div(int_to_float(lw(s + 8)), int_to_float(lw(s + 0xc)));
+    if (axis == 2) {
+        shake_roll(s, f);
+        return;
+    }
+    if (axis != 0 && axis != 1) return;
+    const float a = int_to_float(lw(s + 8));
+    const float c = cos_vu(angle_wrap(fpu::add(a, a)));
+    const float off = fpu::mul(fpu::mul(fpu::mul(fpu::lwc1(s), c), f), f);
+    fpu::swc1(s + 4, off);
+    alignas(16) Vec4 v;
+    vec3_set_length(v, axis == 0 ? camera_view().rows.r2.ref() : camera_view().rows.r0.ref(), off);
+    vec3_add(camera_view().position.ref(), camera_view().position.ref(), v);
 }
 
 // orig: L1:0x002cf650 (rac1 0x001ed358) — the level's cameras set up: the flags and the hero's tracking reset, each level
@@ -966,6 +1016,10 @@ void camera_track_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_track();
 }
+void camera_shake_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_shake(c.r32(4), c.s32(5));
+}
 void camera_ground_check_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_ground_check();
@@ -1009,6 +1063,7 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_track; }, camera_track_port, "camera_track", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_shake; }, camera_shake_port, "camera_shake", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_ground_check; }, camera_ground_check_port, "camera_ground_check", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_masks; }, camera_masks_port, "camera_masks", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_init; }, camera_init_port, "camera_init", Ret::None);

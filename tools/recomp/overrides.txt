@@ -2380,3 +2380,30 @@ level23 0x002e4118  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/c
 level24 0x002d8800  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
 level25 0x002ec900  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
 level26 0x002d9e80  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level00 0x002d9160  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level01 0x002ce930  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level02 0x002dc630  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level03 0x002d9ca0  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level04 0x002f99b8  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level05 0x002f1900  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level06 0x00318848  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level07 0x002cf178  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level08 0x002e4fb0  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level09 0x002d5270  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level10 0x002f3e00  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level11 0x002eafc0  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level12 0x002dc878  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level13 0x002e3c50  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level14 0x002e0a60  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level15 0x002f1f00  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level16 0x002d23e8  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level17 0x002da220  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level18 0x002f3a10  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level19 0x002d6c08  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level20 0x002ed168  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level21 0x002e0018  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level22 0x002df3b8  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level23 0x002e3a98  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level24 0x002d8180  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level25 0x002ec280  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level26 0x002d9800  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp

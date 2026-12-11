@@ -54,6 +54,18 @@ float asin_f(float v) {
 // cvt.s.w
 float int_to_float(int32_t v) { return static_cast<float>(v); }
 
+// mul.s 1/(2 pi) ; add.s 0.5 ; cvt.w.s (truncated, saturated) less 1 below 0 (the sign bit's sra) ; cvt.s.w ;
+// (f - n - 0.5) * 2 pi
+float angle_wrap(float a) {
+    const float f = ps2::add(ps2::mul(a, std::bit_cast<float>(0x3e22f983u)), 0.5f);
+    int32_t w;
+    if (f >= 2147483648.0f) w = INT32_MAX;
+    else if (f <= -2147483648.0f) w = INT32_MIN;
+    else w = static_cast<int32_t>(f);
+    const int32_t n = static_cast<int32_t>(static_cast<uint32_t>(w) + (std::bit_cast<uint32_t>(f) >> 31 ? 0xffffffffu : 0u));
+    return ps2::mul(ps2::sub(ps2::sub(f, static_cast<float>(n)), 0.5f), std::bit_cast<float>(0x40c90fdbu));
+}
+
 // add.s ; not (s < pi): two sub.s pi ; else s < -pi (compared before): two add.s pi
 float angle_add(float a, float b) {
     float s = ps2::add(a, b);
@@ -190,6 +202,22 @@ void quat_rows(const Vec4& q, Vec4& r0, Vec4& r1, Vec4& r2) {
 }  // namespace
 
 // the rows 0..2 (sqc2 vf14 .. vf16)
+// vmulax / vmadday / vmaddz on each of b's rows (a's rows the operands), the three rows stored after
+void mat3_mul(Mat4& d, const Mat4& a, const Mat4& b) {
+    const Mat4 A = a, B = b;
+    for (int i = 0; i < 3; ++i) {
+        const Vec4& v = B.r[i];
+        auto lane = [&](float Vec4::*l) { return ps2::vmadd(ps2::vmadd(ps2::vmul(A.r[0].*l, v.x), A.r[1].*l, v.y), A.r[2].*l, v.z); };
+        d.r[i] = Vec4{lane(&Vec4::x), lane(&Vec4::y), lane(&Vec4::z), lane(&Vec4::w)};
+    }
+}
+
+// vec3_set_length to s ; w = sqrt_f(1 - s * s)
+void quat_from_axis_sin(Vec4& q, const Vec4& axis, float s) {
+    vec3_set_length(q, axis, s);
+    q.w = sqrt_f(ps2::sub(1.0f, ps2::mul(s, s)));
+}
+
 void quat_to_mat3(const Vec4& q, Mat4& m) {
     Vec4 r0, r1, r2;
     quat_rows(q, r0, r1, r2);

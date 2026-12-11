@@ -28,6 +28,7 @@ float abs_f(float v);                  // orig: L1:0x002e33e0 (rac1 0x001ff218)
 float asin_f(float v);                 // orig: L1:0x002e3a78 (rac1 0x001ff818)
 float int_to_float(int32_t v);         // orig: L1:0x002e45a8 (rac1 0x00200240)
 float angle_add(float a, float b);     // orig: L1:0x002e4460 (rac1 0x002000e8): a + b wrapped into [-pi, pi)
+float angle_wrap(float a);             // orig: L1:0x002e44f0 (rac1 0x00200178, a loop there): RAC2's by its floor, into [-pi, pi)
 float angle_sub(float a, float b);     // orig: L1:0x002e44a8 (rac1 0x00200130): a - b wrapped
 float cos_ease(float a, float b, float t);  // orig: L1:0x00310908 (rac1 0x00257e58, an overlay helper there)
 int32_t timer_tick_i32(int32_t& t);    // orig: L1:0x002e30e0 (rac1 0x001fef68): 1 if 0, else max(t, 1) - 1 stored, 0 / 2
@@ -48,7 +49,9 @@ void mat3_copy(Mat4& d, const Mat4& s);                       // orig: L1:0x002e
 void quat_mul(Vec4& d, const Vec4& a, const Vec4& b);         // orig: L1:0x002e4098 (rac1 0x001ffe68)
 void quat_nlerp(Vec4& d, const Vec4& a, const Vec4& b, float t);  // orig: L1:0x002e40d8 (rac1 0x001ffea8)
 void quat_to_mat3(const Vec4& q, Mat4& m);                    // orig: L1:0x002e4220 (rac1 0x001fffe8)
-void quat_to_mat4(const Vec4& q, Mat4& m);                    // orig: L1:0x002e4298 (rac1 0x00200060)
+void quat_to_mat4(const Vec4& q, Mat4& m);
+void mat3_mul(Mat4& d, const Mat4& a, const Mat4& b);         // orig: L1:0x002e4000 (rac1 0x001ffd88): d's rows a's rows by b's
+void quat_from_axis_sin(Vec4& q, const Vec4& axis, float s);  // orig: L1:0x003167d8: xyz the axis at length s, w sqrt(1 - s^2)                    // orig: L1:0x002e4298 (rac1 0x00200060)
 
 // --- trigonometry (VU0 micro programs 0x190 / 0x192)
 float cos_vu(float a);  // orig: L1:0x002e3a48 (rac1 0x001ff7e8)
