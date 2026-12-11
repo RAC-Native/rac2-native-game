@@ -398,6 +398,12 @@ struct CameraSystemView {
     static constexpr CamVec4<cam_detail::kGlobals> position{0x140};  // the view's position (rac1 0x166dc0: +0x140, the same)
     // the view's rotation rows (L1 0x1b96f0: camera_trans_step's / camera_orbit's sq 0x0 .. 0x20 of lui 0x1c - 0x6910)
     static constexpr CamRows rows{offsetof(CameraGlobals, rows)};
+    // the view's angles (rac1 0x166dd0: +0x150, the same) and the shakes, 0x10 each (rac1 0x166de0 / 0x166df0: +0x160 /
+    // +0x170; RAC2's third, the roll, at +0x180)
+    static constexpr CamVec4<cam_detail::kGlobals> angles{0x150};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> shake{0x160};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166df0{0x170};
+    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> shake_roll{0x180};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166ed4{offsetof(CameraGlobals, f_166ed4)};
     static constexpr CamScalar<int16_t, cam_detail::kGlobals> transition_mode{offsetof(CameraGlobals, transition_mode)};
     static constexpr CamScalar<uint8_t, cam_detail::kGlobals> transition_state{offsetof(CameraGlobals, transition_state)};

@@ -213,7 +213,16 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    +0x268 .. +0x280 are their steps, targets and holds. With fades forced on (a test patch not kept) both matched 649/649.
    `camera_fog` is rac1's, the region lookup's weight and index on the EE stack (`EeFrame`). Its oracle matched 649/649 on
    levels 1 and 7, but no fog region was reached there (and a forced sphere did not make the lookup find one): the
-   region's blend is rac1's body as written, not yet checked against the original.
+   region's blend is rac1's body as written, not yet checked against the original (open: a level or save that reaches
+   one).
+   The eleventh lot is `camera_update`, the frame's camera driver. Rac1's order with RAC2's hooks: no mode-5 skip and no
+   kept view (`update_mode5_skip`, `update_view_kept`), the two fades for the timer, the override view (`update_override`:
+   when L1 0x2cbbe8 says so, the view from 0x18b2f0, its up from the hero's +0x20), the angles from the rows through L1
+   0x314e80 (`mat_to_euler_r`), the third shake, and at the end L1 0x2ccf78 and +0x3c0 cleared. Oracle L1: 649 cases
+   differ only in the w lanes of the view's and the record's rows r1 / r2 (0x1b970c / 0x1b971c, 0x1b9acc / 0x1b9adc):
+   RAC2's cross product (L1 0x2e3588) writes xyz only and stores whatever w VU0's vf3 held, which a native body cannot
+   know; the native one stores 0 (this is also the record rows' w difference of the earlier lots). The oracle prints more
+   of the differing cases with RAC2_ORACLE_SHOW.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -254,6 +263,7 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_trans_step` | 0x2ce890 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_step` | forced transitions: L1 mode 1 990/1000, mode 2 990/1000 (the generated code the same) |
 | `ovl/camera.cpp:camera_track` | 0x2ceb68 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_track` (hook `track_hero_platform`) | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_select_first` | 0x2cf568 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select_first` (hooks `select_first_camera_set`, `select_first_before_init`, `select_first_end`); helper rac1 `src/game/ovl/ovl_1e_1f.cpp:moby_table_find_by_uid` | oracle L1 0/1 (the generated code differs in the same words and two more) |
+| `ovl/camera.cpp:camera_update` | 0x2cf340 (27 images, not the front end) | rac1 dad0add0 `camera_update` (hooks `update_*`) | oracle L1: only the rows' w lanes (VU0's vf3.w) differ |
 | `ovl/camera.cpp:camera_fade_black` / `camera_fade_white` | 0x2cf1a0 / 0x2cf258 (27 images, not the front end) | RAC2's own | oracle L1 649/649 each (fades forced) |
 | `ovl/camera.cpp:camera_fog` | 0x2d1028 (27 images, not the front end) | rac1 dad0add0 `camera_fog` | oracle L1 / L7 649/649 (no region reached) |
 | `ovl/camera.cpp:camera_shake` | 0x2ce930 (27 images, not the front end) | rac1 dad0add0 `camera_shake` (hook `shake_roll`) | oracle L1 1000/1000 (shakes forced) |

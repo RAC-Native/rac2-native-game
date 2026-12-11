@@ -935,6 +935,75 @@ void camera_fog(uint32_t pos) {
     fpu::swc1(g.fog_params + 0x10, fpu::sub(255.0f, f2));
 }
 
+// RAC2's camera_update where it is not rac1's (L1 0x2cf340 against rac1 0x1ed0a8):
+// rac1's mode-5 test (0x15f5c4 == 5 and 0x1ca500: no update, the transition stopped) has no counterpart in RAC2
+bool update_mode5_skip() { return false; }
+// rac1's timer (camera_timer_tick) is RAC2's two fades
+void update_timers() {
+    camera_fade_black();
+    camera_fade_white();
+}
+// rac1's 0x16c06c (the view kept as it is) has no counterpart: RAC2 always copies the camera's view
+bool update_view_kept() { return false; }
+// after the view's copy: RAC2's override (L1 0x2cbbe8 says when: the game's state, the hero's) puts the view at
+// override_view (+0x10 its forward row), its up from the hero's +0x20, the rows crossed and normalised
+void update_override() {
+    if (ee_call(image_row("camera").f.camera_override_on, 0, 0, 0, 0) == 0) return;
+    const uint32_t src = image_row("camera").g.camera_override_view;
+    camera_view().position.copy_from_ee(src);
+    camera_view().rows.r0.copy_from_ee(src + 0x10);
+    vec3_cross_ba(camera_view().rows.r1.ref(), camera_view().rows.r0.ref(), hero_view().vec_20.ref());
+    vec3_set_length(camera_view().rows.r1.ref(), camera_view().rows.r1.ref(), 1.0f);
+    vec3_cross_ba(camera_view().rows.r2.ref(), camera_view().rows.r1.ref(), camera_view().rows.r0.ref());
+    vec3_set_length(camera_view().rows.r2.ref(), camera_view().rows.r2.ref(), 1.0f);
+}
+// rac1 copies the rows to a matrix (mat3_copy_affine) and takes the angles; RAC2 takes them from the rows (L1 0x314e80,
+// rac1's mat_to_euler_r, through the dispatch)
+void update_angles() {
+    ee_call(image_row("camera").f.mat_to_euler_r, camera_view().rows.r0.ee_addr(), camera_view().angles.ee_addr(), 0, 2);
+}
+// RAC2's third shake (the roll)
+void update_shake_roll() { camera_shake(camera_view().shake_roll.ee_addr(), 2); }
+// at the end: RAC2's L1 0x2ccf78 (its own, the block's +0x3d0 .. +0x3ea) through the dispatch, and +0x3c0 cleared
+void update_end() {
+    ee_call(image_row("camera").f.sub_002ccf78, 0, 0, 0, 0);
+    rc::wr128(camera_view().v_3c0.ee_addr(), u128{});
+}
+
+// orig: L1:0x002cf340 (rac1 0x001ed0a8) — the camera update of a gameplay frame: the fades, the masks, the targets, the
+// camera choice and its type update, the transition, the view rows and angles, the shakes, the ground check and the fog
+void camera_update() {
+    if (update_mode5_skip()) return;
+    camera_view().frames = camera_view().frames.as<uint32_t>() + 1;
+    update_timers();
+    camera_masks();
+    camera_track();
+    camera_select();
+    const uint32_t cam = camera_view().active;
+    if (static_cast<uint32_t>(camera_view().transition_mode.as<uint16_t>() - 1) < 2u) camera_trans_begin(camera_view().previous);
+    bool view = true;
+    if (camera_view().transition_mode == 3) {
+        camera_trans_step(cam);
+    } else if (update_view_kept()) {
+        view = false;
+    } else {
+        camera_view().position.copy_from_ee(camera_at(cam).position.ee_addr());
+        camera_view().rows.r0.copy_from_ee(cam);
+        camera_view().rows.r1.copy_from_ee(camera_at(cam).rows[1].ee_addr());
+        camera_view().rows.r2.copy_from_ee(camera_at(cam).rows[2].ee_addr());
+    }
+    update_override();
+    if (view && !update_view_kept()) update_angles();
+    camera_shake(camera_view().shake.ee_addr(), 0);
+    camera_shake(camera_view().f_166df0.ee_addr(), 1);
+    update_shake_roll();
+    camera_ground_check();
+    camera_fog(camera_view().position.ee_addr());
+    if (lbu(image_row("camera").g.camera_flag_15edb4) != 0)
+        vec3_cross_ba(camera_view().rows.r1.ref(), camera_view().rows.r2.ref(), camera_view().rows.r0.ref());
+    update_end();
+}
+
 // orig: L1:0x002cf650 (rac1 0x001ed358) — the level's cameras set up: the flags and the hero's tracking reset, each level
 // camera's record filled from its entry, then the first camera selected.
 void camera_init() {
@@ -1088,6 +1157,10 @@ void camera_fade_white_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_fade_white();
 }
+void camera_update_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_update();
+}
 void camera_fog_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_fog(c.r32(4));
@@ -1141,6 +1214,7 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_track; }, camera_track_port, "camera_track", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_fade_black; }, camera_fade_black_port, "camera_fade_black", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_fade_white; }, camera_fade_white_port, "camera_fade_white", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_update; }, camera_update_port, "camera_update", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_fog; }, camera_fog_port, "camera_fog", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_shake; }, camera_shake_port, "camera_shake", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_ground_check; }, camera_ground_check_port, "camera_ground_check", Ret::None);

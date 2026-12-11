@@ -2488,3 +2488,30 @@ level23 0x002e6190  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.
 level24 0x002da878  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
 level25 0x002ee978  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
 level26 0x002dbef8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level00 0x002d9b70  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level01 0x002cf340  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level02 0x002dd088  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level03 0x002da6f8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level04 0x002fa3c8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level05 0x002f2310  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level06 0x00319258  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level07 0x002cfbd0  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level08 0x002e59c0  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level09 0x002d5c80  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level10 0x002f4810  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level11 0x002eb9d0  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level12 0x002dd288  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level13 0x002e4660  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level14 0x002e1470  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level15 0x002f2910  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level16 0x002d2e50  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level17 0x002dac30  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level18 0x002f4420  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level19 0x002d7618  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level20 0x002edb78  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level21 0x002e0a28  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level22 0x002dfdc8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level23 0x002e44a8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level24 0x002d8b90  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level25 0x002ecc90  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level26 0x002da210  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp

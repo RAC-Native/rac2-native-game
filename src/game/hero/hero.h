@@ -83,6 +83,8 @@ struct HeroView {
     // rac1's +0x140 (role unknown): RAC2's +0x150 (camera_trans_end_from_start's lui 0x19 / -0x6090, L1 0x189f70; xmatch maps
     // rac1's 0x13f490 to it, 7 / 9 votes)
     static constexpr HeroVec4 vec_140{0x150};
+    // +0x20 (L1 0x189e40): camera_update's override takes the view's up from it
+    static constexpr HeroVec4 vec_20{0x20};
     // his up vector (rac1's `up`): camera_orbit's third cross operand, L1 0x18a0e0 (lui 0x19 - 0x5f20)
     static constexpr HeroVec4 up{0x2c0};
 };
