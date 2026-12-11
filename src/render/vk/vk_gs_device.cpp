@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -1866,7 +1867,15 @@ bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::ui
 
 }  // namespace
 
+// The GS core on rac2's device (VkGsDevice), or with RAC2_GS_DEVICE=facade on the engine's facade over rac::gpu::Device
+// (rac-engine docs/gs-g6.md layer 2: the same core, its draws through the engine's Vulkan device and the facade's shaders;
+// vk_gs_facade.cpp, apart for the facade's shader files, whose names are rac2's)
+std::unique_ptr<GsDevice> create_facade_gs_device(const VkContext& c, std::string& error);
 std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error) {
+    if (const char* d = std::getenv("RAC2_GS_DEVICE"); d != nullptr && std::string_view(d) == "facade") {
+        std::unique_ptr<GsDevice> dev = create_facade_gs_device(c, error);
+        return dev ? make_gs_core(std::move(dev), error) : nullptr;
+    }
     return make_gs_core(std::make_unique<VkGsDevice>(c), error);
 }
 
