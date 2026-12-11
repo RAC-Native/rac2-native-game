@@ -839,6 +839,38 @@ void camera_masks() {
     sw(g.camera_word_15ef58, w);
 }
 
+// orig: (helper) L1:0x00313998 — *a moved towards target by at most step (its |target - *a| after, unread here)
+void approach(uint32_t a, float target, float step) {
+    float d = fpu::sub(target, fpu::lwc1(a));
+    if (step < d) d = step;
+    else if (d < fpu::neg(step)) d = fpu::neg(step);
+    fpu::swc1(a, fpu::add(fpu::lwc1(a), d));
+}
+
+// orig: L1:0x002cf1a0 (RAC2's own; rac1's camera_timer_tick 0x1ed060 counts one timer down there) — the black fade a step
+// towards its target; held there for its frames, then the target goes back to 0; idle once both are at 0
+void camera_fade_black() {
+    const uint32_t fade = image_row("camera").g.fade_black;
+    if (camera_view().fade_black_step == 0.0f) return;
+    approach(fade, camera_view().fade_black_target, camera_view().fade_black_step);
+    if (fpu::lwc1(fade) == camera_view().fade_black_target) {
+        if (timer_tick_i32(I(camera_view().fade_black_hold.ee_addr())) == 1) camera_view().fade_black_target = 0.0f;
+    }
+    if (camera_view().fade_black_target <= 0.0f && fpu::lwc1(fade) <= 0.0f) camera_view().fade_black_step = 0.0f;
+}
+
+// orig: L1:0x002cf258 (RAC2's own) — the white fade: as the black one, back to 0 by its own step
+void camera_fade_white() {
+    const uint32_t fade = image_row("camera").g.fade_white;
+    if (camera_view().fade_white_step == 0.0f) return;
+    if (camera_view().fade_white_target == 0.0f) approach(fade, 0.0f, camera_view().fade_white_out_step);
+    else approach(fade, camera_view().fade_white_target, camera_view().fade_white_step);
+    if (fpu::lwc1(fade) == camera_view().fade_white_target) {
+        if (timer_tick_i32(I(camera_view().fade_white_hold.ee_addr())) == 1) camera_view().fade_white_target.set_as<uint32_t>(0);
+    }
+    if (camera_view().fade_white_target <= 0.0f && fpu::lwc1(fade) <= 0.0f) camera_view().fade_white_step = 0.0f;
+}
+
 // orig: L1:0x002ce930 (rac1 0x001ec960) — one camera shake (amplitude +0, offset +4, frames left +8, of +0xc): a decaying
 // cosine along the view's z row (axis 0) or x row (axis 1) added to the view's position; RAC2's axis 2 rolls the view
 // (shake_roll)
@@ -871,6 +903,38 @@ void camera_shake(uint32_t s, int32_t axis) {
     vec3_add(camera_view().position.ref(), camera_view().position.ref(), v);
 }
 
+// orig: L1:0x002d1028 (rac1 0x001ee6b8) — the fog of the fog region around pos (0x80 each; flag 2): the colour and the
+// near / far values blended by the region's weight
+void camera_fog(uint32_t pos) {
+    const auto& g = image_row("camera").g;
+    float t;
+    int32_t idx;
+    {
+        EeFrame f(0x10);  // (the region's weight and index: the original's stack words, passed by address)
+        if (ee_call(image_row("camera").f.fog_region_at, pos, f.at(0), f.at(4), 3) == 0) return;
+        t = fpu::lwc1(f.at(0));
+        idx = lw(f.at(4));
+    }
+    const uint32_t r = g.fog_regions + static_cast<uint32_t>(idx) * 0x80;
+    if ((lw(r + 0x50) & 2) == 0) return;
+    const int32_t a = float_to_int(fpu::mul(t, 255.0f));
+    const int32_t b = 0xff - a;
+    const float inv = fpu::sub(1.0f, t);
+    const int32_t c1 = lw(r + 0x58), c0 = lw(r + 0x54);
+    const auto mix = [&](uint32_t hi, uint32_t lo, float k) {
+        return fpu::mul(fpu::add(fpu::mul(fpu::lwc1(r + hi), t), fpu::mul(fpu::lwc1(r + lo), inv)), k);
+    };
+    const float f2 = mix(0x78, 0x68, 255.0f), f5 = mix(0x70, 0x60, 255.0f);
+    const float f6 = mix(0x6c, 0x5c, 1024.0f), f3 = mix(0x74, 0x64, 1024.0f);
+    sb(g.fog_params + 2, static_cast<uint32_t>((((c1 >> 16) & 0xff) * a + ((c0 >> 16) & 0xff) * b) >> 8));
+    sb(g.fog_params + 0, static_cast<uint32_t>(((c1 & 0xff) * a + (c0 & 0xff) * b) >> 8));
+    sb(g.fog_params + 1, static_cast<uint32_t>((((c1 >> 8) & 0xff) * a + ((c0 >> 8) & 0xff) * b) >> 8));
+    fpu::swc1(g.fog_params + 4, f6);
+    fpu::swc1(g.fog_params + 8, f3);
+    fpu::swc1(g.fog_params + 0xc, fpu::sub(255.0f, f5));
+    fpu::swc1(g.fog_params + 0x10, fpu::sub(255.0f, f2));
+}
+
 // orig: L1:0x002cf650 (rac1 0x001ed358) — the level's cameras set up: the flags and the hero's tracking reset, each level
 // camera's record filled from its entry, then the first camera selected.
 void camera_init() {
@@ -894,7 +958,7 @@ void camera_init() {
     const float z = hero_view().pos.z, g = hero_view().rot.z;
     camera_view().hero_headings[0u] = g;
     camera_view().f_166ed4 = 0;
-    camera_view().f_166edc = 0;
+    camera_view().fade_black_target.set_as<uint32_t>(0);
     camera_view().f_166ed0 = 0;
     init_platform_words(z);
     camera_view().hero_headings[4u] = g;
@@ -1016,6 +1080,18 @@ void camera_track_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_track();
 }
+void camera_fade_black_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_fade_black();
+}
+void camera_fade_white_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_fade_white();
+}
+void camera_fog_port(rc::Ctx& c) {
+    CtxScope s(c);
+    camera_fog(c.r32(4));
+}
 void camera_shake_port(rc::Ctx& c) {
     CtxScope s(c);
     camera_shake(c.r32(4), c.s32(5));
@@ -1063,6 +1139,9 @@ void camera_register() {
     register_copies([](const ImageTable& t) { return t.f.camera_select; }, camera_select_port, "camera_select", Ret::Int);
     register_copies([](const ImageTable& t) { return t.f.camera_switch; }, camera_switch_port, "camera_switch", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_track; }, camera_track_port, "camera_track", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_fade_black; }, camera_fade_black_port, "camera_fade_black", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_fade_white; }, camera_fade_white_port, "camera_fade_white", Ret::None);
+    register_copies([](const ImageTable& t) { return t.f.camera_fog; }, camera_fog_port, "camera_fog", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_shake; }, camera_shake_port, "camera_shake", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_ground_check; }, camera_ground_check_port, "camera_ground_check", Ret::None);
     register_copies([](const ImageTable& t) { return t.f.camera_masks; }, camera_masks_port, "camera_masks", Ret::None);

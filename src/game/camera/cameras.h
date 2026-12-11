@@ -94,9 +94,13 @@ struct CameraGlobals {
     float hero_headings[5];    // +0x24c the hero's last five yaws (rac1 0x166ebc)
     uint32_t f_166ed0;         // +0x260 (rac1 0x166ed0; camera_init: 0)
     uint32_t f_166ed4;         // +0x264 the camera marker moby (rac1 0x166ed4: +0x254; camera_marker_update's 0xc4(s0), s0 +0x1a0)
-    uint8_t pad_268[0x4];
-    uint32_t f_166edc;         // +0x26c (rac1 0x166edc; camera_init: 0)
-    uint8_t pad_270[0x14];
+    float fade_black_step;     // +0x268 the black fade's step a frame, 0 idle (rac1's timer step 0x166ed8 is here)
+    float fade_black_target;   // +0x26c the black fade's target (camera_init: 0)
+    int32_t fade_black_hold;   // +0x270 the frames the black fade stays at its target before it goes back to 0
+    float fade_white_step;     // +0x274 the white fade's step towards a target, 0 idle
+    float fade_white_out_step; // +0x278 its step back to 0
+    float fade_white_target;   // +0x27c its target
+    int32_t fade_white_hold;   // +0x280 the frames it stays there
     uint32_t w_284;            // +0x284 RAC2's (camera_init clears it where rac1 clears its platform words)
     uint32_t w_288;            // +0x288 RAC2's (the same)
     uint8_t pad_28c[0x4];
@@ -154,7 +158,8 @@ static_assert(offsetof(CameraGlobals, follow_hook) == 0x3b0);
 static_assert(offsetof(CameraGlobals, v_3c0) == 0x3c0);
 static_assert(offsetof(CameraGlobals, underwater) == 0x400);
 static_assert(offsetof(CameraGlobals, f_166ed0) == 0x260);
-static_assert(offsetof(CameraGlobals, f_166edc) == 0x26c);
+static_assert(offsetof(CameraGlobals, fade_black_target) == 0x26c);
+static_assert(offsetof(CameraGlobals, fade_white_hold) == 0x280);
 static_assert(offsetof(CameraGlobals, w_284) == 0x284);
 static_assert(offsetof(Camera, f_80) == 0x80);
 static_assert(offsetof(Camera, f_89) == 0x89);
@@ -358,7 +363,13 @@ struct CameraSystemView {
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> follow_hook{offsetof(CameraGlobals, follow_hook)};
     static constexpr CamVec4<cam_detail::kGlobals> v_3c0{offsetof(CameraGlobals, v_3c0)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166ed0{offsetof(CameraGlobals, f_166ed0)};
-    static constexpr CamScalar<uint32_t, cam_detail::kGlobals> f_166edc{offsetof(CameraGlobals, f_166edc)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> fade_black_step{offsetof(CameraGlobals, fade_black_step)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> fade_black_target{offsetof(CameraGlobals, fade_black_target)};
+    static constexpr CamScalar<int32_t, cam_detail::kGlobals> fade_black_hold{offsetof(CameraGlobals, fade_black_hold)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> fade_white_step{offsetof(CameraGlobals, fade_white_step)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> fade_white_out_step{offsetof(CameraGlobals, fade_white_out_step)};
+    static constexpr CamScalar<float, cam_detail::kGlobals> fade_white_target{offsetof(CameraGlobals, fade_white_target)};
+    static constexpr CamScalar<int32_t, cam_detail::kGlobals> fade_white_hold{offsetof(CameraGlobals, fade_white_hold)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> w_284{offsetof(CameraGlobals, w_284)};
     static constexpr CamScalar<uint32_t, cam_detail::kGlobals> w_288{offsetof(CameraGlobals, w_288)};
     static constexpr CamVec4<cam_detail::kGlobals> hero_smoothed{offsetof(CameraGlobals, hero_smoothed)};

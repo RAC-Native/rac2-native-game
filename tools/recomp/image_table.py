@@ -60,6 +60,8 @@ GLOBALS = {
     0x001B1F10: "camera_word_15ef5c",  # camera_masks' mask (gp+0x2f20; rac1 0x15ef5c)
     0x001B1F14: "camera_word_15ef60",  # its copy before | 0x80 (rac1 0x15ef60)
     0x001B1F0C: "camera_word_15ef58",  # camera_masks' second word (gp+0x2f1c; rac1 0x15ef58)
+    0x001C6240: "fog_regions",     # the fog regions, 0x80 each (rac1 0x17eec0)
+    0x001B2040: "fog_params",      # the fog's colour (3 bytes) and near / far values (+4 .. +0x10; rac1 0x15f444)
     0x001A8908: "shake_roll_rate",  # (gp-0x66e8) camera_shake's roll: its rate, degrees a frame
     0x001A79F0: "level_id",        # the level's number (camera_masks compares it with 6)
     0x001BF920: "coll_hit_point",  # the collision's hit point (rac1's g_coll_state.hit.point; camera_ground_check)
@@ -325,6 +327,8 @@ FUNCTIONS = {
     0x002CC838: "sub_002cc838",  # (RAC2's only: camera_init's, 32 bytes cleared 0x40 apart and gp+0x2f54 = -1)
     0x002E3438: "vec_clear", 0x002CF650: "camera_init",
     0x002CCDC0: "camera_fov_reset",
+    0x002D1028: "camera_fog", 0x0030F308: "fog_region_at",  # (rac1 0x1ee6b8, and its sub_00256de0)
+    0x002CF1A0: "camera_fade_black", 0x002CF258: "camera_fade_white", 0x00313998: "approach",
     0x002CE930: "camera_shake", 0x002E44F0: "angle_wrap", 0x003167D8: "quat_from_axis_sin", 0x002E4000: "mat3_mul",
     0x002CEFB0: "camera_masks", 0x002CEE60: "camera_ground_check",
     0x002D77E8: "sub_001f35d8",  # (rac1's name, 0x1f35d8: the hit's surface kind tested, 0 for water)
@@ -356,7 +360,8 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
            "camera_trans_step", "camera_track", "camera_select_first",
            "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
-           "camera_masks", "camera_ground_check", "camera_shake")
+           "camera_masks", "camera_ground_check", "camera_shake",
+           "camera_fade_black", "camera_fade_white", "camera_fog")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -365,12 +370,12 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
-NOT_IN_GLOBALS = ("shake_roll_rate", "camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
+NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
+NOT_IN_GLOBALS = ("fog_regions", "fog_params", "shake_roll_rate", "camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
 NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
-                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul") + UPDATE
+                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at") + UPDATE
 
 _WORDS = {}
 
@@ -428,7 +433,8 @@ BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_
            "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
            "camera_trans_step", "camera_track", "camera_select_first",
            "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
-           "camera_masks", "camera_ground_check", "camera_shake")
+           "camera_masks", "camera_ground_check", "camera_shake",
+           "camera_fade_black", "camera_fade_white", "camera_fog")
 
 
 def find_by_code(im, name, ref):

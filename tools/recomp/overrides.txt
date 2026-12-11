@@ -2407,3 +2407,84 @@ level23 0x002e3a98  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
 level24 0x002d8180  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
 level25 0x002ec280  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
 level26 0x002d9800  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level00 0x002d99d0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level01 0x002cf1a0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level02 0x002dcee8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level03 0x002da558  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level04 0x002fa228  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level05 0x002f2170  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level06 0x003190b8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level07 0x002cfa30  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level08 0x002e5820  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level09 0x002d5ae0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level10 0x002f4670  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level11 0x002eb830  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level12 0x002dd0e8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level13 0x002e44c0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level14 0x002e12d0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level15 0x002f2770  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level16 0x002d2c58  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level17 0x002daa90  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level18 0x002f4280  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level19 0x002d7478  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level20 0x002ed9d8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level21 0x002e0888  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level22 0x002dfc28  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level23 0x002e4308  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level24 0x002d89f0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level25 0x002ecaf0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level26 0x002da070  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level00 0x002d9a88  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level01 0x002cf258  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level02 0x002dcfa0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level03 0x002da610  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level04 0x002fa2e0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level05 0x002f2228  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level06 0x00319170  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level07 0x002cfae8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level08 0x002e58d8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level09 0x002d5b98  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level10 0x002f4728  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level11 0x002eb8e8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level12 0x002dd1a0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level13 0x002e4578  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level14 0x002e1388  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level15 0x002f2828  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level16 0x002d2d68  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level17 0x002dab48  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level18 0x002f4338  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level19 0x002d7530  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level20 0x002eda90  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level21 0x002e0940  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level22 0x002dfce0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level23 0x002e43c0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level24 0x002d8aa8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level25 0x002ecba8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level26 0x002da128  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level00 0x002db858  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level01 0x002d1028  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level02 0x002ded70  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level03 0x002dc3e0  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level04 0x002fc0b8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level05 0x002f3ff8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level06 0x0031af40  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level07 0x002d18b8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level08 0x002e76a8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level09 0x002d7968  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level10 0x002f64f8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level11 0x002ed6c0  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level12 0x002def70  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level13 0x002e6348  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level14 0x002e3158  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level15 0x002f45f8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level16 0x002d4b38  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level17 0x002dc918  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level18 0x002f6108  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level19 0x002d9300  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level20 0x002ef860  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level21 0x002e2710  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level22 0x002e1ab0  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level23 0x002e6190  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level24 0x002da878  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level25 0x002ee978  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level26 0x002dbef8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp

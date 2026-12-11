@@ -207,6 +207,13 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    the interpreter's own copy (filled once from the MPG packets) returned the trig programs' input. That was also the
    projection words camera_init and camera_select_first differed in; camera_init now differs only in the record rows' w
    lanes, as the generated camera_select_first does.
+   The tenth lot is RAC2's two fades and the fog. `camera_fade_black` (L1 0x2cf1a0) and `camera_fade_white` (0x2cf258)
+   are RAC2's own (rac1's camera_timer_tick counts one timer there): each moves its fade (`fade_black` / `fade_white`)
+   towards a target by a step (`approach`, L1 0x313998), holds it for some frames, then goes back to 0; the block's
+   +0x268 .. +0x280 are their steps, targets and holds. With fades forced on (a test patch not kept) both matched 649/649.
+   `camera_fog` is rac1's, the region lookup's weight and index on the EE stack (`EeFrame`). Its oracle matched 649/649 on
+   levels 1 and 7, but no fog region was reached there (and a forced sphere did not make the lookup find one): the
+   region's blend is rac1's body as written, not yet checked against the original.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -247,6 +254,8 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_trans_step` | 0x2ce890 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_trans_step` | forced transitions: L1 mode 1 990/1000, mode 2 990/1000 (the generated code the same) |
 | `ovl/camera.cpp:camera_track` | 0x2ceb68 (28 images) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_track` (hook `track_hero_platform`) | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_select_first` | 0x2cf568 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select_first` (hooks `select_first_camera_set`, `select_first_before_init`, `select_first_end`); helper rac1 `src/game/ovl/ovl_1e_1f.cpp:moby_table_find_by_uid` | oracle L1 0/1 (the generated code differs in the same words and two more) |
+| `ovl/camera.cpp:camera_fade_black` / `camera_fade_white` | 0x2cf1a0 / 0x2cf258 (27 images, not the front end) | RAC2's own | oracle L1 649/649 each (fades forced) |
+| `ovl/camera.cpp:camera_fog` | 0x2d1028 (27 images, not the front end) | rac1 dad0add0 `camera_fog` | oracle L1 / L7 649/649 (no region reached) |
 | `ovl/camera.cpp:camera_shake` | 0x2ce930 (27 images, not the front end) | rac1 dad0add0 `camera_shake` (hook `shake_roll`) | oracle L1 1000/1000 (shakes forced) |
 | `ovl/camera.cpp:camera_masks` | 0x2cefb0 (27 images, not the front end) | rac1 dad0add0 `camera_masks` (hook `masks_level_box`, `kMasksState`) | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_ground_check` | 0x2cee60 (27 images, not the front end) | rac1 dad0add0 `camera_ground_check` | oracle L1 649/649 |
