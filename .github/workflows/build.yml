@@ -7,6 +7,10 @@
 # leaves out rac2-boot and the game's link. These builds catch compile errors on each system and compiler; the game
 # itself is built and checked on a machine with the disc (docs/plan.md).
 #
+# engine/ is the submodule rac-engine, private for now: the checkout reads it with the repository secret ENGINE_TOKEN, a
+# fine-grained token with read access to the contents of rac-engine (and of this repository). Without it (a fork's pull request)
+# the checkout stops there.
+#
 # Linux builds in Debian trixie (its SDL3: Ubuntu 24.04 has none), the system of tools/linux/Dockerfile.
 name: build
 
@@ -24,6 +28,7 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+        with: {submodules: recursive, token: "${{ secrets.ENGINE_TOKEN || github.token }}"}
       - name: Install the build's dependencies
         run: brew install cmake ninja sdl3 ffmpeg
       - name: Configure  # (Metal: no Vulkan on macOS)
@@ -47,6 +52,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
             clang lld cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
       - uses: actions/checkout@v4
+        with: {submodules: recursive, token: "${{ secrets.ENGINE_TOKEN || github.token }}"}
       - name: The setup's scripts
         run: |
           bash -n setup.sh
@@ -75,6 +81,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
             g++ cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
       - uses: actions/checkout@v4
+        with: {submodules: recursive, token: "${{ secrets.ENGINE_TOKEN || github.token }}"}
       - name: Configure
         run: CC=gcc CXX=g++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - name: Build
@@ -96,6 +103,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
             clang lld cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
       - uses: actions/checkout@v4
+        with: {submodules: recursive, token: "${{ secrets.ENGINE_TOKEN || github.token }}"}
       - name: Configure
         run: CC=clang CXX=clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - name: Build
@@ -115,6 +123,7 @@ jobs:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
+        with: {submodules: recursive, token: "${{ secrets.ENGINE_TOKEN || github.token }}"}
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANG64
