@@ -113,6 +113,13 @@ at the exact engine commit the branch names. Two things follow:
   git submodule status    # no "+" or "-" before engine: engine/ is at the commit the branch names
   ```
 
+**From a zip, the setup fetches the engine itself** (a stopgap until the launcher does it): in a folder without git it
+asks GitHub which engine commit the branch pins and downloads that engine into `engine/` (an engine already there is
+moved to `build/engine-previous/` first). It tells the branch from the folder's name as "Download ZIP" makes it
+(`rac2-native-game-native-1.0`); for a renamed folder set `RAC2_SOURCE_REF=native/1.0`. rac-engine being private, the
+download needs a GitHub login that can see it: `gh auth login`, or a token in `GH_TOKEN`. A git clone is still the
+better way.
+
 **The symptom of a wrong engine:** the configure step stops with
 `rac-engine: RAC_GAME_MODULES names 'gs'; the modules are: ...` (or another module name). The game asks for an engine
 module that the engine in `engine/` does not have yet: that `engine/` is an older or another branch's engine, not the
