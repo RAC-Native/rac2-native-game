@@ -711,11 +711,30 @@ def build(jobs):
 BUILD_INPUTS = ["CMakeLists.txt", "cmake", "src", "runtime", "third_party", "engine"]
 
 
+def engine_modules_missing():
+    """the engine modules this game's CMakeLists.txt takes (RAC_GAME_MODULES) that engine/ does not have: an older copy of
+    the engine put there by hand (without git there is no commit to compare)."""
+    def names(text, pattern):
+        out = set()
+        for m in re.finditer(pattern, text):
+            out.update(re.sub(r"#.*", "", m.group(1)).split())
+        return out
+    want = names((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"),
+                 r"(?m)^\s*(?:set\(|list\(APPEND )RAC_GAME_MODULES ([^)]*)\)")
+    text = re.sub(r"#.*", "", (ROOT / "engine" / "CMakeLists.txt").read_text(encoding="utf-8"))
+    have = names(text, r"set\(RAC_ENGINE_MODULES\s([^)]*)\)")
+    return sorted(want - have) if have else []
+
+
 def engine_check():
     """engine/ (the submodule rac-engine, the engine the native ports share): (ok, a line saying its state)."""
     if not (ROOT / "engine" / "CMakeLists.txt").is_file():
         return False, f"engine/ (the shared engine) is missing or empty: run {SETUP_CMD} (git submodule update --init)"
     if not (ROOT / ".git").exists():
+        missing = engine_modules_missing()
+        if missing:
+            return False, (f"engine/ (the shared engine) is older than this version of the game needs (no module {', '.join(missing)}): "
+                           "get both with git (git clone --recurse-submodules), not GitHub's source zip")
         return True, "engine/ present (not a git checkout: as packaged)"
     try:
         st = subprocess.run(["git", "submodule", "status", "engine"], cwd=ROOT, capture_output=True, text=True,
