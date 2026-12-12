@@ -65,6 +65,9 @@ set(RAC_KNOB_THREAD_NAMES 1)       # (thread names cut to 15 on Linux, descripti
 # (src/rac_game/), the functions that read them rac2's gs_gpu::Hooks (rac-engine docs/gs-g6.md, step 2)
 set(RAC_KNOB_GS_GPU_MRP 1)
 set(RAC_GAME_GS_GPU_MRP_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    list(APPEND RAC_GAME_GS_GPU_MRP_DIRS ${sse2neon_SOURCE_DIR})  # (the MRP's types include the fast VU programs' header)
+endif()
 set(RAC_KNOB_GS_GPU_PROFILER 1)    # (the core's kDrawFenceWait zone through rac::profiler: profiler_zones.def names it)
 # the GS core's second device, the engine's facade (rac::gpu::Device on rac2's own Vulkan device; RAC2_GS_DEVICE=facade,
 # rac-engine docs/gs-g6.md layer 2): the module vk_gpu_device on the loader's prototypes (rac2 has no volk)
