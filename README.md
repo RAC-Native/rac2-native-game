@@ -18,8 +18,9 @@ from the boot with the debug tools. The known issues of the 0.1.x versions are o
 [milestone](https://github.com/RAC-Native/rac2-native-game/milestone/1). See [Plan](docs/plan.md).
 
 **Branch `native/1.0`:** the work toward the shared engine of the native ports ([RAC2 Native](docs/native.md)). This branch
-has `engine/`, the submodule rac-engine, which is private for now: building it needs access to that repository. The
-released game is on `main`, which needs no engine.
+has `engine/`, the submodule rac-engine, which is private for now: building it needs access to that repository. Get it
+with git, not a zip, and run `git submodule update --init` after each pull ([Setup](docs/setup.md#the-native10-branch-the-engine-submodule)).
+The released game is on `main`, which needs no engine.
 
 ## Legal
 
