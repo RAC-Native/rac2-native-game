@@ -274,7 +274,7 @@ endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp src/host/controls.cpp)
-target_link_libraries(rac2-native PRIVATE rac2_render rac2_platform rac2_profiler imgui SDL3::SDL3)
+target_link_libraries(rac2-native PRIVATE rac2_render rac2_runtime rac2_platform rac2_profiler imgui SDL3::SDL3)  # (rac2_runtime: the languages, settings.cpp)
 # the controls' checks (no game data, no devices: tests/host/controls_tests.cpp)
 add_executable(rac2-controls-tests tests/host/controls_tests.cpp src/host/controls.cpp)
 target_include_directories(rac2-controls-tests PRIVATE src)
