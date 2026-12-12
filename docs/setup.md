@@ -99,8 +99,7 @@ engine, [RAC2 Native](native.md)) also builds `engine/`, the git submodule [rac-
 at the exact engine commit the branch names. Two things follow:
 
 - **Use git, not a zip.** GitHub's "Download ZIP" (and the update's zip, above) does not contain the submodule: `engine/`
-  is left empty, or keeps whatever engine was copied there before. rac-engine is private for now: cloning it needs access
-  to that repository (the RAC-Native organisation's members have it).
+  is left empty, or keeps whatever engine was copied there before.
 
   ```sh
   git clone -b native/1.0 --recurse-submodules https://github.com/RAC-Native/rac2-native-game.git
@@ -116,9 +115,8 @@ at the exact engine commit the branch names. Two things follow:
 **From a zip, the setup fetches the engine itself** (a stopgap until the launcher does it): in a folder without git it
 asks GitHub which engine commit the branch pins and downloads that engine into `engine/` (an engine already there is
 moved to `build/engine-previous/` first). It tells the branch from the folder's name as "Download ZIP" makes it
-(`rac2-native-game-native-1.0`); for a renamed folder set `RAC2_SOURCE_REF=native/1.0`. rac-engine being private, the
-download needs a GitHub login that can see it: `gh auth login`, or a token in `GH_TOKEN`. A git clone is still the
-better way.
+(`rac2-native-game-native-1.0`); for a renamed folder set `RAC2_SOURCE_REF=native/1.0`. No GitHub
+login is needed. A git clone is still the better way.
 
 **The symptom of a wrong engine:** the configure step stops with
 `rac-engine: RAC_GAME_MODULES names 'gs'; the modules are: ...` (or another module name). The game asks for an engine

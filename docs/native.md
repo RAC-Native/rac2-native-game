@@ -66,9 +66,8 @@ same traces as `polish-e42754a`'s. Linux only: Windows and macOS not built here.
 - the tours against the unchanged goldens (`run_tours.py --golden assets/verify/polish-e42754a`), one run at a time through
   `run_guarded.sh`; levels 17 and 18 only on the software driver (`--software 17,18`), never on the GPU.
 
-**The engine is private, rac2 is public.** A public branch that names a private submodule cannot be built by anyone else. As rac1
-does with its `wip-engine`, the commits that add `engine/` stay on a local branch (`native/engine`) until the engine is public or
-the user decides otherwise; `native/1.0` holds the work that needs no engine.
+**The engine is public** (since 2026-12-12), as rac2: `native/1.0` names it as the submodule `engine/`, and anyone can build the
+branch.
 
 ## Stage C: the game code, in rac1's layout
 

@@ -797,8 +797,7 @@ def source_ref():
 
 
 def engine_fetch_zip():
-    """In a folder without git: engine/ brought to the commit the branch pins, from GitHub (rac-engine is private for
-    now: that needs a login with access to it, `gh auth login` or GH_TOKEN). Does nothing when the branch cannot be
+    """In a folder without git: engine/ brought to the commit the branch pins, from GitHub (public: no login needed). Does nothing when the branch cannot be
     told (a release package, a renamed folder: engine/ is then used as it is)."""
     ref = source_ref()
     if not ref:
@@ -836,11 +835,8 @@ def engine_fetch_zip():
     except Exception as e:
         archive.unlink(missing_ok=True)
         shutil.rmtree(unpack, ignore_errors=True)
-        hint = ""
-        if getattr(e, "code", None) in (401, 403, 404):
-            hint = ("\n         rac-engine is private for now: sign in with an account that can see it (gh auth login, "
-                    "or set GH_TOKEN), then run the setup again.")
-        fail(f"Could not download rac-engine {pinned[:12]} into engine/ ({e}).{hint}")
+        fail(f"Could not download rac-engine {pinned[:12]} into engine/ ({e}): check your internet connection, then run "
+             "the setup again.")
     archive.unlink(missing_ok=True)
     tops = [p for p in unpack.iterdir() if p.is_dir()]
     if len(tops) != 1 or not (tops[0] / "CMakeLists.txt").is_file():
