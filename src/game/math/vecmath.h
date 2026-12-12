@@ -38,6 +38,7 @@ void vec3_add(Vec4& d, const Vec4& a, const Vec4& b);     // orig: L1:0x002e3470
 void vec3_sub(Vec4& d, const Vec4& a, const Vec4& b);     // orig: L1:0x002e34a0 (rac1 0x001ff2a8)
 void vec_clear(Vec4& d);                                  // orig: L1:0x002e3438 (rac1 0x001ff260)
 void vec3_scale(Vec4& d, const Vec4& a, float s);         // orig: L1:0x002e34e0 (rac1 0x001ff300)
+void vec3_div(Vec4& d, const Vec4& a, float s);           // orig: L1:0x002e3540 (rac1 0x001ff378): a * (1 / s)
 float vec3_dot(const Vec4& a, const Vec4& b);             // orig: L1:0x002e3560 (rac1 0x001ff398)
 void vec3_cross_ba(Vec4& d, const Vec4& a, const Vec4& b);  // orig: L1:0x002e3588 (rac1 0x001ff3c0): b x a, w 0 (see the body)
 float vec3_length(const Vec4& a);                         // orig: L1:0x002e35a0 (rac1 0x001ff3d8)

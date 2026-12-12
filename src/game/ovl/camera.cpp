@@ -15,6 +15,7 @@
 #include "game/image_table.h"
 #include "game/level/level_data.h"
 #include "game/math/vecmath.h"
+#include "game/ovl/camera_port.h"
 #include "game/ovl/ovl.h"
 #include "game/ovl/ovl_common.h"
 #include "game/ports.h"
@@ -27,18 +28,10 @@
 
 namespace rac2::game {
 
+using namespace camport;
+
 // --- RAC2's hooks: what the bodies call where RAC2 is not rac1 ---------------------------------------------------------
 namespace {
-// the generated code's context the ports run on (the innermost port's: a type function may reach a camera port again)
-thread_local rc::Ctx* t_ctx = nullptr;
-struct CtxScope {
-    rc::Ctx* prev;
-    explicit CtxScope(rc::Ctx& c) : prev(t_ctx) { t_ctx = &c; }
-    ~CtxScope() { t_ctx = prev; }
-    CtxScope(const CtxScope&) = delete;
-    CtxScope& operator=(const CtxScope&) = delete;
-};
-
 // orig: (helper) the type table: the overlay's (rac1's types_base(): its session copy is rac1's enhancement, not RAC2's)
 uint32_t types_base() { return image_row("camera").g.camera_types; }
 // orig: (helper) the type-table function `col` (4 accept, 8 init, 0xc update, 0x10 exit) of a camera (rac1's type_fn,
@@ -76,37 +69,10 @@ void camera_callback_call(uint32_t fn) {
 
 // the EE address of a host reference into EE memory (cameras.h's / hero.h's .ref())
 uint32_t ee_of(const void* p) { return static_cast<uint32_t>(static_cast<const uint8_t*>(p) - ee_detail::g_ram); }
-// a call into the generated code (or its port) through the dispatch, $a0..$a2 given, from a frame 0x10 bytes below the
-// caller's (RAC2's callers here: one frame of 0x10); $v0 back
-uint32_t ee_call(uint32_t fn, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, int nargs = 1) {
-    assert(t_ctx != nullptr && "camera.cpp: a call into the game's code with no port's context");
-    rc::Ctx& c = *t_ctx;
-    const uint32_t sp = c.r32(29);
-    c.set32(29, static_cast<int32_t>(sp - 0x10u));
-    c.set32(4, static_cast<int32_t>(a0));
-    if (nargs > 1) c.set32(5, static_cast<int32_t>(a1));
-    if (nargs > 2) c.set32(6, static_cast<int32_t>(a2));
-    rc::call(c, fn);
-    c.set32(29, static_cast<int32_t>(sp));
-    return c.r32(2);
-}
-
 // orig: (helper) the camera marker moby spawned at the view's position (rac1's camera_marker_spawn; L1 0x378820)
 uint32_t camera_marker_spawn(uint32_t pos) { return ee_call(image_row("camera").f.camera_marker_spawn, pos); }
 // orig: (helper) a moby retired (rac1's moby_retire; L1 0x306250)
 void moby_retire(uint32_t moby) { ee_call(image_row("camera").f.moby_retire, moby); }
-// a call into the generated code with one float argument ($f12), $v0 back (float_to_int)
-uint32_t ee_call_f(uint32_t fn, float f12) {
-    assert(t_ctx != nullptr && "camera.cpp: a call into the game's code with no port's context");
-    rc::Ctx& c = *t_ctx;
-    const uint32_t sp = c.r32(29);
-    c.set32(29, static_cast<int32_t>(sp - 0x10u));
-    c.fpr[12] = f12;
-    rc::call(c, fn);
-    c.set32(29, static_cast<int32_t>(sp));
-    return c.r32(2);
-}
-
 // orig: (helper) n bytes copied by quadwords, lq / sq (rac1's mem_copy128): RAC2's copy_qwords (L1 0x2e32e8) through the dispatch
 void mem_copy128(uint32_t dst, uint32_t src, int32_t n) {
     ee_call(image_row("camera").f.copy_qwords, dst, src, static_cast<uint32_t>(n), 3);
@@ -171,18 +137,6 @@ uint32_t ee_call5(uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a
     c.set32(29, static_cast<int32_t>(sp));
     return c.r32(2);
 }
-// the port's own frame on the EE stack (`n` bytes, quadword aligned): the vectors an original keeps on its stack and passes
-// by address (camera_ground_check's segment), so the callees read them where the original's read them
-struct EeFrame {
-    explicit EeFrame(uint32_t n) : c(*t_ctx), sp(c.r32(29)) { c.set32(29, static_cast<int32_t>(sp - n)); }
-    ~EeFrame() { c.set32(29, static_cast<int32_t>(sp)); }
-    EeFrame(const EeFrame&) = delete;
-    EeFrame& operator=(const EeFrame&) = delete;
-    uint32_t at(uint32_t off) const { return c.r32(29) + off; }
-    rc::Ctx& c;
-    uint32_t sp;
-};
-
 // orig: (helper) rac1's segment_collide_v (0x1efc70; RAC2 L1 0x2d3c80) through the dispatch, on the segment's EE addresses
 int32_t segment_collide_ee(uint32_t a, uint32_t b, uint32_t mask) {
     return static_cast<int32_t>(ee_call5(image_row("camera").f.segment_collide_v, a, b, mask, 0, 0));
@@ -248,10 +202,6 @@ void init_platform_words(float z) {
 void cam_trace_list() {}
 void select_first_end() { ee_call(image_row("camera").f.camera_fov_reset, camera_view().active, 0, 0, 1); }
 
-// orig: (helper) the host reference of a vector / matrix in EE memory at EE address a (rac1's V() / M())
-Vec4& V(uint32_t a) { return *reinterpret_cast<Vec4*>(ee_detail::g_ram + a); }
-Mat4& M(uint32_t a) { return *reinterpret_cast<Mat4*>(ee_detail::g_ram + a); }
-int32_t& I(uint32_t a) { return *reinterpret_cast<int32_t*>(ee_detail::g_ram + a); }
 // orig: (helper) L1:0x002cd258 (rac1 0x001eb1f8, its ovl_1e_1f.cpp) — the camera record whose type (+0x86) is `uid`, by a
 // linear search of the 48 records; 0 if none (rac1's name)
 uint32_t moby_table_find_by_uid(int32_t uid) {

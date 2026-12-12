@@ -211,9 +211,10 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    towards a target by a step (`approach`, L1 0x313998), holds it for some frames, then goes back to 0; the block's
    +0x268 .. +0x280 are their steps, targets and holds. With fades forced on (a test patch not kept) both matched 649/649.
    `camera_fog` is rac1's, the region lookup's weight and index on the EE stack (`EeFrame`). Its oracle matched 649/649 on
-   levels 1 and 7, but no fog region was reached there (and a forced sphere did not make the lookup find one): the
-   region's blend is rac1's body as written, not yet checked against the original (open: a level or save that reaches
-   one).
+   levels 1 and 7, where the scripted play reaches no fog region. The blend was checked on level 5 (22 regions, all blending;
+   levels 0 and 8 have some too): a test patch not kept put each of the level's regions round the view in turn, its colours
+   and distances the level's own, weights from 0.1 to 0.73 seen: 1000/1000 (with `RAC2_GENERATED=camera_update`: camera_update's port
+   calls camera_fog natively, past the oracle).
    The eleventh lot is `camera_update`, the frame's camera driver. Rac1's order with RAC2's hooks: no mode-5 skip and no
    kept view (`update_mode5_skip`, `update_view_kept`), the two fades for the timer, the override view (`update_override`:
    when L1 0x2cbbe8 says so, the view from 0x18b2f0, its up from the hero's +0x20), the angles from the rows through L1
@@ -222,6 +223,16 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    RAC2's cross product (L1 0x2e3588) writes xyz only and stores whatever w VU0's vf3 held, which a native body cannot
    know; the native one stores 0 (this is also the record rows' w difference of the earlier lots). The oracle prints more
    of the differing cases with RAC2_ORACLE_SHOW.
+   The twelfth lot is the camera types 5 (the scripted camera) and 6 (the orbit) and the helpers under them: rac1's
+   `camera_types.cpp`, with `camera_angle_spring` and `cubic_interp` from its `camera_follow.cpp`; their work blocks
+   (`camera_scripted_work_at`, `camera_orbit_work_at`) have rac1's offsets. What the ports share with `camera.cpp` (the
+   context, the calls through the dispatch, the EE stack frame) is in `camera_port.h`. RAC2's own: the orbit camera can ride a
+   moby (`step_ride`: its work block's +0xf4, with L1's word 0x1a9030 set: the moby's position and rows, shifted and tilted by
+   three constants), and the swing's 20 degrees is two ulps up (0x3eb2b8c4). The scripted play calls only
+   `camera_angle_spring` (1000/1000 on level 1, 910/910 on 22), so a test patch not kept ran the types on made-up cameras every
+   frame of level 1 (the four modes, the collision pushing the view in half the frames, the ride on and off):
+   `cam5_update` and `cam6_step` 1000/1000, `cam5_init` 27/27, `cam6_init` 21/21. The types' smallest functions
+   (`cam6_update`, the accepts and empty exits) stay generated: their code has no address of its own to be found by.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -264,7 +275,11 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_select_first` | 0x2cf568 (27 images, not the front end) | rac1 dad0add0 `src/game/ovl/camera.cpp:camera_select_first` (hooks `select_first_camera_set`, `select_first_before_init`, `select_first_end`); helper rac1 `src/game/ovl/ovl_1e_1f.cpp:moby_table_find_by_uid` | oracle L1 0/1 (the generated code differs in the same words and two more) |
 | `ovl/camera.cpp:camera_update` | 0x2cf340 (27 images, not the front end) | rac1 dad0add0 `camera_update` (hooks `update_*`) | oracle L1: only the rows' w lanes (VU0's vf3.w) differ |
 | `ovl/camera.cpp:camera_fade_black` / `camera_fade_white` | 0x2cf1a0 / 0x2cf258 (27 images, not the front end) | RAC2's own | oracle L1 649/649 each (fades forced) |
-| `ovl/camera.cpp:camera_fog` | 0x2d1028 (27 images, not the front end) | rac1 dad0add0 `camera_fog` | oracle L1 / L7 649/649 (no region reached) |
+| `ovl/camera.cpp:camera_fog` | 0x2d1028 (27 images, not the front end) | rac1 dad0add0 `camera_fog` | oracle L1 / L7 649/649 (no region reached), L5 1000/1000 (regions put round the view) |
+| `ovl/camera_types.cpp:cam5_init` / `cam5_step` / `cam5_update` | 0x42aa30 / 0x42aaf0 / 0x42aee8 (27 images, not the front end) | rac1 dad0add0 `camera_types.cpp` (constant `kSwingCrossBits`) | oracle L1, made-up cameras: 27/27, 1000/1000 |
+| `ovl/camera_types.cpp:cam6_place` / `cam6_reset` / `cam6_step` / `cam6_init` | 0x42af48 / 0x42b080 / 0x42b158 / 0x42b8b8 (27 images) | rac1 dad0add0 `camera_types.cpp` (hooks `reset_ride`, `step_ride`) | oracle L1, made-up cameras: 21/21, 1000/1000 (step) |
+| `ovl/camera_types.cpp:camera_angle_spring` | 0x2cd388 (28 images) | rac1 dad0add0 `camera_follow.cpp:camera_angle_spring` | oracle L1 1000/1000, L22 910/910 |
+| `ovl/camera_types.cpp` helpers: `cam_angles_copy_turned`, `camera_polar_point`, `camera_collide_sweep`, `angle_cos_ease`, `vec3_cos_ease`, `angles_cos_ease` (27 images), `cubic_interp` (28) | 0x2cd128, 0x2cf888, 0x2cf9b0, 0x3109a0, 0x310a20, 0x310b00, 0x3107b0 | rac1 dad0add0 `camera_types.cpp`, `camera_follow.cpp:cubic_interp` | through the types' oracle |
 | `ovl/camera.cpp:camera_shake` | 0x2ce930 (27 images, not the front end) | rac1 dad0add0 `camera_shake` (hook `shake_roll`) | oracle L1 1000/1000 (shakes forced) |
 | `ovl/camera.cpp:camera_masks` | 0x2cefb0 (27 images, not the front end) | rac1 dad0add0 `camera_masks` (hook `masks_level_box`, `kMasksState`) | oracle L1 649/649 |
 | `ovl/camera.cpp:camera_ground_check` | 0x2cee60 (27 images, not the front end) | rac1 dad0add0 `camera_ground_check` | oracle L1 649/649 |

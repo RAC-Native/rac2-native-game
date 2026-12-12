@@ -106,6 +106,11 @@ void vec3_sub(Vec4& d, const Vec4& a, const Vec4& b) { d = Vec4{ps2::vsub(a.x, b
 // vmulx.xyz vf1, vf1, vf2 (w a's)
 void vec_clear(Vec4& d) { d = Vec4{0.0f, 0.0f, 0.0f, 0.0f}; }
 void vec3_scale(Vec4& d, const Vec4& a, float s) { d = Vec4{ps2::vmul(a.x, s), ps2::vmul(a.y, s), ps2::vmul(a.z, s), a.w}; }
+// vdiv Q, vf0w, s ; vmulq.xyz
+void vec3_div(Vec4& d, const Vec4& a, float s) {
+    const float q = ps2::vdiv(1.0f, s);
+    d = Vec4{ps2::vmul(a.x, q), ps2::vmul(a.y, q), ps2::vmul(a.z, q), a.w};
+}
 
 namespace {
 // vmul.xyz ; vadday.x ACC = x + y ; vmaddz.x = ACC + 1 * z (the 1 from vaddw.xyz vf0, vf0)
