@@ -768,11 +768,14 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     lci.pSetLayouts = set_layouts;
     lci.pushConstantRangeCount = 1;
     lci.pPushConstantRanges = &push;
-    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 512},
+    // (a texture's set holds an input attachment too, a target's a sampler: as many of both as there are sets. With fewer -- 16384
+    // and 512 -- RADV handed out sets past the pool's end once the textures filled it, and vkUpdateDescriptorSets wrote there)
+    constexpr std::uint32_t kImageSets = 16384 + 512;
+    VkDescriptorPoolSize size[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kImageSets}, {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, kImageSets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * kGsSlots}};
     auto pci = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
     pci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    pci.maxSets = 16384 + 512 + kGsSlots;
+    pci.maxSets = kImageSets + kGsSlots;
     pci.poolSizeCount = 3;
     pci.pPoolSizes = size;
     auto sci = vk_struct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
