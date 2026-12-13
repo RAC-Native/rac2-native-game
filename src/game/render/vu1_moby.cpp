@@ -426,7 +426,7 @@ const mrp::TieTemplate* mrp_template(const Template& t, const Run& A) {
         if (n * 16 != bytes.size()) return nullptr;
         const size_t q0 = m.slot.size();
         m.packets.push_back(static_cast<uint32_t>(n));
-        m.skel.insert(m.skel.end(), bytes.begin(), bytes.end());
+        m.skel.append(bytes.begin(), bytes.end());
         m.slot.resize(q0 + n, -1);
         for (size_t q = 0; q < n; ++q) {
             const Quad& c = kd.quads[q];
@@ -728,8 +728,8 @@ void learn(const VUState& s, uint32_t b, const Template& t, uint64_t key, uint32
         uint32_t next = 0;
         for (size_t q = 0; q < mt.skel.size() / 16 && q < mt.slot.size(); ++q) {
             if (mt.slot[q] != -1) continue;
-            uint32_t x[2];
-            std::memcpy(x, mt.skel.data() + q * 16, 8);
+            const uint64_t low = mt.skel_low(q);
+            const uint32_t x[2] = {static_cast<uint32_t>(low), static_cast<uint32_t>(low >> 32)};
             int first = -1, after = -1;
             for (uint32_t j = 0; j < w.nad; ++j)
                 if (x[0] == dt->ad_seen[4 * j] && x[1] == dt->ad_seen[4 * j + 1]) {

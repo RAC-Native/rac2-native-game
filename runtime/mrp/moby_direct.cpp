@@ -235,6 +235,9 @@ const TieTemplate* MobyDirectTemplate::variant(const uint32_t* w) const {
     copy.plan = TiePlan{};
     copy.group_tex.clear();
     copy.group_tex_found.clear();
+    copy.geo = nullptr;
+    mt->skel_copy(copy.skel.data());  // (its packet whole: the copy's own)
+    copy.patch.clear();
     for (size_t i = 0; i < ad_at.size(); i += 2 + ad_at[i + 1]) {
         const uint32_t q = ad_at[i], c = ad_at[i + 2];
         if (q * 16 + 16 <= copy.skel.size()) std::memcpy(copy.skel.data() + q * 16, &w[4 * c], 8);

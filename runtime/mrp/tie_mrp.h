@@ -12,8 +12,10 @@
 #include <runtime/vu/vu_native_fast.h>
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace rac::gs {
@@ -92,6 +94,48 @@ struct TieVertex {
     uint32_t morph = 0;  // 1: position * factor + delta
 };
 
+// A vector templates hold between them (tie_intern: those of one geometry, which differ in their registers alone): read as a vector;
+// written, a copy of its own first when another holds it
+template <class T>
+class Shared {
+public:
+    using value_type = T;
+    size_t size() const { return v_ != nullptr ? v_->size() : 0; }
+    bool empty() const { return size() == 0; }
+    const T* data() const { return v_ != nullptr ? v_->data() : nullptr; }
+    const T* begin() const { return data(); }
+    const T* end() const { return data() + size(); }
+    const T& operator[](size_t i) const { return (*v_)[i]; }
+    const T& back() const { return v_->back(); }
+    T* data() { return own().data(); }
+    T* begin() { return own().data(); }
+    T* end() { return own().data() + size(); }
+    T& operator[](size_t i) { return own()[i]; }
+    T& back() { return own().back(); }
+    std::vector<T>& own() {
+        if (v_ == nullptr) v_ = std::make_shared<std::vector<T>>();
+        else if (v_.use_count() > 1) v_ = std::make_shared<std::vector<T>>(*v_);
+        return *v_;
+    }
+    Shared& operator=(std::vector<T>&& v) {
+        v_ = std::make_shared<std::vector<T>>(std::move(v));
+        return *this;
+    }
+    void resize(size_t n) { own().resize(n); }
+    void resize(size_t n, const T& x) { own().resize(n, x); }
+    void assign(size_t n, const T& x) { own().assign(n, x); }
+    void push_back(const T& x) { own().push_back(x); }
+    void emplace_back() { own().emplace_back(); }
+    template <class It>
+    void append(It a, It b) {
+        std::vector<T>& v = own();
+        v.insert(v.end(), a, b);
+    }
+
+private:
+    std::shared_ptr<std::vector<T>> v_;
+};
+
 // The packet as the GS reads it (tie_intern): groups of A+D writes then strips of one PRIM -- a drawing state each
 struct TieStrip {
     uint32_t first = 0, n = 0;  // its vertices: plan.vidx[first .. first + n)
@@ -108,17 +152,22 @@ struct TieGroup {
 struct TiePlan {
     bool ok = false;  // the packet is A+D tags and vertex tags with PRE (triangles or a strip) only
     std::vector<std::pair<uint32_t, uint64_t>> ad;  // (register, value)
-    std::vector<TieStrip> strips;
-    std::vector<uint16_t> vidx;
-    std::vector<TieGroup> groups;
+    Shared<TieStrip> strips;
+    Shared<uint16_t> vidx;
+    Shared<TieGroup> groups;
 };
 
 struct TieTemplate {
     uint64_t hash = 0;
     uint32_t id = 0;               // (its index in the cache, from 1)
-    std::vector<TieVertex> verts;  // in the program's order: the instance's colours follow it
-    std::vector<uint8_t> skel;     // the kicked packet, its vertex slots zero
-    std::vector<int32_t> slot;     // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2); (a moby chunk's)
+    // The game loads its textures into a ring of slots: a class comes back with its TEX0 and MIPTBP1 alone others, a template each time
+    // (level 3 in four and a half minutes: 78,000 templates of 1,200 geometries, 500 MB when each had its own). What does not change is
+    // held once, the first one's; `geo` that one (itself for the first): what is worked out from the geometry alone goes by it
+    const TieTemplate* geo = nullptr;
+    Shared<TieVertex> verts;       // in the program's order: the instance's colours follow it
+    Shared<uint8_t> skel;          // the kicked packet, its vertex slots zero -- but for `patch`: read by skel_copy / skel_low
+    std::vector<std::pair<uint32_t, uint64_t>> patch;  // (the quadwords of skel with data of this template's own, rising: the low 8 bytes)
+    Shared<int32_t> slot;          // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2); (a moby chunk's)
                                    // -2: its w not known, 0 in skel (A+D data's: the GS does not read it)
     TiePlan plan;
     // (the world drawn natively, world_assets.h: the class whose exported packet the vertices are; -1 the VU1 memory's)
@@ -137,8 +186,21 @@ struct TieTemplate {
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
-    std::vector<uint16_t> gv;       // the packets' vertices: occurrence | ADC << 15 (slot's and plan.vidx's vertices index it)
-    std::vector<uint32_t> packets;  // each packet's quadwords
+    Shared<uint16_t> gv;            // the packets' vertices: occurrence | ADC << 15 (slot's and plan.vidx's vertices index it)
+    Shared<uint32_t> packets;       // each packet's quadwords
+
+    void skel_copy(uint8_t* out) const {
+        if (skel.empty()) return;
+        std::memcpy(out, skel.data(), skel.size());
+        for (const auto& [q, v] : patch) std::memcpy(out + size_t{q} * 16, &v, 8);
+    }
+    uint64_t skel_low(size_t q) const {  // (quadword q's low 8 bytes)
+        for (const auto& [k, v] : patch)
+            if (k == q) return v;
+        uint64_t v;
+        std::memcpy(&v, skel.data() + q * 16, 8);
+        return v;
+    }
 };
 
 struct TieInstance {

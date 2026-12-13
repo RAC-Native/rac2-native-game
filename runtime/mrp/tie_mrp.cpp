@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 namespace rac2::mrp {
@@ -20,6 +21,7 @@ namespace {
 
 std::mutex g_mu;
 std::unordered_map<uint64_t, std::vector<std::unique_ptr<TieTemplate>>> g_templates;
+std::unordered_map<uint64_t, std::vector<const TieTemplate*>> g_geos;  // (the first template of each geometry, by geo_hash)
 uint32_t g_ids = 0;
 
 uint64_t fnv(uint64_t h, const void* p, size_t n) {
@@ -28,9 +30,32 @@ uint64_t fnv(uint64_t h, const void* p, size_t n) {
     return h;
 }
 
+template <class T>
+bool same_bytes(const Shared<T>& a, const Shared<T>& b) {
+    static_assert(std::has_unique_object_representations_v<T>);
+    return a.size() == b.size() && (a.data() == b.data() || a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+// the quadwords of `b`'s packet that are not `a`'s skeleton's: their low 8 bytes into `patch`; false: more than those differ
+bool skel_diff(const TieTemplate& a, const TieTemplate& b, std::vector<std::pair<uint32_t, uint64_t>>& patch) {
+    patch.clear();
+    if (a.skel.size() != b.skel.size()) return false;
+    const uint8_t *x = a.skel.data(), *y = b.skel.data();
+    for (size_t i = 0; i + 16 <= a.skel.size(); i += 16) {
+        if (std::memcmp(x + i, y + i, 16) == 0) continue;
+        if (std::memcmp(x + i + 8, y + i + 8, 8) != 0) return false;
+        uint64_t v;
+        std::memcpy(&v, y + i, 8);
+        patch.emplace_back(static_cast<uint32_t>(i / 16), v);
+    }
+    return true;
+}
+
+// (`a` kept, `b` just made: its skeleton whole)
 bool same(const TieTemplate& a, const TieTemplate& b) {
-    if (a.verts.size() != b.verts.size() || a.skel != b.skel || a.slot != b.slot) return false;
-    if (a.moby != b.moby || a.nocc != b.nocc || a.gv != b.gv || a.packets != b.packets) return false;
+    if (a.verts.size() != b.verts.size() || !same_bytes(a.slot, b.slot)) return false;
+    if (a.moby != b.moby || a.nocc != b.nocc || !same_bytes(a.gv, b.gv) || !same_bytes(a.packets, b.packets)) return false;
+    std::vector<std::pair<uint32_t, uint64_t>> d;
+    if (!skel_diff(a, b, d) || d != a.patch) return false;
     for (size_t i = 0; i < a.verts.size(); ++i) {
         const TieVertex &x = a.verts[i], &y = b.verts[i];
         if (std::memcmp(x.pos, y.pos, 16) != 0 || std::memcmp(x.delta, y.delta, 16) != 0 || std::memcmp(x.stq, y.stq, 16) != 0 || x.morph != y.morph)
@@ -153,7 +178,7 @@ void make_moby_plan(TieTemplate& t) {
             st.first = static_cast<uint32_t>(pl.vidx.size());
             st.n = strip ? run_n + 2 : 3 * run_n;
             const uint32_t i0 = strip ? run0 : 3 * run0;
-            pl.vidx.insert(pl.vidx.end(), seq.begin() + i0, seq.begin() + i0 + st.n);
+            pl.vidx.append(seq.begin() + i0, seq.begin() + i0 + st.n);
             pl.strips.push_back(st);
             ++g->strip_n;
             run_n = 0;
@@ -274,9 +299,61 @@ int shrub_mode() {
     return mode;
 }
 
+namespace {
+// (under g_mu, its plan made, the template about to be kept) its geometry the first one's that has the same: the vectors shared, the
+// packet's registers that are not its skeleton's in `patch`
+void share_geometry(TieTemplate& tm) {
+    const TieTemplate& t = tm;
+    uint64_t h = fnv(0x9ae16a3b2f90404full, t.slot.data(), t.slot.size() * 4);
+    h = fnv(h, t.gv.data(), t.gv.size() * 2);
+    h = fnv(h, t.packets.data(), t.packets.size() * 4);
+    h = fnv(h, &t.nocc, 4);
+    for (const TieVertex& v : t.verts) {
+        h = fnv(h, v.pos, 16);
+        h = fnv(h, v.delta, 16);
+        h = fnv(h, v.stq, 16);
+        h = fnv(h, &v.morph, 4);
+    }
+    auto& list = g_geos[h];
+    std::vector<std::pair<uint32_t, uint64_t>> patch;
+    for (const TieTemplate* g : list) {
+        if (g->moby != t.moby || g->nocc != t.nocc || g->plan.ok != t.plan.ok || g->plan.ad.size() != t.plan.ad.size()) continue;
+        if (!same_bytes(g->slot, t.slot) || !same_bytes(g->gv, t.gv) || !same_bytes(g->packets, t.packets) || !same_bytes(g->verts, t.verts)) continue;
+        // (the plan: the groups' bounds are their vertices')
+        if (!same_bytes(g->plan.strips, t.plan.strips) || !same_bytes(g->plan.vidx, t.plan.vidx) || g->plan.groups.size() != t.plan.groups.size()) continue;
+        bool ok = true;
+        for (size_t i = 0; i < t.plan.groups.size() && ok; ++i) {
+            const TieGroup &a = g->plan.groups[i], &b = t.plan.groups[i];
+            ok = a.ad_first == b.ad_first && a.ad_n == b.ad_n && a.strip_first == b.strip_first && a.strip_n == b.strip_n && a.prim == b.prim;
+        }
+        if (!ok || !skel_diff(*g, t, patch)) continue;
+        tm.geo = g;
+        tm.verts = g->verts;
+        tm.slot = g->slot;
+        tm.gv = g->gv;
+        tm.packets = g->packets;
+        tm.skel = g->skel;
+        tm.patch.assign(patch.begin(), patch.end());  // (its own size, no more)
+        tm.plan.strips = g->plan.strips;
+        tm.plan.vidx = g->plan.vidx;
+        tm.plan.groups = g->plan.groups;
+        tm.plan.ad.shrink_to_fit();
+        return;
+    }
+    tm.geo = &tm;
+    list.push_back(&tm);
+}
+
+const TieTemplate* keep(std::vector<std::unique_ptr<TieTemplate>>& list, TieTemplate&& t) {
+    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
+    share_geometry(*list.back());
+    return list.back().get();
+}
+}  // namespace
+
 const TieTemplate* tie_intern(TieTemplate&& t) {
     uint64_t h = 0xcbf29ce484222325ull;
-    for (const TieVertex& v : t.verts) {
+    for (const TieVertex& v : std::as_const(t.verts)) {
         h = fnv(h, v.pos, 16);
         h = fnv(h, v.delta, 16);
         h = fnv(h, v.stq, 16);
@@ -295,9 +372,9 @@ const TieTemplate* tie_intern(TieTemplate&& t) {
         WorldAssetRef r;
         if (world_asset_geometry(t, r)) t.asset_class = static_cast<int32_t>(r.id);
     }
-    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
-    if (g_tie_intern_hook != nullptr) g_tie_intern_hook(*list.back());
-    return list.back().get();
+    const TieTemplate* k = keep(list, std::move(t));
+    if (g_tie_intern_hook != nullptr) g_tie_intern_hook(*k);
+    return k;
 }
 
 const TieTemplate* moby_intern(TieTemplate&& t) {
@@ -315,8 +392,7 @@ const TieTemplate* moby_intern(TieTemplate&& t) {
         if (same(*k, t)) return k.get();
     t.id = ++g_ids;
     make_moby_plan(t);
-    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
-    return list.back().get();
+    return keep(list, std::move(t));
 }
 
 namespace {
@@ -335,7 +411,7 @@ void moby_occs(const TieDraw& d, std::vector<uint32_t>& out) {
 void tie_expand(const TieInstance& in, uint8_t* out) {
     using namespace vun;
     const TieTemplate& t = *in.t;
-    std::memcpy(out, t.skel.data(), t.skel.size());
+    t.skel_copy(out);
     const I4 f = _mm_set1_epi32(static_cast<int>(in.factor));
     const size_t nq = t.slot.size();
     // (each vertex's three quadwords, then put at its slots)
@@ -368,7 +444,7 @@ void tie_expand(const TieInstance& in, uint8_t* out) {
 void tie_expand(const TieDraw& d, uint8_t* out) {
     if (d.t->moby) {
         const TieTemplate& t = *d.t;
-        std::memcpy(out, t.skel.data(), t.skel.size());
+        t.skel_copy(out);
         thread_local std::vector<uint32_t> oc;
         moby_occs(d, oc);
         const std::vector<uint32_t>& col = tie_col(d);
