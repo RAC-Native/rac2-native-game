@@ -69,7 +69,14 @@ frame is drawn), and the depth already 1 / w (docs/mrp-frame.md).
   (`vu1::Vu1`, `vif1_command`) that only the world's programs run on, its records drawn with the class's state. What must be
   shown first: that VU1's and the GS's state after the world (micro memory, the program word gp+0x30ac, the GS's registers) is
   not read by what follows.
-- **The groups made on the CPU** (a texture copied from a target, AFAIL with coverage, no room): still the GS's positions.
+- **The groups made on the CPU** (a texture copied from a target, AFAIL with coverage, no room): still the GS's positions, but
+  clipped as the GPU clips the others (`tie_triangles`, `runtime/mrp/tie_mrp.cpp`: at w = 0.125 and at the GS window's sides).
+  Before 13 December they were divided as they were: a vertex behind the camera landed anywhere and the 16 bits wrapped, a
+  triangle across the whole screen. "No room" is not rare: the templates' buffer (64 MB, every template drawn since it was last
+  emptied) fills once in level 4's tour. The records of the game's clipping chain also get the GS's Z, which their rows do not
+  have (z = w - 2): with it the drawing took them for another projection's and put them at the far plane. Forced with
+  `RAC2_MRP_TIE_TPL_MB=1` on levels 1, 4 and 7 (Radeon 890M), pixels more than 32 / 255 off the normal run's: 736,593 to 22,
+  1,386,301 to 519 and 991,184 to 4,371 in the worst picture of each.
 - **The moby chunks** keep their own path (docs/mrp-frame.md, "The mobys drawn natively").
 
 ## How it was checked

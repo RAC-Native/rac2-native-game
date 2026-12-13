@@ -55,15 +55,20 @@ inline vun::I4 tie_morph(vun::I4 pos, vun::I4 delta, vun::I4 f) {
     return tie_clampv(vadd(cop4(tie_clampv(vmul(cop4(pos), f))), cop4(delta)));
 }
 
-// One vertex: the position (xyz) through the matrix, the divide, s t q scaled by 1/w. `st` gets the ST quadword's s t q
-// (its w left to the caller), `xyzf` the XYZF2 quadword (fog its w).
-inline void tie_vertex(const TieRows& m, uint32_t fog, vun::I4 pos, vun::I4 stq, vun::I4& st, uint32_t xyzf[4]) {
+// A position (xyz) through the matrix: the clip vector.
+inline vun::I4 tie_clip(const TieRows& m, vun::I4 pos) {
     using namespace vun;
     const I4 p = cop4(pos);
     I4 acc = m.r3c;
     acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
     acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
-    const I4 clip = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+    return tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+}
+// One vertex: the position (xyz) through the matrix, the divide, s t q scaled by 1/w. `st` gets the ST quadword's s t q
+// (its w left to the caller), `xyzf` the XYZF2 quadword (fog its w).
+inline void tie_vertex(const TieRows& m, uint32_t fog, vun::I4 pos, vun::I4 stq, vun::I4& st, uint32_t xyzf[4]) {
+    using namespace vun;
+    const I4 clip = tie_clip(m, pos);
     // DIV Q, vf00w, clip.w
     const uint32_t wu = tie_lane(clip, 3);
     float q;
