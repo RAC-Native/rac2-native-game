@@ -110,6 +110,8 @@ Each phase is a branch and a pull request, checked against the GS replica before
    - *The tfrags on the GPU* (done): in the MRP's frame the records' vertices worked out by a compute shader on the GS core's Vulkan device
      (`src/render/vk/vk_tfrag.cpp`, `shaders/mrp_tfrag.comp`, rac1-native's mrp_tfrag_gpu), the GS replica's packets left out:
      bit for bit the reference's on levels 1, 4 and 9 (`RAC2_MRP_TFRAG_GPU_VERIFY`); docs/mrp-frame.md, "The tfrags on the GPU".
+     On the Radeon 890M (RADV) that held only from 13 December: the quotient's rounding came from GLSL's fma, which need not be
+     fused, and 123,905 of 1,558,704 vertices of level 1 were a unit off; now from the mantissas' exact product, 0.
 
    **A: the MRP's own frame** (agreed with Matteo; the design: docs/mrp-frame.md, steps A1..A5). A Vulkan scene renderer next to GsCore: the world (ties, shrubs, tfrags), the sky and the
    mobys from their records into one color and one depth target at the window's resolution, the GS's texture
