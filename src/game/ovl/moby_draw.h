@@ -4,6 +4,8 @@
 #ifndef RAC2_GAME_MOBY_DRAW_H
 #define RAC2_GAME_MOBY_DRAW_H
 
+#include "game/image_table.h"
+
 #include <runtime/recomp/rc_runtime.h>
 
 #include <cstdint>
@@ -41,6 +43,8 @@ void moby_lod_begin(std::uint32_t a3, std::uint32_t cur, std::uint32_t limit);
 void moby_lod_end(std::uint32_t cur);
 // (the near-end check's: the last moby pass's cursor at its start, its scaled mobys' bytes)
 void moby_lod_last_pass(std::uint32_t& start, std::uint32_t& scaled_bytes);
+// the frame's last packet checked against the packet buffer's end (moby_pass.cpp; at render_frame's end)
+void packet_tail_check(const ImageTable::Globals& g);
 void moby_lod_dist(rc::Ctx& c);
 void moby_lod_test(rc::Ctx& c);
 void moby_lod_out(rc::Ctx& c);

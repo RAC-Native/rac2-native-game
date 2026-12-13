@@ -97,7 +97,7 @@ void gif_send_broken(Ctx& c) {
 // A VIF code in the chain's first tag (its upper half: TTE sends it) changed while the DMA walks the chain, then put
 // back: as gif_send_broken, only the transfer differs.
 void dma_send_broken(Ctx& c) {
-    const uint32_t tag = (c.r32(5) >> 28 == 7 ? (c.r32(5) & 0x3fffu) | 0x70000000u : c.r32(5) & 0x01ffffffu) + 12;
+    const uint32_t tag = (c.r32(5) >> 28 == 7 ? (c.r32(5) & 0x3fffu) | 0x70000000u : c.r32(5) & 0x03ffffffu) + 12;
     const uint32_t was = rc::rd<uint32_t>(tag);
     rc::wr<uint32_t>(tag, was ^ 0x10000u);
     dma_send(c);

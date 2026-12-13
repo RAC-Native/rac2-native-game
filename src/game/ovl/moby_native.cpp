@@ -31,7 +31,7 @@ namespace rac2::game {
 
 namespace {
 
-const uint8_t* ram(uint32_t a) { return ee_detail::g_ram + (a & 0x1ffffffu); }
+const uint8_t* ram(uint32_t a) { return ee_detail::g_ram + (a & 0x03ffffffu); }
 template <class T>
 T rd_(uint32_t a) {
     T v;
@@ -487,7 +487,7 @@ std::shared_ptr<const std::array<float, 512>> g_normals;
 
 void on_draw(const MobyDraw& d) {
     if (g_prev != nullptr) g_prev(d);
-    const uint32_t b = d.chain_begin & 0x1ffffffu, e = d.chain_end & 0x1ffffffu;
+    const uint32_t b = d.chain_begin & 0x03ffffffu, e = d.chain_end & 0x03ffffffu;
     if (e <= b) return;
     // (the entries this chain overlaps: a packet buffer's earlier frame)
     auto it = g_entries.lower_bound(b);
@@ -504,7 +504,7 @@ void on_draw(const MobyDraw& d) {
 }
 
 mrp::MobyNativeMoby* at(uint32_t a) {
-    a &= 0x1ffffffu;
+    a &= 0x03ffffffu;
     if (!g_entry_pages.maybe(a)) return nullptr;
     const uint64_t vs = rc::kernel_vsyncs() + 1;
     if (a >= g_marked_first && a < g_marked_end && g_marked_vs == vs) return nullptr;
@@ -528,7 +528,7 @@ mrp::MobyNativeMoby* at(uint32_t a) {
 // (moby_direct.h, the DMAC's walk) the moby whose chain begins at `tadr`, not marked yet, with its pose: a skipped moby's when every
 // part is resolved (drawn natively each), a moby skinned by the game's code's any (its chunks' vertices the chain's)
 mrp::MobyNativeMoby* direct_at(uint32_t tadr) {
-    const uint32_t a = tadr & 0x1ffffffu;
+    const uint32_t a = tadr & 0x03ffffffu;
     if ((tadr & 0x80000000u) != 0 || !g_entry_pages.maybe(a)) return nullptr;
     const auto it = g_entries.find(a);
     if (it == g_entries.end()) return nullptr;
@@ -547,13 +547,13 @@ mrp::MobyNativeMoby* direct_at(uint32_t tadr) {
     return c;
 }
 void direct_taken(uint32_t tadr) {
-    const auto it = g_entries.find(tadr & 0x1ffffffu);
+    const auto it = g_entries.find(tadr & 0x03ffffffu);
     if (it == g_entries.end()) return;
     it->second.marked = rc::kernel_vsyncs() + 1;
     g_marked_end = 0;
 }
 void direct_keys(uint32_t tadr, const std::vector<uint64_t>& keys) {
-    const auto it = g_entries.find(tadr & 0x1ffffffu);
+    const auto it = g_entries.find(tadr & 0x03ffffffu);
     if (it != g_entries.end()) it->second.keys = keys;
 }
 

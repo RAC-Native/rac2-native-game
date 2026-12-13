@@ -368,6 +368,7 @@ void render_frame(Ctx& c) {
     fr.call(0x6c0, f.dma_wait, 0x10);
     if ((fr.flags() & 0x10) != 0 && !g_moby_skip.slots) fr.call(0x6dc, f.moby_texture_slots);  // (host: RAC2_MOBY_SKIP, moby_draw.h)
     fr.call(0x6e4, f.fog_setup);
+    packet_tail_check(g);  // (host)
 
     for (int r = 16; r <= 19; ++r) c.gpr[r].lo = s_saved[r - 16];
     c.gpr[31].lo = ra;

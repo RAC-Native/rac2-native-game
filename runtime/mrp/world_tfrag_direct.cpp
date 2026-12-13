@@ -62,7 +62,7 @@ TfragDirectLink g_link;
 
 const uint8_t* dma_ptr(uint32_t a) {
     if ((a & 0x80000000u) != 0) return ee_detail::g_spr + (a & 0x3ff0u);
-    return ee_detail::g_ram + (a & 0x01fffff0u);
+    return ee_detail::g_ram + (a & 0x03fffff0u);
 }
 
 // The walk's VU1, and what it knows of VU1's: a run is the tfrag pass's chain, or a part of it the DMAC sent at once

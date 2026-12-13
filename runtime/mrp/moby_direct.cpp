@@ -24,7 +24,7 @@ void (*g_put)(const void* item, uint32_t qwc) = nullptr;
 
 const uint8_t* dma_ptr(uint32_t a) {
     if ((a & 0x80000000u) != 0) return ee_detail::g_spr + (a & 0x3ff0u);
-    return ee_detail::g_ram + (a & 0x01fffff0u);
+    return ee_detail::g_ram + (a & 0x03fffff0u);
 }
 
 // A tag as the DMAC reads it

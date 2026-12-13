@@ -97,8 +97,8 @@ void fx_frame() {
 }
 
 void fx_note(uint8_t kind, uint32_t first, uint32_t end) {
-    first &= 0x01ffffffu;
-    end &= 0x01ffffffu;
+    first &= 0x03ffffffu;
+    end &= 0x03ffffffu;
     if (end <= first || end - first >= 0x100000u) return;
     ++g_gen;
     g_cur.push_back({first, end, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8), kind});
@@ -106,7 +106,7 @@ void fx_note(uint8_t kind, uint32_t first, uint32_t end) {
 }
 
 uint8_t fx_at(uint32_t addr) {
-    addr &= 0x01ffffffu;
+    addr &= 0x03ffffffu;
     if (!g_pages.maybe(addr)) return 0;  // (most transfers: a page no note touches -- a moby's model data a ref tag points to)
     if (const MarkCache::Entry* c = g_cache.find(g_gen, addr);
         c != nullptr && (c->check == 0 || (ee_read<uint64_t>(c->check) == c->tag0 && ee_read<uint64_t>(c->check + 8) == c->tag1))) {

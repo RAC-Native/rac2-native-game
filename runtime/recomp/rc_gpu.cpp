@@ -2559,8 +2559,8 @@ std::vector<uint8_t> g_buf;
 uint32_t g_hud_side_sent = 0;
 void hud_mark(const uint8_t* data) {
     const uint8_t* ram = ee_detail::g_ram;
-    uint32_t side = data >= ram && data < ram + 0x2000000 ? hud_mark_at(static_cast<uint32_t>(data - ram)) : 0;
-    if (side == 0 && hw_dma_tag() != 0) side = hud_mark_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    uint32_t side = data >= ram && data < ram + 0x4000000 ? hud_mark_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (side == 0 && hw_dma_tag() != 0) side = hud_mark_at(hw_dma_tag() & 0x03ffffffu);  // (a ref's data: by its tag)
     if (side == g_hud_side_sent) return;
     g_hud_side_sent = side;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kHud, nullptr, 0, side);
@@ -2573,8 +2573,8 @@ uint8_t g_fx_sent = 0;
 void fx_mark(const uint8_t* data) {
     if (!mrp::fx_marks_on()) return;
     const uint8_t* ram = ee_detail::g_ram;
-    uint8_t kind = data >= ram && data < ram + 0x2000000 ? mrp::fx_at(static_cast<uint32_t>(data - ram)) : 0;
-    if (kind == 0 && hw_dma_tag() != 0) kind = mrp::fx_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    uint8_t kind = data >= ram && data < ram + 0x4000000 ? mrp::fx_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (kind == 0 && hw_dma_tag() != 0) kind = mrp::fx_at(hw_dma_tag() & 0x03ffffffu);  // (a ref's data: by its tag)
     if (kind == g_fx_sent) return;
     g_fx_sent = kind;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kFx, nullptr, 0, kind);
@@ -2587,7 +2587,7 @@ void fx_mark(const uint8_t* data) {
 bool d2_mark(const uint8_t* data, uint32_t qwc) {
     if (mrp::d2_mode() == 0 || !g_tag_pending || qwc == 0) return false;
     const uint8_t* ram = ee_detail::g_ram;
-    if (data < ram || data >= ram + 0x2000000) return false;
+    if (data < ram || data >= ram + 0x4000000) return false;
     uint32_t c0, c1;
     std::memcpy(&c0, g_tag + 8, 4);
     std::memcpy(&c1, g_tag + 12, 4);
@@ -2609,8 +2609,8 @@ bool d2_mark(const uint8_t* data, uint32_t qwc) {
 void moby_mark(const uint8_t* data, uint32_t qwc) {
     if (mrp::g_moby_native_at == nullptr) return;
     const uint8_t* ram = ee_detail::g_ram;
-    mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x2000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
-    if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x4000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
+    if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x03ffffffu);  // (a ref's data: by its tag)
     if (m == nullptr) return;
     // (the VIF codes ahead of the moby's first data -- the tag's two, then the data's own up to the first that carries data --: an
     // MSCAL there is the moby before's last start)
@@ -2659,7 +2659,7 @@ void world_mark(bool world) {
 const mrp::SkyFrame* g_sky_sent = nullptr;
 void sky_mark() {
     if (!mrp::sky_native_on()) return;
-    std::shared_ptr<const mrp::SkyFrame> f = hw_dma_tag() != 0 ? mrp::sky_at(hw_dma_tag() & 0x01ffffffu) : nullptr;
+    std::shared_ptr<const mrp::SkyFrame> f = hw_dma_tag() != 0 ? mrp::sky_at(hw_dma_tag() & 0x03ffffffu) : nullptr;
     if (f.get() == g_sky_sent) return;
     if (g_sky_sent != nullptr && f == nullptr) mrp::sky_done(g_sky_sent);
     g_sky_sent = f.get();
@@ -2802,10 +2802,10 @@ void vif1_stats(const uint8_t* data, uint32_t qwc, long every) {
     const uint32_t t = hw_dma_tag();
     const uint8_t* ram = ee_detail::g_ram;
     uint32_t w = 0;
-    if (t != 0 && (t & 0x80000000u) == 0) std::memcpy(&w, ram + (t & 0x01fffff0u), 4);
+    if (t != 0 && (t & 0x80000000u) == 0) std::memcpy(&w, ram + (t & 0x03fffff0u), 4);
     const uint32_t id = t != 0 && (t & 0x80000000u) == 0 ? (w >> 28) & 7 : 8;
     by_id[id] += qwc;
-    const uint64_t at = data >= ram && data < ram + 0x2000000 ? static_cast<uint64_t>(data - ram) : ~0ull;
+    const uint64_t at = data >= ram && data < ram + 0x4000000 ? static_cast<uint64_t>(data - ram) : ~0ull;
     by_at[at == ~0ull ? 3 : at < 0x100000 ? 0 : at < 0x1000000 ? 1 : 2] += qwc;
     ++pieces;
     const uint64_t vs = kernel_vsyncs();
@@ -2825,12 +2825,12 @@ void vif1_stats(const uint8_t* data, uint32_t qwc, long every) {
 
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
-    world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x01ffffffu));
+    world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x03ffffffu));
     sky_mark();
     if (gs::g_xfer_trace && !tag && qwc >= 64) {
         const uint8_t* ram = ee_detail::g_ram;
         std::fprintf(stderr, "[vif1] data ee %08llx qwc %u\n",
-                     static_cast<unsigned long long>(data >= ram && data < ram + 0x2000000 ? data - ram : 0xffffffffull), qwc);
+                     static_cast<unsigned long long>(data >= ram && data < ram + 0x4000000 ? data - ram : 0xffffffffull), qwc);
     }
     if (tag) {
         std::memset(g_tag, 0, 8);
@@ -2847,7 +2847,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         if (stats_every > 0) vif1_stats(data, qwc, stats_every);
         if (g_tag_pending && qwc >= kRefMinQw && ref_ptr_on() && hw_dma_tag() != 0 && (hw_dma_tag() & 0x80000000u) == 0) {
             uint32_t w;  // (a REF / REFS tag's data: elsewhere than the chain)
-            std::memcpy(&w, ee_detail::g_ram + (hw_dma_tag() & 0x01fffff0u), 4);
+            std::memcpy(&w, ee_detail::g_ram + (hw_dma_tag() & 0x03fffff0u), 4);
             const uint32_t id = (w >> 28) & 7;
             if ((id == 3 || id == 4) && ref_by_address(data, qwc)) {
                 g_tag_pending = false;

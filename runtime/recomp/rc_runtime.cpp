@@ -21,6 +21,7 @@ Hw g_hw;
 namespace {
 
 constexpr uint32_t kRam = 0x02000000u;  // 32 MB
+constexpr uint32_t kHostRam = 0x04000000u;  // (and the host's own 32 MB above them: the moby pass's packets, ovl/moby_pass.cpp)
 
 // The host pointer for an address that is RAM or scratchpad (any mirror), else nullptr.
 uint8_t* host_ptr(uint32_t a) {
@@ -29,7 +30,7 @@ uint8_t* host_ptr(uint32_t a) {
         return nullptr;
     }
     const uint32_t phys = a & 0x1fffffffu;  // kseg0 / kseg1, the uncached mirrors (0x2000_0000, 0x3000_0000)
-    if (phys < 0x10000000u) return ee_detail::g_ram + (phys & (kRam - 1));
+    if (phys < 0x10000000u) return ee_detail::g_ram + (phys & (kHostRam - 1));
     return nullptr;
 }
 

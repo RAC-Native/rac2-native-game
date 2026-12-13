@@ -709,8 +709,8 @@ void Gs::screen_picture() {
 
 void Gs::add_chain_substitute(uint32_t first, uint32_t end, std::vector<uint8_t> chain) {
     Sub u;
-    u.first = first & 0x01fffff0u;
-    u.end = end & 0x01fffff0u;
+    u.first = first & 0x03fffff0u;
+    u.end = end & 0x03fffff0u;
     u.chain = std::move(chain);
     if (u.chain.empty() || u.first == 0 || static_cast<int>(subs_.size()) >= kMaxSubs) return;
     subs_.push_back(std::move(u));
@@ -726,7 +726,7 @@ const uint8_t* Gs::sub_mem(uint32_t a) const {
     const size_t k = (a >> kSubShift) & 7u;
     if (k >= subs_.size()) return nullptr;
     const Sub& u = subs_[k];
-    const uint32_t o = (a & 0x01ffffffu) - u.first;
+    const uint32_t o = (a & 0x03ffffffu) - u.first;
     return o < u.chain.size() ? u.chain.data() + o : nullptr;
 }
 
@@ -790,7 +790,7 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
     } clear_sub{*this};
     std::vector<uint32_t> stack;
     std::vector<uint8_t> buf;
-    uint32_t addr = tag & 0x01fffff0u;
+    uint32_t addr = tag & 0x03fffff0u;
     // inside substitute `cur`: an address in [first, first + size) is the substitute's (kSubFlag)
     bool in_sub = false;
     int cur = -1;
@@ -842,12 +842,12 @@ void Gs::chain_walk(uint32_t tag, uint32_t end, Mem&& mem) {
                              primitives().size() - sub_prims_, static_cast<unsigned long long>(sub_dropped_));
             cur = -1;
         }
-        if (end != 0 && !in_sub && addr == (end & 0x01fffff0u)) return;  // (the substitute may reach past the real chain's end)
+        if (end != 0 && !in_sub && addr == (end & 0x03fffff0u)) return;  // (the substitute may reach past the real chain's end)
         const uint8_t* t = mem(sub_addr(addr), 16u);
         if (t == nullptr) return;
         const uint64_t lo = r64(t);
         const uint32_t qwc = bits(lo, 0, 16), id = bits(lo, 28, 3);
-        const uint32_t a = bits(lo, 32, 31) & 0x01fffff0u;
+        const uint32_t a = bits(lo, 32, 31) & 0x03fffff0u;
         uint32_t data = addr + 16, next = addr + 16 + qwc * 16;
         bool stop = false;
         switch (id) {
@@ -948,7 +948,7 @@ void Gs::capture_chain(uint32_t tag, uint32_t end, ChainCapture& c) const {
         return c.bytes.get() + at;
     };
     std::vector<uint32_t> stack;
-    uint32_t addr = tag & 0x01fffff0u;
+    uint32_t addr = tag & 0x03fffff0u;
     // the substitute walked as chain_walk walks it (the same addresses asked for, in the same order)
     bool in_sub = false, drop = false;
     int cur = -1;
@@ -976,12 +976,12 @@ void Gs::capture_chain(uint32_t tag, uint32_t end, ChainCapture& c) const {
             done |= 1u << cur;
             cur = -1;
         }
-        if (end != 0 && !in_sub && addr == (end & 0x01fffff0u)) return;  // (the substitute may reach past the real chain's end)
+        if (end != 0 && !in_sub && addr == (end & 0x03fffff0u)) return;  // (the substitute may reach past the real chain's end)
         const uint8_t* t = take(sub_addr(addr), 16u);
         if (t == nullptr) return;
         const uint64_t lo = r64(t);
         const uint32_t qwc = bits(lo, 0, 16), id = bits(lo, 28, 3);
-        const uint32_t a = bits(lo, 32, 31) & 0x01fffff0u;
+        const uint32_t a = bits(lo, 32, 31) & 0x03fffff0u;
         uint32_t data = addr + 16, next = addr + 16 + qwc * 16;
         bool stop = false;
         switch (id) {

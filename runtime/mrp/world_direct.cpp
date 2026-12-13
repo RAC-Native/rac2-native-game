@@ -26,7 +26,7 @@ WorldDirectLink g_link;
 
 const uint8_t* dma_ptr(uint32_t a) {
     if ((a & 0x80000000u) != 0) return ee_detail::g_spr + (a & 0x3ff0u);
-    return ee_detail::g_ram + (a & 0x01fffff0u);
+    return ee_detail::g_ram + (a & 0x03fffff0u);
 }
 
 // --- (testing) RAC2_MRP_WORLD_DUMP=<vsync>: that vsync's world tags, their VIF codes -----------------------------------------
@@ -97,7 +97,7 @@ Range g_ranges[4][2];
 enum : int { kTie = 0, kShrub = 1, kTfrag = 2, kTieB = 3, kNone = -1 };
 
 bool in_range(int kind, uint32_t a) {
-    a &= 0x01ffffffu;
+    a &= 0x03ffffffu;
     for (Range& r : g_ranges[kind])
         if (a >= r.first && a < r.end) {
             // (its first tag looked at once a vsync: the chain is sent once)
@@ -114,8 +114,8 @@ int range_of(uint32_t a) {
 }
 
 void note(int kind, uint32_t first, uint32_t end) {
-    first &= 0x01ffffffu;
-    end &= 0x01ffffffu;
+    first &= 0x03ffffffu;
+    end &= 0x03ffffffu;
     Range r;
     if (end > first) {
         r.first = first, r.end = end;
@@ -1058,7 +1058,7 @@ uint32_t world_direct_chain(uint32_t tadr) {
     }
     // (only where the DMA's sink takes the data for the world's too -- world_chain_at: a chain sent more than 4 vsyncs after it was
     // built, past a loading pause, is drawn as any other data, on VU1 itself)
-    int kind = g_link.tie != nullptr && world_chain_at(tadr & 0x01ffffffu) ? range_of(tadr) : kNone;
+    int kind = g_link.tie != nullptr && world_chain_at(tadr & 0x03ffffffu) ? range_of(tadr) : kNone;
     if (kind == kTfrag && !tfrag_direct_on()) kind = kNone;
     if (kind == kTieB && (world_resident_mode() & 5) != 5) kind = kNone;
     if (kind != g_in) {
@@ -1070,7 +1070,7 @@ uint32_t world_direct_chain(uint32_t tadr) {
         if (g_link.key != nullptr) send_key(0);  // (no class pending past a pass's chain)
     }
     if (kind == kNone) {
-        if (dump && world_chain_at(tadr & 0x01ffffffu)) dump_tag(tadr, "wld");
+        if (dump && world_chain_at(tadr & 0x03ffffffu)) dump_tag(tadr, "wld");
         return tadr;
     }
     if (kind == kTfrag) {

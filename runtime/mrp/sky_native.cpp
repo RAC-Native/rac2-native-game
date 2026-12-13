@@ -139,8 +139,8 @@ bool sky_native_env() {
 }
 
 bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sky) {
-    first &= 0x01ffffffu;
-    end &= 0x01ffffffu;
+    first &= 0x03ffffffu;
+    end &= 0x03ffffffu;
     if (end <= first) return false;
     f.asset = load(level, sky);
     if (f.asset == nullptr) return false;
@@ -157,7 +157,7 @@ bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sk
 }
 
 std::shared_ptr<const SkyFrame> sky_at(uint32_t addr) {
-    addr &= 0x01ffffffu;
+    addr &= 0x03ffffffu;
     if (!g_pages.maybe(addr)) return nullptr;
     if (g_cache.find(g_gen, addr) != nullptr) {
         if (marks_check_on()) {

@@ -184,8 +184,8 @@ void* ee_ram_ptr_slow(u32 vaddr, bool journal, u32 size) {
     if ((vaddr >> 28) != 0x7) {
         const u32 phys = vaddr & 0x1FFFFFFFu;
         if (phys < 0x10000000u && !g_ram_buffer.empty()) {
-            if (g_journal_on && journal) journal_touch(phys & 0x01FFFFFFu, size);
-            return g_ram_buffer.data() + (phys & 0x01FFFFFFu);
+            if (g_journal_on && journal) journal_touch(phys & (RAM_SIZE - 1u), size);
+            return g_ram_buffer.data() + (phys & (RAM_SIZE - 1u));
         }
     }
 

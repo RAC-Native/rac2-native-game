@@ -12,7 +12,9 @@
 
 #include <runtime/recomp/rc_kernel.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 namespace rac2::game {
 
@@ -47,12 +49,62 @@ struct Frame {
     }
 };
 
+// (host) The pass's packets in memory of their own, above the EE's 32 MB (ee_memory.cpp keeps 64). In the game's buffer, 1.4 MB
+// a frame for everything drawn, the pass is the largest part: at 32:9 with the level of detail at 75 level 3's mobys alone
+// took 0.9 MB, the loop stopped at its limit (mobys missing) and the rest of the frame was written past the buffer's end, over the
+// mobys' records, up to 60 KB from the level's own memory. The chain goes there by a NEXT tag at the pass's start and comes
+// back by another at its end; two halves, as the game's buffer. RAC2_MOBY_ROOM=0: in the game's buffer, as the original.
+constexpr uint32_t kRoomBase = 0x02000000u, kRoomHalf = 0x00400000u, kRoomLeast = 0x00100000u;
+struct PacketRoom {
+    uint32_t buffer = 0, last = 0;  // (the game's buffer -- its end -- and the cursor at the last pass: another frame when they go back)
+    uint32_t half = 0, at = 0;      // (the half in use, the next pass's first byte in it)
+    uint32_t back = 0;              // (where the game's buffer goes on; 0: not in a pass)
+    uint32_t end() const { return kRoomBase + (half + 1) * kRoomHalf; }
+};
+PacketRoom g_room;
+
+void next_tag(uint32_t at, uint32_t to) {
+    wr<uint32_t>(at, 0x20000000u);
+    wr<uint32_t>(at + 4, to);
+    wr<uint64_t>(at + 8, 0);
+}
+
+bool room_enter(const ImageTable::Globals& g) {
+    static const bool on = std::getenv("RAC2_MOBY_ROOM") == nullptr || std::atoi(std::getenv("RAC2_MOBY_ROOM")) != 0;
+    PacketRoom& r = g_room;
+    r.back = 0;
+    if (!on) return false;
+    const uint32_t cur = rd<uint32_t>(g.packet_cursor), buffer = rd<uint32_t>(g.packet_end);
+    if (r.at == 0 || buffer != r.buffer || cur < r.last) {
+        r.half ^= 1u;
+        r.at = kRoomBase + r.half * kRoomHalf;
+    }
+    r.buffer = buffer, r.last = cur;
+    if (r.at + kRoomLeast > r.end()) return false;  // (many passes a frame: the rest in the game's buffer)
+    next_tag(cur, r.at);
+    r.back = cur + 0x10;
+    wr<uint32_t>(g.packet_cursor, r.at);
+    return true;
+}
+
+void room_leave(const ImageTable::Globals& g) {
+    PacketRoom& r = g_room;
+    if (r.back == 0) return;
+    const uint32_t cur = rd<uint32_t>(g.packet_cursor);
+    next_tag(cur, r.back);
+    r.at = cur + 0x10;
+    wr<uint32_t>(g.packet_cursor, r.back);
+    // (a list drawn outside the pass, moby_draw_list, reads the last pass's limit)
+    wr<uint32_t>(g.packet_limit, rd<uint32_t>(g.packet_end) + 0xffff0000u);
+    r.back = 0;
+}
+
 // (host) the packet buffer's room after the frame's texture uploads (the last of the moby pass's packets): a line on stderr,
 // at most one every 10 s, when the cursor came within 16 KB of the buffer's end or past it -- the level of detail's room
 // budget (moby_lod.cpp) should keep it far from both; past the end the moby work buffer is overwritten (level 17's stall).
 // One load and a compare a frame.
 void packet_room_check(const ImageTable::Globals& g) {
-    const uint32_t cur = rd<uint32_t>(g.packet_cursor), end = rd<uint32_t>(g.packet_end);
+    const uint32_t cur = rd<uint32_t>(g.packet_cursor), end = g_room.back != 0 ? g_room.end() : rd<uint32_t>(g.packet_end);
     if (cur + 0x4000u <= end) return;
     static uint64_t next = 0, count = 0;
     ++count;
@@ -66,6 +118,31 @@ void packet_room_check(const ImageTable::Globals& g) {
 }
 
 }  // namespace
+
+// (host) the frame's last packet against the buffer's end: what follows the mobys -- the effects, the HUD -- has no check of its own,
+// and past the end it overwrites the mobys' records, then the other half or the level. A line on stderr, at most one every 10 s
+void packet_tail_check(const ImageTable::Globals& g) {
+    const uint32_t cur = rd<uint32_t>(g.packet_cursor), end = rd<uint32_t>(g.packet_end);
+    static uint32_t most = 0;
+    static const bool stats = std::getenv("RAC2_LOD_STATS") != nullptr;
+    static uint64_t next_stats = 600;
+    const uint64_t v = rc::kernel_vsyncs();
+    const int32_t left = static_cast<int32_t>(end - cur);
+    static int32_t least = INT32_MAX;
+    least = std::min(least, left);
+    if (stats && v >= next_stats) {
+        std::fprintf(stderr, "[packets] vsync %llu: the least left in the frame's buffer at its end %d bytes\n", static_cast<unsigned long long>(v), least);
+        next_stats = v + 600, least = INT32_MAX;
+    }
+    if (left >= 0) return;
+    static uint64_t next = 0, count = 0;
+    ++count;
+    most = std::max(most, static_cast<uint32_t>(-left));
+    if (v < next) return;
+    next = v + 600;
+    std::fprintf(stderr, "[moby-pass] vsync %llu: the frame's packets went %d bytes PAST the buffer's end 0x%08x (%llu frames so far, %u bytes at most), over the mobys' records\n",
+                 static_cast<unsigned long long>(v), -left, end, static_cast<unsigned long long>(count), most);
+}
 
 // The moby VU1 programs loaded, the VU0 micro programs sent, the packet cursor's limit put 64 KB below the buffer's end
 // and the pass's chain started.
@@ -86,8 +163,9 @@ void moby_pass_start(Ctx& c) {
     f.set(4, 0x47);
     f.set(5, 0x5360b);
     f.call(0x44, t.f.gs_write);
+    const bool own_room = room_enter(g);  // (host)
     const uint32_t cur = rd<uint32_t>(g.packet_cursor);
-    const uint32_t limit = rd<uint32_t>(g.packet_end) + 0xffff0000u;
+    const uint32_t limit = (own_room ? g_room.end() : rd<uint32_t>(g.packet_end)) + 0xffff0000u;
     const uint32_t word = rd<uint32_t>(g.tex_base_start), out = rd<uint32_t>(g.moby_records);
     wr<uint32_t>(g.moby_chain, cur);
     wr<uint32_t>(g.tex_base, word);
@@ -112,6 +190,7 @@ void moby_pass_end(Ctx& c) {
     const uint32_t on = rd<uint32_t>(t.g.moby_shadows_on);
     f.set(2, on);
     if (on != 0) f.call(0x30, t.f.moby_shadows);
+    room_leave(t.g);  // (host)
     fr.leave(0x10);
 }
 

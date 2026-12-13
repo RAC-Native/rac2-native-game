@@ -129,7 +129,7 @@ struct GamePictures {
     void show(Ctx& c, const std::vector<uint8_t>& rgba, int w, int h) {
         if (w <= 0 || h <= 0 || rgba.size() < static_cast<size_t>(w) * h * 4) return;  // (a picture smaller than the header said)
         const int mw = w / 16, mh = h / 16;
-        uint8_t* pic = ee_detail::g_ram + (buf & 0x01ffffffu);
+        uint8_t* pic = ee_detail::g_ram + (buf & 0x03ffffffu);
         for (int x = 0; x < mw; ++x)
             for (int y = 0; y < mh; ++y) {
                 uint8_t* mb = pic + (static_cast<size_t>(x) * mh + y) * 0x400;
@@ -347,7 +347,7 @@ bool wide_legacy() { return !g_shadow && kernel_vsyncs() > g_window_vsync + 4; }
 // the game's own two functions run on a copy of the context (what they leave below the stack put back).
 uint32_t side_scale(const Ctx& c, uint32_t own, uint32_t a, uint32_t b) {
     Ctx sub = c;
-    const uint32_t sp = static_cast<uint32_t>(sub.gpr[29].lo) & 0x01ffffffu;
+    const uint32_t sp = static_cast<uint32_t>(sub.gpr[29].lo) & 0x03ffffffu;
     if (sp < 0x400u) return 0;
     std::array<uint8_t, 0x400> below;
     std::memcpy(below.data(), ee_detail::g_ram + sp - 0x400u, below.size());
@@ -432,7 +432,7 @@ uint8_t* view_byte(uint32_t a) { return a >= SPR_BASE ? ee_detail::g_spr + (a - 
 
 void view_shadow(const Ctx& c) {
     if (!view_scaled() || g_projection == 0 || g_shadow) return;
-    const uint32_t sp = static_cast<uint32_t>(c.gpr[29].lo) & 0x01ffffffu;
+    const uint32_t sp = static_cast<uint32_t>(c.gpr[29].lo) & 0x03ffffffu;
     if (sp < kStackBelow) return;
     ShadowPages& sh = g_shadow_pages[g_projection];
     const bool learn = sh.learned < kLearn;
@@ -503,8 +503,8 @@ void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b
     if (!view_scaled() || (!g_shadow && !wide_legacy())) {
         if (!view_scaled()) {  // (the frame drawn with the game's own view: the MRP's screen passes take it; else the widened copy's, below)
             float tx, ty;
-            std::memcpy(&tx, ee_detail::g_ram + (cam & 0x01ffffffu), 4);
-            std::memcpy(&ty, ee_detail::g_ram + ((cam + 4) & 0x01ffffffu), 4);
+            std::memcpy(&tx, ee_detail::g_ram + (cam & 0x03ffffffu), 4);
+            std::memcpy(&ty, ee_detail::g_ram + ((cam + 4) & 0x03ffffffu), 4);
             mrp::g_view_tan_x.store(tx, std::memory_order_relaxed);
             mrp::g_view_tan_y.store(ty, std::memory_order_relaxed);
         }
@@ -729,13 +729,13 @@ void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, flo
                      side, x, y, static_cast<uint32_t>(c->gpr[31].lo), g_hud_open.size());
     if (g_hud_open.size() >= 16) g_hud_open.clear();  // (unbalanced: never expected)
     const uint8_t parent = g_hud_open.empty() ? 0 : g_hud_open.back().side;
-    g_hud_open.push_back({parent != 0 && side != 5 ? parent : side, rd<uint32_t>(cursor) & 0x01ffffffu, middle});
+    g_hud_open.push_back({parent != 0 && side != 5 ? parent : side, rd<uint32_t>(cursor) & 0x03ffffffu, middle});
 }
 void hud_end(uint32_t cursor) {
     if (g_hud_open.empty()) return;
     const HudOpen o = g_hud_open.back();
     g_hud_open.pop_back();
-    const uint32_t end = rd<uint32_t>(cursor) & 0x01ffffffu;
+    const uint32_t end = rd<uint32_t>(cursor) & 0x03ffffffu;
     if (end <= o.at || end - o.at >= 0x100000u) return;
     if (o.side == 5) hud_note(o.at, end, 5, o.middle);  // (a lock-on box: its own, wherever it is drawn)
     else if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
@@ -808,13 +808,13 @@ void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     // (its side its widget's, as it is drawn inside one -- the top bar's icons --; one drawn on its own is a menu's, the weapons
     // page's grid's at the top left among them, and stays)
     hud_begin(0, cursor);
-    g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+    g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x03ffffffu;
 }
 void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     const uint8_t side = g_hud_open.empty() || g_hud_open.back().side == 0 ? 3 : g_hud_open.back().side;
     hud_end(cursor);
     if (!view_wide() || g_hud_model_3d == 0) return;
-    const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+    const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x03ffffffu;
     if (end > g_hud_model_3d && end - g_hud_model_3d < 0x100000u) hud_note(g_hud_model_3d, end, side);
     g_hud_model_3d = 0;
 }
@@ -845,7 +845,7 @@ uint32_t hud_mark_at(uint32_t a) {
         for (const HudNote& n : g_hud_notes) g_hud_pages.add(n.first, n.end);
         ++g_hud_gen;
     }
-    a &= 0x01ffffffu;
+    a &= 0x03ffffffu;
     if (!g_hud_pages.maybe(a)) return 0;  // (most transfers: a page no note touches)
     if (const mrp::MarkCache::Entry* c = g_hud_cache.find(g_hud_gen, a)) {
         if (mrp::marks_check_on()) {
