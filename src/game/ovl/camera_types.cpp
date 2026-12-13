@@ -1,4 +1,4 @@
-// Ported overlay code: the camera types 2 / 3 of the type table (ids 5 / 6), their init / update functions and the helpers
+// Ported overlay code: the camera types 2 / 3 / 4 of the type table (ids 5 / 6 / 7), their init / update functions and the helpers
 // under them (rac1-native's src/game/ovl/camera_types.cpp at dad0add0, camera_angle_spring and cubic_interp from its
 // camera_follow.cpp; docs/native.md stage C). As camera.cpp: rac1's bodies, what RAC2 does otherwise in the hooks below.
 //
@@ -7,6 +7,7 @@
 // eased toward those of the target, the centre w+0x110 toward the hero), anything else follows the target with springs.
 // Type 3 (id 6), the orbit: yaw / pitch / distance / two offsets at cam+0x50.. sprung toward w+0x14.. about the centre
 // w+0xb0 (sprung toward w+0x80 unless w+0x9c); RAC2's can ride a moby instead (step_ride).
+// Type 4 (id 7), a swing or a ride: behind the hero along a sprung yaw w+0xb8, the distances w+0xa0 / w+0xb0 eased.
 #include "game/ovl/camera_types.h"
 #include "game/camera/cameras.h"
 #include "game/hero/hero.h"
@@ -36,6 +37,37 @@ int32_t sphere_collide(uint32_t pos, float radius, uint32_t mask, uint32_t skip)
 }
 // orig: (helper) rac1's euler_to_mat4_vu (L1 0x2e3cd8: VU0's micro 0x1a3, update_vu0.cpp's port) through the dispatch
 void euler_to_mat4_vu(uint32_t d, uint32_t angles) { ee_call(row().f.euler_matrix, d, angles, 0, 2); }
+
+// orig: (helper) rac1's approach_f (L1 0x313998, RAC2's `approach`) through the dispatch: the float at EE address p
+void approach_f(uint32_t p, float target, float step) {
+    t_ctx->fpr[13] = step;
+    t_ctx->fpr[12] = target;
+    ee_call(row().f.approach, p);
+}
+// orig: (helper) rac1's atan2_f (L1 0x2e3b10) through the dispatch
+float atan2_f(float a, float b) {
+    t_ctx->fpr[13] = b;
+    ee_call_f(row().f.vu0_atan2, a);
+    return t_ctx->fpr[0];
+}
+// orig: L1:0x002e3110 (a counter of frames, a halfword, taken down: cam7_track's only call of it that matters here)
+void timer_tick_i16(uint32_t p) {
+    const int32_t v = lh(p);
+    if (v != 0) sh(p, static_cast<uint32_t>((v < 1 ? 1 : v) - 1));
+}
+// the hero's states of cam7, one below rac1's (0x2c, 0x2d; 0x25; 0x24 .. 0x26): RAC2's table of states lost one before them
+constexpr int32_t kStateSwing = 0x2b, kStateRide = 0x24, kStateRideFirst = 0x23;
+// cam7's constants: rac1's one or two units in the last place off; its distances' steps are constants (8 / 60, 4 / 60 a
+// frame; rac1's take the frame step), its counts of frames too (rac1's frame_scale_i)
+constexpr uint32_t kRide88 = 0x3e567751u, kRide98 = 0x3ae4c38au, kRide9c = 0xbb8efa36u;
+constexpr uint32_t kRideFar = 0x4069999au, kStep8 = 0x3e088889u, kStep4 = 0x3d888889u;
+constexpr uint32_t kMobyClass = 0xaa, kMobyYaw = 0xf8;  // (a moby's class and yaw: rac1's +0xa6, +0x48)
+// the ride camera's place at the end of cam7_track: RAC2 counts w+0x1e down and puts the view at `at` whatever the count says
+// (rac1 casts a segment there and pulls the view in by the collision)
+void track_place(uint32_t cam, uint32_t w, const Vec4& at) {
+    timer_tick_i16(camera_ride_work_at(w).f_1e.ee_addr());
+    camera_at(cam).position.ref() = at;
+}
 
 // the swing's other way round (cam5_step): both turns over 20 degrees; rac1's 0x3eb2b8c2 is 0x3eb2b8c4 here (L1 0x42ac40)
 constexpr uint32_t kSwingCrossBits = 0x3eb2b8c4u;
@@ -414,6 +446,227 @@ void cam6_init(uint32_t cam) {
     cam6_reset(cam);
 }
 
+// ---- type 4 (id 7) ------------------------------------------------------------------------
+
+// The constants, the distances at their rest, the view the previous camera's, the yaw w+0xb8 the swing's or from the view to
+// the moby ridden, the transition's kind 2.
+// orig: L1:0x0042b990 (rac1 0x002ebbd8)
+void cam7_init(uint32_t cam) {
+    const CameraView<0> c = camera_at(cam);
+    const uint32_t w = c.work;
+    const CameraRideWorkView r = camera_ride_work_at(w);
+    r.aim_height = 1.5f;
+    r.f_88 = fpu::u2f(kRide88);
+    r.f_98 = fpu::u2f(kRide98);
+    r.f_9c = fpu::u2f(kRide9c);
+    r.f_80 = 0;
+    r.f_84 = static_cast<uint32_t>(hero_view().moby);
+    r.f_a0 = fpu::u2f(0x40947ae1u);
+    r.f_b4 = fpu::u2f(0x3d4ccccdu);
+    r.f_a4 = 0.5f;
+    r.f_b0 = 2.0f;
+    r.f_10 = fpu::u2f(0x3c23d70au);
+    r.f_14 = fpu::u2f(0x3e99999au);
+    r.f_1e = static_cast<int16_t>(0x78);
+    r.f_18 = 0;
+    r.f_1c = static_cast<int16_t>(0);
+    vec_clear(r.v_00.ref());
+    r.f_34 = fpu::u2f(0x3ca3d70au);
+    r.f_38 = fpu::u2f(0x3e4ccccdu);
+    r.f_3c = 0;
+    r.ramp.set_as<uint32_t>(0);
+    r.f_bc = 0;
+    const CameraView<0> prev = camera_at(camera_view().previous);
+    c.position.copy_from_ee(prev.position.ee_addr());
+    c.rows[0].copy_from_ee(prev.rows[0].ee_addr());
+    c.rows[1].copy_from_ee(prev.rows[1].ee_addr());
+    c.rows[2].copy_from_ee(prev.rows[2].ee_addr());
+    c.v_40.copy_from_ee(cam);
+    c.request = static_cast<int16_t>(0);
+    uint32_t moby;
+    if (static_cast<uint32_t>(hero_view().state - kStateSwing) < 2u) {
+        r.v_70.x = cos_vu(hero_view().float_9ac);
+        r.v_70.y = sin_vu(hero_view().float_9ac);
+        r.v_70.z.set_as<uint32_t>(0);
+        r.yaw = static_cast<float>(hero_view().float_9ac);
+        moby = hero_view().riding_moby_2;
+    } else {
+        vec3_sub(r.v_70.ref(), V(hero_view().riding_moby + 0x10), c.position.ref());
+        r.v_70.z.set_as<uint32_t>(0);
+        r.v_70.w.set_as<uint32_t>(0);
+        vec3_set_length(r.v_70.ref(), r.v_70.ref(), 1.0f);
+        r.yaw = atan2_f(r.v_70.x, r.v_70.y);
+        moby = hero_view().riding_moby;
+    }
+    r.ridden_moby = moby;
+    camera_view().transition_mode = static_cast<int16_t>(1);
+    camera_view().transition_kind = static_cast<uint8_t>(2);
+    camera_view().f_166f74 = 0x3cu;
+}
+
+// The distances eased, the yaw w+0xb8 sprung, the view put behind the hero along it.
+// orig: L1:0x0042bbf0 (rac1 0x002ebe70)
+void cam7_track(uint32_t cam) {
+    const uint32_t w = camera_at(cam).work;
+    const CameraRideWorkView r = camera_ride_work_at(w);
+    const uint32_t ride = hero_view().riding_moby_2;
+    float far, h;
+    if (ride != 0 && hero_view().state == kStateSwing) {
+        float f = fpu::sub(lwc1(ride + 0x18), hero_view().pos.z);
+        const float top = hero_view().swing_rope_rest;
+        if (top < f) f = top;
+        else if (f < 0.0f) f = 0.0f;
+        f = fpu::div(f, hero_view().swing_rope_rest);
+        far = fpu::add(f, fpu::u2f(kRideFar));
+        h = fpu::add(f, f);
+    } else {
+        far = fpu::u2f(0x40947ae1u);
+        h = 2.0f;
+    }
+    approach_f(camera_ride_work_at(camera_view().active_camera().work).f_a0.ee_addr(), far, fpu::u2f(kStep8));
+    approach_f(camera_ride_work_at(camera_view().active_camera().work).f_b0.ee_addr(), h, fpu::u2f(kStep4));
+    approach_f(camera_ride_work_at(camera_view().active_camera().work).aim_height.ee_addr(), fpu::sub(h, 0.5f), fpu::u2f(kStep8));
+    const int32_t st = hero_view().state;
+    bool spring = true;
+    float target = 0.0f;
+    const float k = fpu::u2f(0x3aa3d70au);
+    // the yaw target: behind the hero (+0x98), the angle of the moby w+0x84 (when w+0x80 is 1), or the nearest moby of class
+    // 0x323 / 0x2f6 in front, from the list of the ridden moby's group
+    auto own = [&] { target = r.f_80 == 1 ? lwc1(r.f_84 + kMobyYaw) : static_cast<float>(hero_view().rot.z); };
+    if (st == kStateSwing) {
+        const int32_t level = lw(row().g.level_id);
+        bool list = false;
+        if (level == 0xe || level == 7 || level == 9) {
+            const uint32_t m = hero_view().riding_moby_2;
+            list = m == 0 || lbu(m + 0x21) != 0xff;
+        }
+        if (!list) {
+            target = hero_view().rot.z;
+        } else {
+            const uint32_t own_moby = hero_view().riding_moby_2;
+            uint32_t best = 0;
+            float bd = fpu::u2f(0x447a0000u);
+            uint32_t e = lwu(row().g.moby_group_lists + 4 * lbu(own_moby + 0x21));
+            if (e != 0) {
+                int32_t v;
+                do {
+                    const uint32_t m = lwu(row().g.moby_list) + ((lhu(e) & 0x7fffu) << 8);
+                    if (m != own_moby && (lh(m + kMobyClass) == 0x323 || lh(m + kMobyClass) == 0x2f6)) {
+                        Vec4 d, n;
+                        vec3_sub(d, V(m + 0x10), V(own_moby + 0x10));
+                        vec3_set_length(n, d, 1.0f);
+                        const Vec4 f = {cos_vu(hero_view().rot.z), sin_vu(hero_view().rot.z), 0.0f, 0.0f};
+                        const float dot = vec3_dot(n, f);
+                        if (0.0f < dot) {
+                            const float l = fpu::sub(vec3_length(d), fpu::mul(dot, 10.0f));
+                            if (l < bd) {
+                                best = m;
+                                bd = l;
+                            }
+                        }
+                    }
+                    v = lh(e);
+                    e += 2;
+                } while (v >= 0);
+            }
+            if (best != 0) {
+                Vec4 d;
+                vec3_sub(d, V(best + 0x10), V(own_moby + 0x10));
+                target = atan2_f(d.x, d.y);
+            } else {
+                own();
+            }
+        }
+    } else if (st == kStateRide) {
+        own();
+    } else {
+        spring = false;
+    }
+    if (spring) r.yaw = camera_angle_spring(r.yaw, target, k, fpu::u2f(0x3e333333u), 0.0f, r.f_bc.ee_addr());
+    r.v_70.x = cos_vu(r.yaw);
+    r.v_70.y = sin_vu(r.yaw);
+    r.v_70.z.set_as<uint32_t>(0);
+    r.v_70.w = static_cast<float>(r.v_70.z);
+    Vec4 at;
+    vec3_set_length(at, r.v_70.ref(), fpu::neg(r.f_a0));
+    at.z = fpu::add(at.z, r.f_b0);
+    vec3_add(at, at, hero_view().pos.ref());
+    track_place(cam, w, at);
+}
+
+// The view turned toward the hero (w+0x8c above him): the pitch it is off by, sprung (or in hero state 0x24 taken in a ramp
+// w+0x30 up to 1); the rows rebuilt with the up axis followed.
+// orig: L1:0x0042c0e8 (rac1 0x002ec4a8)
+void cam7_aim(uint32_t cam) {
+    const CameraView<0> c = camera_at(cam);
+    const CameraRideWorkView r = camera_ride_work_at(c.work);
+    Vec4 at = hero_view().pos.ref();
+    at.z = fpu::add(at.z, r.aim_height);
+    Vec4 dir;
+    vec3_sub(dir, at, c.position.ref());
+    vec3_set_length(dir, dir, 1.0f);
+    const float off = fpu::sub(fpu::u2f(0x3fc90fdbu), asin_f(vec3_dot(dir, c.rows[0].ref())));
+    float turn;
+    if (hero_view().state == kStateRide) {
+        const float ramp = fpu::add(r.ramp, fpu::u2f(0x3c8b4396u));
+        r.ramp = ramp;
+        if (1.0f < ramp) r.ramp = 1.0f;
+        turn = fpu::mul(off, r.ramp);
+    } else {
+        turn = camera_angle_spring(0.0f, off, fpu::u2f(0x3ca3d70au), fpu::u2f(0x3e333333u), 0.0f, r.ramp.ee_addr());
+    }
+    Vec4 axis;
+    vec3_cross_ba(axis, dir, c.v_40.ref());
+    vec_rotate_axis(c.rows[0].ref(), c.v_40.ref(), axis, turn);
+    vec3_set_length(c.v_40.ref(), c.rows[0].ref(), 1.0f);
+    c.rows[0].copy_from_ee(c.v_40.ee_addr());
+    vec3_cross_ba(c.rows[1].ref(), c.rows[0].ref(), camera_view().axis.ref());
+    vec3_set_length(c.rows[1].ref(), c.rows[1].ref(), 1.0f);
+    vec3_cross_ba(c.rows[2].ref(), c.rows[1].ref(), c.rows[0].ref());
+}
+
+// orig: L1:0x0042c2b8 (rac1 0x002ec678)
+void cam7_step(uint32_t cam) {
+    cam7_track(cam);
+    cam7_aim(cam);
+}
+
+// When the hero's moby (+0xad4 in state 0x2b, +0xaa4 in 0x23 .. 0x25) is not the one w+0xc0 was set up for: the previous
+// camera takes this view, the camera starts again (the blend's frames 45). Then the step and the view pushed out of the
+// collision.
+// orig: L1:0x0042c308 (rac1 0x002ec6c0)
+void cam7_update(uint32_t cam) {
+    const CameraView<0> c = camera_at(cam);
+    const int32_t st = hero_view().state;
+    bool check = true;
+    uint32_t moby = 0;
+    if (st == kStateSwing) moby = hero_view().riding_moby_2;
+    else if (static_cast<uint32_t>(st - kStateRideFirst) < 3u) moby = hero_view().riding_moby;
+    else check = false;
+    if (check && camera_ride_work_at(c.work).ridden_moby != moby) {
+        const CameraView<0> prev = camera_at(camera_view().previous);
+        prev.position.copy_from_ee(c.position.ee_addr());
+        prev.rows[0].copy_from_ee(c.rows[0].ee_addr());
+        prev.rows[1].copy_from_ee(c.rows[1].ee_addr());
+        prev.rows[2].copy_from_ee(c.rows[2].ee_addr());
+        cam7_init(cam);
+        camera_view().f_166f74 = 0x2du;
+    }
+    cam7_step(cam);
+    camera_collide_sweep(c.position.ee_addr(), 0.5f);
+    camera_ride_work_at(c.work).f_80 = 0;
+}
+
+// Leaving (unless the hero still asks for this camera's type, or is in state 6): blend back (+0x7e = 3).
+// orig: L1:0x0042c3f0 (rac1 0x002ec7b0)
+void cam7_exit(uint32_t cam) {
+    const CameraView<0> c = camera_at(cam);
+    if (hero_view().word_2284 == c.type) return;
+    if (hero_view().state == 6) return;
+    c.switch_state = static_cast<uint8_t>(0);
+    c.request = static_cast<int16_t>(3);
+}
+
 // --- the ports ---------------------------------------------------------------------------------------------------------
 namespace {
 template <void (*F)(uint32_t)>
@@ -473,6 +726,11 @@ void camera_types_register() {
     PORT(cam6_reset, cam_port<cam6_reset>, Ret::None);
     PORT(cam6_step, cam_port<cam6_step>, Ret::None);
     PORT(cam6_init, cam_port<cam6_init>, Ret::None);
+    PORT(cam7_init, cam_port<cam7_init>, Ret::None);
+    PORT(cam7_track, cam_port<cam7_track>, Ret::None);
+    PORT(cam7_aim, cam_port<cam7_aim>, Ret::None);
+    PORT(cam7_update, cam_port<cam7_update>, Ret::None);
+    PORT(cam7_exit, cam_port<cam7_exit>, Ret::None);
 #undef PORT
 }
 

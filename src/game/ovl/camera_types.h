@@ -1,4 +1,4 @@
-// The camera types 2 / 3 of the type table (ids 5 / 6) and the helpers under them, by rac1-native's names (its
+// The camera types 2 / 3 / 4 of the type table (ids 5 / 6 / 7) and the helpers under them, by rac1-native's names (its
 // src/game/ovl/camera_types.h at dad0add0). The type table's rows (L1 0x2a5e00): accept, init, update, exit.
 #ifndef RAC2_GAME_OVL_CAMERA_TYPES_H
 #define RAC2_GAME_OVL_CAMERA_TYPES_H
@@ -29,6 +29,14 @@ void cam6_place(uint32_t cam);   // orig: L1:0x0042af48 (rac1 0x002eb278)
 void cam6_reset(uint32_t cam);   // orig: L1:0x0042b080 (rac1 0x002eb3b0)
 void cam6_step(uint32_t cam);    // orig: L1:0x0042b158 (rac1 0x002eb480)
 void cam6_init(uint32_t cam);    // orig: L1:0x0042b8b8 (rac1 0x002ebb00)
+
+// type 4 (id 7): the camera of a swing or a ride
+void cam7_init(uint32_t cam);    // orig: L1:0x0042b990 (rac1 0x002ebbd8)
+void cam7_track(uint32_t cam);   // orig: L1:0x0042bbf0 (rac1 0x002ebe70)
+void cam7_aim(uint32_t cam);     // orig: L1:0x0042c0e8 (rac1 0x002ec4a8)
+void cam7_step(uint32_t cam);    // orig: L1:0x0042c2b8 (rac1 0x002ec678)
+void cam7_update(uint32_t cam);  // orig: L1:0x0042c308 (rac1 0x002ec6c0)
+void cam7_exit(uint32_t cam);    // orig: L1:0x0042c3f0 (rac1 0x002ec7b0)
 
 }  // namespace rac2::game
 

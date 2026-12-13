@@ -233,6 +233,14 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
    frame of level 1 (the four modes, the collision pushing the view in half the frames, the ride on and off):
    `cam5_update` and `cam6_step` 1000/1000, `cam5_init` 27/27, `cam6_init` 21/21. The types' smallest functions
    (`cam6_update`, the accepts and empty exits) stay generated: their code has no address of its own to be found by.
+   The thirteenth lot is the camera type 7, the camera of a swing or a ride (L1 0x42b990 .. 0x42c3f0; `camera_ride_work_at`
+   has rac1's offsets). RAC2's own: the hero's states are one lower (0x2b the swing, 0x24 the ride, 0x23 .. 0x25), the eased
+   distances' steps and the timers are constants (no frame step), no special case for a level in the aim's height, and
+   `track_place`: rac1 casts a segment and a sphere and pulls the view in, RAC2 counts the timer down and puts the view at its
+   place either way. The scripted play never swings, so a test patch not kept ran the type on a made-up camera every frame of
+   level 1 (the swing with and without the search for a moby ahead, the ride, its neighbours, another state): `cam7_init`
+   388/388, `cam7_track` and `cam7_exit` 1000/1000; `cam7_aim` and `cam7_update` differ only in the w lanes of the view's rows
+   r1 / r2 in all 1,000 cases each (the cross product's, above). `cam7_step` stays generated: its code alone is another's too.
 3. **The hero, the level data (`lvd::`), collision's facade** in the engine's stage-B contracts, as rac1 and rac3 do.
 
 The game code stays in this repository through stage C; it reaches the engine only in stage D, with rac1's and rac3's.
@@ -278,6 +286,7 @@ recompiler's function starts), matched with rac1's core, Veldin's overlay and th
 | `ovl/camera.cpp:camera_fog` | 0x2d1028 (27 images, not the front end) | rac1 dad0add0 `camera_fog` | oracle L1 / L7 649/649 (no region reached), L5 1000/1000 (regions put round the view) |
 | `ovl/camera_types.cpp:cam5_init` / `cam5_step` / `cam5_update` | 0x42aa30 / 0x42aaf0 / 0x42aee8 (27 images, not the front end) | rac1 dad0add0 `camera_types.cpp` (constant `kSwingCrossBits`) | oracle L1, made-up cameras: 27/27, 1000/1000 |
 | `ovl/camera_types.cpp:cam6_place` / `cam6_reset` / `cam6_step` / `cam6_init` | 0x42af48 / 0x42b080 / 0x42b158 / 0x42b8b8 (27 images) | rac1 dad0add0 `camera_types.cpp` (hooks `reset_ride`, `step_ride`) | oracle L1, made-up cameras: 21/21, 1000/1000 (step) |
+| `ovl/camera_types.cpp:cam7_init` / `cam7_track` / `cam7_aim` / `cam7_update` / `cam7_exit` | 0x42b990 / 0x42bbf0 / 0x42c0e8 / 0x42c308 / 0x42c3f0 (27 images) | rac1 dad0add0 `camera_types.cpp` (hook `track_place`, the states, constants) | oracle L1, made-up cameras: 388/388, 1000/1000 (track, exit); aim, update: 1,000 cases, only r1 / r2's w |
 | `ovl/camera_types.cpp:camera_angle_spring` | 0x2cd388 (28 images) | rac1 dad0add0 `camera_follow.cpp:camera_angle_spring` | oracle L1 1000/1000, L22 910/910 |
 | `ovl/camera_types.cpp` helpers: `cam_angles_copy_turned`, `camera_polar_point`, `camera_collide_sweep`, `angle_cos_ease`, `vec3_cos_ease`, `angles_cos_ease` (27 images), `cubic_interp` (28) | 0x2cd128, 0x2cf888, 0x2cf9b0, 0x3109a0, 0x310a20, 0x310b00, 0x3107b0 | rac1 dad0add0 `camera_types.cpp`, `camera_follow.cpp:cubic_interp` | through the types' oracle |
 | `ovl/camera.cpp:camera_shake` | 0x2ce930 (27 images, not the front end) | rac1 dad0add0 `camera_shake` (hook `shake_roll`) | oracle L1 1000/1000 (shakes forced) |

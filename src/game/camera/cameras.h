@@ -211,6 +211,64 @@ static_assert(offsetof(CameraOrbitWork, hero_row) == 0xc0);
 static_assert(offsetof(CameraOrbitWork, f_f0) == 0xf0);
 static_assert(offsetof(CameraOrbitWork, ride) == 0xf4);
 
+// The ride camera's work block (type 4, id 7): rac1's layout, RAC2's the same (cam7_init's stores, L1 0x42b990).
+struct CameraRideWork {
+    Vec4 v_00;  // +0x0
+    float f_10;  // +0x10
+    float f_14;  // +0x14
+    uint32_t f_18;  // +0x18
+    int16_t f_1c;  // +0x1c
+    int16_t f_1e;  // +0x1e
+    uint8_t pad_020[0x10];
+    float ramp;  // +0x30 or in hero state 0x24 taken in a ramp w+0x30 up to 1
+    float f_34;  // +0x34
+    float f_38;  // +0x38
+    uint32_t f_3c;  // +0x3c
+    uint8_t pad_040[0x30];
+    Vec4 v_70;  // +0x70
+    int32_t f_80;  // +0x80
+    uint32_t f_84;  // +0x84
+    float f_88;  // +0x88
+    float aim_height;  // +0x8c the view turned toward the hero (+w+0x8c above)
+    uint8_t pad_090[0x8];
+    float f_98;  // +0x98
+    float f_9c;  // +0x9c
+    float f_a0;  // +0xa0
+    float f_a4;  // +0xa4
+    uint8_t pad_0a8[0x8];
+    float f_b0;  // +0xb0
+    float f_b4;  // +0xb4
+    float yaw;  // +0xb8 a yaw w+0xb8 sprung behind the hero
+    uint32_t f_bc;  // +0xbc
+    uint32_t ridden_moby;  // +0xc0 the hero's moby ... is not the one w+0xc0 was set up for
+    uint8_t pad_0c4[0x1bc];
+};
+static_assert(sizeof(CameraRideWork) == 0x280);
+static_assert(offsetof(CameraRideWork, v_00) == 0x0);
+static_assert(offsetof(CameraRideWork, f_10) == 0x10);
+static_assert(offsetof(CameraRideWork, f_14) == 0x14);
+static_assert(offsetof(CameraRideWork, f_18) == 0x18);
+static_assert(offsetof(CameraRideWork, f_1c) == 0x1c);
+static_assert(offsetof(CameraRideWork, f_1e) == 0x1e);
+static_assert(offsetof(CameraRideWork, ramp) == 0x30);
+static_assert(offsetof(CameraRideWork, f_34) == 0x34);
+static_assert(offsetof(CameraRideWork, f_38) == 0x38);
+static_assert(offsetof(CameraRideWork, f_3c) == 0x3c);
+static_assert(offsetof(CameraRideWork, v_70) == 0x70);
+static_assert(offsetof(CameraRideWork, f_80) == 0x80);
+static_assert(offsetof(CameraRideWork, f_84) == 0x84);
+static_assert(offsetof(CameraRideWork, f_88) == 0x88);
+static_assert(offsetof(CameraRideWork, aim_height) == 0x8c);
+static_assert(offsetof(CameraRideWork, f_98) == 0x98);
+static_assert(offsetof(CameraRideWork, f_9c) == 0x9c);
+static_assert(offsetof(CameraRideWork, f_a0) == 0xa0);
+static_assert(offsetof(CameraRideWork, f_a4) == 0xa4);
+static_assert(offsetof(CameraRideWork, f_b0) == 0xb0);
+static_assert(offsetof(CameraRideWork, f_b4) == 0xb4);
+static_assert(offsetof(CameraRideWork, yaw) == 0xb8);
+static_assert(offsetof(CameraRideWork, f_bc) == 0xbc);
+static_assert(offsetof(CameraRideWork, ridden_moby) == 0xc0);
+
 // The camera block's fixed words (L1 0x1b9380; rac1's CameraGlobals at 0x166c80): the fields the ports use.
 struct CameraGlobals {
     uint8_t pad_000[0x190];
@@ -707,6 +765,62 @@ public:
 };
 [[gnu::always_inline]] inline CameraScriptedWorkView camera_scripted_work_at(uint32_t ee) { return CameraScriptedWorkView(ee); }
 [[gnu::always_inline]] inline CameraOrbitWorkView camera_orbit_work_at(uint32_t ee) { return CameraOrbitWorkView(ee); }
+// The fields of CameraRideWork.
+class CameraRideWorkView {
+public:
+    [[gnu::always_inline]] constexpr explicit CameraRideWorkView(uint32_t off)
+        : v_00(off + offsetof(CameraRideWork, v_00)),
+          f_10(off + offsetof(CameraRideWork, f_10)),
+          f_14(off + offsetof(CameraRideWork, f_14)),
+          f_18(off + offsetof(CameraRideWork, f_18)),
+          f_1c(off + offsetof(CameraRideWork, f_1c)),
+          f_1e(off + offsetof(CameraRideWork, f_1e)),
+          ramp(off + offsetof(CameraRideWork, ramp)),
+          f_34(off + offsetof(CameraRideWork, f_34)),
+          f_38(off + offsetof(CameraRideWork, f_38)),
+          f_3c(off + offsetof(CameraRideWork, f_3c)),
+          v_70(off + offsetof(CameraRideWork, v_70)),
+          f_80(off + offsetof(CameraRideWork, f_80)),
+          f_84(off + offsetof(CameraRideWork, f_84)),
+          f_88(off + offsetof(CameraRideWork, f_88)),
+          aim_height(off + offsetof(CameraRideWork, aim_height)),
+          f_98(off + offsetof(CameraRideWork, f_98)),
+          f_9c(off + offsetof(CameraRideWork, f_9c)),
+          f_a0(off + offsetof(CameraRideWork, f_a0)),
+          f_a4(off + offsetof(CameraRideWork, f_a4)),
+          f_b0(off + offsetof(CameraRideWork, f_b0)),
+          f_b4(off + offsetof(CameraRideWork, f_b4)),
+          yaw(off + offsetof(CameraRideWork, yaw)),
+          f_bc(off + offsetof(CameraRideWork, f_bc)),
+          ridden_moby(off + offsetof(CameraRideWork, ridden_moby)) {}
+    CameraRideWorkView(const CameraRideWorkView&) = delete;
+    CameraRideWorkView(CameraRideWorkView&&) = delete;
+    CamVec4<0> v_00;
+    CamScalar<float, 0> f_10;
+    CamScalar<float, 0> f_14;
+    CamScalar<uint32_t, 0> f_18;
+    CamScalar<int16_t, 0> f_1c;
+    CamScalar<int16_t, 0> f_1e;
+    CamScalar<float, 0> ramp;
+    CamScalar<float, 0> f_34;
+    CamScalar<float, 0> f_38;
+    CamScalar<uint32_t, 0> f_3c;
+    CamVec4<0> v_70;
+    CamScalar<int32_t, 0> f_80;
+    CamScalar<uint32_t, 0> f_84;
+    CamScalar<float, 0> f_88;
+    CamScalar<float, 0> aim_height;
+    CamScalar<float, 0> f_98;
+    CamScalar<float, 0> f_9c;
+    CamScalar<float, 0> f_a0;
+    CamScalar<float, 0> f_a4;
+    CamScalar<float, 0> f_b0;
+    CamScalar<float, 0> f_b4;
+    CamScalar<float, 0> yaw;
+    CamScalar<uint32_t, 0> f_bc;
+    CamScalar<uint32_t, 0> ridden_moby;
+};
+[[gnu::always_inline]] inline CameraRideWorkView camera_ride_work_at(uint32_t ee) { return CameraRideWorkView(ee); }
 
 }  // namespace rac2::game
 

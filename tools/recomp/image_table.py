@@ -350,6 +350,12 @@ FUNCTIONS = {
     0x0042B080: "cam6_reset",
     0x0042B158: "cam6_step",
     0x0042B8B8: "cam6_init",
+    0x0042B990: "cam7_init",
+    0x0042BBF0: "cam7_track",
+    0x0042C0E8: "cam7_aim",
+    0x0042C2B8: "cam7_step",  # (found by cam7_update's call: its code alone is another's too)
+    0x0042C308: "cam7_update",
+    0x0042C3F0: "cam7_exit",
     0x002CD110: "cam_springs_clear",
     0x002E3428: "vec3_clear_xyz",
     0x002CF938: "sub_001ed630",
@@ -369,7 +375,7 @@ FUNCTIONS = {
     0x002E34A0: "vec3_sub", 0x002E3560: "vec3_dot", 0x002E35A0: "vec3_length", 0x002E3738: "vec3_set_length",
     0x00316820: "vec_rotate_axis", 0x00314CB0: "mat_to_quat_at",
     0x00310908: "cos_ease", 0x002E40D8: "quat_nlerp", 0x002E4298: "quat_to_mat4", 0x002E4220: "quat_to_mat3",
-    0x002E44A8: "angle_sub", 0x002E4460: "angle_add", 0x002E3588: "vec3_cross_ba", 0x002E30E0: "timer_tick_i32",
+    0x002E44A8: "angle_sub", 0x002E4460: "angle_add", 0x002E3588: "vec3_cross_ba", 0x002E30E0: "timer_tick_i32", 0x002E3110: "timer_tick_i16",
     0x002E34E0: "vec3_scale", 0x002E3F40: "mat3_copy", 0x00314D18: "quat_axis_angle", 0x00316748: "quat_rotate",
 }
 # the callees compared too (their globals in GLOBALS)
@@ -392,7 +398,7 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
            "camera_masks", "camera_ground_check", "camera_shake",
            "camera_fade_black", "camera_fade_white", "camera_fog", "camera_update",
-           "cam_angles_copy_turned", "camera_angle_spring", "camera_polar_point", "camera_collide_sweep", "cubic_interp", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init")
+           "cam_angles_copy_turned", "camera_angle_spring", "camera_polar_point", "camera_collide_sweep", "cubic_interp", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -401,12 +407,12 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
+NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
 NOT_IN_GLOBALS = ("camera_ride_on", "camera_ride_up", "camera_ride_ahead", "camera_ride_tilt", "camera_override_view", "camera_flag_15edb4", "fog_regions", "fog_params", "shake_roll_rate", "camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
-NOT_IN_FUNCTIONS = ("cam_springs_clear", "vec3_clear_xyz", "sub_001ed630", "vec3_div", "euler_matrix", "sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
-                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init") + UPDATE
+NOT_IN_FUNCTIONS = ("cam7_step", "timer_tick_i16", "cam_springs_clear", "vec3_clear_xyz", "sub_001ed630", "vec3_div", "euler_matrix", "sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
+                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE
 
 _WORDS = {}
 
@@ -466,7 +472,7 @@ BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_
            "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
            "camera_masks", "camera_ground_check", "camera_shake",
            "camera_fade_black", "camera_fade_white", "camera_fog", "camera_update",
-           "cam_angles_copy_turned", "camera_angle_spring", "camera_polar_point", "camera_collide_sweep", "cubic_interp", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init")
+           "cam_angles_copy_turned", "camera_angle_spring", "camera_polar_point", "camera_collide_sweep", "cubic_interp", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit")
 
 
 def find_by_code(im, name, ref):
