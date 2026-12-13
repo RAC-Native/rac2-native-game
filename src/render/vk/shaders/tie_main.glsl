@@ -373,6 +373,13 @@ void main() {
         // in gs_vert.glsl; a clipping chunk's times its w', so that it is the same after the division)
         float dz = clamp((float(z) - pc.target.z) * pc.target.w, 0.0, 1.0);
         gl_Position.z = dz * gl_Position.w;
+        if (nclip) {
+            // (a vertex behind the camera, or nearer than the depth's near plane: its GS Z is no depth, and clamped it bends the
+            // triangle's -- a window's pane with a corner behind the camera fell to the far end, behind the sky. The same
+            // depth as a homogeneous one, linear over the triangle: (Z - a) w' with Z = clip.z / w' + the offset's)
+            float lz = (nclipv.z + (uintBitsToFloat(inst[ib + 5u].z) - pc.target.z) * gl_Position.w) * pc.target.w;
+            if (!(gl_Position.w > 0.0) || lz > gl_Position.w) gl_Position.z = lz;
+        }
     }
     if (world && (pc.flags & (1u << 28)) != 0u) {
         // (the world drawn natively, docs/mrp-world.md: the clip vector as it is, homogeneous -- the GPU clips it at the MRP's near

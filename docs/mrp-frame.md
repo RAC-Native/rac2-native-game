@@ -353,6 +353,11 @@ blending), and the draws are VkGs's type-9 batches (the ties' path): consecutive
     planes as GPU clip distances: 0x00a clips with CLIP the clip vector times the chunk's B+650, `|x k.x|`, `|y k.y|`, `|z k.z|`
     against `|w k.w|`; for a vertex in front w's sign is num's, so each plane is linear (`sign(num k.w) w k.w -+ x k.x`).
     (`RAC2_MRP_MOBYS_CLIP=0`, testing: the clipping starts the generated port's.)
+    The depth of a vertex behind the camera, or nearer than the depth's near plane, is the homogeneous one too, `(clip.z +
+    (offset.z - a) w') k / b`: from its GS Z clamped to 0 .. 1 the triangle's depth bent, and a pane with a corner behind the
+    camera fell to the far end, behind the sky. Aranos's windows and glass floor went so: at 16:9, vsyncs 1,800 .. 7,000, the
+    pictures against `RAC2_MRP_MOBYS=replica` had up to 212,426 pixels more than 32 off, now 156 (but two frames, 502 and 646
+    pixels, as before).
 
 **Proof** (scripted runs of 5,000 vsyncs, `RAC2_MRP_TIE_VERIFY=1`: every vertex the shader made read back and compared with the
 CPU's, x y z fog s t q and colour, bit for bit; `mrp_tie_check.vert` in the MRP's frame; the native chunks' CPU vertices are the
