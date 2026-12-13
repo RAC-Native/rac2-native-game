@@ -336,6 +336,16 @@ void class_known(ClassSlot& e, uint64_t kkey) {
 // (the game's thread) the walk's state: tags to let through as they are
 uint32_t g_let = 0;
 
+// (the game's thread) a class's key sent to the VU1 stage, for the template its block's first record shows. It holds for that block
+// alone: the next block takes it back (world_direct_chain). A block may make no record -- instances of another alpha than 0x80, a
+// tie fading between its levels of detail, are the generated port's --, and its key left pending named the next class's template:
+// the class drawn with another's vertices from then on, templates being learnt once.
+bool g_key_out = false;
+void send_key(uint64_t key) {
+    g_link.key(key);
+    g_key_out = key != 0;
+}
+
 // an instance's rows as the programs read them: rows 0..2 as operands, row 3 clamped (TieRows)
 void rows(const uint32_t* w, uint32_t* out) {
     using namespace vun;
@@ -754,7 +764,7 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         if (p.keyed && p.k.t == nullptr && !p.irq && !p.inst.empty() && g_tie_kind == kTie) {  // (the walk's scan keyed it: learnt from it,
                                                                                                 // for the frames taken whole; chain b's not: no record of VU1's)
             ++st.unknown;
-            g_link.key(p.key);
+            send_key(p.key);
         }
         if (g_tie_kind == kTieB) tie_b_learn(p);
         g_let = ntags - 1;
@@ -776,7 +786,7 @@ uint32_t tie_block(uint32_t tadr, bool dump) {
         ++st.forwarded;
         if (k.t == nullptr) {
             ++st.unknown;
-            if (g_tie_kind == kTie) g_link.key(p.key);
+            if (g_tie_kind == kTie) send_key(p.key);
             else tie_b_learn(p);
         }
         g_let = ntags - 1;
@@ -926,7 +936,7 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
         ++st.forwarded;
         if (k.t == nullptr) {
             ++st.unknown;
-            if (!second) g_link.key(key);
+            if (!second) send_key(key);
         }
         g_let = ntags - 1;
         return tadr;
@@ -1057,7 +1067,7 @@ uint32_t world_direct_chain(uint32_t tadr) {
         if (kind == kTieB) g_vp_ok = false;  // (chain b's viewport read anew from its setup)
         if (kind == kShrub) g_prog_fresh = true, g_svp_ok = false;
         g_in = kind;
-        if (g_link.key != nullptr) g_link.key(0);  // (no class pending past a pass's chain)
+        if (g_link.key != nullptr) send_key(0);  // (no class pending past a pass's chain)
     }
     if (kind == kNone) {
         if (dump && world_chain_at(tadr & 0x01ffffffu)) dump_tag(tadr, "wld");
@@ -1067,6 +1077,7 @@ uint32_t world_direct_chain(uint32_t tadr) {
         if (dump) dump_tag(tadr, "tfr");
         return tfrag_direct_tag(tadr, dump);
     }
+    if (g_key_out) send_key(0);  // (nor past its block)
     g_tie_kind = kind == kTieB ? kTieB : kTie;
     if (kind == kShrub) shrub_viewport(tag_at(tadr));
     const uint32_t on = kind == kTie || kind == kTieB ? tie_block(tadr, dump) : shrub_block(tadr, dump);
