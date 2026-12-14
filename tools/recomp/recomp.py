@@ -523,6 +523,11 @@ class Emitter:
                         labels.add(t)
             if i.has_delay and (pc + 4) in labels:
                 labels.add(pc + 8)
+        skips = {pc: s for pc, s in getattr(code.im, "skips", {}).items() if pc in f}  # (fixes.py)
+        for _, t in skips.values():
+            if t not in f:
+                raise SystemExit("recomp: a skip out of its function (%08x)" % t)
+            labels.add(t)
         # (a delay slot that is also a branch target: after the branch, `goto` past it)
         for pc in list(labels):
             j = code.ins.get(pc - 4)
@@ -540,6 +545,8 @@ class Emitter:
                 out.append("L_%08x:;" % pc)
             if pc in hooks:  # (fixes.py: a host call first)
                 out.append("    " + hooks[pc])
+            if pc in skips:  # (fixes.py: on past some calls)
+                out.append("    if (%s) goto L_%08x;" % skips[pc])
             if not i.has_delay:
                 out.append("    " + simple(i) + comment(i))
                 pc += 4

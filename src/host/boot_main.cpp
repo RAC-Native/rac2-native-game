@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
     }
     rac2::movie_hw_enable(std::getenv("RAC2_MOVIES") != nullptr);
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
+    if (const char* v = std::getenv("RAC2_QUICK_PAUSE")) rac2::rc::set_quick_select_pause(v[0] == '1');
     if (const char* v = std::getenv("RAC2_SKIP_CUTSCENES")) rac2::rc::set_skip_scenes(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FOV")) rac2::rc::set_view_fov(static_cast<float>(std::atof(v)) / 100.0f);  // (percent)
     if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width)

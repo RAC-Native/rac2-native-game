@@ -770,6 +770,7 @@ int run(const Options& opt) {
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_scenes(settings.skip_cutscenes != 0);
+            rc::set_quick_select_pause(settings.quick_select != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value());
 #endif
@@ -1054,6 +1055,7 @@ int run(const Options& opt) {
                 rc::set_view_aspect(view_aspect);
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_skip_scenes(settings.skip_cutscenes != 0);
+                rc::set_quick_select_pause(settings.quick_select != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)

@@ -103,6 +103,8 @@ struct Settings {
     int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
     // Options > Advanced > Skip Cutscenes (rac1-native's): 0 Original (the game's rule: not the first time), 1 Always
     int skip_cutscenes = 0;
+    // Options > Advanced > Quick Select (rac1-native's): 0 Original (the world goes on), 1 Pause
+    int quick_select = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
