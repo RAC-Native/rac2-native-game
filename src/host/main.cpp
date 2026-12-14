@@ -540,7 +540,7 @@ struct Input {
     std::uint64_t rumble_at = 0, small_at = 0, big_at = 0;
     std::uint8_t big_held = 0;
     SDL_Gamepad* rumbled = nullptr;
-    void rumble(const rc::PadMotors& m, bool on) {
+    void rumble(const rc::PadMotors& m, int percent) {  // (percent: Options > Display > Vibration; 0 off)
         if (pad == nullptr) return;
         if (rumbled != nullptr && rumbled != pad) {  // (the pad changed: the old one stilled)
             for (SDL_Gamepad* g : pads)
@@ -555,7 +555,7 @@ struct Input {
             big_at = now;
         }
         rc::PadMotors want;
-        if (on) {
+        if (percent > 0) {
             want.small = m.small || (small_at != 0 && now < small_at + 100);
             want.big = m.big != 0 ? m.big : big_at != 0 && now < big_at + 100 ? big_held : 0;
         }
@@ -563,7 +563,7 @@ struct Input {
         if (same && (!(want.small || want.big != 0) || now < rumble_at + 100)) return;
         motors = want;
         rumble_at = now;
-        SDL_RumbleGamepad(pad, static_cast<Uint16>(want.big * 257), want.small ? 0xc000 : 0, want.small || want.big != 0 ? 250 : 0);
+        SDL_RumbleGamepad(pad, static_cast<Uint16>(want.big * 257 * percent / 100), static_cast<Uint16>(want.small ? 0xc000 * percent / 100 : 0), want.small || want.big != 0 ? 250 : 0);
     }
 
     // The devices now (dt_ms since the last frame: the mouse's movement taken to a game frame's, 1/60 s). keys_free /
@@ -1041,7 +1041,7 @@ int run(const Options& opt) {
                     }
 #endif
                     game->set_pad(pad);
-                    input.rumble(rc::pad_motors(0), settings.vibration != 0 && !game->exited());
+                    input.rumble(rc::pad_motors(0), game->exited() ? 0 : settings.vibration_percent());
                     if (game->exited()) running = false;
                     if (exit_menu.chosen()) {
                         std::fprintf(stderr, "rac2-native: Exit to Desktop chosen in the game's menu\n");

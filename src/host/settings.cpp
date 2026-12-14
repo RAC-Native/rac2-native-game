@@ -46,7 +46,7 @@ void Settings::load() {
         char* value = eq + 1;
         value[std::strcspn(value, "\r\n")] = '\0';
         if (std::strcmp(line, "aa") == 0) aa = std::clamp(num(value), 0, 1);
-        else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "vibration") == 0) vibration = std::strcmp(value, "low") == 0 ? 1 : num(value) != 0 ? 2 : 0;
         else if (std::strcmp(line, "hud") == 0) hud = std::clamp(num(value), 0, 3);
         else if (std::strcmp(line, "screen") == 0) aspect = num(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
         else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(num(value), 0, 2);
@@ -135,8 +135,8 @@ bool Settings::save() const {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", p.empty() ? SDL_GetError() : p.c_str());
         return false;
     }
-    std::fprintf(f, "aa=%d\nvibration=%d\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
-                 vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
+    std::fprintf(f, "aa=%d\nvibration=%s\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
+                 vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
     std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nquick_select_pause=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
                  game_speed_value(), skip_cutscenes, quick_select);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);

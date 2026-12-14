@@ -17,6 +17,7 @@ namespace {
 // game's font: ASCII.
 const char* const kAa[] = {"Off", "FXAA"};
 const char* const kOnOff[] = {"Off", "On"};
+const char* const kVibrations[] = {"Off", "Low", "High"};
 const char* const kAspects[] = {"4:3 Original", "16:9", "Fill Screen"};
 const char* const kFits[] = {"Black Bars", "Stretch"};
 const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
@@ -103,7 +104,7 @@ const Option kDisplay[] = {
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
-    {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
+    {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
 #ifdef __linux__

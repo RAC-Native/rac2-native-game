@@ -115,7 +115,7 @@ void DebugOverlay::build_frame() {
             }
             bool v = settings_->vibration != 0;
             if (ImGui::Checkbox("Vibration", &v)) {
-                settings_->vibration = v ? 1 : 0;
+                settings_->vibration = v ? 2 : 0;
                 if (on_change_) on_change_();
             }
         }
