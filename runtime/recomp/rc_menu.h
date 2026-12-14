@@ -44,11 +44,13 @@ struct MenuPage {
     int (*count)(void* user) = nullptr;
     // the last rows: a note, drawn and not selected
     int notes = 0;
+    // (the game thread; optional) the page opened from the Options list
+    void (*opened)(void* user) = nullptr;
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
 void menu_set_page(const MenuPage* page);
-// Our pages, in this order after Camera in the Options list (four at most: Display, Graphics, PC Controls, Language). Before the game runs.
+// Our pages, in this order after Camera in the Options list (five at most: Display, Graphics, PC Controls, Language, Exit to Desktop). Before the game runs.
 void menu_set_pages(const MenuPage* const* pages, int n);
 
 }  // namespace rac2::rc

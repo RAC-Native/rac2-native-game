@@ -21,6 +21,7 @@
 #include "host/game.h"
 #include "host/controls.h"
 #include "host/controls_menu.h"
+#include "host/exit_menu.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
 #include "render/gs_renderer.h"
@@ -813,6 +814,7 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
+            ExitMenu exit_menu;  // (before the game: its thread reads the page)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
             ControlsMenu controls_menu;            // (Options > PC Controls: the same)
@@ -853,7 +855,7 @@ int run(const Options& opt) {
                 } else if (const std::filesystem::path d = platform::data_dir(); !d.empty()) {
                     progress_enable((d / "progress.json").string());
                 }
-                graphics_menu.attach({controls_menu.page()});  // (Options > Display, Graphics, PC Controls, Language in the game's pause menu)
+                graphics_menu.attach({controls_menu.page()}, exit_menu.page());  // (Options > Display, Graphics, PC Controls, Language, Exit to Desktop in the game's pause menu)
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
                     status = 1;
@@ -1033,6 +1035,10 @@ int run(const Options& opt) {
                     game->set_pad(pad);
                     input.rumble(rc::pad_motors(0), settings.vibration != 0 && !game->exited());
                     if (game->exited()) running = false;
+                    if (exit_menu.chosen()) {
+                        std::fprintf(stderr, "rac2-native: Exit to Desktop chosen in the game's menu\n");
+                        running = false;
+                    }
                 }
 #endif
                 view_aspect = window_aspect(window, settings);  // (resized, full screen: the picture follows)

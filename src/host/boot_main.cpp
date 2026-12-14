@@ -6,6 +6,7 @@
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
 #include "host/controls_menu.h"
+#include "host/exit_menu.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
 #ifdef RAC2_DEVTOOLS
@@ -97,12 +98,13 @@ int main(int argc, char** argv) {
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
+    rac2::host::ExitMenu exit_menu;
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
     // (and Options > PC Controls: its file RAC2_CONTROLS_FILE, else the player's; no devices: a rebinding times out)
     std::unique_ptr<rac2::host::ControlsMenu> controls_menu;
     if (graphics_page) {
         controls_menu = std::make_unique<rac2::host::ControlsMenu>();
-        graphics_menu.attach({controls_menu->page()});
+        graphics_menu.attach({controls_menu->page()}, exit_menu.page());
     }
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
@@ -245,6 +247,10 @@ int main(int argc, char** argv) {
                          graphics_settings.vsync, graphics_settings.fps_cap, rac2::language_code(graphics_settings.text_language_value()),
                          rac2::language_code(graphics_settings.voice_language_value()));
             rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
+        }
+        if (exit_menu.chosen()) {
+            std::fprintf(stderr, "rac2-boot: vsync %d: Exit to Desktop chosen\n", f + 1);
+            break;
         }
         rac::prof::vsync_mark();
         // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin

@@ -210,10 +210,11 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     }
 }
 
-void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more) {
+void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more, const rc::MenuPage* last) {
     std::vector<const rc::MenuPage*> pages = {&pages_[0], &pages_[1]};
     pages.insert(pages.end(), more.begin(), more.end());
-    pages.push_back(&pages_[2]);  // (Language, last)
+    pages.push_back(&pages_[2]);  // (Language)
+    if (last != nullptr) pages.push_back(last);
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 

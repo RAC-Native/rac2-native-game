@@ -10,7 +10,7 @@ namespace rac2::rc {
 namespace {
 
 // the EE RAM block (rc_menu.h): our pages, then our strings
-constexpr int kMaxPages = 4;
+constexpr int kMaxPages = 5;
 constexpr uint32_t kPage = 0x000f0000u;  // (page p at kPage + p * kPageSize)
 // (a page is more than its 0x100 bytes of boxes: the level's pages lie 0x138 .. 0x308 apart, and the menu reads past
 // 0x100 -- a second copy 0x100 after the first had the first's menu jump to nowhere. The Camera page's 0x200 copied)
@@ -46,6 +46,7 @@ constexpr uint32_t kUp = 0x1000, kRight = 0x2000, kDown = 0x4000, kLeft = 0x8000
 const MenuPage* g_pages[kMaxPages] = {};
 int g_count = 0;   // our pages
 int g_cur = 0;     // the one shown (ours)
+int g_open = -1;   // the one open since the Options list was last shown
 const MenuPage* g_page = nullptr;  // g_pages[g_cur]
 
 // the Options list's window over its entries (the level's tables, rewritten in place)
@@ -198,6 +199,7 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
 
 void menu_list_update(Ctx& c) {
     const uint32_t widget = arg(c, 4), pad = arg(c, 5);
+    g_open = -1;  // (the Options list is what is shown: no page of ours)
     if (g_list.items == 0 || r32(widget + 0x2fc) != kOptionsList) return;
     const uint32_t names = widget + 0x228;  // the names' list: its entries at +0x58, the selected at +0x50
     if (r32(names + 0x58) != g_list.items) return;
@@ -235,6 +237,10 @@ bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
         return false;
     }
     const uint32_t pad = arg(c, 5);
+    if (g_open != g_cur) {
+        g_open = g_cur;
+        if (g_page->opened != nullptr) g_page->opened(g_page->user);
+    }
     // the widget's own update with no presses (its frame's animation), then ours
     c.set32(5, 0);
     g_in_update = true;

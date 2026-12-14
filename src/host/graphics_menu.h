@@ -26,8 +26,8 @@ class GraphicsMenu {
 public:
     explicit GraphicsMenu(Settings& settings);
 
-    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them and Language last, before the game runs.
-    void attach(std::initializer_list<const rc::MenuPage*> more = {});
+    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them, then Language, then `last`, before the game runs.
+    void attach(std::initializer_list<const rc::MenuPage*> more = {}, const rc::MenuPage* last = nullptr);
 
     // (host thread, once a frame) The player's changes applied to the settings: true when one changed (the caller
     // applies and saves them). The settings as they are now, and the displays' names (the Monitor row's values), go to
