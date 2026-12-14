@@ -24,6 +24,7 @@
 #include "game/ports.h"
 #include "game/vu_promote.h"
 #include "game/ovl/world_pass.h"
+#include "native/world_adapter.h"
 
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_direct.h>
@@ -78,7 +79,9 @@ void world_tie_pass(Ctx& c) {
     wr<uint32_t>(G.tex_base, base);
     f.set(2, base), f.set(4, 0);
     f.call(0x2c, t.f.flush_cache);
+    native::tie_cull_begin();  // (host: RAC2_NATIVE_WORLD=check, src/native/world_adapter.h)
     f.call(0x34, t.f.world_tie_cull);
+    native::tie_cull_end(t);
     tie_list_check();  // (host)
     f.call(0x3c, t.f.world_tie_packets);
     f.set(4, 0);
@@ -435,6 +438,7 @@ L_00361608:;
     ;
     if (br) { goto L_00361698; }
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[16])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[16]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(s.vf[3], r_); }  // 00361638 vsuby.z vf3,vf16,vf16
+    native::tie_chosen(c.r32(22), 1, true);  // (host)
     I_SH(c, 25, 21, 0);  // 0036163c sh t9,0x0(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[2])); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[3], r_); }  // 00361640 vsub.y vf3,vf0,vf2
     I_SH(c, 24, 21, 2);  // 00361644 sh t8,0x2(s5)
@@ -460,6 +464,7 @@ L_00361608:;
     I_SQC2(c, 3, 29, 64);  // 00361690 j 0x00361778 /00361694 sqc2 vf3,0x40(sp)
     goto L_00361778;
 L_00361698:;
+    native::tie_chosen(c.r32(22), 0, true);  // (host)
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[16])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[16]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(s.vf[3], r_); }  // 00361698 vsubx.y vf3,vf16,vf16
     I_SH(c, 25, 21, 0);  // 0036169c sh t9,0x0(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[0])); const I4 b_ = cop4(ld4(s.vf[2])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(s.vf[3], r_); }  // 003616a0 vsub.x vf3,vf0,vf2
@@ -486,6 +491,7 @@ L_00361698:;
     I_SQC2(c, 3, 29, 64);  // 003616f0 j 0x00361778 /003616f4 sqc2 vf3,0x40(sp)
     goto L_00361778;
 L_003616f8:;
+    native::tie_chosen(c.r32(22), 0, false);  // (host)
     I_POR(c, 1, 0, 0);  // 003616f8 clear at
     I_SH(c, 25, 21, 0);  // 003616fc sh t9,0x0(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = fmin_u(s.vf[4].u[1], s.vf[18].u[2]); s.vf[4].u[1] = r1; }  // 00361700 vminiz.y vf4,vf4,vf18
@@ -504,6 +510,7 @@ L_003616f8:;
     I_SQC2(c, 3, 29, 80);  // 00361730 j 0x00361778 /00361734 sqc2 vf3,0x50(sp)
     goto L_00361778;
 L_00361738:;
+    native::tie_chosen(c.r32(22), 2, false);  // (host)
     I_POR(c, 1, 0, 0);  // 00361738 clear at
     I_SH(c, 25, 21, 0);  // 0036173c sh t9,0x0(s5)
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r1 = fmin_u(s.vf[4].u[1], s.vf[18].u[2]); s.vf[4].u[1] = r1; }  // 00361740 vminiz.y vf4,vf4,vf18
@@ -5522,6 +5529,7 @@ L_00361608:;
     ;
     if (br) { goto L_00361698; }
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[16])); const I4 b_ = cop4(VUN_BC(ld4(VP[16]), 1)); [[maybe_unused]] const I4 r_ = fin_flags<4>(s, vsub(a_, b_)); st4m<4>(VP[3], r_); }  // 00361638 vsuby.z vf3,vf16,vf16
+    native::tie_chosen(c.r32(22), 1, true);  // (host)
     I_SH(c, 25, 21, 0);  // 0036163c sh t9,0x0(s5)
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[2])); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(VP[3], r_); }  // 00361640 vsub.y vf3,vf0,vf2
     I_SH(c, 24, 21, 2);  // 00361644 sh t8,0x2(s5)
@@ -5547,6 +5555,7 @@ L_00361608:;
     vp_sqc2(c, VP, 3, 29, 64);  // 00361690 j 0x00361778 /00361694 sqc2 vf3,0x40(sp)
     goto L_00361778;
 L_00361698:;
+    native::tie_chosen(c.r32(22), 0, true);  // (host)
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[16])); const I4 b_ = cop4(VUN_BC(ld4(VP[16]), 0)); [[maybe_unused]] const I4 r_ = fin_flags<2>(s, vsub(a_, b_)); st4m<2>(VP[3], r_); }  // 00361698 vsubx.y vf3,vf16,vf16
     I_SH(c, 25, 21, 0);  // 0036169c sh t9,0x0(s5)
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[0])); const I4 b_ = cop4(ld4(VP[2])); [[maybe_unused]] const I4 r_ = fin_flags<1>(s, vsub(a_, b_)); st4m<1>(VP[3], r_); }  // 003616a0 vsub.x vf3,vf0,vf2
@@ -5573,6 +5582,7 @@ L_00361698:;
     vp_sqc2(c, VP, 3, 29, 64);  // 003616f0 j 0x00361778 /003616f4 sqc2 vf3,0x40(sp)
     goto L_00361778;
 L_003616f8:;
+    native::tie_chosen(c.r32(22), 0, false);  // (host)
     I_POR(c, 1, 0, 0);  // 003616f8 clear at
     I_SH(c, 25, 21, 0);  // 003616fc sh t9,0x0(s5)
     { VUState& s = VS; using namespace vun; const uint32_t r1 = fmin_u(VP[4].u[1], VP[18].u[2]); VP[4].u[1] = r1; }  // 00361700 vminiz.y vf4,vf4,vf18
@@ -5591,6 +5601,7 @@ L_003616f8:;
     vp_sqc2(c, VP, 3, 29, 80);  // 00361730 j 0x00361778 /00361734 sqc2 vf3,0x50(sp)
     goto L_00361778;
 L_00361738:;
+    native::tie_chosen(c.r32(22), 2, false);  // (host)
     I_POR(c, 1, 0, 0);  // 00361738 clear at
     I_SH(c, 25, 21, 0);  // 0036173c sh t9,0x0(s5)
     { VUState& s = VS; using namespace vun; const uint32_t r1 = fmin_u(VP[4].u[1], VP[18].u[2]); VP[4].u[1] = r1; }  // 00361740 vminiz.y vf4,vf4,vf18
