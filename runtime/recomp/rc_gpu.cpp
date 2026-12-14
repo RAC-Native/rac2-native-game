@@ -2901,6 +2901,19 @@ void gif_sink(const uint8_t* data, uint32_t qwc, bool tag) {
 
 }  // namespace
 
+// (host) The game's last primitive over its finished picture is a black line down the first of its 512 columns, which a TV's edge
+// hid: in the MRP's picture most of a black strip at the left (5 pixels of 2560, 2 without it), so it is not drawn there. RAC2_EDGE_LINE=1: drawn.
+static bool edge_line(const gs::Primitive& p) {
+    static const bool skip = [] {
+        const char *r = std::getenv("RAC2_RENDERER"), *e = std::getenv("RAC2_EDGE_LINE");
+        return r != nullptr && std::strcmp(r, "mrp") == 0 && (e == nullptr || std::atoi(e) == 0);
+    }();
+    if (!skip || p.type != 1 || p.tex != nullptr || p.v.size() != 2) return false;
+    const gs::Vertex &a = p.v[0], &b = p.v[1];
+    // (its coordinates a fraction of a pixel below 0)
+    return std::abs(a.x) < 1 && std::abs(b.x) < 1 && std::abs(a.y) < 1 && b.y >= 400 && (a.r | a.g | a.b | b.r | b.g | b.b) == 0;
+}
+
 // RAC2_PRIM_DUMP=<vsync>[:<last>:<step>]: the vsyncs whose primitives are printed (testing)
 static bool prim_dump_at(uint64_t vs) {
     static long a = -1, b = -1, step = 1;
@@ -2975,6 +2988,7 @@ void gpu_install() {
                 std::fprintf(stderr, " (%.0f,%.0f z %x rgba %02x%02x%02x%02x f %d uv %.0f,%.0f st %.2f,%.2f q %.3g)", v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.fog, v.u, v.v, v.s, v.t, v.q);
             std::fprintf(stderr, "\n");
         }
+        if (edge_line(p)) return;
         if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
             upload_bytes_handed();
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
