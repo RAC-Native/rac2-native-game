@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -20,8 +21,20 @@
 
 namespace rac2::native {
 
+// A level's geometry, made once by the game's side and never changed: what the drawing loads when a frame brings another
+struct WorldModel {
+    std::vector<rac::scene::WorldClass> classes;
+    std::vector<rac::scene::WorldInstance> instances;
+    std::vector<rac::scene::Placement> placements;
+    std::vector<rac::scene::Mesh> meshes;
+    MeshBuilder mesh;
+    std::vector<uint32_t> colours;  // the table as it was when the level was made: every frame's changes come after
+    std::shared_ptr<const std::vector<formats::Texture>> textures;
+};
+
 struct WorldFrame {
     uint32_t id = 0;  // the marker's
+    std::shared_ptr<const WorldModel> model;
     rac::scene::View view;
     std::vector<uint8_t> zones;  // (view.zones' bytes, if it has any)
     rac::scene::DrawList list;

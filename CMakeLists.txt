@@ -350,6 +350,36 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
         target_sources(rac2_game PRIVATE src/native/world_adapter.cpp)
         target_compile_definitions(rac2_game PRIVATE RAC2_HAS_NATIVE_WORLD=1)
         target_link_libraries(rac2_game PRIVATE rac::scene)
+        # (drawn by it too, inside the GS's picture: where the engine's GS core has the scene's marker)
+        file(STRINGS ${_rac2_engine}/src/rac/gs_gpu/gs_hooks.h _rac2_scene_marker REGEX "constexpr int kScene")
+        if(RAC2_VULKAN AND _rac2_scene_marker)
+            find_program(RAC2_GLSLC glslc REQUIRED)
+            set(_rac2_scene_glsl ${_rac2_engine}/src/rac/scene/shaders)
+            set(_rac2_scene_spv ${CMAKE_CURRENT_BINARY_DIR}/generated/rac2_native_world)
+            file(MAKE_DIRECTORY ${_rac2_scene_spv})
+            set(_rac2_scene_incs)
+            foreach(shader IN ITEMS "world.vert|world.vert|" "world.frag|world.frag|" "world.frag|world_cutout.frag|-DCUTOUT"
+                                    "world.frag|world_fringe.frag|-DFRINGE" "world.vert|world_terrain.vert|-DTERRAIN" "world.vert|world_stand_in.vert|-DSTAND_IN")
+                string(REPLACE "|" ";" shader "${shader}")
+                list(GET shader 0 from)
+                list(GET shader 1 to)
+                list(GET shader 2 define)
+                set(inc ${_rac2_scene_spv}/rac2_${to}.spv.inc)
+                add_custom_command(
+                    OUTPUT ${inc}
+                    COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num ${define} -MD -MF ${inc}.d ${_rac2_scene_glsl}/${from} -o ${inc}
+                    DEPENDS ${_rac2_scene_glsl}/${from}
+                    DEPFILE ${inc}.d
+                    COMMENT "glslc ${to} (the engine's world)"
+                    VERBATIM)
+                list(APPEND _rac2_scene_incs ${inc})
+            endforeach()
+            add_library(rac2_native_world STATIC src/native/tie_mesh.cpp src/native/tie_light.cpp src/native/world_draw.cpp ${_rac2_scene_incs})
+            target_include_directories(rac2_native_world PUBLIC src PRIVATE ${_rac2_scene_spv})
+            target_compile_definitions(rac2_native_world PUBLIC RAC2_HAS_NATIVE_DRAW=1)
+            target_link_libraries(rac2_native_world PUBLIC rac::scene rac::gs_gpu rac2_formats)
+            target_link_libraries(rac2_game PRIVATE rac2_native_world)
+        endif()
     endif()
     add_executable(rac2-boot src/host/boot_main.cpp)
     target_link_libraries(rac2-boot PRIVATE rac2_game)
