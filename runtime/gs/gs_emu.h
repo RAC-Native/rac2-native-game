@@ -69,6 +69,12 @@ inline void set_fx_id(Primitive& p, uint32_t id) { p.marks = (p.marks & 0xffffff
 inline const mrp::TieDraw* tie(const Primitive& p) { return p.type == 9 ? static_cast<const mrp::TieDraw*>(p.record.get()) : nullptr; }
 inline const mrp::TfragDraw* tfrag(const Primitive& p) { return p.type == 10 ? static_cast<const mrp::TfragDraw*>(p.record.get()) : nullptr; }
 
+// (host) A scene of the game's own drawn by the engine's renderer at its place among the primitives: the type its primitive has
+// (rac::gs_gpu::kScene; -1, the default: none is made), the number of it its `group`. The game's side asks for one with a write of the number to a
+// register the GS does not have, in its packets
+inline constexpr uint32_t kSceneMarkerReg = 0x7d;
+void set_scene_marker(int type);
+
 class Gs;
 // (host, the MRP's 2D: mrp/chain_2d.h) a reader of the GIF data of its own, beside the replica: each GIF tag's span handed to it
 // before the replica reads it, and the register writes made other than by GIF data (the records' A+D writes, the world's hand-off:

@@ -173,8 +173,27 @@ void Gs::emit_2d(Primitive& p) {
     if (sink_rules(p)) emit(p, true);
 }
 
+namespace {
+std::atomic<int> g_scene_marker{-1};
+}  // namespace
+void set_scene_marker(int type) { g_scene_marker.store(type, std::memory_order_relaxed); }
+
 void Gs::parsed_reg(uint32_t r, uint64_t v) {
     r &= 0x7f;
+    if (r == kSceneMarkerReg) {
+        const int type = g_scene_marker.load(std::memory_order_relaxed);
+        if (type < 0) return;
+        if (scr_prim_ >= 0) screen_picture();
+        flush_part();
+        Primitive p;
+        p.type = type;
+        p.group = static_cast<uint32_t>(v);
+        DrawState& s = p.st;  // (context 1's, as the host's 3D's: chain_walk)
+        s.prim = reg(0x00), s.alpha = reg(0x42), s.test = reg(0x47), s.scissor = reg(0x40), s.fba = reg(0x4a);
+        s.frame = reg(0x4c), s.zbuf = reg(0x4e), s.xyoffset = reg(0x18), s.fogcol = reg(0x3d);
+        emit(p, false);
+        return;
+    }
     if (r == 0x04 || r == 0x0c || r == 0x05 || r == 0x0d) {  // (a vertex: the register, no kick -- the reader's)
         set_reg_raw(r, v);
         return;

@@ -32,6 +32,7 @@ public:
     // The instance's lit colours, as many as its class has; `special`: what takes kSpecialColour's place (null: nothing). True: its
     // part of the table changed
     bool light(uint32_t instance, std::span<const uint32_t> own, const uint32_t* special);
+    bool lit(uint32_t instance) const { return instance < instances_.size() && instances_[instance].lit; }  // (ever)
     const std::vector<uint32_t>& table() const { return table_; }
     Changes take();  // since the last one
 

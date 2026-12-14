@@ -2,6 +2,10 @@
 // rac::gpu::Device on rac2's own device (rac::vk::create_gpu_device, the module vk_gpu_device on the loader's prototypes),
 // with the facade's shaders built from rac2's (FacadeShaders.cmake). Chosen with RAC2_GS_DEVICE=facade (vk_gs_device.cpp's
 // create_vulkan_gs); a file of its own because the facade's shader files have the names of rac2's.
+#if RAC2_HAS_NATIVE_DRAW
+#include "native/world_draw.h"
+#endif
+
 #include "render/gs/gs_device.h"
 #include "render/vk/vk_context.h"
 
@@ -31,7 +35,11 @@ std::unique_ptr<GsDevice> create_facade_gs_device(const VkContext& c, std::strin
         return nullptr;
     }
     std::fprintf(stderr, "[gs] the engine's facade device (RAC2_GS_DEVICE=facade)\n");
-    return rac::gs_gpu::facade::make_device(std::move(dev), rac::gs_gpu::facade::embedded_shaders());
+    std::vector<rac::gpu::ShaderBlob> shaders = rac::gs_gpu::facade::embedded_shaders();
+#if RAC2_HAS_NATIVE_DRAW
+    for (const rac::gpu::ShaderBlob& b : native::scene_shaders()) shaders.push_back(b);  // (the engine's world, src/native/world_draw.h)
+#endif
+    return rac::gs_gpu::facade::make_device(std::move(dev), std::move(shaders));
 }
 
 }  // namespace rac2::render

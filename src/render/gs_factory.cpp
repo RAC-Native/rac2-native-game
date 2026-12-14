@@ -11,6 +11,10 @@
 #include <runtime/mrp/world_assets.h>
 #include <runtime/vu/vu1.h>
 
+#if RAC2_HAS_NATIVE_DRAW
+#include "native/world_draw.h"
+#endif
+
 #include <rac/gs_gpu/gs_hooks.h>
 
 namespace rac2::render {
@@ -23,6 +27,10 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
         m.moby = gs::moby(p), m.wide = gs::wide(p), m.sub = gs::sub(p), m.fx = gs::fx(p), m.fx_id = gs::fx_id(p);
         return m;
     }
+#if RAC2_HAS_NATIVE_DRAW
+    void scene_prepare(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_prepare(id, t); }
+    void scene_draw(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_draw(id, t); }
+#endif
     std::uint64_t program_hash(std::uint32_t page) override { return vu1::program_hash(page); }
     float hud_squeeze() override { return gs::hud_squeeze(); }
     bool race_checking() override { return gs::g_race_check != nullptr; }

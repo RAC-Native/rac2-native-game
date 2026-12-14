@@ -25,6 +25,7 @@
 #include "game/vu_promote.h"
 #include "game/ovl/world_pass.h"
 #include "native/world_adapter.h"
+#include <runtime/gs/gs_emu.h>
 
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_direct.h>
@@ -82,17 +83,22 @@ void world_tie_pass(Ctx& c) {
     native::tie_cull_begin();  // (host: RAC2_NATIVE_WORLD=check, src/native/world_adapter.h)
     f.call(0x34, t.f.world_tie_cull);
     native::tie_cull_end(t);
+    const uint32_t scene = native::tie_draw(t);  // (host: RAC2_NATIVE_WORLD=draw, the engine draws the ties: its number; 0, the game does)
     tie_list_check();  // (host)
     f.call(0x3c, t.f.world_tie_packets);
     f.set(4, 0);
     f.call(0x44, t.f.flush_cache);
     f.call(0x4c, t.f.world_tie_stage_spr);
     const uint32_t chain_a = rd<uint32_t>(G.packet_cursor);
-    f.call(0x54, t.f.world_tie_chain_a);
+    if (scene == 0) f.call(0x54, t.f.world_tie_chain_a);
     mrp::world_direct_tie_note(chain_a, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
     const uint32_t chain_b = rd<uint32_t>(G.packet_cursor);
-    f.call(0x5c, t.f.world_tie_chain_b);
+    if (scene == 0) f.call(0x5c, t.f.world_tie_chain_b);
     mrp::world_direct_tie_b_note(chain_b, rd<uint32_t>(G.packet_cursor));  // (host: the world off VU1, world_direct.h)
+    if (scene != 0) {  // (host: in their place in the chain)
+        f.set(5, scene), f.set(4, gs::kSceneMarkerReg);
+        f.call(0x5c, t.f.gs_write);
+    }
     f.set(4, rd<uint32_t>(G.packet_cursor)), f.set(5, G.tie_tail), f.set(6, 0x20);
     f.call(0x74, t.f.copy_qwords);
     const uint32_t cur = rd<uint32_t>(G.packet_cursor) + 0x20;
@@ -4692,6 +4698,7 @@ L_00364b90:;
     I_SB(c, 6, 31, 10238);  // 00364bd8 sb a2,0x27fe(ra)
     ;  // 00364bdc nop 
 L_00364be0:;
+    native::tie_lit(c.r32(24), c.r32(31));  // (host)
     I_ADDI(c, 13, 31, 12288);  // 00364be0 addi t5,ra,0x3000
     I_ADDI(c, 14, 31, 10240);  // 00364be4 addi t6,ra,0x2800
     I_ADD(c, 21, 21, 1);  // 00364be8 add s5,s5,at
@@ -5128,6 +5135,7 @@ L_00365160:;
 // low 14 bits from tie_tex_table.
 // orig: L1:0x00360fd8 (L22 0x36e4d0, front 0x2f0e38)
 void world_tie_end(Ctx& c) {
+    native::tie_draw_end();  // (host: the frame's ties lit)
     const ImageTable& t = image_row("world_tie_end");
     const ImageTable::Globals& G = t.g;
     (void)G;
