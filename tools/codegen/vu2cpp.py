@@ -105,8 +105,7 @@ def upper(u, pre, ldest):
         v = {0x28: lambda l: f'{S(l)} + {T(l)}', 0x2a: lambda l: f'{S(l)} * {T(l)}', 0x2c: lambda l: f'{S(l)} - {T(l)}',
              0x29: lambda l: f'{ACC(l)} + {S(l)} * {T(l)}', 0x2d: lambda l: f'{ACC(l)} - {S(l)} * {T(l)}'}
         if fn in v: return fmac(fd, v[fn]), fd, False
-        if fn == 0x2e:  # OPMSUB (x / y / z; w's flags cleared; fd 0: only the status)
-            if fd == 0: return ['status(s);'], None, False
+        if fn == 0x2e:  # OPMSUB (x / y / z; w's flags cleared; fd 0: only the flags, as any FMAC)
             sub = {0: (1, 2), 1: (2, 0), 2: (0, 1)}
             lines = []
             for l in range(3):
@@ -117,10 +116,10 @@ def upper(u, pre, ldest):
                     lines.append(f'macclr(s, {l});')
             lines.append('macclr(s, 3);')
             for l in lanes:
-                if l == 3: continue
+                if l == 3 or fd == 0: continue
                 if fd == ldest: lines.append(f'if (s.vf[{fd}].u[{l}] == pre{fd}.u[{l}]) s.vf[{fd}].u[{l}] = r{l};')
                 else: lines.append(f's.vf[{fd}].u[{l}] = r{l};')
-            return lines + ['status(s);'], fd, False
+            return lines + ['status(s);'], fd or None, False
         if fn == 0x2b: return raw(fd, lambda l: f'fmax_u({vf(fs, pre)}.u[{l}], {vf(ft, pre)}.u[{l}])'), fd, False
         if fn == 0x2f: return raw(fd, lambda l: f'fmin_u({vf(fs, pre)}.u[{l}], {vf(ft, pre)}.u[{l}])'), fd, False
         return [f'#error upper {u:08x}'], None, False
