@@ -289,8 +289,9 @@ bool make_model(const game::ImageTable& t, Drawn& d, std::string& error) {
     auto textures = std::make_shared<std::vector<formats::Texture>>();
     if (!formats::read_world((dir / "world.mrpw").string(), world, error)) return false;
     if (!formats::read_textures((dir / "textures_tie.mrpt").string(), *textures, error)) return false;
-    const auto* ram = static_cast<const uint8_t*>(ee_ram_ptr_read(0));
+    const auto* ram = static_cast<const uint8_t*>(ee_ram_ptr_read(0x100000));  // (address 0 is a null pointer)
     if (ram == nullptr) return error = "no memory", false;
+    ram -= 0x100000;
     const std::span<const uint8_t> data(ram, 0x2000000);
 
     auto m = std::make_shared<WorldModel>();
