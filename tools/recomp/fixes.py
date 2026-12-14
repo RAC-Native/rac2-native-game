@@ -346,6 +346,7 @@ _THUNK_A1 = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0xFFBF0000, 0x14400003, 0x0080282D, 0
              0x00442021)
 _THUNK = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0x10400005, 0xFFBF0000, ~0x3C04, ~0x3484, -1, 0x00442021)
 _LIST_WIDGET = 0x3BE08
+_TITLE_WIDGET = 0x3E1D8  # the title's Options list's
 _CAMERA_ROWS = (0x24042DE2, 0x24042DE1, 0x24042F18, 0x240431E4)  # li a0,<the rows' texts>
 # the display page's icon loop: the 4th row's model, the others' (xori v1,s0,3; li v0,0xeaa6; movz v0,s3,v1; lw a2,0x178(s1))
 _DISPLAY_ICON = (0x3A030003, 0x3402EAA6, 0x0263100A, 0x8E260178)
@@ -461,7 +462,15 @@ def _options_menu(image, seg_words, log):
             and word.get(a + 12) == 0x00902021]  # (its delay slot: addu a0,a0,s0, the page's widget)
     if len(sets) != 1:
         raise SystemExit("fixes: Options: the display list (%d) or its setting (%d) not found" % (len(display), len(sets)))
-    image.hooks[sets[0]] = "rc::menu_display_list(c);"
+    # (the title's Options page: our pages in its list too, copies of this image's Camera page: the Options list's entry 0x2d98)
+    camera = [struct.unpack_from("<I", seg.data, k + 8)[0] for seg in image.segments for k in range(0, len(seg.data) - 12, 4)
+              if struct.unpack_from("<2I", seg.data, k) == (0x2D98, 3)]
+    enter = next(a for a in range(sets[0], sets[0] - 0x100, -4) if word.get(a, 0) >> 16 == 0x27BD and word[a] & 0x8000)
+    title_updates = {t for _, off, t in thunks_a1 if off == _TITLE_WIDGET}
+    if len(camera) != 1 or len(title_updates) != 1:
+        raise SystemExit("fixes: Options: the title's list: %d Camera pages, %d updates" % (len(camera), len(title_updates)))
+    image.hooks[sets[0]] = "rc::menu_display_list(c, 0x%08xu, 0x%08xu, 0x%08xu);" % (state, enter, camera[0])
+    image.hooks[next(iter(title_updates))] = "rc::menu_title_update(c);"
     # its icons: the last row's model (0xea9e, closed at the bottom; the game's for its 4th row) for the last row left
     icons = [a for a, _ in find(_DISPLAY_ICON)]
     if len(icons) != 1:

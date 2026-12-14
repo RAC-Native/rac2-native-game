@@ -197,7 +197,9 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state);
 // list (16:9, Progressive Scan, Vibration, Subtitles) as it is set (the first two dropped)
 void menu_wide_row(Ctx& c);
 void menu_row(Ctx& c, int k);
-void menu_display_list(Ctx& c);
+void menu_title_update(Ctx& c);  // (the title's Options list: the window over our pages)
+// the title's Options list set; the menu's state, the function it is in (its page's handler), the Camera page
+void menu_display_list(Ctx& c, uint32_t state = 0, uint32_t enter = 0, uint32_t camera = 0);  // (none: code generated before them, our pages left out)
 void menu_display_icon(Ctx& c);  // (its icon loop: the last row left drawn with the last row's model)
 void trace_call(Ctx& c, uint32_t addr);  // (testing, fixes.py RAC2_RECOMP_TRACE)
 u128 sqc2(int vf);

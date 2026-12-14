@@ -22,6 +22,9 @@
 //    display list (front end's Options, 5 entries of 0x14 bytes in every image's data: 16:9 0x31e4, Progressive Scan
 //    0x31e5, Vibration 0x2d9a, Subtitles 0x2d99, the end) loses its first two entries as it is set (its entries open
 //    their pages by their own fields, not by their place).
+//  - The title menu's Options page is that display list (the menu object's widget at +0x3e1d8: 4 rows, an icon each): our
+//    entries come before Vibration and Subtitles, in a list of our own with its icons, a window that scrolls as the pause
+//    menu's; the pages are copies of that image's Camera page with the title's page as their parent.
 //  - Our texts: ids 0x7e00.. answered by the text lookup (0x2fecb8) before the game's table, the strings in a free
 //    block of EE RAM (0xf0000.., in the PS2 kernel's first megabyte: nothing of the game or of the run time is there).
 #ifndef RAC2_RUNTIME_RECOMP_RC_MENU_H

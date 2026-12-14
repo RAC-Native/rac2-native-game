@@ -59,6 +59,18 @@ struct Window {
 
 int entries() { return kShown + g_count; }
 
+// the title menu's Options page (rc_menu.h): a list of 4 rows, the window over our pages' entries then the game's own
+constexpr int kTitleShown = 4;
+constexpr uint32_t kTitleItems = kStrings + kSlots * kStringSize;                 // the rows' entries and the end
+constexpr uint32_t kTitleIcons = kTitleItems + (kTitleShown + 1) * kEntrySize;  // the rows' icons
+struct Title {
+    uint32_t entry[kMaxPages + 4][5] = {};
+    uint32_t icon[kMaxPages + 4] = {};
+    uint32_t icons[4] = {};  // the game's table's
+    int count = 0, top = 0;
+} g_title;
+bool g_title_pages = false;  // our pages were made last for the title's (their parent)
+
 // our pages: the selected row and the first shown; the widget's hooks running the original
 int g_sels[kMaxPages] = {}, g_tops[kMaxPages] = {};
 bool g_in_update = false, g_in_draw = false;
@@ -102,9 +114,27 @@ bool window_there() {
     return true;
 }
 
+void title_write() {
+    for (int i = 0; i < kTitleShown; ++i) {
+        for (uint32_t k = 0; k < 5; ++k) w32(kTitleItems + i * kEntrySize + k * 4, g_title.entry[g_title.top + i][k]);
+        w32(kTitleIcons + i * 4, g_title.icon[g_title.top + i]);
+    }
+    for (uint32_t k = 0; k < kEntrySize; k += 4) w32(kTitleItems + kTitleShown * kEntrySize + k, 0);
+}
+
+// our pages: the Camera page's copies (its frame, its handlers: its widget), with its parent or `parent`
+void pages_make(uint32_t camera, uint32_t parent) {
+    for (int p = 0; p < g_count; ++p) {
+        const uint32_t page = kPage + static_cast<uint32_t>(p) * kPageSize;
+        for (uint32_t i = 0; i < kPageSize; i += 4) w32(page + i, r32(camera + i));
+        if (parent != 0) w32(page + 0xe0, parent);
+    }
+    g_title_pages = parent != 0;
+}
+
 // the current page is ours (the menu's state at `state`): g_cur and g_page made it
 bool ours(uint32_t state) {
-    if (g_count == 0 || g_list.items == 0) return false;
+    if (g_count == 0 || (g_list.items == 0 && !g_title_pages)) return false;
     const uint32_t at = r32(state + 0x14);
     for (int p = 0; p < g_count; ++p)
         if (at == kPage + static_cast<uint32_t>(p) * kPageSize) {
@@ -166,7 +196,10 @@ bool menu_text(Ctx& c) {
 void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
     const uint32_t list = arg(c, 6);
     if (g_count == 0 || list == 0) return;
-    if (list == g_list.items && window_there()) return;  // (the Options page opened again)
+    if (list == g_list.items && window_there()) {  // (the Options page opened again)
+        if (g_title_pages) pages_make(g_list.entry[kCamera][3], 0);
+        return;
+    }
     if (!is_options(list)) return;
     Window& w = g_list;
     w = Window{};
@@ -190,10 +223,7 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
             w.entry_icon[e] = w.entry_icon[kCamera];
         }
     }
-    // our pages: Camera's (its frame, its handlers: its widget), the same parent
-    const uint32_t camera = w.entry[kCamera][3];
-    for (int p = 0; p < g_count; ++p)
-        for (uint32_t i = 0; i < kPageSize; i += 4) w32(kPage + static_cast<uint32_t>(p) * kPageSize + i, r32(camera + i));
+    pages_make(w.entry[kCamera][3], 0);
     window_write();
 }
 
@@ -293,10 +323,41 @@ void menu_row(Ctx& c, int k) {
     if (g_in_draw && g_tops[g_cur] + k >= rows(g_page)) wr<uint8_t>(arg(c, 7), 0);  // (our row past the page's: empty)
 }
 
-void menu_display_list(Ctx& c) {
+void menu_display_list(Ctx& c, uint32_t state, uint32_t enter, uint32_t camera) {
     // (before the setting's call: its delay slot `addu a0,a0,s0` makes the page's widget)
     const uint32_t list = arg(c, 5), widget = arg(c, 4) + arg(c, 16);
     if (list < 0x100000u || list >= 0x2000000u - 5 * kEntrySize) return;
+    // our pages first, when the page that lists them is known: the one whose handlers hold `enter`, the function this call is in
+    uint32_t page = 0;
+    for (const uint32_t at : {state != 0 ? r32(state + 0x14) : 0u, state != 0 ? r32(state + 0x18) : 0u}) {
+        const uint32_t record = at >= 0x100000u && at < 0x1fffe00u ? r32(at + 0xe8) : 0;
+        if (page != 0 || record < 0x100000u || record >= 0x1ffff00u) continue;
+        for (uint32_t i = 0; i < 0x20 && page == 0; i += 4)
+            if (r32(record + i) == enter) page = at;
+    }
+    if (g_count > 0 && camera != 0 && page != 0 && r32(widget + 0x17c) == 4 && r32(list + kDisplayDropped * kEntrySize + 4) == kDisplayIds[kDisplayDropped]) {
+        Title& t = g_title;
+        if (r32(widget + 0x178) != kTitleIcons)
+            for (uint32_t i = 0; i < 4; ++i) t.icons[i] = r32(r32(widget + 0x178) + i * 4);
+        t.count = 0;
+        for (int p = 0; p < g_count; ++p, ++t.count) {
+            const uint32_t e[5] = {kOne, text_entry(p), r32(list + 8), kPage + static_cast<uint32_t>(p) * kPageSize, 0};
+            std::copy(std::begin(e), std::end(e), t.entry[t.count]);
+            t.icon[t.count] = t.icons[0];
+        }
+        for (int i = kDisplayDropped; i < 4; ++i, ++t.count) {
+            for (uint32_t k = 0; k < 5; ++k) t.entry[t.count][k] = r32(list + static_cast<uint32_t>(i) * kEntrySize + k * 4);
+            t.icon[t.count] = t.icons[i];
+        }
+        t.top = std::clamp(t.top, 0, std::max(t.count - kTitleShown, 0));
+        if (t.count >= kTitleShown) {
+            title_write();
+            w32(widget + 0x178, kTitleIcons);
+            pages_make(camera, page);
+            c.set32(5, static_cast<int32_t>(kTitleItems));
+            return;
+        }
+    }
     // the page's icons (the widget's +0x178 a table of the rows' icons, +0x17c their count) from the same row on
     if (r32(widget + 0x17c) == 4) {
         w32(widget + 0x178, r32(widget + 0x178) + kDisplayDropped * 4);
@@ -306,6 +367,26 @@ void menu_display_list(Ctx& c) {
         if (r32(list + i * kEntrySize + 4) != kDisplayIds[i]) return;  // (already done: its first is Vibration)
     for (int i = 0; i + kDisplayDropped <= 4; ++i)  // the later entries and the end moved up
         for (uint32_t k = 0; k < kEntrySize; k += 4) w32(list + i * kEntrySize + k, r32(list + (i + kDisplayDropped) * kEntrySize + k));
+}
+
+void menu_title_update(Ctx& c) {
+    const uint32_t widget = arg(c, 4), pad = arg(c, 5), names = widget + 0x188;  // (the list: its entries at +0x58, the selected at +0x50)
+    if (g_title.count < kTitleShown || r32(names + 0x58) != kTitleItems) return;
+    g_open = -1;
+    // (as menu_list_update's window)
+    const int last = g_title.count - kTitleShown, sel = static_cast<int>(r32(names + 0x50));
+    int put_sel = -1;
+    if ((pad & kUp) != 0 && sel == 0) {
+        if (g_title.top > 0) put_sel = 1;
+        g_title.top = g_title.top > 0 ? g_title.top - 1 : last;
+    } else if ((pad & kUp) == 0 && (pad & kDown) != 0 && sel == kTitleShown - 1) {
+        if (g_title.top < last) put_sel = kTitleShown - 2;
+        g_title.top = g_title.top < last ? g_title.top + 1 : 0;
+    } else {
+        return;
+    }
+    title_write();
+    if (put_sel >= 0) w32(names + 0x50, static_cast<uint32_t>(put_sel));
 }
 
 void menu_display_icon(Ctx& c) {
