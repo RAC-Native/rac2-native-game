@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -106,7 +107,7 @@ void read_ties(const game::ImageTable& t, Level& l) {
 }
 
 // The view the frame is drawn with: the camera's block (+0x00 the world's axes in the view, x y and the depth; +0x140 the eye) and
-// the projection's (+0xa0 the near plane, +0xb0 the tangents: the real picture's while the frame is drawn, docs/widescreen.md)
+// the projection's (+0xa0 the near plane in 1024ths, +0xb0 the tangents: the real picture's while the frame is drawn, docs/widescreen.md)
 View read_view(const game::ImageTable& t, const Level& l) {
     const uint32_t cam = t.g.camera, proj = t.g.projection;
     const Vec3 x = vec3(cam), y = vec3(cam + 0x10), z = vec3(cam + 0x20);
@@ -115,18 +116,18 @@ View read_view(const game::ImageTable& t, const Level& l) {
     v.up = {x.y, y.y, z.y};
     v.forward = {x.z, y.z, z.z};
     v.eye = vec3(cam + 0x140);
-    v.near_z = f32(proj + 0xa0);
+    v.near_z = f32(proj + 0xa0) / 1024.0f;
     v.tan_x = f32(proj + 0xb0);
     v.tan_y = f32(proj + 0xb4);
     const float s = game::lod_scale(game::lod());
     v.draw_distance = s;
     v.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
     v.zones = l.zones;
-    // the fog (camera_fog, camera.cpp): the colour, the two distances, what is left of a thing's colour at each in 255ths
+    // the fog (camera_fog, camera.cpp): the colour, the two distances in 1024ths, what is left of a thing's colour at each in 255ths
     const uint32_t fog = t.g.fog_params;
     v.fog_colour = {static_cast<float>(rd<uint8_t>(fog)) / 255.0f, static_cast<float>(rd<uint8_t>(fog + 1)) / 255.0f, static_cast<float>(rd<uint8_t>(fog + 2)) / 255.0f};
-    v.fog_near = f32(fog + 4);
-    v.fog_far = std::max(f32(fog + 8), v.fog_near + 1.0f);
+    v.fog_near = f32(fog + 4) / 1024.0f;
+    v.fog_far = std::max(f32(fog + 8) / 1024.0f, v.fog_near + 1.0f / 1024.0f);
     v.fog_near_clear = std::clamp(f32(fog + 0xc) / 255.0f, 0.0f, 1.0f);
     v.fog_far_clear = std::clamp(f32(fog + 0x10) / 255.0f, 0.0f, 1.0f);
     return v;
@@ -375,6 +376,10 @@ uint32_t tie_draw(const game::ImageTable& t) {
     d.frame.model = d.model;
     d.frame.view = read_view(t, d.level);
     cull_world(w, d.frame.view, d.frame.list);
+    // the GS's w of a point over its depth in the view: the w column of the ties' matrix (the camera's +0x80)
+    const uint32_t m = t.g.camera + 0x80;
+    d.frame.w_scale = std::sqrt(f32(m + 0x0c) * f32(m + 0x0c) + f32(m + 0x1c) * f32(m + 0x1c) + f32(m + 0x2c) * f32(m + 0x2c));
+    if (!(d.frame.w_scale > 0.0f)) d.frame.w_scale = 1.0f;
     d.frame.zones.assign(d.level.zones.begin(), d.level.zones.end());
     d.frame.view.zones = {};  // (d.level's: the frame's own copy when it is drawn)
     d.begun = g_tie_draw = true;
@@ -402,9 +407,9 @@ void tie_draw_end() {
     const size_t drawn_now = d.frame.list.items.size(), left = leave_unlit(d.light, d.frame.list);
     static uint64_t frames = 0;
     if (frames++ % 600 == 0)
-        std::fprintf(stderr, "[native-world] vsync %llu: %zu ties drawn by the engine, %zu never lit left out; fog %g..%g clear %g..%g, near %g\n",
+        std::fprintf(stderr, "[native-world] vsync %llu: %zu ties drawn by the engine, %zu never lit left out; fog %g..%g clear %g..%g, near %g, w %g\n",
                      static_cast<unsigned long long>(rc::kernel_vsyncs()), drawn_now - left, left, d.frame.view.fog_near, d.frame.view.fog_far, d.frame.view.fog_near_clear,
-                     d.frame.view.fog_far_clear, d.frame.view.near_z);
+                     d.frame.view.fog_far_clear, d.frame.view.near_z, d.frame.w_scale);
     world_frames().put(std::move(d.frame), d.light);
 }
 #else

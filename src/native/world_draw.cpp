@@ -183,7 +183,7 @@ void scene_draw(uint32_t, const rac::gs_gpu::SceneTarget& t) {
     Drawing& d = drawing();
     if (!d.now) return;
     View v = d.now->frame.view;
-    v.near_z = t.near_z;  // (the view's depth is the GS's w)
+    v.near_z = t.near_z / d.now->frame.w_scale;  // (the target's depth: near_z over the GS's w)
     d.renderer->draw(v, d.now->frame.list);
 }
 

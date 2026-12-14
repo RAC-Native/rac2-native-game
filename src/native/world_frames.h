@@ -37,6 +37,7 @@ struct WorldFrame {
     std::shared_ptr<const WorldModel> model;
     rac::scene::View view;
     std::vector<uint8_t> zones;  // (view.zones' bytes, if it has any)
+    float w_scale = 1;           // the GS's w of a point over its depth in the view
     rac::scene::DrawList list;
     TieLight::Changes changes;
 };
