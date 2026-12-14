@@ -28,9 +28,13 @@
 #include <runtime/mrp/world_chain.h>
 #include <runtime/mrp/world_direct.h>
 
+#include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 #include <runtime/vu/vu_native_fast.h>
+
+#include <cstdint>
+#include <cstdio>
 
 namespace rac2::game {
 
@@ -38,6 +42,24 @@ using namespace rac2::rc;
 using world::Fn;
 using world::hi;
 using world::lo;
+
+namespace {
+// (host) The cull's lists in the scratchpad: 256 instances a class, 1,023 a frame, 64 across the view's edge. The instances a full
+// one turned away (the first two counted before the view's test: a class's later instances, seen or not), and a line on stderr,
+// at most one every 10 s, when the count grew.
+uint64_t g_tie_dropped[3] = {};
+void tie_list_check() {
+    static uint64_t next = 0, last = 0;
+    const uint64_t* d = g_tie_dropped;
+    if (d[0] + d[1] + d[2] == last) return;
+    const uint64_t v = rc::kernel_vsyncs();
+    if (v < next) return;
+    next = v + 600, last = d[0] + d[1] + d[2];
+    std::fprintf(stderr, "[tie-pass] vsync %llu: instances past a full list so far: the class's %llu, the frame's %llu, at the edge %llu\n",
+                 static_cast<unsigned long long>(v), static_cast<unsigned long long>(d[0]), static_cast<unsigned long long>(d[1]),
+                 static_cast<unsigned long long>(d[2]));
+}
+}  // namespace
 
 // The pass: the GS's TEST_1 (register 0x47: the alpha test, >= 0x80, and the depth test), the textures' first free GS word
 // reset, the cull, the packet part, then the three stages and the tail.
@@ -57,6 +79,7 @@ void world_tie_pass(Ctx& c) {
     f.set(2, base), f.set(4, 0);
     f.call(0x2c, t.f.flush_cache);
     f.call(0x34, t.f.world_tie_cull);
+    tie_list_check();  // (host)
     f.call(0x3c, t.f.world_tie_packets);
     f.set(4, 0);
     f.call(0x44, t.f.flush_cache);
@@ -320,11 +343,13 @@ L_003614a0:;
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[3])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(a_, b_)); st4m<3>(s.vf[1], r_); }  // 00361510 vaddz.xy vf1,vf3,vf2
     I_ADDI(c, 1, 31, 6144);  // 00361514 addi at,ra,0x1800
     br = B_EQ(c, 1, 21);  // 00361518 beq at,s5,0x003614a0 /0036151c vmulz.xy vf5,vf20,vf2
+    if (br) ++g_tie_dropped[0];  // (host: the full list, counted)
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[20])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(s.vf[5], r_); }
     if (br) { goto L_003614a0; }
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = (s.vf[2].u[0] & 0x7fffffffu); const uint32_t r1 = (s.vf[2].u[1] & 0x7fffffffu); s.vf[2].u[0] = r0; s.vf[2].u[1] = r1; }  // 00361520 vabs.xy vf2,vf2
     I_LBU(c, 1, 22, 30);  // 00361524 lbu at,0x1e(s6)
     br = B_LEZ(c, 12);  // 00361528 blez t4,0x003614a0 /0036152c nop
+    if (br) ++g_tie_dropped[1];  // (host: the full list, counted)
     ;
     if (br) { goto L_003614a0; }
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[19])); const I4 b_ = cop4(ld4(s.vf[1])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(s.vf[3], r_); }  // 00361530 vsub.xy vf3,vf19,vf1
@@ -870,6 +895,7 @@ L_00361cc8:;
     I_LW(c, 1, 31, 16280);  // 00361cc8 lw at,0x3f98(ra)
     I_ADDI(c, 2, 31, 15360);  // 00361ccc addi v0,ra,0x3c00
     br = B_EQ(c, 1, 2);  // 00361cd0 beq at,v0,0x00361778 /00361cd4 lw v0,0x1c(s0)
+    if (br) ++g_tie_dropped[2];  // (host: the full list, counted)
     I_LW(c, 2, 16, 28);
     if (br) { goto L_00361778; }
     I_SW(c, 3, 1, 8);  // 00361cd8 sw v1,0x8(at)
@@ -5404,11 +5430,13 @@ L_003614a0:;
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[3])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vadd(a_, b_)); st4m<3>(VP[1], r_); }  // 00361510 vaddz.xy vf1,vf3,vf2
     I_ADDI(c, 1, 31, 6144);  // 00361514 addi at,ra,0x1800
     br = B_EQ(c, 1, 21);  // 00361518 beq at,s5,0x003614a0 /0036151c vmulz.xy vf5,vf20,vf2
+    if (br) ++g_tie_dropped[0];  // (host: the full list, counted)
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[20])); const I4 b_ = cop4(VUN_BC(ld4(VP[2]), 2)); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vmul(a_, b_)); st4m<3>(VP[5], r_); }
     if (br) { goto L_003614a0; }
     { VUState& s = VS; using namespace vun; const uint32_t r0 = (VP[2].u[0] & 0x7fffffffu); const uint32_t r1 = (VP[2].u[1] & 0x7fffffffu); VP[2].u[0] = r0; VP[2].u[1] = r1; }  // 00361520 vabs.xy vf2,vf2
     I_LBU(c, 1, 22, 30);  // 00361524 lbu at,0x1e(s6)
     br = B_LEZ(c, 12);  // 00361528 blez t4,0x003614a0 /0036152c nop
+    if (br) ++g_tie_dropped[1];  // (host: the full list, counted)
     ;
     if (br) { goto L_003614a0; }
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[19])); const I4 b_ = cop4(ld4(VP[1])); [[maybe_unused]] const I4 r_ = fin_flags<3>(s, vsub(a_, b_)); st4m<3>(VP[3], r_); }  // 00361530 vsub.xy vf3,vf19,vf1
@@ -5954,6 +5982,7 @@ L_00361cc8:;
     I_LW(c, 1, 31, 16280);  // 00361cc8 lw at,0x3f98(ra)
     I_ADDI(c, 2, 31, 15360);  // 00361ccc addi v0,ra,0x3c00
     br = B_EQ(c, 1, 2);  // 00361cd0 beq at,v0,0x00361778 /00361cd4 lw v0,0x1c(s0)
+    if (br) ++g_tie_dropped[2];  // (host: the full list, counted)
     I_LW(c, 2, 16, 28);
     if (br) { goto L_00361778; }
     I_SW(c, 3, 1, 8);  // 00361cd8 sw v1,0x8(at)

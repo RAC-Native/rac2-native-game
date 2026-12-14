@@ -19,9 +19,14 @@
 #include "game/ovl/world_pass.h"
 
 #include <runtime/mrp/world_direct.h>
+#include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 #include <runtime/vu/vu_native_fast.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 
 namespace rac2::game {
 
@@ -29,6 +34,58 @@ using namespace rac2::rc;
 using world::Fn;
 using world::hi;
 using world::lo;
+
+namespace {
+// (host) The cull's four lists of visible instances, in the scratchpad 256 (the near ones, per class), 256 (the fading ones), 768
+// (the far ones' quads) and 128 entries (those across the view's edge): a full list drops the instance, an object missing from the
+// picture. The original's view and distances fit; at 32:9 with the distances scaled (world_lod.cpp) they do not. The lists are
+// kept in the host's memory above the EE's 32 MB, past the moby pass's packets (moby_pass.cpp). A class's block of instances (0x50
+// bytes each, the near and the fading) is skipped by a tag the original makes from a 16-bit length, 819 instances at most (level 3
+// shows over 1,000 of one class at 32:9): the host keeps the whole length.
+// RAC2_SHRUB_ROOM=0: in the scratchpad, as the original.
+enum ShrubList { kNear, kFading, kFar, kEdge };
+struct ShrubListAt { uint32_t spr, spr_n, room, room_n; };
+constexpr ShrubListAt kShrubLists[4] = {
+    {0x70002c00u, 256, 0x0280a000u, 4096},
+    {0x70003700u, 256, 0x02801000u, 2048},
+    {0x70002000u, 768, 0x02804000u, 4096},
+    {0x70003d00u, 128, 0x02808000u, 1024},
+};
+uint32_t g_shrub_block[64] = {};  // (by class, as the table at 0x3000: its block's bytes)
+const bool g_shrub_room = std::getenv("RAC2_SHRUB_ROOM") == nullptr || std::atoi(std::getenv("RAC2_SHRUB_ROOM")) != 0;
+uint64_t g_shrub_dropped[4] = {};
+
+int32_t shrub_list(ShrubList l) { return static_cast<int32_t>(g_shrub_room ? kShrubLists[l].room : kShrubLists[l].spr); }
+
+// v0 for the loop's `beq at,v0` (at: the list's next entry): at itself when the list is full
+void shrub_list_end(Ctx& c, ShrubList l) {
+    const ShrubListAt& k = kShrubLists[l];
+    const uint32_t at = c.r32(1);
+    const uint32_t end = g_shrub_room ? k.room + 4 * k.room_n : k.spr + 4 * k.spr_n;
+    const bool full = at == end;
+    if (full) ++g_shrub_dropped[l];
+    c.set32(2, static_cast<int32_t>(full ? at : end));
+}
+
+// the class's block, from a0 to the cursor s8, noted as its word goes to the table (at: its entry less 0x3000)
+void shrub_block_note(Ctx& c) { g_shrub_block[((c.r32(1) - c.r32(31)) / 4) & 63u] = c.r32(30) - c.r32(4); }
+// a0: the block's bytes (at: past its entry in the table)
+void shrub_block_bytes(Ctx& c) { c.set32(4, static_cast<int32_t>(g_shrub_block[((c.r32(1) - c.r32(31) - 0x3004u) / 4) & 63u])); }
+
+// a line on stderr, at most one every 10 s, when a list dropped more instances
+void shrub_list_check() {
+    static uint64_t next = 0, last = 0;
+    const uint64_t* d = g_shrub_dropped;
+    const uint64_t n = d[0] + d[1] + d[2] + d[3];
+    if (n == last) return;
+    const uint64_t v = rc::kernel_vsyncs();
+    if (v < next) return;
+    next = v + 600, last = n;
+    std::fprintf(stderr, "[shrub-pass] vsync %llu: instances dropped by a full list so far: near %llu, fading %llu, far %llu, at the edge %llu\n",
+                 static_cast<unsigned long long>(v), static_cast<unsigned long long>(d[0]), static_cast<unsigned long long>(d[1]),
+                 static_cast<unsigned long long>(d[2]), static_cast<unsigned long long>(d[3]));
+}
+}  // namespace
 
 // The pass: the tag reserved at the packet cursor (shrub_chain), the textures' first free GS word reset, the cull, the
 // lighting list copied out of the scratchpad, the packet part.
@@ -48,6 +105,7 @@ void world_shrub_pass(Ctx& c) {
     f.set(1, hi(G.tex_base)), f.set(2, cur + 0x10), f.set(3, base), f.set(4, 0);
     f.call(0x38, t.f.flush_cache);
     f.call(0x40, t.f.world_shrub_cull);
+    shrub_list_check();  // (host)
     mrp::world_direct_shrub_note(cur + 0x10, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
     f.set(4, G.shrub_lights), f.set(5, 0x3200), f.set(6, 0x40);
     f.call(0x54, t.f.spr_to_ram);
@@ -104,9 +162,9 @@ void world_shrub_cull(Ctx& c) {
     I_LW(c, 3, 28, static_cast<int32_t>(G.shrub_inst_end - t.gp));  // 00350e74 lw v1,0x3ad8(gp)
     I_LW(c, 4, 28, static_cast<int32_t>(G.shrub_colours - t.gp));  // 00350e78 lw a0,0x3ad4(gp)
     ;  // 00350e7c nop 
-    I_ADDI(c, 5, 31, 14080);  // 00350e80 addi a1,ra,0x3700
-    I_ADDI(c, 6, 31, 15616);  // 00350e84 addi a2,ra,0x3d00
-    I_ADDI(c, 7, 31, 8192);  // 00350e88 addi a3,ra,0x2000
+    c.set32(5, shrub_list(kFading));  // 00350e80 addi a1,ra,0x3700
+    c.set32(6, shrub_list(kEdge));  // 00350e84 addi a2,ra,0x3d00
+    c.set32(7, shrub_list(kFar));  // 00350e88 addi a3,ra,0x2000
     I_ADDI(c, 8, 31, 12800);  // 00350e8c addi t0,ra,0x3200
     I_SW(c, 1, 31, 16224);  // 00350e90 sw at,0x3f60(ra)
     I_SW(c, 2, 31, 16228);  // 00350e94 sw v0,0x3f64(ra)
@@ -272,7 +330,7 @@ L_0035109c:;
     world_lod_shrub_far_class(c);  // (host: the class's far variant off at Maximum, world_lod.cpp)
     I_SRL(c, 1, 1, 1);  // 003510f8 srl at,at,0x1
     I_SW(c, 1, 31, 16284);  // 003510fc sw at,0x3f9c(ra)
-    I_ADDI(c, 1, 31, 11264);  // 00351100 addi at,ra,0x2c00
+    c.set32(1, shrub_list(kNear));  // 00351100 addi at,ra,0x2c00
     I_SW(c, 1, 31, 16232);  // 00351104 sw at,0x3f68(ra)
     I_PCPYLD(c, 19, 30, 19);  // 00351108 pcpyld s3,s8,s3
 L_0035110c:;
@@ -431,7 +489,7 @@ L_00351304:;
     I_LW(c, 1, 31, 16236);
     if (br) { goto L_0035134c; }
     { const VUState& s = rc::vu0_xfer(false); c.gpr[3].lo = (static_cast<uint64_t>(s.vf[3].u[1]) << 32) | s.vf[3].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(s.vf[3].u[3]) << 32) | s.vf[3].u[2]; }  // 00351314 qmfc2 v1,vf3
-    I_ADDI(c, 2, 31, 11264);  // 00351318 addi v0,ra,0x2c00
+    shrub_list_end(c, kFar);  // 00351318 addi v0,ra,0x2c00
     br = B_EQ(c, 1, 2);  // 0035131c beq at,v0,0x0035115c /00351320 dsra32 v1,v1,0x1
     I_DSRA32(c, 3, 3, 1);
     if (br) { goto L_0035115c; }
@@ -446,7 +504,7 @@ L_00351304:;
     I_SW(c, 1, 31, 16236);  // 00351344 j 0x0035115c /00351348 sw at,0x3f6c(ra)
     goto L_0035115c;
 L_0035134c:;
-    I_ADDI(c, 2, 31, 11264);  // 0035134c addi v0,ra,0x2c00
+    shrub_list_end(c, kFar);  // 0035134c addi v0,ra,0x2c00
     ;  // 00351350 nop 
     br = B_EQ(c, 1, 2);  // 00351354 beq at,v0,0x0035115c /00351358 nop
     ;
@@ -468,7 +526,7 @@ L_00351374:;
     I_SLL(c, 5, 10, 19);
     if (br) { goto L_003513b4; }
     I_LW(c, 1, 31, 16232);  // 00351394 lw at,0x3f68(ra)
-    I_ADDI(c, 2, 31, 12288);  // 00351398 addi v0,ra,0x3000
+    shrub_list_end(c, kNear);  // 00351398 addi v0,ra,0x3000
     br = B_EQ(c, 1, 2);  // 0035139c beq at,v0,0x0035115c /003513a0 or a0,a0,a1
     I_OR(c, 4, 4, 5);
     if (br) { goto L_0035115c; }
@@ -491,7 +549,7 @@ L_003513b4:;
     I_PEXTLH(c, 5, 0, 5);  // 003513dc pextlh a1,zero,a1
     I_LW(c, 1, 31, 16240);  // 003513e0 lw at,0x3f70(ra)
     I_SQ(c, 5, 29, 64);  // 003513e4 sq a1,0x40(sp)
-    I_ADDI(c, 2, 31, 15104);  // 003513e8 addi v0,ra,0x3b00
+    shrub_list_end(c, kFading);  // 003513e8 addi v0,ra,0x3b00
     br = B_EQ(c, 1, 2);  // 003513ec beq at,v0,0x0035115c /003513f0 sw v1,0x4c(sp)
     I_SW(c, 3, 29, 76);
     if (br) { goto L_0035115c; }
@@ -566,7 +624,7 @@ L_003514ac:;
     goto L_0035115c;
 L_003514f0:;
     I_LW(c, 1, 31, 16244);  // 003514f0 lw at,0x3f74(ra)
-    I_ADDI(c, 2, 31, 16128);  // 003514f4 addi v0,ra,0x3f00
+    shrub_list_end(c, kEdge);  // 003514f4 addi v0,ra,0x3f00
     { VUState& s = rc::vu0_sync(); using namespace vun; const uint32_t r0 = fmin_u(s.vf[2].u[0], s.vf[17].u[0]); s.vf[17].u[0] = r0; }  // 003514f8 vmini.x vf17,vf2,vf17
     ;  // 003514fc nop 
     br = B_EQ(c, 1, 2);  // 00351500 beq at,v0,0x0035115c /00351504 lw v1,0x3f78(ra)
@@ -719,9 +777,10 @@ L_003516c0:;
     I_SH(c, 18, 2, 13952);  // 00351700 sh s2,0x3680(v0)
     I_ADDI(c, 25, 25, 1);  // 00351704 addi t9,t9,0x1
     { const VUState& s = rc::vu0_xfer(false); c.gpr[2].lo = (static_cast<uint64_t>(s.vf[17].u[1]) << 32) | s.vf[17].u[0]; c.gpr[2].hi = (static_cast<uint64_t>(s.vf[17].u[3]) << 32) | s.vf[17].u[2]; }  // 00351708 qmfc2 v0,vf17
-    I_SUB(c, 22, 22, 31);  // 0035170c sub s6,s6,ra
+    c.set32(22, c.r32(22) - shrub_list(kNear));  // 0035170c sub s6,s6,ra
+    shrub_block_note(c);  // (host)
     I_SW(c, 3, 1, 12288);  // 00351710 sw v1,0x3000(at)
-    I_ADDI(c, 22, 22, -11264);  // 00351714 addi s6,s6,-0x2c00
+    ;  // 00351714 addi s6,s6,-0x2c00
     I_SW(c, 2, 1, 12544);  // 00351718 sw v0,0x3100(at)
     I_SRL(c, 22, 22, 2);  // 0035171c srl s6,s6,0x2
     I_SH(c, 16, 24, 56);  // 00351720 sh s0,0x38(t8)
@@ -762,7 +821,7 @@ L_00351770:;
     I_ADDI(c, 30, 30, 16);  // 003517a4 addi s8,s8,0x10
     I_SH(c, 9, 29, 12);  // 003517a8 sh t1,0xc(sp)
     I_ADDI(c, 29, 29, 16);  // 003517ac addi sp,sp,0x10
-    I_ADDI(c, 6, 31, 11264);  // 003517b0 addi a2,ra,0x2c00
+    c.set32(6, shrub_list(kNear));  // 003517b0 addi a2,ra,0x2c00
     I_ADDI(c, 23, 22, 0);  // 003517b4 addi s7,s6,0x0
 L_003517b8:;
     I_ADDI(c, 1, 0, 5);  // 003517b8 addi at,zero,0x5
@@ -884,7 +943,7 @@ L_0035192c:;
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 0035195c addiu s3,s3,-0xee0
     I_LW(c, 18, 31, 16224);  // 00351960 lw s2,0x3f60(ra)
     I_ADDI(c, 17, 31, 13952);  // 00351964 addi s1,ra,0x3680
-    I_ADDI(c, 16, 31, 14080);  // 00351968 addi s0,ra,0x3700
+    c.set32(16, shrub_list(kFading));  // 00351968 addi s0,ra,0x3700
     I_LW(c, 7, 31, 16252);  // 0035196c lw a3,0x3f7c(ra)
     I_LW(c, 8, 31, 16256);  // 00351970 lw t0,0x3f80(ra)
     I_LW(c, 9, 31, 16260);  // 00351974 lw t1,0x3f84(ra)
@@ -1101,7 +1160,7 @@ L_00351c40:;
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 00351c78 addiu s3,s3,-0xee0
     I_LW(c, 18, 31, 16224);  // 00351c7c lw s2,0x3f60(ra)
     I_ADDI(c, 17, 31, 13824);  // 00351c80 addi s1,ra,0x3600
-    I_ADDI(c, 16, 31, 8192);  // 00351c84 addi s0,ra,0x2000
+    c.set32(16, shrub_list(kFar));  // 00351c84 addi s0,ra,0x2000
 L_00351c88:;
     br = B_EQ(c, 25, 18);  // 00351c88 beq t9,s2,0x00351ee8 /00351c8c lhu s6,0x0(s1)
     I_LHU(c, 22, 17, 0);
@@ -1277,7 +1336,7 @@ L_00351ee8:;
     c.set32(19, static_cast<int32_t>(hi(G.shrub_classes)));  // 00351efc lui s3,0x22
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 00351f00 addiu s3,s3,-0xee0
     I_ADDI(c, 17, 31, 13824);  // 00351f04 addi s1,ra,0x3600
-    I_ADDI(c, 16, 31, 8192);  // 00351f08 addi s0,ra,0x2000
+    c.set32(16, shrub_list(kFar));  // 00351f08 addi s0,ra,0x2000
     I_ORI(c, 23, 0, 0x7fu);  // 00351f0c ori s7,zero,0x7f
     c.set32(1, static_cast<int32_t>(hi((G.shrub_chain_tmpl + 0x70))));  // 00351f10 lui at,0x1b
     I_ADDIU(c, 1, 1, lo((G.shrub_chain_tmpl + 0x70)));  // 00351f14 addiu at,at,-0x3710
@@ -1336,7 +1395,7 @@ L_00351fac:;
     I_ADDI(c, 29, 29, 64);  // 00351fd4 addi sp,sp,0x40
     I_ADDI(c, 30, 30, 64);  // 00351fd8 addi s8,s8,0x40
     I_LW(c, 1, 31, 16244);  // 00351fdc lw at,0x3f74(ra)
-    I_ADDI(c, 2, 31, 15616);  // 00351fe0 addi v0,ra,0x3d00
+    c.set32(2, shrub_list(kEdge));  // 00351fe0 addi v0,ra,0x3d00
     br = B_EQ(c, 1, 2);  // 00351fe4 beq at,v0,0x00352428 /00351fe8 nop
     ;
     if (br) { goto L_00352428; }
@@ -1399,7 +1458,7 @@ L_00351fac:;
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 003520cc addiu s3,s3,-0xee0
     I_LW(c, 18, 31, 16224);  // 003520d0 lw s2,0x3f60(ra)
     I_ADDI(c, 17, 31, 15488);  // 003520d4 addi s1,ra,0x3c80
-    I_ADDI(c, 16, 31, 15616);  // 003520d8 addi s0,ra,0x3d00
+    c.set32(16, shrub_list(kEdge));  // 003520d8 addi s0,ra,0x3d00
     I_LW(c, 1, 28, static_cast<int32_t>(G.shrub_inst - t.gp));  // 003520dc lw at,0x3ad0(gp)
     { VUState& s = rc::vu0_xfer(false); const u128 g = c.gpr[1]; s.vf[16].u[0] = static_cast<uint32_t>(g.lo); s.vf[16].u[1] = static_cast<uint32_t>(g.lo >> 32); s.vf[16].u[2] = static_cast<uint32_t>(g.hi); s.vf[16].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003520e0 qmtc2 at,vf16
 L_003520e4:;
@@ -1695,6 +1754,7 @@ L_003524d0:;
     I_SRL(c, 4, 3, 16);
     if (br) { goto L_003524d0; }
     I_ANDI(c, 4, 4, 0xfff0u);  // 003524ec andi a0,a0,0xfff0
+    shrub_block_bytes(c);  // (host: the same, not cut to 16 bits)
     I_SLL(c, 3, 3, 12);  // 003524f0 sll v1,v1,0xc
     I_SRL(c, 3, 3, 8);  // 003524f4 srl v1,v1,0x8
     I_LUI(c, 5, 0x2000u);  // 003524f8 lui a1,0x2000
@@ -2475,9 +2535,9 @@ void world_shrub_cull_vp(Ctx& c) {
     I_LW(c, 3, 28, static_cast<int32_t>(G.shrub_inst_end - t.gp));  // 00350e74 lw v1,0x3ad8(gp)
     I_LW(c, 4, 28, static_cast<int32_t>(G.shrub_colours - t.gp));  // 00350e78 lw a0,0x3ad4(gp)
     ;  // 00350e7c nop 
-    I_ADDI(c, 5, 31, 14080);  // 00350e80 addi a1,ra,0x3700
-    I_ADDI(c, 6, 31, 15616);  // 00350e84 addi a2,ra,0x3d00
-    I_ADDI(c, 7, 31, 8192);  // 00350e88 addi a3,ra,0x2000
+    c.set32(5, shrub_list(kFading));  // 00350e80 addi a1,ra,0x3700
+    c.set32(6, shrub_list(kEdge));  // 00350e84 addi a2,ra,0x3d00
+    c.set32(7, shrub_list(kFar));  // 00350e88 addi a3,ra,0x2000
     I_ADDI(c, 8, 31, 12800);  // 00350e8c addi t0,ra,0x3200
     I_SW(c, 1, 31, 16224);  // 00350e90 sw at,0x3f60(ra)
     I_SW(c, 2, 31, 16228);  // 00350e94 sw v0,0x3f64(ra)
@@ -2643,7 +2703,7 @@ L_0035109c:;
     world_lod_shrub_far_class(c);  // (host: the class's far variant off at Maximum, world_lod.cpp)
     I_SRL(c, 1, 1, 1);  // 003510f8 srl at,at,0x1
     I_SW(c, 1, 31, 16284);  // 003510fc sw at,0x3f9c(ra)
-    I_ADDI(c, 1, 31, 11264);  // 00351100 addi at,ra,0x2c00
+    c.set32(1, shrub_list(kNear));  // 00351100 addi at,ra,0x2c00
     I_SW(c, 1, 31, 16232);  // 00351104 sw at,0x3f68(ra)
     I_PCPYLD(c, 19, 30, 19);  // 00351108 pcpyld s3,s8,s3
 L_0035110c:;
@@ -2802,7 +2862,7 @@ L_00351304:;
     I_LW(c, 1, 31, 16236);
     if (br) { goto L_0035134c; }
     { const VUState& s = VS; c.gpr[3].lo = (static_cast<uint64_t>(VP[3].u[1]) << 32) | VP[3].u[0]; c.gpr[3].hi = (static_cast<uint64_t>(VP[3].u[3]) << 32) | VP[3].u[2]; }  // 00351314 qmfc2 v1,vf3
-    I_ADDI(c, 2, 31, 11264);  // 00351318 addi v0,ra,0x2c00
+    shrub_list_end(c, kFar);  // 00351318 addi v0,ra,0x2c00
     br = B_EQ(c, 1, 2);  // 0035131c beq at,v0,0x0035115c /00351320 dsra32 v1,v1,0x1
     I_DSRA32(c, 3, 3, 1);
     if (br) { goto L_0035115c; }
@@ -2817,7 +2877,7 @@ L_00351304:;
     I_SW(c, 1, 31, 16236);  // 00351344 j 0x0035115c /00351348 sw at,0x3f6c(ra)
     goto L_0035115c;
 L_0035134c:;
-    I_ADDI(c, 2, 31, 11264);  // 0035134c addi v0,ra,0x2c00
+    shrub_list_end(c, kFar);  // 0035134c addi v0,ra,0x2c00
     ;  // 00351350 nop 
     br = B_EQ(c, 1, 2);  // 00351354 beq at,v0,0x0035115c /00351358 nop
     ;
@@ -2839,7 +2899,7 @@ L_00351374:;
     I_SLL(c, 5, 10, 19);
     if (br) { goto L_003513b4; }
     I_LW(c, 1, 31, 16232);  // 00351394 lw at,0x3f68(ra)
-    I_ADDI(c, 2, 31, 12288);  // 00351398 addi v0,ra,0x3000
+    shrub_list_end(c, kNear);  // 00351398 addi v0,ra,0x3000
     br = B_EQ(c, 1, 2);  // 0035139c beq at,v0,0x0035115c /003513a0 or a0,a0,a1
     I_OR(c, 4, 4, 5);
     if (br) { goto L_0035115c; }
@@ -2862,7 +2922,7 @@ L_003513b4:;
     I_PEXTLH(c, 5, 0, 5);  // 003513dc pextlh a1,zero,a1
     I_LW(c, 1, 31, 16240);  // 003513e0 lw at,0x3f70(ra)
     I_SQ(c, 5, 29, 64);  // 003513e4 sq a1,0x40(sp)
-    I_ADDI(c, 2, 31, 15104);  // 003513e8 addi v0,ra,0x3b00
+    shrub_list_end(c, kFading);  // 003513e8 addi v0,ra,0x3b00
     br = B_EQ(c, 1, 2);  // 003513ec beq at,v0,0x0035115c /003513f0 sw v1,0x4c(sp)
     I_SW(c, 3, 29, 76);
     if (br) { goto L_0035115c; }
@@ -2937,7 +2997,7 @@ L_003514ac:;
     goto L_0035115c;
 L_003514f0:;
     I_LW(c, 1, 31, 16244);  // 003514f0 lw at,0x3f74(ra)
-    I_ADDI(c, 2, 31, 16128);  // 003514f4 addi v0,ra,0x3f00
+    shrub_list_end(c, kEdge);  // 003514f4 addi v0,ra,0x3f00
     { VUState& s = VS; using namespace vun; const uint32_t r0 = fmin_u(VP[2].u[0], VP[17].u[0]); VP[17].u[0] = r0; }  // 003514f8 vmini.x vf17,vf2,vf17
     ;  // 003514fc nop 
     br = B_EQ(c, 1, 2);  // 00351500 beq at,v0,0x0035115c /00351504 lw v1,0x3f78(ra)
@@ -3090,9 +3150,10 @@ L_003516c0:;
     I_SH(c, 18, 2, 13952);  // 00351700 sh s2,0x3680(v0)
     I_ADDI(c, 25, 25, 1);  // 00351704 addi t9,t9,0x1
     { const VUState& s = VS; c.gpr[2].lo = (static_cast<uint64_t>(VP[17].u[1]) << 32) | VP[17].u[0]; c.gpr[2].hi = (static_cast<uint64_t>(VP[17].u[3]) << 32) | VP[17].u[2]; }  // 00351708 qmfc2 v0,vf17
-    I_SUB(c, 22, 22, 31);  // 0035170c sub s6,s6,ra
+    c.set32(22, c.r32(22) - shrub_list(kNear));  // 0035170c sub s6,s6,ra
+    shrub_block_note(c);  // (host)
     I_SW(c, 3, 1, 12288);  // 00351710 sw v1,0x3000(at)
-    I_ADDI(c, 22, 22, -11264);  // 00351714 addi s6,s6,-0x2c00
+    ;  // 00351714 addi s6,s6,-0x2c00
     I_SW(c, 2, 1, 12544);  // 00351718 sw v0,0x3100(at)
     I_SRL(c, 22, 22, 2);  // 0035171c srl s6,s6,0x2
     I_SH(c, 16, 24, 56);  // 00351720 sh s0,0x38(t8)
@@ -3133,7 +3194,7 @@ L_00351770:;
     I_ADDI(c, 30, 30, 16);  // 003517a4 addi s8,s8,0x10
     I_SH(c, 9, 29, 12);  // 003517a8 sh t1,0xc(sp)
     I_ADDI(c, 29, 29, 16);  // 003517ac addi sp,sp,0x10
-    I_ADDI(c, 6, 31, 11264);  // 003517b0 addi a2,ra,0x2c00
+    c.set32(6, shrub_list(kNear));  // 003517b0 addi a2,ra,0x2c00
     I_ADDI(c, 23, 22, 0);  // 003517b4 addi s7,s6,0x0
 L_003517b8:;
     I_ADDI(c, 1, 0, 5);  // 003517b8 addi at,zero,0x5
@@ -3255,7 +3316,7 @@ L_0035192c:;
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 0035195c addiu s3,s3,-0xee0
     I_LW(c, 18, 31, 16224);  // 00351960 lw s2,0x3f60(ra)
     I_ADDI(c, 17, 31, 13952);  // 00351964 addi s1,ra,0x3680
-    I_ADDI(c, 16, 31, 14080);  // 00351968 addi s0,ra,0x3700
+    c.set32(16, shrub_list(kFading));  // 00351968 addi s0,ra,0x3700
     I_LW(c, 7, 31, 16252);  // 0035196c lw a3,0x3f7c(ra)
     I_LW(c, 8, 31, 16256);  // 00351970 lw t0,0x3f80(ra)
     I_LW(c, 9, 31, 16260);  // 00351974 lw t1,0x3f84(ra)
@@ -3472,7 +3533,7 @@ L_00351c40:;
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 00351c78 addiu s3,s3,-0xee0
     I_LW(c, 18, 31, 16224);  // 00351c7c lw s2,0x3f60(ra)
     I_ADDI(c, 17, 31, 13824);  // 00351c80 addi s1,ra,0x3600
-    I_ADDI(c, 16, 31, 8192);  // 00351c84 addi s0,ra,0x2000
+    c.set32(16, shrub_list(kFar));  // 00351c84 addi s0,ra,0x2000
 L_00351c88:;
     br = B_EQ(c, 25, 18);  // 00351c88 beq t9,s2,0x00351ee8 /00351c8c lhu s6,0x0(s1)
     I_LHU(c, 22, 17, 0);
@@ -3648,7 +3709,7 @@ L_00351ee8:;
     c.set32(19, static_cast<int32_t>(hi(G.shrub_classes)));  // 00351efc lui s3,0x22
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 00351f00 addiu s3,s3,-0xee0
     I_ADDI(c, 17, 31, 13824);  // 00351f04 addi s1,ra,0x3600
-    I_ADDI(c, 16, 31, 8192);  // 00351f08 addi s0,ra,0x2000
+    c.set32(16, shrub_list(kFar));  // 00351f08 addi s0,ra,0x2000
     I_ORI(c, 23, 0, 0x7fu);  // 00351f0c ori s7,zero,0x7f
     c.set32(1, static_cast<int32_t>(hi((G.shrub_chain_tmpl + 0x70))));  // 00351f10 lui at,0x1b
     I_ADDIU(c, 1, 1, lo((G.shrub_chain_tmpl + 0x70)));  // 00351f14 addiu at,at,-0x3710
@@ -3707,7 +3768,7 @@ L_00351fac:;
     I_ADDI(c, 29, 29, 64);  // 00351fd4 addi sp,sp,0x40
     I_ADDI(c, 30, 30, 64);  // 00351fd8 addi s8,s8,0x40
     I_LW(c, 1, 31, 16244);  // 00351fdc lw at,0x3f74(ra)
-    I_ADDI(c, 2, 31, 15616);  // 00351fe0 addi v0,ra,0x3d00
+    c.set32(2, shrub_list(kEdge));  // 00351fe0 addi v0,ra,0x3d00
     br = B_EQ(c, 1, 2);  // 00351fe4 beq at,v0,0x00352428 /00351fe8 nop
     ;
     if (br) { goto L_00352428; }
@@ -3770,7 +3831,7 @@ L_00351fac:;
     I_ADDIU(c, 19, 19, lo(G.shrub_classes));  // 003520cc addiu s3,s3,-0xee0
     I_LW(c, 18, 31, 16224);  // 003520d0 lw s2,0x3f60(ra)
     I_ADDI(c, 17, 31, 15488);  // 003520d4 addi s1,ra,0x3c80
-    I_ADDI(c, 16, 31, 15616);  // 003520d8 addi s0,ra,0x3d00
+    c.set32(16, shrub_list(kEdge));  // 003520d8 addi s0,ra,0x3d00
     I_LW(c, 1, 28, static_cast<int32_t>(G.shrub_inst - t.gp));  // 003520dc lw at,0x3ad0(gp)
     { VUState& s = VS; const u128 g = c.gpr[1]; VP[16].u[0] = static_cast<uint32_t>(g.lo); VP[16].u[1] = static_cast<uint32_t>(g.lo >> 32); VP[16].u[2] = static_cast<uint32_t>(g.hi); VP[16].u[3] = static_cast<uint32_t>(g.hi >> 32); }  // 003520e0 qmtc2 at,vf16
 L_003520e4:;
@@ -4066,6 +4127,7 @@ L_003524d0:;
     I_SRL(c, 4, 3, 16);
     if (br) { goto L_003524d0; }
     I_ANDI(c, 4, 4, 0xfff0u);  // 003524ec andi a0,a0,0xfff0
+    shrub_block_bytes(c);  // (host: the same, not cut to 16 bits)
     I_SLL(c, 3, 3, 12);  // 003524f0 sll v1,v1,0xc
     I_SRL(c, 3, 3, 8);  // 003524f4 srl v1,v1,0x8
     I_LUI(c, 5, 0x2000u);  // 003524f8 lui a1,0x2000
