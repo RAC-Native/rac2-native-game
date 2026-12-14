@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,7 +50,7 @@ struct Choice {
 };
 std::vector<Choice> g_chosen;
 
-float f32(uint32_t at) { return rd<float>(at); }
+float f32(uint32_t at) { return std::bit_cast<float>(rd<uint32_t>(at)); }
 Vec3 vec3(uint32_t at) { return {f32(at), f32(at + 4), f32(at + 8)}; }
 
 // The ties as the game's cull reads them (world_tie_cull, L1 0x3611f8). A class: +0x10 its details' three distances, +0x20 its
