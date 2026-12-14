@@ -456,6 +456,7 @@ struct Input {
     bool captured = false;       // the cursor captured (Mouse Look): its movement is the mouse's stick bindings
     bool swallow_click = false;  // the click that captured it, not passed to the game until released
     float mouse_x = 0.0f, mouse_y = 0.0f;  // the captured cursor's movement since the last frame (pixels)
+    controls::WheelPulse wheel;  // the wheel's notches, as presses
 
     void open_all() {
         int n = 0;
@@ -584,6 +585,8 @@ struct Input {
             s.mouse_dy = mouse_y * k;
         }
         mouse_x = mouse_y = 0.0f;
+        if (mouse_free) wheel.frame(s, dt_ms);
+        else wheel.clear();
         static const SDL_GamepadButton kButtons[controls::kPadButtonCodes] = {
             SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
             SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_BACK,
@@ -962,6 +965,9 @@ int run(const Options& opt) {
                             input.mouse_x += e.motion.xrel;
                             input.mouse_y += e.motion.yrel;
                         }
+                        break;
+                    case SDL_EVENT_MOUSE_WHEEL:
+                        if (!ImGui::GetIO().WantCaptureMouse) input.wheel.scroll(e.wheel.y);
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_DOWN: {  // Mouse Look: a click in the window captures the cursor (that click not the game's)
                         const controls::Bindings& cb = controls_menu.bindings();

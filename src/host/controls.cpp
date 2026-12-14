@@ -147,6 +147,7 @@ std::string trim(std::string_view s) {
 HostInput key(int c) { return {InputKind::kKey, c, 1}; }
 HostInput mouse(int c) { return {InputKind::kMouseButton, c, 1}; }
 HostInput mouse_axis(int c, int sign) { return {InputKind::kMouseAxis, c, sign}; }
+HostInput wheel(int sign) { return {InputKind::kMouseWheel, 0, sign}; }
 HostInput pad(int c) { return {InputKind::kPadButton, c, 1}; }
 HostInput pad_axis(int c, int sign) { return {InputKind::kPadAxis, c, sign}; }
 
@@ -170,6 +171,7 @@ std::string input_to_string(const HostInput& in) {
         return std::string("mouse:") + (n != nullptr ? n : "?");
     }
     case InputKind::kMouseAxis: return std::string("mouse:") + sign + (in.code == 0 ? "x" : "y");
+    case InputKind::kMouseWheel: return in.sign < 0 ? "mouse:wheeldown" : "mouse:wheelup";
     case InputKind::kPadButton: {
         const char* n = name_of(kPadButtons, in.code);
         return std::string("pad:") + (n != nullptr ? n : "?");
@@ -201,6 +203,10 @@ bool input_from_string(std::string_view s, HostInput& out) {
     if (dev == "mouse") {
         if (sign != 0 && (rest == "x" || rest == "y")) {
             out = mouse_axis(rest == "x" ? 0 : 1, sign);
+            return true;
+        }
+        if (sign == 0 && (rest == "wheelup" || rest == "wheeldown")) {
+            out = wheel(rest == "wheelup" ? 1 : -1);
             return true;
         }
         if (sign == 0 && code_of(kMouseButtons, rest, code)) {
@@ -263,7 +269,8 @@ std::string bindings_to_text(const Bindings& b) {
     std::ostringstream o;
     o << "# rac2-native controls. One line per PS2 pad control: <control> = <input>, <input>, ...\n"
          "# Inputs: key:<name> (a..z, 0..9, f1..f12, space, enter, escape, tab, left_shift, up, kp_0, ...),\n"
-         "#         mouse:left / right / middle / button4..8, mouse:+x / -x / +y / -y (movement, needs the captured cursor),\n"
+         "#         mouse:left / right / middle / button4..8, mouse:wheelup / wheeldown (a notch is a press),\n"
+         "#         mouse:+x / -x / +y / -y (movement, needs the captured cursor),\n"
          "#         pad:a / b / x / y / back / start / guide / leftshoulder / rightshoulder / leftstick / rightstick /\n"
          "#             dpup / dpdown / dpleft / dpright, pad:+leftx / -leftx / +lefty / -lefty / ... / +lefttrigger / +righttrigger\n"
          "# The pad names are positions: a = the bottom face button (Cross on a PlayStation pad).\n"
@@ -421,6 +428,7 @@ float input_value(const HostInput& in, const HostState& s, const Bindings& b) {
         const float d = (in.code == 0 ? s.mouse_dx : s.mouse_dy) * static_cast<float>(in.sign);
         return std::clamp(d * b.mouse_sensitivity / kMousePixelsFull, 0.0f, 1.0f);
     }
+    case InputKind::kMouseWheel: return (in.sign < 0 ? s.wheel_down : s.wheel_up) ? 1.0f : 0.0f;
     case InputKind::kPadButton:
         return s.pad_present && in.code >= 0 && in.code < kPadButtonCodes && s.pad_buttons[in.code] ? 1.0f : 0.0f;
     case InputKind::kPadAxis: {
@@ -457,7 +465,7 @@ bool input_pressed(const HostInput& in, const HostState& s, const Bindings& b) {
 // range. Analogue inputs (pad sticks and triggers, the mouse's movement) are not scaled. Each half: the furthest of its
 // inputs, as before.
 namespace {
-bool is_key_like(const HostInput& in) { return in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton; }
+bool is_key_like(const HostInput& in) { return in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton || in.kind == InputKind::kMouseWheel; }
 
 void stick_from(const Bindings& b, const HostState& s, PadControl left, PadControl right, PadControl up, PadControl down,
                 float sensitivity, float& x, float& y) {
@@ -614,7 +622,8 @@ const RemapRow& remap_row(int i) { return kRows[std::clamp(i, 0, kRemapRowCount 
 
 bool on_device(const HostInput& in, Device d) {
     const bool pad_in = in.kind == InputKind::kPadButton || in.kind == InputKind::kPadAxis;
-    const bool kbm = in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton || in.kind == InputKind::kMouseAxis;
+    const bool kbm = in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton || in.kind == InputKind::kMouseAxis ||
+                     in.kind == InputKind::kMouseWheel;
     return d == Device::kPad ? pad_in : kbm;
 }
 
@@ -649,6 +658,7 @@ std::string input_label(const HostInput& in, PadStyle st) {
         }
     case InputKind::kMouseAxis:
         return in.code == 0 ? (in.sign < 0 ? "Mouse Left" : "Mouse Right") : (in.sign < 0 ? "Mouse Up" : "Mouse Down");
+    case InputKind::kMouseWheel: return in.sign < 0 ? "Wheel Down" : "Wheel Up";
     case InputKind::kPadButton: return in.code >= 0 && in.code < kPadButtonCodes ? kPadNames[s][in.code] : "?";
     case InputKind::kPadAxis: {
         if (is_trigger(in.code)) return kTriggerNames[s][in.code == kAxisRightTrigger ? 1 : 0];
@@ -773,12 +783,42 @@ bool any_held(const HostState& s) {
         if (k) return true;
     for (const bool m : s.mouse_buttons)
         if (m) return true;
+    if (s.wheel_up || s.wheel_down) return true;
     if (!s.pad_present) return false;
     for (const bool p : s.pad_buttons)
         if (p) return true;
     for (int a = 0; a < kPadAxisCodes; ++a)
         if (is_trigger(a) ? s.pad_axes[a] > -0.4f : std::fabs(s.pad_axes[a]) > 0.3f) return true;
     return false;
+}
+
+void WheelPulse::scroll(double y) {
+    if ((y > 0.0 && (acc_ < 0.0 || queued_ < 0)) || (y < 0.0 && (acc_ > 0.0 || queued_ > 0))) {  // (turned back)
+        acc_ = 0.0;
+        queued_ = 0;
+    }
+    acc_ += y;
+    const double n = std::trunc(acc_);
+    acc_ -= n;
+    queued_ = static_cast<int>(std::clamp(static_cast<double>(queued_) + n, -static_cast<double>(kMaxQueued), static_cast<double>(kMaxQueued)));
+}
+
+void WheelPulse::frame(HostState& s, double dt_ms) {
+    left_ -= dt_ms;
+    if (left_ <= 0.0) {
+        if (held_ != 0) {  // let go, as long
+            held_ = 0;
+            left_ = kHoldMs;
+        } else if (queued_ != 0) {
+            held_ = queued_ > 0 ? 1 : -1;
+            queued_ -= held_;
+            left_ = kHoldMs;
+        } else {
+            left_ = 0.0;
+        }
+    }
+    s.wheel_up = held_ > 0;
+    s.wheel_down = held_ < 0;
 }
 
 void Remapper::begin(int row, Device d) {
@@ -891,6 +931,10 @@ bool Remapper::frame(Bindings& b, const HostState& s, double dt_ms) {
             in = mouse(m);
             found = true;
         }
+    if (!found && (s.wheel_up || s.wheel_down)) {  // (a notch of the wheel)
+        in = wheel(s.wheel_up ? 1 : -1);
+        found = true;
+    }
     // a mouse movement before the first key: the mouse as the stick (the sticks only: the D-pad bound to the mouse would
     // lose the arrow keys the menus are moved with)
     if (group && step_ == 0 && !found && r.controls[0] != PadControl::kUp) {

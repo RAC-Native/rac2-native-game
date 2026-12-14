@@ -92,7 +92,9 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
 - `key_sensitivity_left_stick` / `key_sensitivity_right_stick`: Key sensitivity, 0 to 1.5 (1 is 100 %). A file without
   them keeps 1.
 - `#` starts a comment. Unknown lines are reported and ignored.
-- rac1-native's mouse wheel, its next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` /
+- `mouse:wheelup` / `mouse:wheeldown`: a notch of the wheel is a short press of what it is bound to (up to 4 wait their
+  turn). Nothing uses the wheel by default.
+- rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` /
   `mouse_mode` are not taken here: such lines are reported and ignored.
 
 ## The page: Options > PC Controls (`src/host/controls_menu.*`)
@@ -113,6 +115,7 @@ the pad's picture, stays where it is. The page has these rows:
 **To rebind**, select a row and press Cross. The page waits for every input to be let go, then takes the next one. If nothing
 comes in 5 seconds, it gives up.
 - On a stick or D-pad row on the gamepad, move a stick or press the D-pad.
+- A notch of the mouse wheel counts as a key.
 - On the keyboard, press four keys in turn (up, down, left, right), or move the mouse to bind it as that stick.
 - If the new input was already used by another control, the two swap.
 - While a rebinding waits, the game is given an idle pad, until everything is let go after it.
@@ -123,7 +126,7 @@ comes in 5 seconds, it gives up.
 ## Not done (rac1-native has them)
 
 - The mouse's Direct mode and the aim sensitivity (they need the game's camera code).
-- The wheel, and the next / previous weapon actions.
+- The next / previous weapon actions (the wheel's default in rac1-native).
 - A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
 - The vibration's own events and the DualSense's adaptive triggers and light bar (Advanced options). The game's own vibration
   (Display > Vibration) goes to the pad last used.

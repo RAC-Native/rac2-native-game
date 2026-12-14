@@ -153,6 +153,73 @@ int main() {
         CHECK(t.find("key_sensitivity_right_stick = 1.10\n") != std::string::npos);
     }
 
+    // --- the mouse wheel: a notch is a press, held long enough for the game's reads whatever the host's frame ---
+    {
+        HostInput in;
+        CHECK(input_from_string("mouse:wheelup", in) && in.kind == InputKind::kMouseWheel && in.sign == 1 && input_to_string(in) == "mouse:wheelup");
+        CHECK(input_from_string("mouse:wheeldown", in) && in.sign == -1 && input_to_string(in) == "mouse:wheeldown");
+        CHECK(!input_from_string("mouse:+wheelup", in));
+        const double frames[] = {1000.0 / 240.0, 1000.0 / 60.0, 1000.0 / 30.0, 100.0};
+        for (const double dt : frames) {
+            WheelPulse w;
+            w.scroll(10.0);  // (a fast scroll: kMaxQueued presses)
+            int presses = 0;
+            double held = 0.0, gap = 0.0, shortest = 1e9;
+            bool was = false;
+            for (int i = 0; i < 400; ++i) {
+                HostState s;
+                w.frame(s, dt);
+                CHECK(!s.wheel_down);
+                if (s.wheel_up && !was) {
+                    ++presses;
+                    if (presses > 1) shortest = std::min(shortest, gap);
+                    held = 0.0;
+                }
+                if (!s.wheel_up && was) {
+                    shortest = std::min(shortest, held);
+                    gap = 0.0;
+                }
+                (s.wheel_up ? held : gap) += dt;
+                was = s.wheel_up;
+            }
+            CHECK(presses == WheelPulse::kMaxQueued && !was);
+            CHECK(shortest >= 1000.0 / 30.0);  // (a game frame at 30 a second)
+        }
+        WheelPulse w;
+        HostState s;
+        w.scroll(0.5);
+        w.frame(s, 16.0);
+        CHECK(!s.wheel_up);
+        w.scroll(0.5);  // (two halves: a notch)
+        w.frame(s, 16.0);
+        CHECK(s.wheel_up && any_held(s));
+        w.scroll(3.0);
+        w.scroll(-1.0);  // (turned back: those waiting dropped)
+        int up = 0, down = 0;
+        bool u = true, d = false;
+        for (int i = 0; i < 50; ++i) {
+            w.frame(s, 16.0);
+            up += s.wheel_up && !u;
+            down += s.wheel_down && !d;
+            u = s.wheel_up;
+            d = s.wheel_down;
+        }
+        CHECK(up == 0 && down == 1);
+        // the page: a notch bound to a button, then pressing it
+        Bindings c = default_bindings();
+        Remapper r;
+        HostState none, notch;
+        notch.wheel_down = true;
+        r.begin(7, Device::kKeyboardMouse);  // R2
+        r.frame(c, none, 16.0);
+        r.frame(c, notch, 16.0);
+        CHECK(r.take_result(nullptr) == Remapper::Result::kDone);
+        CHECK((compute(c, notch).held & control_info(PadControl::kR2).bit) != 0);
+        CHECK((compute(c, none).held & control_info(PadControl::kR2).bit) == 0);
+        CHECK(row_label(c, 7, Device::kKeyboardMouse, PadStyle::kGeneric) == "Wheel Down");
+        CHECK((compute(bindings_from_text(bindings_to_text(c)), notch).held & control_info(PadControl::kR2).bit) != 0);
+    }
+
     // --- the gamepad used: the last that started being held ---
     CHECK(follow_pad(-1, {}, {}) == -1);
     CHECK(follow_pad(-1, {}, {false}) == 0);                       // (one pad: it)

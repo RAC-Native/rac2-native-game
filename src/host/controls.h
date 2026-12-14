@@ -45,14 +45,14 @@ enum PadAxisCode : int { kAxisLeftX, kAxisLeftY, kAxisRightX, kAxisRightY, kAxis
 enum MouseButtonCode : int { kMouseLeft, kMouseMiddle, kMouseRight, kMouseX1, kMouseX2, kMouseButtonCodes = 8 };
 
 // A host input. kKey: an SDL scancode.
-enum class InputKind : std::uint8_t { kNone, kKey, kMouseButton, kMouseAxis, kPadButton, kPadAxis };
+enum class InputKind : std::uint8_t { kNone, kKey, kMouseButton, kMouseAxis, kMouseWheel, kPadButton, kPadAxis };
 struct HostInput {
     InputKind kind = InputKind::kNone;
     int code = 0;  // kMouseAxis: 0 x, 1 y
-    int sign = 1;  // axes: +1 the positive half, -1 the negative
+    int sign = 1;  // axes: +1 the positive half, -1 the negative; kMouseWheel: +1 up, -1 down
     bool operator==(const HostInput&) const = default;
 };
-// "key:space", "mouse:left", "mouse:+x", "pad:a", "pad:-lefty", "pad:+righttrigger" (rac1-native's names: the pad's are
+// "key:space", "mouse:left", "mouse:+x", "mouse:wheelup", "pad:a", "pad:-lefty", "pad:+righttrigger" (rac1-native's names: the pad's are
 // the SDL controller database's, a = the bottom face button)
 std::string input_to_string(const HostInput& in);
 bool input_from_string(std::string_view s, HostInput& out);
@@ -88,6 +88,7 @@ struct HostState {
     std::array<bool, 512> keys{};  // by SDL scancode
     std::array<bool, kMouseButtonCodes> mouse_buttons{};
     float mouse_dx = 0.0f, mouse_dy = 0.0f;  // the captured cursor's movement, in pixels a game frame (1/60 s)
+    bool wheel_up = false, wheel_down = false;  // a notch of the wheel, held a moment (WheelPulse)
     bool pad_present = false;
     std::array<bool, kPadButtonCodes> pad_buttons{};
     std::array<float, kPadAxisCodes> pad_axes{0, 0, 0, 0, -1.0f, -1.0f};  // -1..1 (the triggers rest at -1)
@@ -102,6 +103,22 @@ bool pad_held(const bool (&buttons)[kPadButtonCodes], const float (&axes)[kPadAx
 // all along (a drifting stick) does not take it from another. Returns the index to use (current when nothing started,
 // else the last that did).
 int follow_pad(int current, const std::vector<bool>& held_before, const std::vector<bool>& held_now);
+
+// The mouse wheel's notches as presses: each held, then let go, for a time the game's pad reads cannot miss (its frames are
+// not the host's). A fast scroll's wait their turn, kMaxQueued at most; the other way drops those still waiting.
+class WheelPulse {
+public:
+    static constexpr double kHoldMs = 40.0;
+    static constexpr int kMaxQueued = 4;
+    void scroll(double y);                    // the wheel's movement: 1 a notch, up positive (parts of a notch add up)
+    void frame(HostState& s, double dt_ms);  // once a host frame (dt_ms since the last): s's wheel_up / wheel_down
+    void clear() { *this = WheelPulse{}; }
+
+private:
+    double acc_ = 0.0, left_ = 0.0;
+    int queued_ = 0;  // up positive
+    int held_ = 0;    // the notch held: +1 up, -1 down, 0 none
+};
 
 struct PadOutput {
     std::uint16_t held = 0;                  // the game's button bits
