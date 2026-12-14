@@ -57,6 +57,7 @@ const rc::Site kSkinSites[] = {
     {"level11", 0x2eeeb0}, {"level12", 0x2e0760}, {"level13", 0x2e7b38}, {"level14", 0x2e4948}, {"level15", 0x2f5de8}, {"level16", 0x2d6328},
     {"level17", 0x2de108}, {"level18", 0x2f78f8}, {"level19", 0x2daaf0}, {"level20", 0x2f1050}, {"level21", 0x2e3f00}, {"level22", 0x2e32a0},
     {"level23", 0x2e7980}, {"level24", 0x2dc068}, {"level25", 0x2f0168}, {"level26", 0x2dd6e8},
+    {"front2", 0x2709d0},
 };
 
 void moby_skin_register() {

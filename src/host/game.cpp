@@ -159,7 +159,7 @@ bool game_speed_applies() {
     // logos, its menus), nor a movie
     const game::ImageTable* t = game::image_table();
     const int mode = t != nullptr ? rc::rd<std::int32_t>(t->g.game_mode) : -1;
-    const bool front = t == nullptr || std::strcmp(t->image, "front") == 0, movie = movie_hw_is_open();
+    const bool front = t == nullptr || std::strncmp(t->image, "front", 5) == 0, movie = movie_hw_is_open();
     const bool applies = !front && mode == 0 && !movie;
     static const bool log = std::getenv("RAC2_SPEED_LOG") != nullptr;
     static int last_mode = -2, last = -1;
