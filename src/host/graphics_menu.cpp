@@ -128,6 +128,12 @@ const Option kLanguage[] = {
     {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
+// Options > Advanced: how the game plays (rac1-native's Advanced page)
+const char* const kSkips[] = {"Original", "Always"};
+const Option kAdvanced[] = {
+    {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
+};
+constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
 // (a row after them, not selected: the voice changes at once, the text as a level or a save loads)
 constexpr const char* kLanguageNote = "Note";  // (drawn "Note: <value>")
 constexpr const char* kLanguageNoteText = "Text changes when a level or save loads";
@@ -141,11 +147,12 @@ int option_hi(const Option& o, const Lists& l) {
 
 // a page's rows: Graphics's only its switch when Original
 int page_rows(const Settings& s, int page) {
-    return page == 0 ? kDisplayCount : page == 2 ? kLanguageCount + 1 : s.graphics != 0 ? kGraphicsCount : 1;
+    return page == 3 ? kAdvancedCount : page == 0 ? kDisplayCount : page == 2 ? kLanguageCount + 1 : s.graphics != 0 ? kGraphicsCount : 1;
 }
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
     if (page == 2) return i >= 0 && i < kLanguageCount ? &kLanguage[i] : nullptr;
+    if (page == 3) return i >= 0 && i < kAdvancedCount ? &kAdvanced[i] : nullptr;
     return i >= 0 && i < kGraphicsCount ? &kGraphics[i] : nullptr;
 }
 int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
@@ -204,7 +211,12 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[2].row = &GraphicsMenu::row_fn<2>;
     pages_[2].step = &GraphicsMenu::step_fn<2>;
     pages_[2].count = &GraphicsMenu::count_fn<2>;
-    for (int p = 0; p < 3; ++p) {
+    pages_[3].entry = "Advanced";
+    pages_[3].help = "Changes to how the game plays.";
+    pages_[3].row = &GraphicsMenu::row_fn<3>;
+    pages_[3].step = &GraphicsMenu::step_fn<3>;
+    pages_[3].count = &GraphicsMenu::count_fn<3>;
+    for (int p = 0; p < 4; ++p) {
         pages_[p].rows = page_rows(settings, p);
         pages_[p].user = this;
     }
@@ -214,6 +226,7 @@ void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more, const
     std::vector<const rc::MenuPage*> pages = {&pages_[0], &pages_[1]};
     pages.insert(pages.end(), more.begin(), more.end());
     pages.push_back(&pages_[2]);  // (Language)
+    pages.push_back(&pages_[3]);  // (Advanced)
     if (last != nullptr) pages.push_back(last);
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }

@@ -50,7 +50,7 @@ struct MenuPage {
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
 void menu_set_page(const MenuPage* page);
-// Our pages, in this order after Camera in the Options list (five at most: Display, Graphics, PC Controls, Language, Exit to Desktop). Before the game runs.
+// Our pages, in this order after Camera in the Options list (six at most: Display, Graphics, PC Controls, Language, Advanced, Exit to Desktop). Before the game runs.
 void menu_set_pages(const MenuPage* const* pages, int n);
 
 }  // namespace rac2::rc

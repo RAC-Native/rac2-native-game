@@ -670,6 +670,15 @@ void picture_squeeze_update() {
 }
 }  // namespace
 
+namespace {
+std::atomic<bool> g_skip_scenes{false};
+}
+void set_skip_scenes(bool always) { g_skip_scenes.store(always, std::memory_order_relaxed); }
+// before the test's `and v0,v0,v1` (v1 0xffff0000): v0 with a bit of it set
+void skip_scenes_in(Ctx& c) {
+    if (g_skip_scenes.load(std::memory_order_relaxed)) c.set32(2, static_cast<int32_t>(0xffff0000u));
+}
+
 void set_view_fov(float scale) {
     scale = std::clamp(scale, 0.5f, 2.0f);
     if (g_view_fov.exchange(scale, std::memory_order_relaxed) != scale) g_view_dirty.store(true, std::memory_order_relaxed);

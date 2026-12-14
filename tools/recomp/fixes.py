@@ -635,6 +635,31 @@ def _voice_place(seg_words, log):
         log("voices' place: %s read the first" % ", ".join("%08x" % a for a in found))
 
 
+# --- skipping the scenes (every level and front) ------------------------------------------------------------------
+# Not a bug: Options > Advanced > Skip Cutscenes (docs/graphics.md). Start ends a scene or a movie only when one of three words
+# allows it (0x1a7a08's high half, 0x1a7478, 0x1a79f0: not the first time it is seen); L1+L2+R1+R2 with another key always does. The
+# test is in two places of the scenes' update and one of the movies' player (a level has the three, the fronts two), the same four
+# words in all. A host call before its `and v0,v0,v1` makes the first word allow it when the setting is Always
+# (rc::skip_scenes_in): the skip itself is the game's.
+_SKIP_TEST = (0x3C02001A, 0x8C427A08, 0x3C03FFFF, 0x00431024)  # lui v0,0x1a; lw v0,0x7a08(v0); lui v1,0xffff; and v0,v0,v1
+
+
+def _skip_scenes(image, seg_words, log):
+    found = []
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_SKIP_TEST)):
+            if tuple(words[k:k + len(_SKIP_TEST)]) == _SKIP_TEST and words[k + 4] >> 16 == 0x1440:  # bne v0,zero
+                found.append(seg.addr + (k + 3) * 4)
+    for a in found:
+        if a in image.hooks:
+            raise SystemExit("fixes: skip cutscenes: %08x has a hook already" % a)
+        image.hooks[a] = "rc::skip_scenes_in(c);"
+    if found:
+        if len(found) != (2 if image.name.startswith("front") else 3):
+            raise SystemExit("fixes: skip cutscenes: %d tests in %s" % (len(found), image.name))
+        log("skip cutscenes: %s" % ", ".join("%08x" % a for a in found))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -653,6 +678,7 @@ def apply(image, log=print):
     _voice_place(seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _skip_scenes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

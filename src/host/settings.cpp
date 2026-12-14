@@ -67,6 +67,7 @@ void Settings::load() {
             for (int i = 0; i < kGameSpeedCount; ++i)
                 if (std::abs(kGameSpeeds[i] - pc) < std::abs(kGameSpeeds[game_speed] - pc)) game_speed = i;
         }
+        else if (std::strcmp(line, "skip_cutscenes") == 0) skip_cutscenes = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "ambient_occlusion") == 0) {
@@ -135,7 +136,8 @@ bool Settings::save() const {
     }
     std::fprintf(f, "aa=%d\nvibration=%d\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
                  vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
-    std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(), game_speed_value());
+    std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
+                 game_speed_value(), skip_cutscenes);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
