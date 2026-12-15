@@ -393,6 +393,10 @@ void menu_display_icon(Ctx& c) {
     // (the icon loop: s1 the page's widget, s0 the row, s3 the last row's model, v0 this row's)
     const uint32_t widget = arg(c, 17), n = r32(widget + 0x17c);
     if (n < 4 && arg(c, 16) + 1 == n) c.set32(2, static_cast<int32_t>(arg(c, 19)));
+    // (the title's: the 4th row's model has the icons in an order of its own, right for Subtitles alone; another entry scrolled
+    // there takes the other rows' model, 8 past it)
+    if (r32(widget + 0x178) == kTitleIcons && arg(c, 16) == kTitleShown - 1 && r32(kTitleIcons + 4 * (kTitleShown - 1)) != g_title.icons[3])
+        c.set32(2, static_cast<int32_t>(arg(c, 19) + 8));
 }
 
 }  // namespace rac2::rc
