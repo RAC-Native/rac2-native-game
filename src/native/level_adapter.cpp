@@ -181,10 +181,10 @@ uint32_t tie_draw(const game::ImageTable& t) {
     d.frame.view.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
     cull_world(d.level.world(), d.frame.view, d.frame.list);
     keep(d.frame.list, d.level.classes, d.kinds);
-    // the GS's w of a point over its depth in the view: the w column of the ties' matrix (the camera's +0x80)
+    // the GS's w of a point over its depth in the view: the w column of the ties' matrix (the camera's +0x80), which takes 1024ths
     const uint32_t m = t.g.camera + 0x80;
     const float w = std::sqrt(f32(m + 0x0c) * f32(m + 0x0c) + f32(m + 0x1c) * f32(m + 0x1c) + f32(m + 0x2c) * f32(m + 0x2c));
-    d.frame.view.near_z = w > 0.0f ? 1.0f / w : 1.0f;
+    d.frame.view.near_z = w > 0.0f ? 1.0f / (1024.0f * w) : 1.0f;
     d.begun = g_tie_draw = true;
     return d.frame.id;
 }
