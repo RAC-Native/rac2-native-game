@@ -228,6 +228,26 @@ uint32_t tie_draw(const game::ImageTable& t) {
     return d.frame.id;
 }
 
+// The ties in the list the game has never lit, and what it says of each: its place among the lit colours (ffff: none), its detail
+static void tell_unlit(const Drawn& d) {
+    std::vector<uint32_t> records;  // in the instances' order
+    for (uint32_t c = 0; c < rd<uint32_t>(d.tables.tie_count); ++c) {
+        const uint32_t cls = rd<uint32_t>(d.tables.tie_classes + 4 * c);
+        for (uint32_t n = 0; n < rd<uint16_t>(cls + 0x3e); ++n) records.push_back(rd<uint32_t>(cls + 0x20) + 0x20 * n);
+    }
+    for (const rac::scene::Group& g : d.frame.list.groups) {
+        if (d.level.classes[g.cls].kind != WorldKind::Tie) continue;
+        for (uint32_t i = g.first; i < g.first + g.count; ++i) {
+            const uint32_t tie = d.frame.list.items[i].instance;
+            if (tie >= records.size() || d.level.colours.lit(tie, static_cast<uint32_t>(g.part))) continue;
+            const uint32_t r = records[tie];
+            std::fprintf(stderr, "[native-world]   never lit: tie %u (%d) class %u part %u: slot %04x flags %02x detail %02x class flags %04x colours %zu\n", tie, d.level.tie_at(r), g.cls,
+                         static_cast<unsigned>(g.part), rd<uint16_t>(r + 0x14), rd<uint8_t>(r + 0x1e), rd<uint8_t>(r + 0x1f),
+                         rd<uint16_t>(rd<uint32_t>(d.tables.tie_classes + 4 * g.cls) + 0x3c), static_cast<size_t>(d.level.tie_class(d.level.tie_class_of(tie)).colours));
+        }
+    }
+}
+
 void tie_lit_note(uint32_t record, uint32_t spr) {
     Drawn& d = drawn();
     const int32_t tie = d.level.tie_at(record);
@@ -248,9 +268,11 @@ void tie_draw_end() {
     if (!d.begun) return;
     d.begun = false;
     d.level.colours.update(memory());
-    const size_t left = d.level.leave_unlit(d.frame.list);
     static uint64_t frames = 0;
-    if (frames++ % 600 == 0) {
+    const bool tell = frames++ % 600 == 0;
+    if (tell) tell_unlit(d);
+    const size_t left = d.level.leave_unlit(d.frame.list);
+    if (tell) {
         std::array<uint32_t, 3> n{};
         for (const rac::scene::Group& g : d.frame.list.groups) n[static_cast<size_t>(d.level.classes[g.cls].kind)] += g.count;
         std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded\n",
