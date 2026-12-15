@@ -269,10 +269,10 @@ uint64_t key_of(const game::ImageTable& t, const Level& l) {
 }
 
 // The asset that is the class at `cls`: the same distances, scale and sphere, the one in the same place first
+// (by its scale and bounding sphere: its detail distances in memory are the Level of Detail option's, not the disc's)
 const formats::TieClass* asset_of(const std::vector<formats::TieClass>& all, size_t place, uint32_t cls) {
     const auto same = [&](const formats::TieClass& c) {
-        return !(c.lods[0].empty() && c.lods[1].empty() && c.lods[2].empty()) && c.near_dist == f32(cls + 0x10) && c.mid_dist == f32(cls + 0x14) &&
-               c.far_dist == f32(cls + 0x18) && c.scale == f32(cls + 0x40) && c.bsphere[0] == f32(cls + 0x50) && c.bsphere[1] == f32(cls + 0x54) &&
+        return !(c.lods[0].empty() && c.lods[1].empty() && c.lods[2].empty()) && c.scale == f32(cls + 0x40) && c.bsphere[0] == f32(cls + 0x50) && c.bsphere[1] == f32(cls + 0x54) &&
                c.bsphere[2] == f32(cls + 0x58) && c.bsphere[3] == f32(cls + 0x5c);
     };
     if (place < all.size() && same(all[place])) return &all[place];
