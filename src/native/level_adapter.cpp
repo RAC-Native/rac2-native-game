@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -38,7 +39,7 @@ bool g_tie_draw = false;
 
 namespace {
 
-float f32(uint32_t at) { return rd<float>(at); }
+float f32(uint32_t at) { return std::bit_cast<float>(rd<uint32_t>(at)); }
 
 // The level as it is drawn, the game's thread's
 struct Drawn {
