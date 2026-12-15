@@ -113,7 +113,7 @@ View read_view(const game::ImageTable& t, const Level& l) {
     const Vec3 x = vec3(cam), y = vec3(cam + 0x10), z = vec3(cam + 0x20);
     View v;
     v.right = {x.x, y.x, z.x};
-    v.up = {x.y, y.y, z.y};
+    v.up = {-x.y, -y.y, -z.y};  // (the game's y goes down the screen)
     v.forward = {x.z, y.z, z.z};
     v.eye = vec3(cam + 0x140);
     v.near_z = f32(proj + 0xa0) / 1024.0f;
