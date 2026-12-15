@@ -86,7 +86,11 @@ void read_ties(const game::ImageTable& t, Level& l) {
         k.instance_count = rd<uint16_t>(cls + 0x3e);
         k.max_distance = most;
         for (uint32_t j = 0; j < 3; ++j) k.lod[j] = f32(cls + 0x10 + 4 * j);
-        for (uint32_t j = 0; j < 8; ++j) k.box.corner[j] = vec3(cls + 0x80 + 16 * j);
+        const float unit = f32(cls + 0x40) / 1024.0f;  // (the corners are in 1024ths of the class's scale, as its vertices)
+        for (uint32_t j = 0; j < 8; ++j) {
+            const Vec3 at = vec3(cls + 0x80 + 16 * j);
+            k.box.corner[j] = {at.x * unit, at.y * unit, at.z * unit};
+        }
         k.mesh = i;
         uint32_t at = rd<uint32_t>(cls + 0x20);
         for (uint32_t n = 0; n < k.instance_count; ++n, at += 0x20) {
