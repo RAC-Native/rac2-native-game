@@ -21,8 +21,7 @@ at the commit this checkout pins, or with local changes is one of those things.
 
 Each run first brings engine/ (the git submodule rac-engine, the engine the native ports share: docs/native.md) to the
 commit this checkout pins: git submodule update --init --recursive. A folder without git (GitHub's "Download ZIP", which
-never carries the submodule) gets the pinned engine from GitHub instead, when it can tell which branch it is
-(engine_fetch_zip; a stopgap until the launcher installs the engine itself).
+never carries the submodule) gets the pinned engine from GitHub instead: the zip says its commit (engine_fetch_zip).
 """
 
 import argparse
@@ -731,7 +730,7 @@ def engine_check():
     """engine/ (the submodule rac-engine, the engine the native ports share): (ok, a line saying its state)."""
     if not (ROOT / "engine" / "CMakeLists.txt").is_file():
         return False, f"engine/ (the shared engine) is missing or empty: run {SETUP_CMD} (git submodule update --init)"
-    if not (ROOT / ".git").exists():
+    if not engine_with_git():
         missing = engine_modules_missing()
         if missing:
             return False, (f"engine/ (the shared engine) is older than this version of the game needs (no module {', '.join(missing)}): "
@@ -762,8 +761,7 @@ def engine_check():
 
 
 # A folder without git (GitHub's "Download ZIP" of a branch, issue #33): the zip has an empty engine/, and an engine
-# copied there by hand may be another branch's (the configure then stops at "RAC_GAME_MODULES names 'gs'"). A stopgap
-# until the launcher installs the engine: the setup asks GitHub which engine commit the branch pins and downloads it.
+# copied there by hand may be another branch's (the configure then stops at "RAC_GAME_MODULES names 'gs'"): the setup asks GitHub which engine commit the branch pins and downloads it.
 ENGINE_REPO = "RAC-Native/rac-engine"
 ENGINE_STAMP = ROOT / "engine" / ".setup-engine-commit"  # (the commit the setup unpacked into engine/)
 
@@ -775,12 +773,24 @@ def engine_stamp():
         return None
 
 
+def engine_with_git():
+    """Whether git keeps engine/: in a clone, except one updated from the source zip because git could not (update_zip)."""
+    return (ROOT / ".git").exists() and not load_state().get("zip_over_git")
+
+
 def source_ref():
-    """The branch (or tag) this folder without git was downloaded from: RAC2_SOURCE_REF, else the one the update's zip
+    """The commit, branch or tag this folder without git was downloaded from: RAC2_SOURCE_REF, else the commit the zip was
+    made from (tools/source-commit.txt, filled by git archive: .gitattributes), else (an older zip) the one the update's zip
     took (setup-state.json), else the folder's name as GitHub's "Download ZIP" makes it ("rac2-native-game-native-1.0":
     the repository's name, then the branch with "/" as "-") matched against the branches; None when unknown."""
     if os.environ.get("RAC2_SOURCE_REF"):
         return os.environ["RAC2_SOURCE_REF"]
+    try:
+        commit = (ROOT / "tools/source-commit.txt").read_text(encoding="ascii", errors="replace").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", commit):
+            return commit
+    except OSError:
+        pass
     ref = load_state().get("source_ref")
     if ref:
         return ref
@@ -857,7 +867,7 @@ def engine_fetch_zip():
 def engine_update():
     """engine/ brought to the commit this checkout pins (in a git checkout; a release package has it already); stops the
     setup when it is not as pinned after that."""
-    if (ROOT / ".git").exists():
+    if engine_with_git():
         try:
             r = subprocess.run(["git", "submodule", "update", "--init", "--recursive"], cwd=ROOT)
         except OSError:
@@ -1045,7 +1055,9 @@ def git_out(*cmd):
 def update_git(channel, tag):
     """Updates a git clone (`git fetch`, then checks out the release tag or fast-forwards main). Returns a restore
     callback, or None when nothing was changed (another branch)."""
-    if git_out("status", "--porcelain", "--untracked-files=no"):
+    # (engine/ at another commit than the checkout's is not an edit: an update stopped half-way leaves it so, and the
+    # setup brings it along; files edited inside it are kept by git submodule update and told by engine_check)
+    if git_out("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
         fail("Your source files have local changes (git status). They are never overwritten: commit or stash them first.")
     branch = git_out("rev-parse", "--abbrev-ref", "HEAD")
     old_head = git_out("rev-parse", "HEAD")
@@ -1059,6 +1071,9 @@ def update_git(channel, tag):
         if branch == "main" and old_head:
             subprocess.run(["git", "reset", "--hard", "-q", old_head], cwd=ROOT,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if (ROOT / ".gitmodules").is_file() and \
+                subprocess.run(["git", "submodule", "update", "--init", "--recursive"], cwd=ROOT).returncode != 0:
+            warn("engine/ could not be put back to the previous version's commit; the next setup does it.")
 
     if channel == "stable":
         print(f"  Fetching release {tag}...", flush=True)
@@ -1288,7 +1303,7 @@ def fetch_update(channel, tag):
     state = load_state()
     if problem is None and state.get("zip_over_git"):
         # (an earlier update unpacked the source zip over this clone: git sees those files as changes)
-        if git_out("status", "--porcelain", "--untracked-files=no"):
+        if git_out("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
             problem = "an earlier update replaced this clone's files from the source zip, so git sees them as changed"
         else:  # (the clone was put back in step with git: git updates it again)
             state.pop("zip_over_git", None)

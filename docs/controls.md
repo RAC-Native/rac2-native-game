@@ -104,6 +104,13 @@ the pad's picture, stays where it is. The page has these rows:
 
 - **Device**: Gamepad, or Keyboard / Mouse. This is the set of bindings shown and edited. The row also says how the last
   rebinding ended ("Swapped with ...", "Not changed", "Defaults restored").
+- **Controller** (2026-12-15): which gamepad plays, through the engine's chooser (rac-engine `rac/pad/choose.h`,
+  docs/pad-choose.md). **Auto** (the default): every pad that has been used, merged, the last pressed leading its
+  vibration and labels ("Auto (DualSense)"). Left / right: one pad (each connected pad, by its GUID and its place among
+  pads of the same model): only that one plays, so a pad left on by mistake does nothing. **Cross**: "Press a button",
+  and the next pad pressed is chosen (that press does not reach the game). A chosen pad that is unplugged shows "(not
+  connected)" and the other pads play until it is back. Kept in `pads.txt` beside controls.txt. Needs an engine with the
+  chooser (`__has_include`): with an older one the row shows Auto and every pad plays, as before.
 - **One row per button**: Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, then the D-pad, the Left
   Stick and the Right Stick.
 - **Invert Look**, **Mouse Look**, **Mouse Sensitivity** (x0.25 to x4).

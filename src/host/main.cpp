@@ -567,8 +567,9 @@ struct Input {
     }
 
     // The devices now (dt_ms since the last frame: the mouse's movement taken to a game frame's, 1/60 s). keys_free /
-    // mouse_free: the debug tools' window does not have them.
-    controls::HostState sample(bool keys_free, bool mouse_free, double dt_ms) {
+    // mouse_free: the debug tools' window does not have them. `chooser` (the PC Controls page's Controller row, engine
+    // docs/pad-choose.md; 2026-12-15): which pads play and which leads; null, every pad merged and the last used leading.
+    controls::HostState sample(bool keys_free, bool mouse_free, double dt_ms, [[maybe_unused]] void* chooser = nullptr) {
         controls::HostState s;
         if (keys_free) {
             int n = 0;
@@ -599,6 +600,9 @@ struct Input {
             SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
         };
         std::vector<bool> now(pads.size(), false);
+#if RAC2_PAD_CHOOSE
+        std::vector<rac::pad::Present> present;
+#endif
         for (size_t p = 0; p < pads.size(); ++p) {
             SDL_Gamepad* g = pads[p];
             bool b[controls::kPadButtonCodes];
@@ -609,8 +613,36 @@ struct Input {
                 a[i] = i >= controls::kAxisLeftTrigger ? std::clamp(v, 0.0f, 1.0f) * 2.0f - 1.0f : std::clamp(v, -1.0f, 1.0f);
             }
             now[p] = controls::pad_held(b, a);
+#if RAC2_PAD_CHOOSE
+            if (chooser != nullptr) {  // (the chooser's layout is this one: GLFW's buttons and axes, triggers -1 .. 1)
+                rac::pad::Present pr;
+                pr.handle = static_cast<int>(SDL_GetGamepadID(g));
+                char guid[33];
+                SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(g)), guid, sizeof guid);
+                pr.guid = guid;
+                if (const char* nm = SDL_GetGamepadName(g)) pr.name = nm;
+                std::copy(std::begin(b), std::end(b), pr.buttons);
+                std::copy(std::begin(a), std::end(a), pr.axes);
+                present.push_back(std::move(pr));
+                continue;
+            }
+#endif
             controls::merge_pad(s, b, a);
         }
+#if RAC2_PAD_CHOOSE
+        if (chooser != nullptr) {
+            auto& ch = *static_cast<rac::pad::Chooser*>(chooser);
+            ch.update(present);
+            for (const int h : ch.pads(1))
+                for (const rac::pad::Present& pr : present)
+                    if (pr.handle == h) controls::merge_pad(s, pr.buttons, pr.axes);
+            pad = nullptr;
+            for (SDL_Gamepad* g : pads)
+                if (static_cast<int>(SDL_GetGamepadID(g)) == ch.lead(1)) pad = g;
+            held = std::move(now);
+            return s;
+        }
+#endif
         int current = -1;
         for (size_t p = 0; p < pads.size(); ++p)
             if (pads[p] == pad) current = static_cast<int>(p);
@@ -1030,7 +1062,11 @@ int run(const Options& opt) {
                     tools = devtools::open();
 #endif
                     if (tools || !controls_menu.bindings().mouse_look) input.capture(window, false);  // (the debug tools take the cursor)
-                    const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms);
+                    void* chooser = nullptr;  // (the Controller row's pads: controls_menu.h)
+#if RAC2_PAD_CHOOSE
+                    chooser = &controls_menu.chooser();
+#endif
+                    const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
                     rc::PadState pad = Input::to_pad(remapping ? controls::PadOutput{} : controls::compute(controls_menu.bindings(), hs));
 #ifdef RAC2_DEVTOOLS

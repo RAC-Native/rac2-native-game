@@ -4,15 +4,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 
 namespace rac2::host {
 
 namespace {
 
 using controls::Device;
-// the rows: Device, the remapping rows, then the settings
+// the rows: Device, Controller, the remapping rows, then the settings
 constexpr int kDeviceRow = 0;
-constexpr int kFirstRemap = 1;
+constexpr int kControllerRow = 1;
+constexpr int kFirstRemap = 2;
 constexpr int kInvertRow = kFirstRemap + controls::kRemapRowCount;
 constexpr int kMouseLookRow = kInvertRow + 1;
 constexpr int kSensitivityRow = kMouseLookRow + 1;
@@ -54,6 +58,14 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
     page_.row = &ControlsMenu::row_fn;
     page_.step = &ControlsMenu::step_fn;
     page_.user = this;
+#if RAC2_PAD_CHOOSE
+    pads_path_ = (std::filesystem::path(path_).parent_path() / "pads.txt").string();
+    std::ifstream f(pads_path_);
+    std::stringstream ss;
+    if (f) ss << f.rdbuf();
+    chooser_.load(ss.str());
+    chooser_saved_ = chooser_.revision();
+#endif
 }
 
 void ControlsMenu::row_fn(void* self, int i, std::string& name, std::string& value) {
@@ -70,6 +82,9 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
     if (i == kDeviceRow) {
         name = "Device";
         value = !s.message.empty() ? s.message : pad ? "Gamepad" : "Keyboard / Mouse";
+    } else if (i == kControllerRow) {
+        name = "Controller";
+        value = s.controller;
     } else if (i >= kFirstRemap && i < kInvertRow) {
         const int r = i - kFirstRemap;
         name = controls::remap_row(r).name;
@@ -138,6 +153,12 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
         if (st.row == kDeviceRow) {
             remap_.cancel();
             device_ = device_ == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
+        } else if (st.row == kControllerRow) {
+#if RAC2_PAD_CHOOSE
+            // left / right: Auto, each pad connected; Cross: the next pad pressed (engine docs/pad-choose.md)
+            if (st.dir == 0) chooser_.listen(1);
+            else chooser_.set_choice(1, chooser_.step(1, st.dir));
+#endif
         } else if (st.row == kInvertRow) {
             bindings_.invert_look_y = !bindings_.invert_look_y;
             changed = true;
@@ -174,6 +195,23 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     case controls::Remapper::Result::kCancelled: message_ = "Not changed"; break;
     default: break;
     }
+    std::string controller = "Auto";
+#if RAC2_PAD_CHOOSE
+    if (chooser_.revision() != chooser_saved_) {
+        chooser_saved_ = chooser_.revision();
+        std::ofstream f(pads_path_);
+        f << chooser_.save();
+        if (!f) std::fprintf(stderr, "rac2-native: the gamepad choice could not be written to %s\n", pads_path_.c_str());
+    }
+    {  // the Controller row: Auto (the pad it reads now), the pad chosen (not connected: said), the wait for a press
+        const rac::pad::Choice c = chooser_.choice(1);
+        if (chooser_.listening() != 0) controller = "Press a button";
+        else if (c.kind == rac::pad::Choice::Kind::kPad) controller = chooser_.label(c) + (chooser_.present(c) ? "" : " (not connected)");
+        else
+            for (const rac::pad::Entry& e : chooser_.list())
+                if (e.handle == chooser_.lead(1)) controller = "Auto (" + e.label + ")";
+    }
+#endif
     if (changed && !controls::save(bindings_, path_)) std::fprintf(stderr, "rac2-native: the controls could not be written to %s\n", path_.c_str());
     std::lock_guard<std::mutex> lock(m_);
     if (steps_.empty()) {  // (a step since: its own view until the next frame)
@@ -183,6 +221,7 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
         shown_.waiting_step = remap_.step();
         shown_.message = message_;
     }
+    shown_.controller = controller;
     shown_.style = style;
     return idle;
 }
