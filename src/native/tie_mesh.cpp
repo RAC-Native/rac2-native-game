@@ -153,11 +153,13 @@ bool MeshBuilder::add_tie(const formats::TieClass& c, const TieColours& colours,
                     const auto [it, fresh] = made.insert({{i, l.layer}, static_cast<uint32_t>(vertices.size())});
                     if (!fresh) return it->second;
                     const formats::TieClassVertex& k = p.verts[i];
-                    const rac::scene::Vec3 pos{f_of(k.pos[0]), f_of(k.pos[1]), f_of(k.pos[2])};
+                    // (the packet's are in 1024ths of the placement's unit, that of the class's box and sphere)
+                    const auto of = [](const auto& p3) { return rac::scene::Vec3{f_of(p3[0]) / 1024.0f, f_of(p3[1]) / 1024.0f, f_of(p3[2]) / 1024.0f}; };
+                    const rac::scene::Vec3 pos = of(k.pos);
                     Vertex v;
                     v.pos = pos;
                     if (k.morph != 0) {  // (the program's: pos * how far it has gone + delta)
-                        v.pos = {f_of(k.delta[0]), f_of(k.delta[1]), f_of(k.delta[2])};
+                        v.pos = of(k.delta);
                         v.morph = pos;
                     }
                     float q = f_of(k.stq[2]);
