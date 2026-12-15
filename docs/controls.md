@@ -93,7 +93,7 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
   them keeps 1.
 - `#` starts a comment. Unknown lines are reported and ignored.
 - `mouse:wheelup` / `mouse:wheeldown`: a notch of the wheel is a short press of what it is bound to (up to 4 wait their
-  turn). Nothing uses the wheel by default.
+  turn). By default down is the next weapon, up the previous one.
 - rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` /
   `mouse_mode` are not taken here: such lines are reported and ignored.
 
@@ -133,7 +133,6 @@ comes in 5 seconds, it gives up.
 ## Not done (rac1-native has them)
 
 - The mouse's Direct mode and the aim sensitivity (they need the game's camera code).
-- The next / previous weapon actions (the wheel's default in rac1-native).
 - A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
 - The vibration's own events and the DualSense's adaptive triggers and light bar (Advanced options). The game's own vibration
   (Display > Vibration) goes to the pad last used.

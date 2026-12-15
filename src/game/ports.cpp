@@ -2,6 +2,8 @@
 #include "game/ovl/moby_draw.h"
 #include "game/ovl/moby_native.h"
 #include "game/ports.h"
+
+#include "game/hero/weapon_step.h"
 #include "game/ovl/update.h"
 #include "game/render/vu1_moby.h"
 
@@ -33,6 +35,7 @@ void ports_register() {
     update_register();  // (the game update: docs/native-update.md)
     camera_register();  // (the camera: docs/native.md stage C)
     camera_types_register();
+    weapon_step_register();  // (the PC's next / previous weapon)
     moby_scene_init();
     moby_native_init();  // (after the scene: its observer chained after the scene's)
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)

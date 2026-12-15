@@ -6,7 +6,7 @@
 //   0x128a50 Read(socket, out)        -> 18 bytes: buttons (2, active low), sticks (4: rx ry lx ly), pressures (12)
 //   0x128fd0 SetAct(...)              -> 1, the motors' levels kept (pad_motors)
 // The host sets the state (pad_set); testing: RAC2_PAD_SCRIPT="<vsync>:<buttons>,..." presses buttons from a vsync on
-// (names: start select cross circle square triangle up down left right l1 l2 r1 r2 l3 r3, '+' joined; '-' none), e.g.
+// (names: start select cross circle square triangle up down left right l1 l2 r1 r2 l3 r3, next / prev (the weapon), '+' joined; '-' none), e.g.
 // "600:start,610:-,900:cross,910:-".
 #ifndef RAC2_RUNTIME_RECOMP_RC_PAD_H
 #define RAC2_RUNTIME_RECOMP_RC_PAD_H
@@ -31,6 +31,7 @@ struct PadState {
     bool connected = false;
     uint16_t buttons = 0;                        // PadButton bits
     uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;  // sticks, 0x80 centred
+    bool next_weapon = false, prev_weapon = false;       // the PC's own actions, not the pad's (src/game/hero/weapon_step.h)
 };
 
 void pad_register();                    // the overrides (before the game runs)
@@ -53,6 +54,8 @@ PadMotors pad_motors(int port);
 // its memory between two of its reads. Null: none.
 using GameHook = void (*)(EeCpu& c);
 void pad_set_game_hook(GameHook hook);
+// The PC's actions, called the same way (before the debug tools' hook): the game's own additions (src/game/hero/weapon_step.cpp)
+void pad_set_action_hook(GameHook hook);
 
 }  // namespace rac2::rc
 

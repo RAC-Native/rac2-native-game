@@ -660,6 +660,8 @@ struct Input {
         p.ly = controls::axis_byte(o.ly);
         p.rx = controls::axis_byte(o.rx);
         p.ry = controls::axis_byte(o.ry);
+        p.next_weapon = o.next_weapon;
+        p.prev_weapon = o.prev_weapon;
         return p;
     }
 };

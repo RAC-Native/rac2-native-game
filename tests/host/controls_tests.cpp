@@ -220,6 +220,22 @@ int main() {
         CHECK((compute(bindings_from_text(bindings_to_text(c)), notch).held & control_info(PadControl::kR2).bit) != 0);
     }
 
+    // --- the PC's actions: the wheel's by default, also with a file from before them, unless it had given the wheel to something ---
+    {
+        HostState down, up;
+        down.wheel_down = true, up.wheel_up = true;
+        const Bindings d = default_bindings();
+        CHECK(compute(d, down).next_weapon && !compute(d, down).prev_weapon && compute(d, down).held == 0);
+        CHECK(compute(d, up).prev_weapon && !compute(d, up).next_weapon);
+        const Bindings old = bindings_from_text("cross = key:space, pad:a\nr2 = mouse:wheeldown\n");
+        CHECK(!compute(old, down).next_weapon && (compute(old, down).held & control_info(PadControl::kR2).bit) != 0);
+        CHECK(compute(old, up).prev_weapon);
+        const Bindings none = bindings_from_text("next_weapon =\nprevious_weapon =\n");
+        CHECK(!compute(none, down).next_weapon && !compute(none, up).prev_weapon);
+        CHECK(compute(bindings_from_text(bindings_to_text(d)), down).next_weapon);
+        CHECK(std::string(remap_row(15).name) == "Next Weapon" && row_label(d, 16, Device::kKeyboardMouse, PadStyle::kGeneric) == "Wheel Up");
+    }
+
     // --- the gamepad used: the last that started being held ---
     CHECK(follow_pad(-1, {}, {}) == -1);
     CHECK(follow_pad(-1, {}, {false}) == 0);                       // (one pad: it)

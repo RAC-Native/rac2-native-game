@@ -16,12 +16,13 @@
 
 namespace rac2::host::controls {
 
-// The PS2 pad's controls: its 16 buttons, then the two sticks' half axes
+// The PS2 pad's controls: its 16 buttons, then the two sticks' half axes; then the PC's own actions (no pad button: PadOutput)
 enum class PadControl : std::uint8_t {
     kSelect, kL3, kR3, kStart, kUp, kRight, kDown, kLeft,
     kL2, kR2, kL1, kR1, kTriangle, kCircle, kCross, kSquare,
     kLeftStickLeft, kLeftStickRight, kLeftStickUp, kLeftStickDown,
     kRightStickLeft, kRightStickRight, kRightStickUp, kRightStickDown,
+    kNextWeapon, kPrevWeapon,
     kCount
 };
 constexpr int kControlCount = static_cast<int>(PadControl::kCount);
@@ -123,6 +124,7 @@ private:
 struct PadOutput {
     std::uint16_t held = 0;                  // the game's button bits
     float lx = 0, ly = 0, rx = 0, ry = 0;    // -1..1, up negative
+    bool next_weapon = false, prev_weapon = false;  // the PC's actions (src/game/hero/weapon_step.h)
 };
 float input_value(const HostInput& in, const HostState& s, const Bindings& b);  // 0..1
 PadOutput compute(const Bindings& b, const HostState& s);
@@ -145,7 +147,7 @@ struct RemapRow {
     PadControl controls[4];
     int count;
 };
-constexpr int kRemapRowCount = 15;
+constexpr int kRemapRowCount = 17;
 const RemapRow& remap_row(int i);
 
 // The pad's face labels: the controller database's names are positions; shown as the pad's own names
