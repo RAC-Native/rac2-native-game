@@ -3217,6 +3217,8 @@ void gpu_stop() {
     mrp::moby_native_report();
 }
 
+void gpu_drain() { g_gs_thread.drain(false); }
+
 uint64_t gpu_primitives() { return g_prims; }
 
 void gpu_set_backend(gs::Backend* backend) { g_backend = backend; }

@@ -24,6 +24,9 @@ void gpu_set_backend(gs::Backend* backend);
 void gpu_install();  // after hw_install
 // The GS thread (rc_gpu.cpp) drained and stopped, the GS back on the caller's thread: before the backend goes.
 void gpu_stop();
+// (the game's thread) Waits until the GS stage has taken all it was sent: its local memory (gs_global().vram()) can then be read,
+// but for what the drawing writes back of its targets.
+void gpu_drain();
 // A vsync: the picture shown now, into `rgba` (w x h, 0xAABBGGRR); false when the display is off.
 bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h);
 // (RAC2_GS_DEPTH 2 or more, the GS threads on) `fn(arg)` called on the GS threads each time they finish a vsync (its picture

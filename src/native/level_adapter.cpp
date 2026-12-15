@@ -16,6 +16,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/world_chain.h>
+#include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 
@@ -146,7 +147,12 @@ bool load(const game::ImageTable& t, Drawn& d) {
     const auto ram = memory();
     bool good = !ram.empty();
     if (!good) error = "no memory";
-    good = good && source_of(mrp::assets_dir() / ("level" + std::to_string(number)), source, error) && d.level.load(ram, d.tables, std::move(source), error);
+    good = good && source_of(mrp::assets_dir() / ("level" + std::to_string(number)), source, error);
+    if (good) {  // the far shrubs' pictures: in the GS's memory since the level was loaded (all the game sent before this taken first)
+        rc::gpu_drain();
+        rac::level::far_pictures(ram, {gs::gs_global().vram(), size_t{4} << 20}, d.tables, source);
+    }
+    good = good && d.level.load(ram, d.tables, std::move(source), error);
     if (!good) {
         std::fprintf(stderr, "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
         return false;
