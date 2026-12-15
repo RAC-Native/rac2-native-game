@@ -13,6 +13,7 @@
 #include "game/image_table.h"
 #include "game/ovl/moby_draw.h"
 #include "game/ports.h"
+#include "native/world_adapter.h"
 
 #include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/sky_native.h>
@@ -248,6 +249,8 @@ void render_frame(Ctx& c) {
         fr.call(ret, fn);
         mrp::world_chain_note(first, rd<uint32_t>(g.packet_cursor));
     };
+    native::world_begin(t, ((fr.flags() & 2) != 0 ? native::kGround : 0u) | ((fr.flags() & 4) != 0 ? native::kTies : 0u) |
+                               ((fr.flags() & 8) != 0 ? native::kShrubs : 0u));  // (host: RAC2_NATIVE_WORLD=draw)
     if ((fr.flags() & 2) != 0) world_pass(0xb4, f.world_tfrag_pass);
     fr.call(0xbc, f.packet_mark, 0x02010000);
     if ((fr.flags() & 4) != 0) world_pass(0xd8, f.world_tie_pass);

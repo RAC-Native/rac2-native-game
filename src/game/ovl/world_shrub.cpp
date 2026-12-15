@@ -17,6 +17,7 @@
 #include "game/ports.h"
 #include "game/vu_promote.h"
 #include "game/ovl/world_pass.h"
+#include "native/world_adapter.h"
 
 #include <runtime/mrp/world_direct.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -106,10 +107,12 @@ void world_shrub_pass(Ctx& c) {
     f.call(0x38, t.f.flush_cache);
     f.call(0x40, t.f.world_shrub_cull);
     shrub_list_check();  // (host)
-    mrp::world_direct_shrub_note(cur + 0x10, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
+    const bool engines = native::world_engines(native::kShrubs);  // (host: RAC2_NATIVE_WORLD=draw)
+    if (!engines) mrp::world_direct_shrub_note(cur + 0x10, rd<uint32_t>(G.packet_cursor));  // (host: its instances straight to the MRP, world_direct.h)
     f.set(4, G.shrub_lights), f.set(5, 0x3200), f.set(6, 0x40);
     f.call(0x54, t.f.spr_to_ram);
     f.call(0x5c, t.f.world_shrub_packets);
+    if (engines) world::pass_skipped(G, cur);
     c.gpr[31].lo = ra;
     c.set32(29, static_cast<int32_t>(sp + 0x10));
 }

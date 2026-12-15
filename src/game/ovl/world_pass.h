@@ -28,6 +28,15 @@ struct Fn {
     void set(int r, uint32_t v) const { c.set32(r, static_cast<int32_t>(v)); }
 };
 
+// (host) The pass whose chain starts at `start` left out of the picture, the engine draws what is in it: its first tag a NEXT to the
+// packet cursor. What it wrote stays, the lighting may write in it
+inline void pass_skipped(const ImageTable::Globals& G, uint32_t start) {
+    rc::wr<uint32_t>(start + 0x0, 0x20000000u);
+    rc::wr<uint32_t>(start + 0x4, rc::rd<uint32_t>(G.packet_cursor));
+    rc::wr<uint32_t>(start + 0x8, 0);
+    rc::wr<uint32_t>(start + 0xc, 0);
+}
+
 // The packet part of a world pass (rac1's world_pass_packets; the shrubs' L1 0x350ba0, the tfrags' 0x35f388): the tag
 // reserved at the pass's start (`chain`) made a NEXT to the packet cursor; `textures` (the tfrags' visible textures'
 // flags, then the textures' upload packets: the first free GS word in a0, the next out in v0) and a REF of the fixed GS
