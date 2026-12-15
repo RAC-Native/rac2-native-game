@@ -3,12 +3,13 @@
 #include "native/world_adapter.h"
 #include "native/world_draw.h"
 
+#include "formats/mrp_textures.h"
 #include "formats/mrp_world.h"
 #include "game/image_table.h"
 #include "game/ovl/moby_draw.h"
 #include "game/ports.h"
 
-#include <rac/formats/mrp_textures.h>
+#include <rac/formats/level_core.h>
 #include <rac/level/gc_level.h>
 
 #include <runtime/gs/gs_emu.h>
@@ -94,15 +95,30 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     return k;
 }
 
+// This game's texture file as the module takes it: its palettes are in index order there, as the disc has them (CSM1) in the engine
+bool read_textures(const std::filesystem::path& path, std::vector<rac::formats::Texture>& out, std::string& error) {
+    std::vector<formats::Texture> own;
+    if (!formats::read_textures(path.string(), own, error)) return false;
+    out.clear();
+    for (formats::Texture& t : own) {
+        rac::formats::Texture& to = out.emplace_back();
+        to.index = static_cast<uint32_t>(out.size() - 1);
+        to.width = t.width, to.height = t.height;
+        for (uint32_t i = 0; i < 256; ++i) to.palette[(i & 0xe7u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1)] = t.palette[i];
+        to.mips = std::move(t.mips);
+    }
+    return true;
+}
+
 // The level's textures, and which ones its classes use, from the assets the setup made
 bool source_of(const std::filesystem::path& dir, rac::level::GcSource& out, std::string& error) {
     formats::World world;
     if (!formats::read_world((dir / "world.mrpw").string(), world, error)) return false;
     out.textures = std::make_shared<rac::level::OwnTextures>();
     auto& of = out.textures->of;
-    if (!rac::formats::read_textures((dir / "textures_tfrag.mrpt").string(), of[rac::level::kTerrain], error) ||
-        !rac::formats::read_textures((dir / "textures_tie.mrpt").string(), of[rac::level::kTies], error) ||
-        !rac::formats::read_textures((dir / "textures_shrub.mrpt").string(), of[rac::level::kShrubs], error))
+    if (!read_textures(dir / "textures_tfrag.mrpt", of[rac::level::kTerrain], error) ||
+        !read_textures(dir / "textures_tie.mrpt", of[rac::level::kTies], error) ||
+        !read_textures(dir / "textures_shrub.mrpt", of[rac::level::kShrubs], error))
         return false;
     for (const formats::TieClass& c : world.ties) out.ties.push_back(c.textures);
     for (const formats::ShrubClass& c : world.shrubs) {
