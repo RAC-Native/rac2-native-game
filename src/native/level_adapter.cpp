@@ -254,7 +254,7 @@ void tie_lit_note(uint32_t record, uint32_t spr) {
     if (tie < 0) return;
     constexpr uint32_t kSpecial = rac::formats::kTieSpecialColour;
     std::array<uint32_t, kSpecial + 1u> own;
-    const uint32_t count = std::min<uint32_t>(static_cast<uint32_t>(d.level.tie_class(d.level.tie_class_of(static_cast<uint32_t>(tie))).colours), kSpecial);
+    const uint32_t count = std::min<uint32_t>(static_cast<uint32_t>(d.level.tie_class(d.level.tie_class_of(static_cast<uint32_t>(tie))).colours), kSpecial + 1u);  // (a class can have all 512 its own)
     for (uint32_t i = 0; i < count; ++i) own[i] = rd<uint32_t>(spr + 0x2000 + 4 * i);
     const uint32_t special = rd<uint32_t>(spr + 0x2000 + 4 * kSpecial);
     const bool has = rd<uint32_t>(spr + 0xf90) != 0;  // (the class gives one: to all its instances, those with +0x1e's 2 their own)
