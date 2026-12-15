@@ -645,8 +645,9 @@ def _voice_place(seg_words, log):
 
 
 # --- skipping the scenes (every level and front) ------------------------------------------------------------------
-# Not a bug: Options > Advanced > Skip Cutscenes (docs/graphics.md). Start ends a scene or a movie only when one of three words
-# allows it (0x1a7a08's high half, 0x1a7478, 0x1a79f0: not the first time it is seen); L1+L2+R1+R2 with another key always does. The
+# Not a bug: Options > Advanced > Skip Cutscenes (docs/graphics.md). Start ends a scene or a movie in the fronts and on the
+# first planet (0x1a79f0, the level, not over 0); on the others only when 0x1a7a08's high half or 0x1a7478 is not 0 (what the two
+# hold is not known); L1+L2+R1+R2 with another key always does. The
 # test is in two places of the scenes' update and one of the movies' player (a level has the three, the fronts two), the same four
 # words in all. A host call before its `and v0,v0,v1` makes the first word allow it when the setting is Always
 # (rc::skip_scenes_in): the skip itself is the game's.
@@ -669,58 +670,6 @@ def _skip_scenes(image, seg_words, log):
         log("skip cutscenes: %s" % ", ".join("%08x" % a for a in found))
 
 
-# --- the pause in the quick select (every level) ------------------------------------------------------------------
-# Not a bug: Options > Advanced > Quick Select (rac1-native's: the world holds still while the ring is open). The frame of the
-# game in play ends with 16 calls in a row (level 1's 0x365be8): the frame's words cleared, the hero's, the mobys' and the
-# effects' updates, the camera (2nd .. 9th), the sound, the lights, the HUD (13th, with 1), the help and the frame's counters (the
-# last, which the timers read). While the host says the world is paused (rc::world_paused) the 2nd .. 9th and the last are jumped
-# over (Image.skips). It is paused with Triangle held and the ring in its place: the HUD's slot 3 with the ring's update, found by
-# the calls that open it (li a0,0x23, the ring's three functions 0x50 and 0x920 apart; the slot's other user's are not).
-def _quick_select(image, seg_words, log):
-    frames, updates, slots = [], set(), set()
-    for seg, words in seg_words:
-        jal = lambda i: 0 <= i < len(words) and words[i] >> 26 == 0x03
-        for k in range(32, len(words) - 8):
-            w = words[k]
-            if w == 0x24040001 and jal(k - 1):  # li a0,1 in a call's delay slot: the HUD's
-                first, end = k - 1, k + 1
-                while jal(first - 2) and words[first - 1] == 0:
-                    first -= 2
-                while jal(end) and words[end + 1] == 0:
-                    end += 2
-                # (12 before the HUD's, 3 after it)
-                if (k - 1 - first) // 2 == 12 and (end - k - 1) // 2 == 3:
-                    frames.append((seg.addr + first * 4, words[k - 1]))
-            elif w == 0x24040023:  # li a0,0x23
-                half = {}
-                for i in range(k - 10, k + 1):
-                    op, rt = words[i] >> 26, (words[i] >> 16) & 31
-                    if op == 0x0F and rt in (6, 7, 8):
-                        half[rt] = (words[i] & 0xFFFF) << 16
-                    elif op == 0x09 and rt in (6, 7, 8) and (words[i] >> 21) & 31 == rt and rt in half:
-                        half[rt] += ((words[i] & 0xFFFF) ^ 0x8000) - 0x8000
-                if len(half) == 3 and half[7] - half[6] == 0x50 and half[8] - half[6] == 0x920:
-                    updates.add(half[7])
-    if not frames:
-        return  # (no play in this image)
-    if len(frames) == 1:  # the HUD's update: `lui v0; addiu s0,v0; addiu s3,s0,0x750` (13 slots of 0x90)
-        target = (frames[0][1] & 0x03FFFFFF) << 2
-        for seg, words in seg_words:
-            k = (target - seg.addr) // 4
-            if 0 <= k < len(words) - 24:
-                for i in range(k + 2, k + 24):
-                    if words[i] == 0x26130750 and words[i - 1] >> 16 == 0x2450 and words[i - 2] >> 16 == 0x3C02:
-                        slots.add(((words[i - 2] & 0xFFFF) << 16) + ((words[i - 1] & 0xFFFF) ^ 0x8000) - 0x8000)
-    if len(frames) != 1 or len(updates) != 1 or len(slots) != 1:
-        raise SystemExit("fixes: quick select: %d frames, %d updates, %d slot tables in %s" %
-                         (len(frames), len(updates), len(slots), image.name))
-    start, update, slot = frames[0][0], updates.pop(), slots.pop()
-    paused = "rc::world_paused(0x%08xu, 0x%08xu)" % (slot + 3 * 0x90, update)
-    image.skips[start + 1 * 8] = (paused, start + 9 * 8)
-    image.skips[start + 15 * 8] = (paused, start + 16 * 8)
-    log("quick select: the frame's calls at %08x, the ring's update %08x, the slots %08x" % (start, update, slot))
-
-
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -728,7 +677,6 @@ def apply(image, log=print):
     _sound_slots(seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     if not hasattr(image, "hooks"):
         image.hooks = {}
-    image.skips = {}  # (an instruction: a condition and where to go when it holds, in the same function)
     _wide_view(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _wide_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_side(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
@@ -741,7 +689,6 @@ def apply(image, log=print):
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _skip_scenes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
-    _quick_select(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

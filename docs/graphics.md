@@ -1,12 +1,12 @@
 # Options > Display and Options > Graphics
 
 (The pause menu's other pages of ours: PC Controls, docs/controls.md, and Language, docs/languages.md. Advanced, how the game plays,
-holds Skip Cutscenes: Original, the game's rule, Start ends a scene or a movie but not the first time it is seen; Always, the
-first time too. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
-in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Quick Select:
-Original, the world goes on while the ring is open; Pause, it holds still (`fixes.py` `_quick_select`, `quick_select_pause`,
-RAC2_QUICK_PAUSE=1). Exit to Desktop is the last. All of them are in the title menu's Options too, before
-Vibration and Subtitles.)
+holds Skip Cutscenes: Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
+the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
+everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
+in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. (No pause in the quick select, which rac1-native adds:
+this game's world holds still while the ring is open already.) Exit to Desktop is the last. All of them are in the title
+menu's Options too, before Vibration and Subtitles.)
 
 Two pages of the game's own pause menu, after Camera in the Options list (`runtime/recomp/rc_menu.*`: the entries, the pages
 as copies of the Camera page, 4 rows shown at a time; `src/host/graphics_menu.*`: the rows), as rac1-native's two pages

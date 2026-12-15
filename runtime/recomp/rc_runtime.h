@@ -166,7 +166,6 @@ void view_window_open(Ctx& c);
 void view_window_close(Ctx& c);
 // (fixes.py _moby_side) the moby pass's side test, on the path that draws a moby: again with the 4:3 scales; after it
 void skip_scenes_in(Ctx& c);  // (fixes.py _skip_scenes) Start may end any scene or movie, when set (rc_game.h set_skip_scenes)
-bool world_paused(uint32_t slot, uint32_t update);  // (fixes.py _quick_select) the frame's updates left out: rc_game.h set_quick_select_pause
 void moby_side_in(Ctx& c);
 void moby_side_out(Ctx& c);
 void wide_hud_scale(Ctx& c);

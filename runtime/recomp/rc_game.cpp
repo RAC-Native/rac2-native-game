@@ -672,19 +672,11 @@ void picture_squeeze_update() {
 
 namespace {
 std::atomic<bool> g_skip_scenes{false};
-std::atomic<bool> g_quick_pause{false};
 }
 void set_skip_scenes(bool always) { g_skip_scenes.store(always, std::memory_order_relaxed); }
 // before the test's `and v0,v0,v1` (v1 0xffff0000): v0 with a bit of it set
 void skip_scenes_in(Ctx& c) {
     if (g_skip_scenes.load(std::memory_order_relaxed)) c.set32(2, static_cast<int32_t>(0xffff0000u));
-}
-
-void set_quick_select_pause(bool pause) { g_quick_pause.store(pause, std::memory_order_relaxed); }
-// slot: the HUD's slot 3, its update at +0x14 the ring's while it is open; the pad's held buttons: 0x10 Triangle
-bool world_paused(uint32_t slot, uint32_t update) {
-    if (!g_quick_pause.load(std::memory_order_relaxed)) return false;
-    return rd<uint32_t>(slot + 0x14) == update && (rd<uint32_t>(0x00138180u + 0x1a0u) & 0x10u) != 0;
 }
 
 void set_view_fov(float scale) {

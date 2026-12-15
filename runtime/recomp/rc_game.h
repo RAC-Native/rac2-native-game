@@ -18,10 +18,8 @@ void set_view_aspect(float aspect);
 float view_aspect();
 // The field of view: the game's own times `scale` (both angles; 1 the original), in the widened copy as the shape is
 void set_view_fov(float scale);
-// Options > Advanced > Skip Cutscenes: Start ends any scene or movie, the first time too (the game's own skip). Off: the game's rule.
+// Options > Advanced > Skip Cutscenes: Start ends any scene or movie (the game's own skip). Off: the game's rule.
 void set_skip_scenes(bool always);
-// Options > Advanced > Quick Select: the world holds still while the ring is open (Triangle held). Off: it goes on, the game's.
-void set_quick_select_pause(bool pause);
 // How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
 // elements are anchored to, centred in the picture and never wider than it (0 or 4:3: the original, in the 4:3 middle;
 // a huge value: the picture's whole width).

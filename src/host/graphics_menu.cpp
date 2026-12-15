@@ -131,9 +131,7 @@ const Option kLanguage[] = {
 constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
 // Options > Advanced: how the game plays (rac1-native's Advanced page)
 const char* const kSkips[] = {"Original", "Always"};
-const char* const kQuicks[] = {"Original", "Pause"};
 const Option kAdvanced[] = {
-    {"Quick Select", &Settings::quick_select, 0, 1, kQuicks, nullptr},
     {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
