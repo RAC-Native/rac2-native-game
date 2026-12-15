@@ -54,7 +54,6 @@ struct Drawn {
     rac::level::WorldFrame frame;      // begun by the ties' pass, put when the lighting is over
     bool begun = false;
     uint32_t last = 0;                 // the scenes' numbers
-    std::vector<std::array<uint32_t, 16>> placed;  // the ties' matrices as they were when the level was loaded (moved_ties)
 };
 Drawn& drawn() {
     static Drawn d;
@@ -164,24 +163,6 @@ bool load(const game::ImageTable& t, Drawn& d) {
     return true;
 }
 
-// The ties the game moved since the level was loaded (its turning buildings): the engine's model has where they were then
-size_t moved_ties(Drawn& d) {
-    const uint32_t at = rd<uint32_t>(d.tables.tie_places);
-    size_t moved = 0, i = 0;
-    const bool first = d.placed.empty();
-    for (uint32_t c = 0; c < rd<uint32_t>(d.tables.tie_count); ++c) {
-        const uint32_t cls = rd<uint32_t>(d.tables.tie_classes + 4 * c);
-        const uint32_t count = rd<uint16_t>(cls + 0x3e), records = rd<uint32_t>(cls + 0x20);
-        for (uint32_t n = 0; n < count; ++n, ++i) {
-            std::array<uint32_t, 16> m;
-            for (uint32_t w = 0; w < 16; ++w) m[w] = rd<uint32_t>(at + 0x40 * rd<uint16_t>(records + 0x20 * n + 0x12) + 4 * w);
-            if (first) d.placed.push_back(m);
-            else if (i < d.placed.size()) moved += d.placed[i] != m;
-        }
-    }
-    return moved;
-}
-
 unsigned bit(WorldKind k) { return k == WorldKind::Tie ? kTies : k == WorldKind::Shrub ? kShrubs : kGround; }
 
 // The kinds the game draws, out of the list
@@ -204,8 +185,6 @@ void world_begin(const game::ImageTable& t, unsigned passes) {
         d.image = t.image, d.tables = tables, d.tried = true;
         world_frames().clear();
         d.good = load(t, d);
-        d.placed.clear();
-        if (d.good) moved_ties(d);
     }
     if (d.good) d.kinds = kinds;
 }
@@ -282,9 +261,9 @@ void tie_draw_end() {
         std::array<uint32_t, 3> n{};
         for (const rac::scene::Group& g : d.frame.list.groups) n[static_cast<size_t>(d.level.classes[g.cls].kind)] += g.count;
         std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded\n",
-                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, moved_ties(d));
+                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size());
     }
-    world_frames().put(std::move(d.frame), d.level.colours);
+    world_frames().put(std::move(d.frame), d.level);
 }
 
 }  // namespace rac2::native

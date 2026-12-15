@@ -48,7 +48,7 @@ void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t) {
     std::optional<rac::level::WorldFrames::Taken> f = world_frames().take(id);
     if (!f || f->frame.model == nullptr) return;
     std::string error;
-    if (!d.drawer->begin_frame(t.slot, f->frame.model, f->relit(), {}, error)) {
+    if (!d.drawer->begin_frame(t.slot, f->frame.model, f->relit(), {}, error, f->moved)) {
         if (!error.empty()) std::fprintf(stderr, "[native-world] %s\n", error.c_str());
         return;
     }
