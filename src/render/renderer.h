@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
 
 namespace rac2::render {
@@ -23,6 +24,9 @@ struct GpuPicture {
     const void* handle = nullptr;
     int w = 0, h = 0;
     float v1 = 1.0f;  // (the picture the image's top rows only: their share of its height -- the MRP's target shown as it is)
+    // The picture's user: while a copy of this lives, the image is neither destroyed nor drawn into again. A window that samples the
+    // image keeps it until the GPU has finished its frame (its fence), not only until the frame is submitted.
+    std::shared_ptr<const void> hold;
 };
 
 // One frame is begin_frame(), then any number of clear() / draw calls, then end_frame(), which submits and

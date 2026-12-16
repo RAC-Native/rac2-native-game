@@ -53,7 +53,8 @@ constexpr std::uint64_t kTfragProgram = 0xf42c16b8b9f7e9f8ull;  // (the tfrag pr
 constexpr std::uint64_t kMobyProgram = 0x7cd6461a1108d0efull, kMobyClipProgram = 0x3da36d8b839afe72ull;  // (the moby program's codes)
 
 constexpr int kSlots = kGsSlots;
-constexpr int kPresent = 3;             // the published pictures' ring
+constexpr std::size_t kPresent = 3;             // the published pictures' ring
+constexpr std::size_t kPresentMost = 8;         // (its most, its images in use by the window)
 constexpr std::uint32_t kRtRows = 1024;  // a render target's rows (GS pixels)
 constexpr std::uint32_t kMrpRows = 512;   // an MRP target's (mrp_target)
 constexpr int kMaxScale = 5;            // the resolution's largest multiple (5: 3200 x 2240, 4K's rows covered)
@@ -262,6 +263,15 @@ private:
     };
     struct Present {
         GsImage* img = nullptr;
+        std::shared_ptr<const void> hold;  // GpuPicture::hold of the image, once published
+        // (only this holder has it: a user lets go from its thread after its fence, and takes one under pic_m_ from latest_ alone)
+        bool used() const { return hold != nullptr && hold.use_count() > 1; }
+    };
+    // A picture's image no longer wanted (another size): destroyed when its users have let go and the slots are done with it
+    struct OldPicture {
+        GsImage* img;
+        std::shared_ptr<const void> hold;
+        std::uint64_t serial;
     };
 
     void destroy_image(GsImage*& im) {
@@ -273,6 +283,9 @@ private:
         b = nullptr;
     }
     void trash(GsImage*& im);
+    void trash_picture(Present& p);
+    void free_old_pictures();
+    Present* free_holder(std::vector<Present*>& ring, std::size_t& next);
 
     void begin_slot();
     void submit_slot();
@@ -517,8 +530,8 @@ private:
     std::uint32_t tie_unit() const { return tie_verify_ ? 12u : 8u; }
     Present* present_target(std::uint32_t w, std::uint32_t h);
     // (the MRP's frame: its 2D target's image itself the picture, not copied -- the target given the image a ring's holder had)
-    std::array<Present*, kPresent> vring_{};
-    int vring_next_ = 0;
+    std::vector<Present*> vring_;
+    std::size_t vring_next_ = 0;
     Present* present_view(MrpTarget& t);
     void mrp_unshare(MrpTarget& t, bool keep);
     void publish(Present* p, std::uint32_t w, std::uint32_t h);
@@ -610,9 +623,9 @@ private:
     bool pal_ok_ = false;  // a CLUT can be pushed
 
     std::vector<std::unique_ptr<Present>> present_;  // the ring (and older sizes' images, never freed: few)
-    std::array<Present*, kPresent> ring_{};
-    std::uint32_t ring_w_ = 0, ring_h_ = 0;
-    int ring_next_ = 0;
+    std::vector<Present*> ring_;
+    std::size_t ring_next_ = 0;
+    std::vector<OldPicture> old_pictures_;
     std::mutex pic_m_;
     GpuPicture latest_{};
 
@@ -669,9 +682,12 @@ GsCore::~GsCore() {
     for (auto& [k, v] : tex_pool_)
         for (GsImage*& im : v) destroy_image(im);
     for (auto& p : present_) destroy_image(p->img);
+    for (OldPicture& o : old_pictures_) destroy_image(o.img);
     destroy_image(dummy_);
     destroy_buffer(readback_);
     destroy_buffer(tie_tpl_);
+    destroy_buffer(tie_iref_);
+    destroy_buffer(tie_iidx_);
 }
 
 // A texture image the GPU is done with: kept for the next texture of its size (up to a limit), or destroyed.
@@ -822,6 +838,9 @@ void GsCore::begin_slot() {
 void GsCore::submit_slot() {
     flush_batch();
     end_rendering();
+    // (present_view: a picture still shared with its target, copied from since it was shown -- store()'s snap --: the window samples it)
+    for (auto& [fbp, t] : mrp_targets_)
+        if (t.spare != nullptr && t.rt != nullptr) dev_->present_end(t.rt->color);
     _mm_sfence();  // (copy_wc's stores before the GPU reads them)
     st_lock_us_ += dev_->submit_slot(slot_i_);
     slots_[slot_i_].submitted = true;
@@ -2687,6 +2706,7 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
                                 end_rendering();
                                 apply_pending(gs, *rt);
                                 std::swap(rt->color, rt->copy);
+                                dev_->sample(rt->copy);  // (drawn into until now: the pass samples it)
                                 rt->copy_valid = true;  // (the copy is the target as it was)
                                 rt->dirty.clear();
                                 pp_rt_ = rt;
@@ -4005,32 +4025,48 @@ void GsCore::store(gs::Gs& gs, std::uint32_t bp, std::uint32_t, std::uint32_t) {
     }
 }
 
-GsCore::Present* GsCore::present_target(std::uint32_t w, std::uint32_t h) {
-    if (w != ring_w_ || h != ring_h_) {
-        // (the ring's holders kept, their images of the old size trashed: a new set at each window size had grown the
-        // GPU's memory with the session; an image that fails leaves the ring empty, its size unset, for the next try)
-        for (int i = 0; i < kPresent; ++i) {
-            if (ring_[i] == nullptr) {
-                present_.push_back(std::make_unique<Present>());
-                ring_[i] = present_.back().get();
-            }
-            if (ring_[i]->img != nullptr) trash(ring_[i]->img);
-        }
-        for (int i = 0; i < kPresent; ++i) {
-            ring_[i]->img = dev_->make_image(GsImageKind::Present, w, h);
-            if (ring_[i]->img == nullptr) {
-                for (int k = 0; k < i; ++k) trash(ring_[k]->img);
-                ring_w_ = ring_h_ = 0;
-                return nullptr;
-            }
-        }
-        ring_w_ = w;
-        ring_h_ = h;
-        ring_next_ = 0;
+// An image published as a picture, no longer wanted: the window may be about to sample it, or its own frames in flight do, which the
+// slots' fences do not say (a Vulkan device lost on NVIDIA when the picture's size changed)
+void GsCore::trash_picture(Present& p) {
+    if (p.img != nullptr) old_pictures_.push_back({p.img, std::move(p.hold), serial_});
+    p.img = nullptr;
+    p.hold = nullptr;
+}
+
+void GsCore::free_old_pictures() {
+    std::erase_if(old_pictures_, [&](OldPicture& o) {
+        if (o.serial > completed_ || (o.hold != nullptr && o.hold.use_count() > 1)) return false;
+        std::atomic_thread_fence(std::memory_order_acquire);  // (after the last user let go)
+        destroy_image(o.img);
+        return true;
+    });
+}
+
+// The ring's next holder whose image nobody uses; all of them used (a window behind by a ring of pictures): one more, up to a limit
+GsCore::Present* GsCore::free_holder(std::vector<Present*>& ring, std::size_t& next) {
+    for (std::size_t i = 0; ring.size() >= kPresent && i < ring.size(); ++i) {
+        Present* p = ring[(next + i) % ring.size()];
+        if (p->used()) continue;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        next = (next + i + 1) % ring.size();
+        return p;
     }
-    Present* p = ring_[ring_next_];
-    ring_next_ = (ring_next_ + 1) % kPresent;
-    return p;
+    if (ring.size() >= kPresentMost) return nullptr;
+    present_.push_back(std::make_unique<Present>());
+    ring.push_back(present_.back().get());
+    next = 0;
+    return ring.back();
+}
+
+GsCore::Present* GsCore::present_target(std::uint32_t w, std::uint32_t h) {
+    // (the ring's holders kept, their images of another size given up: a new set at each window size had grown the GPU's memory
+    // with the session)
+    for (Present* q : ring_)
+        if (q->img != nullptr && (q->img->w != w || q->img->h != h)) trash_picture(*q);
+    Present* p = free_holder(ring_, ring_next_);
+    if (p == nullptr) return nullptr;
+    if (p->img == nullptr) p->img = dev_->make_image(GsImageKind::Present, w, h);
+    return p->img != nullptr ? p : nullptr;
 }
 
 // The MRP's 2D target shown as it is: its image to the next holder of the ring, the holder's (published kPresent pictures ago, as a
@@ -4039,15 +4075,12 @@ GsCore::Present* GsCore::present_target(std::uint32_t w, std::uint32_t h) {
 GsCore::Present* GsCore::present_view(MrpTarget& t) {
     Rt& m = *t.rt;
     if (t.spare != nullptr) return nullptr;  // (not drawn since its last: present_view is for a drawn target)
-    Present*& p = vring_[static_cast<std::size_t>(vring_next_)];
-    if (p == nullptr) {
-        present_.push_back(std::make_unique<Present>());
-        p = present_.back().get();
-    }
-    if (p->img != nullptr && (p->img->w != m.color->w || p->img->h != m.color->h)) trash(p->img);
+    for (Present* q : vring_)
+        if (q->img != nullptr && (q->img->w != m.color->w || q->img->h != m.color->h)) trash_picture(*q);
+    Present* p = free_holder(vring_, vring_next_);
+    if (p == nullptr) return nullptr;
     if (p->img == nullptr) p->img = dev_->make_image(GsImageKind::MrpTarget, m.color->w, m.color->h);
     if (p->img == nullptr) return nullptr;
-    vring_next_ = (vring_next_ + 1) % kPresent;
     static bool said = false;
     if (!said) {
         said = true;
@@ -4067,6 +4100,11 @@ void GsCore::mrp_unshare(MrpTarget& t, bool keep) {
         end_rendering();
         dev_->copy_image(m.color, GsRect{0, 0, m.color->w, m.color->h}, t.spare, 0, 0);
     }
+    if (!dev_->sampled(m.color)) {  // (copied from, here or by store(): the picture's from now on, as the window samples it)
+        flush_batch();
+        end_rendering();
+        dev_->present_end(m.color);
+    }
     m.color = t.spare;
     t.spare = nullptr;
     if (!keep) {
@@ -4077,7 +4115,10 @@ void GsCore::mrp_unshare(MrpTarget& t, bool keep) {
 }
 
 void GsCore::publish(Present* p, std::uint32_t w, std::uint32_t h) {
+    if (p != nullptr && p->img == nullptr) p = nullptr;
+    if (p != nullptr && p->hold == nullptr) p->hold = std::make_shared<char>();
     std::lock_guard<std::mutex> lock(pic_m_);
+    latest_.hold = p != nullptr ? p->hold : nullptr;
     latest_.handle = p != nullptr ? dev_->picture(p->img) : nullptr;
     latest_.w = static_cast<int>(w);
     latest_.h = static_cast<int>(h);
@@ -4375,6 +4416,7 @@ void GsCore::vsync(gs::Gs& gs, const gs::Pcrtc& crtc) {
                      (unsigned long long)st_tie_single_, (unsigned long long)st_tie_draws_);
         st_tie_batches_ = st_tie_batched_ = st_tie_single_ = st_tie_draws_ = 0;
     }
+    free_old_pictures();
     // textures unused for a while (and done on the GPU) freed
     reclaim_textures(vsyncs_ % 120 == 0);
     if (vsyncs_ % 60 == 0) {  // (published for the debug tools; printed with RAC2_GPU_STATS)

@@ -145,6 +145,8 @@ private:
         // a cache by image view ran out of sets after a few dozen window sizes, and could meet a freed view's handle
         std::array<VkDescriptorSet, kGpuSetsPerFrame> gpu_sets{};
         int gpu_sets_used = 0;
+        // the GS's pictures its commands sample, in use until `done`: the GS thread destroys or draws into none of them
+        std::vector<std::shared_ptr<const void>> pictures;
     };
 
     bool create_instance(std::string& error);
@@ -846,6 +848,7 @@ bool VulkanRenderer::begin_frame() {
 
     vkResetFences(device_, 1, &f.done);  // only now: a skipped frame must leave the fence signalled
     f.gpu_sets_used = 0;
+    f.pictures.clear();
     vkResetCommandPool(device_, f.pool, 0);
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1125,6 +1128,7 @@ void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
         }
     }
     ++f.gpu_sets_used;
+    f.pictures.push_back(pic.hold);
     {
         VkDescriptorImageInfo di{picture_sampler_, vp.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         auto wr = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
