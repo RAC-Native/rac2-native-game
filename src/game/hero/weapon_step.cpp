@@ -20,11 +20,11 @@ using rc::wr;
 constexpr uint32_t kHero = 0x00189e20;        // the hero's block (rac1 0x13f350)
 constexpr uint32_t kQuickItems = 0x001a73b8;  // the quick select's items, 8 words, 0 an empty place (its start, 0x2ecb68)
 constexpr uint32_t kPlaces = 8;
-constexpr uint32_t kShipMode = 0x001a7bb3;    // (a byte; the quick select does not open while it is set, 0x2c38bc)
 
-// Where the hero could open the quick select (his transitions, 0x2c38a4): the same tests, but for the help's hold
+// Where the hero could open the quick select (his transitions, 0x2c38a4): the same tests, but for the help's hold and the game's
+// option that has it stop the world (the byte 0x1a7bb3, on by default: the ring is then opened elsewhere)
 bool can_change() {
-    if (rd<uint8_t>(kHero + 0x123c) != 0 || rd<uint8_t>(kShipMode) != 0) return false;
+    if (rd<uint8_t>(kHero + 0x123c) == 2) return false;
     const uint8_t mode = rd<uint8_t>(kHero + 0x22b4);
     if (mode != 0 && mode != 3) return false;
     const bool free = rd<uint16_t>(kHero + 0x1d2) != 0;
