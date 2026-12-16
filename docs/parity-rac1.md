@@ -14,7 +14,7 @@ ambient occlusion, RAC1's saves found for the original's bonus.
 | 3 | Our settings in the title menu: today Display, Graphics, Controls and Language are only in the pause menu | all its pages in both menus | in the title menu's Options too | nothing (done) |
 | 4 | Leaving the game from its own menus | Exit in the main menu | Options > Exit to Desktop, in both menus | nothing (done) |
 | 5 | An Advanced page: Skip Cutscenes, Quick Select pause, three rings, Movement and Aiming choices, Buy All Ammo, Fades | yes, kept with each save; New Game asks Original or Modern | the page with Skip Cutscenes; the pause is not needed (this game's world holds still while the ring is open); kept in settings.ini | the game's code for each; their place beside the save |
-| 6 | Mouse: the wheel, next and previous weapon, the camera turned directly by the mouse, aim sensitivity | yes | the mouse is a stick; the wheel does nothing | wheel: nothing; the rest: the camera's and the quick select's code |
+| 6 | Mouse: the wheel, next and previous weapon, the camera turned directly by the mouse, aim sensitivity | yes | the mouse is a stick; the wheel (and X) next and previous weapon, bindable | the rest: the camera's and the quick select's code |
 | 7 | Enhanced graphics: sun and shadows, secondary lights, surface detail, water reflections, sun rays, grass, particles | yes | ambient occlusion only | item 1, then the engine's lights and materials |
 | 8 | Pad: vibration Low / High, the DualSense's triggers and light bar | yes | vibration Off, Low, High; nothing of the DualSense's own | nothing |
 | 9 | Sound: 5.1, 7.1, the high-precision mix | yes | stereo | the engine's share of RAC1's sound code |
