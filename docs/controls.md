@@ -38,7 +38,7 @@ the pad's buttons and sticks through the bindings.
   releases it. The mouse has rac1-native's two modes (`mouse_mode`, Mouse Mode on the page):
   - **Direct** (the default): the movement bound to the right stick turns the follow camera by an angle proportional to it,
     with no stick in between: at sensitivity 1 a pixel is 0.0025 radians (a full turn in 2500 pixels), whatever the frame rate.
-    The camera's offset is turned before its own turn, collision and aim run, so it stays out of walls as before; the
+    The camera takes the angle as the turn of a platform under him, before its collision and aim run, so it stays out of walls as before; the
     height is the stick's own spring, held where the mouse put it until the stick is used. Right turns the view right, up
     looks up (Invert Look swaps it); the game's Camera options are the stick's. Where the follow camera is not the one
     playing (the first-person view, the strafe, the menus, cutscenes, the levels' own cameras) the mouse is the right stick, as

@@ -25,6 +25,8 @@ public:
 private:
     bool stick_set_ = false;
     float stick_ = 0.0f;
+    uint32_t work_ = 0;   // (the turn lent: the camera's work block)
+    float turn_ = 0.0f;
 };
 
 }  // namespace rac2::game

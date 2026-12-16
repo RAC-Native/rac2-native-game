@@ -27,6 +27,10 @@ constexpr int16_t kFollowCamera = 0;             // the camera type
 constexpr uint32_t STICK_RY = 0x00138284;        // the right stick's up / down, -1 .. 1
 constexpr uint32_t INVERT_Y = 0x001a7ba4;        // the Camera options' up / down: 0x4281a8 takes the stick as it is at 0, else negated
 constexpr uint32_t STRAFE = 0x0018b274;          // (halfword) frames left of the strafe: the camera is then held behind him
+constexpr uint32_t CARRY_TURN = 0x00189f7c;      // the turn given to him from outside this frame (the w of 0x189f70, added to what carries
+                                                 // him): the camera takes it whole (0x423ad8, then 0x428328), where its offset
+                                                 // turned before its update would be eased back
+constexpr uint32_t WORK_CARRY = 0x1e0;           // the camera's copy of it, kept while 0x423ad8 does not write it
 constexpr uint32_t WORK_OFFSET = 0x160;          // in the camera's work block: its place from what it follows
 constexpr uint32_t WORK_STICK = 0x1c0;           // the stick's springs: +8 the pitch (-1 .. 1), +0xc its speed, +0x10 flags (2: a scripted pitch)
 constexpr float kPitchRange = 0.6982f;           // the elevation at a pitch of 1 (rac1's 0x3f32b8c2)
@@ -89,9 +93,8 @@ MouseLookScope::MouseLookScope(uint32_t cam) {
     static Test test;
     if (test.trace || test.sim != nullptr) test.frame(off, stick, yaw, pitch);
     if (yaw != 0.0f) {  // (a heading grows to the left)
-        Vec4& v = *reinterpret_cast<Vec4*>(ee_detail::g_ram + off);
-        const Vec4& up = *reinterpret_cast<const Vec4*>(ee_detail::g_ram + camera_view().axis.ee_addr());
-        vec_rotate_axis(v, v, up, -yaw);
+        turn_ = lwc1(CARRY_TURN), work_ = work;
+        swc1(CARRY_TURN, angle_add(turn_, -yaw));
     }
     const float y = lwc1(STICK_RY);
     if ((rd<uint32_t>(stick + 0x10) & 2) != 0 || std::fabs(y) > kDead) {  // a scripted pitch, or the stick's: theirs
@@ -116,6 +119,7 @@ MouseLookScope::MouseLookScope(uint32_t cam) {
 
 MouseLookScope::~MouseLookScope() {
     if (stick_set_) swc1(STICK_RY, stick_);
+    if (work_ != 0) swc1(CARRY_TURN, turn_), swc1(work_ + WORK_CARRY, turn_);
 }
 
 }  // namespace rac2::game
