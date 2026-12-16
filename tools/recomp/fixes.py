@@ -691,6 +691,64 @@ def _fades(image, seg_words, log):
     log("fades: %08x" % found[0])
 
 
+# --- the vendor's Buy All Ammo (every level and front) ----------------------------------------------------------------
+# Not a bug: Options > Advanced > Buy All Ammo (docs/graphics.md, runtime/recomp/rc_vendor.cpp). Six host calls in the vendor's
+# code (level 1's 0x3673d0, the list's making: its table of the items, its end; 0x36aa28, the list's keys; 0x369738, the purchase;
+# 0x36d0f8, the name and the price shown): what each does is there. Found by level 1's words, the immediates of the addresses
+# and the calls' targets left out; each must be there once. (what, the hook's place from the first word, the call, the words)
+_VENDOR = (
+    ("the items", 0xc, "rc::vendor_items_in(c);", (
+        0x240500E0, 0x02031821, 0x26A437A0, 0x90620000, 0x00451018, 0x00441021, 0x8C430000, 0x106000E9,)),
+    ("the list", 0x8, "rc::vendor_list_in(c);", (
+        0x55C0FFAE, 0x8FC20740, 0xDFB00010, 0xDFB10018, 0xDFB20020, 0xDFB30028, 0xDFB40030, 0xDFB50038,
+        0xDFB60040, 0xDFB70048, 0xDFBE0050, 0xDFBF0058, 0x03E00008, 0x27BD0060,)),
+    ("the keys", 0x24, "rc::vendor_keys_in(c);", (
+        0x27BDFFD0, 0x3C030023, 0xFFB00000, 0xFFB30018, 0x2470FEC0, 0xFFB10008, 0xFFB20010, 0xFFB40020,
+        0xFFBF0028, 0x8E020084, 0x144000DE, 0x0060982D, 0x3C030014, 0x0060A02D,)),
+    ("the purchase", 0x0, "rc::vendor_buy_in(c);", (
+        0x27BDFED0, 0x3C020023, 0xFFB000E0, 0x2447FEC0, 0xFFB50108, 0x0080802D, 0xFFB100E8, 0x0040A82D,
+        0xFFB200F0, 0xFFB300F8, 0x24040001, 0xFFB40100, 0xFFB60110, 0xFFB70118, 0xFFBF0120, 0x8CE30084,)),
+    ("the name", 0x14, "rc::vendor_name_in(c);", (
+        0x03A0202D, 0x0220282D, 0x0200302D, 0x0C04576A, 0x0040382D, 0x3C014389, 0x44810800, 0x340680F0,
+        0x00063438, 0x34C6F0F0, 0x3C01001B, 0xC4202CA0, 0x03A0382D, 0x3C013F00,)),
+    ("the price", 0x18, "rc::vendor_price_in(c);", (
+        0x00531021, 0x90430000, 0x00741018, 0x00521821, 0x0C0DAEEE, 0x94650088, 0x8EC30080, 0x3C058020,
+        0x3C04001A, 0x8C8479F8, 0x34A520F0, 0x007E1018, 0x00551821, 0x8C620000, 0x00531021, 0x90430000,
+        0x00741018, 0x00521821, 0x94620088, 0x0082202A,)),
+)
+
+
+def _vendor_mask(w):
+    op = w >> 26
+    if op in (2, 3):  # j, jal
+        return 0xFC000000
+    if op in (0x09, 0x0F, 0x19) or op >= 0x20:  # addiu, lui, daddiu, the loads and stores
+        return 0xFFFF0000
+    return 0xFFFFFFFF
+
+
+def _vendor(image, seg_words, log):
+    hooks = []
+    for what, off, call, sig in _VENDOR:
+        mask = [_vendor_mask(w) for w in sig]
+        want = [w & m for w, m in zip(sig, mask)]
+        found = []
+        for seg, words in seg_words:
+            for k in range(len(words) - len(sig)):
+                if words[k] & mask[0] == want[0] and all(words[k + j] & mask[j] == want[j] for j in range(1, len(sig))):
+                    found.append(seg.addr + k * 4 + off)
+        if len(found) > 1 or any(a in image.hooks for a in found):
+            raise SystemExit("fixes: the vendor's %s: %d in %s, or hooked already" % (what, len(found), image.name))
+        hooks += [(a, call) for a in found]
+    if not hooks:
+        return
+    if len(hooks) != len(_VENDOR):
+        raise SystemExit("fixes: the vendor: %d of %d places in %s" % (len(hooks), len(_VENDOR), image.name))
+    for a, call in hooks:
+        image.hooks[a] = call
+    log("vendor: %s" % ", ".join("%08x" % a for a, _ in hooks))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -711,6 +769,7 @@ def apply(image, log=print):
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _skip_scenes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _fades(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _vendor(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

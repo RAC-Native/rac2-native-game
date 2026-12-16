@@ -6,7 +6,10 @@ the later ones only when one of two words of the game's allows it (0x1a7a08's hi
 everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
 in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Fades: Original, the game's fades to black, 4 to 16
 frames with the game held; Fast, the same without those frames (`_fades` in the same file, `fades` in settings.ini,
-RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). (No pause in the quick select, which rac1-native adds:
+RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). Buy All Ammo: Off, or On, an All Ammo entry in the vendor's list,
+the one it opens on: its price is all the ammo the listed weapons lack, and one press of Cross buys it, or as much as the bolts pay
+for in the list's order (`runtime/recomp/rc_vendor.cpp`, hooked by `_vendor` in the same file; `vendor_buy_all` in settings.ini,
+RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). (No pause in the quick select, which rac1-native adds:
 this game's world holds still while the ring is open already.) Exit to Desktop is the last. All of them are in the title
 menu's Options too, before Vibration and Subtitles.)
 

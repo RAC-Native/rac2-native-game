@@ -22,6 +22,8 @@ void set_view_fov(float scale);
 void set_skip_scenes(bool always);
 // Options > Advanced > Fades: Fast, the fades to black without their frames. Off: the game's.
 void set_fast_fades(bool fast);
+// Options > Advanced > Buy All Ammo: the vendor opens on an entry that buys all the ammo missing (rc_vendor.cpp)
+void set_vendor_buy_all(bool on);
 // How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
 // elements are anchored to, centred in the picture and never wider than it (0 or 4:3: the original, in the 4:3 middle;
 // a huge value: the picture's whole width).

@@ -107,6 +107,8 @@ struct Settings {
     int skip_cutscenes = 0;
     // Options > Advanced > Fades: 0 Original, 1 Fast (the fades to black without their frames)
     int fades = 0;
+    // Options > Advanced > Buy All Ammo: the vendor's entry that buys all the ammo missing
+    int vendor_buy_all = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
