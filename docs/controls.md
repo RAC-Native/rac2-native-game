@@ -4,6 +4,31 @@ How the PC's devices press the PS2 pad the game reads, and the Options > PC Cont
 rac1-native's input (its `docs/input.md`, `src/host/host_input.*`, `src/game/enhance/controls.cpp`) on SDL3. The game
 still reads a DualShock 2 (`runtime/recomp/rc_pad.h`); only how its state is made changes.
 
+## Optional pause layout
+
+Set `RAC2_PAUSE_SECTIONS=1` before launch to try the new pause pages. Unset it or use `0` for the existing menus.
+The title screen and the game's own Camera and Sound screens retain their original presentation. The original vibration switch and Quick Select pause
+are still available under **Classic pad**. The host settings retain the same files, keys and effects.
+
+Under **Options > Controls**, use left or right on **Section** to choose Controller, Style, Buttons, Mouse or Feedback.
+Cross on Section advances to the next group. Up and down move through the rows and wrap. Triangle returns to Options.
+Start resumes play. On the keyboard use the arrows, Space, E and Escape with the default bindings.
+
+- Controller uses the existing pad chooser. Cross waits for the next controller press.
+- Style shows Third Person and Modern in fixed positions. Use L1 / R1 (Q / left Shift) or left / right on the style
+  row to switch. The highlighted tab is the active profile. The shared control library supplies its visible settings.
+- Buttons starts with the device to edit. Cross on a binding starts assignment. Reset affects the selected device.
+- Mouse includes inversion, mouse look, mode, sensitivity, movement keys and camera keys.
+- Feedback contains rumble strength and, with a DualSense, Adaptive Triggers.
+
+Outside Style, L1 / R1 cycle Controls sections. On other host pages they move by eight rows. For lists longer than
+eight rows the title shows the current position and the directions with additional rows. Use left and right for
+Display, Graphics, Language and Gameplay settings. The existing Cross behaviour is unchanged.
+
+For a headless check also set `RAC2_GRAPHICS_PAGE=1` and `RAC2_WARP=1`. Start a new game, press Start at vsync
+3600, move down five times, press Cross, then move down three times and press Cross. See [verification](verify.md)
+for comparing behaviour with the host menus disabled.
+
 ## How the pad's state is made (`src/host/controls.*`, `main.cpp` `Input`)
 
 Once a host frame, `Input::sample` reads every device into a `controls::HostState`, then `controls::compute` turns it into

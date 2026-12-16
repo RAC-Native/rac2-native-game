@@ -31,8 +31,18 @@
 #define RAC2_RUNTIME_RECOMP_RC_MENU_H
 
 #include <string>
+#include <vector>
 
 namespace rac2::rc {
+
+enum class Section { Controller, Style, Buttons, Mouse, Feedback, Count };
+struct MenuPage;
+struct PauseRow {
+    const MenuPage* source;
+    int index;
+    std::string name, value, help;
+    bool second_tab = false;
+};
 
 struct MenuPage {
     const char* entry;  // the Options entry's name and the page's title
@@ -49,6 +59,8 @@ struct MenuPage {
     int notes = 0;
     // (the game thread; optional) the page opened from the Options list
     void (*opened)(void* user) = nullptr;
+    // The Controls page can also supply one section at a time for the pause widget.
+    void (*section)(const MenuPage&, Section, int language, std::vector<PauseRow>&) = nullptr;
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.

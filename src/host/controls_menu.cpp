@@ -71,6 +71,38 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
     page_.step = &ControlsMenu::step_fn;
     page_.count = &ControlsMenu::count_fn;
     page_.user = this;
+    page_.section = [](const rc::MenuPage& page, rc::Section section, int language, std::vector<rc::PauseRow>& out) {
+        using rc::Section;
+        auto& menu = *static_cast<ControlsMenu*>(page.user);
+        std::lock_guard<std::mutex> lock(menu.m_);
+        const auto lang = static_cast<rcl::Lang>(language);
+        const auto rows = menu.layout();
+        for (size_t j = 0; j < rows.size(); ++j) {
+            const int i = rows[j];
+            Section group = Section::Buttons;
+            if (i == kControllerRow) group = Section::Controller;
+            if (i >= kInvertRow && i < kResetRow) group = Section::Mouse;
+            if (i >= kStyleRow)
+                group = i == kStyleRow + static_cast<int>(rcl::Row::kAdaptiveTriggers) ? Section::Feedback : Section::Style;
+            if (group != section) continue;
+            rc::PauseRow line{&page, static_cast<int>(j), {}, {}, {}};
+            if (i >= kStyleRow) {
+                const auto row = static_cast<rcl::Row>(i - kStyleRow);
+                line.name = rcl::row_name(row, lang);
+                line.value = rcl::row_value(row, menu.shown_.control, lang);
+                line.help = rcl::row_help(row, lang);
+                if (row == rcl::Row::kStyle) {
+                    auto other = rcl::step(row, menu.shown_.control, 1, game_rows(menu.shown_.dualsense));
+                    line.name = rcl::row_value(row, other, lang);
+                    line.second_tab = menu.shown_.control.style == rcl::Style::kModern;
+                    if (!line.second_tab) std::swap(line.name, line.value);
+                }
+            } else {
+                menu.row(i, line.name, line.value);
+            }
+            out.push_back(std::move(line));
+        }
+    };
     styles_path_ = (std::filesystem::path(path_).parent_path() / "control_styles.txt").string();
     {
         std::ifstream f(styles_path_);

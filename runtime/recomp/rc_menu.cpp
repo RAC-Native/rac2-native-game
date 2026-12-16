@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
+#include "rc_pause_text.h"
 
 namespace rac2::rc {
 
@@ -69,6 +71,7 @@ struct Title {
     uint32_t icons[4] = {};  // the game's table's
     int count = 0, top = 0;
 } g_title;
+bool g_sections = false;
 bool g_title_pages = false;  // our pages were made last for the title's (their parent)
 
 // our pages: the selected row and the first shown; the widget's hooks running the original
@@ -80,13 +83,35 @@ uint32_t r32(uint32_t a) { return rd<uint32_t>(a); }
 void w32(uint32_t a, uint32_t v) { wr<uint32_t>(a, v); }
 uint32_t arg(const Ctx& c, int r) { return c.r32(r); }
 
+// Latin-1 letters in the game's one-byte font, indexed by the second UTF-8 byte.
+std::string glyphs(const std::string& text) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned char ch = text[i];
+        if (ch == 0xc3 && i + 1 < text.size()) {
+            ch = static_cast<unsigned char>(text[++i]);
+            if (ch >= 0xa0 && ch <= 0xbc) {
+                constexpr unsigned char accents[] = {
+                    0x85, 0x84, 0x86, 'a', 0x87, 'a', 'a', 0xab,
+                    0x8d, 0x8c, 0x8e, 0x8f, 0x95, 0x94, 0x96, 0x97,
+                    'd', 0xa9, 0x9d, 0x9c, 0x9e, 'o', 0x9f, '/',
+                    'o', 0xa5, 0xa4, 0xa6, 0xa7};
+                ch = accents[ch - 0xa0];
+            } else ch = ch == 0x9f ? 0xac : '?';
+        } else if (ch >= 0x7f) ch = '?';
+        out.push_back(static_cast<char>(ch));
+    }
+    return out;
+}
+
 // a string into its slot (the game's font: ASCII and the pad's buttons, 0x10 .. 0x17; no more than the slot holds)
-uint32_t put(Slot s, const std::string& text) {
+uint32_t put(Slot s, const std::string& input) {
+    const auto text = g_sections && !g_title_pages ? glyphs(input) : input;
     const uint32_t at = kStrings + s * kStringSize;
     uint32_t n = 0;
     for (; n < text.size() && n < kStringSize - 1; ++n) {
         const unsigned char ch = static_cast<unsigned char>(text[n]);
-        wr<uint8_t>(at + n, (ch >= 0x20 && ch < 0x7f) || (ch >= 0x10 && ch < 0x18) ? ch : '?');
+        wr<uint8_t>(at + n, (ch >= 0x20 && ch < (g_sections && !g_title_pages ? 0xb1 : 0x7f)) || (ch >= 0x10 && ch < 0x18) ? ch : '?');
     }
     wr<uint8_t>(at + n, 0);
     return at;
@@ -156,6 +181,148 @@ void sound(Ctx& c, uint32_t snd, uint32_t which) {
     call(c, snd);
 }
 
+// The complete host menu installed by GraphicsMenu::attach. Standalone pages and the title keep the stock widget.
+enum Page { Display, Graphics, Controls, Language, Gameplay, Exit, PageCount };
+constexpr int kVisible = 8;
+constexpr uint32_t kClassicPad = 0x7e20, kClassicPadHelp = 0x7e21;
+constexpr uint32_t kL1 = 4, kR1 = 8;
+
+bool redesigned() { return g_sections && !g_title_pages; }
+
+struct Pause {
+    Section section = Section::Controller;
+    std::vector<PauseRow> lines;
+    uint32_t draw = 0, measure = 0;
+    bool tabs() const { return g_cur == Controls && section == Section::Style; }
+    void refresh() {
+        lines.clear();
+        auto append = [&](int p) {
+            const MenuPage* page = g_pages[p];
+            const int count = selectable(page);
+            for (int i = 0; i < count; ++i) {
+                PauseRow line{page, i, {}, {}, {}};
+                page->row(page->user, i, line.name, line.value);
+                if (p == Display) {
+                    const int target = line.name == "Vibration" ? Controls : line.name == "Game Speed" ? Gameplay : Display;
+                    if (target != g_cur) continue;
+                }
+                lines.push_back(std::move(line));
+            }
+        };
+        if (g_cur == Controls) {
+            lines.push_back({nullptr, 0, "Section", section_name(section), {}});
+            if (section == Section::Feedback) append(Display);
+            g_page->section(*g_page, section, language(), lines);
+        } else {
+            append(g_cur);
+            if (g_cur == Gameplay) append(Display);
+        }
+        for (auto& line : lines) localize(line);
+        int& sel = g_sels[g_cur];
+        sel = std::clamp(sel, 0, static_cast<int>(lines.size()) - 1);
+        int& top = g_tops[g_cur];
+        top = std::clamp(top, std::max(0, sel - kVisible + 1), std::min(sel, std::max(0, static_cast<int>(lines.size()) - kVisible)));
+    }
+    void update(Ctx& c, uint32_t pad, uint32_t snd) {
+        refresh();
+        int& sel = g_sels[g_cur];
+        int n = static_cast<int>(lines.size());
+        const bool shoulder = (pad & (kL1 | kR1)) != 0;
+        if (pad & (kUp | kDown)) {
+            sel = (sel + ((pad & kUp) ? n - 1 : 1)) % n;
+            sound(c, snd, 3);
+        } else if (shoulder || (pad & (kCross | kRight | kLeft))) {
+            int dir = (pad & (kLeft | kL1)) ? -1 : (pad & (kRight | kR1)) ? 1 : 0;
+            if (g_cur == Controls && (shoulder ? !tabs() : sel == 0)) {
+                const int count = static_cast<int>(Section::Count);
+                section = static_cast<Section>((static_cast<int>(section) + (dir < 0 ? count - 1 : 1)) % count);
+                sel = g_tops[g_cur] = 0;
+            } else if (shoulder && !tabs()) {
+                sel = std::clamp(sel + dir * kVisible, 0, n - 1);
+            } else {
+                if (shoulder) sel = 1;
+                const auto& line = lines[sel];
+                line.source->step(line.source->user, line.index, dir);
+            }
+            sound(c, snd, 4);
+        }
+    }
+} g_pause;
+
+// Camera's second centred label and its width function, from this overlay's own calls.
+// Same offsets in all 27 levels. Do not patch the code or the shared glyph data.
+uint32_t jal(uint32_t pc) {
+    const auto word = r32(pc);
+    return word >> 26 == 3 ? (word & 0x03ffffffu) << 2 : 0;
+}
+
+void draw_pause(const Ctx& source) {
+    const int sel = g_sels[g_cur], top = g_tops[g_cur], n = static_cast<int>(g_pause.lines.size());
+    const uint32_t bright = arg(source, 20), normal = 0x789f9f9f, ice = 0x80d4bc80;
+    auto width = [&](const std::string& str) {
+        Ctx c = source;
+        c.set32(4, put(kSlotPage, str));
+        c.set32(5, -1);
+        call(c, g_pause.measure);
+        return static_cast<int>(arg(c, 2));
+    };
+    auto label = [&](int x, int y, uint32_t color, const std::string& str) {
+        Ctx c = source;
+        c.set32(4, x);
+        c.set32(5, y);
+        c.set32(6, static_cast<int32_t>(color));
+        c.set32(7, put(kSlotPage, str));
+        c.set32(8, -1);
+        call(c, g_pause.draw);
+    };
+    auto fit = [&](std::string str, int space) {
+        if (width(str) <= space) return str;
+        while (!str.empty() && width(str + "..") > space) str.pop_back();
+        return str + "..";
+    };
+    // Two hint lines normally fit. Give long engine descriptions a third line by
+    // tightening just that list, never changing which item is selected.
+    std::vector<std::string> help;
+    std::string rest = g_pause.lines[sel].help;
+    while (width(rest) > 354 && help.size() < 2) {
+        size_t split = rest.find(' '), best = 0;
+        while (split != std::string::npos && width(rest.substr(0, split)) <= 354) {
+            best = split;
+            split = rest.find(' ', split + 1);
+        }
+        if (!best) break;
+        help.push_back(rest.substr(0, best));
+        rest.erase(0, best + 1);
+    }
+    help.push_back(fit(rest, 354));
+    const bool tight = help.size() == 3;
+    const int pitch = n <= 5 ? 23 : n <= 7 ? 18 : tight ? 15 : 16;
+    const int start = (tight ? 100 : 102) + ((tight ? 105 : 112) - (std::min(n, kVisible) - 1) * pitch) / 2;
+    for (int i = top; i < std::min(top + kVisible, n); ++i) {
+        const auto& line = g_pause.lines[i];
+        const int y = start + (i - top) * pitch;
+        const auto color = i == sel ? bright : normal;
+        if (i == sel) label(76, y, bright, ">");
+        if (g_pause.tabs() && i == 1) {
+            label(105, y, color, "L1");
+            label(199, y, line.second_tab ? normal : bright, line.name);
+            label(347, y, line.second_tab ? bright : normal, line.value);
+            label(416, y, color, "R1");
+            label(line.second_tab ? 306 : 122, y, ice, ">");
+            continue;
+        }
+        auto name = fit(line.name, 226);
+        auto value = fit(line.value, 332 - width(name));
+        label(90 + width(name) / 2, y, color, name);
+        label(429 - width(value) / 2, y, i == sel ? bright : ice, value);
+    }
+    int y = tight ? 220 : help.size() == 2 ? 232 : 240;
+    for (const auto& text : help) {
+        label(256, y, ice, text);
+        y += tight ? 15 : 16;
+    }
+}
+
 }  // namespace
 
 void menu_set_page(const MenuPage* page) { menu_set_pages(&page, page != nullptr ? 1 : 0); }
@@ -163,6 +330,8 @@ void menu_set_page(const MenuPage* page) { menu_set_pages(&page, page != nullptr
 void menu_set_pages(const MenuPage* const* pages, int n) {
     g_count = std::clamp(n, 0, kMaxPages);
     for (int p = 0; p < g_count; ++p) g_pages[p] = pages[p];
+    const char* enable = std::getenv("RAC2_PAUSE_SECTIONS");
+    g_sections = enable && std::strcmp(enable, "1") == 0 && n == PageCount && g_pages[Controls]->section;
     g_cur = 0;
     g_page = g_count > 0 ? g_pages[0] : nullptr;
 }
@@ -173,7 +342,13 @@ bool menu_text(Ctx& c) {
     if (g_count == 0) return false;
     const uint32_t id = arg(c, 4);
     uint32_t at = 0;
-    if (g_in_draw) {
+    if (redesigned() && id == kClassicPad) at = put(kSlotEntry, tr("Classic pad"));
+    if (redesigned() && id == kClassicPadHelp) at = put(kSlotHelp, tr("Vibration and Quick Select pause."));
+    if (g_in_draw && g_pause.draw) {
+        // s5 is the local sprintf format. An empty format suppresses all four original lines,
+        // including the first one whose draw has no separate hook.
+        if (id == kCameraRows[0]) c.set32(21, put(kSlotName, ""));
+    } else if (g_in_draw) {
         const uint32_t* row = std::find(std::begin(kCameraRows), std::end(kCameraRows), id);
         std::string name, value;
         if (row != std::end(kCameraRows)) {  // a Camera row's name: our row's
@@ -187,8 +362,8 @@ bool menu_text(Ctx& c) {
         }
     }
     for (int p = 0; p < g_count; ++p) {
-        if (id == text_entry(p)) at = put(kSlotEntry, g_pages[p]->entry);
-        if (id == text_help(p)) at = put(kSlotHelp, g_pages[p]->help);
+        if (id == text_entry(p)) at = put(kSlotEntry, redesigned() ? tr(g_pages[p]->entry) : g_pages[p]->entry);
+        if (id == text_help(p)) at = put(kSlotHelp, redesigned() ? page_help(p) : g_pages[p]->help);
     }
     if (at == 0) return false;
     c.set32(2, static_cast<int32_t>(at));
@@ -223,6 +398,21 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
             w.entry[e][4] = 0;
             w.entry_help[e] = text_help(p);
             w.entry_icon[e] = w.entry_icon[kCamera];
+        }
+    }
+    if (g_sections) {
+        // Keep Camera at its original index. Move the classic pad beside it, and put desktop exit last.
+        w.entry[3][1] = kClassicPad;
+        w.entry_help[3] = kClassicPadHelp;
+        w.entry_icon[8] = w.entry_icon[3];
+        w.entry_icon[11] = w.entry_icon[13];
+        constexpr int order[] = {0, 1, 2, 8, 4, 5, 3, 6, 7, 9, 10, 12, 13, 11};
+        static_assert(std::size(order) == kEntriesMax);
+        const Window old = w;
+        for (int i = 0; i < kEntriesMax; ++i) {
+            std::copy_n(old.entry[order[i]], 5, w.entry[i]);
+            w.entry_help[i] = old.entry_help[order[i]];
+            w.entry_icon[i] = old.entry_icon[order[i]];
         }
     }
     pages_make(w.entry[kCamera][3], 0);
@@ -278,6 +468,11 @@ bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
     g_in_update = true;
     call(c, self);
     g_in_update = false;
+    if (redesigned()) {
+        g_pause.update(c, pad, snd);
+        c.set32(2, static_cast<int32_t>((pad >> 6) & 1));
+        return true;
+    }
     int& g_sel = g_sels[g_cur];
     int& g_top = g_tops[g_cur];
     const int n = selectable(g_page);
@@ -300,17 +495,37 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     const uint32_t widget = arg(c, 4);
     // the widget's draw with our title, our selection among the rows shown, our rows' texts (menu_text)
     const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0);
-    const int n = selectable(g_page);
-    int& g_sel = g_sels[g_cur];
-    int& g_top = g_tops[g_cur];
-    g_sel = std::min(g_sel, n - 1);
-    g_top = std::clamp(g_top, std::max(g_sel - kPageRows + 1, 0), g_sel);
-    w32(widget + 0x2a8, static_cast<uint32_t>(g_sel - g_top));
-    w32(widget + 0x1e0, put(kSlotEntry, g_page->entry));
+    if (redesigned()) {
+        g_pause.refresh();
+        g_pause.draw = jal(self + 0x180);
+        g_pause.measure = g_pause.draw ? jal(g_pause.draw + 0x34) : 0;
+        if (!g_pause.measure) g_pause.draw = 0;
+        w32(widget + 0x2a8, 0);
+    } else {
+        const int n = selectable(g_page);
+        int& g_sel = g_sels[g_cur];
+        int& g_top = g_tops[g_cur];
+        g_sel = std::min(g_sel, n - 1);
+        g_top = std::clamp(g_top, std::max(g_sel - kPageRows + 1, 0), g_sel);
+        w32(widget + 0x2a8, static_cast<uint32_t>(g_sel - g_top));
+    }
+    std::string heading = g_page->entry;
+    if (redesigned()) {
+        heading = tr(heading);
+        if (g_pause.lines.size() > kVisible) {
+            const int top = g_tops[g_cur], count = static_cast<int>(g_pause.lines.size());
+            heading += "  ";
+            if (top) heading += "< ";
+            heading += std::to_string(g_sels[g_cur] + 1) + "/" + std::to_string(count);
+            if (top + kVisible < count) heading += " >";
+        }
+    }
+    w32(widget + 0x1e0, put(kSlotEntry, heading));
     g_in_draw = true;
     g_draw_row = -1;
     call(c, self);
     g_in_draw = false;
+    g_pause.draw = 0;
     w32(widget + 0x2a8, sel);
     w32(widget + 0x1e0, title);
     return true;
@@ -322,6 +537,10 @@ void menu_wide_row(Ctx& c) {
 }
 
 void menu_row(Ctx& c, int k) {
+    if (g_in_draw && g_pause.draw) {
+        if (k == 1) draw_pause(c);
+        return;
+    }
     if (g_in_draw && g_tops[g_cur] + k >= rows(g_page)) wr<uint8_t>(arg(c, 7), 0);  // (our row past the page's: empty)
 }
 

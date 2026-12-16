@@ -1,5 +1,10 @@
 # Options > Display and Options > Graphics
 
+With the [optional pause layout](controls.md#optional-pause-layout), **Display** shows up to eight rows. Vibration
+moves to Controls > Feedback and Game Speed to Gameplay, alongside the existing Advanced settings including Quick
+Select Rings. Graphics still exposes its extra rows only in Enhanced mode. Exit to Desktop follows Quit Game and
+still requires confirmation.
+
 (The pause menu's other pages of ours: PC Controls, docs/controls.md, and Language, docs/languages.md. Advanced, how the game plays,
 holds Skip Cutscenes: Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
 the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
