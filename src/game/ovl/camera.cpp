@@ -11,6 +11,7 @@
 // place), never inside a body. Then the ports: an adapter per function (the original's argument registers in, what its
 // caller reads back out), registered over every image's copy.
 #include "game/camera/cameras.h"
+#include "game/control_style.h"
 #include "game/hero/hero.h"
 #include "game/image_table.h"
 #include "game/level/level_data.h"
@@ -947,6 +948,7 @@ void camera_update() {
         camera_view().rows.r2.copy_from_ee(camera_at(cam).rows[2].ee_addr());
     }
     update_override();
+    control_style_view();  // (ours: the Modern style's aim; nothing in the original's Third Person)
     if (view && !update_view_kept()) update_angles();
     camera_shake(camera_view().shake.ee_addr(), 0);
     camera_shake(camera_view().f_166df0.ee_addr(), 1);

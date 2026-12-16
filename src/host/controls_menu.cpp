@@ -1,6 +1,8 @@
 // See controls_menu.h.
 #include "host/controls_menu.h"
 
+#include "game/control_style.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -25,6 +27,15 @@ constexpr int kKeyMoveRow = kSensitivityRow + 1;    // Key sensitivity: the left
 constexpr int kKeyCameraRow = kKeyMoveRow + 1;     // the right stick's (the camera)
 constexpr int kResetRow = kKeyCameraRow + 1;
 constexpr int kRows = kResetRow + 1;
+// the control style's rows (rac::control's, from here on by its Row), shown after Controller
+constexpr int kStyleRow = kRows;
+namespace rcl = rac::control;
+// what RAC2 has: its own controls and Modern; its vibration is Options > Graphics' row, its movement its own
+rcl::GameRows game_rows(bool dualsense) {
+    rcl::GameRows g;
+    g.dualsense = dualsense;
+    return g;
+}
 
 // Mouse Sensitivity's steps (rac1-native's 0.25 .. 4)
 constexpr float kSensitivities[] = {0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f};
@@ -58,7 +69,18 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
     page_.rows = kRows;
     page_.row = &ControlsMenu::row_fn;
     page_.step = &ControlsMenu::step_fn;
+    page_.count = &ControlsMenu::count_fn;
     page_.user = this;
+    styles_path_ = (std::filesystem::path(path_).parent_path() / "control_styles.txt").string();
+    {
+        std::ifstream f(styles_path_);
+        std::stringstream ss;
+        if (f) ss << f.rdbuf();
+        styles_.load(ss.str());
+    }
+    styles_saved_ = styles_.revision();
+    shown_.control = styles_.get(1);
+    game::control_style_set(styles_.get(1));
 #if RAC2_PAD_CHOOSE
     pads_path_ = (std::filesystem::path(path_).parent_path() / "pads.txt").string();
     std::ifstream f(pads_path_);
@@ -72,7 +94,25 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
 void ControlsMenu::row_fn(void* self, int i, std::string& name, std::string& value) {
     auto* m = static_cast<ControlsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    m->row(i, name, value);
+    const std::vector<int> rows = m->layout();
+    if (i >= 0 && i < static_cast<int>(rows.size())) m->row(rows[static_cast<size_t>(i)], name, value);
+    else name.clear(), value.clear();
+}
+
+int ControlsMenu::count_fn(void* self) {
+    auto* m = static_cast<ControlsMenu*>(self);
+    std::lock_guard<std::mutex> lock(m->m_);
+    return static_cast<int>(m->layout().size());
+}
+
+std::vector<int> ControlsMenu::layout() const {
+    std::vector<int> rows = {kDeviceRow, kControllerRow};
+    for (int r = 0; r < static_cast<int>(rcl::Row::kCount); ++r) {
+        const rcl::Row row = static_cast<rcl::Row>(r);
+        if (row != rcl::Row::kVibration && rcl::shown(row, shown_.control, game_rows(shown_.dualsense))) rows.push_back(kStyleRow + r);
+    }
+    for (int i = kFirstRemap; i < kRows; ++i) rows.push_back(i);
+    return rows;
 }
 
 void ControlsMenu::row(int i, std::string& name, std::string& value) const {
@@ -86,6 +126,10 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
     } else if (i == kControllerRow) {
         name = "Controller";
         value = s.controller;
+    } else if (i >= kStyleRow) {
+        const rcl::Row r = static_cast<rcl::Row>(i - kStyleRow);
+        name = rcl::row_name(r, rcl::Lang::kEn);
+        value = rcl::row_value(r, s.control, rcl::Lang::kEn);
     } else if (i >= kFirstRemap && i < kInvertRow) {
         const int r = i - kFirstRemap;
         name = controls::remap_row(r).name;
@@ -126,11 +170,15 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
 void ControlsMenu::step_fn(void* self, int i, int dir) {
     auto* m = static_cast<ControlsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
+    const std::vector<int> rows = m->layout();
+    if (i < 0 || i >= static_cast<int>(rows.size())) return;
+    i = rows[static_cast<size_t>(i)];
     m->steps_.push_back({i, dir});
     // (the simple rows shown at once; the settings' own at frame)
     Shown& s = m->shown_;
     s.message.clear();
-    if (i == kDeviceRow) s.device = s.device == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
+    if (i >= kStyleRow) s.control = rcl::step(static_cast<rcl::Row>(i - kStyleRow), s.control, dir, game_rows(s.dualsense));
+    else if (i == kDeviceRow) s.device = s.device == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
     else if (i == kInvertRow) s.bindings.invert_look_y = !s.bindings.invert_look_y;
     else if (i == kMouseLookRow) s.bindings.mouse_look = !s.bindings.mouse_look;
     else if (i == kMouseModeRow) s.bindings.mouse_direct = !s.bindings.mouse_direct;
@@ -155,7 +203,9 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     bool changed = false;
     for (const Step& st : steps) {
         message_.clear();
-        if (st.row == kDeviceRow) {
+        if (st.row >= kStyleRow) {
+            styles_.set(1, rcl::step(static_cast<rcl::Row>(st.row - kStyleRow), styles_.get(1), st.dir, game_rows(dualsense_)));
+        } else if (st.row == kDeviceRow) {
             remap_.cancel();
             device_ = device_ == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
         } else if (st.row == kControllerRow) {
@@ -188,6 +238,13 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
         } else if (st.row >= kFirstRemap && st.row < kInvertRow && st.dir == 0) {
             remap_.begin(st.row - kFirstRemap, device_);
         }
+    }
+    if (styles_.revision() != styles_saved_) {
+        styles_saved_ = styles_.revision();
+        game::control_style_set(styles_.get(1));
+        std::ofstream f(styles_path_);
+        f << styles_.save();
+        if (!f) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
     }
     const bool idle = remap_.frame(bindings_, hs, dt_ms);
     std::vector<int> swapped;
@@ -224,6 +281,8 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     std::lock_guard<std::mutex> lock(m_);
     if (steps_.empty()) {  // (a step since: its own view until the next frame)
         shown_.bindings = bindings_;
+        shown_.control = styles_.get(1);
+        shown_.dualsense = dualsense_;
         shown_.device = device_;
         shown_.waiting_row = remap_.waiting() ? remap_.row() : -1;
         shown_.waiting_step = remap_.step();
