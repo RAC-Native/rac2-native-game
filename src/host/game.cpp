@@ -1,4 +1,5 @@
 // See game.h.
+#include "game/control_style.h"
 #include "host/behav_trace.h"
 #include "host/game.h"
 #include "host/progress.h"
@@ -110,6 +111,7 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     rc::game_register();
     rc::pad_register();
     game::ports_register();
+    game::control_style_install();  // (the Modern style's triggers; nothing in Third Person)
     rc::iop_start(&iso, iso_path.c_str());
     rc::hw_install();
     rc::gpu_install();

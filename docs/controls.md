@@ -109,6 +109,7 @@ the pad's picture, stays where it is. The page has these rows:
   and the next pad pressed is chosen (that press does not reach the game). A chosen pad that is unplugged shows "(not
   connected)" and the other pads play until it is back. Kept in `pads.txt` beside controls.txt. Needs an engine with the
   chooser (`__has_include`): with an older one the row shows Auto and every pad plays, as before.
+- **Control Style** (2026-12-16) and, with Modern, its settings: "The control style" below.
 - **One row per button**: Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, then the D-pad, the Left
   Stick and the Right Stick.
 - **Invert Look**, **Mouse Look**, **Mouse Sensitivity** (x0.25 to x4).
@@ -127,10 +128,59 @@ comes in 5 seconds, it gives up.
 `rac2-boot` shows the page with `RAC2_GRAPHICS_PAGE=1`, with no devices: a rebinding there times out. It uses the file
 `RAC2_CONTROLS_FILE` names, or the player's.
 
+## The control style: Third Person and Modern (`src/game/control_style.*`)
+
+The movement and aiming styles every game of the series offers (rac-engine docs/control-styles.md, `rac::control`), here on
+Options > PC Controls. **Third Person**, the default, is the original game's own controls: nothing of ours runs.
+
+**Modern**, with a weapon in hand (the wrench, the gadgets and the vehicles keep their own controls):
+
+- **L2 held** aims: the view over the shoulder (or centred), the right stick (or the mouse) turns the aim, Ratchet faces it and
+  strafes. With the wrench out, L2 first takes out the weapon chosen, as Circle does.
+- **R2** fires (the game's Circle, which still does), aiming or not. The shots of the aim go to the screen's centre, with no
+  auto-aim; without L2 the game aims by itself as it always did.
+- On the keyboard and mouse the defaults fit it as they are: the right button is L2, the left one Circle.
+
+The rows (a row that does nothing with the others' values is not shown):
+
+| Row | Values |
+|---|---|
+| Control Style | Third Person, Modern |
+| Aim View | Shoulder, Centred (the follow camera's distance, behind him) |
+| Aim Distance | 2.5 to 6, how far behind (Shoulder) |
+| Aim Side Offset | 0 to 1.2, how far to the right (Shoulder) |
+| Aim Speed H, Aim Speed V | x0.25 to x2.00; right turns right, up or down is the Camera options' own choice (as in the game's first-person aim) |
+| Trigger Fire | Off: R2 does nothing with a weapon out |
+| Aim in Fixed Cameras | On: L2 aims where the level fixes the camera too |
+| Adaptive Triggers | only with a DualSense in use: L2 resists lightly, R2 by the weapon's kind |
+
+They are kept per player in `control_styles.txt` beside controls.txt (`rac::control::Profiles`; the game has one player). RAC2
+writes nothing beside its saves, so the block a save can carry (`save_block`) is not written yet.
+
+How it is done, with no recompiled function changed and nothing written while the style is Third Person:
+
+- `camera_update`'s port calls `control_style_view` once the game's view is copied from its camera, before the angles, the
+  shakes and the ground check are made of it. The aim is the engine's (`rac::control::Aim`); the view is put on it, its
+  offset cut short by the game's own segment test (`segment_collide_v`, flags 0x12 as the camera's ground check). The
+  follow camera underneath is kept behind the aim, so that the view stays where the player looks when L2 is let go.
+- The strafe counter (0x18b274) is kept up: the game's own strafe animations and speeds. That turns him only while he walks, so
+  his heading (0x189eb8) and the one he turns to (0x189fb0, 0x189fc0) are given the aim's too, as the first-person aim does.
+- The shots: the weapon in hand is updated by the hero's update (0x2b29a8) through its moby's +0x64. At a weapon's first aim that
+  function is replaced in the dispatch's table (`rc::register_override`, at run time: nothing to recompile) by one that sets the
+  game's first-person aim flag (0x18b320) around it. With the flag a weapon has no auto-aim, casts its own ray through the
+  screen's centre (0x375d50) and draws its own reticle; for those that show none the same one is asked (0x2d08a0), except the
+  weapons that put a mark on the ground. The firing hand's frame (0x18a550, 0x18a580, 0x18a590) is turned to the same point
+  first, for the weapons that read that. The Pulse Rifle runs without the flag (it would zoom), its shot turned the same way. The
+  Lava Gun's stream leaves along the gun itself, so the gun's frame is turned to the aim for its update.
+- The triggers are taken by the pad's filter (`rc::pad_set_filter`), in play only: a pause or a menu gets L2 and R2.
+
+Not aimed (the strafe as it was): a wall or a small planet where he is not upright, and the states in which the game refuses
+its own first-person aim. `RAC2_CONTROL_LOG=1` says on stderr when the aim starts and ends, and why it does not.
+
 ## Not done (rac1-native has them)
 
 - The mouse's Direct mode and the aim sensitivity (they need the game's camera code).
 - The wheel, and the next / previous weapon actions.
 - A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
-- The vibration's own events and the DualSense's adaptive triggers and light bar (Advanced options). The game's own vibration
+- The vibration's own events and the DualSense's light bar (Advanced options). The game's own vibration
   (Display > Vibration) goes to the pad last used.

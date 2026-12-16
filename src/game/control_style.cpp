@@ -1,0 +1,419 @@
+// See control_style.h. The addresses are level 1's, all in the hero's block (image_table.h's debug_pos, the same layout and
+// place in every image) or the resident data (the pad, the Camera options): every level's.
+#include "game/control_style.h"
+
+#include "game/camera/cameras.h"
+#include "game/hero/hero.h"
+#include "game/image_table.h"
+#include "game/ovl/camera_port.h"
+#include "game/ovl/ovl_common.h"
+
+#include <rac/control/aim.h>
+#include <rac/control/remap.h>
+#include <rac/control/shot.h>
+#include <runtime/recomp/rc_kernel.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <vector>
+
+namespace rac2::game {
+
+namespace {
+
+namespace rcl = rac::control;
+using rcl::Vec3;
+
+// --- the game's memory ---------------------------------------------------------------------------------------------------
+constexpr uint32_t STICK_RX = 0x00138280, STICK_RY = 0x00138284;      // the right stick, -1 .. 1 (down positive)
+constexpr uint32_t INVERT_Y = 0x001a7ba4;       // the Camera options' up / down inversion (1: the stick up looks up; 0x2ca928 reads it)
+constexpr uint32_t SHOT_MATRIX = 0x0018a550;    // the firing hand's frame (0x2b0318 copies the hero's): 3 rows
+constexpr uint32_t SHOT_DIRECTION = 0x0018a580; // its forward: the shots' direction
+constexpr uint32_t SHOT_ANGLES = 0x0018a590;    // +4 its pitch (up positive), +8 its yaw: the auto-aim's cone
+constexpr uint32_t AUTO_TARGET = 0x0018aa18, NEAR_TARGET = 0x0018b270;  // the mobys the shots are turned to
+constexpr uint32_t WEAPON_MOBY = 0x0018b040, WEAPON = 0x0018b068;      // the item in hand: its moby, its number
+constexpr uint32_t WEAPON_CHOSEN = 0x001a7398;  // the weapon chosen (Circle takes it out over the wrench, 0x2b1d68)
+constexpr uint32_t WEAPON_ASKED = 0x0018c0e8;   // an item asked into his hand (the quick select's, 0x2b1d68)
+constexpr uint32_t STRAFE = 0x0018b274;         // (halfword) frames left of the strafe (0x2b4070: L2 / R2 held keep it at 1)
+constexpr uint32_t TURN_FORWARD = 0x00189fb0, TURN_YAW = 0x00189fc0, TURN_SPEED = 0x00189fc4;  // where he turns to (0x2b4840)
+constexpr uint32_t FIRST_PERSON = 0x0018b320;   // the game's first-person aim is on (0x2ca928)
+constexpr uint32_t FIRST_PERSON_WAIT = 0x0018c354;  // frames before a weapon fires in it (40 from the last in third person)
+constexpr uint32_t STATE = 0x0018c0b4, STATE_GROUP = 0x0018c0bc, HERO_MOBY = 0x0018c0b0;
+constexpr uint32_t HERO_BUSY = 0x0018c0d4, HERO_RATCHET = 0x0018c2ec;  // (0x2cbbe8's: the first one 0, the second not)
+constexpr int kFixedCamera = 5, kFollowCamera = 0;                     // the camera types' ids
+
+// the items fired with Circle that have a direction: the ones with ammo (the items' records, level 1 0x26382e) and the
+// Sheepinator (16); not the wrench, the gadgets, the Visibomb Gun's own flight
+constexpr uint64_t bits(std::initializer_list<int> l) {
+    uint64_t b = 0;
+    for (const int i : l) b |= uint64_t{1} << i;
+    return b;
+}
+constexpr uint64_t kWeapons = bits({12, 14, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 37, 41, 42, 43, 44, 45});
+constexpr uint64_t kAuto = bits({18, 22, 28, 29, 30, 34, 44}), kHeavy = bits({23, 27, 42, 43, 45});
+constexpr uint64_t kPlaced = bits({12, 32, 41});  // thrown where their own mark on the ground is: no reticle
+constexpr int kWrench = 10;
+constexpr int kLavaGun = 29;
+constexpr int kPulseRifle = 23;  // (in the first-person aim it zooms: it keeps the third person's shot, turned by us)
+
+constexpr float kPivotUp = 1.6f;     // the aim's pivot over the hero's feet
+constexpr float kWall = 0.35f;       // the view kept this far from what it meets
+constexpr int kEase = 8;             // the view's frames in and out (aim.h's)
+constexpr float kTurn = 0.35f, kTurnMost = 0.25f;  // his turn to the aim: the part of the way left, the most a frame (radians)
+constexpr float kFar = 128.0f;       // the centre ray (the game's own, 0x375d50)
+
+// --- the state ---------------------------------------------------------------------------------------------------------
+std::mutex g_m;
+rcl::Settings g_next;                    // (g_m) the host's
+std::atomic<uint32_t> g_rev{0};
+std::atomic<uint32_t> g_feel{0};         // bit 0 gameplay with a weapon, bit 1 aiming, bits 8.. the WeaponFeel
+// the game's thread only
+rcl::Settings g_s;
+uint32_t g_taken = 0;
+rcl::Aim g_aim;
+bool g_want = false, g_ready = false, g_on = false;
+uint64_t g_frame_vsync = 0;              // the last camera update
+int g_in = 0;                            // the view's ease, 0 .. kEase
+float g_back = 0, g_right = 0, g_up = 0; // the view's offset, kept while it eases out
+float g_pivot_z = 0;
+bool g_pivot_set = false;
+
+bool log_on() {
+    static const bool on = std::getenv("RAC2_CONTROL_LOG") != nullptr;
+    return on;
+}
+
+Vec3 vec(uint32_t a) { return {lwc1(a), lwc1(a + 4), lwc1(a + 8)}; }
+void put(uint32_t a, const Vec3& v) {
+    swc1(a, v.x);
+    swc1(a + 4, v.y);
+    swc1(a + 8, v.z);
+}
+
+const rcl::Settings& settings() {
+    if (const uint32_t r = g_rev.load(std::memory_order_acquire); r != g_taken) {
+        std::lock_guard<std::mutex> lock(g_m);
+        g_s = g_next;
+        g_taken = g_rev.load(std::memory_order_relaxed);
+    }
+    return g_s;
+}
+
+int held_item() { return lw(WEAPON); }
+bool is_weapon(int item) { return item > 0 && item < 64 && (kWeapons >> item & 1) != 0; }
+// the wrench in hand, a weapon chosen: the aim takes it out
+bool weapon_away() { return held_item() == kWrench && is_weapon(lw(WEAPON_CHOSEN)); }
+
+// Where the game lets its own first-person aim act (0x2cbbe8's conditions, without its option), with a weapon in hand and his head up
+// (a magnet wall, a small planet's side: the strafe as it was), or the wrench over one. Null: the aim can; else why not, for the log.
+const char* why_not(const rcl::Settings& s) {
+    const ImageTable* t = image_table();
+    if (t == nullptr || lw(t->g.game_mode) != 0) return "not in gameplay";
+    if (lwu(HERO_MOBY) == 0) return "no hero";
+    const uint32_t cam = camera_view().active;
+    if (cam == 0) return "no camera";
+    if (camera_at(cam).type == kFixedCamera && !s.fixed_camera_aim) return "a fixed camera of the level";
+    if (lbu(HERO_BUSY) != 0 || lw(STATE_GROUP) == 0x14 || lw(HERO_RATCHET) == 0) return "the hero is held";
+    const int st = lw(STATE);
+    if (st == 0x6f || st == 0x31 || st == 0x1c || st == 0x8c || st == 1 || st == 0x1d) return "the hero's state";
+    if (lw(FIRST_PERSON) != 0) return "the first-person aim";
+    if (hero_view().vec_20.z < 0.95f) return "not upright";
+    if (!is_weapon(held_item()) && !weapon_away()) return "no weapon in hand";
+    return nullptr;
+}
+
+// the segment from a to b against the level (and the mobys the camera stops at), or with the ray's flags every moby; the hero left out
+bool collide(const Vec3& a, const Vec3& b, uint32_t flags, Vec3* hit) {
+    const ImageTable& t = image_row("control_style");
+    camport::EeFrame f(0x20);
+    put(f.at(0), a);
+    put(f.at(0x10), b);
+    sw(f.at(0xc), 0x3f800000u);
+    sw(f.at(0x1c), 0x3f800000u);
+    rc::Ctx& c = f.c;
+    c.set32(4, static_cast<int32_t>(f.at(0)));
+    c.set32(5, static_cast<int32_t>(f.at(0x10)));
+    c.set32(6, static_cast<int32_t>(flags));
+    c.set32(7, static_cast<int32_t>(lwu(HERO_MOBY)));
+    c.set32(8, 0);
+    rc::call(c, t.f.segment_collide_v);
+    if (c.s32(2) == 0) return false;
+    *hit = vec(t.g.coll_hit_point);
+    return true;
+}
+// from `a` toward `b`, stopped short of a wall
+Vec3 reach(const Vec3& a, const Vec3& b) {
+    const Vec3 d = b - a;
+    const float l = rcl::length(d);
+    if (l < 1e-3f) return a;
+    Vec3 hit;
+    if (!collide(a, a + d * ((l + kWall) / l), 0x12, &hit)) return b;
+    return a + d * (std::max(0.0f, rcl::length(hit - a) - kWall) / l);
+}
+
+struct Rows {
+    Vec3 fwd, left, up;
+};
+Rows rows_of(float yaw, float pitch) {
+    const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+    return {{cy * cp, sy * cp, sp}, {-sy, cy, 0.0f}, {-cy * sp, -sy * sp, cp}};
+}
+
+// The shots: the firing hand's frame turned onto the first thing the ray through the screen's centre meets (the weapons the first-person
+// flag does not serve read it; the others turn their own shot from it, at most 20 degrees), no auto-aim
+void write_shot(const Vec3& eye, const Rows& r, const Vec3& pivot) {
+    Vec3 hit;
+    const bool met = collide(eye, eye + r.fwd * kFar, 0, &hit);
+    const Vec3 target = rcl::aim_point(eye, r.fwd, kFar, met ? &hit : nullptr);
+    const uint32_t w = lwu(WEAPON_MOBY);
+    const Vec3 dir = rcl::shot_toward(w != 0 ? vec(w + 0x10) : pivot, target, 1.0f, r.fwd);
+    Vec3 f, l, u;
+    if (!rcl::frame_on(dir, f, l, u)) return;
+    put(SHOT_MATRIX, f);
+    put(SHOT_MATRIX + 0x10, l);
+    put(SHOT_MATRIX + 0x20, u);
+    put(SHOT_DIRECTION, f);
+    swc1(SHOT_ANGLES + 4, std::asin(std::clamp(f.z, -1.0f, 1.0f)));
+    swc1(SHOT_ANGLES + 8, std::atan2(f.y, f.x));
+    sw(AUTO_TARGET, 0);
+    sw(NEAR_TARGET, 0);
+}
+
+// The follow camera underneath kept behind the aim, its own turn still: let go, the view stays where the player looks. (Its work block:
+// +0x160 the vector from its pivot to it, +0x1c0 / +0x1c8 the stick eased with their speeds: 0x428328.)
+void follow_behind(uint32_t cam, float yaw) {
+    const uint32_t work = camera_at(cam).work;
+    if (work == 0) return;
+    const float x = lwc1(work + 0x160), y = lwc1(work + 0x164), l = std::sqrt(x * x + y * y);
+    swc1(work + 0x160, -std::cos(yaw) * l);
+    swc1(work + 0x164, -std::sin(yaw) * l);
+    for (const uint32_t o : {0x1c0u, 0x1c4u, 0x1c8u, 0x1ccu}) sw(work + o, 0);
+}
+
+// Him turned to the aim: the game's strafe turns him only while he walks, its first-person aim (0x2ca928) always, through these.
+void hero_toward(const Rows& r, float yaw) {
+    const uint32_t rot = hero_view().rot.ee_addr() + 8;
+    const float now = lwc1(rot), d = rcl::angle_add(yaw, -now);
+    swc1(rot, rcl::angle_add(now, std::clamp(d * kTurn, -kTurnMost, kTurnMost)));
+    put(TURN_FORWARD, r.fwd);
+    swc1(TURN_YAW, yaw);
+    sw(TURN_SPEED, 0);
+}
+
+// The weapon in hand's update (its class's, called by the hero's, 0x2b29a8, through the moby's +0x64), ours around the original. While
+// the aim is on it runs with the first-person flag set: no auto-aim of its own, a ray of its own through the screen's centre (0x375d50),
+// its own reticle; and the reticle drawn for the ones that show none. Taken in place of a weapon's update when it is first aimed with
+// (the dispatch's table, no override of the recompiler's): in Third Person nothing is replaced.
+struct Taken {
+    const char* image;
+    uint32_t addr;
+    rc::Fn original;
+};
+std::vector<Taken> g_weapons;
+
+void reticle(rc::Ctx& c, uint32_t moby) {
+    const uint32_t f = image_row("control_style").f.screen_effects_draw - 0x100;  // (0x2d08a0, right before it in every image)
+    c.fpr[12] = 1.0f;   // its size, its angle, (unused here)
+    c.fpr[13] = 0.0f;
+    c.fpr[14] = 90.0f;
+    c.set32(4, static_cast<int32_t>(moby));
+    c.set32(5, 0x600fff0f);  // the colour the weapons ask
+    c.set32(6, 0);           // at the screen's centre
+    c.set32(7, 0x26);        // the picture
+    c.set32(8, -1);
+    c.set32(9, 4);
+    rc::call(c, f);
+}
+// how many reticles wait to be drawn (0x2d08a0's own address of the count: lui v0 at +0x10, addiu t3, v0 at +0x14, lw +0x120(t3))
+int reticles() {
+    const uint32_t f = image_row("control_style").f.screen_effects_draw - 0x100;
+    return lw((lwu(f + 0x10) << 16) + static_cast<uint32_t>(static_cast<int16_t>(lwu(f + 0x14))) + 0x120);
+}
+
+// v by the least rotation that takes the direction a to b
+Vec3 turned(const Vec3& v, const Vec3& a, const Vec3& b) {
+    const float l = rcl::length(a) * rcl::length(b);
+    if (l < 1e-6f) return v;
+    const Vec3 k{(a.y * b.z - a.z * b.y) / l, (a.z * b.x - a.x * b.z) / l, (a.x * b.y - a.y * b.x) / l};  // (the axis times the sine)
+    const float cos = (a.x * b.x + a.y * b.y + a.z * b.z) / l;
+    if (cos < -0.99f) return v;
+    const Vec3 kv{k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x};
+    return v * cos + kv + k * ((k.x * v.x + k.y * v.y + k.z * v.z) / (1.0f + cos));
+}
+
+void weapon_update(rc::Ctx& c) {
+    const uint32_t moby = c.r32(4), addr = lwu(moby + 0x64);
+    const char* const image = rc::overlay_name();
+    rc::Fn original = nullptr;
+    for (const Taken& t : g_weapons)
+        if (t.addr == addr && t.image == image) original = t.original;
+    if (!g_on || moby != lwu(WEAPON_MOBY) || lw(FIRST_PERSON) != 0) return original(c);
+    const int item = held_item(), before = reticles();
+    const bool flag = item != kPulseRifle;
+    if (flag) {
+        sw(FIRST_PERSON, 1);
+        sw(FIRST_PERSON_WAIT, 0);
+    }
+    const Vec3 rows[3] = {vec(moby + 0xc0), vec(moby + 0xd0), vec(moby + 0xe0)};
+    if (item == kLavaGun) {  // (its stream leaves along the gun, -row 1, which his idle animation waves about: turned to the aim)
+        for (int i = 0; i < 3; ++i) put(moby + 0xc0 + 0x10 * static_cast<uint32_t>(i), turned(rows[i], rows[1] * -1.0f, vec(SHOT_DIRECTION)));
+    }
+    original(c);
+    if (item == kLavaGun)
+        for (int i = 0; i < 3; ++i) put(moby + 0xc0 + 0x10 * static_cast<uint32_t>(i), rows[i]);
+    if (flag) sw(FIRST_PERSON, 0);
+    if (reticles() == before && !(item < 64 && (kPlaced >> item & 1) != 0)) reticle(c, moby);
+}
+
+void take_weapon() {
+    const uint32_t moby = lwu(WEAPON_MOBY), addr = moby != 0 ? lwu(moby + 0x64) : 0;
+    const char* const image = rc::overlay_name();
+    if (addr == 0 || image == nullptr) return;
+    for (const Taken& t : g_weapons)
+        if (t.addr == addr && t.image == image) return;
+    g_weapons.push_back({image, addr, rc::lookup(addr)});
+    rc::register_override(image, addr, &weapon_update);
+}
+
+rc::PadState pad_filter(const rc::PadState& in, void*) {
+    const rcl::Settings& s = settings();
+    if (s.style != rcl::Style::kModern) {
+        g_want = false;
+        return in;
+    }
+    // (the gameplay's: its camera ran within the last frames, a pause or a menu takes the buttons as they are)
+    const ImageTable* t = image_table();
+    const bool now = g_ready && t != nullptr && lw(t->g.game_mode) == 0 && rc::kernel_vsyncs() < g_frame_vsync + 8;
+    if (!now) g_feel.store(0, std::memory_order_release);  // (the triggers let go in a pause, a menu, a load)
+    const rcl::Remapped r = rcl::remap(in.buttons, now, s);
+    g_want = now ? r.aim : (in.buttons & rc::kPadL2) != 0;
+    rc::PadState out = in;
+    out.buttons = static_cast<uint16_t>(r.held);
+    return out;
+}
+
+void feel(bool ready, bool on) {
+    const int item = held_item();
+    const bool bit = item > 0 && item < 64;
+    const rcl::WeaponFeel w = !ready && !on                  ? rcl::WeaponFeel::kNone
+                              : bit && (kAuto >> item & 1)   ? rcl::WeaponFeel::kAuto
+                              : bit && (kHeavy >> item & 1)  ? rcl::WeaponFeel::kHeavy
+                                                             : rcl::WeaponFeel::kSemi;
+    g_feel.store((ready ? 1u : 0u) | (on ? 2u : 0u) | static_cast<uint32_t>(w) << 8, std::memory_order_release);
+}
+
+}  // namespace
+
+void control_style_set(const rcl::Settings& s) {
+    std::lock_guard<std::mutex> lock(g_m);
+    if (g_rev.load(std::memory_order_relaxed) != 0 && s == g_next) return;
+    g_next = s;
+    g_rev.fetch_add(1, std::memory_order_release);
+}
+
+void control_style_install() { rc::pad_set_filter(&pad_filter, nullptr); }
+
+rcl::TriggerFeel control_style_triggers() {
+    const uint32_t f = g_feel.load(std::memory_order_acquire);
+    rcl::Settings s;
+    {
+        std::lock_guard<std::mutex> lock(g_m);
+        s = g_next;
+    }
+    return rcl::trigger_feel(s, (f & 1) != 0, (f & 2) != 0, static_cast<rcl::WeaponFeel>(f >> 8));
+}
+
+void control_style_view() {
+    const rcl::Settings& s = settings();
+    if (s.style != rcl::Style::kModern && !g_on && g_in == 0) {
+        if (g_ready) {
+            g_ready = false;
+            feel(false, false);
+        }
+        return;
+    }
+    g_frame_vsync = rc::kernel_vsyncs();
+    const char* const why = s.style == rcl::Style::kModern ? why_not(s) : "the style turned off";
+    const bool can = why == nullptr, away = can && weapon_away();
+    static bool asked_weapon = false;  // (once a press)
+    if (away && g_want && !asked_weapon) sw(WEAPON_ASKED, lwu(WEAPON_CHOSEN));
+    asked_weapon = away && g_want;
+
+    const uint32_t cam = camera_view().active;
+    const Vec3 cam_pos = vec(camera_view().position.ee_addr());
+    const Vec3 cam_fwd = vec(camera_view().rows.r0.ee_addr());
+    const float cam_yaw = std::atan2(cam_fwd.y, cam_fwd.x), cam_pitch = std::asin(std::clamp(cam_fwd.z, -1.0f, 1.0f));
+
+    rcl::AimInput in;
+    in.button = g_want;
+    in.allowed = can && !away;
+    // (as the game's first-person aim, 0x2ca928: right turns right, whatever the orbit's left / right option says; up by its option)
+    const float ry = lwc1(STICK_RY);
+    in.rx = -lwc1(STICK_RX);
+    in.ry = lw(INVERT_Y) != 0 ? ry : -ry;
+    in.camera_yaw = cam_yaw;
+    in.camera_pitch = cam_pitch;
+    const rcl::AimFrame f = g_aim.step(s, in);
+
+    // the pivot: over his feet, its height eased (steps, slopes)
+    Vec3 pivot = vec(hero_view().pos.ee_addr());
+    pivot.z += kPivotUp;
+    if (!g_pivot_set || std::fabs(pivot.z - g_pivot_z) > 2.0f) g_pivot_z = pivot.z;
+    g_pivot_z += (pivot.z - g_pivot_z) * 0.35f;
+    pivot.z = g_pivot_z;
+    g_pivot_set = f.aiming || g_in != 0;
+
+    if (f.started) {
+        g_up = f.up;
+        g_back = std::clamp(rcl::length(cam_pos - pivot), 2.5f, 8.0f);
+    }
+    if (f.aiming && s.view == rcl::AimView::kShoulder) g_back = f.back, g_right = f.right, g_up = f.up;
+    else if (f.aiming) g_right = 0.0f, g_up = 0.4f;  // (Centred: the follow camera's distance, over his head)
+    if (log_on()) {
+        static bool asked = false;
+        if (f.started || f.ended || (g_want && !asked && !f.aiming))
+            std::fprintf(stderr, "[modern] vsync %llu: %s (%s), item %d (moby class 0x%x, update %08x), camera type %d, state 0x%x, invert %d, yaw %.3f pitch %.3f\n",
+                         static_cast<unsigned long long>(g_frame_vsync), f.started ? "aim on" : f.ended ? "aim off" : "no aim",
+                         why != nullptr ? why : away ? "the weapon taken out first" : g_want ? "L2" : "L2 let go", held_item(),
+                         lwu(WEAPON_MOBY) != 0 ? lhu(lwu(WEAPON_MOBY) + 0xaa) : 0u, lwu(WEAPON_MOBY) != 0 ? lwu(lwu(WEAPON_MOBY) + 0x64) : 0u,
+                         static_cast<int>(camera_at(cam).type), static_cast<unsigned>(lw(STATE)), lw(INVERT_Y),
+                         static_cast<double>(f.yaw), static_cast<double>(f.pitch));
+        asked = g_want;
+    }
+
+    g_in = f.aiming ? std::min(kEase, g_in + 1) : std::max(0, g_in - 1);
+    const bool follow = cam != 0 && camera_at(cam).type == kFollowCamera;
+    if (f.aiming && follow) follow_behind(cam, f.yaw);
+    const float w = rcl::smoothstep01(static_cast<float>(g_in) / static_cast<float>(kEase));
+    // after the aim: the follow camera already looks the aim's way; another one's view is turned back to over the release's frames
+    const float wy = f.aiming ? 1.0f : follow ? w : std::max(w, f.yaw_release), wp = f.aiming ? 1.0f : std::max(w, f.pitch_release);
+    if (w > 0.0f || wy > 0.0f || wp > 0.0f) {
+        const float yaw = rcl::angle_add(cam_yaw, rcl::angle_add(f.yaw, -cam_yaw) * wy), pitch = cam_pitch + (f.pitch - cam_pitch) * wp;
+        const Rows r = rows_of(yaw, pitch);
+        Vec3 eye = cam_pos;
+        if (w > 0.0f) {
+            const Vec3 side = reach(pivot, pivot + r.left * -g_right + Vec3{0, 0, 1} * g_up);
+            const Vec3 at = reach(side, side - r.fwd * g_back);
+            eye = cam_pos + (at - cam_pos) * w;
+        }
+        put(camera_view().position.ee_addr(), eye);
+        put(camera_view().rows.r0.ee_addr(), r.fwd);
+        put(camera_view().rows.r1.ee_addr(), r.left);
+        put(camera_view().rows.r2.ee_addr(), r.up);
+        if (f.aiming) {
+            take_weapon();
+            hero_toward(r, f.yaw);
+            write_shot(eye, r, pivot);
+        }
+    }
+    if (f.aiming) sh(STRAFE, 2);  // (the game's own strafe, next frame: he turns to the view and moves about it)
+    g_on = f.aiming;
+    g_ready = can;
+    feel(can, g_on);
+}
+
+}  // namespace rac2::game

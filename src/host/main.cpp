@@ -17,6 +17,7 @@
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
+#include "game/control_style.h"
 #include "game/ovl/moby_draw.h"
 #include "host/game.h"
 #include "host/controls.h"
@@ -25,6 +26,7 @@
 #include "host/progress.h"
 #include "render/gs_renderer.h"
 
+#include <rac/pad/dualsense.h>
 #include <runtime/kernel/languages.h>
 #include <runtime/iop/snd989_iop.h>
 #include <runtime/iop/snd989_stream.h>
@@ -537,6 +539,33 @@ struct Input {
     rc::PadMotors motors;
     std::uint64_t rumble_at = 0, small_at = 0, big_at = 0;
     std::uint8_t big_held = 0;
+    // The Modern style's adaptive triggers on a DualSense (rac/control/feel.h), by SDL's effects packet (DS5EffectsState_t: +0 the parts
+    // taken, 0x04 R2 and 0x08 L2; +10 R2's effect, +21 L2's, a mode and its parameters each); sent on a change, off given back once
+    bool dualsense() const { return pad != nullptr && SDL_GetGamepadType(pad) == SDL_GAMEPAD_TYPE_PS5; }
+    std::array<std::uint8_t, 47> effects{};
+    SDL_Gamepad* effects_pad = nullptr;
+    ~Input() { triggers({}); }
+    void triggers(const rac::control::TriggerFeel& f) {
+        if (!dualsense()) {
+            effects_pad = nullptr;
+            return;
+        }
+        if (effects_pad != pad && !f.on) return;  // (never taken: left as they are)
+        std::array<std::uint8_t, 47> e{};
+        e[0] = 0x04 | 0x08;
+        const auto put = [&e](std::size_t at, const rac::rumble::Trigger& t) {
+            const rac::dualsense::Trigger d = rac::dualsense::trigger(t.kind, t.a, t.b, t.c);
+            e[at] = d.mode;
+            std::copy(std::begin(d.p), std::end(d.p), e.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+        };
+        put(10, f.on ? f.r2 : rac::rumble::Trigger{});
+        put(21, f.on ? f.l2 : rac::rumble::Trigger{});
+        if (effects_pad == pad && e == effects) return;
+        effects = e;
+        effects_pad = f.on ? pad : nullptr;
+        SDL_SendGamepadEffect(pad, e.data(), static_cast<int>(e.size()));
+    }
+
     SDL_Gamepad* rumbled = nullptr;
     void rumble(const rc::PadMotors& m, bool on) {
         if (pad == nullptr) return;
@@ -1068,6 +1097,8 @@ int run(const Options& opt) {
 #endif
                     game->set_pad(pad);
                     input.rumble(rc::pad_motors(0), settings.vibration != 0 && !game->exited());
+                    input.triggers(running && !game->exited() ? game::control_style_triggers() : rac::control::TriggerFeel{});
+                    controls_menu.set_dualsense(input.dualsense());
                     if (game->exited()) running = false;
                 }
 #endif
