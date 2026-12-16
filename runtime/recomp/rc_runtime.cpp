@@ -196,6 +196,8 @@ bool same_sample(const ImageDesc* d, const std::vector<uint8_t>& kept) {
     return kept.size() == sizeof now && std::memcmp(now, kept.data(), sizeof now) == 0;
 }
 
+void (*g_image_select)(const char*) = nullptr;
+
 void identify_overlay() {
     Registry& r = reg();
     r.overlay_dirty = false;
@@ -210,6 +212,7 @@ void identify_overlay() {
         if (d->text_lo < kOverlayLo || !matches(d)) continue;
         r.overlay = d;
         r.overlay_sample = sampled(d);
+        if (g_image_select != nullptr) g_image_select(d->name);
         install(d, true);
         std::fprintf(stderr, "[rc] overlay %s\n", d->name);
         return;
@@ -223,6 +226,8 @@ const char* overlay_name() {
     const ImageDesc* o = reg().overlay;
     return o != nullptr ? o->name : nullptr;
 }
+
+void set_image_select(void (*select)(const char* image)) { g_image_select = select; }
 
 void register_image(const ImageDesc* d) {
     Registry& r = reg();

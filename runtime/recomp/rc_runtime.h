@@ -112,6 +112,9 @@ struct ImageDesc {
     uint32_t nfns;
 };
 void register_image(const ImageDesc* d);
+// Called with an overlay's name when it is found in memory, before any of its code runs: the levels' code folded into one body a
+// function (the engine's docs/codegen.md) takes that level's numbers there (img_fold::fold_select). Null: none.
+void set_image_select(void (*select)(const char* image));
 // A hand port (src/game, `// orig:`) in place of the generated function at addr in the named image ("core",
 // "front", "level01", ...); it wins over the generated one in the dispatch.
 void register_override(const char* image, uint32_t addr, Fn fn);

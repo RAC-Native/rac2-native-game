@@ -10,9 +10,18 @@
 #include <runtime/recomp/rc_oracle.h>
 #include <runtime/vu/vu1.h>
 
+#ifdef RAC2_FOLDED
+namespace rac2::rc::img_fold {
+void fold_select(const char* image);  // (the generated code's fold/select.cpp)
+}
+#endif
+
 namespace rac2::game {
 
 void ports_register() {
+#ifdef RAC2_FOLDED
+    rc::set_image_select(&rc::img_fold::fold_select);
+#endif
     using rc::Ret;
     rc::register_port("core", 0x001163b0u, rand_, "rand", Ret::Int);
     rc::register_port("level22", 0x002f3d60u, vec3_set_length, "vec3_set_length", Ret::None);

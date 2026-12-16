@@ -7,7 +7,9 @@ EE interpreter from the same state, and the port must leave the same memory and 
 ## Writing a port
 
 1. Pick the function: its image (`core` for the resident code, `front`, `level01` ... `level26`) and address. The
-   generated C++ (`build/gen/<image>/fn_*.cpp`, `f_<address>`) has its MIPS as comments.
+   generated C++ (`build/gen/<image>/fn_*.cpp`, `f_<address>`) has its MIPS as comments;
+   the levels' in the setup's `build/gen` have none, as what they share is written once (`build/gen/fold`): to read a level,
+   translate into a folder apart (`python3 tools/recomp/recomp.py <iso> <folder> level01`).
 2. Write it in `src/game/` with `// orig: 0xADDR` above it (`front:0xADDR` for the front end, `L<n>:0xADDR` for level
    n's overlay). It keeps the original's control flow and its state
    at the same EE addresses (`rc::rd` / `rc::wr`). It sets what the caller reads back: `$v0` (`c.set32(2, ...)`) or
@@ -22,7 +24,7 @@ EE interpreter from the same state, and the port must leave the same memory and 
    code, word for word, in the other images (`same as level22 0x002f3d60: 28 images`), and the port replaces them
    all. A copy whose code differs (a call or a global at another address) is not found, so for now this covers
    functions that only reach their arguments: math, list and string helpers.
-4. Run the recompiler again (`python3 tools/recomp/recomp.py <iso> build/gen`) and build.
+4. Run the setup (`./setup.sh`: it translates the code again, as `overrides.txt` changed, and builds).
 5. Prove it, on levels that call it:
 
    ```sh

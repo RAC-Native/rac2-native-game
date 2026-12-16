@@ -50,7 +50,9 @@ RECOMP = ROOT / "tools/recomp/recomp.py"
 SECTOR = 2048
 
 # The recompiler's sources: a change to any of them (after a git pull) makes the code be translated again.
-RECOMP_SOURCES = ["tools/recomp/**/*", "tools/codegen/**/*", "tools/disc/**/*"]
+# the functions the levels repeat written once (the engine's; its docs/codegen.md)
+FOLD = ROOT / "engine/tools/codegen/fold_images.py"
+RECOMP_SOURCES = ["tools/recomp/**/*", "tools/codegen/**/*", "tools/disc/**/*", "engine/tools/codegen/fold_images.py"]
 
 
 def enable_windows_colors():
@@ -559,6 +561,28 @@ def sync_tree(src, dst):
             p.rmdir()
 
 
+def fold_levels(gen):
+    """The levels' folders in gen replaced by the folded ones: the functions they share once, in gen/fold/ (the tool
+    writes every function again from them and fails if one differs from the translated one)."""
+    folded = BUILD_DIR / "gen.fold"
+    shutil.rmtree(folded, ignore_errors=True)
+    levels = sorted(p for p in gen.glob("level[0-9][0-9]") if p.is_dir())
+    cmd = [sys.executable, str(FOLD), "--out", str(folded), "--parts", "16"] + [str(p) for p in levels]
+    print("  Writing the code the levels share once...", flush=True)
+    with open(RECOMP_LOG, "a") as log:
+        log.write("$ " + " ".join(cmd) + "\n")
+        log.flush()
+        rc = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
+    if rc or not (folded / "fold/select.cpp").is_file():
+        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-10:]))
+        fail(f"Writing the levels' code once failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
+    for p in levels:
+        shutil.rmtree(p)
+    for p in sorted(folded.iterdir()):
+        shutil.move(str(p), str(gen / p.name))
+    shutil.rmtree(folded, ignore_errors=True)
+
+
 def recompile(iso, jobs):
     """tools/recomp/recomp.py into build/gen/ (through a fresh folder, then synced: see sync_tree)."""
     BUILD_DIR.mkdir(exist_ok=True)
@@ -574,6 +598,7 @@ def recompile(iso, jobs):
     if rc or not (fresh / "images.cpp").is_file():
         print("".join(open(RECOMP_LOG, errors="replace").readlines()[-30:]))
         fail(f"Translating the game's code failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
+    fold_levels(fresh)
     GEN_DIR.mkdir(exist_ok=True)
     sync_tree(fresh, GEN_DIR)
     shutil.rmtree(fresh, ignore_errors=True)

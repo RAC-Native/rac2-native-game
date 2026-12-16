@@ -5,13 +5,14 @@ From a fresh clone and your own disc image to the game, with one command: **`./s
 
 1. checks the system and says what to install (with the command to run);
 2. checks your disc image (and remembers its path in `assets/iso-path.txt`);
-3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`);
+3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`), with the functions the
+   levels repeat written once (`engine/tools/codegen/fold_images.py`: 52 MB of source for 719);
 4. builds the game (`build/rac2-native`);
 5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`);
 6. offers to start the game.
 
 It can be run again at any time (after a `git pull`, say): the build only recompiles what changed, and the code is
-translated again only when the disc or the recompiler's sources (`tools/recomp/`, `tools/codegen/`, `tools/disc/`)
+translated again only when the disc or the recompiler's sources (`tools/recomp/`, `tools/codegen/`, `tools/disc/`, the engine's `fold_images.py`)
 changed since it last ran. The record is `assets/setup-state.json`. Nothing it makes goes into the repository (the
 `tools/git-hooks/pre-commit` hook refuses it: `git config core.hooksPath tools/git-hooks` once per clone).
 
@@ -174,3 +175,6 @@ python3 tools/recomp/recomp.py <your image>.iso build/gen   # the game's code, f
 cmake -S . -B build && cmake --build build                # links the game into rac2-native
 build/rac2-extract <your image>.iso export assets/generated/mrp   # the new renderer's assets
 ```
+
+Without the setup the levels' code is as `recomp.py` writes it, each level with its own copy of every function: it runs the
+same, with about 700 MB of C++ to compile and a program four times the size.

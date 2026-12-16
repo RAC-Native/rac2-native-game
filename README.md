@@ -51,9 +51,8 @@ The setup needs nothing but the disc: the VU micro programs are rebuilt from it 
 recompiled code stays in `build/gen`; do not share it.
 
 How long it takes, on an M3 Max: the recompiler runs on every core in about 30 s (`RAC2_RECOMP_JOBS=<n>` limits it),
-then the build compiles about 700 MB of generated C++ in about 4 minutes. From a fresh clone, the whole setup takes
-about 5 minutes. A rebuild after a change
-compiles only the files that changed. To build only the game, use `cmake --build build --target rac2-native`.
+then the setup writes the functions the levels repeat once (one process, 1.2 GB of memory; 2.6 minutes on a Ryzen AI 9 HX 470),
+which leaves about 90 MB of C++ to compile instead of 700. A rebuild after a change compiles only the files that changed. To build only the game, use `cmake --build build --target rac2-native`.
 `rac2-boot` is the headless test runner.
 
 FFmpeg's libavcodec decodes the FMV movies. Configure with `-DRAC2_MOVIES=OFF` to build without it; the movies are

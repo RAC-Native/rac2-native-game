@@ -24,7 +24,7 @@ RAC2_GP = 0x00166C00  # (the base ELF's, on every level: tools/codegen/asm2fn.py
 def load_rac2(iso, gen):
     """RAC2's side: the core and level 1's overlay (the counterpart of Veldin's overlay), and the front end (`boot`),
     read from the player's disc by tools/recomp/images.py without the recompiler's fixes (the disc's own words); the
-    function starts are the recompiler's (its generated functions, build/gen/<image>/fn_*.cpp: `void f_<addr>`), plus
+    function starts are the recompiler's (its generated functions, the table of each build/gen/<image>/image.cpp), plus
     the jal targets."""
     sys.path.insert(0, str(ROOT / 'tools/recomp'))
     sys.path.insert(0, str(ROOT / 'tools/disc'))
@@ -41,10 +41,10 @@ def load_rac2(iso, gen):
                            ('boot', 'front', ['boot', 'core'])):
         base, words = text(ims[imn])
         spaces[sn] = xmatch.Space(3, sn, base, words, RAC2_GP, reach)
-    pat = re.compile(r'^void f_([0-9a-f]{8})\(', re.M)
+    pat = re.compile(r'^    \{0x([0-9a-f]{8})u, ', re.M)
     for sn, d in (('core', 'core'), ('lvl1', 'level01'), ('boot', 'front')):
         n = 0
-        for p in sorted((Path(gen) / d).glob('fn_*.cpp')):
+        for p in sorted((Path(gen) / d).glob('image.cpp')):
             for m in pat.finditer(p.read_text(errors='replace')):
                 a = int(m.group(1), 16)
                 if spaces[sn].has(a):
