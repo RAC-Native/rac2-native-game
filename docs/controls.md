@@ -35,9 +35,16 @@ the pad's buttons and sticks through the bindings.
   its diagonal corners at 100 %, so 110 % to 150 % play as 100 % does (nothing is sent past the range).
 - **Mouse look.** When a stick is bound to the mouse's movement and Mouse Look is on, a click in the window captures the
   cursor (SDL's relative mode); that click is not passed to the game. Losing the focus or opening the debug tools
-  releases it. The movement is a stick tilt: at sensitivity 1, 20 pixels in a game frame (1/60 s) is a full tilt. The
-  movement is taken per game frame whatever the window's frame rate. This is rac1-native's Stick mode; its Direct mode, the
-  camera turned by an angle, needs the game's camera code and is not done here.
+  releases it. The mouse has rac1-native's two modes (`mouse_mode`, Mouse Mode on the page):
+  - **Direct** (the default): the movement bound to the right stick turns the follow camera by an angle proportional to it,
+    with no stick in between: at sensitivity 1 a pixel is 0.0025 radians (a full turn in 2500 pixels), whatever the frame rate.
+    The camera's offset is turned before its own turn, collision and aim run, so it stays out of walls as before; the
+    height is the stick's own spring, held where the mouse put it until the stick is used. Right turns the view right, up
+    looks up (Invert Look swaps it); the game's Camera options are the stick's. Where the follow camera is not the one
+    playing (the first-person view, the strafe, the menus, cutscenes, the levels' own cameras) the mouse is the right stick, as
+    in Stick mode (`src/game/mouse_look.*`).
+  - **Stick**: the movement is a stick tilt: at sensitivity 1, 20 pixels in a game frame (1/60 s) is a full tilt. The
+    movement is taken per game frame whatever the window's frame rate.
 - **Invert Look** swaps the right stick's up and down, whatever drives it.
 - While the debug tools' window has the keyboard or the mouse, the game does not get them.
 
@@ -74,6 +81,7 @@ rac1-native's, so a file can be copied between the two:
 ```
 mouse_sensitivity = 1
 mouse_look = 1
+mouse_mode = direct
 invert_look_y = 0
 key_sensitivity_left_stick = 1
 key_sensitivity_right_stick = 0.7
@@ -94,8 +102,9 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
 - `#` starts a comment. Unknown lines are reported and ignored.
 - `mouse:wheelup` / `mouse:wheeldown`: a notch of the wheel is a short press of what it is bound to (up to 4 wait their
   turn). By default down is the next weapon, up the previous one.
-- rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` /
-  `mouse_mode` are not taken here: such lines are reported and ignored.
+- `mouse_mode`: `direct` or `stick`.
+- rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` are not taken here: such
+  lines are reported and ignored.
 
 ## The page: Options > PC Controls (`src/host/controls_menu.*`)
 
@@ -113,7 +122,7 @@ the pad's picture, stays where it is. The page has these rows:
   chooser (`__has_include`): with an older one the row shows Auto and every pad plays, as before.
 - **One row per button**: Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, then the D-pad, the Left
   Stick and the Right Stick.
-- **Invert Look**, **Mouse Look**, **Mouse Sensitivity** (x0.25 to x4).
+- **Invert Look**, **Mouse Look**, **Mouse Mode** (Direct, Stick), **Mouse Sensitivity** (x0.25 to x4).
 - **Key Movement**, **Key Camera**: Key sensitivity for the left and the right stick, shown x0.00 to x1.50 (0 % to 150 %;
   the game's font has no `%`).
 - **Reset to Defaults**: resets the shown device's bindings. On the keyboard and mouse it also resets the mouse's settings
@@ -132,7 +141,7 @@ comes in 5 seconds, it gives up.
 
 ## Not done (rac1-native has them)
 
-- The mouse's Direct mode and the aim sensitivity (they need the game's camera code).
+- The aim sensitivity (the mouse's, while aiming).
 - A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
 - The vibration's own events and the DualSense's adaptive triggers and light bar (Advanced options). The game's own vibration
   (Display > Vibration) goes to the pad last used.

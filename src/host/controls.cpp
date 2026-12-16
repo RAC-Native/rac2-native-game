@@ -156,6 +156,7 @@ HostInput pad_axis(int c, int sign) { return {InputKind::kPadAxis, c, sign}; }
 constexpr float kMousePixelsFull = 20.0f;   // pixels in a game frame that tilt a stick fully at sensitivity 1
 constexpr float kTriggerPressed = 0.1f;     // a trigger as a button (its travel past 55 %: -1..1)
 constexpr float kStickPressed = 0.5f;       // a stick half axis as a button
+constexpr float kMouseRadians = 0.0025f;    // the Direct mouse's angle a pixel at sensitivity 1.0 (a full turn in 2500, rac1-native's)
 constexpr float kMousePressedPixels = 2.0f; // a mouse movement as a button
 
 bool is_trigger(int axis) { return axis == kAxisLeftTrigger || axis == kAxisRightTrigger; }
@@ -284,6 +285,7 @@ std::string bindings_to_text(const Bindings& b) {
     std::snprintf(buf, sizeof buf, "%g", static_cast<double>(b.mouse_sensitivity));
     o << "mouse_sensitivity = " << buf << "\n";
     o << "mouse_look = " << (b.mouse_look ? 1 : 0) << "\n";
+    o << "mouse_mode = " << (b.mouse_direct ? "direct" : "stick") << "\n";
     o << "invert_look_y = " << (b.invert_look_y ? 1 : 0) << "\n";
     for (int k = 0; k < 2; ++k) {  // (in hundredths, as integers: printf under the EE's rounding toward zero wrote 0.7 as 0.699999)
         const long h = std::lround(static_cast<double>(std::clamp(b.key_sensitivity[k], 0.0f, kKeySensitivityMax)) * 100.0);
@@ -331,6 +333,11 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
         }
         if (name == "mouse_look") {
             b.mouse_look = std::atoi(value.c_str()) != 0;
+            continue;
+        }
+        if (name == "mouse_mode") {
+            if (value == "direct" || value == "stick") b.mouse_direct = value == "direct";
+            else warn(at + "bad mouse_mode (direct, stick)");
             continue;
         }
         if (name == "invert_look_y") {
@@ -483,11 +490,12 @@ namespace {
 bool is_key_like(const HostInput& in) { return in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton || in.kind == InputKind::kMouseWheel; }
 
 void stick_from(const Bindings& b, const HostState& s, PadControl left, PadControl right, PadControl up, PadControl down,
-                float sensitivity, float& x, float& y) {
+                float sensitivity, float& x, float& y, bool no_mouse = false) {
     float analog[4] = {}, key[4] = {};  // left, right, up, down
     const PadControl halves[4] = {left, right, up, down};
     for (int h = 0; h < 4; ++h)
         for (const HostInput& in : b.map[static_cast<int>(halves[h])]) {
+            if (no_mouse && in.kind == InputKind::kMouseAxis) continue;
             const float v = input_value(in, s, b);
             float& to = is_key_like(in) ? key[h] : analog[h];
             to = std::max(to, v);
@@ -501,7 +509,7 @@ void stick_from(const Bindings& b, const HostState& s, PadControl left, PadContr
 }
 }  // namespace
 
-PadOutput compute(const Bindings& b, const HostState& s) {
+PadOutput compute(const Bindings& b, const HostState& s, bool direct) {
     PadOutput o;
     for (int i = 0; i < kButtonCount; ++i)
         for (const HostInput& in : b.map[i])
@@ -511,8 +519,18 @@ PadOutput compute(const Bindings& b, const HostState& s) {
             }
     using P = PadControl;
     stick_from(b, s, P::kLeftStickLeft, P::kLeftStickRight, P::kLeftStickUp, P::kLeftStickDown, b.key_sensitivity[kStickLeft], o.lx, o.ly);
-    stick_from(b, s, P::kRightStickLeft, P::kRightStickRight, P::kRightStickUp, P::kRightStickDown, b.key_sensitivity[kStickRight], o.rx, o.ry);
-    if (b.invert_look_y) o.ry = -o.ry;
+    stick_from(b, s, P::kRightStickLeft, P::kRightStickRight, P::kRightStickUp, P::kRightStickDown, b.key_sensitivity[kStickRight], o.rx, o.ry, direct);
+    if (direct) {
+        const struct { P half; float& to; float sign; } halves[4] = {
+            {P::kRightStickLeft, o.look_x, -1.0f}, {P::kRightStickRight, o.look_x, 1.0f}, {P::kRightStickUp, o.look_y, -1.0f}, {P::kRightStickDown, o.look_y, 1.0f}};
+        for (const auto& h : halves)
+            for (const HostInput& in : b.map[static_cast<int>(h.half)]) {
+                if (in.kind != InputKind::kMouseAxis) continue;
+                const float d = (in.code == 0 ? s.mouse_px : s.mouse_py) * static_cast<float>(in.sign);
+                if (d > 0.0f) h.to += h.sign * d * b.mouse_sensitivity * kMouseRadians;
+            }
+    }
+    if (b.invert_look_y) o.ry = -o.ry, o.look_y = -o.look_y;
     for (const HostInput& in : b.map[static_cast<int>(P::kNextWeapon)]) o.next_weapon |= input_pressed(in, s, b);
     for (const HostInput& in : b.map[static_cast<int>(P::kPrevWeapon)]) o.prev_weapon |= input_pressed(in, s, b);
     stick_to_square(o.lx, o.ly);
@@ -759,6 +777,7 @@ void reset_device(Bindings& b, Device d) {
     if (d == Device::kKeyboardMouse) {
         b.mouse_sensitivity = def.mouse_sensitivity;
         b.mouse_look = def.mouse_look;
+        b.mouse_direct = def.mouse_direct;
         b.key_sensitivity = def.key_sensitivity;
     }
     b.invert_look_y = def.invert_look_y;

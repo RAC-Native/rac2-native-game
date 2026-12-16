@@ -17,6 +17,7 @@
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
+#include "game/mouse_look.h"
 #include "game/ovl/moby_draw.h"
 #include "host/game.h"
 #include "host/controls.h"
@@ -584,6 +585,8 @@ struct Input {
             const float k = static_cast<float>((1000.0 / 60.0) / std::max(dt_ms, 1.0));
             s.mouse_dx = mouse_x * k;
             s.mouse_dy = mouse_y * k;
+            s.mouse_px = mouse_x;
+            s.mouse_py = mouse_y;
         }
         mouse_x = mouse_y = 0.0f;
         if (mouse_free) wheel.frame(s, dt_ms);
@@ -1070,7 +1073,10 @@ int run(const Options& opt) {
 #endif
                     const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
-                    rc::PadState pad = Input::to_pad(remapping ? controls::PadOutput{} : controls::compute(controls_menu.bindings(), hs));
+                    const controls::PadOutput out =
+                        remapping ? controls::PadOutput{} : controls::compute(controls_menu.bindings(), hs, controls_menu.bindings().mouse_direct && game::mouse_look_direct());
+                    if (out.look_x != 0.0f || out.look_y != 0.0f) game::mouse_look_add(out.look_x, out.look_y);
+                    rc::PadState pad = Input::to_pad(out);
 #ifdef RAC2_DEVTOOLS
                     if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};

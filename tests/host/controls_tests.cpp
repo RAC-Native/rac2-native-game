@@ -247,6 +247,23 @@ int main() {
     CHECK(follow_pad(0, {false, false, false}, {false, true, true}) == 2);  // two at once: the last
     CHECK(follow_pad(2, {true}, {true, false, false}) == 2);        // (indices past the old frame's: not held before)
 
+    // the Direct mouse: the movement bound to the right stick as angles, the stick left to the others
+    {
+        Bindings b = default_bindings();
+        HostState s;
+        s.mouse_dx = s.mouse_px = 10.0f;
+        s.mouse_dy = s.mouse_py = -4.0f;
+        const PadOutput d = compute(b, s, true), k = compute(b, s, false);
+        CHECK(near(d.look_x, 0.025f) && near(d.look_y, -0.01f) && d.rx == 0.0f && d.ry == 0.0f);
+        CHECK(k.look_x == 0.0f && k.look_y == 0.0f && k.rx > 0.0f && k.ry < 0.0f);
+        b.invert_look_y = true;
+        b.mouse_sensitivity = 2.0f;
+        CHECK(near(compute(b, s, true).look_y, 0.02f) && near(compute(b, s, true).look_x, 0.05f));
+        s.keys[SDL_SCANCODE_L] = true;
+        CHECK(compute(b, s, true).rx > 0.9f);
+        b.mouse_direct = false;
+        CHECK(!bindings_from_text(bindings_to_text(b)).mouse_direct && bindings_from_text("").mouse_direct);
+    }
     std::printf(g_fail == 0 ? "controls tests: ok\n" : "controls tests: %d failed\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

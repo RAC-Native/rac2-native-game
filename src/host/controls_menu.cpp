@@ -19,7 +19,8 @@ constexpr int kControllerRow = 1;
 constexpr int kFirstRemap = 2;
 constexpr int kInvertRow = kFirstRemap + controls::kRemapRowCount;
 constexpr int kMouseLookRow = kInvertRow + 1;
-constexpr int kSensitivityRow = kMouseLookRow + 1;
+constexpr int kMouseModeRow = kMouseLookRow + 1;   // Direct, Stick (game/mouse_look.h)
+constexpr int kSensitivityRow = kMouseModeRow + 1;
 constexpr int kKeyMoveRow = kSensitivityRow + 1;    // Key sensitivity: the left stick's keys (movement)
 constexpr int kKeyCameraRow = kKeyMoveRow + 1;     // the right stick's (the camera)
 constexpr int kResetRow = kKeyCameraRow + 1;
@@ -102,6 +103,9 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
     } else if (i == kMouseLookRow) {
         name = "Mouse Look";
         value = s.bindings.mouse_look ? "On" : "Off";
+    } else if (i == kMouseModeRow) {
+        name = "Mouse Mode";
+        value = s.bindings.mouse_direct ? "Direct" : "Stick";
     } else if (i == kSensitivityRow) {
         name = "Mouse Sensitivity";
         char b[16];
@@ -129,6 +133,7 @@ void ControlsMenu::step_fn(void* self, int i, int dir) {
     if (i == kDeviceRow) s.device = s.device == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
     else if (i == kInvertRow) s.bindings.invert_look_y = !s.bindings.invert_look_y;
     else if (i == kMouseLookRow) s.bindings.mouse_look = !s.bindings.mouse_look;
+    else if (i == kMouseModeRow) s.bindings.mouse_direct = !s.bindings.mouse_direct;
     else if (i == kSensitivityRow) {
         const int k = sensitivity_index(s.bindings.mouse_sensitivity);
         const int n = dir == 0 ? (k + 1) % kSensitivityCount : std::clamp(k + dir, 0, kSensitivityCount - 1);
@@ -164,6 +169,9 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
             changed = true;
         } else if (st.row == kMouseLookRow) {
             bindings_.mouse_look = !bindings_.mouse_look;
+            changed = true;
+        } else if (st.row == kMouseModeRow) {
+            bindings_.mouse_direct = !bindings_.mouse_direct;
             changed = true;
         } else if (st.row == kSensitivityRow) {
             const int k = sensitivity_index(bindings_.mouse_sensitivity);

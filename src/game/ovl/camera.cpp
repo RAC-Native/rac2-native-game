@@ -15,6 +15,7 @@
 #include "game/image_table.h"
 #include "game/level/level_data.h"
 #include "game/math/vecmath.h"
+#include "game/mouse_look.h"
 #include "game/ovl/camera_port.h"
 #include "game/ovl/ovl.h"
 #include "game/ovl/ovl_common.h"
@@ -403,7 +404,10 @@ int32_t camera_select() {
     if (switched) camera_switch(cur);
     const uint32_t fn = type_fn(cur, 0xc);
     camera_marker_update(cur);
-    if (fn != 0) camera_type_call(fn, cur, 0);
+    if (fn != 0) {
+        MouseLookScope mouse(cur);  // (the PC's Direct mouse)
+        camera_type_call(fn, cur, 0);
+    }
     swc1(cur + 0x64, lwc1(cur + 0x30));
     swc1(cur + 0x68, lwc1(cur + 0x34));
     swc1(cur + 0x6c, lwc1(cur + 0x38));

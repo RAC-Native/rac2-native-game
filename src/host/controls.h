@@ -62,6 +62,7 @@ struct Bindings {
     std::array<std::vector<HostInput>, kControlCount> map;
     float mouse_sensitivity = 1.0f;  // 1.0: 20 pixels in a game frame (1/60 s) tilt the stick fully
     bool mouse_look = true;          // a click in the window captures the cursor for the mouse's stick bindings
+    bool mouse_direct = true;        // the mouse's movement on the right stick turns the follow camera by its angle (game/mouse_look.h); false: a stick
     bool invert_look_y = false;      // the right stick's up / down swapped, whatever drives it (pad, mouse, keys)
     // Key sensitivity: how far the keys (and mouse buttons) bound to a stick push it, per stick (kStickLeft: movement,
     // kStickRight: the camera). 1.0 the full push; 0 .. 1.5 (compute's comment: above 1.0 they stay at full)
@@ -89,6 +90,7 @@ struct HostState {
     std::array<bool, 512> keys{};  // by SDL scancode
     std::array<bool, kMouseButtonCodes> mouse_buttons{};
     float mouse_dx = 0.0f, mouse_dy = 0.0f;  // the captured cursor's movement, in pixels a game frame (1/60 s)
+    float mouse_px = 0.0f, mouse_py = 0.0f;  // the same as it is, since the last host frame
     bool wheel_up = false, wheel_down = false;  // a notch of the wheel, held a moment (WheelPulse)
     bool pad_present = false;
     std::array<bool, kPadButtonCodes> pad_buttons{};
@@ -124,10 +126,12 @@ private:
 struct PadOutput {
     std::uint16_t held = 0;                  // the game's button bits
     float lx = 0, ly = 0, rx = 0, ry = 0;    // -1..1, up negative
+    float look_x = 0, look_y = 0;            // the Direct mouse's angles (radians, right / down positive)
     bool next_weapon = false, prev_weapon = false;  // the PC's actions (src/game/hero/weapon_step.h)
 };
 float input_value(const HostInput& in, const HostState& s, const Bindings& b);  // 0..1
-PadOutput compute(const Bindings& b, const HostState& s);
+// direct: the mouse's movement bound to the right stick given as angles (look_x, look_y) instead
+PadOutput compute(const Bindings& b, const HostState& s, bool direct = false);
 // The round stick's travel taken to the DualShock's square one (as the pad reports its corners)
 void stick_to_square(float& x, float& y);
 std::uint8_t axis_byte(float v);  // -1..1 -> 0..255, 0x80 at rest
