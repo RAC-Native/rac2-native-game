@@ -671,12 +671,18 @@ void picture_squeeze_update() {
 }  // namespace
 
 namespace {
-std::atomic<bool> g_skip_scenes{false};
+std::atomic<bool> g_skip_scenes{false}, g_fast_fades{false};
 }
 void set_skip_scenes(bool always) { g_skip_scenes.store(always, std::memory_order_relaxed); }
 // before the test's `and v0,v0,v1` (v1 0xffff0000): v0 with a bit of it set
 void skip_scenes_in(Ctx& c) {
     if (g_skip_scenes.load(std::memory_order_relaxed)) c.set32(2, static_cast<int32_t>(0xffff0000u));
+}
+
+void set_fast_fades(bool fast) { g_fast_fades.store(fast, std::memory_order_relaxed); }
+// the fade's count of frames, in v0
+void fade_in(Ctx& c) {
+    if (g_fast_fades.load(std::memory_order_relaxed)) c.set32(2, 0);
 }
 
 void set_view_fov(float scale) {

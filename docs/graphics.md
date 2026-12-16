@@ -4,7 +4,9 @@
 holds Skip Cutscenes: Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
 the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
 everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
-in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. (No pause in the quick select, which rac1-native adds:
+in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Fades: Original, the game's fades to black, 4 to 16
+frames with the game held; Fast, the same without those frames (`_fades` in the same file, `fades` in settings.ini,
+RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). (No pause in the quick select, which rac1-native adds:
 this game's world holds still while the ring is open already.) Exit to Desktop is the last. All of them are in the title
 menu's Options too, before Vibration and Subtitles.)
 

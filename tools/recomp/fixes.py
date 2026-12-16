@@ -670,6 +670,27 @@ def _skip_scenes(image, seg_words, log):
         log("skip cutscenes: %s" % ", ".join("%08x" % a for a in found))
 
 
+# --- the screen's fade (every level and front) ----------------------------------------------------------------------
+# Not a bug: Options > Advanced > Fades (docs/graphics.md). The fade to black (L1 0x2dc9a0, rac1's 0x1f9838) draws as many
+# frames as it is asked for (4 to 16) with the game held; asked for none, it only clears the frame's packets. A host call after
+# its `move v0,a0` (the count) makes it none when the setting is Fast (rc::fade_in).
+_FADE = (0x27BDFFD0, 0x0080102D, 0xFFB00000, 0x24040001, 0xFFB10008, 0xFFB20010, 0xFFB30018, 0xFFB40020, 0xFFBF0028)
+
+
+def _fades(image, seg_words, log):
+    found = []
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_FADE) - 2):
+            if words[k] == _FADE[0] and tuple(words[k:k + len(_FADE)]) == _FADE and words[k + 10] == 0x2450FFFF:  # addiu s0,v0,-1
+                found.append(seg.addr + k * 4)
+    if not found:
+        return
+    if len(found) != 1 or found[0] + 8 in image.hooks:
+        raise SystemExit("fixes: fades: %d in %s, or hooked already" % (len(found), image.name))
+    image.hooks[found[0] + 8] = "rc::fade_in(c);"
+    log("fades: %08x" % found[0])
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -689,6 +710,7 @@ def apply(image, log=print):
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _skip_scenes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _fades(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)
