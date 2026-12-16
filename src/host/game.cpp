@@ -207,7 +207,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
             // their peaks (tools/recomp/fixes.py: the slots fill in a busy fight)
             static int slot_peak = 0, voice_peak = 0;
             int in_use = 0;
-            for (std::uint32_t i = 0; i < 52; ++i) in_use += *static_cast<const std::uint8_t*>(ee_ram_ptr_const(0x1886d4u + i * 0x70u)) != 0;
+            for (std::uint32_t i = 0; i < 52; ++i) in_use += *static_cast<const std::uint8_t*>(ee_ram_ptr_read(0x1886d4u + i * 0x70u)) != 0;
             slot_peak = std::max(slot_peak, in_use);
             voice_peak = std::max(voice_peak, snd989_iop_live_voices());
             static int n = 0, peak = 0;

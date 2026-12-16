@@ -83,7 +83,7 @@ constexpr int kSoundSlotCount = 52;
 
 template <typename T>
 T ee(std::uint32_t a) {
-    const void* p = ee_ram_ptr_const(a);
+    const void* p = ee_ram_ptr_read(a);
     T v{};
     if (p != nullptr) std::memcpy(&v, p, sizeof v);
     return v;

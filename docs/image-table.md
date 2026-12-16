@@ -316,6 +316,29 @@ world passes are under a millisecond of the game thread's frame: not where a hea
 
 ## The collision tests
 
+Since 2026-12-16 the five queries (segment, sphere, capsule, the mobys a sphere reaches, the sphere against the collision mesh) are the
+engine's `collision` module, one copy for the four games; `src/game/collision/collision.cpp` gives it RAC2's addresses and links it to
+the dispatch. The grid walk is inside it (not a port of its own any more).
+
+Against the originals (the port checker, one call in 3, levels 1 and 4; `RAC2_PORT_CHECK_SPR=0 RAC2_PORT_CHECK_HI=0`: not the scratchpad,
+nor the high halves of s0..s7), in matches of the calls checked:
+
+| query | level 1 | level 4 |
+|---|---|---|
+| segment | 4000 / 4000 | 3989 / 4000 |
+| sphere | 4000 / 4000 | 3763 / 4000 |
+| capsule | 1330 / 1361 | 956 / 956 |
+| mobys in a sphere | 2163 / 2163 | 1799 / 1799 |
+| collision mesh | 1353 / 1361 | 979 / 979 |
+
+In the differing calls printed (the first four of each query) only words of the contact's triangle differ (`coll_out` + 0x50..0x7f): the
+original's values there are no positions but what its registers held, the module's are others. The result, the point, the pushed-out
+position and the normal are the same. One function reads the triangle after a segment query (level 1's 0x387750, at 0x388004: the edge
+from its first corner to its second turns the object that stopped there about the normal), also when a moby was hit. The tours' traces
+are the generated code's.
+
+What follows is the first port's record.
+
 `src/game/collision/collision.cpp`: rac1's `segment_collide_v` (L1 0x2d3c80), `sphere_collide_v` (0x2d4ce0) and the grid walk they share
 (0x2d3be0, rac1's 0x1efbd0). render_frame does not reach them, so the table finds them at their offset from the moby skinning,
 which it does (`AT_OFFSET` in image_table.py; the same in all 28 images, their code compared as the callees'). Hand-written VU0

@@ -1122,93 +1122,64 @@ level23 0x00372be8  # the tie pass's end (rac1 0x295b38; its copies differ in th
 level24 0x003621a8  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level25 0x00379e58  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a5d0  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
-front 0x00276158  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-front2 0x00271d98  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level00 0x002de410  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level01 0x002d3be0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level02 0x002e1928  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level03 0x002def98  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level04 0x002fec70  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level05 0x002f6bb0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level06 0x0031daf8  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level07 0x002d4470  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level08 0x002ea260  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level09 0x002da520  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level10 0x002f90b0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level11 0x002f0278  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level12 0x002e1b28  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level13 0x002e8f00  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level14 0x002e5d10  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level15 0x002f71b0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level16 0x002d76f0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level17 0x002df4d0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level18 0x002f8cc0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level19 0x002dbeb8  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level20 0x002f2418  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level21 0x002e52c8  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level22 0x002e4668  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level23 0x002e8d48  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level24 0x002dd430  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level25 0x002f1530  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level26 0x002deab0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-front 0x002761f8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-front2 0x00271e38  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level00 0x002de4b0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level01 0x002d3c80  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level02 0x002e19c8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level03 0x002df038  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level04 0x002fed10  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level05 0x002f6c50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level06 0x0031db98  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level07 0x002d4510  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level08 0x002ea300  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level09 0x002da5c0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level10 0x002f9150  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level11 0x002f0318  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level12 0x002e1bc8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level13 0x002e8fa0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level14 0x002e5db0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level15 0x002f7250  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level16 0x002d7790  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level17 0x002df570  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level18 0x002f8d60  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level19 0x002dbf58  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level20 0x002f24b8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level21 0x002e5368  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level22 0x002e4708  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level23 0x002e8de8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level24 0x002dd4d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level25 0x002f15d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level26 0x002deb50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-front 0x00277258  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-front2 0x00272e98  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level00 0x002df510  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level01 0x002d4ce0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level02 0x002e2a28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level03 0x002e0098  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level04 0x002ffd70  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level05 0x002f7cb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level06 0x0031ebf8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level07 0x002d5570  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level08 0x002eb360  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level09 0x002db620  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level10 0x002fa1b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level11 0x002f1378  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level12 0x002e2c28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level13 0x002ea000  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level14 0x002e6e10  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level15 0x002f82b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level16 0x002d87f0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level17 0x002e05d0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level18 0x002f9dc0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level19 0x002dcfb8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level20 0x002f3518  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level21 0x002e63c8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level22 0x002e5768  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level23 0x002e9e48  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level24 0x002de530  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level25 0x002f2630  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level26 0x002dfbb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
+front 0x002761f8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+front2 0x00271e38  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level00 0x002de4b0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level01 0x002d3c80  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level02 0x002e19c8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level03 0x002df038  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level04 0x002fed10  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level05 0x002f6c50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level06 0x0031db98  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level07 0x002d4510  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level08 0x002ea300  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level09 0x002da5c0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level10 0x002f9150  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level11 0x002f0318  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level12 0x002e1bc8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level13 0x002e8fa0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level14 0x002e5db0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level15 0x002f7250  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level16 0x002d7790  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level17 0x002df570  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level18 0x002f8d60  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level19 0x002dbf58  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level20 0x002f24b8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level21 0x002e5368  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level22 0x002e4708  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level23 0x002e8de8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level24 0x002dd4d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level25 0x002f15d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level26 0x002deb50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+front 0x00277258  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+front2 0x00272e98  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level00 0x002df510  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level01 0x002d4ce0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level02 0x002e2a28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level03 0x002e0098  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level04 0x002ffd70  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level05 0x002f7cb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level06 0x0031ebf8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level07 0x002d5570  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level08 0x002eb360  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level09 0x002db620  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level10 0x002fa1b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level11 0x002f1378  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level12 0x002e2c28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level13 0x002ea000  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level14 0x002e6e10  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level15 0x002f82b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level16 0x002d87f0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level17 0x002e05d0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level18 0x002f9dc0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level19 0x002dcfb8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level20 0x002f3518  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level21 0x002e63c8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level22 0x002e5768  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level23 0x002e9e48  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level24 0x002de530  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level25 0x002f2630  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level26 0x002dfbb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
 # the game update's hand ports (docs/native-update.md; their copies differ in their globals; not the front end's)
 level00 0x0032d068  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
 level01 0x00322828  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
@@ -1480,91 +1451,91 @@ level23 0x00320bd8  # a moby's local joint pose (rac1 0x254b58): src/game/update
 level24 0x003151e0  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
 level25 0x00329610  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
 level26 0x00317098  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
-level00 0x002e10e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level01 0x002d68b8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level02 0x002e4600  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level03 0x002e1c70  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level04 0x00301948  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level05 0x002f9888  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level06 0x003207d0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level07 0x002d7148  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level08 0x002ecf38  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level09 0x002dd1f8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level10 0x002fbd88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level11 0x002f2f50  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level12 0x002e4800  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level13 0x002ebbd8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level14 0x002e89e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level15 0x002f9e88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level16 0x002da3c8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level17 0x002e21a8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level18 0x002fb998  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level19 0x002deb90  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level20 0x002f50f0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level21 0x002e7fa0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level22 0x002e7340  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level23 0x002eba20  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level24 0x002e0108  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level25 0x002f4208  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level26 0x002e1788  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level00 0x002e10e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level01 0x002d68b8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level02 0x002e4600  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level03 0x002e1c70  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level04 0x00301948  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level05 0x002f9888  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level06 0x003207d0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level07 0x002d7148  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level08 0x002ecf38  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level09 0x002dd1f8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level10 0x002fbd88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level11 0x002f2f50  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level12 0x002e4800  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level13 0x002ebbd8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level14 0x002e89e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level15 0x002f9e88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level16 0x002da3c8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level17 0x002e21a8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level18 0x002fb998  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level19 0x002deb90  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level20 0x002f50f0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level21 0x002e7fa0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level22 0x002e7340  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level23 0x002eba20  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level24 0x002e0108  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level25 0x002f4208  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level26 0x002e1788  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
 same level01 0x002e3a48  # libvu0-like cos (VU0 micro 0x190), in every level and the front end: src/game/update_vu0.cpp
 same level01 0x002e3a60  # libvu0-like sin (VU0 micro 0x192): src/game/update_vu0.cpp
 same level01 0x002e3cb8  # the rotation rows from Euler angles (VU0 micro 0x1a3): src/game/update_vu0.cpp
 same level01 0x002e3cd8  # the same, with the fourth row: src/game/update_vu0.cpp
-level00 0x002e0200  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level01 0x002d59d0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level02 0x002e3718  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level03 0x002e0d88  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level04 0x00300a60  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level05 0x002f89a0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level06 0x0031f8e8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level07 0x002d6260  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level08 0x002ec050  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level09 0x002dc310  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level10 0x002faea0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level11 0x002f2068  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level12 0x002e3918  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level13 0x002eacf0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level14 0x002e7b00  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level15 0x002f8fa0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level16 0x002d94e0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level17 0x002e12c0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level18 0x002faab0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level19 0x002ddca8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level20 0x002f4208  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level21 0x002e70b8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level22 0x002e6458  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level23 0x002eab38  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level24 0x002df220  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level25 0x002f3320  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level26 0x002e08a0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level00 0x002e1a10  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level01 0x002d71e0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level02 0x002e4f28  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level03 0x002e2598  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level04 0x00302270  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level05 0x002fa1b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level06 0x003210f8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level07 0x002d7a70  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level08 0x002ed860  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level09 0x002ddb20  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level10 0x002fc6b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level11 0x002f3878  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level12 0x002e5128  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level13 0x002ec500  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level14 0x002e9310  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level15 0x002fa7b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level16 0x002dacf0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level17 0x002e2ad0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level18 0x002fc2c0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level19 0x002df4b8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level20 0x002f5a18  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level21 0x002e88c8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level22 0x002e7c68  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level23 0x002ec348  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level24 0x002e0a30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level25 0x002f4b30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level26 0x002e20b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level00 0x002e0200  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level01 0x002d59d0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level02 0x002e3718  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level03 0x002e0d88  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level04 0x00300a60  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level05 0x002f89a0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level06 0x0031f8e8  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level07 0x002d6260  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level08 0x002ec050  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level09 0x002dc310  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level10 0x002faea0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level11 0x002f2068  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level12 0x002e3918  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level13 0x002eacf0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level14 0x002e7b00  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level15 0x002f8fa0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level16 0x002d94e0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level17 0x002e12c0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level18 0x002faab0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level19 0x002ddca8  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level20 0x002f4208  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level21 0x002e70b8  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level22 0x002e6458  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level23 0x002eab38  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level24 0x002df220  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level25 0x002f3320  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level26 0x002e08a0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level00 0x002e1a10  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level01 0x002d71e0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level02 0x002e4f28  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level03 0x002e2598  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level04 0x00302270  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level05 0x002fa1b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level06 0x003210f8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level07 0x002d7a70  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level08 0x002ed860  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level09 0x002ddb20  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level10 0x002fc6b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level11 0x002f3878  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level12 0x002e5128  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level13 0x002ec500  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level14 0x002e9310  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level15 0x002fa7b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level16 0x002dacf0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level17 0x002e2ad0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level18 0x002fc2c0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level19 0x002df4b8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level20 0x002f5a18  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level21 0x002e88c8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level22 0x002e7c68  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level23 0x002ec348  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level24 0x002e0a30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level25 0x002f4b30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level26 0x002e20b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
 same level01 0x002e3470  # vec3_add, in every level and the front end: src/game/vu0_helpers.cpp
 same level01 0x002e3488  # vec3_add into a1: src/game/vu0_helpers.cpp
 same level01 0x002e34a0  # vec3_sub: src/game/vu0_helpers.cpp

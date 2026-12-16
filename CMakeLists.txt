@@ -52,7 +52,7 @@ set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control)  # (pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision)  # (pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md)
 set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
 set(RAC_KNOB_PROFILER_GL 0)
 set(RAC_KNOB_PROFILER_TOOLS 1)
@@ -60,6 +60,8 @@ set(RAC_KNOB_COROUTINE 1)          # (the coroutine: the hand-written switch on 
 set(RAC_KNOB_COROUTINE_WIN32 0)    # (Windows: the coroutine resumed from the thread that started it)
 set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system snapshot at each sample)
 set(RAC_KNOB_FIBERS 1)             # (the fibers: the recompiled game's EE threads, runtime/recomp/rc_kernel.cpp)
+set(RAC_GAME_PS2_GROUPS ee_memory)  # (the EE's memory, the game's coroutine and the timer are the engine's: engine docs/a5.md; the rest of runtime/ is still RAC2's)
+set(RAC_KNOB_EE_SESSION 1)         # (the 64 MB block: the PS2's 32 and the host's areas above them)
 set(RAC_KNOB_THREAD_NAMES 1)       # (thread names cut to 15 on Linux, descriptions on Windows, macOS's threads through Mach)
 # the GS module (rac::gs, the replica; rac::gs_gpu, the GPU core) with rac2's MRP: its types from <rac_gs_gpu_mrp.h>
 # (src/rac_game/), the functions that read them rac2's gs_gpu::Hooks (rac-engine docs/gs-g6.md, step 2)
@@ -99,7 +101,7 @@ else()
 endif()
 
 # ---- src/platform/: the operating system's calls behind one interface, the engine's rac::platform (src/platform/platform.h
-# forwards; the engine's include path reaches no RAC2 target, so no compile command changes) ----
+# forwards) ----
 add_library(rac2_platform INTERFACE)
 target_include_directories(rac2_platform INTERFACE src)
 target_link_libraries(rac2_platform INTERFACE $<LINK_ONLY:rac::platform>)
@@ -127,16 +129,16 @@ target_include_directories(rac2_formats PUBLIC src)
 target_link_libraries(rac2_formats PUBLIC rac2_platform)
 
 # ---- runtime/: the PS2 hardware layer only, no game logic ----
+# (what the engine's memory asks of the game: a library of its own, after the engine's in the link)
+add_library(rac2_ee_hooks STATIC runtime/kernel/ee_hooks.cpp)
+target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
-    runtime/kernel/ee_memory.cpp
     runtime/kernel/disc.cpp
     runtime/kernel/languages.cpp
     runtime/ipu/movie_hw.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/ee/ee_interpreter.cpp
-    runtime/ee/ee_thread.cpp
-    runtime/ee/ee_timer.cpp
     runtime/vu/vu_interpreter.cpp
     runtime/vu/vif_unpack.cpp
     runtime/vu/vu_xgkick.cpp
@@ -168,7 +170,7 @@ add_library(rac2_runtime STATIC
     runtime/iop/stash_iop.cpp
 )
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(rac2_runtime PUBLIC rac2_platform rac2_profiler rac2_formats glm_headers sse2neon_headers opengoal_989snd)
+target_link_libraries(rac2_runtime PUBLIC rac2_platform rac::ps2 rac2_profiler rac2_formats glm_headers sse2neon_headers opengoal_989snd)
 
 # FFmpeg's libavcodec: the movies' MPEG-2 video (runtime/ipu/movie_hw). Without it (RAC2_MOVIES=OFF) the movies are skipped.
 option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
@@ -348,9 +350,9 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/collision/collision_native.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp)
     target_include_directories(rac2_game PUBLIC src)
-    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control)
+    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control PRIVATE rac::collision)
     if(EXISTS "${RAC2_GEN_DIR}/fold/select.cpp")  # (the levels' functions folded: engine/tools/codegen/fold_images.py)
         target_compile_definitions(rac2_game PRIVATE RAC2_FOLDED=1)
     endif()

@@ -2,7 +2,7 @@
 // update_joints.cpp): the joints' poses a moby's joint chains read (the hero's
 // and the enemies' hands, weapons and effects at their joints), the grid's filing of a moved moby and its query of the mobys
 // near a point. Each is one port for every level's copy through the images' table (image_table.h), kept instruction for
-// instruction from RC2's generated code by tools/recomp/port_body.py, as the collision tests are (collision.cpp): the same
+// instruction from RC2's generated code by tools/recomp/port_body.py: the same
 // statements, so the same results bit for bit, in one body instead of the recompiler's split functions and their tail calls
 // through the dispatch; the scratchpad's DMA started by its registers as the original does. Their own calls go straight to
 // the ports.
@@ -561,9 +561,6 @@ void update_pose_register() {
     register_update_copies([](const ImageTable& t) { return t.f.moby_chain_pose; }, moby_chain_pose, "moby_chain_pose");
     register_update_copies([](const ImageTable& t) { return t.f.moby_chain_points_pose; }, moby_chain_points_pose, "moby_chain_points_pose");
     register_update_copies([](const ImageTable& t) { return t.f.moby_grid_move; }, moby_grid_move, "moby_grid_move");
-    register_update_copies([](const ImageTable& t) { return t.f.mobys_in_sphere; }, mobys_in_sphere, "mobys_in_sphere");
-    register_update_copies([](const ImageTable& t) { return t.f.capsule_collide_v; }, capsule_collide_v, "capsule_collide_v");
-    register_update_copies([](const ImageTable& t) { return t.f.sphere_mesh_collide; }, sphere_mesh_collide, "sphere_mesh_collide");
 }
 
 }  // namespace rac2::game

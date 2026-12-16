@@ -89,11 +89,12 @@ void world_tie_lighting(Ctx& c);
 void tie_light_vcallms(Ctx& c, uint32_t start);
 void world_tie_end(Ctx& c);
 void world_tie_register();
-// collision.cpp: the level's collision tests (rac1's segment_collide_v, sphere_collide_v), every image's copy
-void coll_tree_walk(Ctx& c);
+// collision.cpp: the collision queries (the engine's module), every image's copy
 void segment_collide_v(Ctx& c);
 void sphere_collide_v(Ctx& c);
-void sphere_collide_v_kept(Ctx& c);  // (instruction for instruction: collision_native.cpp's for flags & 0x40)
+void capsule_collide_v(Ctx& c);
+void mobys_in_sphere(Ctx& c);
+void sphere_mesh_collide(Ctx& c);
 void collision_register();
 
 // All of them in place of the generated functions (after the images are registered).

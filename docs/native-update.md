@@ -239,7 +239,7 @@ hardware register writes, the MRP's marks for the effects, the HUD and the sky. 
 (runtime/recomp/rc_hw.cpp, runtime/mrp): nothing the game sends through it is anything but the frame's drawing, and no generated
 code under it is worth a port.
 
-### What is native now (`src/game/collision/collision_native.cpp`, `src/game/ovl/update_joints.cpp`)
+### What is native now (the collision queries: the engine's `collision` module since 2026-12-16, then `src/game/collision/collision_native.cpp`; `src/game/ovl/update_joints.cpp`)
 
 | port | L1 | rac1-native's map | |
 |---|---|---|---|
@@ -359,7 +359,7 @@ render_frame's moby pass (effects drawn at the mobys' joints) and particles: the
 
 ### What is native now
 
-**capsule_collide_v** (`src/game/collision/collision_native.cpp`, every image's copy): the upright capsule (its bottom a0, radius f12,
+**capsule_collide_v** (the engine's `collision` module since 2026-12-16, every image's copy): the upright capsule (its bottom a0, radius f12,
 height f13) against the level's collision and the mobys, as the sphere test's native form: the cells its bottom's sphere touches
 (as the original: only those), the chunks fetched double-buffered, each triangle's nearest point to the axis (where the axis
 crosses the plane when the face is more level than not and the ends lie on both sides of the triangle's heights, else the nearer

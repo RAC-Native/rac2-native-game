@@ -76,7 +76,7 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
 
 | rac2 today | rac1's place | the rac1 functions it already names |
 |---|---|---|
-| `collision.cpp`, `collision_native.cpp` | `collision/` (`collide_sphere.cpp`, `collide_mobys.cpp`, `collision_scene.cpp` ...) | mobys_in_sphere 0x1f2868 and the sphere tests |
+| `collision.cpp` (the engine's `collision` module, for RAC2's layout) | `collision/` (`collide_sphere.cpp`, `collide_mobys.cpp`, `collision_scene.cpp` ...) | mobys_in_sphere 0x1f2868 and the sphere tests |
 | `update_mobys.cpp`, `moby_native.cpp`, `moby_lod.cpp`, `moby_scene.cpp` | `ovl/` (the mobys' update loop and queue) | the visible mobys' update loop 0x264848, the queue 0x250768, the transform 0x250df8 |
 | `update_pose.cpp`, `update_joints.cpp`, `moby_joints.cpp`, `moby_skin.cpp` | `ovl/` (poses) | moby_pose_matrices_masked 0x254108, moby_pose_eval 0x254b58 |
 | `moby_pass.cpp`, `moby_draw.cpp`, `render_frame.cpp`, `render_view.cpp`, `world_*.cpp`, `vu1_*.cpp`, `draw_vu0.cpp`, `dma_send.cpp` | `render/` and `ovl/` (the draw passes) | render_view, the world's LOD |
@@ -87,7 +87,7 @@ rac1's `src/game/` is grouped by where the code lives and what it does: `camera/
 **The order:**
 
 1. **The layout. Done (2026-12-10).** `src/game/` in rac1's groups, renames and include paths only: `collision/` (collision,
-   collision_native), `lib/` (libc), `math/` (vecmath, from vec_math; vu0_helpers, vu0_math.h), `ovl/` (the game frame's ports: the
+   collision), `lib/` (libc), `math/` (vecmath, from vec_math; vu0_helpers, vu0_math.h), `ovl/` (the game frame's ports: the
    mobys' update, poses and joints, the draw passes, the world's passes, dma_send, draw_vu0), `render/` (the VU1 programs' ports);
    the ports' installation (`ports.*`), the images' table and the shared VU helpers stay at the top. Proof: all 140 objects outside
    the generated code the same machine code and data before and after (`objdump -d`, `.rodata`, `.data`); the other files changed

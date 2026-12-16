@@ -161,8 +161,6 @@ const std::string& disc_boot_elf() {
     return name;
 }
 
-std::string disc_boot_elf_path() { return "assets/dumps/" + disc_boot_elf(); }
-
 bool disc_other_region() { return disc_boot_elf() != "SCUS_971.99"; }
 
 bool disc_open(const std::string& path) {

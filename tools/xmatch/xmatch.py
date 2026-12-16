@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[0] = str(ROOT / 'engine/tools/codegen')
 import xmatch  # noqa: E402
 
-RAC2_GP = 0x00166C00  # (the base ELF's, on every level: tools/codegen/asm2fn.py)
+RAC2_GP = 0x001AEFF0  # (the resident code's, in every image: docs/image-table.md)
 
 
 def load_rac2(iso, gen):
