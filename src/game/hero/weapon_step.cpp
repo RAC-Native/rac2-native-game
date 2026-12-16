@@ -3,6 +3,7 @@
 
 #include "game/image_table.h"
 
+#include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -18,8 +19,7 @@ using rc::rd;
 using rc::wr;
 
 constexpr uint32_t kHero = 0x00189e20;        // the hero's block (rac1 0x13f350)
-constexpr uint32_t kQuickItems = 0x001a73b8;  // the quick select's items, 8 words, 0 an empty place (its start, 0x2ecb68)
-constexpr uint32_t kPlaces = 8;
+constexpr uint32_t kPlaces = 8;                // the quick select's, of the ring it shows (its items: rc::quick_item), 0 an empty one
 
 // Where the hero could open the quick select (his transitions, 0x2c38a4): the same tests, but for the help's hold and the game's
 // option that has it stop the world (the byte 0x1a7bb3, on by default: the ring is then opened elsewhere)
@@ -37,10 +37,10 @@ void step(int dir) {
     const uint32_t now = rd<uint32_t>(kHero + 0x1248);
     int at = dir > 0 ? -1 : static_cast<int>(kPlaces);
     for (uint32_t i = 0; i < kPlaces; ++i)
-        if (rd<uint32_t>(kQuickItems + 4 * i) == now && now != 0) at = static_cast<int>(i);
+        if (rc::quick_item(i) == now && now != 0) at = static_cast<int>(i);
     for (int k = 1; k <= static_cast<int>(kPlaces); ++k) {
         const uint32_t t = static_cast<uint32_t>(at + dir * k + 2 * static_cast<int>(kPlaces)) % kPlaces;
-        const uint32_t item = rd<uint32_t>(kQuickItems + 4 * t);
+        const uint32_t item = rc::quick_item(t);
         if (item == 0 || item == now) continue;
         static const bool trace = std::getenv("RAC2_WEAPON_TRACE") != nullptr;
         if (trace) std::fprintf(stderr, "[weapon] %s: item %u in hand, %u asked for (place %u)\n", dir > 0 ? "next" : "previous", now, item, t);

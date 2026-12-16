@@ -192,7 +192,7 @@ void pad_vsync() {
         std::fprintf(stderr, "[pad] vsync %llu: buttons %04x\n", static_cast<unsigned long long>(vs), g_pad[0].buttons);
         ++g_next;
     }
-    g_seen[0] = g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0];
+    g_seen[0] = rings_pad(g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0]);
     g_seen[1] = g_pad[1];
 }
 

@@ -132,10 +132,12 @@ constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLangu
 // Options > Advanced: how the game plays (rac1-native's Advanced page)
 const char* const kSkips[] = {"Original", "Always"};
 const char* const kFades[] = {"Original", "Fast"};
+const char* const kRings[] = {"1", "3"};
 const Option kAdvanced[] = {
     {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
     {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
+    {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
 // (a row after them, not selected: the voice changes at once, the text as a level or a save loads)

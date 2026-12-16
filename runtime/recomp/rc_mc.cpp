@@ -20,6 +20,7 @@
 // PAL and Japanese discs' too) and, with one, gives the Megacorp discount. rac1-native keeps its card as plain files
 // too (its memcard folder: one folder per disc, save0.bin ..), so that folder is shown on this card as it is, read
 // only, when the card has none of its own by that name (mc_set_rc1_saves; rc1_dir).
+#include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/sif/sif_rpc.h>
@@ -131,8 +132,15 @@ fs::path host_path(uint32_t port, std::string name, bool reading = false) {
 struct McFile {
     fs::path path;
     std::fstream f;
+    bool rings = false;  // (its quick select rings read or written)
 };
 std::map<int, McFile> g_fds;
+constexpr int kSaveHead = 8 + 7416;  // a save's head, what the list of saves shows
+bool own_save(const fs::path& p) {   // (not RC1's, which the game only looks into)
+    return p.extension() == ".bin" && p.filename().string().rfind("save", 0) == 0 &&
+           p.parent_path().filename().string().find("97199") == std::string::npos &&
+           p.parent_path().parent_path() == card_root(0);
+}
 int g_next_fd = 1;
 bool g_info_given[2] = {};
 
@@ -276,6 +284,11 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         const auto got = static_cast<uint32_t>(it->second.f.gcount());
         for (uint32_t i = 0; i < got; ++i) w8(buf + i, static_cast<uint8_t>(data[i]));
         it->second.f.seekp(it->second.f.tellg());
+        // (the list of saves reads each one's head; a load reads on)
+        if (!it->second.rings && got != 0 && it->second.f.tellg() > std::streamoff(kSaveHead) && own_save(it->second.path)) {
+            it->second.rings = true;
+            rings_load(it->second.path.string());
+        }
         return static_cast<int32_t>(got);
     }
     case 0x06: {
@@ -289,6 +302,10 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         it->second.f.write(data.data(), static_cast<std::streamsize>(data.size()));
         it->second.f.flush();
         it->second.f.seekg(it->second.f.tellp());
+        if (!it->second.rings && own_save(it->second.path)) {
+            it->second.rings = true;
+            rings_store(it->second.path.string());
+        }
         return static_cast<int32_t>(data.size());
     }
     case 0x0d: {

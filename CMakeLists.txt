@@ -320,6 +320,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
     runtime/recomp/rc_vendor.cpp
+    runtime/recomp/rc_rings.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp

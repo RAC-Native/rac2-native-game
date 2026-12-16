@@ -6,6 +6,7 @@
 #define RAC2_RUNTIME_RECOMP_RC_GAME_H
 
 #include <cstdint>
+#include <string>
 
 namespace rac2::rc {
 
@@ -24,6 +25,12 @@ void set_skip_scenes(bool always);
 void set_fast_fades(bool fast);
 // Options > Advanced > Buy All Ammo: the vendor opens on an entry that buys all the ammo missing (rc_vendor.cpp)
 void set_vendor_buy_all(bool on);
+// Options > Advanced > Quick Select Rings: 1, or 3 (rc_rings.cpp). The item at a place of the ring shown; rings 2 and 3 beside a
+// save's file, as the game reads and writes it
+void set_quick_rings(bool on);
+uint32_t quick_item(uint32_t place);
+void rings_load(const std::string& save);
+void rings_store(const std::string& save);
 // How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
 // elements are anchored to, centred in the picture and never wider than it (0 or 4:3: the original, in the 4:3 middle;
 // a huge value: the picture's whole width).

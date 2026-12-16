@@ -9,7 +9,12 @@ frames with the game held; Fast, the same without those frames (`_fades` in the 
 RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). Buy All Ammo: Off, or On, an All Ammo entry in the vendor's list,
 the one it opens on: its price is all the ammo the listed weapons lack, and one press of Cross buys it, or as much as the bolts pay
 for in the list's order (`runtime/recomp/rc_vendor.cpp`, hooked by `_vendor` in the same file; `vendor_buy_all` in settings.ini,
-RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). (No pause in the quick select, which rac1-native adds:
+RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). Quick Select Rings: 1, or 3, two more rings of eight places
+(`runtime/recomp/rc_rings.cpp`, hooked by `_rings`; `quick_rings` in settings.ini, RAC2_QUICK_RINGS=3 for rac2-boot,
+RAC2_RINGS_TRACE=1 says what turns). With the ring open L1 or L2 shows the one before and R1 or R2 the next, and the game never
+sees those presses; on the pause menu's Quick Select page L2 / R2 turn the ring edited (L1 / R1 stay the game's); the next and
+previous weapon step through the ring last shown; a new item goes to ring 2, then 3, when ring 1 is full. Ring 1 stays the
+game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. (No pause in the quick select, which rac1-native adds:
 this game's world holds still while the ring is open already.) Exit to Desktop is the last. All of them are in the title
 menu's Options too, before Vibration and Subtitles.)
 

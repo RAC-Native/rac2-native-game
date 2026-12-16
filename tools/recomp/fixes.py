@@ -749,6 +749,76 @@ def _vendor(image, seg_words, log):
     log("vendor: %s" % ", ".join("%08x" % a for a, _ in hooks))
 
 
+# Not a bug: Options > Advanced > Quick Select Rings (docs/graphics.md, runtime/recomp/rc_rings.cpp): ten places of the quick
+# select, of the pause menu's page that edits it and of the items' start, by their code in level 1 (0x2ecbb0, 0x2ecbe8,
+# 0x2ecc80, 0x2ed650, 0x2ed818, 0x2eda38, 0x445d38, 0x2e8bd8, 0x34e58c, 0x4384d0). %(sound)s and %(text)s: the game's functions, from
+# the calls of them 0x5f0 past the update's start and 0xd4 past the first item's
+_RINGS = (
+    ("the table filled", 0x30, "rc::rings_fill_out(c);", (
+        0x8CE40000, 0x24C6FFFF, 0x24E70004, 0xACA40018, 0x00891821, 0x90620000, 0x00481818, 0x006A1021,
+        0x9443003C, 0xACA30000, 0x04C1FFF5, 0x24A5001C, 0x03E00008, 0x00000000,)),
+    ("the table kept", 0x0, "if (rc::rings_commit_in(c)) return;", (
+        0x3C07001B, 0x8CE722D4, 0x0000302D, 0x3C04001A, 0x248473B8, 0x24050007, 0x8CE20000, 0x24A5FFFF,
+        0x8C830000, 0x00C21021, 0x8C420018, 0x10620002, 0x24C6001C, 0xAC820000, 0x04A1FFF7,)),
+    ("the update", 0x0, "rc::rings_update_in(c, %(sound)s);", (
+        0x27BDFF80, 0x3C02001B, 0x8C428FF4, 0xFFB10008, 0xFFB00000, 0x0080882D, 0xFFB20010, 0xFFB30018,
+        0xFFB40020, 0xFFB50028, 0xFFB60030, 0xFFB70038, 0xFFBF0040, 0xE7B80070, 0xE7B70068, 0xE7B60060,
+        0xE7B50058, 0x14400211,)),
+    ("the drawing", 0x20, "rc::rings_draw_in(c, %(text)s);", (
+        0x8EA30054, 0x8EA20050, 0x02A0202D, 0xAFA30054, 0x27A50050, 0xAFA20050, 0x0C0BB138, 0x27A60054,
+        0x3C03001B, 0x8C6322D0,)),
+    ("the first item", 0x1C, "c.set32(6, static_cast<int32_t>(rc::rings_item(c, W(c, 6))));", (
+        0x3C04001A, 0x248473B8, 0x0060B02D, 0x3C020014, 0x00641821, 0x0040F02D, 0x8C660000, 0x24429568,
+        0x240500E0, 0x3C030026, 0x00C21021, 0x0060B82D,)),
+    ("the second item", 0x18, "c.set32(3, static_cast<int32_t>(rc::rings_item(c, W(c, 3))));", (
+        0x3C03001A, 0x246373B8, 0x27C49568, 0x02C31021, 0x240500E0, 0x8C430000, 0x26E637A0, 0x00641821,
+        0x90620000, 0x00451018, 0x00461021, 0x94430088,)),
+    ("a place's colour", 0x18, "rc::rings_place_in(c);", (
+        0x10800028, 0x00A2800A, 0x2402001C, 0x8C840000, 0x02221018, 0x00441021, 0x8C430000, 0x10600022,
+        0x02122018, 0x8C460018, 0x240400E0, 0x3C020014,)),
+    ("a new item", 0x1C, "rc::rings_add_in(c);", (
+        0x8C43000C, 0x5460001E, 0xDFB00000, 0x0C0BA290, 0x0200202D, 0x5440001A, 0xDFB00000, 0x3C02001A,
+        0x8C4273B8, 0x1040000E, 0x0000182D, 0x1050000D, 0x28620008, 0x3C04001A,)),
+    ("a new game", 0x10, "rc::rings_new_game();", (
+        0x2402001E, 0x2403002A, 0x8FB83704, 0x3C01001A, 0xAC2273B8, 0x3C01001A, 0xAC2373BC, 0x3C01001A,
+        0xA4207A1A, 0x3C01001A, 0xAC207A1C, 0x3C01001A,)),
+    ("the page", 0x0, "rc::rings_page_in(c, %(sound)s);", (
+        0x27BDFEE0, 0x24060008, 0xFFB200D0, 0x0080902D, 0xAFA500AC, 0xE7B40110, 0x03A0202D, 0xFFB000C0,
+        0xFFB100C8, 0xFFB300D8, 0xFFB400E0, 0xFFB500E8, 0xFFB600F0, 0xFFB700F8, 0xFFBE0100, 0xFFBF0108,)),
+)
+
+
+def _rings(image, seg_words, log):
+    at, words_at = {}, {}
+    for seg, words in seg_words:
+        for what, _, _, sig in _RINGS:
+            mask = [_vendor_mask(w) for w in sig]
+            want = [w & m for w, m in zip(sig, mask)]
+            for k in range(len(words) - len(sig)):
+                if words[k] & mask[0] == want[0] and all(words[k + j] & mask[j] == want[j] for j in range(1, len(sig))):
+                    if what in at:
+                        raise SystemExit("fixes: the rings' %s twice in %s" % (what, image.name))
+                    at[what], words_at[what] = seg.addr + k * 4, (words, k)
+    if not at:
+        return
+    if len(at) != len(_RINGS):
+        raise SystemExit("fixes: the rings: %d of %d places in %s" % (len(at), len(_RINGS), image.name))
+
+    def callee(what, off):
+        words, k = words_at[what]
+        w = words[k + off // 4]
+        if w >> 26 != 3:
+            raise SystemExit("fixes: the rings: no call %#x past %s in %s" % (off, what, image.name))
+        return "0x%08xu" % ((w & 0x3FFFFFF) * 4)
+
+    fns = {"sound": callee("the update", 0x5F0), "text": callee("the first item", 0xD4)}
+    for what, off, call, _ in _RINGS:
+        a, text = at[what] + off, call % fns
+        # (the sides' hooks may be there already: the quick select is one of the HUD's elements)
+        image.hooks[a] = image.hooks[a] + " " + text if a in image.hooks else text
+    log("rings: %s" % ", ".join("%08x" % a for a in at.values()))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -770,6 +840,7 @@ def apply(image, log=print):
     _skip_scenes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _fades(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _vendor(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _rings(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

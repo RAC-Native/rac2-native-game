@@ -43,6 +43,8 @@ using PadFilter = PadState (*)(const PadState& in, void* user);
 void pad_set_filter(PadFilter f, void* user);
 // What the game reads from a port this vsync (the filter's and the script's result).
 PadState pad_seen(int port);
+// The shoulder buttons that turn the quick select's ring while it is open never reach the game (rc_rings.cpp).
+PadState rings_pad(const PadState& in);
 // The vibration the game last set on a port: the small motor on / off, the big one's level.
 struct PadMotors {
     bool small = false;

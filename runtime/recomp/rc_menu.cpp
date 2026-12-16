@@ -17,7 +17,7 @@ constexpr uint32_t kPage = 0x000f0000u;  // (page p at kPage + p * kPageSize)
 constexpr uint32_t kPageSize = 0x200;
 constexpr uint32_t kStrings = kPage + kMaxPages * kPageSize;
 constexpr uint32_t kStringSize = 0x40;
-enum Slot : uint32_t { kSlotEntry, kSlotHelp, kSlotName, kSlotValue, kSlots };
+enum Slot : uint32_t { kSlotEntry, kSlotHelp, kSlotName, kSlotValue, kSlotPage, kSlots };
 
 // our texts' ids (after every id of the game's table, which end at 0x32c8): page p's entry and help
 constexpr uint32_t kTextEntry = 0x7e00, kTextHelp = 0x7e01;
@@ -80,13 +80,13 @@ uint32_t r32(uint32_t a) { return rd<uint32_t>(a); }
 void w32(uint32_t a, uint32_t v) { wr<uint32_t>(a, v); }
 uint32_t arg(const Ctx& c, int r) { return c.r32(r); }
 
-// a string into its slot (the game's font: ASCII, no more than the slot holds)
+// a string into its slot (the game's font: ASCII and the pad's buttons, 0x10 .. 0x17; no more than the slot holds)
 uint32_t put(Slot s, const std::string& text) {
     const uint32_t at = kStrings + s * kStringSize;
     uint32_t n = 0;
     for (; n < text.size() && n < kStringSize - 1; ++n) {
         const unsigned char ch = static_cast<unsigned char>(text[n]);
-        wr<uint8_t>(at + n, ch >= 0x20 && ch < 0x7f ? ch : '?');
+        wr<uint8_t>(at + n, (ch >= 0x20 && ch < 0x7f) || (ch >= 0x10 && ch < 0x18) ? ch : '?');
     }
     wr<uint8_t>(at + n, 0);
     return at;
@@ -166,6 +166,8 @@ void menu_set_pages(const MenuPage* const* pages, int n) {
     g_cur = 0;
     g_page = g_count > 0 ? g_pages[0] : nullptr;
 }
+
+uint32_t menu_string(const std::string& text) { return put(kSlotPage, text); }
 
 bool menu_text(Ctx& c) {
     if (g_count == 0) return false;

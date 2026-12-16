@@ -9,6 +9,7 @@
 #include <runtime/kernel/ee_memory.h>
 
 #include <cstdint>
+#include <string>
 #include <cstring>
 #include <vector>
 
@@ -175,6 +176,16 @@ void vendor_keys_in(Ctx& c);
 void vendor_buy_in(Ctx& c);
 void vendor_name_in(Ctx& c);
 void vendor_price_in(Ctx& c);
+void rings_fill_out(Ctx& c);  // (fixes.py _rings, rc_rings.cpp) the quick select's three rings
+bool rings_commit_in(Ctx& c);
+void rings_update_in(Ctx& c, uint32_t sound_fn);
+void rings_draw_in(Ctx& c, uint32_t text_fn);
+uint32_t rings_item(Ctx& c, uint32_t w);
+void rings_place_in(Ctx& c);
+void rings_add_in(Ctx& c);
+void rings_new_game();
+void rings_page_in(Ctx& c, uint32_t sound_fn);
+uint32_t menu_string(const std::string& text);  // (rc_menu.cpp) a text of the host's for a page of the game's: its place
 void skip_scenes_in(Ctx& c);  // (fixes.py _skip_scenes) Start may end any scene or movie, when set (rc_game.h set_skip_scenes)
 void moby_side_in(Ctx& c);
 void moby_side_out(Ctx& c);
