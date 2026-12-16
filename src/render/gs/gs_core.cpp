@@ -3244,7 +3244,11 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
     if ((mrp_3d || mrp_eez) && mrp_full()) {
         static const bool no_screen = std::getenv("RAC2_MRP_NO_SCREEN_MIP") != nullptr, no_smooth = std::getenv("RAC2_MRP_NO_SMOOTH") != nullptr;  // (testing)
         if (!no_screen && full_tex_drawn) pu.flags |= 1u << 26;  // (the GS's own levels keep its LOD: its atlases' levels are not always a chain)
-        if (!no_smooth) pu.flags |= 1u << 27;
+        // (not a primitive whose texture is its own target: the game counts there in the GS's integers. Its shadows' volumes multiply the
+        // frame's alpha, 127, by 130 / 128 for a front face and by 127 / 128 for a back one, each rounded down: 128, then 127 again
+        // where both cover the pixel. Unrounded, the target's rounding to the nearest made it 129, then 128: the whole volume dark)
+        const bool counts = fetch && (pu.flags & 1u) != 0;
+        if (!no_smooth && !counts) pu.flags |= 1u << 27;
         static const bool own_bilinear = [] {  // (testing, RAC2_MRP_GPU_BILINEAR=0: the bilinear filter always gs_main.glsl's own, four fetches)
             const char* e = std::getenv("RAC2_MRP_GPU_BILINEAR");
             return e != nullptr && std::atoi(e) == 0;
@@ -3457,7 +3461,9 @@ void GsCore::draw_inner(gs::Gs& gs, const gs::Primitive& p) {
             }
             if (hx1 <= hx0 || hy1 <= hy0) return;  // (no pixel can pass)
             const auto sx = static_cast<std::int32_t>(std::floor(static_cast<float>(hx0) * fx)), sy = static_cast<std::int32_t>(std::floor(static_cast<float>(hy0) * fy));
-            const auto ex = static_cast<std::int32_t>(std::ceil(static_cast<float>(hx1) * fx)), ey = static_cast<std::int32_t>(std::ceil(static_cast<float>(hy1) * fy));
+            // (to the sprite's far edge: its pixels are those from (x + 0.5) times the scale -- gs_vert.glsl's -- to (x1 + 0.5) times it. Cut at
+            // x1 times it, each strip left its last half GS pixel undarkened: a light line down the shadows every 32 pixels)
+            const auto ex = static_cast<std::int32_t>(std::ceil((static_cast<float>(hx1) + 0.5f) * fx)), ey = static_cast<std::int32_t>(std::ceil((static_cast<float>(hy1) + 0.5f) * fy));
             const std::int32_t nx0 = std::max(k.sc.x, sx), ny0 = std::max(k.sc.y, sy);
             const std::int32_t nx1 = std::min(k.sc.x + static_cast<std::int32_t>(k.sc.w), ex), ny1 = std::min(k.sc.y + static_cast<std::int32_t>(k.sc.h), ey);
             if (nx1 <= nx0 || ny1 <= ny0) return;
