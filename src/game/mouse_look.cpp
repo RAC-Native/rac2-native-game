@@ -34,11 +34,14 @@ constexpr uint32_t WORK_CARRY = 0x1e0;           // the camera's copy of it, kep
 constexpr uint32_t WORK_OFFSET = 0x160;          // in the camera's work block: its place from what it follows
 constexpr uint32_t WORK_STICK = 0x1c0;           // the stick's springs: +8 the pitch (-1 .. 1), +0xc its speed, +0x10 flags (2: a scripted pitch)
 constexpr float kPitchRange = 0.6982f;           // the elevation at a pitch of 1 (rac1's 0x3f32b8c2)
+constexpr int64_t kStale = 300;                  // ms without the follow camera (a pause, a load) after which the mouse is the stick again: more
+                                                 // than a frame of the slowest PC
 constexpr float kDead = 0.3f;                    // the stick's dead zone (0x428328)
 
 std::mutex g_m;
 float g_yaw = 0.0f, g_pitch = 0.0f;              // the host's, not taken yet
-std::atomic<int64_t> g_ran_ms{-1000000};         // when the follow camera last ran with the mouse taken (the host's clock)
+std::atomic<int64_t> g_ran_ms{-1000000};         // when the follow camera last ran with the mouse taken (the host's clock); another
+                                                 // camera's update puts it back
 
 bool g_hold = false;                             // the mouse holds the pitch (since its last movement, until the stick's)
 float g_hold_pitch = 0.0f;                       // where
@@ -70,7 +73,7 @@ struct Test {
 
 }  // namespace
 
-bool mouse_look_direct() { return now_ms() - g_ran_ms.load(std::memory_order_relaxed) < 60; }
+bool mouse_look_direct() { return now_ms() - g_ran_ms.load(std::memory_order_relaxed) < kStale; }
 
 void mouse_look_add(float yaw, float pitch) {
     std::lock_guard<std::mutex> lock(g_m);
@@ -86,9 +89,11 @@ MouseLookScope::MouseLookScope(uint32_t cam) {
     }
     if (rd<int16_t>(cam + 0x86) != kFollowCamera || rd<uint16_t>(STRAFE) != 0) {
         g_hold = false;
+        g_ran_ms.store(-1000000, std::memory_order_relaxed);
         return;
     }
-    g_ran_ms.store(now_ms(), std::memory_order_relaxed);
+    const int64_t now = now_ms();
+    if (now - g_ran_ms.exchange(now, std::memory_order_relaxed) >= kStale) yaw = pitch = 0.0f;  // (moved while it stood still: not a jump now)
     const uint32_t work = rd<uint32_t>(cam + 0x70), off = work + WORK_OFFSET, stick = work + WORK_STICK;
     static Test test;
     if (test.trace || test.sim != nullptr) test.frame(off, stick, yaw, pitch);
