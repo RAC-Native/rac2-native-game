@@ -107,7 +107,7 @@ const formats::Texture* texture_asset(std::uint64_t hash, int& mip, std::uint64_
     if (files == nullptr) {
         files = std::make_unique<std::vector<formats::Texture>>();
         std::string error;
-        if (!formats::read_textures(g_files[r.file], *files, error)) std::fprintf(stderr, "[mrp] %s\n", error.c_str());
+        if (!formats::read_textures_by_index(g_files[r.file], *files, error)) std::fprintf(stderr, "[mrp] %s\n", error.c_str());
     }
     if (r.index >= files->size()) return nullptr;
     mip = r.mip;

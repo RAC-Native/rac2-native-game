@@ -39,7 +39,7 @@ bool write_textures(const std::string& path, const std::vector<Texture>& texture
     return ok;
 }
 
-bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error) {
+bool read_textures_by_index(const std::string& path, std::vector<Texture>& textures, std::string& error) {
     textures.clear();
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) {
@@ -70,7 +70,6 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
             error = path + ": cut short";
             return false;
         }
-        t.palette = palette_reordered(t.palette);
         t.width = static_cast<std::uint16_t>(h[0] | h[1] << 8);
         t.height = static_cast<std::uint16_t>(h[2] | h[3] << 8);
         if (t.width > 4096 || t.height > 4096) {  // (a damaged file: not a 4 GB picture)
@@ -88,6 +87,12 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
         textures.push_back(std::move(t));
     }
     return true;
+}
+
+bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error) {
+    const bool ok = read_textures_by_index(path, textures, error);
+    for (Texture& t : textures) t.palette = palette_reordered(t.palette);
+    return ok;
 }
 
 }  // namespace rac2::formats

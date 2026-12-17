@@ -853,6 +853,8 @@ copies are gone. Checked against f526359:
 - levels 1, 4, 7 and 22, the scripted run: the EE's memory at vsyncs 4,400, 5,000 and 5,600 and 9 pictures a level are the same,
   also with the VU0 registers the originals leave overwritten after each call (nothing reads them);
 - the GS replica's pictures on levels 1 and 4: the same;
+- with the full textures (the game started where `assets/generated/mrp` is), levels 1 and 4 at 1280x960: 87 pictures each, the same.
+  (The engine keeps a texture's palette in the disc's order, its renderer takes it in the indices': `read_textures_by_index`.)
 - `RAC2_PORT_CHECK`: every call compared matches the original on those levels (3,000 of `moby_transform` a level, 1,176 to 3,000 of
   `moby_transform_kept`, 465 to 1,398 of `moby_grid_move`).
 

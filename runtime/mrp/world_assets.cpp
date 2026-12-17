@@ -191,7 +191,7 @@ const formats::Texture* world_group_texture_find(const TieTemplate& t, uint32_t 
         tex = std::make_unique<std::vector<formats::Texture>>();
         std::string error;
         const auto path = g_dir / ("level" + std::to_string(file & 0xff)) / ((file >> 8) == 0 ? "textures_tie.mrpt" : "textures_shrub.mrpt");
-        if (!formats::read_textures(path.string(), *tex, error)) std::fprintf(stderr, "[mrp-world] %s\n", error.c_str());
+        if (!formats::read_textures_by_index(path.string(), *tex, error)) std::fprintf(stderr, "[mrp-world] %s\n", error.c_str());
     }
     if (index >= tex->size()) return nullptr;
     id = 1ull << 40 | static_cast<uint64_t>(file) << 16 | index;  // (bit 40: apart from texture_assets.h's ids, file << 16 | index, in VkGs's keys)
