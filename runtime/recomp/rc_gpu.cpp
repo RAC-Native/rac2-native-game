@@ -2234,7 +2234,10 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         }
         for (uint32_t i = 0; i < sy.nq; ++i) std::memcpy(&vu.st.mem[(q[i] & 0x3ff) * 16], data + i * 4, 16);
         mrp::tfrag_vif_to(sy.vif, sy.set, vu);
-        if ((sy.set & mrp::kTfragSetStart) != 0) vu.next_pc = sy.next_pc;
+        if ((sy.set & mrp::kTfragSetStart) != 0) {
+            vu.next_pc = sy.next_pc;
+            vu.st.clipflag = 0;  // (as the tfrag program's starts leave it: the clipping program, next in the chain, reads it)
+        }
         vu.st.data_gen += sy.gen;
         return;
     }

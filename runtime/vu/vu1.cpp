@@ -737,6 +737,61 @@ void hand_verify_report() {
                      static_cast<unsigned long long>(t.vf_diff));
 }
 
+namespace {
+// (testing, RAC2_VU1_CLIP_TEST=1) whether a program's start depends on the clip flag the programs before it left: run twice on copies
+// of its state, the flag 0 and all ones, what it kicks and leaves in memory compared; and as found against as every program before it, run,
+// would have left it (with RAC2_MRP_WORLD_DIRECT=0: the starts the world's walk takes do not come here). A report at each power of two
+void clip_test(const Vu1& vu, uint32_t start, const Registered& port) {
+    struct Out {
+        std::vector<uint8_t> kicks;
+        std::unique_ptr<VUState> st;
+    };
+    auto run = [&](uint32_t flag) {
+        Out o;
+        o.st = std::make_unique<VUState>(vu.st);
+        o.st->clipflag = flag;
+        VUState& st = *o.st;
+        port.fn(st, start, [&](uint32_t addr) {
+            const uint32_t qwc = gif_packet_qwc(st, addr);
+            for (uint32_t q = 0; q < qwc; ++q) {
+                const uint8_t* b = &st.mem[((addr + q) & 0x3ff) << 4];
+                o.kicks.insert(o.kicks.end(), b, b + 16);
+            }
+        });
+        return o;
+    };
+    struct Tally {
+        uint64_t runs = 0, kicks = 0, mem = 0, left = 0;
+        std::map<uint32_t, uint64_t> in;    // the flag as the start found it
+        std::map<uint32_t, uint64_t> out;   // the flag it leaves, when that does not depend on the one it found
+        uint64_t wrong = 0, other = 0;      // kicks other than with the flag every program before it, run, would have left; that flag another
+    };
+    static uint32_t truth = 0;
+    static std::map<std::pair<std::string, uint32_t>, Tally> tally;
+    static uint64_t n = 0;
+    static std::mutex m;
+    const Out a = run(0), b = run(0xffffff), found = run(vu.st.clipflag), real = run(truth);
+    std::lock_guard<std::mutex> lock(m);
+    Tally& t = tally[{port.name, start}];
+    ++t.runs;
+    t.other += truth != vu.st.clipflag;
+    t.wrong += found.kicks != real.kicks;
+    if (a.st->clipflag == b.st->clipflag && (t.out.size() < 64 || t.out.count(a.st->clipflag) != 0)) ++t.out[a.st->clipflag];
+    truth = real.st->clipflag;
+    t.kicks += a.kicks != b.kicks;
+    t.mem += a.st->mem != b.st->mem;
+    t.left += a.st->clipflag != b.st->clipflag;
+    if (t.in.size() < 64 || t.in.count(vu.st.clipflag) != 0) ++t.in[vu.st.clipflag];
+    if (++n < 1024 || (n & (n - 1)) != 0) return;
+    for (const auto& [k, v] : tally)
+        std::fprintf(stderr, "[clip-test] %llu: %s start %03x: %llu runs, the kicks differ in %llu, the memory in %llu, the flag left in %llu; found with %zu values, 0 in %llu; leaves %zu values, 0 in %llu; found another than the real one in %llu, KICKS WRONG in %llu\n",
+                     static_cast<unsigned long long>(n), k.first.c_str(), k.second, static_cast<unsigned long long>(v.runs), static_cast<unsigned long long>(v.kicks),
+                     static_cast<unsigned long long>(v.mem), static_cast<unsigned long long>(v.left), v.in.size(),
+                     static_cast<unsigned long long>(v.in.count(0) != 0 ? v.in.at(0) : 0), v.out.size(),
+                     static_cast<unsigned long long>(v.out.count(0) != 0 ? v.out.at(0) : 0), static_cast<unsigned long long>(v.other), static_cast<unsigned long long>(v.wrong));
+}
+}  // namespace
+
 void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
     g_last_start = start;
     ++vu.st.data_gen;
@@ -792,6 +847,8 @@ void start_program(Vu1& vu, uint32_t start, const KickSink& kick) {
                 g_layer_starts[g_last_prog].fetch_add(1, std::memory_order_relaxed);
                 if ((g_layers_hidden.load(std::memory_order_relaxed) >> g_last_prog & 1) != 0) return;
             }
+            static const bool clip_on = std::getenv("RAC2_VU1_CLIP_TEST") != nullptr;
+            if (clip_on) clip_test(vu, start, *found);
             if (g_start_hook && g_start_hook(vu, start, found->hash, found->fn, kick_at)) return;
             // (testing, RAC2_VU1_CAPTURE_PROG=<dir>:<name text>:<n>) the starting states of the programs whose name holds the text,
             // n of them spread over the run (every 7th start), as <dir>/vu1p_<start>_<k>.bin

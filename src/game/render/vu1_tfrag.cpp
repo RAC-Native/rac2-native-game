@@ -78,6 +78,7 @@ bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick) {
         thread_local mrp::TfragRecord after;
         if (mrp::tfrag_after(rec, after.image)) {
             std::memcpy(&s.mem[base * 16], after.image, sizeof after.image);
+            s.clipflag = 0;  // (every start leaves it so; the clipping program, next in the chain, tests its first vertices with it)
             mrp::g_tfrag_sink(rec);
             return true;
         }
@@ -95,6 +96,10 @@ bool vu1_tfrag(VUState& s, const std::function<void(uint32_t)>& kick) {
         static uint64_t checked = 0, bad = 0;
         thread_local mrp::TfragRecord after;
         ++checked;
+        if (s.clipflag != 0) {
+            static int said = 0;
+            if (said++ < 10) std::fprintf(stderr, "[tfrag-after] start %03x: the clip flag left %06x, not 0\n", start, s.clipflag);
+        }
         if (mrp::tfrag_after(rec, after.image)) {
             if (std::memcmp(after.image, &s.mem[base * 16], sizeof after.image) != 0 && ++bad <= 10) {
                 std::fprintf(stderr, "[tfrag-after] start %03x base %03x: differs at quadwords", start, base);

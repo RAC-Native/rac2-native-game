@@ -19,6 +19,19 @@ It covers the three kinds of models the VU1 programs draw most:
 (the VU1 stage's thread), its packets on the GS replica, its drawing (`GsCore`); `RAC2_VU1_DROP=<name text>` drops the
 kicks of the programs whose name holds the text (what a program is worth, at most).
 
+### What a skipped program must leave: the clip flag
+
+Two VU1 starts read the clip flag before they have made their own: the near ground's clipping program (`2a1b011291666a63`, 0x002) and the
+EE strips' (`3dc739c28ad6ece5`, 0xe). Every start of the tfrag program, which runs before the first, leaves it 0 (190,000 starts on levels 1,
+2 and 4, 2026-12-16); where its records stand for it the flag is now set to 0 (`vu1_tfrag.cpp`, and `kTfragSync` in `rc_gpu.cpp`). Before, the
+clipping program's packets were wrong in 730 of 4,810 starts on level 4, 287 of 6,859 on level 1, 32 of 3,066 on level 2. It is not the tearing
+of issue #26: in the first 60 wrong starts looked at on level 4 only the ADC bit of the first strip's first two vertices differs, and those two
+never complete a triangle, so nothing drawn changes (42 pictures of levels 1 and 4 are the same with and without it). No VU1 program reads the
+MAC flags.
+
+`RAC2_VU1_CLIP_TEST=1 RAC2_MRP_WORLD_DIRECT=0` runs each start on copies of its state, the flag 0, all ones, as found and as the programs before
+it would have left it, and counts what differs (`KICKS WRONG` must be 0). `RAC2_MRP_TFRAG_RUN=2` says when a tfrag start leaves another flag than 0.
+
 ### Every VU1 program `RAC2_PASS_STATS` names (checked 2026-11-09)
 
 The pass table names a program by the hash of its code range (`vu1 <hash> 0x0..<last>`), not by what it draws. What each
