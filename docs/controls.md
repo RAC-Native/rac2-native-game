@@ -224,8 +224,29 @@ How it is done, with no recompiled function changed and nothing written while th
   (issue #40). During the swing the shots' direction and the auto-aim's targets are left to the game.
 - The triggers are taken by the pad's filter (`rc::pad_set_filter`), in play only: a pause or a menu gets L2 and R2.
 
-Not aimed (the strafe as it was): a wall or a small planet where he is not upright, and the states in which the game refuses
-its own first-person aim. `RAC2_CONTROL_LOG=1` says on stderr when the aim starts and ends, and why it does not.
+- On a small planet (the moons of Dobbo and Damosel) and on a magnet surface with the Gravity Boots, the byte 0x18c0e3 (2 and 1;
+  0 the world's up) says that the hero has an up of his own: the third row of his frame, 0x189e40. The aim's heading and pitch are
+  then measured in a frame whose z is that up and whose x and y go along with it by the least turn (`Frame`), so that the aim stays
+  where it was while he walks round; the pivot, the side offset, the wall tests and the follow camera's vector are in it too, and
+  he is turned about his own up as 0x2b4788 does. Over the world's up nothing is turned: the numbers are the same to the bit.
+- The thrown weapons (the Bomb, Decoy, Spiderbot and Miniturret Gloves, the Gravity Bomb / Mini-Nuke, the Bouncer) make their arc in
+  0x3731a8: the hand's frame, whatever its pitch, at the greatest distance, so that a throw aimed at the sky went much farther than
+  the game's (a quarter of a moon). With L1 held, as in the game's first-person aim, the same function throws toward where the view
+  meets the hero's ground, between its own nearest and farthest. Their update runs with L1's bit set and, in place of the view's
+  forward row and position, a nearly level ray over him that ends where a throw through the point under the reticle comes down to his
+  ground (the arc tried as the game makes it, a small planet pulling toward its centre, stopped by the
+  ground on its way; the game's own levelling of the ray, a quaternion with the dot product for its angle, is right for a small
+  pitch only). Past their reach, and over the sky, the farthest
+  throw of the game. The mark on the ground, which the game puts where a throw over level ground would end, is put on the aimed
+  point when the throw reaches it, else back where the view's own eye would have drawn it.
+- The other shots go round a small planet: each has an entry in `flight_frames` (128 of 0x20 bytes: the up at its last place, its bend
+  +0x10 on a ball, +0x14 on a cylinder, +0x18 on a magnet surface, its moby +0x1c), and 0x374498 turns its velocity with the up where
+  it is. A shot aimed at the sky so went round the moon as one aimed ahead. The entries a weapon's update adds while the aim is on get
+  a bend of 0: the shot goes straight where the reticle is. The Synthenoids keep theirs, and Third Person is as it was.
+- With the gun in a wall the point aimed at can lie behind it: the shot then goes the view's way.
+
+Not aimed (the strafe as it was): tilted on neither kind of ground, and the states in which the game refuses its own first-person aim.
+`RAC2_CONTROL_LOG=1` says on stderr when the aim starts and ends, and why it does not.
 
 ## Not done (rac1-native has them)
 
