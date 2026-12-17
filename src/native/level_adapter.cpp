@@ -91,6 +91,7 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     k.tie_mirror = g.tie_vec_b, k.tie_matrices = g.tie_vec_a;
     k.shrub_count = g.shrub_class_n, k.shrub_classes = g.shrub_classes, k.shrub_places = g.shrub_inst, k.shrub_colours = g.shrub_colours;
     k.shrub_most = g.shrub_inst_end, k.shrub_corners = g.depth_range1 + 0xd0;
+    k.shrub_cutout = 0.25f;  // (the shrubs' pass: TEST 5320b, alpha >= 0x20 of 0x80)
     k.terrain = g.tfrag_entries, k.terrain_count = g.tfrag_entry_n, k.terrain_lods = g.tfrag_qword, k.terrain_most = g.tfrag_word;
     k.zones = g.zone_masks, k.camera = g.camera, k.projection = g.projection;
     k.fog_colour = g.fog_params, k.fog_step = 1, k.fog_range = g.fog_params + 4, k.fog_clear = g.fog_params + 0xc;
