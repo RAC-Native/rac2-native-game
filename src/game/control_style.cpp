@@ -48,6 +48,7 @@ constexpr uint32_t FIRST_PERSON = 0x0018b320;   // the game's first-person aim i
 constexpr uint32_t FIRST_PERSON_WAIT = 0x0018c354;  // frames before a weapon fires in it (40 from the last in third person)
 constexpr uint32_t STATE = 0x0018c0b4, STATE_GROUP = 0x0018c0bc, HERO_MOBY = 0x0018c0b0;
 constexpr uint32_t HERO_BUSY = 0x0018c0d4, HERO_RATCHET = 0x0018c2ec;  // (0x2cbbe8's: the first one 0, the second not)
+constexpr uint32_t PLANET_CENTRE = 0x00189ed0;  // the small planet he is on
 constexpr uint32_t HERO_UP = 0x00189e40;        // his own up (the frame 0x189e20's third row)
 constexpr uint32_t HERO_GROUND = 0x0018c0e3;    // (byte, 0x2c8b80) 0 the world's up, 1 a magnet surface, 2 a small planet: his own
 constexpr uint32_t PAD_HELD = 0x00138320;       // the buttons held; bit 2 L1, the game's first-person aim
@@ -277,7 +278,9 @@ void write_shot(const Vec3& eye, const Rows& r, const Vec3& pivot) {
     g_point = target;
     g_point_met = met;
     const uint32_t w = lwu(WEAPON_MOBY);
-    const Vec3 dir = rcl::shot_toward(w != 0 ? vec(w + 0x10) : pivot, target, 1.0f, r.fwd);
+    const Vec3 from = w != 0 ? vec(w + 0x10) : pivot;
+    // (he stands against a wall, the gun in it: the aimed point is behind the gun, the shot goes the view's way, not back at him)
+    const Vec3 dir = dot(target - from, r.fwd) < 0.2f ? r.fwd : rcl::shot_toward(from, target, 1.0f, r.fwd);
     Vec3 f, l, u;
     if (!rcl::frame_on(dir, f, l, u)) return;
     put(SHOT_MATRIX, f);
@@ -365,29 +368,67 @@ int reticles() {
 }
 
 // A thrown one, with the first-person aim's button held for the throw (0x3731a8): it goes toward where the view's ray meets the hero's
-// ground, no nearer and no farther than it can, and its arc is made over his own ground, whatever the pitch. Given a ray that ends where a
-// throw passing through the aimed point comes down to his ground: over the sky, the farthest throw.
-bool throw_ray(const Arc& a, uint32_t moby, Vec3* ray) {
-    const Vec3 hero = vec(hero_view().pos.ee_addr()), up = own_up() ? vec(HERO_UP) : Vec3{0, 0, 1};
+// ground, no nearer and no farther than it can, and its arc is made over his own ground, whatever the pitch. Given a ray, and an eye over
+// him for it to start from, that end where a throw that passes through the aimed point comes down to his ground (the throw tried as the
+// game makes it, a small planet pulling toward its centre): over the sky, the farthest throw.
+constexpr float kMarkNear = 0.06f;
+constexpr float kRayDown = 0.05f;  // (nearly level: the game's own levelling of the ray holds for a small pitch only)
+bool throw_ray(const Arc& a, uint32_t moby, Vec3* ray, Vec3* from) {
+    const Vec3 hero = vec(hero_view().pos.ee_addr()), up = own_up() ? g_frame.z : Vec3{0, 0, 1};
     const auto over = [&](const Vec3& v) { return v - up * dot(v, up); };
     const Vec3 eye = vec(camera_view().position.ee_addr()) - hero, fwd = vec(camera_view().rows.r0.ee_addr());
     const Vec3 to = g_point_met ? g_point - hero : over(eye) + over(fwd) * kFar;
-    const Vec3 flat = over(to);
-    const float d = rcl::length(flat);
+    const float d = rcl::length(over(to));
     if (d < 0.1f) return false;
+    const Vec3 dir = over(to) * (1.0f / d), gun = vec(moby + 0x10) - hero, centre = vec(PLANET_CENTRE) - hero;
+    const float out = dot(centre, up) < 0.0f ? 1.0f : -1.0f;  // (on a ball, or inside one)
+    const bool ball = lbu(HERO_GROUND) == 2 && std::fabs(dot(centre, up)) > 0.98f * rcl::length(centre);
+    const auto passes_over = [&](float far) {
+        const Vec3 way = dir * far - gun, flat = over(way);
+        const float l = rcl::length(flat), t = l / a.speed;
+        if (l < 0.05f) return false;
+        Vec3 at = gun, v = flat * (a.speed / l) + up * (dot(way, up) / t + a.fall * t * 0.5f);
+        for (int i = 0; i < 300 && dot(at, dir) < d; ++i) {
+            at = at + v;
+            const Vec3 pull = at - centre;
+            v = v - (ball ? pull * (out / rcl::length(pull)) : up) * a.fall;
+        }
+        return dot(at, dir) >= d && dot(at - to, up) > 0.0f;
+    };
     float far = a.most;
-    if (g_point_met) {
-        const float from = dot(vec(moby + 0x10) - hero, up), t = d / a.speed;
-        const float rise = (dot(to, up) - from) / t + a.fall * t * 0.5f, in = rise * rise + 2.0f * a.fall * from;
-        far = in > 0.0f ? a.speed / a.fall * (rise + std::sqrt(in)) : a.most;
+    if (g_point_met && passes_over(far)) {
+        float low = 0.5f;
+        for (int i = 0; i < 12; ++i) {
+            const float mid = (low + far) * 0.5f;
+            (passes_over(mid) ? far : low) = mid;
+        }
     }
-    far = std::clamp(far, 0.5f, a.most);
     const float part = 1.0f - std::sqrt(1.0f - far / a.most);  // (the game's own ease of the distance, 0x310460, undone)
-    const float high = dot(eye, up);
-    const Vec3 dir = flat * (1.0f / d);
-    *ray = part > 0.999f || std::fabs(high) < 0.01f ? dir + up * 0.1f : dir * (part * a.most) - up * std::fabs(high);
-    *ray = *ray * (1.0f / rcl::length(*ray));
+    *ray = dir * std::cos(kRayDown) - up * std::sin(kRayDown);
+    *from = hero + over(eye) + up * (part * a.most * std::tan(kRayDown));
     return true;
+}
+
+// The shots in flight on his own ground: the game turns a shot's velocity with the up where it is (0x374498), so that it goes round a small
+// planet at the height it left at, whatever is under the reticle and over the sky alike. Aimed, it goes straight where the reticle is: the
+// bend of the ones the weapon's update has just let go is 0. (Not the Synthenoids, which stay about him.)
+constexpr int kFlights = 128, kSynthenoid = 31;
+struct Flights {
+    uint32_t moby[kFlights];
+};
+bool flights_read(Flights* f) {
+    const ImageTable* t = image_table();
+    if (!own_up() || t == nullptr || t->g.flight_frames == 0) return false;
+    for (uint32_t i = 0; i < kFlights; ++i) f->moby[i] = lwu(t->g.flight_frames + i * 0x20 + 0x1c);
+    return true;
+}
+void flights_straight(const Flights& before) {
+    const uint32_t at = image_table()->g.flight_frames;
+    for (uint32_t i = 0; i < kFlights; ++i) {
+        const uint32_t e = at + i * 0x20, moby = lwu(e + 0x1c);
+        if (moby == 0 || moby == before.moby[i]) continue;
+        for (const uint32_t o : {0x10u, 0x14u, 0x18u}) swc1(e + o, 0.0f);  // (on a ball, on a cylinder, on a magnet surface)
+    }
 }
 
 void weapon_update(rc::Ctx& c) {
@@ -410,18 +451,27 @@ void weapon_update(rc::Ctx& c) {
     const Arc* arc = nullptr;
     for (const Arc& a : kArcs)
         if (a.item == item) arc = &a;
-    const uint32_t view = camera_view().rows.r0.ee_addr(), held = lwu(PAD_HELD);
-    const Vec3 seen = vec(view);
-    Vec3 ray;
-    const bool thrown = arc != nullptr && lbu(HERO_NO_AIM) == 0 && throw_ray(*arc, moby, &ray);
+    const uint32_t view = camera_view().rows.r0.ee_addr(), place = camera_view().position.ee_addr(), held = lwu(PAD_HELD);
+    const Vec3 seen = vec(view), eye = vec(place);
+    Vec3 ray, from;
+    const bool thrown = arc != nullptr && lbu(HERO_NO_AIM) == 0 && throw_ray(*arc, moby, &ray, &from);
+    const uint32_t mark = lwu(moby + 0x68);  // (the mark on the ground, first in the weapon's own data)
+    const Vec3 marked = thrown ? vec(mark) : Vec3{};
     if (thrown) {
         put(view, ray);
+        put(place, from);
         sw(PAD_HELD, held | 4u);
     }
+    Flights flights;
+    const bool straight = arc == nullptr && item != kSynthenoid && flights_read(&flights);
     original(c);
+    if (straight) flights_straight(flights);
     if (thrown) {
         put(view, seen);
+        put(place, eye);
         sw(PAD_HELD, held);
+        // (drawn a little nearer the eye than the ground, 0x373808: the eye it was given is not the view's)
+        if (const Vec3 now = vec(mark); rcl::length(now - marked) > 0.0f) put(mark, now + (eye - from) * kMarkNear);
     }
     if (item == kLavaGun)
         for (int i = 0; i < 3; ++i) put(moby + 0xc0 + 0x10 * static_cast<uint32_t>(i), rows[i]);
