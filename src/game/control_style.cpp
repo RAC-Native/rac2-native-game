@@ -379,9 +379,13 @@ void control_style_view() {
     else g_swing = Swing::kNone;
     const char* const why = modern ? why_not(s) : "the style turned off";
     const bool can = why == nullptr, away = can && g_swing == Swing::kNone && !weapon_coming() && weapon_away();
-    static bool asked_weapon = false;  // (once a press)
-    if (away && g_want && !asked_weapon) sw(WEAPON_ASKED, lwu(WEAPON_CHOSEN));
-    asked_weapon = away && g_want;
+    static bool asked_weapon = false;  // (once a press; L2 pressed during a swing waits for its end, as swing_step)
+    if (!away || !g_want) {
+        asked_weapon = false;
+    } else if (!asked_weapon && lw(STATE_GROUP) != kMeleeGroup) {
+        sw(WEAPON_ASKED, lwu(WEAPON_CHOSEN));
+        asked_weapon = true;
+    }
 
     const uint32_t cam = camera_view().active;
     const Vec3 cam_pos = vec(camera_view().position.ee_addr());
