@@ -1,6 +1,9 @@
 # Options > Language
 
-The pause menu's Options list has a Language page after PC Controls: **Text** and **Voice**, as rac1-native's Language page
+[Our Options pages](controls.md#the-options-pages) are in the language loaded with the level (or the title). Their words are UTF-8 in the
+source; `rc_menu.cpp`'s `glyphs` makes an accented letter the font's one byte.
+
+The pause menu's Options list has a Language page after Graphics: **Text** and **Voice**, as rac1-native's Language page
 (its docs/settings.md "Language" and "Voice"). The code is `runtime/kernel/languages.{h,cpp}`; the rows are
 `src/host/graphics_menu.cpp`'s (`kLanguage`).
 

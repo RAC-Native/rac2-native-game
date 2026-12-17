@@ -25,14 +25,28 @@
 //  - The title menu's Options page is that display list (the menu object's widget at +0x3e1d8: 4 rows, an icon each): our
 //    entries come before Vibration and Subtitles, in a list of our own with its icons, a window that scrolls as the pause
 //    menu's; the pages are copies of that image's Camera page with the title's page as their parent.
+//  - With the host's six pages (menu_set_pages) they are sections, docs/controls.md "The Options pages": the Camera widget
+//    draws its frame, title and buttons with its four lines emptied, and eight rows with the selected one's help are
+//    drawn with the widget's own label call, found in its code (rc_menu.cpp draw_pause). RAC2_PAUSE_SECTIONS=0: four rows.
 //  - Our texts: ids 0x7e00.. answered by the text lookup (0x2fecb8) before the game's table, the strings in a free
 //    block of EE RAM (0xf0000.., in the PS2 kernel's first megabyte: nothing of the game or of the run time is there).
 #ifndef RAC2_RUNTIME_RECOMP_RC_MENU_H
 #define RAC2_RUNTIME_RECOMP_RC_MENU_H
 
 #include <string>
+#include <vector>
 
 namespace rac2::rc {
+
+enum class Section { Controller, Style, Buttons, Mouse, Feedback, Count };
+struct MenuPage;
+struct PauseRow {
+    const MenuPage* source;
+    int index;
+    std::string name, value, help;
+    std::string note = {};  // said in the help's place (a binding swapped, the defaults restored), in English
+    bool second_tab = false;
+};
 
 struct MenuPage {
     const char* entry;  // the Options entry's name and the page's title
@@ -49,6 +63,8 @@ struct MenuPage {
     int notes = 0;
     // (the game thread; optional) the page opened from the Options list
     void (*opened)(void* user) = nullptr;
+    // The Controls page can also supply one section at a time for the pause widget.
+    void (*section)(const MenuPage&, Section, int language, std::vector<PauseRow>&) = nullptr;
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.

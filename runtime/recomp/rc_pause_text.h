@@ -1,0 +1,235 @@
+// Our pages' words in English, French, German, Spanish, Italian (UTF-8; rc_menu.cpp's glyphs() makes them the font's).
+#pragma once
+
+#include <runtime/kernel/languages.h>
+#include <runtime/recomp/rc_menu.h>
+
+namespace rac2::rc {
+namespace {
+
+int language() {
+    const int loaded = text_language_loaded();
+    return loaded >= 2 && loaded <= 5 ? loaded - 1 : 0;
+}
+
+using Words = const char* [5];
+constexpr Words labels[] = {
+    {"Display", "Affichage", "Anzeige", "Pantalla", "Schermo"},
+    {"Graphics", "Graphismes", "Grafik", "Gráficos", "Grafica"},
+    {"Controls", "Commandes", "Steuerung", "Controles", "Controlli"},
+    {"Language", "Langue", "Sprache", "Idioma", "Lingua"},
+    {"Gameplay", "Jeu", "Spiel", "Juego", "Gioco"},
+    {"Exit to Desktop", "Quitter le jeu", "Zum Desktop", "Salir al escritorio", "Esci sul desktop"},
+    {"Classic pad", "Pad classique", "Klassisches Pad", "Mando clásico", "Pad classico"},
+    {"Rumble strength", "Force des vibrations", "Vibrationsstärke", "Fuerza de vibración", "Forza vibrazione"},
+    {"Weak", "Faible", "Schwach", "Baja", "Bassa"},
+    {"Strong", "Forte", "Stark", "Alta", "Alta"},
+    {"Controller", "Manette", "Controller", "Mando", "Controller"},
+    {"Style", "Style", "Stil", "Estilo", "Stile"},
+    {"Buttons", "Touches", "Tasten", "Botones", "Tasti"},
+    {"Mouse", "Souris", "Maus", "Ratón", "Mouse"},
+    {"Feedback", "Vibrations", "Vibration", "Vibración", "Vibrazione"},
+    {"Section", "Section", "Bereich", "Sección", "Sezione"},
+    {"Monitor", "Moniteur", "Monitor", "Monitor", "Monitor"},
+    {"Window Size", "Taille de la fenêtre", "Fenstergröße", "Tamaño de ventana", "Dimensioni finestra"},
+    {"Frame Rate Cap", "Limite d'images/s", "Bildratenlimit", "Límite de FPS", "Limite FPS"},
+    {"Render Resolution", "Résolution interne", "Renderauflösung", "Resolución interna", "Risoluzione interna"},
+    {"Aspect Ratio", "Format d'image", "Seitenverhältnis", "Relación de aspecto", "Formato schermo"},
+    {"Fit to Screen", "Ajustement", "Bildanpassung", "Ajuste de imagen", "Adatta allo schermo"},
+    {"Field of View", "Champ de vision", "Sichtfeld", "Campo de visión", "Campo visivo"},
+    {"Anti-aliasing", "Anticrénelage", "Kantenglättung", "Suavizado", "Antialiasing"},
+    {"Texture Detail", "Textures", "Texturdetails", "Texturas", "Dettaglio texture"},
+    {"Level of Detail", "Niveau de détail", "Detailstufe", "Nivel de detalle", "Livello di dettaglio"},
+    {"Vibration", "Vibrations", "Vibration", "Vibración", "Vibrazione"},
+    {"Game Speed", "Vitesse du jeu", "Spieltempo", "Velocidad del juego", "Velocità di gioco"},
+    {"GPU (next start)", "GPU (au démarrage)", "GPU (Neustart)", "GPU (al reiniciar)", "GPU (al riavvio)"},
+    {"Video Driver", "Pilote vidéo", "Grafiktreiber", "Controlador de vídeo", "Driver video"},
+    {"Video Driver (next start)", "Pilote (au démarrage)", "Treiber (Neustart)", "Vídeo (al reiniciar)", "Driver (al riavvio)"},
+    {"Preset", "Profil", "Voreinstellung", "Perfil", "Profilo"},
+    {"Ambient Occlusion", "Occlusion ambiante", "Umgebungsverdeckung", "Oclusión ambiental", "Occlusione ambientale"},
+    {"AO Intensity", "Force de l'effet", "Stärke des Effekts", "Intensidad del efecto", "Intensità effetto"},
+    {"Text", "Texte", "Text", "Texto", "Testi"},
+    {"Text (next load)", "Texte (au chargement)", "Text (beim Laden)", "Texto (al cargar)", "Testi (al caricamento)"},
+    {"Voice", "Voix", "Sprachausgabe", "Voces", "Voci"},
+    {"Skip Cutscenes", "Passer les scènes", "Videos überspringen", "Omitir escenas", "Salta filmati"},
+    {"Fades", "Fondus", "Blenden", "Fundidos", "Dissolvenze"},
+    {"Buy All Ammo", "Plein de munitions", "Alle Munition kaufen", "Comprar toda la munición", "Compra tutte le munizioni"},
+    {"Quick Select Rings", "Roues de sélection", "Schnellwahlringe", "Anillos de selección", "Anelli scelta rapida"},
+    {"Close the Game", "Fermer le jeu", "Spiel schließen", "Cerrar el juego", "Chiudi il gioco"},
+    {"Yes (Cross)", "Oui (Croix)", "Ja (Kreuz)", "Sí (Equis)", "Sì (Croce)"},
+    {"No", "Non", "Nein", "No", "No"},
+    {"Device", "Périphérique", "Eingabegerät", "Dispositivo", "Dispositivo"},
+    {"Gamepad", "Manette", "Gamepad", "Mando", "Gamepad"},
+    {"Keyboard / Mouse", "Clavier / Souris", "Tastatur / Maus", "Teclado / Ratón", "Tastiera / Mouse"},
+    {"Invert Look", "Inverser la vue", "Blick umkehren", "Invertir vista", "Inverti visuale"},
+    {"Mouse Look", "Vue à la souris", "Mausblick", "Vista con ratón", "Visuale con mouse"},
+    {"Mouse Mode", "Mode souris", "Mausmodus", "Modo del ratón", "Modalità mouse"},
+    {"Direct", "Direct", "Direkt", "Directo", "Diretto"},
+    {"Mouse Sensitivity", "Sensibilité souris", "Mausempfindlichkeit", "Sensibilidad", "Sensibilità mouse"},
+    {"Key Movement", "Touches de mouvement", "Bewegungstasten", "Teclas de movimiento", "Tasti movimento"},
+    {"Key Camera", "Touches de caméra", "Kameratasten", "Teclas de cámara", "Tasti telecamera"},
+    {"Reset to Defaults", "Réinitialiser", "Zurücksetzen", "Restablecer", "Ripristina"},
+    {"Left Stick", "Stick gauche", "Linker Stick", "Stick izquierdo", "Levetta sinistra"},
+    {"Right Stick", "Stick droit", "Rechter Stick", "Stick derecho", "Levetta destra"},
+    {"Next Weapon", "Arme suivante", "Nächste Waffe", "Arma siguiente", "Arma successiva"},
+    {"Previous Weapon", "Arme précédente", "Vorige Waffe", "Arma anterior", "Arma precedente"},
+    {"Cross", "Croix", "Kreuz", "Equis", "Croce"},
+    {"Circle", "Rond", "Kreis", "Círculo", "Cerchio"},
+    {"Square", "Carré", "Quadrat", "Cuadrado", "Quadrato"},
+    {"Triangle", "Triangle", "Dreieck", "Triángulo", "Triangolo"},
+    {"D-pad", "Croix directionnelle", "Steuerkreuz", "Cruceta", "Tasti direzionali"},
+    {"Off", "Non", "Aus", "No", "No"},
+    {"On", "Oui", "An", "Sí", "Sì"},
+    {"Low", "Bas", "Niedrig", "Bajo", "Basso"},
+    {"Medium", "Moyen", "Mittel", "Medio", "Medio"},
+    {"High", "Haut", "Hoch", "Alto", "Alto"},
+    {"Maximum", "Maximum", "Maximum", "Máximo", "Massimo"},
+    {"Custom", "Personnel", "Eigene", "Personalizado", "Personale"},
+    {"Window", "Fenêtre", "Fenster", "Ventana", "Finestra"},
+    {"Fullscreen", "Plein écran", "Vollbild", "Pantalla completa", "Schermo intero"},
+    {"Automatic", "Automatique", "Automatisch", "Automático", "Automatico"},
+    {"Fit Screen", "Adapter", "Anpassen", "Ajustar", "Adatta"},
+    {"Fill Screen", "Remplir", "Ausfüllen", "Rellenar", "Riempi"},
+    {"Black Bars", "Bandes noires", "Schwarze Balken", "Barras negras", "Bande nere"},
+    {"Stretch", "Étirer", "Strecken", "Estirar", "Estendi"},
+    {"Unlimited", "Sans limite", "Unbegrenzt", "Sin límite", "Illimitato"},
+    {"Enhanced", "Amélioré", "Erweitert", "Mejorado", "Migliorata"},
+    {"Full", "Complet", "Voll", "Completo", "Completo"},
+    {"Always", "Toujours", "Immer", "Siempre", "Sempre"},
+    {"Fast", "Rapide", "Schnell", "Rápido", "Rapido"},
+    {"Same as Text", "Comme le texte", "Wie Text", "Igual que el texto", "Come i testi"},
+    {"English", "Anglais", "Englisch", "Inglés", "Inglese"},
+    {"French", "Français", "Französisch", "Francés", "Francese"},
+    {"German", "Allemand", "Deutsch", "Alemán", "Tedesco"},
+    {"Spanish", "Espagnol", "Spanisch", "Español", "Spagnolo"},
+    {"Italian", "Italien", "Italienisch", "Italiano", "Italiano"},
+    {"Japanese", "Japonais", "Japanisch", "Japonés", "Giapponese"},
+    {"Press a button", "Appuie sur une touche", "Taste drücken", "Pulsa un botón", "Premi un tasto"},
+    {"Press a key", "Appuie sur une touche", "Taste drücken", "Pulsa una tecla", "Premi un tasto"},
+    {"Move a stick or the D-pad", "Bouge le stick ou la croix", "Stick oder Steuerkreuz", "Stick o cruceta", "Levetta o tasti direzionali"},
+    {"Defaults restored", "Réglages rétablis", "Zurückgesetzt", "Restablecido", "Valori ripristinati"},
+    {"Not changed", "Aucun changement", "Unverändert", "Sin cambios", "Nessuna modifica"},
+    {"Original", "D'origine", "Original", "Original", "Originale"},
+    {"Left Click", "Clic gauche", "Linksklick", "Clic izquierdo", "Clic sinistro"},
+    {"Right Click", "Clic droit", "Rechtsklick", "Clic derecho", "Clic destro"},
+    {"Middle Click", "Clic central", "Mittelklick", "Clic central", "Clic centrale"},
+    {"Arrow Keys", "Flèches", "Pfeiltasten", "Flechas", "Frecce"},
+    {"Enter", "Entrée", "Eingabe", "Intro", "Invio"},
+    {"Space", "Espace", "Leertaste", "Espacio", "Spazio"},
+    {"Default", "Par défaut", "Standard", "Por defecto", "Predefinito"},
+    {"Swapped with ", "Échange avec ", "Getauscht mit ", "Cambio con ", "Scambio con "},
+    {" (not connected)", " (déconnectée)", " (getrennt)", " (desconectado)", " (scollegato)"},
+    {"Up", "Haut", "Oben", "Arriba", "Su"},
+    {"Down", "Bas", "Unten", "Abajo", "Giù"},
+    {"Left", "Gauche", "Links", "Izquierda", "Sinistra"},
+    {"Right", "Droite", "Rechts", "Derecha", "Destra"},
+    {"Press ", "Appuie sur ", "Drücke ", "Pulsa ", "Premi "},
+    {" or move the mouse", " ou bouge la souris", " oder Maus bewegen", " o mueve el ratón", " o muovi il mouse"},
+    {"Vibration and Quick Select pause.", "Vibration et pause du menu rapide.", "Vibration und Schnellwahlpause.", "Vibración y pausa de selección rápida.", "Vibrazione e pausa selezione rapida."},
+};
+
+// First six match GraphicsMenu::attach order.
+enum HintId { ChangeSection = 6, Assign, Adjust, NextLoad, Restart, Detect, Reset, ChooseDevice, Enhance, Strength };
+constexpr Words hints[] = {
+    {"Screen, image size and frame rate.", "Écran, taille et fréquence d'image.", "Bildschirm, Bildgröße und Bildrate.", "Pantalla, tamaño y FPS.", "Schermo, dimensioni e frequenza."},
+    {"Choose original or enhanced graphics.", "Graphismes d'origine ou améliorés.", "Originale oder erweiterte Grafik.", "Gráficos originales o mejorados.", "Grafica originale o migliorata."},
+    {"Controller, style, buttons and mouse.", "Manette, style, touches et souris.", "Controller, Stil, Tasten und Maus.", "Mando, estilo, botones y ratón.", "Controller, stile, tasti e mouse."},
+    {"Choose text and voice languages.", "Langue des textes et des voix.", "Text und Sprachausgabe wählen.", "Idioma del texto y las voces.", "Lingua dei testi e delle voci."},
+    {"Scenes, quick select and game speed.", "Scènes, sélection rapide et vitesse.", "Videos, Schnellwahl und Spieltempo.", "Escenas, selección rápida y velocidad.", "Filmati, scelta rapida e velocità."},
+    {"Unsaved progress will be lost.", "Progression non sauvegardée perdue.", "Ungespeicherte Daten gehen verloren.", "Perderás el progreso sin guardar.", "Perderai i progressi non salvati."},
+    {"Left / right to change section.", "Gauche / droite pour changer de section.", "Bereich mit Links / Rechts wechseln.", "Izquierda / derecha cambia de sección.", "Sinistra / destra cambia sezione."},
+    {"Cross to assign a new input.", "Croix pour changer de touche.", "Kreuz für neue Belegung.", "Equis para cambiar la asignación.", "Croce per assegnare un nuovo tasto."},
+    {"Left / right to change the value.", "Gauche / droite pour modifier.", "Mit Links / Rechts ändern.", "Izquierda / derecha para cambiar.", "Sinistra / destra cambia il valore."},
+    {"Text changes at the next load.", "Texte au prochain chargement.", "Text beim nächsten Laden.", "Texto en la próxima carga.", "Testi dal prossimo caricamento."},
+    {"Changes apply on restart.", "Au prochain démarrage.", "Wirksam nach dem Neustart.", "Se aplica al reiniciar.", "Si applica al riavvio."},
+    {"Cross to detect a controller.", "Croix pour détecter la manette.", "Kreuz zur Controllerwahl.", "Equis para detectar el mando.", "Croce per rilevare il controller."},
+    {"Cross resets this device only.", "Croix réinitialise ce périphérique.", "Kreuz setzt dieses Gerät zurück.", "Equis restablece este dispositivo.", "Croce ripristina questo dispositivo."},
+    {"Choose which bindings to edit.", "Choisis les commandes à modifier.", "Belegung zum Bearbeiten wählen.", "Elige los controles que vas a editar.", "Scegli i comandi da configurare."},
+    {"Enable enhancements to see presets.", "Active les effets pour voir les profils.", "Erweitert zeigt die Profile an.", "Activa las mejoras para ver perfiles.", "Attiva le migliorie per i profili."},
+    {"Left / right for vibration strength.", "Gauche / droite règle les vibrations.", "Links / Rechts für Vibrationsstärke.", "Izquierda / derecha ajusta vibración.", "Sinistra / destra regola la vibrazione."},
+};
+
+struct Hint { const char* key; Words text; };
+constexpr Hint details[] = {
+    {"Display", {"Window or full screen.", "Fenêtre ou plein écran.", "Fenster oder Vollbild.", "Ventana o pantalla completa.", "Finestra o schermo intero."}},
+    {"Monitor", {"Choose a screen for the game.", "Choisis un écran pour le jeu.", "Bildschirm für das Spiel wählen.", "Elige la pantalla de juego.", "Scegli lo schermo di gioco."}},
+    {"Window Size", {"Set the size in windowed mode.", "Taille en mode fenêtre.", "Größe im Fenstermodus.", "Tamaño en modo ventana.", "Dimensioni in modalità finestra."}},
+    {"V-Sync", {"Sync frames to the display.", "Synchronise les images avec l'écran.", "Bilder mit dem Monitor abgleichen.", "Sincroniza imagen y pantalla.", "Sincronizza immagini e schermo."}},
+    {"Frame Rate Cap", {"Limit frames per second.", "Limite les images par seconde.", "Bilder pro Sekunde begrenzen.", "Limita las imágenes por segundo.", "Limita i fotogrammi al secondo."}},
+    {"Render Resolution", {"Adjust the 3D image resolution.", "Résolution de l'image 3D.", "Auflösung der 3D-Grafik.", "Resolución de la imagen 3D.", "Risoluzione della scena 3D."}},
+    {"Aspect Ratio", {"Set the width of the game view.", "Largeur de la vue du jeu.", "Breite der Spielansicht.", "Ancho de la vista del juego.", "Larghezza della visuale di gioco."}},
+    {"Fit to Screen", {"Stretch the image or keep its shape.", "Étirer ou garder les proportions.", "Strecken oder Format erhalten.", "Estirar o mantener la proporción.", "Estendi o mantieni le proporzioni."}},
+    {"Field of View", {"Adjust how much you can see.", "Règle le champ de vision.", "Größe des Sichtfelds.", "Ajusta el campo de visión.", "Regola il campo visivo."}},
+    {"Anti-aliasing", {"Smooth jagged edges.", "Lisse les contours.", "Glättet gezackte Kanten.", "Suaviza los bordes.", "Smussa i bordi frastagliati."}},
+    {"HUD", {"Set the width of the HUD.", "Largeur de l'interface.", "Breite der Anzeigen.", "Ancho de la interfaz.", "Larghezza degli indicatori."}},
+    {"Texture Detail", {"Choose texture quality.", "Qualité des textures.", "Qualität der Texturen.", "Calidad de las texturas.", "Qualità delle texture."}},
+    {"Level of Detail", {"Adjust distant detail.", "Détails au loin.", "Details in der Ferne.", "Detalle a distancia.", "Dettagli in lontananza."}},
+    {"Game Speed", {"Adjust simulation speed.", "Vitesse de simulation.", "Geschwindigkeit des Spiels.", "Velocidad de simulación.", "Velocità della simulazione."}},
+    {"Preset", {"Choose a graphics profile.", "Choisis un profil graphique.", "Grafikprofil wählen.", "Elige un perfil gráfico.", "Scegli un profilo grafico."}},
+    {"Ambient Occlusion", {"Add shading in corners.", "Ombres dans les angles.", "Schatten in den Ecken.", "Sombras en las esquinas.", "Ombre negli angoli."}},
+    {"AO Intensity", {"Adjust the strength of the shadows.", "Intensité des ombres.", "Stärke der Schatten.", "Intensidad de las sombras.", "Intensità delle ombre."}},
+    {"Voice", {"Choose the dialogue language.", "Langue des dialogues.", "Sprache der Dialoge.", "Idioma de los diálogos.", "Lingua dei dialoghi."}},
+    {"Skip Cutscenes", {"Choose when scenes can be skipped.", "Quand passer les scènes.", "Wann Videos übersprungen werden.", "Cuándo omitir escenas.", "Quando puoi saltare i filmati."}},
+    {"Fades", {"Adjust the speed of transitions.", "Vitesse des transitions.", "Tempo der Blenden.", "Velocidad de transición.", "Velocità delle transizioni."}},
+    {"Buy All Ammo", {"Refill all ammo at the vendor.", "Plein de munitions au vendeur.", "Alle Munition beim Händler kaufen.", "Recarga todo en la tienda.", "Ricarica tutto dal venditore."}},
+    {"Quick Select Rings", {"Choose one or three rings.", "Une ou trois roues.", "Ein oder drei Ringe.", "Uno o tres anillos.", "Uno o tre anelli."}},
+    {"Invert Look", {"Reverse vertical input.", "Inverse la vue verticale.", "Vertikale Eingabe umkehren.", "Invierte el eje vertical.", "Inverti il movimento verticale."}},
+    {"Mouse Look", {"Move the camera with the mouse.", "Caméra à la souris.", "Kamera mit der Maus bewegen.", "Mueve la cámara con el ratón.", "Muovi la telecamera con il mouse."}},
+    {"Mouse Mode", {"Direct motion or stick emulation.", "Mouvement direct ou stick.", "Direkt oder Stick simulieren.", "Directo o emulación de stick.", "Movimento diretto o levetta."}},
+    {"Mouse Sensitivity", {"Adjust the mouse speed.", "Vitesse de la souris.", "Tempo der Maus.", "Velocidad del ratón.", "Velocità del mouse."}},
+    {"Key Movement", {"Movement speed with keys.", "Vitesse de marche au clavier.", "Tempo mit Bewegungstasten.", "Velocidad con las teclas.", "Velocità di movimento con i tasti."}},
+    {"Key Camera", {"Camera speed with keys.", "Vitesse de caméra au clavier.", "Tempo mit Kameratasten.", "Velocidad de cámara con teclas.", "Velocità telecamera con i tasti."}},
+};
+
+std::string tr(const std::string& s) {
+    if (s == "PC Controls") return tr("Controls");
+    if (s == "Advanced") return tr("Gameplay");
+    for (auto& row : labels)
+        if (row[0] == s) return row[language()];
+    if (s.starts_with("Swapped with ")) return tr("Swapped with ") + tr(s.substr(13));
+    if (s.ends_with(" (not connected)")) return s.substr(0, s.size() - 16) + tr(" (not connected)");
+    if (s.starts_with("Press ")) {
+        const auto end = s.find(" or move the mouse");
+        return tr("Press ") + tr(s.substr(6, end - 6)) + (end == std::string::npos ? "" : tr(" or move the mouse"));
+    }
+    // a binding's inputs ("Left Click, E"): each its own word
+    if (const auto comma = s.find(", "); comma != std::string::npos) return tr(s.substr(0, comma)) + ", " + tr(s.substr(comma + 2));
+    return s;
+}
+
+std::string section_name(Section section) {
+    constexpr const char* names[] = {"Controller", "Style", "Buttons", "Mouse", "Feedback"};
+    return names[static_cast<int>(section)];
+}
+
+const char* page_help(int p) { return hints[p][language()]; }
+
+void localize(PauseRow& line) {
+    if (!line.help.empty()) return; // Engine style rows already use the selected language.
+    const std::string& key = line.name;
+    int hint = Adjust;
+    if (!line.source) hint = ChangeSection;
+    else if (key == "Device") hint = ChooseDevice;
+    else if (key == "Reset to Defaults") hint = Reset;
+    else if (key == "Controller") hint = Detect;
+    else if (key == "Vibration") hint = Strength;
+    else if (key == "Graphics") hint = line.value == "Original" ? Enhance : 1;
+    else if (key == "Close the Game") hint = 5;
+    else if (key.starts_with("Text ") || key == "Text") hint = NextLoad;
+    else if (key.starts_with("GPU") || key.starts_with("Video Driver")) hint = Restart;
+    else if (line.source->section && !key.starts_with("Mouse") && !key.starts_with("Key") && key != "Invert Look") hint = Assign;
+    line.help = page_help(hint);
+    for (auto& detail : details)
+        if (key == detail.key) line.help = detail.text[language()];
+    if (key == "Vibration") {
+        if (line.value == "Low") line.value = "Weak";
+        if (line.value == "High") line.value = "Strong";
+        line.name = tr("Rumble strength");
+    } else line.name = tr(key);
+    line.value = tr(line.value);
+    if (!line.note.empty()) line.help = tr(line.note);
+    if (!line.source) line.value = "< " + line.value + " >";
+}
+
+}  // namespace
+}  // namespace rac2::rc
