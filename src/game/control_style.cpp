@@ -48,6 +48,10 @@ constexpr uint32_t FIRST_PERSON = 0x0018b320;   // the game's first-person aim i
 constexpr uint32_t FIRST_PERSON_WAIT = 0x0018c354;  // frames before a weapon fires in it (40 from the last in third person)
 constexpr uint32_t STATE = 0x0018c0b4, STATE_GROUP = 0x0018c0bc, HERO_MOBY = 0x0018c0b0;
 constexpr uint32_t HERO_BUSY = 0x0018c0d4, HERO_RATCHET = 0x0018c2ec;  // (0x2cbbe8's: the first one 0, the second not)
+constexpr uint32_t HERO_UP = 0x00189e40;        // his own up (the frame 0x189e20's third row)
+constexpr uint32_t HERO_GROUND = 0x0018c0e3;    // (byte, 0x2c8b80) 0 the world's up, 1 a magnet surface, 2 a small planet: his own
+constexpr uint32_t PAD_HELD = 0x00138320;       // the buttons held; bit 2 L1, the game's first-person aim
+constexpr uint32_t HERO_NO_AIM = 0x0018c0dc;    // (byte) the throws do not follow the camera (0x3731a8)
 constexpr int kFixedCamera = 5, kFollowCamera = 0;                     // the camera types' ids
 
 // the items fired with Circle that have a direction: the ones with ammo (the items' records, level 1 0x26382e) and the
@@ -60,6 +64,21 @@ constexpr uint64_t bits(std::initializer_list<int> l) {
 constexpr uint64_t kWeapons = bits({12, 14, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 37, 41, 42, 43, 44, 45});
 constexpr uint64_t kAuto = bits({18, 22, 28, 29, 30, 34, 44}), kHeavy = bits({23, 27, 42, 43, 45});
 constexpr uint64_t kPlaced = bits({12, 32, 41});  // thrown where their own mark on the ground is: no reticle
+// The thrown ones (0x3731a8, their numbers as their updates give them): how far at most, the speed over the ground and the fall, a frame.
+// (The glove's bombs alone go farther in the game's own first-person state, which the aim never is in.)
+struct Arc {
+    int item;
+    float most, speed, fall;
+};
+constexpr float kFall = 11.0f / 3600.0f;
+constexpr Arc kArcs[] = {
+    {12, 10.0f, 10.0f / 60.0f, kFall},  // the Bomb Glove
+    {17, 5.0f, 10.0f / 60.0f, kFall},   // the Decoy Glove
+    {32, 4.5f, 8.0f / 60.0f, kFall},    // the Spiderbot Glove
+    {37, 10.0f, 15.0f / 60.0f, 14.6f / 3600.0f},  // the Bouncer
+    {41, 4.5f, 15.0f / 60.0f, kFall},   // the Miniturret Glove
+    {42, 12.0f, 15.0f / 60.0f, 12.0f / 3600.0f},  // the Gravity Bomb, the Mini-Nuke
+};
 constexpr int kWrench = 10;
 constexpr int kMeleeGroup = 6;   // the hero's state group of the wrench's swings
 constexpr int kSwingWait = 20;   // frames the wrench is waited to swing once in his hand
@@ -88,8 +107,12 @@ int g_swing_wait = 0;
 uint64_t g_frame_vsync = 0;              // the last camera update
 int g_in = 0;                            // the view's ease, 0 .. kEase
 float g_back = 0, g_right = 0, g_up = 0; // the view's offset, kept while it eases out
-float g_pivot_z = 0;
+float g_pivot_z = 0;                     // (the world's up) the pivot's height, eased
+float g_pivot_low = 0;                   // (another up) how far the eased pivot is under his own
+Vec3 g_pivot_pos{};                      // his place a frame ago
 bool g_pivot_set = false;
+Vec3 g_point{};                          // what the screen's centre is on
+bool g_point_met = false;                // (else nothing within the ray: the sky)
 
 bool log_on() {
     static const bool on = std::getenv("RAC2_CONTROL_LOG") != nullptr;
@@ -101,6 +124,58 @@ void put(uint32_t a, const Vec3& v) {
     swc1(a, v.x);
     swc1(a + 4, v.y);
     swc1(a + 8, v.z);
+}
+
+float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec3 cross(const Vec3& a, const Vec3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+// v by the least rotation that takes the direction a to b
+Vec3 turned(const Vec3& v, const Vec3& a, const Vec3& b) {
+    const float l = rcl::length(a) * rcl::length(b);
+    if (l < 1e-6f) return v;
+    const Vec3 k{(a.y * b.z - a.z * b.y) / l, (a.z * b.x - a.x * b.z) / l, (a.x * b.y - a.y * b.x) / l};  // (the axis times the sine)
+    const float cos = (a.x * b.x + a.y * b.y + a.z * b.z) / l;
+    if (cos < -0.99f) return v;
+    const Vec3 kv{k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x};
+    return v * cos + kv + k * ((k.x * v.x + k.y * v.y + k.z * v.z) / (1.0f + cos));
+}
+
+// The frame the aim's heading and pitch are measured in: the world's, but with the Gravity Boots on a magnet surface or on a small planet
+// z is the hero's own up, and x and y go along with it by the least turn, so that a heading stays where it was as he walks round.
+struct Frame {
+    Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+    bool world = true;  // (the world's own: nothing to turn, the numbers to the bit)
+    Vec3 in(const Vec3& v) const { return world ? v : Vec3{dot(v, x), dot(v, y), dot(v, z)}; }
+    Vec3 out(const Vec3& v) const { return world ? v : x * v.x + y * v.y + z * v.z; }
+};
+Frame g_frame;
+constexpr float kFrameTurn = 0.35f;  // the part of the way to his up a frame (an edge he walks over)
+
+bool own_up() { return lbu(HERO_GROUND) == 1 || lbu(HERO_GROUND) == 2; }
+
+void frame_step(bool held) {
+    Vec3 up{0, 0, 1};
+    if (own_up()) {
+        const Vec3 u = vec(HERO_UP);
+        if (const float l = rcl::length(u); l > 0.5f) up = u * (1.0f / l);
+    }
+    if (!held) g_frame = Frame{};
+    if (g_frame.world && up.z > 0.99999f) return;
+    const Vec3 old = g_frame.z;
+    if (dot(old, up) < -0.98f) {  // (upside down at once: any frame with that up)
+        g_frame.y = cross(up, g_frame.x);
+        if (rcl::length(g_frame.y) < 0.1f) g_frame.y = cross(up, {0, 1, 0});
+    } else {
+        const Vec3 part = old + (up - old) * kFrameTurn;
+        const Vec3 to = held && rcl::length(up - old) > 0.002f ? part * (1.0f / rcl::length(part)) : up;
+        g_frame.y = turned(g_frame.y, old, to);
+        up = to;
+    }
+    g_frame.z = up;
+    g_frame.x = cross(g_frame.y, up);
+    g_frame.x = g_frame.x * (1.0f / rcl::length(g_frame.x));
+    g_frame.y = cross(up, g_frame.x);
+    g_frame.world = false;
 }
 
 const rcl::Settings& settings() {
@@ -138,8 +213,8 @@ void swing_step() {
     }
 }
 
-// Where the game lets its own first-person aim act (0x2cbbe8's conditions, without its option), with a weapon in hand and his head up
-// (a magnet wall, a small planet's side: the strafe as it was), or the wrench over one. Null: the aim can; else why not, for the log.
+// Where the game lets its own first-person aim act (0x2cbbe8's conditions, without its option), with a weapon in hand, or the wrench over
+// one, and his up the world's or his own ground's (tilted on neither: the strafe as it was). Null: the aim can; else why not, for the log.
 const char* why_not(const rcl::Settings& s) {
     const ImageTable* t = image_table();
     if (t == nullptr || lw(t->g.game_mode) != 0) return "not in gameplay";
@@ -151,7 +226,7 @@ const char* why_not(const rcl::Settings& s) {
     const int st = lw(STATE);
     if (st == 0x6f || st == 0x31 || st == 0x1c || st == 0x8c || st == 1 || st == 0x1d) return "the hero's state";
     if (lw(FIRST_PERSON) != 0) return "the first-person aim";
-    if (hero_view().vec_20.z < 0.95f) return "not upright";
+    if (!own_up() && hero_view().vec_20.z < 0.95f) return "not upright";
     if (!is_weapon(held_item()) && !weapon_away() && g_swing == Swing::kNone && !weapon_coming()) return "no weapon in hand";
     return nullptr;
 }
@@ -188,9 +263,9 @@ Vec3 reach(const Vec3& a, const Vec3& b) {
 struct Rows {
     Vec3 fwd, left, up;
 };
-Rows rows_of(float yaw, float pitch) {
+Rows rows_of(float yaw, float pitch) {  // (in g_frame, out in the world)
     const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
-    return {{cy * cp, sy * cp, sp}, {-sy, cy, 0.0f}, {-cy * sp, -sy * sp, cp}};
+    return {g_frame.out({cy * cp, sy * cp, sp}), g_frame.out({-sy, cy, 0.0f}), g_frame.out({-cy * sp, -sy * sp, cp})};
 }
 
 // The shots: the firing hand's frame turned onto the first thing the ray through the screen's centre meets (the weapons the first-person
@@ -199,6 +274,8 @@ void write_shot(const Vec3& eye, const Rows& r, const Vec3& pivot) {
     Vec3 hit;
     const bool met = collide(eye, eye + r.fwd * kFar, 0, &hit);
     const Vec3 target = rcl::aim_point(eye, r.fwd, kFar, met ? &hit : nullptr);
+    g_point = target;
+    g_point_met = met;
     const uint32_t w = lwu(WEAPON_MOBY);
     const Vec3 dir = rcl::shot_toward(w != 0 ? vec(w + 0x10) : pivot, target, 1.0f, r.fwd);
     Vec3 f, l, u;
@@ -218,14 +295,37 @@ void write_shot(const Vec3& eye, const Rows& r, const Vec3& pivot) {
 void follow_behind(uint32_t cam, float yaw) {
     const uint32_t work = camera_at(cam).work;
     if (work == 0) return;
-    const float x = lwc1(work + 0x160), y = lwc1(work + 0x164), l = std::sqrt(x * x + y * y);
-    swc1(work + 0x160, -std::cos(yaw) * l);
-    swc1(work + 0x164, -std::sin(yaw) * l);
+    if (g_frame.world) {
+        const float x = lwc1(work + 0x160), y = lwc1(work + 0x164), l = std::sqrt(x * x + y * y);
+        swc1(work + 0x160, -std::cos(yaw) * l);
+        swc1(work + 0x164, -std::sin(yaw) * l);
+    } else {  // (its own up is the hero's: 0x1b9540)
+        const Vec3 v = g_frame.in(vec(work + 0x160));
+        const float l = std::sqrt(v.x * v.x + v.y * v.y);
+        put(work + 0x160, g_frame.out({-std::cos(yaw) * l, -std::sin(yaw) * l, v.z}));
+    }
     for (const uint32_t o : {0x1c0u, 0x1c4u, 0x1c8u, 0x1ccu}) sw(work + o, 0);
 }
 
 // Him turned to the aim: the game's strafe turns him only while he walks, its first-person aim (0x2ca928) always, through these.
+// On his own ground (0x2b4788) it is a turn about his up, of the frame his three angles make, put back into them (0x2b4708, 0x314e80).
+void hero_turn_own(const Rows& r) {
+    const uint32_t rot = hero_view().rot.ee_addr();
+    const Vec3 a = vec(rot);
+    const float cx = std::cos(a.x), sx = std::sin(a.x), cy = std::cos(a.y), sy = std::sin(a.y), cz = std::cos(a.z), sz = std::sin(a.z);
+    const Vec3 f{cy * cz, cy * sz, -sy}, l{sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy};
+    const float d = std::clamp(std::atan2(dot(r.fwd, l), dot(r.fwd, f)) * kTurn, -kTurnMost, kTurnMost), c = std::cos(d), s = std::sin(d);
+    const Vec3 nf = f * c + l * s, nl = l * c - f * s;
+    const float z = std::atan2(nf.y, nf.x), y = std::atan2(-nf.z, std::sqrt(nf.x * nf.x + nf.y * nf.y));
+    const float lx = nl.x * std::cos(z) + nl.y * std::sin(z), ly = nl.y * std::cos(z) - nl.x * std::sin(z);
+    put(rot, {std::atan2(lx * std::sin(y) + nl.z * std::cos(y), ly), y, z});
+    put(TURN_FORWARD, r.fwd);
+    swc1(TURN_YAW, std::atan2(r.fwd.y, r.fwd.x));
+    sw(TURN_SPEED, 0);
+}
 void hero_toward(const Rows& r, float yaw) {
+    if (own_up()) return hero_turn_own(r);
+    if (!g_frame.world) yaw = std::atan2(r.fwd.y, r.fwd.x);
     const uint32_t rot = hero_view().rot.ee_addr() + 8;
     const float now = lwc1(rot), d = rcl::angle_add(yaw, -now);
     swc1(rot, rcl::angle_add(now, std::clamp(d * kTurn, -kTurnMost, kTurnMost)));
@@ -264,15 +364,30 @@ int reticles() {
     return lw((lwu(f + 0x10) << 16) + static_cast<uint32_t>(static_cast<int16_t>(lwu(f + 0x14))) + 0x120);
 }
 
-// v by the least rotation that takes the direction a to b
-Vec3 turned(const Vec3& v, const Vec3& a, const Vec3& b) {
-    const float l = rcl::length(a) * rcl::length(b);
-    if (l < 1e-6f) return v;
-    const Vec3 k{(a.y * b.z - a.z * b.y) / l, (a.z * b.x - a.x * b.z) / l, (a.x * b.y - a.y * b.x) / l};  // (the axis times the sine)
-    const float cos = (a.x * b.x + a.y * b.y + a.z * b.z) / l;
-    if (cos < -0.99f) return v;
-    const Vec3 kv{k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x};
-    return v * cos + kv + k * ((k.x * v.x + k.y * v.y + k.z * v.z) / (1.0f + cos));
+// A thrown one, with the first-person aim's button held for the throw (0x3731a8): it goes toward where the view's ray meets the hero's
+// ground, no nearer and no farther than it can, and its arc is made over his own ground, whatever the pitch. Given a ray that ends where a
+// throw passing through the aimed point comes down to his ground: over the sky, the farthest throw.
+bool throw_ray(const Arc& a, uint32_t moby, Vec3* ray) {
+    const Vec3 hero = vec(hero_view().pos.ee_addr()), up = own_up() ? vec(HERO_UP) : Vec3{0, 0, 1};
+    const auto over = [&](const Vec3& v) { return v - up * dot(v, up); };
+    const Vec3 eye = vec(camera_view().position.ee_addr()) - hero, fwd = vec(camera_view().rows.r0.ee_addr());
+    const Vec3 to = g_point_met ? g_point - hero : over(eye) + over(fwd) * kFar;
+    const Vec3 flat = over(to);
+    const float d = rcl::length(flat);
+    if (d < 0.1f) return false;
+    float far = a.most;
+    if (g_point_met) {
+        const float from = dot(vec(moby + 0x10) - hero, up), t = d / a.speed;
+        const float rise = (dot(to, up) - from) / t + a.fall * t * 0.5f, in = rise * rise + 2.0f * a.fall * from;
+        far = in > 0.0f ? a.speed / a.fall * (rise + std::sqrt(in)) : a.most;
+    }
+    far = std::clamp(far, 0.5f, a.most);
+    const float part = 1.0f - std::sqrt(1.0f - far / a.most);  // (the game's own ease of the distance, 0x310460, undone)
+    const float high = dot(eye, up);
+    const Vec3 dir = flat * (1.0f / d);
+    *ray = part > 0.999f || std::fabs(high) < 0.01f ? dir + up * 0.1f : dir * (part * a.most) - up * std::fabs(high);
+    *ray = *ray * (1.0f / rcl::length(*ray));
+    return true;
 }
 
 void weapon_update(rc::Ctx& c) {
@@ -292,7 +407,22 @@ void weapon_update(rc::Ctx& c) {
     if (item == kLavaGun) {  // (its stream leaves along the gun, -row 1, which his idle animation waves about: turned to the aim)
         for (int i = 0; i < 3; ++i) put(moby + 0xc0 + 0x10 * static_cast<uint32_t>(i), turned(rows[i], rows[1] * -1.0f, vec(SHOT_DIRECTION)));
     }
+    const Arc* arc = nullptr;
+    for (const Arc& a : kArcs)
+        if (a.item == item) arc = &a;
+    const uint32_t view = camera_view().rows.r0.ee_addr(), held = lwu(PAD_HELD);
+    const Vec3 seen = vec(view);
+    Vec3 ray;
+    const bool thrown = arc != nullptr && lbu(HERO_NO_AIM) == 0 && throw_ray(*arc, moby, &ray);
+    if (thrown) {
+        put(view, ray);
+        sw(PAD_HELD, held | 4u);
+    }
     original(c);
+    if (thrown) {
+        put(view, seen);
+        sw(PAD_HELD, held);
+    }
     if (item == kLavaGun)
         for (int i = 0; i < 3; ++i) put(moby + 0xc0 + 0x10 * static_cast<uint32_t>(i), rows[i]);
     if (flag) sw(FIRST_PERSON, 0);
@@ -390,7 +520,10 @@ void control_style_view() {
     const uint32_t cam = camera_view().active;
     const Vec3 cam_pos = vec(camera_view().position.ee_addr());
     const Vec3 cam_fwd = vec(camera_view().rows.r0.ee_addr());
-    const float cam_yaw = std::atan2(cam_fwd.y, cam_fwd.x), cam_pitch = std::asin(std::clamp(cam_fwd.z, -1.0f, 1.0f));
+    static bool held = false;  // (the aim on, or its view still on its way back)
+    frame_step(held);
+    const Vec3 cam_in = g_frame.in(cam_fwd);
+    const float cam_yaw = std::atan2(cam_in.y, cam_in.x), cam_pitch = std::asin(std::clamp(cam_in.z, -1.0f, 1.0f));
 
     rcl::AimInput in;
     in.button = g_want;
@@ -408,12 +541,21 @@ void control_style_view() {
     const rcl::AimFrame f = g_aim.step(s, in);
 
     // the pivot: over his feet, its height eased (steps, slopes)
-    Vec3 pivot = vec(hero_view().pos.ee_addr());
-    pivot.z += kPivotUp;
-    if (!g_pivot_set || std::fabs(pivot.z - g_pivot_z) > 2.0f) g_pivot_z = pivot.z;
-    g_pivot_z += (pivot.z - g_pivot_z) * 0.35f;
-    pivot.z = g_pivot_z;
+    const Vec3 feet = vec(hero_view().pos.ee_addr());
+    Vec3 pivot = feet + g_frame.z * kPivotUp;
+    if (g_frame.world) {
+        if (!g_pivot_set || std::fabs(pivot.z - g_pivot_z) > 2.0f) g_pivot_z = pivot.z;
+        g_pivot_z += (pivot.z - g_pivot_z) * 0.35f;
+        pivot.z = g_pivot_z;
+        g_pivot_low = 0.0f;
+    } else {
+        g_pivot_low += dot(feet - g_pivot_pos, g_frame.z);
+        g_pivot_low = !g_pivot_set || std::fabs(g_pivot_low) > 2.0f ? 0.0f : g_pivot_low * 0.65f;
+        pivot = pivot - g_frame.z * g_pivot_low;
+    }
+    g_pivot_pos = feet;
     g_pivot_set = f.aiming || g_in != 0;
+    held = g_pivot_set || f.yaw_release > 0.0f || f.pitch_release > 0.0f;
 
     if (f.started) {
         g_up = f.up;
@@ -424,11 +566,12 @@ void control_style_view() {
     if (log_on()) {
         static bool asked = false;
         if (f.started || f.ended || (g_want && !asked && !f.aiming))
-            std::fprintf(stderr, "[modern] vsync %llu: %s (%s), item %d (moby class 0x%x, update %08x), camera type %d, state 0x%x, options %d %d, yaw %.3f pitch %.3f\n",
+            std::fprintf(stderr, "[modern] vsync %llu: %s (%s), item %d (moby class 0x%x, update %08x), camera type %d, state 0x%x, options %d %d, ground %u up %.2f %.2f %.2f, yaw %.3f pitch %.3f\n",
                          static_cast<unsigned long long>(g_frame_vsync), f.started ? "aim on" : f.ended ? "aim off" : "no aim",
                          why != nullptr ? why : away ? "the weapon taken out first" : g_want ? "L2" : "L2 let go", held_item(),
                          lwu(WEAPON_MOBY) != 0 ? lhu(lwu(WEAPON_MOBY) + 0xaa) : 0u, lwu(WEAPON_MOBY) != 0 ? lwu(lwu(WEAPON_MOBY) + 0x64) : 0u,
-                         static_cast<int>(camera_at(cam).type), static_cast<unsigned>(lw(STATE)), lw(OPTION_Y), lw(OPTION_X),
+                         static_cast<int>(camera_at(cam).type), static_cast<unsigned>(lw(STATE)), lw(OPTION_Y), lw(OPTION_X), lbu(HERO_GROUND),
+                         static_cast<double>(g_frame.z.x), static_cast<double>(g_frame.z.y), static_cast<double>(g_frame.z.z),
                          static_cast<double>(f.yaw), static_cast<double>(f.pitch));
         asked = g_want;
     }
@@ -444,7 +587,7 @@ void control_style_view() {
         const Rows r = rows_of(yaw, pitch);
         Vec3 eye = cam_pos;
         if (w > 0.0f) {
-            const Vec3 side = reach(pivot, pivot + r.left * -g_right + Vec3{0, 0, 1} * g_up);
+            const Vec3 side = reach(pivot, pivot + r.left * -g_right + g_frame.z * g_up);
             const Vec3 at = reach(side, side - r.fwd * g_back);
             eye = cam_pos + (at - cam_pos) * w;
         }
