@@ -23,6 +23,10 @@ void control_style_install();
 
 // (the game's thread) camera_update's, once the view is copied from the camera
 void control_style_view();
+// (the host's thread) Whether the aim is on, and then the Direct mouse's angles for it (radians, right and down positive; game/mouse_look.h
+// takes them for the follow camera): the mouse's own, whatever the Camera options say of the stick
+bool control_style_mouse_direct();
+void control_style_mouse_add(float yaw, float pitch);
 // (any thread) a DualSense's triggers for what the player does now (rac/control/feel.h); off outside the gameplay
 rac::control::TriggerFeel control_style_triggers();
 

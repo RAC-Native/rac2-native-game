@@ -30,7 +30,10 @@ using rcl::Vec3;
 
 // --- the game's memory ---------------------------------------------------------------------------------------------------
 constexpr uint32_t STICK_RX = 0x00138280, STICK_RY = 0x00138284;      // the right stick, -1 .. 1 (down positive)
-constexpr uint32_t INVERT_Y = 0x001a7ba4;       // the Camera options' up / down inversion (1: the stick up looks up; 0x2ca928 reads it)
+// The Camera options' up / down and left / right, as the follow camera signs the stick with them (0x4281a8): up / down as it is at 0
+// (down looks down), else swapped; left / right swapped at 0, else as it is. The game's first-person aim (0x2ca928) reads the first one the
+// other way round and not the second: the aim is the follow camera's.
+constexpr uint32_t OPTION_Y = 0x001a7ba4, OPTION_X = 0x001a7ba8;
 constexpr uint32_t SHOT_MATRIX = 0x0018a550;    // the firing hand's frame (0x2b0318 copies the hero's): 3 rows
 constexpr uint32_t SHOT_DIRECTION = 0x0018a580; // its forward: the shots' direction
 constexpr uint32_t SHOT_ANGLES = 0x0018a590;    // +4 its pitch (up positive), +8 its yaw: the auto-aim's cone
@@ -38,6 +41,7 @@ constexpr uint32_t AUTO_TARGET = 0x0018aa18, NEAR_TARGET = 0x0018b270;  // the m
 constexpr uint32_t WEAPON_MOBY = 0x0018b040, WEAPON = 0x0018b068;      // the item in hand: its moby, its number
 constexpr uint32_t WEAPON_CHOSEN = 0x001a7398;  // the weapon chosen (Circle takes it out over the wrench, 0x2b1d68)
 constexpr uint32_t WEAPON_ASKED = 0x0018c0e8;   // an item asked into his hand (the quick select's, 0x2b1d68)
+constexpr uint32_t WEAPON_NEXT = 0x0018c104;    // the item in his hand or on its way there (0x2b1d68: the one before is put away first)
 constexpr uint32_t STRAFE = 0x0018b274;         // (halfword) frames left of the strafe (0x2b4070: L2 / R2 held keep it at 1)
 constexpr uint32_t TURN_FORWARD = 0x00189fb0, TURN_YAW = 0x00189fc0, TURN_SPEED = 0x00189fc4;  // where he turns to (0x2b4840)
 constexpr uint32_t FIRST_PERSON = 0x0018b320;   // the game's first-person aim is on (0x2ca928)
@@ -57,6 +61,8 @@ constexpr uint64_t kWeapons = bits({12, 14, 16, 17, 18, 22, 23, 24, 25, 26, 27, 
 constexpr uint64_t kAuto = bits({18, 22, 28, 29, 30, 34, 44}), kHeavy = bits({23, 27, 42, 43, 45});
 constexpr uint64_t kPlaced = bits({12, 32, 41});  // thrown where their own mark on the ground is: no reticle
 constexpr int kWrench = 10;
+constexpr int kMeleeGroup = 6;   // the hero's state group of the wrench's swings
+constexpr int kSwingWait = 20;   // frames the wrench is waited to swing once in his hand
 constexpr int kLavaGun = 29;
 constexpr int kPulseRifle = 23;  // (in the first-person aim it zooms: it keeps the third person's shot, turned by us)
 
@@ -69,6 +75,7 @@ constexpr float kFar = 128.0f;       // the centre ray (the game's own, 0x375d50
 // --- the state ---------------------------------------------------------------------------------------------------------
 std::mutex g_m;
 rcl::Settings g_next;                    // (g_m) the host's
+float g_mouse_yaw = 0.0f, g_mouse_pitch = 0.0f;  // (g_m) the Direct mouse's angles, not taken yet
 std::atomic<uint32_t> g_rev{0};
 std::atomic<uint32_t> g_feel{0};         // bit 0 gameplay with a weapon, bit 1 aiming, bits 8.. the WeaponFeel
 // the game's thread only
@@ -76,6 +83,8 @@ rcl::Settings g_s;
 uint32_t g_taken = 0;
 rcl::Aim g_aim;
 bool g_want = false, g_ready = false, g_on = false;
+enum class Swing { kNone, kComing, kOn } g_swing = Swing::kNone;  // the wrench out for a swing (Square) while aiming
+int g_swing_wait = 0;
 uint64_t g_frame_vsync = 0;              // the last camera update
 int g_in = 0;                            // the view's ease, 0 .. kEase
 float g_back = 0, g_right = 0, g_up = 0; // the view's offset, kept while it eases out
@@ -107,6 +116,27 @@ int held_item() { return lw(WEAPON); }
 bool is_weapon(int item) { return item > 0 && item < 64 && (kWeapons >> item & 1) != 0; }
 // the wrench in hand, a weapon chosen: the aim takes it out
 bool weapon_away() { return held_item() == kWrench && is_weapon(lw(WEAPON_CHOSEN)); }
+// a weapon on its way to his hand: for a few frames the item before is still in it, then nothing (the aim, once on, holds meanwhile)
+bool weapon_coming() { return g_on && is_weapon(lw(WEAPON_NEXT)) && held_item() != lw(WEAPON_NEXT); }
+
+// Square while aiming: the game puts the weapon away, takes the wrench and swings it (0x2b1d68). The aim holds meanwhile, and the weapon
+// is asked back once the swing is over (a combo's last one): asked any sooner, the swing goes on with the weapon in hand and hits nothing.
+void swing_step() {
+    if (!g_want || lw(WEAPON_NEXT) != kWrench || !is_weapon(lw(WEAPON_CHOSEN))) {
+        g_swing = Swing::kNone;
+        return;
+    }
+    if (g_swing == Swing::kNone) {
+        if (!g_on) return;  // (L2 pressed with the wrench out: weapon_away)
+        g_swing = Swing::kComing;
+        g_swing_wait = 0;
+    }
+    if (lw(STATE_GROUP) == kMeleeGroup) {
+        g_swing = Swing::kOn;
+    } else if (held_item() == kWrench && (g_swing == Swing::kOn || ++g_swing_wait > kSwingWait)) {
+        sw(WEAPON_ASKED, lwu(WEAPON_CHOSEN));
+    }
+}
 
 // Where the game lets its own first-person aim act (0x2cbbe8's conditions, without its option), with a weapon in hand and his head up
 // (a magnet wall, a small planet's side: the strafe as it was), or the wrench over one. Null: the aim can; else why not, for the log.
@@ -122,7 +152,7 @@ const char* why_not(const rcl::Settings& s) {
     if (st == 0x6f || st == 0x31 || st == 0x1c || st == 0x8c || st == 1 || st == 0x1d) return "the hero's state";
     if (lw(FIRST_PERSON) != 0) return "the first-person aim";
     if (hero_view().vec_20.z < 0.95f) return "not upright";
-    if (!is_weapon(held_item()) && !weapon_away()) return "no weapon in hand";
+    if (!is_weapon(held_item()) && !weapon_away() && g_swing == Swing::kNone && !weapon_coming()) return "no weapon in hand";
     return nullptr;
 }
 
@@ -317,6 +347,13 @@ void control_style_set(const rcl::Settings& s) {
 
 void control_style_install() { rc::pad_set_filter(&pad_filter, nullptr); }
 
+bool control_style_mouse_direct() { return (g_feel.load(std::memory_order_acquire) & 2) != 0; }
+
+void control_style_mouse_add(float yaw, float pitch) {
+    std::lock_guard<std::mutex> lock(g_m);
+    g_mouse_yaw += yaw, g_mouse_pitch += pitch;
+}
+
 rcl::TriggerFeel control_style_triggers() {
     const uint32_t f = g_feel.load(std::memory_order_acquire);
     rcl::Settings s;
@@ -337,8 +374,11 @@ void control_style_view() {
         return;
     }
     g_frame_vsync = rc::kernel_vsyncs();
-    const char* const why = s.style == rcl::Style::kModern ? why_not(s) : "the style turned off";
-    const bool can = why == nullptr, away = can && weapon_away();
+    const bool modern = s.style == rcl::Style::kModern;
+    if (modern) swing_step();
+    else g_swing = Swing::kNone;
+    const char* const why = modern ? why_not(s) : "the style turned off";
+    const bool can = why == nullptr, away = can && g_swing == Swing::kNone && !weapon_coming() && weapon_away();
     static bool asked_weapon = false;  // (once a press)
     if (away && g_want && !asked_weapon) sw(WEAPON_ASKED, lwu(WEAPON_CHOSEN));
     asked_weapon = away && g_want;
@@ -351,10 +391,14 @@ void control_style_view() {
     rcl::AimInput in;
     in.button = g_want;
     in.allowed = can && !away;
-    // (as the game's first-person aim, 0x2ca928: right turns right, whatever the orbit's left / right option says; up by its option)
-    const float ry = lwc1(STICK_RY);
-    in.rx = -lwc1(STICK_RX);
-    in.ry = lw(INVERT_Y) != 0 ? ry : -ry;
+    const float rx = lwc1(STICK_RX), ry = lwc1(STICK_RY);
+    in.rx = lw(OPTION_X) != 0 ? rx : -rx;
+    in.ry = lw(OPTION_Y) != 0 ? -ry : ry;
+    {
+        std::lock_guard<std::mutex> lock(g_m);  // (the Direct mouse's angles: right and down positive, a heading grows to the left)
+        in.mouse_yaw = -g_mouse_yaw, in.mouse_pitch = g_mouse_pitch;
+        g_mouse_yaw = g_mouse_pitch = 0.0f;
+    }
     in.camera_yaw = cam_yaw;
     in.camera_pitch = cam_pitch;
     const rcl::AimFrame f = g_aim.step(s, in);
@@ -376,11 +420,11 @@ void control_style_view() {
     if (log_on()) {
         static bool asked = false;
         if (f.started || f.ended || (g_want && !asked && !f.aiming))
-            std::fprintf(stderr, "[modern] vsync %llu: %s (%s), item %d (moby class 0x%x, update %08x), camera type %d, state 0x%x, invert %d, yaw %.3f pitch %.3f\n",
+            std::fprintf(stderr, "[modern] vsync %llu: %s (%s), item %d (moby class 0x%x, update %08x), camera type %d, state 0x%x, options %d %d, yaw %.3f pitch %.3f\n",
                          static_cast<unsigned long long>(g_frame_vsync), f.started ? "aim on" : f.ended ? "aim off" : "no aim",
                          why != nullptr ? why : away ? "the weapon taken out first" : g_want ? "L2" : "L2 let go", held_item(),
                          lwu(WEAPON_MOBY) != 0 ? lhu(lwu(WEAPON_MOBY) + 0xaa) : 0u, lwu(WEAPON_MOBY) != 0 ? lwu(lwu(WEAPON_MOBY) + 0x64) : 0u,
-                         static_cast<int>(camera_at(cam).type), static_cast<unsigned>(lw(STATE)), lw(INVERT_Y),
+                         static_cast<int>(camera_at(cam).type), static_cast<unsigned>(lw(STATE)), lw(OPTION_Y), lw(OPTION_X),
                          static_cast<double>(f.yaw), static_cast<double>(f.pitch));
         asked = g_want;
     }
@@ -405,9 +449,11 @@ void control_style_view() {
         put(camera_view().rows.r1.ee_addr(), r.left);
         put(camera_view().rows.r2.ee_addr(), r.up);
         if (f.aiming) {
-            take_weapon();
             hero_toward(r, f.yaw);
-            write_shot(eye, r, pivot);
+            if (is_weapon(held_item())) {  // (not the wrench's swing: its targets are the game's)
+                take_weapon();
+                write_shot(eye, r, pivot);
+            }
         }
     }
     if (f.aiming) sh(STRAFE, 2);  // (the game's own strafe, next frame: he turns to the view and moves about it)

@@ -1102,9 +1102,11 @@ int run(const Options& opt) {
 #endif
                     const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
+                    const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)
                     const controls::PadOutput out =
-                        remapping ? controls::PadOutput{} : controls::compute(controls_menu.bindings(), hs, controls_menu.bindings().mouse_direct && game::mouse_look_direct());
-                    if (out.look_x != 0.0f || out.look_y != 0.0f) game::mouse_look_add(out.look_x, out.look_y);
+                        remapping ? controls::PadOutput{}
+                                  : controls::compute(controls_menu.bindings(), hs, controls_menu.bindings().mouse_direct && (aim || game::mouse_look_direct()));
+                    if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
                     rc::PadState pad = Input::to_pad(out);
 #ifdef RAC2_DEVTOOLS
                     if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
