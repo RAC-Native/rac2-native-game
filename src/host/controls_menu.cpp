@@ -99,6 +99,8 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
                 }
             } else {
                 menu.row(i, line.name, line.value);
+                if (i == kDeviceRow) line.value = menu.shown_.device == Device::kPad ? "Gamepad" : "Keyboard / Mouse";
+                if (group == Section::Buttons) line.note = menu.shown_.message;  // (seen from the row stepped, not the first)
             }
             out.push_back(std::move(line));
         }

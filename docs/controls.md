@@ -1,33 +1,34 @@
 # Controls: the keyboard, the mouse and the gamepads
 
-How the PC's devices press the PS2 pad the game reads, and the Options > PC Controls page that rebinds them. This is
+How the PC's devices press the PS2 pad the game reads, and the Options > Controls page that rebinds them. This is
 rac1-native's input (its `docs/input.md`, `src/host/host_input.*`, `src/game/enhance/controls.cpp`) on SDL3. The game
 still reads a DualShock 2 (`runtime/recomp/rc_pad.h`); only how its state is made changes.
 
-## Optional pause layout
+## The Options pages
 
-Set `RAC2_PAUSE_SECTIONS=1` before launch to try the new pause pages. Unset it or use `0` for the existing menus.
-The title screen and the game's own Camera and Sound screens retain their original presentation. The original vibration switch and Quick Select pause
-are still available under **Classic pad**. The host settings retain the same files, keys and effects.
+Our pages in the game's Options list (the pause menu's and the title's) are sections, the same in every game
+(rac-engine's `docs/options-menu.md`): **Controls, Display, Graphics, Language, Gameplay** and, last, **Exit to Desktop**. They are
+drawn with the Camera page's frame, font, sounds and button bar, eight rows at a time with each row's help under them, in the
+language of the game's texts (English, French, German, Spanish, Italian: `runtime/recomp/rc_pause_text.h`; the style rows' words
+are the engine's). A longer list shows the row's place in the title ("9/15") and `<` / `>` for more rows before / after.
+The game's own Camera and Sound pages are as they were; its Controls page (vibration on / off, Quick Select pause) is
+**Classic pad**, so that one entry is named Controls. `RAC2_PAUSE_SECTIONS=0` gives the plain four-row pages in English.
 
-Under **Options > Controls**, use left or right on **Section** to choose Controller, Style, Buttons, Mouse or Feedback.
-Cross on Section advances to the next group. Up and down move through the rows and wrap. Triangle returns to Options.
-Start resumes play. On the keyboard use the arrows, Space, E and Escape with the default bindings.
+**Controls** has five groups: left / right (or Cross) on **Section**, or L1 / R1 on any row, go from one to the next.
 
-- Controller uses the existing pad chooser. Cross waits for the next controller press.
-- Style shows Third Person and Modern in fixed positions. Use L1 / R1 (Q / left Shift) or left / right on the style
-  row to switch. The highlighted tab is the active profile. The shared control library supplies its visible settings.
-- Buttons starts with the device to edit. Cross on a binding starts assignment. Reset affects the selected device.
-- Mouse includes inversion, mouse look, mode, sensitivity, movement keys and camera keys.
-- Feedback contains rumble strength and, with a DualSense, Adaptive Triggers.
+- **Controller**: which gamepad plays. Cross waits for the next controller press.
+- **Style**: Third Person and Modern as tabs, the one in use lit; L1 / R1 (or left / right on the tabs) switch, so the group is
+  left from Section. The rows under them are that style's (`rac::control`).
+- **Buttons**: the device to edit, then its bindings. Cross starts an assignment; the help line says what an input was taken
+  from. Reset is for the device shown.
+- **Mouse**: inversion, mouse look, mode, sensitivity, the keys' movement and camera speed.
+- **Feedback**: the rumble's strength and, with a DualSense and Modern, Adaptive Triggers.
 
-Outside Style, L1 / R1 cycle Controls sections. On other host pages they move by eight rows. For lists longer than
-eight rows the title shows the current position and the directions with additional rows. Use left and right for
-Display, Graphics, Language and Gameplay settings. The existing Cross behaviour is unchanged.
+On the other pages L1 / R1 move by eight rows. Triangle goes back to Options, Start resumes play. With the default bindings the
+keyboard has the arrows, Space, E and Escape, Q and left Shift for L1 / R1. Settings files and keys are the same as before.
 
-For a headless check also set `RAC2_GRAPHICS_PAGE=1` and `RAC2_WARP=1`. Start a new game, press Start at vsync
-3600, move down five times, press Cross, then move down three times and press Cross. See [verification](verify.md)
-for comparing behaviour with the host menus disabled.
+For a headless check: `rac2-boot` with `RAC2_GRAPHICS_PAGE=1` and `RAC2_WARP=1`, a new game, Start at vsync 3600, five downs and
+Cross (Options), three downs and Cross (Controls).
 
 ## How the pad's state is made (`src/host/controls.*`, `main.cpp` `Input`)
 
@@ -131,12 +132,12 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
 - rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` are not taken here: such
   lines are reported and ignored.
 
-## The page: Options > PC Controls (`src/host/controls_menu.*`)
+## The page: Options > Controls (`src/host/controls_menu.*`)
 
-A page of the game's pause menu, after Display and Graphics (`runtime/recomp/rc_menu.h`). The game's own Controls page,
-the pad's picture, stays where it is. The page has these rows:
+A page in the game's Options (`runtime/recomp/rc_menu.h`). The game's own Controls page, the pad's picture, is Classic pad.
+Its rows, in the groups above ("The Options pages"):
 
-- **Device**: Gamepad, or Keyboard / Mouse. This is the set of bindings shown and edited. The row also says how the last
+- **Device**: Gamepad, or Keyboard / Mouse. This is the set of bindings shown and edited. The help line says how the last
   rebinding ended ("Swapped with ...", "Not changed", "Defaults restored").
 - **Controller** (2026-12-15): which gamepad plays, through the engine's chooser (rac-engine `rac/pad/choose.h`,
   docs/pad-choose.md). **Auto** (the default): every pad that has been used, merged, the last pressed leading its
@@ -168,7 +169,7 @@ comes in 5 seconds, it gives up.
 ## The control style: Third Person and Modern (`src/game/control_style.*`)
 
 The movement and aiming styles every game of the series offers (rac-engine docs/control-styles.md, `rac::control`), here on
-Options > PC Controls. **Third Person**, the default, is the original game's own controls: nothing of ours runs.
+Options > Controls > Style. **Third Person**, the default, is the original game's own controls: nothing of ours runs.
 
 **Modern**, with a weapon in hand (the wrench, the gadgets and the vehicles keep their own controls):
 

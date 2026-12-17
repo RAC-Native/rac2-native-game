@@ -1,10 +1,9 @@
 # Options > Language
 
-The [optional pause layout](controls.md#optional-pause-layout) uses the language loaded with the level for host
-labels and hints. Text and Voice still use the existing settings. Style strings come directly from the shared control
-library. The pause widget converts accented labels to the one-byte game font at draw time.
+[Our Options pages](controls.md#the-options-pages) are in the language loaded with the level (or the title). Their words are UTF-8 in the
+source; `rc_menu.cpp`'s `glyphs` makes an accented letter the font's one byte.
 
-The pause menu's Options list has a Language page after PC Controls: **Text** and **Voice**, as rac1-native's Language page
+The pause menu's Options list has a Language page after Graphics: **Text** and **Voice**, as rac1-native's Language page
 (its docs/settings.md "Language" and "Voice"). The code is `runtime/kernel/languages.{h,cpp}`; the rows are
 `src/host/graphics_menu.cpp`'s (`kLanguage`).
 

@@ -90,6 +90,8 @@ std::string glyphs(const std::string& text) {
         unsigned char ch = text[i];
         if (ch == 0xc3 && i + 1 < text.size()) {
             ch = static_cast<unsigned char>(text[++i]);
+            bool capital = ch >= 0x80 && ch <= 0x9c;  // (a capital: its small letter's code, then the font's four before it)
+            if (capital) ch = static_cast<unsigned char>(ch + 0x20);
             if (ch >= 0xa0 && ch <= 0xbc) {
                 constexpr unsigned char accents[] = {
                     0x85, 0x84, 0x86, 'a', 0x87, 'a', 'a', 0xab,
@@ -97,6 +99,8 @@ std::string glyphs(const std::string& text) {
                     'd', 0xa9, 0x9d, 0x9c, 0x9e, 'o', 0x9f, '/',
                     'o', 0xa5, 0xa4, 0xa6, 0xa7};
                 ch = accents[ch - 0xa0];
+                // the font: a vowel's capitals (acute, grave, circumflex, diaeresis) then its small ones; N~ and C, one before
+                if (capital) ch = static_cast<unsigned char>(ch < 0x80 ? ch - 0x20 : ch >= 0xa8 ? ch - 1 : ch - 4);
             } else ch = ch == 0x9f ? 0xac : '?';
         } else if (ch >= 0x7f) ch = '?';
         out.push_back(static_cast<char>(ch));
@@ -106,12 +110,12 @@ std::string glyphs(const std::string& text) {
 
 // a string into its slot (the game's font: ASCII and the pad's buttons, 0x10 .. 0x17; no more than the slot holds)
 uint32_t put(Slot s, const std::string& input) {
-    const auto text = g_sections && !g_title_pages ? glyphs(input) : input;
+    const auto text = g_sections ? glyphs(input) : input;
     const uint32_t at = kStrings + s * kStringSize;
     uint32_t n = 0;
     for (; n < text.size() && n < kStringSize - 1; ++n) {
         const unsigned char ch = static_cast<unsigned char>(text[n]);
-        wr<uint8_t>(at + n, (ch >= 0x20 && ch < (g_sections && !g_title_pages ? 0xb1 : 0x7f)) || (ch >= 0x10 && ch < 0x18) ? ch : '?');
+        wr<uint8_t>(at + n, (ch >= 0x20 && ch < (g_sections ? 0xb1 : 0x7f)) || (ch >= 0x10 && ch < 0x18) ? ch : '?');
     }
     wr<uint8_t>(at + n, 0);
     return at;
@@ -181,13 +185,14 @@ void sound(Ctx& c, uint32_t snd, uint32_t which) {
     call(c, snd);
 }
 
-// The complete host menu installed by GraphicsMenu::attach. Standalone pages and the title keep the stock widget.
+// The complete host menu installed by GraphicsMenu::attach, in the pause menu and the title's. Standalone pages keep the
+// stock widget's four rows.
 enum Page { Display, Graphics, Controls, Language, Gameplay, Exit, PageCount };
 constexpr int kVisible = 8;
 constexpr uint32_t kClassicPad = 0x7e20, kClassicPadHelp = 0x7e21;
 constexpr uint32_t kL1 = 4, kR1 = 8;
 
-bool redesigned() { return g_sections && !g_title_pages; }
+bool redesigned() { return g_sections; }
 
 struct Pause {
     Section section = Section::Controller;
@@ -277,7 +282,10 @@ void draw_pause(const Ctx& source) {
     };
     auto fit = [&](std::string str, int space) {
         if (width(str) <= space) return str;
-        while (!str.empty() && width(str + "..") > space) str.pop_back();
+        while (!str.empty() && width(str + "..") > space) {
+            while (str.size() > 1 && (static_cast<unsigned char>(str.back()) & 0xc0) == 0x80) str.pop_back();  // (a letter's bytes together)
+            str.pop_back();
+        }
         return str + "..";
     };
     // Two hint lines normally fit. Give long engine descriptions a third line by
@@ -331,7 +339,7 @@ void menu_set_pages(const MenuPage* const* pages, int n) {
     g_count = std::clamp(n, 0, kMaxPages);
     for (int p = 0; p < g_count; ++p) g_pages[p] = pages[p];
     const char* enable = std::getenv("RAC2_PAUSE_SECTIONS");
-    g_sections = enable && std::strcmp(enable, "1") == 0 && n == PageCount && g_pages[Controls]->section;
+    g_sections = (enable == nullptr || std::strcmp(enable, "0") != 0) && n == PageCount && g_pages[Controls]->section;
     g_cur = 0;
     g_page = g_count > 0 ? g_pages[0] : nullptr;
 }
@@ -561,15 +569,20 @@ void menu_display_list(Ctx& c, uint32_t state, uint32_t enter, uint32_t camera) 
         if (r32(widget + 0x178) != kTitleIcons)
             for (uint32_t i = 0; i < 4; ++i) t.icons[i] = r32(r32(widget + 0x178) + i * 4);
         t.count = 0;
-        for (int p = 0; p < g_count; ++p, ++t.count) {
+        const auto ours_entry = [&](int p) {
             const uint32_t e[5] = {kOne, text_entry(p), r32(list + 8), kPage + static_cast<uint32_t>(p) * kPageSize, 0};
             std::copy(std::begin(e), std::end(e), t.entry[t.count]);
-            t.icon[t.count] = t.icons[0];
-        }
+            t.icon[t.count++] = t.icons[0];
+        };
+        // (the sections in the pause menu's order; Exit to Desktop the last, after the game's own)
+        constexpr int order[] = {Controls, Display, Graphics, Language, Gameplay};
+        if (g_sections) std::for_each(std::begin(order), std::end(order), ours_entry);
+        else for (int p = 0; p < g_count; ++p) ours_entry(p);
         for (int i = kDisplayDropped; i < 4; ++i, ++t.count) {
             for (uint32_t k = 0; k < 5; ++k) t.entry[t.count][k] = r32(list + static_cast<uint32_t>(i) * kEntrySize + k * 4);
             t.icon[t.count] = t.icons[i];
         }
+        if (g_sections) ours_entry(Exit);
         t.top = std::clamp(t.top, 0, std::max(t.count - kTitleShown, 0));
         if (t.count >= kTitleShown) {
             title_write();
@@ -618,6 +631,9 @@ void menu_display_icon(Ctx& c) {
     // there takes the other rows' model, 8 past it)
     if (r32(widget + 0x178) == kTitleIcons && arg(c, 16) == kTitleShown - 1 && r32(kTitleIcons + 4 * (kTitleShown - 1)) != g_title.icons[3])
         c.set32(2, static_cast<int32_t>(arg(c, 19) + 8));
+    // (and Subtitles in another row, Exit to Desktop after it: the 4th row's model, the only one with its icon)
+    else if (r32(widget + 0x178) == kTitleIcons && arg(c, 16) < kTitleShown - 1 && r32(kTitleIcons + 4 * arg(c, 16)) == g_title.icons[3])
+        c.set32(2, static_cast<int32_t>(arg(c, 19)));
 }
 
 }  // namespace rac2::rc

@@ -1,4 +1,4 @@
-// Pause-only labels in EN, FR, DE, ES, IT order. The title still uses the original row callbacks.
+// Our pages' words in English, French, German, Spanish, Italian (UTF-8; rc_menu.cpp's glyphs() makes them the font's).
 #pragma once
 
 #include <runtime/kernel/languages.h>
@@ -21,7 +21,7 @@ constexpr Words labels[] = {
     {"Gameplay", "Jeu", "Spiel", "Juego", "Gioco"},
     {"Exit to Desktop", "Quitter le jeu", "Zum Desktop", "Salir al escritorio", "Esci sul desktop"},
     {"Classic pad", "Pad classique", "Klassisches Pad", "Mando clásico", "Pad classico"},
-    {"Rumble strength", "Force des vibrations", "Vibrationsstärke", "Intensidad", "Intensità"},
+    {"Rumble strength", "Force des vibrations", "Vibrationsstärke", "Fuerza de vibración", "Forza vibrazione"},
     {"Weak", "Faible", "Schwach", "Baja", "Bassa"},
     {"Strong", "Forte", "Stark", "Alta", "Alta"},
     {"Controller", "Manette", "Controller", "Mando", "Controller"},
@@ -79,7 +79,7 @@ constexpr Words labels[] = {
     {"Triangle", "Triangle", "Dreieck", "Triángulo", "Triangolo"},
     {"D-pad", "Croix directionnelle", "Steuerkreuz", "Cruceta", "Tasti direzionali"},
     {"Off", "Non", "Aus", "No", "No"},
-    {"On", "Oui", "Ein", "Sí", "Sì"},
+    {"On", "Oui", "An", "Sí", "Sì"},
     {"Low", "Bas", "Niedrig", "Bajo", "Basso"},
     {"Medium", "Moyen", "Mittel", "Medio", "Medio"},
     {"High", "Haut", "Hoch", "Alto", "Alto"},
@@ -91,7 +91,7 @@ constexpr Words labels[] = {
     {"Fit Screen", "Adapter", "Anpassen", "Ajustar", "Adatta"},
     {"Fill Screen", "Remplir", "Ausfüllen", "Rellenar", "Riempi"},
     {"Black Bars", "Bandes noires", "Schwarze Balken", "Barras negras", "Bande nere"},
-    {"Stretch", "Etirer", "Strecken", "Estirar", "Estendi"},
+    {"Stretch", "Étirer", "Strecken", "Estirar", "Estendi"},
     {"Unlimited", "Sans limite", "Unbegrenzt", "Sin límite", "Illimitato"},
     {"Enhanced", "Amélioré", "Erweitert", "Mejorado", "Migliorata"},
     {"Full", "Complet", "Voll", "Completo", "Completo"},
@@ -112,9 +112,12 @@ constexpr Words labels[] = {
     {"Original", "D'origine", "Original", "Original", "Originale"},
     {"Left Click", "Clic gauche", "Linksklick", "Clic izquierdo", "Clic sinistro"},
     {"Right Click", "Clic droit", "Rechtsklick", "Clic derecho", "Clic destro"},
+    {"Middle Click", "Clic central", "Mittelklick", "Clic central", "Clic centrale"},
+    {"Arrow Keys", "Flèches", "Pfeiltasten", "Flechas", "Frecce"},
+    {"Enter", "Entrée", "Eingabe", "Intro", "Invio"},
     {"Space", "Espace", "Leertaste", "Espacio", "Spazio"},
     {"Default", "Par défaut", "Standard", "Por defecto", "Predefinito"},
-    {"Swapped with ", "Echange avec ", "Getauscht mit ", "Cambio con ", "Scambio con "},
+    {"Swapped with ", "Échange avec ", "Getauscht mit ", "Cambio con ", "Scambio con "},
     {" (not connected)", " (déconnectée)", " (getrennt)", " (desconectado)", " (scollegato)"},
     {"Up", "Haut", "Oben", "Arriba", "Su"},
     {"Down", "Bas", "Unten", "Abajo", "Giù"},
@@ -128,7 +131,7 @@ constexpr Words labels[] = {
 // First six match GraphicsMenu::attach order.
 enum HintId { ChangeSection = 6, Assign, Adjust, NextLoad, Restart, Detect, Reset, ChooseDevice, Enhance, Strength };
 constexpr Words hints[] = {
-    {"Screen, image size and frame rate.", "Ecran, taille et fréquence d'image.", "Bildschirm, Bildgröße und Bildrate.", "Pantalla, tamaño y FPS.", "Schermo, dimensioni e frequenza."},
+    {"Screen, image size and frame rate.", "Écran, taille et fréquence d'image.", "Bildschirm, Bildgröße und Bildrate.", "Pantalla, tamaño y FPS.", "Schermo, dimensioni e frequenza."},
     {"Choose original or enhanced graphics.", "Graphismes d'origine ou améliorés.", "Originale oder erweiterte Grafik.", "Gráficos originales o mejorados.", "Grafica originale o migliorata."},
     {"Controller, style, buttons and mouse.", "Manette, style, touches et souris.", "Controller, Stil, Tasten und Maus.", "Mando, estilo, botones y ratón.", "Controller, stile, tasti e mouse."},
     {"Choose text and voice languages.", "Langue des textes et des voix.", "Text und Sprachausgabe wählen.", "Idioma del texto y las voces.", "Lingua dei testi e delle voci."},
@@ -155,7 +158,7 @@ constexpr Hint details[] = {
     {"Frame Rate Cap", {"Limit frames per second.", "Limite les images par seconde.", "Bilder pro Sekunde begrenzen.", "Limita las imágenes por segundo.", "Limita i fotogrammi al secondo."}},
     {"Render Resolution", {"Adjust the 3D image resolution.", "Résolution de l'image 3D.", "Auflösung der 3D-Grafik.", "Resolución de la imagen 3D.", "Risoluzione della scena 3D."}},
     {"Aspect Ratio", {"Set the width of the game view.", "Largeur de la vue du jeu.", "Breite der Spielansicht.", "Ancho de la vista del juego.", "Larghezza della visuale di gioco."}},
-    {"Fit to Screen", {"Stretch the image or keep its shape.", "Etirer ou garder les proportions.", "Strecken oder Format erhalten.", "Estirar o mantener la proporción.", "Estendi o mantieni le proporzioni."}},
+    {"Fit to Screen", {"Stretch the image or keep its shape.", "Étirer ou garder les proportions.", "Strecken oder Format erhalten.", "Estirar o mantener la proporción.", "Estendi o mantieni le proporzioni."}},
     {"Field of View", {"Adjust how much you can see.", "Règle le champ de vision.", "Größe des Sichtfelds.", "Ajusta el campo de visión.", "Regola il campo visivo."}},
     {"Anti-aliasing", {"Smooth jagged edges.", "Lisse les contours.", "Glättet gezackte Kanten.", "Suaviza los bordes.", "Smussa i bordi frastagliati."}},
     {"HUD", {"Set the width of the HUD.", "Largeur de l'interface.", "Breite der Anzeigen.", "Ancho de la interfaz.", "Larghezza degli indicatori."}},
@@ -189,6 +192,8 @@ std::string tr(const std::string& s) {
         const auto end = s.find(" or move the mouse");
         return tr("Press ") + tr(s.substr(6, end - 6)) + (end == std::string::npos ? "" : tr(" or move the mouse"));
     }
+    // a binding's inputs ("Left Click, E"): each its own word
+    if (const auto comma = s.find(", "); comma != std::string::npos) return tr(s.substr(0, comma)) + ", " + tr(s.substr(comma + 2));
     return s;
 }
 
@@ -208,7 +213,7 @@ void localize(PauseRow& line) {
     else if (key == "Reset to Defaults") hint = Reset;
     else if (key == "Controller") hint = Detect;
     else if (key == "Vibration") hint = Strength;
-    else if (key == "Graphics") hint = Enhance;
+    else if (key == "Graphics") hint = line.value == "Original" ? Enhance : 1;
     else if (key == "Close the Game") hint = 5;
     else if (key.starts_with("Text ") || key == "Text") hint = NextLoad;
     else if (key.starts_with("GPU") || key.starts_with("Video Driver")) hint = Restart;
@@ -222,6 +227,7 @@ void localize(PauseRow& line) {
         line.name = tr("Rumble strength");
     } else line.name = tr(key);
     line.value = tr(line.value);
+    if (!line.note.empty()) line.help = tr(line.note);
     if (!line.source) line.value = "< " + line.value + " >";
 }
 
