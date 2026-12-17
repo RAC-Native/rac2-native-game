@@ -68,7 +68,7 @@ the pad's buttons and sticks through the bindings.
     height is the stick's own spring, held where the mouse put it until the stick is used. Right turns the view right, up
     looks up (Invert Look swaps it); the game's Camera options are the stick's. Where the follow camera is not the one
     playing (the first-person view, the strafe, the menus, cutscenes, the levels' own cameras) the mouse is the right stick, as
-    in Stick mode (`src/game/mouse_look.*`).
+    in Stick mode (`src/game/mouse_look.*`); the Modern style's aim takes the angle too (`control_style_mouse_add`).
   - **Stick**: the movement is a stick tilt: at sensitivity 1, 20 pixels in a game frame (1/60 s) is a full tilt. The
     movement is taken per game frame whatever the window's frame rate.
 - **Invert Look** swaps the right stick's up and down, whatever drives it.
@@ -177,7 +177,13 @@ Options > Controls > Style. **Third Person**, the default, is the original game'
   strafes. With the wrench out, L2 first takes out the weapon chosen, as Circle does.
 - **R2** fires (the game's Circle, which still does), aiming or not. The shots of the aim go to the screen's centre, with no
   auto-aim; without L2 the game aims by itself as it always did.
-- On the keyboard and mouse the defaults fit it as they are: the right button is L2, the left one Circle.
+- **Square** while aiming swings the wrench, as with any weapon out: the weapon is put away, the view stays on the aim, and the
+  weapon comes back when the swing (or the whole combo) is over.
+- The right stick turns the aim as it turns the game's own camera: the Camera options' Up/Down and Left/Right movement, where the
+  game's "Normal" is right turning the view left and up looking down, "Reversed" the other way round.
+- On the keyboard and mouse the defaults fit it as they are: the right button is L2, the left one Circle. In Direct mode the mouse
+  turns the aim by its angle, as it does the follow camera: right turns right, up looks up (Invert Look swaps it), whatever the
+  Camera options say.
 
 The rows (a row that does nothing with the others' values is not shown):
 
@@ -187,7 +193,7 @@ The rows (a row that does nothing with the others' values is not shown):
 | Aim View | Shoulder, Centred (the follow camera's distance, behind him) |
 | Aim Distance | 2.5 to 6, how far behind (Shoulder) |
 | Aim Side Offset | 0 to 1.2, how far to the right (Shoulder) |
-| Aim Speed H, Aim Speed V | x0.25 to x2.00; right turns right, up or down is the Camera options' own choice (as in the game's first-person aim) |
+| Aim Speed H, Aim Speed V | x0.25 to x2.00, the right stick's; its directions are the Camera options' |
 | Trigger Fire | Off: R2 does nothing with a weapon out |
 | Aim in Fixed Cameras | On: L2 aims where the level fixes the camera too |
 | Adaptive Triggers | only with a DualSense in use: L2 resists lightly, R2 by the weapon's kind |
@@ -210,6 +216,12 @@ How it is done, with no recompiled function changed and nothing written while th
   weapons that put a mark on the ground. The firing hand's frame (0x18a550, 0x18a580, 0x18a590) is turned to the same point
   first, for the weapons that read that. The Pulse Rifle runs without the flag (it would zoom), its shot turned the same way. The
   Lava Gun's stream leaves along the gun itself, so the gun's frame is turned to the aim for its update.
+- The stick's signs are the follow camera's (0x4281a8): up / down by 0x1a7ba4 (0 Reversed, 1 Normal, the default), left / right
+  by 0x1a7ba8 (the same). The game's first-person aim (0x2ca928) reads only the first, and the other way round.
+- The wrench's swing: the item next in his hand (0x18c104) turns to the wrench (10) at Square, the hand is empty for 3 frames,
+  then the hero's state group (0x18c0bc) is 6 for the whole swing or combo, on the ground, in the air or crouched. Only after it
+  is the weapon asked back (0x18c0e8); asked as soon as the wrench is in hand, the swing goes on with the weapon and hits nothing
+  (issue #40). During the swing the shots' direction and the auto-aim's targets are left to the game.
 - The triggers are taken by the pad's filter (`rc::pad_set_filter`), in play only: a pause or a menu gets L2 and R2.
 
 Not aimed (the strafe as it was): a wall or a small planet where he is not upright, and the states in which the game refuses
