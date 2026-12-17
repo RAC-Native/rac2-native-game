@@ -234,9 +234,11 @@ How it is done, with no recompiled function changed and nothing written while th
   the game's (a quarter of a moon). With L1 held, as in the game's first-person aim, the same function throws toward where the view
   meets the hero's ground, between its own nearest and farthest. Their update runs with L1's bit set and, in place of the view's
   forward row and position, a nearly level ray over him that ends where a throw through the point under the reticle comes down to his
-  ground (the arc tried as the game makes it, a small planet pulling toward its centre; the game's own levelling of the ray, a
-  quaternion with the dot product for its angle, is right for a small pitch only). Past their reach, and over the sky, the farthest
-  throw of the game. The mark on the ground is put back where the view's own eye would have drawn it.
+  ground (the arc tried as the game makes it, a small planet pulling toward its centre, stopped by the
+  ground on its way; the game's own levelling of the ray, a quaternion with the dot product for its angle, is right for a small
+  pitch only). Past their reach, and over the sky, the farthest
+  throw of the game. The mark on the ground, which the game puts where a throw over level ground would end, is put on the aimed
+  point when the throw reaches it, else back where the view's own eye would have drawn it.
 - The other shots go round a small planet: each has an entry in `flight_frames` (128 of 0x20 bytes: the up at its last place, its bend
   +0x10 on a ball, +0x14 on a cylinder, +0x18 on a magnet surface, its moby +0x1c), and 0x374498 turns its velocity with the up where
   it is. A shot aimed at the sky so went round the moon as one aimed ahead. The entries a weapon's update adds while the aim is on get

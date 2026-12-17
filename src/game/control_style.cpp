@@ -65,20 +65,21 @@ constexpr uint64_t bits(std::initializer_list<int> l) {
 constexpr uint64_t kWeapons = bits({12, 14, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 37, 41, 42, 43, 44, 45});
 constexpr uint64_t kAuto = bits({18, 22, 28, 29, 30, 34, 44}), kHeavy = bits({23, 27, 42, 43, 45});
 constexpr uint64_t kPlaced = bits({12, 32, 41});  // thrown where their own mark on the ground is: no reticle
-// The thrown ones (0x3731a8, their numbers as their updates give them): how far at most, the speed over the ground and the fall, a frame.
+// The thrown ones (0x3731a8, their numbers as their updates give them): how far at most, the speed over the ground and the fall, a frame;
+// how high over his feet they leave (measured; 0: as high as the weapon is) and their size against the ground (0x3f02b8's sphere).
 // (The glove's bombs alone go farther in the game's own first-person state, which the aim never is in.)
 struct Arc {
     int item;
-    float most, speed, fall;
+    float most, speed, fall, high, size;
 };
 constexpr float kFall = 11.0f / 3600.0f;
 constexpr Arc kArcs[] = {
-    {12, 10.0f, 10.0f / 60.0f, kFall},  // the Bomb Glove
-    {17, 5.0f, 10.0f / 60.0f, kFall},   // the Decoy Glove
-    {32, 4.5f, 8.0f / 60.0f, kFall},    // the Spiderbot Glove
-    {37, 10.0f, 15.0f / 60.0f, 14.6f / 3600.0f},  // the Bouncer
-    {41, 4.5f, 15.0f / 60.0f, kFall},   // the Miniturret Glove
-    {42, 12.0f, 15.0f / 60.0f, 12.0f / 3600.0f},  // the Gravity Bomb, the Mini-Nuke
+    {12, 10.0f, 10.0f / 60.0f, kFall, 0.75f, 0.0f},  // the Bomb Glove
+    {17, 5.0f, 10.0f / 60.0f, kFall, 0.0f, 0.0f},   // the Decoy Glove
+    {32, 4.5f, 8.0f / 60.0f, kFall, 0.2f, 0.0f},    // the Spiderbot Glove
+    {37, 10.0f, 15.0f / 60.0f, 14.6f / 3600.0f, 0.0f, 0.0f},  // the Bouncer
+    {41, 4.5f, 15.0f / 60.0f, kFall, 0.75f, 0.0f},   // the Miniturret Glove
+    {42, 12.0f, 15.0f / 60.0f, 12.0f / 3600.0f, 0.95f, 0.25f},  // the Gravity Bomb, the Mini-Nuke
 };
 constexpr int kWrench = 10;
 constexpr int kMeleeGroup = 6;   // the hero's state group of the wrench's swings
@@ -372,36 +373,57 @@ int reticles() {
 // him for it to start from, that end where a throw that passes through the aimed point comes down to his ground (the throw tried as the
 // game makes it, a small planet pulling toward its centre): over the sky, the farthest throw.
 constexpr float kMarkNear = 0.06f;
+constexpr int kArcStep = 6;         // the arc tried against the ground in pieces of this many frames
+constexpr float kEdge = 0.4f;
 constexpr float kRayDown = 0.05f;  // (nearly level: the game's own levelling of the ray holds for a small pitch only)
-bool throw_ray(const Arc& a, uint32_t moby, Vec3* ray, Vec3* from) {
+bool throw_ray(const Arc& a, uint32_t moby, Vec3* ray, Vec3* from, bool* lands) {
     const Vec3 hero = vec(hero_view().pos.ee_addr()), up = own_up() ? g_frame.z : Vec3{0, 0, 1};
     const auto over = [&](const Vec3& v) { return v - up * dot(v, up); };
     const Vec3 eye = vec(camera_view().position.ee_addr()) - hero, fwd = vec(camera_view().rows.r0.ee_addr());
     const Vec3 to = g_point_met ? g_point - hero : over(eye) + over(fwd) * kFar;
     const float d = rcl::length(over(to));
     if (d < 0.1f) return false;
-    const Vec3 dir = over(to) * (1.0f / d), gun = vec(moby + 0x10) - hero, centre = vec(PLANET_CENTRE) - hero;
+    const Vec3 dir = over(to) * (1.0f / d), at_weapon = vec(moby + 0x10) - hero, centre = vec(PLANET_CENTRE) - hero;
+    const Vec3 gun = a.high > 0.0f ? over(at_weapon) + up * a.high : at_weapon, under = up * -a.size;
     const float out = dot(centre, up) < 0.0f ? 1.0f : -1.0f;  // (on a ball, or inside one)
     const bool ball = lbu(HERO_GROUND) == 2 && std::fabs(dot(centre, up)) > 0.98f * rcl::length(centre);
+    float stopped = 0.0f;  // (how far the last try that fell short got)
     const auto passes_over = [&](float far) {
+        stopped = d;
         const Vec3 way = dir * far - gun, flat = over(way);
         const float l = rcl::length(flat), t = l / a.speed;
         if (l < 0.05f) return false;
         Vec3 at = gun, v = flat * (a.speed / l) + up * (dot(way, up) / t + a.fall * t * 0.5f);
-        for (int i = 0; i < 300 && dot(at, dir) < d; ++i) {
+        Vec3 last = at, hit;
+        for (int i = 1; i <= 300; ++i) {
             at = at + v;
             const Vec3 pull = at - centre;
             v = v - (ball ? pull * (out / rcl::length(pull)) : up) * a.fall;
+            const bool there = dot(at, dir) >= d;
+            if (!there && i % kArcStep != 0) continue;
+            if (collide(hero + last + under, hero + at + under, 0x12, &hit) && dot(hit - hero, dir) < d - 0.05f) {
+                stopped = dot(hit - hero, dir);  // (the ground on the way)
+                return false;
+            }
+            if (there) return dot(at + under - to, up) > 0.0f;
+            last = at;
         }
-        return dot(at, dir) >= d && dot(at - to, up) > 0.0f;
+        return false;
     };
     float far = a.most;
-    if (g_point_met && passes_over(far)) {
-        float low = 0.5f;
-        for (int i = 0; i < 12; ++i) {
+    *lands = g_point_met && passes_over(far);
+    if (*lands) {
+        float low = 0.5f, edge = d;
+        for (int i = 0; i < 9; ++i) {
             const float mid = (low + far) * 0.5f;
-            (passes_over(mid) ? far : low) = mid;
+            if (passes_over(mid)) {
+                far = mid;
+            } else {
+                low = mid;
+                edge = stopped;
+            }
         }
+        if (edge < d - kEdge) far = std::min(a.most, far + kEdge);  // (over the edge of a step, not grazing it)
     }
     const float part = 1.0f - std::sqrt(1.0f - far / a.most);  // (the game's own ease of the distance, 0x310460, undone)
     *ray = dir * std::cos(kRayDown) - up * std::sin(kRayDown);
@@ -454,7 +476,14 @@ void weapon_update(rc::Ctx& c) {
     const uint32_t view = camera_view().rows.r0.ee_addr(), place = camera_view().position.ee_addr(), held = lwu(PAD_HELD);
     const Vec3 seen = vec(view), eye = vec(place);
     Vec3 ray, from;
-    const bool thrown = arc != nullptr && lbu(HERO_NO_AIM) == 0 && throw_ray(*arc, moby, &ray, &from);
+    bool lands = false;  // (on the aimed point)
+    const rc::Ctx called = c;  // (throw_ray calls the game's collision: the update's own registers put back)
+    bool thrown = arc != nullptr && lbu(HERO_NO_AIM) == 0;
+    if (thrown) {
+        const camport::CtxScope in(c);
+        thrown = throw_ray(*arc, moby, &ray, &from, &lands);
+    }
+    c = called;
     const uint32_t mark = lwu(moby + 0x68);  // (the mark on the ground, first in the weapon's own data)
     const Vec3 marked = thrown ? vec(mark) : Vec3{};
     if (thrown) {
@@ -470,8 +499,10 @@ void weapon_update(rc::Ctx& c) {
         put(view, seen);
         put(place, eye);
         sw(PAD_HELD, held);
-        // (drawn a little nearer the eye than the ground, 0x373808: the eye it was given is not the view's)
-        if (const Vec3 now = vec(mark); rcl::length(now - marked) > 0.0f) put(mark, now + (eye - from) * kMarkNear);
+        // (drawn a little nearer the eye than the ground, 0x373808: the eye it was given is not the view's; and where a throw over level
+        // ground would end: on a slope the aimed point, where this one does)
+        if (const Vec3 now = vec(mark); rcl::length(now - marked) > 0.0f)
+            put(mark, lands ? g_point + (eye - g_point) * kMarkNear : now + (eye - from) * kMarkNear);
     }
     if (item == kLavaGun)
         for (int i = 0; i < 3; ++i) put(moby + 0xc0 + 0x10 * static_cast<uint32_t>(i), rows[i]);
