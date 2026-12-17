@@ -15,6 +15,7 @@ core 0x00126108  # gif_send, libgraph's GIF packet send by DMA: src/game/dma_sen
 level01 0x003712d8  # vif0_send, the frame's VIF0 chain (its copies differ in their calls): src/game/dma_send.cpp
 same level22 0x002f3d60  # vec3_set_length, in every level and the front end: src/game/vec_math.cpp
 front 0x00274d90  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
+front2 0x002709d0  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level00 0x002dd048  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level01 0x002d2818  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level02 0x002e0560  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
@@ -43,6 +44,7 @@ level24 0x002dc068  # the moby skinning (rac1 0x1ee858; its copies differ in the
 level25 0x002f0168  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level26 0x002dd6e8  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 front 0x0027bd70  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+front2 0x00277610  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level00 0x002e5c40  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level01 0x002db388  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level02 0x002e90d0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
@@ -71,6 +73,7 @@ level24 0x002e4bd8  # the frame's drawing (rac1 0x1f85b8; its copies differ in t
 level25 0x002f8d60  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level26 0x002e6258  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 front 0x00279d18  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+front2 0x00275958  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level00 0x002e3f00  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level01 0x002d96d0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level02 0x002e7418  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
@@ -99,6 +102,7 @@ level24 0x002e2f20  # the view's set-up (rac1 0x1f6e48; its copies differ in the
 level25 0x002f7020  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level26 0x002e45a0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 front 0x0027ab40  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+front2 0x00276780  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level00 0x002e4d28  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level01 0x002da4f8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level02 0x002e8240  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
@@ -127,6 +131,7 @@ level24 0x002e3d48  # the projection (rac1 0x1f7980; its copies differ in their 
 level25 0x002f7e48  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level26 0x002e53c8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 front 0x002a03c0  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b520  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311d50  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x00307b60  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315de8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
@@ -155,6 +160,7 @@ level24 0x00310058  # the moby pass (rac1 0x250038; its copies differ in their g
 level25 0x00324488  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311ed8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a0250  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b3b0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311be0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x003079f0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315c78  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
@@ -183,6 +189,7 @@ level24 0x0030fee8  # the moby pass's start (rac1 0x24fe50; its copies differ in
 level25 0x00324318  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311d68  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a0380  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b4e0  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311d10  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x00307b20  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315da8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
@@ -211,6 +218,7 @@ level24 0x00310018  # the moby pass's end (rac1 0x24ff88; its copies differ in t
 level25 0x00324448  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311e98  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a0300  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b460  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311c90  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x00307aa0  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315d28  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
@@ -239,6 +247,7 @@ level24 0x0030ff98  # a moby list drawn (rac1 0x24ff08; its copies differ in the
 level25 0x003243c8  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311e18  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a4e68  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+front2 0x0029ffc8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level00 0x00317d70  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level01 0x0030db30  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level02 0x0031bdb8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
@@ -267,6 +276,7 @@ level24 0x00315ff0  # the moby draw loop (rac1 0x2559c0; its copies differ in th
 level25 0x0032a420  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level26 0x00317ea8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 front 0x002a0180  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+front2 0x0029b2e0  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level00 0x00311b10  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level01 0x00307920  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level02 0x00315ba8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
@@ -295,6 +305,7 @@ level24 0x0030fe18  # the moby pass's joints (rac1 0x24fd80; its copies differ i
 level25 0x00324248  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level26 0x00311c98  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x002a4d88  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+front2 0x0029fee8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level00 0x00317c90  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level01 0x0030da50  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level02 0x0031bcd8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
@@ -323,6 +334,7 @@ level24 0x00315f10  # the skinning loop (rac1 0x2558e0; its copies differ in the
 level25 0x0032a340  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level26 0x00317dc8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x002a1738  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+front2 0x0029c898  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level00 0x00313368  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level01 0x00309128  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level02 0x003173b0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
@@ -351,6 +363,7 @@ level24 0x003115e8  # a record's pose (rac1 0x250fe0; its copies differ in their
 level25 0x00325a18  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level26 0x003134a0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
+front2 0x00349c60  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)
 level02 0x0046fcd0  # its copy in the level's code (the movies a level plays)
@@ -385,6 +398,7 @@ core 0x00128f50  # scePad2GetActProfile
 core 0x00128a50  # scePad2Read: the host's buttons and sticks
 core 0x00128fd0  # scePad2SetAct: the motors, rumbled on the host's gamepad
 front 0x002e11c0  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dc188  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035a9f0  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350dc8  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00361968  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
@@ -413,6 +427,7 @@ level24 0x00352058  # the shrub pass (rac1 0x286e60; its copies differ in their 
 level25 0x00366f88  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a3e0  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e1228  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dc1f0  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035aa58  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350e30  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x003619d0  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
@@ -441,6 +456,7 @@ level24 0x003520c0  # the shrub cull (rac1 0x286f10; its copies differ in their 
 level25 0x00366ff0  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a448  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e0f98  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dbf60  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035a7c8  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350ba0  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00361740  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
@@ -469,6 +485,7 @@ level24 0x00351e30  # the shrub pass's packet part (rac1 0x286c18; its copies di
 level25 0x00366d60  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a1b8  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e2988  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dd950  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035c1b8  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00352590  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00363130  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
@@ -497,6 +514,7 @@ level24 0x00353820  # the shrub textures' packets (rac1 0x288658; its copies dif
 level25 0x00368750  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035bba8  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e2c38  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002ddc00  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035c468  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00352840  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x003633e0  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
@@ -525,6 +543,7 @@ level24 0x00353ad0  # the shrub lighting (rac1 0x288908; its copies differ in th
 level25 0x00368a00  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035be58  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e10b8  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dc080  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035a8e8  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350cc0  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00361860  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
@@ -553,6 +572,7 @@ level24 0x00351f50  # the shrub pass's end (rac1 0x286d58; its copies differ in 
 level25 0x00366e80  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a2d8  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002ef3b0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002ea0b8  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x003691d0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f550  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x003708e0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -581,6 +601,7 @@ level24 0x00360720  # the tfrag pass (rac1 0x294240; its copies differ in their 
 level25 0x003783d0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368b48  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002ef480  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002ea188  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x003692a0  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f620  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x003709b0  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -609,6 +630,7 @@ level24 0x003607f0  # the tfrag cull (rac1 0x294368; its copies differ in their 
 level25 0x003784a0  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368c18  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002ef1e8  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002e9ef0  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x00369008  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f388  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00370718  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -637,6 +659,7 @@ level24 0x00360558  # the tfrag pass's packet part (rac1 0x294058; its copies di
 level25 0x00378208  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368980  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f00a8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002eadb0  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x00369ec8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x00360248  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x003715d8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -665,6 +688,7 @@ level24 0x00361418  # the visible tfrags' textures (rac1 0x294f90; its copies di
 level25 0x003790c8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00369840  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f0218  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002eaf20  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x0036a038  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x003603b8  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00371748  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -693,6 +717,7 @@ level24 0x00361588  # the tfrag textures' packets (rac1 0x295100; its copies dif
 level25 0x00379238  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x003699b0  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f0468  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002eb170  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x0036a288  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x00360608  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00371998  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -721,6 +746,7 @@ level24 0x003617d8  # the tfrag lighting (rac1 0x295350; its copies differ in th
 level25 0x00379488  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00369c00  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002ef310  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002ea018  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x00369130  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f4b0  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00370840  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -749,6 +775,7 @@ level24 0x00360680  # the tfrag pass's end (rac1 0x2941a0; its copies differ in 
 level25 0x00378330  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368aa8  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f0ef8  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebc00  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ad18  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00361098  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00372428  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
@@ -777,6 +804,7 @@ level24 0x00362268  # the tie pass (rac1 0x295c80; its copies differ in their gl
 level25 0x00379f18  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a690  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f1010  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebd18  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036afd8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x003611f8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x003726e8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
@@ -805,6 +833,7 @@ level24 0x003623c8  # the tie cull (rac1 0x295fa0; its copies differ in their gl
 level25 0x0037a1d8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a7f0  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f0e08  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebb10  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ac28  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00360fa8  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00372338  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
@@ -833,6 +862,7 @@ level24 0x00362178  # the tie pass's packet part (rac1 0x2959f8; its copies diff
 level25 0x00379e28  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a5a0  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f3300  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ee008  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036d2c8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x003634e8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x003749d8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
@@ -861,6 +891,7 @@ level24 0x003646b8  # the tie textures' packets (rac1 0x297478; its copies diffe
 level25 0x0037c4c8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036cae0  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f35b0  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ee2b8  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036d578  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00363798  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00374c88  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -889,6 +920,7 @@ level24 0x00364968  # the tie pass's first stage (RC2 only; its copies differ in
 level25 0x0037c778  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036cd90  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f1e88  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ecb90  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036be50  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362070  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00373560  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -917,6 +949,7 @@ level24 0x00363240  # the tie pass's chain of list a (RC2 only; its copies diffe
 level25 0x0037b050  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036b668  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2a38  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed740  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ca00  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362c20  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00374110  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -945,6 +978,7 @@ level24 0x00363df0  # the tie pass's chain of list b (RC2 only; its copies diffe
 level25 0x0037bc00  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036c218  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2610  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed318  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036c5d8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x003627f8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00373ce8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -973,6 +1007,7 @@ level24 0x003639c8  # world_tie_chain_a's subroutine (RC2 only; its copies diffe
 level25 0x0037b7d8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036bdf0  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2758  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed460  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036c720  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362940  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00373e30  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -1001,6 +1036,7 @@ level24 0x00363b10  # world_tie_chain_a's subroutine (RC2 only; its copies diffe
 level25 0x0037b920  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036bf38  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2a0c  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed714  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036c9d4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362bf4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x003740e4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -1029,6 +1065,7 @@ level24 0x00363dc4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ 
 level25 0x0037bbd4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036c1ec  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f3e78  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002eeb80  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036de40  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00364060  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00375550  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
@@ -1057,6 +1094,7 @@ level24 0x00365230  # the tie lighting (rac1 0x297728; its copies differ in thei
 level25 0x0037d040  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036d658  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f0e38  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebb40  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ac58  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00360fd8  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00372368  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
@@ -1085,6 +1123,7 @@ level24 0x003621a8  # the tie pass's end (rac1 0x295b38; its copies differ in th
 level25 0x00379e58  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a5d0  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 front 0x00276158  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
+front2 0x00271d98  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
 level00 0x002de410  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
 level01 0x002d3be0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
 level02 0x002e1928  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
@@ -1113,6 +1152,7 @@ level24 0x002dd430  # the collision grid walk (rac1 0x1efbd0; its copies differ 
 level25 0x002f1530  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
 level26 0x002deab0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
 front 0x002761f8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
+front2 0x00271e38  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
 level00 0x002de4b0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
 level01 0x002d3c80  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
 level02 0x002e19c8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
@@ -1141,6 +1181,7 @@ level24 0x002dd4d0  # the collision segment test (rac1 0x1efc70; its copies diff
 level25 0x002f15d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
 level26 0x002deb50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
 front 0x00277258  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
+front2 0x00272e98  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
 level00 0x002df510  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
 level01 0x002d4ce0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
 level02 0x002e2a28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
@@ -1543,6 +1584,7 @@ same level01 0x002e3650  # vec2_dist: src/game/vu0_helpers.cpp
 same level01 0x002e3918  # mat4_apply: src/game/vu0_helpers.cpp
 same level01 0x002e3940  # mat4_apply4: src/game/vu0_helpers.cpp
 front 0x00283248  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+front2 0x0027eae8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
 level00 0x002ee7a8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
 level01 0x002e3b10  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
 level02 0x002f2648  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
@@ -1573,6 +1615,7 @@ level26 0x002ee9c8  # vu0_atan2 (its copies read their own tables): src/game/vu0
 same level01 0x002e4000  # mat3_mul: src/game/vu0_helpers.cpp
 same level01 0x002e4050  # mat4_mul: src/game/vu0_helpers.cpp
 front 0x002e3e54  # sky_project: src/game/draw_vu0.cpp
+front2 0x002dee1c  # sky_project: src/game/draw_vu0.cpp
 level00 0x0035d684  # sky_project: src/game/draw_vu0.cpp
 level01 0x00353a5c  # sky_project: src/game/draw_vu0.cpp
 level02 0x00364e0c  # sky_project: src/game/draw_vu0.cpp
@@ -1601,6 +1644,7 @@ level24 0x00354cec  # sky_project: src/game/draw_vu0.cpp
 level25 0x00369c1c  # sky_project: src/game/draw_vu0.cpp
 level26 0x0035d074  # sky_project: src/game/draw_vu0.cpp
 front 0x002e4388  # sky_cull: src/game/draw_vu0.cpp
+front2 0x002df350  # sky_cull: src/game/draw_vu0.cpp
 level00 0x0035dbb8  # sky_cull: src/game/draw_vu0.cpp
 level01 0x00353f90  # sky_cull: src/game/draw_vu0.cpp
 level02 0x00365340  # sky_cull: src/game/draw_vu0.cpp
@@ -1629,6 +1673,7 @@ level24 0x00355220  # sky_cull: src/game/draw_vu0.cpp
 level25 0x0036a150  # sky_cull: src/game/draw_vu0.cpp
 level26 0x0035d5a8  # sky_cull: src/game/draw_vu0.cpp
 front 0x002e0088  # shadow_project: src/game/draw_vu0.cpp
+front2 0x002db050  # shadow_project: src/game/draw_vu0.cpp
 level00 0x003598b8  # shadow_project: src/game/draw_vu0.cpp
 level01 0x0034fc90  # shadow_project: src/game/draw_vu0.cpp
 level02 0x00360830  # shadow_project: src/game/draw_vu0.cpp
@@ -1657,6 +1702,7 @@ level24 0x00350f20  # shadow_project: src/game/draw_vu0.cpp
 level25 0x00365e50  # shadow_project: src/game/draw_vu0.cpp
 level26 0x003592a8  # shadow_project: src/game/draw_vu0.cpp
 front 0x002e0ba8  # shadow_clip: src/game/draw_vu0.cpp
+front2 0x002dbb70  # shadow_clip: src/game/draw_vu0.cpp
 level00 0x0035a3d8  # shadow_clip: src/game/draw_vu0.cpp
 level01 0x003507b0  # shadow_clip: src/game/draw_vu0.cpp
 level02 0x00361350  # shadow_clip: src/game/draw_vu0.cpp
@@ -1685,6 +1731,7 @@ level24 0x00351a40  # shadow_clip: src/game/draw_vu0.cpp
 level25 0x00366970  # shadow_clip: src/game/draw_vu0.cpp
 level26 0x00359dc8  # shadow_clip: src/game/draw_vu0.cpp
 front 0x00280b90  # effect_quad: src/game/draw_vu0.cpp
+front2 0x0027c430  # effect_quad: src/game/draw_vu0.cpp
 level00 0x002eac30  # effect_quad: src/game/draw_vu0.cpp
 level01 0x002e02d8  # effect_quad: src/game/draw_vu0.cpp
 level02 0x002ee138  # effect_quad: src/game/draw_vu0.cpp
@@ -1713,6 +1760,7 @@ level24 0x002e9b28  # effect_quad: src/game/draw_vu0.cpp
 level25 0x002fdee0  # effect_quad: src/game/draw_vu0.cpp
 level26 0x002eb1a8  # effect_quad: src/game/draw_vu0.cpp
 front 0x002e0558  # shadow_strip: src/game/draw_vu0.cpp
+front2 0x002db520  # shadow_strip: src/game/draw_vu0.cpp
 level00 0x00359d88  # shadow_strip: src/game/draw_vu0.cpp
 level01 0x00350160  # shadow_strip: src/game/draw_vu0.cpp
 level02 0x00360d00  # shadow_strip: src/game/draw_vu0.cpp
@@ -1741,6 +1789,7 @@ level24 0x003513f0  # shadow_strip: src/game/draw_vu0.cpp
 level25 0x00366320  # shadow_strip: src/game/draw_vu0.cpp
 level26 0x00359778  # shadow_strip: src/game/draw_vu0.cpp
 front 0x0029d4d0  # wad_unpack: src/game/draw_vu0.cpp
+front2 0x00298630  # wad_unpack: src/game/draw_vu0.cpp
 level00 0x0030e550  # wad_unpack: src/game/draw_vu0.cpp
 level01 0x00303f80  # wad_unpack: src/game/draw_vu0.cpp
 level02 0x003125b0  # wad_unpack: src/game/draw_vu0.cpp

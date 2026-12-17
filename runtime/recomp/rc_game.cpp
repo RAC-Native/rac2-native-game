@@ -48,7 +48,7 @@ struct MoviePlayer {
     const char* image;
     uint32_t play, buffers, display;
 };
-constexpr MoviePlayer kMoviePlayers[28] = {
+constexpr MoviePlayer kMoviePlayers[29] = {
     {"front", 0x0034ef58u, 0x001b23c8u, 0x00284088u},
     {"level00", 0x00444898u, 0x001b2728u, 0x002ef6a0u},
     {"level01", 0x004478a0u, 0x001b2de8u, 0x002e4a08u},
@@ -77,6 +77,7 @@ constexpr MoviePlayer kMoviePlayers[28] = {
     {"level24", 0x00423780u, 0x001b2028u, 0x002edde0u},
     {"level25", 0x00450f18u, 0x001b2928u, 0x00302198u},
     {"level26", 0x00436e30u, 0x001b24a8u, 0x002ef900u},
+    {"front2", 0x00349c60u, 0x001b23a8u, 0x0027f928u},
 };
 
 // The pictures through the game's own packets (as the player's decoding thread and vsync handler make them): each
@@ -853,9 +854,9 @@ void trace_call(Ctx& c, uint32_t addr) {
 }
 
 // The movie player's copy in each level's code (the movies a level plays: Aranos' third, ...): the same function as the
-// front end's (0x34ef58), at these addresses (level00 .. level26)
+// front end's (0x34ef58), at these addresses (level00 .. level26, front2)
 void game_register() {
-    register_movie_players(std::make_integer_sequence<int, 28>{});
+    register_movie_players(std::make_integer_sequence<int, 29>{});
     if (std::getenv("RAC2_TRACE_MPEG") != nullptr)
         register_traced(std::make_integer_sequence<int, static_cast<int>(sizeof kTraced / sizeof kTraced[0])>{});
 }

@@ -246,6 +246,14 @@ def level_overlay(iso, i):
     return h, data[off:off + n]
 
 
+def menu_overlay(iso):
+    """The front end a level quits to (the same program as the boot ELF's, linked again at other addresses): G/MISC.WAD's
+    table, {sector, sectors} from +0, its fifth entry."""
+    lba, _ = iso.files["G/MISC.WAD"]
+    off, n = struct.unpack_from("<II", iso.read(lba, 0x800), 0x20)
+    return iso.read(lba + off, n * SECTOR)
+
+
 def main(argv):
     if len(argv) < 3:
         print("usage: rac2disc.py ISO identify|list|levels|extract-overlays OUT")

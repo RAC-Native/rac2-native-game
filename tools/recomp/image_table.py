@@ -314,6 +314,7 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
 NOT_IN = {"front": ("sky_shell_rotate",) + UPDATE}
+NOT_IN["front2"] = NOT_IN["front"]  # (the same front end, linked again: G/MISC.WAD)
 NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
