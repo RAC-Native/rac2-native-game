@@ -867,8 +867,13 @@ L_00361a78:;
     { VUState& s = rc::vu0_sync(); using namespace vun; const I4 a_ = cop4(ld4(s.vf[9])); const I4 b_ = cop4(VUN_BC(ld4(s.vf[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(s.vf[1], r_); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
     I_OR(c, 3, 3, 4);  // 00361c44 or v1,v1,a0
     I_SLTI(c, 14, 3, 1);  // 00361c48 j 0x003615b8 /00361c4c slti t6,v1,0x1
+    // Keep Chain B independent, but preserve the game's cull decision: any non-zero
+    // clip flag (including top/bottom and left/right only) belongs to list B so its
+    // clip-space program handles the boundary. The MRP must not promote side-only
+    // cases to Chain A. Retain only the bounded-list fallback to avoid writing past
+    // Chain B's 64-entry scratchpad list.
     if (mrp::world_native_on() && mrp::world_state_check() == 0 && mrp::world_sides_on() &&
-        ((c.gpr[3].lo & 0x820820u) == 0 || rd<uint32_t>(0x70003f98u) == 0x70003c00u))
+        rd<uint32_t>(0x70003f98u) == 0x70003c00u)
         c.set32(14, 1);
     goto L_003615b8;
 L_00361c50:;
@@ -5960,8 +5965,13 @@ L_00361a78:;
     { VUState& s = VS; using namespace vun; const I4 a_ = cop4(ld4(VP[9])); const I4 b_ = cop4(VUN_BC(ld4(VP[0]), 3)); [[maybe_unused]] const I4 r_ = fin_flags<15>(s, vmul(a_, b_)); st4m<15>(VP[1], r_); }  // 00361c40 vmulw.xyzw vf1,vf9,vf0
     I_OR(c, 3, 3, 4);  // 00361c44 or v1,v1,a0
     I_SLTI(c, 14, 3, 1);  // 00361c48 j 0x003615b8 /00361c4c slti t6,v1,0x1
+    // Keep Chain B independent, but preserve the game's cull decision: any non-zero
+    // clip flag (including top/bottom and left/right only) belongs to list B so its
+    // clip-space program handles the boundary. The MRP must not promote side-only
+    // cases to Chain A. Retain only the bounded-list fallback to avoid writing past
+    // Chain B's 64-entry scratchpad list.
     if (mrp::world_native_on() && mrp::world_state_check() == 0 && mrp::world_sides_on() &&
-        ((c.gpr[3].lo & 0x820820u) == 0 || rd<uint32_t>(0x70003f98u) == 0x70003c00u))
+        rd<uint32_t>(0x70003f98u) == 0x70003c00u)
         c.set32(14, 1);
     goto L_003615b8;
 L_00361c50:;
