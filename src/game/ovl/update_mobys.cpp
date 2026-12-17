@@ -6,12 +6,12 @@
 // They leave EE memory as the originals do, the stack frames included, and the registers a caller can see: the saved ones, v0
 // where a value is returned, a0 .. a2 for the animation step's and the transform's tail calls; not the temporaries their
 // callers (compiled C, and the update loop) do not read (the whole runs' RAM, docs/native-update.md, the same byte for byte).
-// VU0: the transform's registers are the original's (the angle program's rows, update_vu0.cpp, and the macro code after it,
-// flags included); the queue's distance test leaves vf2..vf4 and ACC unwritten (its callers read none of VU0's registers).
+// VU0: its registers are left as they were (the originals' callers read none of them back).
 #include "game/fpu.h"
 #include "game/image_table.h"
 #include "game/ovl/update.h"
 
+#include <rac/moby/mobys.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_oracle.h>
 #include <runtime/vu/vu0.h>
@@ -34,7 +34,6 @@ using rc::wr;
 
 constexpr uint32_t SPR = 0x70000000u;
 
-int32_t lw(uint32_t a) { return rd<int32_t>(a); }
 uint32_t lwu(uint32_t a) { return rd<uint32_t>(a); }
 uint32_t lbu(uint32_t a) { return rd<uint8_t>(a); }
 int32_t lb(uint32_t a) { return rd<int8_t>(a); }
@@ -50,11 +49,10 @@ bool generated_kept(const char* name) {
     return list.find(std::string(",") + name + ",") != std::string::npos;
 }
 struct Direct {
-    bool anim, transform, queue, grid_move;
+    bool anim, transform, queue;
 };
 const Direct& direct() {
-    static const Direct d{!generated_kept("moby_anim_advance"), !generated_kept("moby_transform"), !generated_kept("moby_visible_queue"),
-                          !generated_kept("moby_grid_move")};
+    static const Direct d{!generated_kept("moby_anim_advance"), !generated_kept("moby_transform"), !generated_kept("moby_visible_queue")};
     return d;
 }
 
@@ -317,139 +315,46 @@ void moby_anim_advance(Ctx& c) {
     rc::call(c, t.f.sound_event_start);
 }
 
-// The transform's common part (0x308f20 in level 7 onwards: the rotation rows vf20..vf22 made or kept, v1 the scale, a0 / a1
-// the animations +0x42 / +0x43, a3 the mirror flag 0x8000): the root offset of the animation (blended while two blend, the
-// captured pose's while blending from one, else +0x80, cached from the class's when the animation changed), the rows stored at
-// +0xc0 (row 1 mirrored), the position +0 = rows * (offset * scale) + pos +0x10 * 1024, the frame counter +0xac, then, for a moby
-// in the grid (+0x98), its cell rectangle (by its radius, the offset's w) filed again when it changed (moby_grid_move).
+// A moby's matrix, place and cells of the grid: the engine's module `moby` (engine/docs/shared-moby.md), one copy for the four
+// games, in place of every image's. Here: where this image keeps the lists. VU0's registers stay as they were (the originals
+// leave the matrix in vf20 .. vf22).
 namespace {
 
-void transform_rest(Ctx& c, const ImageTable& t, uint32_t m, uint32_t cls, uint32_t a0, uint32_t a1, uint32_t a3) {
-    using namespace vun;
-    VUState& s = vu0::global().st;
-    const uint32_t a2 = lbu(m + 0x61);
-    // qmtc2 v1, vf8 (the whole register: its upper half too)
-    s.vf[8].u[0] = static_cast<uint32_t>(c.gpr[3].lo);
-    s.vf[8].u[1] = static_cast<uint32_t>(c.gpr[3].lo >> 32);
-    s.vf[8].u[2] = static_cast<uint32_t>(c.gpr[3].hi);
-    s.vf[8].u[3] = static_cast<uint32_t>(c.gpr[3].hi >> 32);
-    if (a0 != a1) {
-        // two animations blending (+0x44 of the way): vf18 = from + (to - from) t, as ACC = to * t + from, then - from * t; from the
-        // captured pose's root (anim_slot_roots, slot +0x40) while blending from one (+0x42 = 0xff)
-        const uint32_t from = a0 == 0xff ? (lbu(m + 0x40) << 4) + t.g.anim_slot_roots : lwu((a0 << 2) + cls + 0x48);
-        const uint32_t to = lwu((a1 << 2) + cls + 0x48);
-        const uint32_t tw = lwu(m + 0x44);
-        for (int l = 0; l < 4; ++l) s.vf[18].u[l] = lwu((from & ~15u) + 4u * l);
-        for (int l = 0; l < 4; ++l) s.vf[19].u[l] = lwu((to & ~15u) + 4u * l);
-        s.vf[17].u[0] = tw;  // (qmtc2 a0, vf17: the register lw sign-extended, its upper half as it was)
-        s.vf[17].u[1] = static_cast<uint32_t>(static_cast<int32_t>(tw) >> 31);
-        s.vf[17].u[2] = static_cast<uint32_t>(c.gpr[4].hi);
-        s.vf[17].u[3] = static_cast<uint32_t>(c.gpr[4].hi >> 32);
-        const I4 tb = cop4(VUN_BC(ld4(s.vf[17]), 0));
-        I4 acc = fin_flags<15>(s, vmul(cop4(ld4(s.vf[19])), tb));
-        acc = fin_flags<15>(s, vadd(cop4(acc), vmul(cop4(ld4(s.vf[18])), cop4(VUN_BC(ld4(s.vf[0]), 3)))));
-        st4(s.acc, acc);
-        st4(s.vf[18], fin_flags<15>(s, vsub(cop4(acc), vmul(cop4(ld4(s.vf[18])), tb))));
-    } else if (a0 != a2) {
-        // the animation changed: its root offset cached at +0x80 (+0x61 the animation it is of)
-        wr<uint8_t>(m + 0x61, static_cast<uint8_t>(a0));
-        const uint32_t root = lwu((a0 << 2) + cls + 0x48);
-        for (int l = 0; l < 4; ++l) s.vf[18].u[l] = lwu((root & ~15u) + 4u * l);
-        for (int l = 0; l < 4; ++l) wr<uint32_t>(m + 0x80 + 4u * l, s.vf[18].u[l]);
-    } else {
-        for (int l = 0; l < 4; ++l) s.vf[18].u[l] = lwu(m + 0x80 + 4u * l);
+const ImageTable::Globals* g_lists = nullptr;  // the image's of the call under way (the game's thread)
+
+struct Layout : RAC_PS2_NS::moby::Rac2 {
+    static uint32_t at(uint32_t address) {
+        switch (address) {
+            case kMobysPtr: return g_lists->moby_list;
+            case kGrid: return g_lists->coll_grid;
+            case kBlocksUsed: return g_lists->grid_bits;
+            case kRootTable: return g_lists->anim_slot_roots;
+        }
+        return address;
     }
-    if (a3 != 0) st4m<7>(s.vf[21], fin_flags<7>(s, vsub(cop4(ld4(s.vf[0])), cop4(ld4(s.vf[21])))));
-    for (int r = 0; r < 3; ++r)
-        for (int l = 0; l < 4; ++l) wr<uint32_t>(m + 0xc0 + 0x10u * r + 4u * l, s.vf[20 + r].u[l]);
-    st4(s.vf[5], fin_flags<15>(s, vmul(cop4(ld4(s.vf[18])), cop4(VUN_BC(ld4(s.vf[8]), 0)))));
-    for (int l = 0; l < 4; ++l) s.vf[7].u[l] = lwu(m + 0x10 + 4u * l);
-    // lui at, 0x4480 (at's upper half: qmfc2.I at, vf20's); qmtc2 at, vf6
-    s.vf[6].u[0] = 0x44800000u;
-    s.vf[6].u[1] = 0;
-    s.vf[6].u[2] = s.vf[20].u[2];
-    s.vf[6].u[3] = s.vf[20].u[3];
-    st4m<7>(s.vf[7], fin_flags<7>(s, vmul(cop4(ld4(s.vf[7])), cop4(VUN_BC(ld4(s.vf[6]), 0)))));
-    s.vf[6].u[3] = ftoi(s.vf[5].u[3], 1.0f);
-    const I4 v5 = ld4(s.vf[5]);
-    I4 acc = fin_flags<7>(s, vmul(cop4(ld4(s.vf[20])), cop4(VUN_BC(v5, 0))));
-    st4m<7>(s.acc, acc);
-    acc = fin_flags<7>(s, vadd(cop4(ld4(s.acc)), vmul(cop4(ld4(s.vf[21])), cop4(VUN_BC(v5, 1)))));
-    st4m<7>(s.acc, acc);
-    acc = fin_flags<7>(s, vadd(cop4(ld4(s.acc)), vmul(cop4(ld4(s.vf[22])), cop4(VUN_BC(v5, 2)))));
-    st4m<7>(s.acc, acc);
-    st4m<7>(s.vf[5], fin_flags<7>(s, vadd(cop4(ld4(s.acc)), vmul(cop4(ld4(s.vf[7])), cop4(VUN_BC(ld4(s.vf[0]), 3))))));
-    const uint32_t count = lhu(m + 0xac);
-    for (int l = 0; l < 3; ++l) s.vf[6].u[l] = ftoi(s.vf[5].u[l], 1.0f);
-    const int32_t grid = lw(m + 0x98);
-    for (int l = 0; l < 4; ++l) wr<uint32_t>(m + 4u * l, s.vf[5].u[l]);
-    wr<uint16_t>(m + 0xac, static_cast<uint16_t>(count + 1));
-    if (grid == 0) return;
-    // the cell rectangle (x - r, y - r, x + r, y + r) >> 14 (vf6's integers: the position, the offset's w the radius), a byte each,
-    // as the original's pextuw / paddw / psubw / psraw / ppach / ppacb pack it; moby_grid_move takes it in a1, the moby in a0
-    const int32_t x = static_cast<int32_t>(s.vf[6].u[0]), y = static_cast<int32_t>(s.vf[6].u[1]);
-    const int32_t r = static_cast<int32_t>(s.vf[6].u[3]);
-    auto cell = [](int32_t v) { return static_cast<uint32_t>(v >> 14) & 0xffu; };
-    const uint32_t rect = cell(static_cast<int32_t>(static_cast<uint32_t>(x) - static_cast<uint32_t>(r))) |
-                          cell(static_cast<int32_t>(static_cast<uint32_t>(y) - static_cast<uint32_t>(r))) << 8 |
-                          cell(static_cast<int32_t>(static_cast<uint32_t>(x) + static_cast<uint32_t>(r))) << 16 |
-                          cell(static_cast<int32_t>(static_cast<uint32_t>(y) + static_cast<uint32_t>(r))) << 24;
-    if (static_cast<uint64_t>(rect) == static_cast<uint64_t>(static_cast<int64_t>(lw(m + 0xa4)))) return;
-    if ((rect & 0xc0c0u) != 0) return;
-    c.gpr[5] = u128{rect, 0};
-    c.set32(4, static_cast<int32_t>(m));
-    if (direct().grid_move) moby_grid_move(c);
-    else rc::call(c, t.f.moby_grid_move);
-}
+};
+using Mobys = RAC_PS2_NS::moby::Mobys<Layout>;
 
 }  // namespace
 
-// A moby's transform (hand-written; rac1's moby_update_transform): its rotation rows from its Euler angles +0xf0 (VU0's angle
-// program, update_vu0.cpp; kept as they are with flag 0x100), then transform_rest. a0 the moby; a moby with state < 0 is left.
 // orig: L1:0x00308938
 void moby_transform(Ctx& c) {
-    const ImageTable& t = image_row("moby_transform");
-    const uint32_t m = c.r32(4);
-    const int32_t state = lb(m + 0x20);
-    const uint32_t flags = lhu(m + 0x34);
-    if (state < 0) return;
-    const uint32_t cls = lwu(m + 0x24);
-    uint32_t a3 = flags & 0x8000u;
-    const uint32_t a0 = lbu(m + 0x42), a1 = lbu(m + 0x43);
-    c.set32(3, lw(m + 0x2c));  // (v1: the scale, qmtc2'd whole into vf8)
-    VUState& s = vu0::global().st;
-    if (vu0::running()) vu0::drain();
-    if ((flags & 0x100u) != 0) {
-        for (int r = 0; r < 3; ++r)
-            for (int l = 0; l < 4; ++l) s.vf[20 + r].u[l] = lwu(m + 0xc0 + 0x10u * r + 4u * l);
-        s.vf[23] = s.vf[0];
-        a3 = 0;
-    } else {
-        for (int l = 0; l < 4; ++l) s.vf[1].u[l] = lwu(m + 0xf0 + 4u * l);
-        vu0_run_angles(0x1a3);
-    }
-    transform_rest(c, t, m, cls, a0, a1, a3);
+    g_lists = &image_row("moby_transform").g;
+    Mobys::place(c.r32(4));
 }
 
-// The same with its rotation rows kept (+0xc0 .. +0xe0, VU0's vf23 = vf0), for a moby whose rows its update set.
+// The same with its rotation rows kept (+0xc0 .. +0xe0), for a moby whose rows its update set.
 // orig: L1:0x00308ad8
 void moby_transform_kept(Ctx& c) {
-    const ImageTable& t = image_row("moby_transform_kept");
-    const uint32_t m = c.r32(4);
-    const int32_t state = lb(m + 0x20);
-    const uint32_t flags = lhu(m + 0x34);
-    if (state < 0) return;
-    const uint32_t cls = lwu(m + 0x24);
-    const uint32_t a3 = flags & 0x8000u;
-    const uint32_t a0 = lbu(m + 0x42), a1 = lbu(m + 0x43);
-    c.set32(3, lw(m + 0x2c));  // (v1: the scale, qmtc2'd whole into vf8)
-    c.set32(7, static_cast<int32_t>(a3));
-    VUState& s = vu0::global().st;
-    if (vu0::running()) vu0::drain();
-    for (int r = 0; r < 3; ++r)
-        for (int l = 0; l < 4; ++l) s.vf[20 + r].u[l] = lwu(m + 0xc0 + 0x10u * r + 4u * l);
-    s.vf[23] = s.vf[0];
-    transform_rest(c, t, m, cls, a0, a1, a3);
+    g_lists = &image_row("moby_transform_kept").g;
+    Mobys::place_kept(c.r32(4));
+}
+
+// a moby (a0) filed again in the grid's cells for its new cells (a1, bytes x0 y0 x1 y1, 64 bits; +0xa4 the old ones)
+// orig: L1:0x00308658
+void moby_grid_move(Ctx& c) {
+    g_lists = &image_row("moby_grid_move").g;
+    Mobys::grid_move(c.r32(4), static_cast<int64_t>(c.gpr[5].lo));
 }
 
 // The update of the frame's visible mobys (rac1's moby_update_visible): the queue (moby_visible_queue, its head kept at
@@ -515,6 +420,7 @@ void update_mobys_register() {
     register_update_copies([](const ImageTable& t) { return t.f.moby_anim_advance; }, moby_anim_advance, "moby_anim_advance");
     register_update_copies([](const ImageTable& t) { return t.f.moby_transform; }, moby_transform, "moby_transform");
     register_update_copies([](const ImageTable& t) { return t.f.moby_transform_kept; }, moby_transform_kept, "moby_transform_kept");
+    register_update_copies([](const ImageTable& t) { return t.f.moby_grid_move; }, moby_grid_move, "moby_grid_move");
 }
 
 void update_register() {

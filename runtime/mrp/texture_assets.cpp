@@ -64,9 +64,9 @@ void build(std::filesystem::path dir) {
         for (std::size_t i = 0; i < tex.size() && i < 0xffff; ++i) {
             const formats::Texture& t = tex[i];
             for (std::size_t m = 0; m < t.mips.size(); ++m) {
-                const int w = std::max(t.width >> m, 1), h = std::max(t.height >> m, 1);
+                const int w = std::max(static_cast<int>(t.width >> m), 1), h = std::max(static_cast<int>(t.height >> m), 1);
                 px.resize(t.mips[m].size());
-                for (std::size_t j = 0; j < px.size(); ++j) px[j] = t.palette[t.mips[m][j]];
+                for (std::size_t j = 0; j < px.size(); ++j) px[j] = formats::palette_colour(t, t.mips[m][j]);
                 // (the first wins: the same image in several levels is the same texture)
                 g_index.emplace(image_hash(w, h, px.data(), px.size()), Ref{file, static_cast<std::uint16_t>(i), static_cast<std::uint8_t>(m)});
                 ++images;

@@ -52,7 +52,8 @@ SECTOR = 2048
 # The recompiler's sources: a change to any of them (after a git pull) makes the code be translated again.
 # the functions the levels repeat written once (the engine's; its docs/codegen.md)
 FOLD = ROOT / "engine/tools/codegen/fold_images.py"
-RECOMP_SOURCES = ["tools/recomp/**/*", "tools/codegen/**/*", "tools/disc/**/*", "engine/tools/codegen/fold_images.py"]
+RECOMP_SOURCES = ["tools/recomp/**/*", "tools/codegen/**/*", "tools/disc/**/*", "engine/tools/codegen/fold_images.py",
+                  *(f"engine/tools/codegen/{n}.py" for n in ("vu2cpp", "vu2cpp_fast", "vu_timing", "r5900dis"))]
 
 
 def enable_windows_colors():

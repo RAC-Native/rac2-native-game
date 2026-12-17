@@ -15,7 +15,6 @@ namespace rac2::game {
 // update_vu0.cpp: VU0's angle program (micro 0x190 .. 0x1ed) as straight C++, and its EE callers
 void vu0_sin_cos(VUState& s, bool cos);  // micro 0x192 (sin) / 0x190 (cos) of vf1.x
 void vu0_euler_rows(VUState& s);         // micro 0x1a3: vf20..vf23 the rotation of the angles vf1.xyz
-void vu0_run_angles(uint32_t start);     // one of the three on VU0's state (RAC2_UPDATE_VU0_CHECK=1: checked against the program)
 void vu0_cos(rc::Ctx& c);
 void vu0_sin(rc::Ctx& c);
 void euler_rows(rc::Ctx& c);
@@ -28,17 +27,15 @@ void moby_visible_queue(rc::Ctx& c);
 void moby_anim_advance(rc::Ctx& c);
 void moby_transform(rc::Ctx& c);
 void moby_transform_kept(rc::Ctx& c);
+void moby_grid_move(rc::Ctx& c);
 void update_mobys_register();
 
 // update_joints.cpp: the joint chains' pose (native)
 void moby_pose_masked(rc::Ctx& c);
-// update_pose.cpp: the joints' local pose and chains, the grid's filing (kept instruction for instruction)
+// update_pose.cpp: the joints' local pose and chains (kept instruction for instruction)
 void moby_pose_local(rc::Ctx& c);
 void moby_chain_pose(rc::Ctx& c);
 void moby_chain_points_pose(rc::Ctx& c);
-void moby_grid_move(rc::Ctx& c);
-void grid_bits_free(rc::Ctx& c);
-void grid_bits_alloc(rc::Ctx& c);
 void update_pose_register();
 
 // a port registered over every level's copy (the table's address, 0 where the image has none) unless RAC2_GENERATED names it

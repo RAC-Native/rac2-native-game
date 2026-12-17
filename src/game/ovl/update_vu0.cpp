@@ -431,9 +431,6 @@ void euler_matrix(rc::Ctx& c) {
     sqc2(c.r32(4) + 0x30, vu0::global().st.vf[23]);
 }
 
-// the micro program's entry run at once (the moby transform's VCALLMS 0x1a3): checked as the others with RAC2_UPDATE_VU0_CHECK
-void vu0_run_angles(uint32_t start) { run_checked(start, native_entry); }
-
 void update_vu0_register() {
     using rc::Ret;
     // (RAC2_GENERATED naming one keeps the generated copies, as for the table's ports)

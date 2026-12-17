@@ -213,7 +213,7 @@ int dump_texture(int argc, char** argv) {
     if (f == nullptr) return 1;
     std::fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", w, h);
     for (const std::uint8_t px : t.mips[m]) {
-        std::uint32_t c = t.palette[px];
+        std::uint32_t c = palette_colour(t, px);
         const std::uint32_t a = std::min(255u, ((c >> 24) & 0xff) * 2);
         c = (c & 0xffffff) | a << 24;
         std::fwrite(&c, 4, 1, f);

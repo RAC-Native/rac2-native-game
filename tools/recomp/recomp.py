@@ -21,13 +21,15 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "codegen"))
+sys.path.append(os.path.join(HERE, "..", "..", "engine", "tools", "codegen"))  # (vu2cpp.py, vu2cpp_fast.py, r5900dis.py: the engine's)
 import images  # noqa: E402
 import mips  # noqa: E402
 
-try:
-    import r5900dis  # noqa: E402 (the comments: the instruction as the disassembler writes it)
-except ImportError:  # pragma: no cover
-    r5900dis = None
+import r5900dis  # noqa: E402 (the comments: the instruction as the disassembler writes it)
+import vu2cpp  # noqa: E402
+import vu2cpp_fast  # noqa: E402
+
+vu2cpp.CYCLES = True  # (RAC2's VUs count cycles: engine/docs/shared-code.md)
 
 FUNCS_PER_FILE = 400
 
@@ -370,8 +372,6 @@ COND = {
 
 
 def comment(i):
-    if r5900dis is None:
-        return ""
     try:
         mn, ops = r5900dis.text(i.w, i.pc)
     except Exception:  # noqa: BLE001
@@ -728,7 +728,7 @@ def write_image(out_dir, im, code, funcs, tables, core_funcs, own_overrides=()):
 
 def cop2_inline(w):
     """a macro-mode FMAC op (VADD ... VCLIP: the VU's upper instructions, which the interpreter runs alike in both modes) as C++
-    on VU0's registers (tools/codegen/vu2cpp.py's upper instruction, the code the VU ports are proved with); None: rc::cop2 runs it"""
+    on VU0's registers (engine/tools/codegen/vu2cpp.py's upper instruction, the code the VU ports are proved with); None: rc::cop2 runs it"""
     if os.environ.get("RAC2_RECOMP_COP2_CALLS"):  # testing: every COP2 op through rc::cop2 (the reference)
         return None
     rs, rt, rd = (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
@@ -775,8 +775,6 @@ def cop2_inline(w):
             return None  # which went through rc::cop2 too)
     elif fn >= 0x30:  # (VIADD ... : lower-type)
         return None
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "codegen"))
-    import vu2cpp
     fast = cop2_fast(u)
     if fast is not None:
         return fast
@@ -794,7 +792,7 @@ class _FastBlock:
 
 def cop2_fast(u):
     """an FMAC op (ADD / SUB / MUL / MADD / MSUB and their broadcast, Q, I and ACC forms) on its four lanes at once, as the fast VU ports
-    do it (tools/codegen/vu2cpp_fast.py, runtime/vu/vu_native_fast.h: the lanes through SSE2, the MAC and status flags from the lane
+    do it (engine/tools/codegen/vu2cpp_fast.py, runtime/vu/vu_native_fast.h: the lanes through SSE2, the MAC and status flags from the lane
     masks -- bit for bit the lane-by-lane code's, proved by tools/recomp/cop2_check.py); None: not such an op (the lane-by-lane code).
     The lane-by-lane form was about a tenth of the game's thread (level 4: macw, status). RAC2_RECOMP_COP2_LANES=1: that form (testing)"""
     if os.environ.get("RAC2_RECOMP_COP2_LANES"):
@@ -811,7 +809,6 @@ def cop2_fast(u):
         else:
             body = "const I4 a_ = %s; const I4 b_ = %s; const I4 r_ = fin_flags_keepw(s, vmul(a_, b_)); st4m<7>(s.acc, r_);" % (a, b)
         return "{ VUState& s = rc::vu0_sync(); using namespace vun; %s }" % body
-    import vu2cpp_fast
     out, _, _ = vu2cpp_fast.Gen.upper(None, u, set(), None, {}, 0, _FastBlock())
     if not out or out[0] != "{ // four lanes":
         return None

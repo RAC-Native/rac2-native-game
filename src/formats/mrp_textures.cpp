@@ -25,7 +25,7 @@ bool write_textures(const std::string& path, const std::vector<Texture>& texture
                                    static_cast<std::uint8_t>(t.height), static_cast<std::uint8_t>(t.height >> 8),
                                    static_cast<std::uint8_t>(t.mips.size()), 0, 0, 0};
         put(h, sizeof h);
-        put(t.palette.data(), 1024);
+        put(palette_reordered(t.palette).data(), 1024);
         for (const auto& m : t.mips) put(m.data(), m.size());
     }
     std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -70,6 +70,7 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
             error = path + ": cut short";
             return false;
         }
+        t.palette = palette_reordered(t.palette);
         t.width = static_cast<std::uint16_t>(h[0] | h[1] << 8);
         t.height = static_cast<std::uint16_t>(h[2] | h[3] << 8);
         if (t.width > 4096 || t.height > 4096) {  // (a damaged file: not a 4 GB picture)

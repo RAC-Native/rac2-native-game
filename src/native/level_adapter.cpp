@@ -98,18 +98,10 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     return k;
 }
 
-// This game's texture file as the module takes it: its palettes are in index order there, as the disc has them (CSM1) in the engine
+// This game's texture file as the module takes it
 bool read_textures(const std::filesystem::path& path, std::vector<rac::formats::Texture>& out, std::string& error) {
-    std::vector<formats::Texture> own;
-    if (!formats::read_textures(path.string(), own, error)) return false;
-    out.clear();
-    for (formats::Texture& t : own) {
-        rac::formats::Texture& to = out.emplace_back();
-        to.index = static_cast<uint32_t>(out.size() - 1);
-        to.width = t.width, to.height = t.height;
-        for (uint32_t i = 0; i < 256; ++i) to.palette[(i & 0xe7u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1)] = t.palette[i];
-        to.mips = std::move(t.mips);
-    }
+    if (!formats::read_textures(path.string(), out, error)) return false;
+    for (size_t i = 0; i < out.size(); ++i) out[i].index = static_cast<uint32_t>(i);
     return true;
 }
 

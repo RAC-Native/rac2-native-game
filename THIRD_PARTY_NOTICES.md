@@ -5,7 +5,7 @@
 | Component | Licence | What |
 |---|---|---|
 | [rac1-native](https://github.com/daino-selvatico/rac1-native-game) | MIT, © 2026 Daino Selvatico | `runtime/` (EE memory, coroutine, FPU rounding, R5900 and VU interpreters, VIF, GS replica, SIF, IOP sound), `src/platform/`, `src/io/`, `tools/codegen/` — adapted (renamed, macOS / AArch64 support) |
-| [ReRAC](https://github.com/re-rac/rerac) | ISC, © 2026 ReRAC contributors (below) | the WAD LZ algorithm of its `wad.rs`, in `src/formats/wad_lz.cpp` and `tools/disc/rac2disc.py` |
+| [ReRAC](https://github.com/re-rac/rerac) | ISC, © 2026 ReRAC contributors (below) | the WAD LZ algorithm of its `wad.rs`, in the engine's `src/rac/formats/wad_lz.cpp` and `tools/disc/rac2disc.py` |
 | [OpenGOAL](https://github.com/open-goal/jak-project) | ISC, © 2020-2026 OpenGOAL Team (`third_party/989snd/LICENSE`) | the GS local-memory layout tables in `runtime/gs/gs_emu.cpp`, as its `common/texture/texture_conversion.h` has them |
 
 Format knowledge was cross-checked against [Wrench](https://github.com/chaoticgd/wrench) (GPL-3.0): reference only, no code copied.

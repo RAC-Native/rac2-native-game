@@ -270,7 +270,7 @@ void load(const std::string& dir) {
                 for (std::size_t m = 0; m < t.mips.size(); ++m) {
                     const int w = t.width >> m, h = t.height >> m;
                     std::vector<std::uint32_t> px(t.mips[m].size());
-                    for (std::size_t i = 0; i < px.size(); ++i) px[i] = t.palette[t.mips[m][i]];
+                    for (std::size_t i = 0; i < px.size(); ++i) px[i] = formats::palette_colour(t, t.mips[m][i]);
                     g_known.insert(image_hash(w, h, px.data(), px.size()));
                     g_sizes.emplace(w, h);
                     ++n;
@@ -293,7 +293,7 @@ void load(const std::string& dir) {
             for (const formats::Texture& t : tex)
                 for (std::size_t m = 0; m < t.mips.size(); ++m) {
                     std::vector<std::uint32_t> px(t.mips[m].size());
-                    for (std::size_t i = 0; i < px.size(); ++i) px[i] = t.palette[t.mips[m][i]];
+                    for (std::size_t i = 0; i < px.size(); ++i) px[i] = formats::palette_colour(t, t.mips[m][i]);
                     g_known.insert(image_hash(t.width >> m, t.height >> m, px.data(), px.size()));
                     g_armor_tex.insert(image_hash(t.width >> m, t.height >> m, px.data(), px.size()));
                     g_sizes.emplace(t.width >> m, t.height >> m);
@@ -322,7 +322,7 @@ void load(const std::string& dir) {
         if (formats::read_sky((std::filesystem::path(dir) / ("level" + std::to_string(l)) / "sky.mrps").string(), sky, error))
             for (const formats::Texture& t : sky.textures) {
                 std::vector<std::uint32_t> px(t.mips[0].size());
-                for (std::size_t i = 0; i < px.size(); ++i) px[i] = t.palette[t.mips[0][i]];
+                for (std::size_t i = 0; i < px.size(); ++i) px[i] = formats::palette_colour(t, t.mips[0][i]);
                 const std::uint64_t h = image_hash(t.width, t.height, px.data(), px.size());
                 g_known.insert(h);
                 g_sky_tex.insert(h);

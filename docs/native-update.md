@@ -86,10 +86,9 @@ functions with other offsets in the moby, +0x40.. instead of +0x50..):
 - `moby_anim_advance` (0x307f98): the frame position, the frames stepped forward or backward through the animation, the sound
   events (tail calls to `sound_event_start` / `moby_sound_update` with the original's arguments). The EE FPU's ops as the
   generated code rounds them (`rc::ps2d` / `ps2in`, `fpu::div`).
-- `moby_transform` (0x308938) and `moby_transform_kept` (0x308ad8, the rows kept): the angle program at once, the root offset
-  (blended, captured, or cached at +0x80), the rows stored (row 1 mirrored with flag 0x8000), the position, the frame counter, and
-  the moby filed again in the grid when its cell rectangle changed. Its VU0 ops on four lanes with their flags (`vu_native_fast.h`),
-  so VU0's registers are the original's at the end.
+- `moby_transform` (0x308938) and `moby_transform_kept` (0x308ad8, the rows kept), and `moby_grid_move` (0x308658, with its blocks'
+  0x308578 / 0x3085d8): since 2026-12-17 the engine's module `moby` (engine/docs/shared-moby.md), one copy for the four games. VU0's
+  registers stay as they were, where the originals left the matrix in vf20 .. vf22 (below, "The shared mobys").
 
 They call each other straight, not through the dispatch (`RAC2_GENERATED` naming one sends its calls back through it).
 
@@ -110,8 +109,8 @@ ops' flags and clamps, not in the dispatch).
 ### The poses and the collision tests kept as they are (`src/game/ovl/update_pose.cpp`)
 
 (The second round, below, made `moby_pose_local`, `mobys_in_sphere`, `sphere_mesh_collide` and collision.cpp's segment and
-sphere tests native, the fourth `capsule_collide_v`; `moby_chain_pose`, `moby_chain_points_pose` and `moby_grid_move` are still
-these.)
+sphere tests native, the fourth `capsule_collide_v`; `moby_chain_pose` and `moby_chain_points_pose` are still these; `moby_grid_move`
+is the engine's.)
 
 Hand-written VU0 code (registers parked in 128-bit halves, the scratchpad's DMA started by its registers and waited for on a
 sentinel word, the EFU's normalisations), kept instruction for instruction by `tools/recomp/port_body.py` as the collision tests
@@ -123,7 +122,6 @@ they are no faster than the generated code (below): proved, they wait for the na
 |---|---|---|
 | `moby_pose_local` | 0x30cd20 | moby_pose_eval 0x254b58 |
 | `moby_chain_pose` / `moby_chain_points_pose` | 0x30c158 / 0x30c000 | moby_chain_matrices 0x253fa0 |
-| `moby_grid_move` (+ `grid_bits_free` / `grid_bits_alloc`, its subroutines) | 0x308658 (0x308578 / 0x3085d8) | (moby_grid_move64) |
 | `mobys_in_sphere` | 0x2d68b8 | mobys_in_sphere_v 0x1f2868 |
 | `capsule_collide_v` | 0x2d59d0 | capsule_collide_v 0x1f19a0 |
 | `sphere_mesh_collide` | 0x2d71e0 | 0x1f3170 |
@@ -843,6 +841,20 @@ One binary, `RAC2_TEX_SUBALLOC=0` then 1, per level (headless, load 6 .. 14: oth
 
 The lows up on six of the seven levels, the worst frames down on six. What is left under 60 in these lows: the GPU's throughput (level
 22's, level 1's), the MRP reader's and the VU1 stage's, and each level's load (one long frame, the game's own: a loading pause).
+
+## The shared mobys, and the PS2's hardware from the engine
+
+The mobys' place, kept place and grid move are rac-engine's (`rac/moby`, docs/shared-moby.md there): `update_mobys.cpp` gives
+them RC2's layout from the image table. The EE's and the VUs' interpreters, the VIF's unpacking, the SIF, the GS's state, the
+level core's reader, the WAD unpacker and the VU and EE code generators are the engine's too (docs/shared-code.md there); RAC2's
+copies are gone. Checked against f526359:
+
+- the translated code generated again with the engine's generators: no file differs; the assets exported for the MRP, 274 files: none;
+- levels 1, 4, 7 and 22, the scripted run: the EE's memory at vsyncs 4,400, 5,000 and 5,600 and 9 pictures a level are the same,
+  also with the VU0 registers the originals leave overwritten after each call (nothing reads them);
+- the GS replica's pictures on levels 1 and 4: the same;
+- `RAC2_PORT_CHECK`: every call compared matches the original on those levels (3,000 of `moby_transform` a level, 1,176 to 3,000 of
+  `moby_transform_kept`, 465 to 1,398 of `moby_grid_move`).
 
 ## Not done
 

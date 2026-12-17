@@ -36,4 +36,4 @@ differ per level (level 1, Oozla: `.data` 0x25cf00, `.text` 0x2a5f80..0x44a908, 
 ## WAD LZ
 
 `"WAD"`, u32 total size (header included), 9 bytes, then packets (literal runs, three kinds of match, pad
-packets to a 0x1000 boundary). The algorithm is ReRAC's (ISC): `src/formats/wad_lz.cpp`.
+packets to a 0x1000 boundary). The algorithm is ReRAC's (ISC): the engine's `rac/formats/wad_lz.cpp`.

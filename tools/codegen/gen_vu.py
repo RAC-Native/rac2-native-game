@@ -8,7 +8,7 @@
 #   - the code reachable from an image's entries (branches followed, a JAL's return, up to the E bit) or seen run, cut
 #     where it has a gap of more than 8 instructions, is a program each; programs of two images that hold the same code over
 #     their joined ranges are one port;
-#   - each port is the exact step function (vu2cpp.py) and the fast form (vu2cpp_fast.py, basic blocks; for VU0 it
+#   - each port is the exact step function (the engine's vu2cpp.py) and the fast form (vu2cpp_fast.py, basic blocks; for VU0 it
 #     stops at a taken backward jump, where the EE may be waited on) over the range, registered under the range's hash:
 #     a start on the same code runs the port; a pc outside the range (a computed jump the capture did not see) runs on
 #     the interpreter (VuMicroRun::step), other code wholly on the interpreter.
@@ -17,9 +17,13 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.join(HERE, "../../engine/tools/codegen"))  # (the generators are the engine's)
 import vu2cpp as X  # noqa: E402
 import vu2cpp_fast as F  # noqa: E402
+
+X.CYCLES = True  # (RAC2's VUs count cycles: engine/docs/shared-code.md)
 
 BRANCH = {0x20: 'b', 0x21: 'bal', 0x24: 'jr', 0x25: 'jalr', 0x28: 'bc', 0x29: 'bc', 0x2c: 'bc', 0x2d: 'bc', 0x2e: 'bc', 0x2f: 'bc'}
 
