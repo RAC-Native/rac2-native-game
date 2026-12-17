@@ -203,6 +203,8 @@ public:
     bool draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const GsBuffer* ib, const GsBuffer* inst, std::uint32_t first, std::uint32_t count,
                         std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) override;
     bool bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal);  // (draw's state: false, no pipeline)
+    bool indices_inside(const GsBuffer* ib, std::uint32_t first, std::uint32_t count);
+    bool index_range_said_ = false;
     VkBuffer bound_ibuf_ = VK_NULL_HANDLE, bound_vbuf1_ = VK_NULL_HANDLE;  // (vbuf1: binding 1, kGsPipeInst's instances)
     void present_copy(GsImage* target, GsImage* shown, std::int32_t sx, std::int32_t sy, std::int32_t w, std::int32_t h) override;
     void present_upload(GsImage* shown, const GsBuffer* src, std::uint64_t off) override;
@@ -1777,8 +1779,20 @@ bool VkGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t firs
     return true;
 }
 
+// An indexed draw's range must be inside its index buffer: RADV and the other drivers read past it as they like, and the Radeon
+// RX 5000s (GFX10) can hang on it (rac1 issue #210). A draw out of it is not sent, and said once.
+bool VkGsDevice::indices_inside(const GsBuffer* ib, std::uint32_t first, std::uint32_t count) {
+    if (ib != nullptr && count != 0 && (static_cast<std::uint64_t>(first) + count) * sizeof(std::uint32_t) <= ib->size) return true;
+    if (count != 0 && !index_range_said_) {
+        index_range_said_ = true;
+        std::fprintf(stderr, "[gpu] an indexed draw past its index buffer, not sent: first %u, count %u, the buffer's %llu bytes\n", first, count,
+                     static_cast<unsigned long long>(ib != nullptr ? ib->size : 0));
+    }
+    return false;
+}
+
 bool VkGsDevice::draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBuffer* ib, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) {
-    if (!bind_draw(k, vb, pal)) return false;
+    if (!indices_inside(ib, first, count) || !bind_draw(k, vb, pal)) return false;
     const VkBuffer ibuf = vbuf(ib);
     if (ibuf != bound_ibuf_) {
         vkCmdBindIndexBuffer(cmd_, ibuf, 0, VK_INDEX_TYPE_UINT32);
@@ -1791,7 +1805,7 @@ bool VkGsDevice::draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBu
 
 bool VkGsDevice::draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const GsBuffer* ib, const GsBuffer* inst, std::uint32_t first, std::uint32_t count,
                                 std::int32_t vbase, std::uint32_t first_inst, std::uint32_t ninst, const std::uint32_t* pal) {
-    if ((k.pipe & kGsPipeInst) == 0 || !bind_draw(k, refs, pal)) return false;
+    if ((k.pipe & kGsPipeInst) == 0 || !indices_inside(ib, first, count) || !bind_draw(k, refs, pal)) return false;
     const VkBuffer ibuf = vbuf(ib), b1 = vbuf(inst);
     if (ibuf != bound_ibuf_) {
         vkCmdBindIndexBuffer(cmd_, ibuf, 0, VK_INDEX_TYPE_UINT32);
