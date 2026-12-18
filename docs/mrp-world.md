@@ -737,6 +737,14 @@ to the plain program instead of the clipping one, and the ties' also when list b
 and the MRP's near plane, so they are drawn whole. `RAC2_MRP_WORLD_SIDES=0` (testing) puts the original's choice back; the
 checker then matches.
 
+**Since 2026-12-17 the ties take the original's choice** (Anya's 2055218, rac2 #26): a tie whose box crosses any side goes
+to list b and its clipping program again; only list b full (64) still sends it to the plain program. The side-only shortcut below
+was the "world tearing" near the camera of #26 (on Anya's RTX 3060 at 4:3; not reproduced here). Checked: levels 1, 2 and 3 at
+1280x960, 175 pictures each, with and without the shortcut (`RAC2_MRP_WORLD_SIDES=0`, the same choice): at most 81 pixels of
+1,228,800 differ, no part missing; the cost at 5120x1440 on the 890M (levels 1, 4, 7, twice each): the GS's GPU time and the
+game thread's within the runs' own spread (10.3 .. 10.4, 10.8 .. 10.9, 8.9 .. 9.0 ms a frame either way). The tfrag cull keeps
+its own change (below).
+
 **Which is right, from the code.** The generated code (the original's instructions, `world_tie.cpp` at L1 0x00361c44 .. 0x00361c4c):
 `or v1,v1,a0` gathers the clip flags of the instance's bounding box tests, `slti t6,v1,0x1` sets t6 -- the plain program, list a --
 only when no flag is set at all; with any flag set the instance goes to list b (0x10 bytes an entry: the 0x50 against 0x40). The
