@@ -26,6 +26,7 @@
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
 #include "host/progress.h"
+#include "host/menu_mouse.h"
 #include "render/gs_renderer.h"
 
 #include <rac/pad/dualsense.h>
@@ -891,6 +892,7 @@ int run(const Options& opt) {
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
+            MenuMouse menu_mouse;  // (the mouse in the game's menus: docs/menu-mouse.md)
             std::vector<std::uint32_t> picture;
             int pw = 0, ph = 0;
             std::uint64_t serial = 0;
@@ -1034,7 +1036,9 @@ int run(const Options& opt) {
                         }
                         break;
                     case SDL_EVENT_MOUSE_WHEEL:
-                        if (!ImGui::GetIO().WantCaptureMouse) input.wheel.scroll(e.wheel.y);
+                        if (ImGui::GetIO().WantCaptureMouse) break;
+                        if (menu_mouse.takes()) menu_mouse.wheel(e.wheel.y);
+                        else input.wheel.scroll(e.wheel.y);
                         break;
                     case SDL_EVENT_MOUSE_BUTTON_DOWN: {  // Mouse Look: a click in the window captures the cursor (that click not the game's)
                         const controls::Bindings& cb = controls_menu.bindings();
@@ -1042,7 +1046,7 @@ int run(const Options& opt) {
 #ifdef RAC2_DEVTOOLS
                         tools = devtools::open();
 #endif
-                        if (game && !input.captured && cb.mouse_look && controls::uses_mouse_axes(cb) && !tools && !ImGui::GetIO().WantCaptureMouse) {
+                        if (game && !input.captured && !menu_mouse.open() && cb.mouse_look && controls::uses_mouse_axes(cb) && !tools && !ImGui::GetIO().WantCaptureMouse) {
                             input.capture(window, true);
                             input.swallow_click = true;
                         }
@@ -1096,16 +1100,26 @@ int run(const Options& opt) {
                     tools = devtools::open();
 #endif
                     if (tools || !controls_menu.bindings().mouse_look) input.capture(window, false);  // (the debug tools take the cursor)
+                    static bool rebinding = false;
+                    {  // (a menu of the game's open: the mouse is its pointer, not captured; docs/menu-mouse.md)
+                        const bool look = controls_menu.bindings().mouse_look && controls::uses_mouse_axes(controls_menu.bindings());
+                        const bool take = menu_mouse.frame(window, !tools && !ImGui::GetIO().WantCaptureMouse, input.captured, look, rebinding, aspect, view_aspect);
+                        if (take && !input.captured) input.swallow_click = true;
+                        input.capture(window, take);
+                    }
                     void* chooser = nullptr;  // (the Controller row's pads: controls_menu.h)
 #if RAC2_PAD_CHOOSE
                     chooser = &controls_menu.chooser();
 #endif
-                    const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
+                    controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
+                    menu_mouse.take(hs);
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
+                    rebinding = remapping;
                     const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)
                     const controls::PadOutput out =
                         remapping ? controls::PadOutput{}
                                   : controls::compute(controls_menu.bindings(), hs, controls_menu.bindings().mouse_direct && (aim || game::mouse_look_direct()));
+                    menu_mouse.pad(out);
                     if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
                     rc::PadState pad = Input::to_pad(out);
 #ifdef RAC2_DEVTOOLS

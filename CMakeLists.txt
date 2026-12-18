@@ -52,7 +52,7 @@ set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision moby formats)  # (pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision moby formats ui)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)
 set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
 set(RAC_KNOB_PROFILER_GL 0)
 set(RAC_KNOB_PROFILER_TOOLS 1)
@@ -291,7 +291,7 @@ endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp src/host/controls.cpp)
-target_link_libraries(rac2-native PRIVATE rac2_render rac2_runtime rac2_platform rac2_profiler imgui SDL3::SDL3 rac::pad)  # (rac2_runtime: the languages, settings.cpp)
+target_link_libraries(rac2-native PRIVATE rac2_render rac2_runtime rac2_platform rac2_profiler imgui SDL3::SDL3 rac::pad rac::ui)  # (rac2_runtime: the languages, settings.cpp)
 # the controls' checks (no game data, no devices: tests/host/controls_tests.cpp)
 add_executable(rac2-controls-tests tests/host/controls_tests.cpp src/host/controls.cpp)
 target_include_directories(rac2-controls-tests PRIVATE src)
@@ -322,6 +322,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
+    runtime/recomp/rc_menu_pointer.cpp
     runtime/recomp/rc_vendor.cpp
     runtime/recomp/rc_rings.cpp
     runtime/recomp/rc_2d.cpp
@@ -331,7 +332,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_oracle.cpp
     runtime/recomp/rc_port_check.cpp
 )
-target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats)
+target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui)
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
 target_compile_options(rac2-mmi-tests PRIVATE -O1)  # (the generated code's)
