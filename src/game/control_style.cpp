@@ -86,6 +86,10 @@ constexpr int kMeleeGroup = 6;   // the hero's state group of the wrench's swing
 constexpr int kSwingWait = 20;   // frames the wrench is waited to swing once in his hand
 constexpr int kLavaGun = 29;
 constexpr int kPulseRifle = 23;  // (in the first-person aim it zooms: it keeps the third person's shot, turned by us)
+// The Chopper's update (level 1 0x3afdb8) throws one disc at once when the first-person flag is on and its wait is over, and another
+// when the hero's third-person throw (state 131) reaches its frame: the aim never puts him in the game's first-person state, so both
+// threw (#40). Its wait is kept from ending: the throw's disc alone, aimed as the flag aims it.
+constexpr bool chopper(int item) { return item == 22 || item == 65 || item == 83 || item == 84; }  // (and the Multi-Star, Mega, Ultra)
 
 constexpr float kPivotUp = 1.6f;     // the aim's pivot over the hero's feet
 constexpr float kWall = 0.35f;       // the view kept this far from what it meets
@@ -464,7 +468,7 @@ void weapon_update(rc::Ctx& c) {
     const bool flag = item != kPulseRifle;
     if (flag) {
         sw(FIRST_PERSON, 1);
-        sw(FIRST_PERSON_WAIT, 0);
+        sw(FIRST_PERSON_WAIT, chopper(item) ? 2 : 0);
     }
     const Vec3 rows[3] = {vec(moby + 0xc0), vec(moby + 0xd0), vec(moby + 0xe0)};
     if (item == kLavaGun) {  // (its stream leaves along the gun, -row 1, which his idle animation waves about: turned to the aim)
@@ -530,6 +534,12 @@ rc::PadState pad_filter(const rc::PadState& in, void*) {
     const ImageTable* t = image_table();
     const bool now = g_ready && t != nullptr && lw(t->g.game_mode) == 0 && rc::kernel_vsyncs() < g_frame_vsync + 8;
     if (!now) g_feel.store(0, std::memory_order_release);  // (the triggers let go in a pause, a menu, a load)
+    // L2 and R2 held together with R2 to Fire off: the game's own lock-on (a weapon's Lock-On Mod, the strafe facing the enemy, #40) sees
+    // both as the original's; the aim lets go meanwhile
+    if (now && !s.trigger_fire && (in.buttons & (rc::kPadL2 | rc::kPadR2)) == (rc::kPadL2 | rc::kPadR2)) {
+        g_want = false;
+        return in;
+    }
     const rcl::Remapped r = rcl::remap(in.buttons, now, s);
     g_want = now ? r.aim : (in.buttons & rc::kPadL2) != 0;
     rc::PadState out = in;
