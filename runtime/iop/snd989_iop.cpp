@@ -88,6 +88,12 @@ int32_t command(Iop& io, uint32_t id, const uint32_t* a) {
     snd::Player& p = *io.player;
     if (trace() && !io.mirror && id != 0x09 && id != 0x19 && id != 0x21 && id != 0x32)
         std::fprintf(stderr, "[989snd] cmd 0x%x %08x %08x %08x %08x\n", id, a[0], a[1], a[2], a[3]);
+    if (trace() && !io.mirror && id == 0x09) {  // (the groups' master volumes, as they change)
+        static std::map<uint32_t, uint32_t> last;
+        const auto it = last.find(a[0]);
+        if (it == last.end() || it->second != a[1]) std::fprintf(stderr, "[989snd] master volume: group %u = %d (vsync %llu)\n", a[0], static_cast<int32_t>(a[1]), static_cast<unsigned long long>(g_renders));
+        last[a[0]] = a[1];
+    }
     {  // the VAG streams (snd989_stream): their commands and those on a stream handle
         std::scoped_lock lock(io.render_lock);
         int32_t r = 0;
