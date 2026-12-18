@@ -2,6 +2,7 @@
 // every weapon of the list lacks. The hooks are tools/recomp/fixes.py's `_vendor`; the game's side of it is its own: the host
 // buys all but one round, the game's purchase buys that one, and with it come its thanks, its sound and the list made again.
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_menu_pointer.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -105,6 +106,7 @@ void vendor_list_in(Ctx& c) {
 // the game refuses as for any ammo
 void vendor_keys_in(Ctx& c) {
     const uint32_t st = W(c, 16);
+    vendor_pointer(st);
     const uint32_t now = rd<uint32_t>(kPad), before = g_before;
     g_before = now;
     if (get(st + kStep) != 0 || !(now & kCross) || (before & kCross) || !on_ours(st)) return;

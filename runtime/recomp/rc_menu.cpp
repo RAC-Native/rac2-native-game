@@ -1,5 +1,6 @@
 // Options > Graphics: see rc_menu.h.
 #include <runtime/recomp/rc_menu.h>
+#include <runtime/recomp/rc_menu_pointer.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <algorithm>
@@ -198,6 +199,7 @@ struct Pause {
     Section section = Section::Controller;
     std::vector<PauseRow> lines;
     uint32_t draw = 0, measure = 0;
+    int start = 0, pitch = 0;  // (the rows as last drawn: the mouse's)
     bool tabs() const { return g_cur == Controls && section == Section::Style; }
     void refresh() {
         lines.clear();
@@ -306,6 +308,8 @@ void draw_pause(const Ctx& source) {
     const bool tight = help.size() == 3;
     const int pitch = n <= 5 ? 23 : n <= 7 ? 18 : tight ? 15 : 16;
     const int start = (tight ? 100 : 102) + ((tight ? 105 : 112) - (std::min(n, kVisible) - 1) * pitch) / 2;
+    g_pause.start = start;
+    g_pause.pitch = pitch;
     for (int i = top; i < std::min(top + kVisible, n); ++i) {
         const auto& line = g_pause.lines[i];
         const int y = start + (i - top) * pitch;
@@ -635,5 +639,32 @@ void menu_display_icon(Ctx& c) {
     else if (r32(widget + 0x178) == kTitleIcons && arg(c, 16) < kTitleShown - 1 && r32(kTitleIcons + 4 * arg(c, 16)) == g_title.icons[3])
         c.set32(2, static_cast<int32_t>(arg(c, 19)));
 }
+
+// --- the mouse (rc_menu_pointer.h) ---
+
+bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
+    if (!ours(state)) return false;
+    const int top = g_tops[g_cur];
+    selected = g_sels[g_cur];
+    if (!redesigned()) {
+        constexpr float ys[kPageRows] = {120.0f, 155.0f, 190.0f, 225.0f};
+        for (int i = 0; i < std::min(kPageRows, selectable(g_page) - top); ++i) out.push_back({top + i, {76.0f, ys[i] - 8.0f, 360.0f, 32.0f}, 0});
+        return true;
+    }
+    const int n = static_cast<int>(g_pause.lines.size());
+    if (g_pause.pitch == 0) return true;  // (not drawn yet)
+    const float pitch = static_cast<float>(g_pause.pitch);
+    for (int i = top; i < std::min(top + kVisible, n); ++i) {
+        const float y = static_cast<float>(g_pause.start + (i - top) * g_pause.pitch) + 7.0f - pitch * 0.5f;
+        if (g_pause.tabs() && i == 1) {  // (the two tabs: each its shoulder button)
+            out.push_back({i, {80.0f, y, 188.0f, pitch}, kL1});
+            out.push_back({i, {268.0f, y, 168.0f, pitch}, kR1});
+        } else {
+            out.push_back({i, {72.0f, y, 368.0f, pitch}, 0});
+        }
+    }
+    return true;
+}
+void menu_rows_select(int index) { g_sels[g_cur] = index; }
 
 }  // namespace rac2::rc

@@ -366,6 +366,63 @@ def _match(words, k, pat):
     return True
 
 
+# The mouse in the menus (runtime/recomp/rc_menu_pointer.cpp; docs/menu-mouse.md; level01's addresses): one host call at the
+# start of the menu's frame (0x33a0e0, which runs the phase the menu is in: entering, a page, leaving), before any widget's
+# update. Given the menu's state and its sound (_options_menu's), where the pointer to the menu object is, and the updates of
+# the widgets whose code is the page's own, by their first words: the host knows by them what a widget's record is. (The
+# menu object's parts it finds itself, by the thunks the updates call.)
+_MENU_FRAME = (0x27BDFFF0, ~0x3C02, 0xFFB00000, ~0x2447, 0xFFBF0008, 0x0040802D, 0x24047CFF, 0x00E0282D, 0x8CE20120)
+# (in rc_menu_pointer.cpp's order: enum Update)
+_MENU_WIDGETS = (
+    ("the lists' update", (0x27BDFFD0, ~0x3C02, 0xFFB20020, 0x0000402D, 0xFFB00010, 0x0040902D, 0xFFB10018, ~0x2442, 0xFFBF0028,
+                           0x0080802D, ~0x8C43, 0x8E050034, 0x8C6200E8, 0x84A40000, 0x00501026, 0x10800026)),  # 0x3456f8
+    ("the extras' lists' update", (0x27BDFFF0, ~0x3C02, 0xFFBF0000, 0x0080302D, ~0x8C43, 0x8C6400E8, 0x14860054, ~0x3C02, 0x2404FFBF,
+                                   0x0040382D, ~0x2442, ~0x8C43, 0x00641824, 0x10600006)),  # 0x33c7a0
+    ("the Save slots' update", (0x27BDFFD0, ~0x3C02, 0xFFB00000, 0xFFB10008, 0x0080802D, 0xFFB20010, ~0x2451, 0xFFB30018, 0x0040902D,
+                                0xFFB40020, 0xFFBF0028, 0x8E230014, 0x8C6200E8, 0x1450010E)),  # 0x34c390
+    ("the Load slots' update", (0x27BDFFD0, ~0x3C02, ~0x8C42, 0xFFB10008, 0xFFB00000, 0x0080882D, 0xFFB20010, 0xFFB30018, 0xFFBF0028,
+                                0xFFB40020, 0x10400006, 0x8E340040, ~0x3C04, 0x0280282D, 0x3484CAA8)),  # 0x34c820
+    ("the New Game slots' update", (0x27BDFFC0, ~0x3C02, 0xFFB00000, 0xFFB10008, 0x0080802D, 0xFFB20010, ~0x2451, 0xFFB30018, 0x0040902D,
+                                    0xFFB40020, 0xFFB50028, 0xFFBF0030, 0x8E230014, 0x8C6200E8, 0x1450016B)),  # 0x34cc38
+    ("the question's update", (~0x3C03, ~0x8C63, 0x24020010, 0x1062000A, 0x24020001, 0x10620009, ~0x3C02, ~0x3C03, 0x0000102D, ~0x2463,
+                               ~0x8C64, 0x8C8500E0, 0x03E00008, ~0xAC65)),  # 0x34b3b0
+    ("the ship's destinations' update", (0x27BDFFB0, 0xFFB30018, 0xFFBE0040, 0xFFB00000, 0xFFB10008, 0xFFB20010, 0xFFB40020, 0xFFB50028,
+                                         0xFFB60030, 0xFFB70038, 0xFFBF0048, -1, ~0x3C1E, ~0x3C02, ~0x3C03, ~0x2445)),  # 0x346770
+    ("the missions' update", (0x27BDFFB0, ~0x3C02, 0xFFB30018, ~0x2446, 0xFFB60030, ~0x3C03, 0xFFB70038, 0x0060B02D, 0xFFB00000, 0x0040B82D,
+                              0xFFB10008, ~0x2463, 0xFFB20010, 0x0080982D)),  # 0x346ed0
+    ("the lists' draw", (0x27BDFF90, ~0x3C02, 0xFFB00020, ~0x2442, 0xFFB30038, ~0x3C03, 0xFFB10028, 0x0080982D, 0xFFB20030, ~0x2463,
+                         0xFFB40040, 0x2410000C)),  # 0x345a68
+)
+
+
+# the ship's map's list, whose entries are as tall as their texts: its draw (0x347ce8) with an entry's top known, and its bottom
+_MENU_ROW = (0x0044800B, 0x8E220030, 0x3C030001, 0x00431024, 0x5440000C, 0x8E220034, 0x12600009, 0x97A2000A)
+_MENU_ROW_END = (0x97A2000A, 0x3C040001, 0x97A5000E, 0x24420002, 0x8E260030, 0x00A21821, 0x00C41024, 0x14400015, 0xA7A3000A)
+
+
+def _menu_pointer(image, find, hi_lo, state, snd, log):
+    frame = find(_MENU_FRAME)
+    found = [find(pat) for _, pat in _MENU_WIDGETS]
+    missing = [name for (name, _), f in zip(_MENU_WIDGETS, found) if len(f) != 1]
+    if len(frame) != 1 or hi_lo(frame[0][1][1], frame[0][1][3]) != state:
+        missing.append("the menu's frame")
+    objects = {hi_lo(w[1], w[2]) for _, w in find(_THUNK) + find(_THUNK_A1)}
+    if len(objects) != 1:
+        missing.append("the menu object's pointer (%d)" % len(objects))
+    rows = [find(_MENU_ROW), find(_MENU_ROW_END)]
+    if len(rows[0]) != 1 or len(rows[1]) != 1:
+        missing.append("the ship's list's entries (%d, %d)" % (len(rows[0]), len(rows[1])))
+    if missing:
+        raise SystemExit("fixes: the mouse in the menus: %s not found" % ", ".join(missing))
+    addr = frame[0][0]
+    call = "{ const uint32_t w[] = {%s}; rc::menu_pointer(c, 0x%08xu, 0x%08xu, 0x%08xu, w); }" % (
+        ", ".join("0x%08xu" % f[0][0] for f in found), state, next(iter(objects)), snd)
+    image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+    image.hooks[rows[0][0][0] + 4] = "rc::menu_row_in(c);"
+    image.hooks[rows[1][0][0] + 4] = "rc::menu_row_out(c);"
+    log("the mouse in the menus: the menu's frame %08x hooked" % addr)
+
+
 def _options_menu(image, seg_words, log):
     word = {}
     for seg, words in seg_words:
@@ -377,7 +434,7 @@ def _options_menu(image, seg_words, log):
         for seg, words in seg_words:
             first = pat[0]
             for k in range(len(words) - len(pat)):
-                if words[k] == first and _match(words, k, pat):
+                if (words[k] == first or first < 0) and _match(words, k, pat):
                     out.append((seg.addr + k * 4, words[k:k + len(pat)]))
         return out
 
@@ -476,6 +533,7 @@ def _options_menu(image, seg_words, log):
     if len(icons) != 1:
         raise SystemExit("fixes: Options: the display page's icon model choice not found (%d)" % len(icons))
     image.hooks[icons[0] + 12] = "rc::menu_display_icon(c);"
+    _menu_pointer(image, find, hi_lo, state, snd, log)
     log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x); the game's "
         "16:9 hidden (the Camera row's draw %08x, the display list %08x set at %08x)" % (update, draw, state, jals[1][3],
                                                                                         display[0], sets[0]))

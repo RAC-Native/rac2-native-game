@@ -59,7 +59,7 @@ the pad's buttons and sticks through the bindings.
   further. The pad's sticks and the mouse's movement are not scaled. At 100 % the stick is exactly as before the setting.
   Above 100 % the keys stay at the full push: the PS2 stick's range ends there, and keys already reach its full tilt and
   its diagonal corners at 100 %, so 110 % to 150 % play as 100 % does (nothing is sent past the range).
-- **Mouse look.** When a stick is bound to the mouse's movement and Mouse Look is on, a click in the window captures the
+- **Mouse look.** When a stick is bound to the mouse's movement and Mouse Look is on, a click in the window, in play, captures the
   cursor (SDL's relative mode); that click is not passed to the game. Losing the focus or opening the debug tools
   releases it. The mouse has rac1-native's two modes (`mouse_mode`, Mouse Mode on the page):
   - **Direct** (the default): the movement bound to the right stick turns the follow camera by an angle proportional to it,
@@ -71,6 +71,8 @@ the pad's buttons and sticks through the bindings.
     in Stick mode (`src/game/mouse_look.*`); the Modern style's aim takes the angle too (`control_style_mouse_add`).
   - **Stick**: the movement is a stick tilt: at sensitivity 1, 20 pixels in a game frame (1/60 s) is a full tilt. The
     movement is taken per game frame whatever the window's frame rate.
+- **In the menus** the mouse is a pointer, not captured: see [menu-mouse.md](menu-mouse.md). It is captured again when the menu
+  closes.
 - **Invert Look** swaps the right stick's up and down, whatever drives it.
 - While the debug tools' window has the keyboard or the mouse, the game does not get them.
 
