@@ -242,6 +242,7 @@ GLOBALS = {
     0x001B1EC0: "camera_callbacks", # (camera_callbacks_run) the end-of-update callbacks queued (rac1 0x168ff0)
     0x001B1F00: "camera_callback_n",  # (camera_callbacks_run) their count (rac1 0x15ef4c)
     0x001B9610: "camera_transition",  # (camera_trans_start_from_end) the transition: mode, +2 state (rac1 0x166ef0)
+    0x00232160: "flight_frames",    # (flight_frame_add) 128 of 0x20 bytes, a flying shot's: its last up, +0x10 its bend on a planet, +0x1c its moby
 }
 
 # a `lui` + `ori` that builds a constant below 0x2000000 rather than an address (port_body.py keeps it as it is): the same
@@ -369,6 +370,8 @@ FUNCTIONS = {
     0x002CEFB0: "camera_masks", 0x002CEE60: "camera_ground_check",
     0x002D77E8: "sub_001f35d8",  # (rac1's name, 0x1f35d8: the hit's surface kind tested, 0 for water)
     0x00312608: "surface_height_at",  # (rac1's name: the water surface's height at a point)  # (RAC2's only: the view's projection words reset, camera_select_first's last call)
+    0x0031A588: "planet_up",  # (the up at a place: away from the small planet's centre, z elsewhere)
+    0x003743B8: "flight_frame_add",  # (RAC2's: a shot's velocity goes round a small planet with the up where it is, 0x374498)
     0x002E3A78: "asin_f",  # (math/vecmath.cpp's asin_f: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
@@ -393,7 +396,7 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "capsule_collide_v", "sphere_mesh_collide",
            "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
-           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "flight_frame_add", "camera_blend", "camera_orbit",
            "camera_trans_step", "camera_track", "camera_select_first",
            "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
            "camera_masks", "camera_ground_check", "camera_shake",
@@ -407,12 +410,12 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
+NOT_IN = {"front": ("sky_shell_rotate", "flight_frame_add", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
 NOT_IN["front2"] = NOT_IN["front"]  # (the same front end, linked again: G/MISC.WAD)
-NOT_IN_GLOBALS = ("camera_ride_on", "camera_ride_up", "camera_ride_ahead", "camera_ride_tilt", "camera_override_view", "camera_flag_15edb4", "fog_regions", "fog_params", "shake_roll_rate", "camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
+NOT_IN_GLOBALS = ("flight_frames", "camera_ride_on", "camera_ride_up", "camera_ride_ahead", "camera_ride_tilt", "camera_override_view", "camera_flag_15edb4", "fog_regions", "fog_params", "shake_roll_rate", "camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
-NOT_IN_FUNCTIONS = ("cam7_step", "timer_tick_i16", "cam_springs_clear", "vec3_clear_xyz", "sub_001ed630", "vec3_div", "euler_matrix", "sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
+NOT_IN_FUNCTIONS = ("flight_frame_add", "planet_up", "cam7_step", "timer_tick_i16", "cam_springs_clear", "vec3_clear_xyz", "sub_001ed630", "vec3_div", "euler_matrix", "sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
                     "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE
 
 _WORDS = {}
@@ -441,7 +444,7 @@ EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x30912
           # (the tie pass's: hand-written stages with their own subroutines after their returns)
           "world_tie_cull": 0x362070 - 0x3611F8, "world_tie_chain_a": 0x362C20 - 0x362070, "world_tie_chain_b": 0x3634E8 - 0x362C20,
           "world_tie_stage_spr": 0x364060 - 0x363798, "world_tie_lighting": 0x365188 - 0x364060,
-          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0,
+          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0, "flight_frame_add": 0x374478 - 0x3743B8,
           # (the game update's: hand-written, their out-of-line blocks after their first returns)
           "moby_anim_advance": 0x308290 - 0x307F98, "moby_transform": 0x308AD8 - 0x308938, "moby_grid_move": 0x308938 - 0x308658,
           "grid_bits_free": 0x3085D8 - 0x308578, "mobys_in_sphere": 0x2D71E0 - 0x2D68B8}
@@ -468,7 +471,7 @@ for _n, _a, _anchor, _la in (
 # the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
 BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
            "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
-           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "camera_blend", "camera_orbit",
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "flight_frame_add", "camera_blend", "camera_orbit",
            "camera_trans_step", "camera_track", "camera_select_first",
            "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
            "camera_masks", "camera_ground_check", "camera_shake",
