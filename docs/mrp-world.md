@@ -737,6 +737,14 @@ to the plain program instead of the clipping one, and the ties' also when list b
 and the MRP's near plane, so they are drawn whole. `RAC2_MRP_WORLD_SIDES=0` (testing) puts the original's choice back; the
 checker then matches.
 
+**The engine-drawn ties sway as the original's** (2026-12-18): the ties' cull copies the wind to the scratchpad (0x3e00 the lean,
+the flutter, where the gusts lean; 0x3e10 how much of it comes and goes, the reach squared and its inverse, what the stiff take;
+0x3e20 the clock) and sways the classes whose flags ask (0x3618b0); `native::wind_seen` reads the same words as rac::scene::Wind
+for the frame (`src/native/world_draw.cpp`). The cull's sine table (0x3d00) is the negative one, so the flutter goes in turned;
+every instance's phase is 0 (the cull's a3 >> 9). Level 7 at 1280x720, the ties alone against the reference: at vsync 3600 31,244
+pixels differed (Grelbin's trees a few pixels apart), 12,340 now; levels 1 and 4 the same as before. Left: a strip of 3 columns
+at the left edge, in every level and frame, only while the engine draws the ties (not with RAC2_NATIVE_WORLD_KINDS=0).
+
 **Since 2026-12-17 the ties take the original's choice** (Anya's 2055218, rac2 #26): a tie whose box crosses any side goes
 to list b and its clipping program again; only list b full (64) still sends it to the plain program. The side-only shortcut below
 was the "world tearing" near the camera of #26 (on Anya's RTX 3060 at 4:3; not reproduced here). Checked: levels 1, 2 and 3 at

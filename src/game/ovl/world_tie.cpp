@@ -25,6 +25,7 @@
 #include "game/vu_promote.h"
 #include "game/ovl/world_pass.h"
 #include "native/world_adapter.h"
+#include "native/world_draw.h"
 #include <runtime/gs/gs_emu.h>
 
 #include <runtime/mrp/world_chain.h>
@@ -213,6 +214,7 @@ L_003612d0:;
     I_LQ(c, 3, 1, 16);  // 00361304 lq v1,0x10(at)
     I_SQ(c, 2, 31, 15872);  // 00361308 sq v0,0x3e00(ra)
     I_SQ(c, 3, 31, 15888);  // 0036130c sq v1,0x3e10(ra)
+    native::wind_seen(0x70000000u);  // (the wind as the sway below reads it, for the engine-drawn world: world_draw.h)
     I_LUI(c, 2, 0x4480u);  // 00361310 lui v0,0x4480
     c.set32(1, static_cast<int32_t>(hi(G.camera)));  // 00361314 lui at,0x1c
     I_ADDIU(c, 1, 1, lo(G.camera));  // 00361318 addiu at,at,-0x6c80
@@ -5311,6 +5313,7 @@ L_003612d0:;
     I_LQ(c, 3, 1, 16);  // 00361304 lq v1,0x10(at)
     I_SQ(c, 2, 31, 15872);  // 00361308 sq v0,0x3e00(ra)
     I_SQ(c, 3, 31, 15888);  // 0036130c sq v1,0x3e10(ra)
+    native::wind_seen(0x70000000u);  // (the wind as the sway below reads it, for the engine-drawn world: world_draw.h)
     I_LUI(c, 2, 0x4480u);  // 00361310 lui v0,0x4480
     c.set32(1, static_cast<int32_t>(hi(G.camera)));  // 00361314 lui at,0x1c
     I_ADDIU(c, 1, 1, lo(G.camera));  // 00361318 addiu at,at,-0x6c80

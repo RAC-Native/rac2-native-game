@@ -256,6 +256,7 @@ void tie_draw_end() {
         std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded\n",
                      static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size());
     }
+    wind_put(d.frame.id);
     world_frames().put(std::move(d.frame), d.level);
 }
 

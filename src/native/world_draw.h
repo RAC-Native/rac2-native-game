@@ -19,6 +19,10 @@ rac::level::WorldFrames& world_frames();
 std::vector<rac::gpu::ShaderBlob> scene_shaders();
 void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t);
 void scene_draw(uint32_t id, const rac::gs_gpu::SceneTarget& t);
+// The wind the ties' cull swayed them by (its scratchpad copy: world_tie_cull, L1 0x361300), taken by the game's frame `id` as the
+// level adapter hands it over, and given to the drawing of that frame
+void wind_seen(uint32_t spr);
+void wind_put(uint32_t id);
 
 }  // namespace rac2::native
 
