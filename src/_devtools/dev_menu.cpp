@@ -8,8 +8,8 @@
 #ifdef RAC2_HAVE_GAME
 #include "game/ovl/moby_draw.h"
 #include "host/game.h"
-#include <runtime/iop/snd989_iop.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/snd989_iop.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -508,7 +508,7 @@ void tab_audio() {
     ImGui::SliderFloat("Movie volume", &g_movie_volume, 0.0f, 2.0f);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A factor on the movies' sound (RAC2_MOVIE_VOLUME at the start). Not part of the original.");
     ImGui::Checkbox("Trace 989snd commands (stderr; RAC2_SND_TRACE)", &g_snd989_trace);
-    ImGui::Text("Sounds playing %d   SPU2 voices sounding %d", snd989_iop_active_sounds(), snd989_iop_live_voices());
+    ImGui::Text("Sounds playing %d", snd989_iop_active_sounds());
     ImGui::Text("The mirror (the audio thread's) %s, %d vsyncs queued", snd989_mirror_enabled() ? "on" : "off (no device)", snd989_mirror_queued());
     ImGui::SeparatorText("The game's sound slots (0x1886d0)");
     if (ImGui::BeginTable("slots", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 220))) {

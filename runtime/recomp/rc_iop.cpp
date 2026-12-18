@@ -4,7 +4,8 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
-#include <runtime/iop/snd989_iop.h>
+#include <rac/ps2/movie_hw.h>
+#include <rac/ps2/snd989_iop.h>
 #include <runtime/iop/stash_iop.h>
 #include <runtime/kernel/disc.h>
 #include <runtime/kernel/languages.h>
@@ -321,7 +322,17 @@ void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     if (!disc_is_open() && iso_path_for_disc != nullptr) disc_open(iso_path_for_disc);
     stash_iop_start();
     mc_start();
+    // the engine's 989snd (group iop, rac3's form): the SPU2's 48 voices, then its servers
+    snd989_set_voice_limit(48);
+    movie_hw_set_end_silent(true);  // (a block flagged 7 is silence: RAC2's movies)
     snd989_iop_start();
+    sif_rpc_register(0x00123456u, traced<snd989_cmd_server>("989snd"));
+    sif_rpc_register(0x00123457u, traced<snd989_loader_server>("989snd loader"));
 }
 
 }  // namespace rac2::rc
+
+namespace rac2 {
+// (what the engine's group iop asks of the game) the session's clock while online: none, the host's own
+int64_t iop_clock_net() { return 0; }
+}  // namespace rac2

@@ -24,7 +24,7 @@
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>

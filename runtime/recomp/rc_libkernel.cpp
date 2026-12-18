@@ -1,7 +1,7 @@
 // The replaced libkernel functions: see rc_libkernel.h. Addresses: SCUS-97268 v1.01 (tools/recomp/overrides.txt).
 #include <runtime/recomp/rc_libkernel.h>
 #include <runtime/recomp/rc_runtime.h>
-#include <runtime/iop/snd989_stream.h>
+#include <rac/ps2/iop_modules.h>
 #include <runtime/sif/sif_rpc.h>
 
 namespace rac2::rc {
@@ -45,8 +45,20 @@ void sif_call_rpc_fn(Ctx& c) {
 void sif_check_stat_rpc_fn(Ctx& c) { ret(c, sif_check_stat_rpc(arg(c, 0))); }
 
 // 0x11b500 InvalidDCache(start, end): the host has no cache, nothing to drop. The game reads an IOP status word
-// right after it (989snd's disc read, 0x133580): the read's time passing (snd989_stream_poll).
-void invalid_dcache_fn(Ctx& c) { snd989_stream_poll(arg(c, 0), arg(c, 1)); }
+// right after it (989snd's disc read, 0x133580): the read's time passing.
+void invalid_dcache_fn(Ctx& c) {
+    // (the engine's group iop: a read is done when the IOP's time moves on, iop_advance; the second poll of the game's wait)
+    (void)c;
+    static int polls = 0;
+    if (!iop_busy()) {
+        polls = 0;
+        return;
+    }
+    if (++polls >= 2) {
+        polls = 0;
+        iop_advance();
+    }
+}
 
 }  // namespace
 

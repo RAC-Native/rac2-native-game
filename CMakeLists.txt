@@ -40,8 +40,24 @@ endif()
 
 include(cmake/dependencies.cmake)
 
-# ---- third_party/ (THIRD_PARTY_NOTICES.md) ----
-add_subdirectory(third_party/989snd)
+# FFmpeg's libavcodec: the movies' MPEG-2 pictures (the engine's ps2 group movie: RAC_KNOB_MOVIE_DECODER 1 links the target
+# ffmpeg_avcodec, made here before the engine). Without it (RAC2_MOVIES=OFF) the movies are skipped.
+option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
+if(RAC2_MOVIES)
+    find_path(AVCODEC_INCLUDE_DIR libavcodec/avcodec.h)
+    find_library(AVCODEC_LIBRARY avcodec)
+    find_library(AVUTIL_LIBRARY avutil)
+    if(NOT AVCODEC_INCLUDE_DIR OR NOT AVCODEC_LIBRARY OR NOT AVUTIL_LIBRARY)
+        message(FATAL_ERROR "rac2: FFmpeg's libavcodec not found (the movies): install it (brew install ffmpeg; "
+                            "apt install libavcodec-dev), or configure with -DRAC2_MOVIES=OFF to skip the movies")
+    endif()
+    add_library(ffmpeg_avcodec INTERFACE)
+    target_include_directories(ffmpeg_avcodec SYSTEM INTERFACE ${AVCODEC_INCLUDE_DIR})
+    target_link_libraries(ffmpeg_avcodec INTERFACE ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
+    set(RAC_KNOB_MOVIE_DECODER 1)
+else()
+    set(RAC_KNOB_MOVIE_DECODER 0)
+endif()
 
 # ---- engine/: the shared engine rac-engine (docs/native.md), after the compile options so its targets get them ----
 set(RAC_GAME_ID 2)
@@ -52,7 +68,7 @@ set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision moby formats ui)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision moby formats ui sound)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)
 set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
 set(RAC_KNOB_PROFILER_GL 0)
 set(RAC_KNOB_PROFILER_TOOLS 1)
@@ -62,7 +78,7 @@ set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system sn
 set(RAC_KNOB_FIBERS 1)             # (the fibers: the recompiled game's EE threads, runtime/recomp/rc_kernel.cpp)
 # (the EE's memory, coroutine, timer and interpreter, the VUs' interpreter, XGKICK, UNPACK, the SIF and the GS's registers are the
 # engine's: engine docs/a5.md, shared-code.md)
-set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3)
+set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3 iop=rac3 movie=rac3)  # (iop, movie: 989snd and the movies, the engine's since 2026-12-18)
 set(RAC_KNOB_EE_INTERP 1)
 set(RAC_KNOB_VU_INTERP 1)
 set(RAC_KNOB_VU_FMAC_STALLS 1)     # (the VUs count cycles: rac/ps2/vu_stall.h)
@@ -143,7 +159,6 @@ target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
     runtime/kernel/disc.cpp
     runtime/kernel/languages.cpp
-    runtime/ipu/movie_hw.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/vu/vu0.cpp
@@ -166,27 +181,10 @@ add_library(rac2_runtime STATIC
     runtime/mrp/fx_native.cpp
     runtime/mrp/chain_2d.cpp
     runtime/mrp/d2_native.cpp
-    runtime/iop/snd989_iop.cpp
-    runtime/iop/snd989_stream.cpp
     runtime/iop/stash_iop.cpp
 )
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(rac2_runtime PUBLIC rac2_platform rac::ps2 rac2_profiler rac2_formats glm_headers sse2neon_headers opengoal_989snd)
-
-# FFmpeg's libavcodec: the movies' MPEG-2 video (runtime/ipu/movie_hw). Without it (RAC2_MOVIES=OFF) the movies are skipped.
-option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
-if(RAC2_MOVIES)
-    find_path(AVCODEC_INCLUDE_DIR libavcodec/avcodec.h)
-    find_library(AVCODEC_LIBRARY avcodec)
-    find_library(AVUTIL_LIBRARY avutil)
-    if(NOT AVCODEC_INCLUDE_DIR OR NOT AVCODEC_LIBRARY OR NOT AVUTIL_LIBRARY)
-        message(FATAL_ERROR "rac2: FFmpeg's libavcodec not found (the movies): install it (brew install ffmpeg; "
-                            "apt install libavcodec-dev), or configure with -DRAC2_MOVIES=OFF to skip the movies")
-    endif()
-    target_include_directories(rac2_runtime SYSTEM PRIVATE ${AVCODEC_INCLUDE_DIR})
-    target_link_libraries(rac2_runtime PUBLIC ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
-    target_compile_definitions(rac2_runtime PRIVATE RAC2_HAVE_AVCODEC)
-endif()
+target_link_libraries(rac2_runtime PUBLIC rac2_platform rac::ps2 rac2_profiler rac2_formats glm_headers sse2neon_headers rac::sound)
 
 # ---- the tools of the setup: identify and extract the disc ----
 add_executable(rac2-extract src/setup/extract_main.cpp)

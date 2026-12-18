@@ -3,7 +3,7 @@
 
 #include "game/image_table.h"
 
-#include <runtime/iop/snd989_iop.h>
+#include <rac/ps2/snd989_iop.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -108,12 +108,12 @@ void behav_trace_init() {
     put<uint32_t>(0);  // (flags)
     put<uint32_t>(0);  // (reserved)
     std::fwrite(g_out.data(), 1, g_out.size(), g_file);
-    snd989_set_trace_hook(on_sound);
+    snd989_set_command_hook(on_sound);
     std::fprintf(stderr, "[behav-trace] R2BT v%u into %s\n", kVersion, path);
 }
 
 void behav_trace_shutdown() {
-    snd989_set_trace_hook(nullptr);
+    snd989_set_command_hook(nullptr);
     if (g_file != nullptr) {
         std::fclose(g_file);
         g_file = nullptr;

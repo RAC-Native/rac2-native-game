@@ -31,9 +31,9 @@
 
 #include <rac/pad/dualsense.h>
 #include <runtime/kernel/languages.h>
-#include <runtime/iop/snd989_iop.h>
-#include <runtime/iop/snd989_stream.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/snd989_iop.h>
+#include <rac/ps2/snd989_stream.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 
@@ -244,11 +244,7 @@ private:
                 std::fprintf(stderr, "[audio] 600 vsyncs played: %d alone, %d dropped, %d with the device empty\n", st_alone_, st_dropped_, st_empty_);
                 st_n_ = st_alone_ = st_dropped_ = st_empty_ = 0;
             }
-            {  // a movie's sound (none: nothing), at the volume the IRX gives its voices (group 5's master volume)
-                float gl = 1.0f, gr = 1.0f;
-                snd989_movie_gain(gl, gr);
-                movie_hw_audio_mix(buf, 800, gl, gr);
-            }
+            // (a movie's sound: in the mirror's vsync already, the engine's group iop)
             SDL_PutAudioStreamData(stream_, buf, kVsyncBytes);
             if (dump_ != nullptr) std::fwrite(buf, kVsyncBytes, 1, dump_);
         }

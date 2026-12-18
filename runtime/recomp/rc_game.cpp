@@ -7,7 +7,7 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/gs/gs_emu.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/mrp/mrp_view.h>
 #include <runtime/kernel/ee_page_filter.h>
 #include <runtime/mrp/mark_cache.h>
