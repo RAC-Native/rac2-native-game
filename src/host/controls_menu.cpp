@@ -34,6 +34,7 @@ namespace rcl = rac::control;
 rcl::GameRows game_rows(bool dualsense) {
     rcl::GameRows g;
     g.dualsense = dualsense;
+    g.gadgets = true;  // (the Tractor Beam's Modern Gadgets row, #45)
     return g;
 }
 

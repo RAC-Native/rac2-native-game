@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -524,6 +525,69 @@ void take_weapon() {
     rc::register_override(image, addr, &weapon_update);
 }
 
+// The Tractor Beam with Modern Gadgets on (Anya's #45): the right stick up / down pushes and pulls what it holds, the game seeing the
+// stick level (its view stays level; left and right still turn it). Its moby's state (byte +0x20) is 3 while it holds, the moby held
+// in the hero's +1472 (0x18a3e0). What it holds keeps itself that far from him: Oozla's pillars (their update, level 1 0x3d2c88, hands
+// their vars +80 to 0x31ab20) keep the block's +52 in metres, 0 for 4.0 (0x31ab20's own). Written before the gadget's update, which
+// runs before the moby's own each frame; put back to 0 when it lets go, so the original's 4 m holds again.
+constexpr int kTractor = 46;
+constexpr uint8_t kTractorHolds = 3;
+constexpr uint32_t HERO_TRACTOR_HELD = 0x0018a3e0;
+constexpr float kTractorOwn = 4.0f, kTractorNear = 4.0f, kTractorFar = 8.0f, kTractorRate = 0.1f;  // (metres; a frame, stick all the way)
+struct Held {
+    const char* image;
+    uint32_t update, block;  // (the moby's update; the block, from its vars)
+};
+// (the code levels' images, as rc::overlay_name() gives them)
+constexpr Held kHeld[] = {{"level01", 0x003d2c88, 80}, {"level02", 0x004288a0, 80}};
+std::vector<Taken> g_gadgets;
+float g_tractor_stick = 0.0f;  // (the stick's up / down the game did not see: -1 .. 1, down positive)
+float g_tractor_far = kTractorOwn;
+uint32_t g_tractor_held = 0, g_tractor_block = 0;
+
+bool tractor_holds(const rcl::Settings& s) {
+    const uint32_t moby = lwu(WEAPON_MOBY);
+    return s.style == rcl::Style::kModern && s.gadget_modern && held_item() == kTractor && moby != 0 && lbu(moby + 0x20) == kTractorHolds;
+}
+
+uint32_t held_block(uint32_t held) {
+    const char* const image = rc::overlay_name();
+    if (held == 0 || image == nullptr) return 0;
+    for (const Held& h : kHeld)
+        if (std::strcmp(h.image, image) == 0 && lwu(held + 0x64) == h.update && lwu(held + 0x68) != 0) return lwu(held + 0x68) + h.block;
+    return 0;
+}
+
+void tractor_update(rc::Ctx& c) {
+    const uint32_t moby = c.r32(4), addr = lwu(moby + 0x64);
+    const char* const image = rc::overlay_name();
+    rc::Fn original = nullptr;
+    for (const Taken& t : g_gadgets)
+        if (t.addr == addr && t.image == image) original = t.original;
+    const uint32_t held = moby == lwu(WEAPON_MOBY) && tractor_holds(settings()) ? lwu(HERO_TRACTOR_HELD) : 0;
+    if (held != g_tractor_held) {
+        if (g_tractor_block != 0) swc1(g_tractor_block + 52, 0.0f);
+        g_tractor_held = held;
+        g_tractor_block = held_block(held);
+        g_tractor_far = kTractorOwn;
+    }
+    if (g_tractor_block != 0) {
+        g_tractor_far = std::clamp(g_tractor_far - g_tractor_stick * kTractorRate, kTractorNear, kTractorFar);  // (up pushes)
+        swc1(g_tractor_block + 52, g_tractor_far);
+    }
+    original(c);
+}
+
+void take_tractor() {
+    const uint32_t moby = lwu(WEAPON_MOBY), addr = moby != 0 ? lwu(moby + 0x64) : 0;
+    const char* const image = rc::overlay_name();
+    if (addr == 0 || image == nullptr) return;
+    for (const Taken& t : g_gadgets)
+        if (t.addr == addr && t.image == image) return;
+    g_gadgets.push_back({image, addr, rc::lookup(addr)});
+    rc::register_override(image, addr, &tractor_update);
+}
+
 rc::PadState pad_filter(const rc::PadState& in, void*) {
     const rcl::Settings& s = settings();
     if (s.style != rcl::Style::kModern) {
@@ -544,6 +608,9 @@ rc::PadState pad_filter(const rc::PadState& in, void*) {
     g_want = now ? r.aim : (in.buttons & rc::kPadL2) != 0;
     rc::PadState out = in;
     out.buttons = static_cast<uint16_t>(r.held);
+    const bool beam = t != nullptr && lw(t->g.game_mode) == 0 && tractor_holds(s);  // (not `now`: the beam is no weapon's aim)
+    g_tractor_stick = beam ? static_cast<float>(static_cast<int>(in.ry) - 0x80) / 127.0f : 0.0f;
+    if (beam) out.ry = 0x80;
     return out;
 }
 
@@ -596,6 +663,7 @@ void control_style_view() {
     }
     g_frame_vsync = rc::kernel_vsyncs();
     const bool modern = s.style == rcl::Style::kModern;
+    if (modern && s.gadget_modern && held_item() == kTractor) take_tractor();
     if (modern) swing_step();
     else g_swing = Swing::kNone;
     const char* const why = modern ? why_not(s) : "the style turned off";
