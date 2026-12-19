@@ -40,12 +40,14 @@ namespace rac2::rc {
 
 enum class Section { Controller, Style, Buttons, Mouse, Feedback, Count };
 struct MenuPage;
+enum class Action { Change, Open, Bind, Detect, Reset, Confirm, Tab, Toggle, Volume };
 struct PauseRow {
     const MenuPage* source;
     int index;
     std::string name, value, help;
     std::string note = {};  // said in the help's place (a binding swapped, the defaults restored), in English
     bool second_tab = false;
+    Action action = Action::Change;
 };
 
 struct MenuPage {

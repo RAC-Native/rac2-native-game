@@ -25,6 +25,7 @@
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include <runtime/recomp/rc_menu_screen.h>
 #include "host/progress.h"
 #include "host/menu_mouse.h"
 #include "render/gs_renderer.h"
@@ -888,6 +889,7 @@ int run(const Options& opt) {
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
+            rc::MenuPicture menu_picture;
             MenuMouse menu_mouse;  // (the mouse in the game's menus: docs/menu-mouse.md)
             std::vector<std::uint32_t> picture;
             int pw = 0, ph = 0;
@@ -1160,9 +1162,10 @@ int run(const Options& opt) {
                 phase.to(prof::kPicture);
 #ifdef RAC2_HAVE_GAME
                 if (game) {
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window, &ww, &wh);
                     if (gpu_gs) {  // (the window's picture box times the Render Resolution: the MRP's frame is drawn at its size)
-                        int ww = 0, wh = 0;
-                        if (SDL_GetWindowSizeInPixels(window, &ww, &wh) && ww > 0 && wh > 0) {
+                        if (ww > 0 && wh > 0) {
                             const bool wide = static_cast<float>(ww) / static_cast<float>(wh) > aspect;
                             const float bw = wide ? static_cast<float>(wh) * aspect : static_cast<float>(ww);
                             const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
@@ -1185,6 +1188,7 @@ int run(const Options& opt) {
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
+                    else if (const auto* menu = menu_picture.get(ww, wh)) renderer->draw_picture(menu, ww, wh, float(ww) / wh);
                     else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
                     phase.to(prof::kPresent);

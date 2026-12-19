@@ -1,0 +1,114 @@
+// A replacement picture for the full-screen menus. The game thread publishes
+// text in the game's encoding. The window thread never reads the EE.
+#pragma once
+
+#include <runtime/recomp/rc_menu.h>
+
+#include <array>
+#include <cstdint>
+#include <memory>
+
+namespace rac2::rc {
+
+enum class Icon {
+    Save,
+    Load,
+    Pad,
+    Av,
+    Display,
+    Cube,
+    Speaker,
+    Globe,
+    Sliders,
+    Exit,
+    Aim,
+    Camera,
+    Buttons,
+    Mouse,
+    Pulse,
+    Eye,
+    Person,
+    Strafe,
+    Modern,
+    Expand,
+    Stick,
+    Dpad,
+    Play,
+    Previous,
+    Next,
+    Key,
+    Missions,
+    Weapon,
+    Bag,
+    Tools,
+    Help,
+    Star
+};
+
+struct MenuLine {
+    std::string name, value;
+    Icon icon;
+    Action action = Action::Open;
+    bool enabled = true;
+    bool operator==(const MenuLine&) const = default;
+};
+
+struct MenuFont {
+    struct Metric {
+        uint8_t x, y;
+        int8_t offset, advance;
+    };
+    std::array<Metric, 256> metrics{};
+    std::array<uint32_t, 256 * 128> pixels{};
+};
+
+struct MenuView {
+    std::shared_ptr<const MenuFont> font;
+    std::string title, path, help;
+    std::vector<MenuLine> lines, guide;
+    int selected = 0, top = 0, count = 0, offset = 0;
+    int language = 0, hud = 0;
+    uint32_t content = 0, scene = 0, owner = 0;
+    bool front = false, tabs = false, second = false, confirm = false;
+    bool operator==(const MenuView&) const = default;
+};
+
+struct MenuLayout {
+    float width, left, right, y, pitch;
+    MenuLayout(const MenuView& view, float aspect);
+    float field(const MenuView& view, const MenuLine& row) const;
+    float row_end(const MenuView& view) const;
+};
+
+// Set by the existing menu-frame hook. Valid for this image only.
+struct MenuTables {
+    uint32_t strings, metrics, textures, bank;
+};
+extern MenuTables menu_tables;
+void menu_presentation(bool enabled, int hud);
+bool menu_hd();
+float menu_aspect();
+bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& view);
+std::string menu_encode(const std::string& s);
+std::string menu_translate(const std::string& s);
+std::string menu_string_at(uint32_t address);
+std::string menu_label(uint32_t id);
+std::string menu_list_help(uint32_t list, int index);
+bool menu_prepare(MenuView& view);
+void menu_publish(MenuView view);
+void menu_hide();
+void menu_tick();
+
+// One consumer per executable. In headless mode the same picture is
+// available to the capture harness.
+class MenuPicture {
+    std::shared_ptr<const MenuView> last_;
+    std::vector<uint32_t> pixels_;
+    std::shared_ptr<const struct MenuContent> content_;
+    int width_ = 0, height_ = 0;
+
+  public:
+    const uint32_t* get(int width, int height);
+};
+
+} // namespace rac2::rc

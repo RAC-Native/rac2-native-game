@@ -1,5 +1,6 @@
 // The mouse in the game's own menus: see rc_menu_pointer.h and docs/menu-mouse.md.
 #include <runtime/recomp/rc_menu_pointer.h>
+#include "rc_menu_screen.h"
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -116,7 +117,8 @@ constexpr uint32_t kRing = 0x80000000u;
 
 rac::ui::Pointer g_pointer;
 std::atomic<int64_t> g_seen{-1000000};  // when a menu last ran (ms)
-std::atomic<bool> g_over{false};
+std::atomic<bool> g_over{false}, g_full{false};
+std::atomic<bool> g_content{false};
 std::atomic<float> g_height{416.0f};
 rac::ui::Menu g_menu;
 uint32_t g_page = 0;
@@ -344,7 +346,7 @@ void add_items(Shown& s) {
     std::vector<MenuRowBox> rows;
     if (menu_rows(s.state, rows, s.row)) {
         s.rows = true;
-        for (const MenuRowBox& r : rows) add(s.page, r.index, r.box, r.action, r.action != 0 ? Item::Kind::kButton : Item::Kind::kChoice);
+        for (const MenuRowBox& r : rows) add(s.page, r.index, r.box, r.action, (r.action == kL1 || r.action == kR1) ? Item::Kind::kButton : Item::Kind::kChoice);
         return;
     }
     if (on_map(s)) return add_map(s);
@@ -380,6 +382,160 @@ Choice chosen(const Shown& s) {
     else if (s.part == kPause) c.index = s32(s.at + 0x43c);
     else if (s.part != 0) c.index = s32(s.at + 0x2a8);
     return c;
+}
+
+bool present(const Shown& s) {
+    g_content = false;
+    static uint32_t category = 0;
+    static std::string category_title, choice;
+    MenuView v;
+    v.owner = s.state;
+    v.selected = chosen(s).index;
+    if (!menu_options_view(s.state, s.list ? r32(s.list + 0x58) : 0, v.selected, v)) {
+        if (s.part == kPause) {
+            v.title = menu_translate("Pause");
+            constexpr Icon icons[] = {Icon::Weapon, Icon::Bag, Icon::Dpad, Icon::Star, Icon::Help, Icon::Sliders, Icon::Tools, Icon::Missions};
+            const int count = std::clamp(s32(s.at + 0x444), 0, r32(s.at + 0x448) ? 8 : 7);
+            for (int i = 0; i < count; ++i) {
+                auto name = menu_string_at(r32(s.at + 0x218 + 0x48 * i + 0x40));
+                if (name.empty()) return false;
+                v.lines.push_back({name, {}, icons[i], Action::Open, r32(s.at + 0x418 + 4 * i) != 0});
+            }
+            v.help = menu_translate("Select a category.");
+        } else if (s.part == kCamera || s.part == kSound || s.part == kCentred || s.part == kCentred2) {
+            v.path = menu_label(0x2d92) + " >";
+            v.title = menu_string_at(r32(s.at + 0x1e0));
+            if (s.part == kCamera) {
+                v.help = menu_label(0x2dab);
+                for (int i = 0; i < 2; ++i)
+                    v.lines.push_back({menu_label(0x2de2 - i), menu_label(r32(0x1a7ba4 + 4 * i) ? 0x2de3 : 0x2de4), Icon::Camera, Action::Toggle});
+                v.lines.push_back({menu_label(0x2f18), menu_label(0x2f17 - std::min(2u, r32(0x1a7bac))), Icon::Sliders, Action::Toggle});
+            } else if (s.part == kSound) {
+                v.help = menu_label(0x2daa);
+                for (int i = 0; i < 2; ++i) {
+                    auto volume = std::to_string((r32(kVolumes[i]) * 100 + 512) / 1024) + " / 100";
+                    v.lines.push_back({menu_label(0x2f0f + i), volume, Icon::Speaker, Action::Volume});
+                }
+                v.lines.push_back({menu_label(0x2f11), menu_label(0x2f12 + (r32(0x1a7b98) != 0)), Icon::Av, Action::Toggle});
+            } else {
+                const bool pad = s.part == kCentred;
+                if (pad) v.title = menu_translate("Classic pad");
+                v.help = pad ? menu_translate("Vibration and Quick Select pause.") : menu_label(0x2da6);
+                auto value = [](uint32_t a) { return menu_label(rd<uint8_t>(a) ? 0x2dc6 : 0x2dc7); };
+                v.lines.push_back(
+                    {menu_label(pad ? 0x2d9a : 0x2ddf), value(pad ? 0x1a7bb2 : 0x1a7b95), pad ? Icon::Pulse : Icon::Help, Action::Toggle});
+                v.lines.push_back(
+                    {menu_label(pad ? 0x31e3 : 0x2dde), value(pad ? 0x1a7bb3 : 0x1a7b94), pad ? Icon::Dpad : Icon::Speaker, Action::Toggle});
+            }
+        } else if (s.list && !on_map(s)) {
+            v.front = s.part == kTitle || s.part == kTitleList;
+            v.title = v.front ? menu_translate("Main menu") : menu_string_at(r32(s.at + 0x210));
+            if (v.title.empty()) return false;
+            if (s.part == kOptions) v.help = menu_list_help(r32(s.at + 0x2fc), v.selected);
+            if (v.help.empty()) v.help = menu_translate("Select a category.");
+            const auto list = r32(s.list + 0x58);
+            for (int i = 0; i < std::clamp(s32(s.list + 0xb0), 0, 8); ++i) {
+                auto id = r32(list + 0x14 * i + 4);
+                auto name = menu_label(id);
+                if (name.empty()) return false;
+                Icon icon = Icon::Play;
+                switch (id) {
+                case 0x2d92:
+                case 0x2d56:
+                    icon = Icon::Sliders;
+                    break;
+                case 0x2d95:
+                    icon = Icon::Load;
+                    break;
+                case 0x31c6:
+                    icon = Icon::Bag;
+                    break;
+                case 0x2d61:
+                    icon = Icon::Pad;
+                    break;
+                case 0x2d51:
+                    icon = Icon::Weapon;
+                    break;
+                case 0x2d52:
+                    icon = Icon::Tools;
+                    break;
+                case 0x2e12:
+                    icon = Icon::Key;
+                    break;
+                case 0x2e10:
+                    icon = Icon::Star;
+                    break;
+                case 0x2e21:
+                    icon = Icon::Help;
+                    break;
+                }
+                v.lines.push_back({name, {}, icon, Action::Open, r32(s.list + 0x5c + 4 * i) != 0});
+                if (s.part == kOptions && i == v.selected) {
+                    category = s.page;
+                    category_title = v.title;
+                    choice = name;
+                }
+            }
+        } else if ((category && r32(s.page + 0xe0) == category) || s.grid || s.kind == kSave || s.kind == kLoad || s.kind == kNew ||
+                   s.kind == kYesNo || s.kind == kMissions || s.kind == kShip || s.kind == kList || s.kind == kListMain) {
+            uint32_t title = 0x2d92;
+            if (s.part == kWeapons) title = 0x2d51;
+            if (s.part == kGadgets) title = 0x2d52;
+            if (s.part == kQuickSelect) title = 0x2d53;
+            if (s.part == kItems) title = 0x2d54;
+            if (s.kind == kSave) title = 0x2d9e;
+            if (s.kind == kLoad) title = 0x2d9d;
+            if (s.kind == kNew) title = 0x2d9f;
+            if (s.kind == kList || s.kind == kListMain) title = 0x2db3;
+            if (s.kind == kMissions) title = 0x2dc5;
+            if (s.kind == kShip) title = 0x2d65;
+            if (on_map(s)) title = 0x2d60;
+            v.title = menu_label(title);
+            if (category && r32(s.page + 0xe0) == category) {
+                v.path = category_title + " >";
+                v.title = choice;
+            }
+            v.content = s.page;
+            v.selected = 0;
+            v.lines.push_back({v.title, {}, Icon::Tools});
+            if (!menu_prepare(v)) return false;
+            g_content = true;
+            menu_publish(std::move(v));
+            return true;
+        } else
+            return false;
+        v.count = int(v.lines.size());
+    }
+    if (v.selected < 0 || v.selected >= int(v.lines.size())) return false;
+
+    // Hit testing uses exactly the drawing's layout and its visible rows.
+    if (!menu_prepare(v)) return false;
+    const MenuLayout l(v, menu_aspect());
+    const uint32_t owner = s.rows ? s.page : s.focused;
+    const float w = l.right - l.left;
+    g_menu.clear();
+    if (v.tabs) {
+        const float span = (w - 106) * .5f;
+        add(owner, 0, {l.left + 53, 102, span, 53}, v.second ? kL1 : 0, Item::Kind::kButton);
+        add(owner, 0, {l.left + 53 + span, 102, span, 53}, v.second ? 0 : kR1, Item::Kind::kButton);
+    }
+    const int first = std::max(v.top, int(v.tabs));
+    for (int i = first; i < std::min(first + 8, int(v.lines.size())); ++i) {
+        if (!v.lines[i].enabled) continue;
+        const float y = l.y + (i - first) * l.pitch;
+        const auto action = v.lines[i].action;
+        if (action == Action::Volume) {
+            add(owner, i, {l.left + 13, y, w - 26, l.pitch}, 0, Item::Kind::kSlider, {l.left + w * .55f, y, w * .45f - 26, l.pitch});
+        } else if (action == Action::Change || action == Action::Detect || action == Action::Confirm) {
+            const float edge = l.row_end(v), field = l.field(v, v.lines[i]), mid = edge - 10 - field * .5f;
+            add(owner, i, {l.left + 13, y, w - 26, l.pitch});
+            add(owner, i, {mid - field * .5f, y, field * .5f, l.pitch}, kLeft);
+            add(owner, i, {mid, y, edge - mid, l.pitch}, kRight);
+        } else
+            add(owner, i, {l.left + 13, y, w - 26, l.pitch});
+    }
+    menu_publish(std::move(v));
+    return true;
 }
 
 // the widgets the pad can go to from `from`: an old list's links above and below
@@ -456,7 +612,7 @@ void log_items(const Shown& s) {
     log_boxes();
 }
 
-// (testing) RAC2_SIM_POINTER=<v>:<x>,<y>[l|r|u|d|p|o];...: from vsync v on, once, the pointer is at x, y of the 512 x 416 screen,
+// (testing) RAC2_SIM_POINTER=<v>:<x>,<y>[l|r|u|d|p|o];...: from vsync v on, once, the pointer is at x, y in menu coordinates,
 // or with @<k> / #<k> at the middle of the page's k-th item / button; l clicks, r right-clicks, u / d turn the wheel, p
 // presses the left button and o lets it go
 void simulate() {
@@ -467,6 +623,11 @@ void simulate() {
     rac::ui::Mapping m;
     m.view = {0.0f, 0.0f, kWidth, g_height.load(std::memory_order_relaxed)};
     m.canvas_w = kWidth, m.canvas_h = g_height.load(std::memory_order_relaxed);
+    if (g_full.load() && !g_content.load()) {
+        m.canvas_w = std::max(640.f, 540 * menu_aspect());
+        m.canvas_h = 540;
+        m.view = {0, 0, m.canvas_w, m.canvas_h};
+    }
     g_pointer.set_mapping(m);
     g_pointer.set_active(true);
     unsigned long long at = 0;
@@ -546,6 +707,21 @@ bool menu_pointer_open() { return now_ms() - g_seen.load(std::memory_order_relax
 bool menu_pointer_over() { return g_over.load(std::memory_order_relaxed); }
 rac::ui::Mapping menu_pointer_mapping(float w, float h, float picture_aspect, float view_aspect) {
     rac::ui::Mapping m;
+    if (g_full.load() && h > 0) {
+        if (g_content.load()) {
+            const float bh = h * 396 / 540, bw = std::min(w, bh * 4 / 3);
+            m.view = {(w - bw) / 2, h * 101 / 540, bw, bh};
+            m.canvas_w = kWidth;
+            m.canvas_h = g_height.load();
+            m.xscale = 1;
+            return m;
+        }
+        m.view = {0, 0, w, h};
+        m.canvas_w = std::max(640.f, 540 * w / h);
+        m.canvas_h = 540;
+        m.xscale = 1;
+        return m;
+    }
     const bool wide = h > 0.0f && w / h > picture_aspect;
     const float bw = wide ? h * picture_aspect : w, bh = wide ? h : w / picture_aspect;
     m.view = {(w - bw) * 0.5f, (h - bh) * 0.5f, bw, bh};
@@ -554,9 +730,14 @@ rac::ui::Mapping menu_pointer_mapping(float w, float h, float picture_aspect, fl
     return m;
 }
 
-void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const uint32_t* updates) {
+void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const uint32_t* updates, const uint32_t* tables) {
+    if (tables) menu_tables = {tables[0], tables[1], tables[2], tables[3]};
     const uint32_t phase = r32(state + kPhase);
-    if (phase < 1 || phase > 4) return;
+    if (phase < 1 || phase > 4 || !menu_hd()) {
+        g_full = false;
+        menu_hide();
+        if (phase < 1 || phase > 4) return;
+    }
     const rac::ui::PointerFrame p = take_frame();
     Shown s;
     s.update = updates;
@@ -572,7 +753,21 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         g_over.store(false, std::memory_order_relaxed);
         return;
     }
-    if (!p.awake && !log_on()) {
+    // Consume a child page's Back before the game's page dispatcher sees it.
+    auto back = [&] {
+        const auto pressed = r32(kPressed) | r32(kRepeated);
+        if ((pressed & kTriangle) && !(pressed & 0x800) && menu_back(state)) {
+            for (const auto a : {kPressed, kRepeated})
+                w32(a, r32(a) & ~kTriangle);
+            Ctx n = c;
+            n.set32(4, 2);
+            n.set32(5, 0);
+            n.set32(6, 0);
+            call(n, snd);
+        }
+    };
+    if (!p.awake && !log_on() && !menu_hd()) {
+        back();
         g_menu.step(p, {});
         g_over.store(false, std::memory_order_relaxed);
         return;
@@ -588,6 +783,8 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     for (const GridPart& g : kGridParts)
         if (s.part != 0 && g.part == s.part) s.grid = &g;
     add_items(s);
+    g_full = menu_hd() && present(s);
+    if (!g_full) menu_hide();
     log_items(s);
 
     // a page with nothing to point at (a picture, a text to be left, an option with one answer): a click anywhere is cross
@@ -620,6 +817,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         else bits |= step.item.action != 0 ? step.item.action : kCross;
     }
     press(bits | map_moves(s));
+    back();
 }
 
 // (hooks of the ship's list's draw: s1 the widget, s6 the entry, its text's place at sp + 8)
@@ -636,6 +834,8 @@ void menu_row_out(Ctx& c) {
 }
 
 void vendor_pointer(uint32_t st) {
+    g_full = false;
+    menu_hide();
     const rac::ui::PointerFrame p = take_frame();
     if (st != g_page) {  // (just opened)
         g_page = st;

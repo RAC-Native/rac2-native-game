@@ -2,6 +2,7 @@
 // 9883cd7, native/1.0 8502200: runtime/gs/gs_emu.cpp), its game parts as they were there, the replica's now the engine's.
 #include <runtime/vu/vu1.h>
 #include <runtime/gs/gs_emu.h>
+#include "menu_observer.h"
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/fx_native.h>
 #include <runtime/mrp/sky_native.h>
@@ -108,6 +109,9 @@ Gs& gs_global() {
     static Gs gs;
     return gs;
 }
+
+static MenuObserver menu_observer = nullptr;
+void set_menu_observer(MenuObserver observer) { menu_observer = observer; }
 
 // a kicked primitive (the replica's, its state, vertices and textures made): the 2D's rules, its marks (false: not drawn now)
 bool Gs::kick(Primitive& p) {
@@ -282,6 +286,9 @@ const bool g_fx_stats_on = std::getenv("RAC2_MRP_FX_STATS") != nullptr;
 }  // namespace
 
 void Gs::squeeze_2d(Primitive& p) {
+    // The full menu and its small preview render target.
+    const auto target = p.st.frame & 0x3f01ff;
+    if ((target == 0x800f4 || target == 0x401df) && menu_observer) menu_observer(p);
     if (g_fx_stats_on && fx_now_ < mrp::kFxKinds) {
         FxStat& st = g_fx_stats[fx_now_];
         ++st.prims;

@@ -14,6 +14,15 @@ int language() {
 
 using Words = const char* [5];
 constexpr Words labels[] = {
+    {"Pause", "Pause", "Pause", "Pausa", "Pausa"},
+    {"Main menu", "Menu principal", "Hauptmenü", "Menú principal", "Menu principale"},
+    {"Select a category.", "Choisis une catégorie.", "Kategorie wählen.", "Elige una categoría.", "Scegli una categoria."},
+    {"Use L1 and R1 to switch control styles.", "L1 et R1 changent le style de jeu.", "Mit L1 und R1 den Steuerungsstil wechseln.", "Cambia de estilo con L1 y R1.", "Usa L1 e R1 per cambiare stile di controllo."},
+    {"Pick a controller.", "Choisis une manette.", "Controller wählen.", "Elige un mando.", "Scegli il controller da usare."},
+    {"Switch vibration on or off.", "Active ou coupe les vibrations.", "Vibration ein- oder ausschalten.", "Activa o desactiva la vibración.", "Attiva o disattiva la vibrazione."},
+    {"HD Menus", "Menus HD", "HD-Menüs", "Menús HD", "Menu HD"},
+    {"Confirm reset?", "Confirmer ?", "Zurücksetzen?", "¿Confirmar?", "Confermi?"},
+    {"Cross again to reset. Triangle cancels.", "Croix pour réinitialiser. Triangle annule.", "Kreuz zum Zurücksetzen. Dreieck bricht ab.", "Equis para restablecer. Triángulo cancela.", "Di nuovo Croce per ripristinare. Triangolo annulla."},
     {"Display", "Affichage", "Anzeige", "Pantalla", "Schermo"},
     {"Graphics", "Graphismes", "Grafik", "Gráficos", "Grafica"},
     {"Controls", "Commandes", "Steuerung", "Controles", "Controlli"},
@@ -29,7 +38,6 @@ constexpr Words labels[] = {
     {"Buttons", "Touches", "Tasten", "Botones", "Tasti"},
     {"Mouse", "Souris", "Maus", "Ratón", "Mouse"},
     {"Feedback", "Vibrations", "Vibration", "Vibración", "Vibrazione"},
-    {"Section", "Section", "Bereich", "Sección", "Sezione"},
     {"Monitor", "Moniteur", "Monitor", "Monitor", "Monitor"},
     {"Window Size", "Taille de la fenêtre", "Fenstergröße", "Tamaño de ventana", "Dimensioni finestra"},
     {"Frame Rate Cap", "Limite d'images/s", "Bildratenlimit", "Límite de FPS", "Limite FPS"},
@@ -129,7 +137,7 @@ constexpr Words labels[] = {
 };
 
 // First six match GraphicsMenu::attach order.
-enum HintId { ChangeSection = 6, Assign, Adjust, NextLoad, Restart, Detect, Reset, ChooseDevice, Enhance, Strength };
+enum HintId { Assign = 6, Adjust, NextLoad, Restart, Detect, Reset, ChooseDevice, Enhance, Strength };
 constexpr Words hints[] = {
     {"Screen, image size and frame rate.", "Écran, taille et fréquence d'image.", "Bildschirm, Bildgröße und Bildrate.", "Pantalla, tamaño y FPS.", "Schermo, dimensioni e frequenza."},
     {"Choose original or enhanced graphics.", "Graphismes d'origine ou améliorés.", "Originale oder erweiterte Grafik.", "Gráficos originales o mejorados.", "Grafica originale o migliorata."},
@@ -137,13 +145,12 @@ constexpr Words hints[] = {
     {"Choose text and voice languages.", "Langue des textes et des voix.", "Text und Sprachausgabe wählen.", "Idioma del texto y las voces.", "Lingua dei testi e delle voci."},
     {"Scenes, quick select and game speed.", "Scènes, sélection rapide et vitesse.", "Videos, Schnellwahl und Spieltempo.", "Escenas, selección rápida y velocidad.", "Filmati, scelta rapida e velocità."},
     {"Unsaved progress will be lost.", "Progression non sauvegardée perdue.", "Ungespeicherte Daten gehen verloren.", "Perderás el progreso sin guardar.", "Perderai i progressi non salvati."},
-    {"Left / right to change section.", "Gauche / droite pour changer de section.", "Bereich mit Links / Rechts wechseln.", "Izquierda / derecha cambia de sección.", "Sinistra / destra cambia sezione."},
     {"Cross to assign a new input.", "Croix pour changer de touche.", "Kreuz für neue Belegung.", "Equis para cambiar la asignación.", "Croce per assegnare un nuovo tasto."},
     {"Left / right to change the value.", "Gauche / droite pour modifier.", "Mit Links / Rechts ändern.", "Izquierda / derecha para cambiar.", "Sinistra / destra cambia il valore."},
     {"Text changes at the next load.", "Texte au prochain chargement.", "Text beim nächsten Laden.", "Texto en la próxima carga.", "Testi dal prossimo caricamento."},
     {"Changes apply on restart.", "Au prochain démarrage.", "Wirksam nach dem Neustart.", "Se aplica al reiniciar.", "Si applica al riavvio."},
     {"Cross to detect a controller.", "Croix pour détecter la manette.", "Kreuz zur Controllerwahl.", "Equis para detectar el mando.", "Croce per rilevare il controller."},
-    {"Cross resets this device only.", "Croix réinitialise ce périphérique.", "Kreuz setzt dieses Gerät zurück.", "Equis restablece este dispositivo.", "Croce ripristina questo dispositivo."},
+    {"Press Cross twice to reset this device.", "Deux fois Croix pour réinitialiser.", "Zweimal Kreuz zum Zurücksetzen.", "Pulsa Equis dos veces para restablecer.", "Premi due volte Croce per ripristinare questo dispositivo."},
     {"Choose which bindings to edit.", "Choisis les commandes à modifier.", "Belegung zum Bearbeiten wählen.", "Elige los controles que vas a editar.", "Scegli i comandi da configurare."},
     {"Enable enhancements to see presets.", "Active les effets pour voir les profils.", "Erweitert zeigt die Profile an.", "Activa las mejoras para ver perfiles.", "Attiva le migliorie per i profili."},
     {"Left / right for vibration strength.", "Gauche / droite règle les vibrations.", "Links / Rechts für Vibrationsstärke.", "Izquierda / derecha ajusta vibración.", "Sinistra / destra regola la vibrazione."},
@@ -151,6 +158,11 @@ constexpr Words hints[] = {
 
 struct Hint { const char* key; Words text; };
 constexpr Hint details[] = {
+    {"HD Menus", {"Switch between full-screen and classic menus.", "Menus plein écran ou classiques.", "Vollbildmenüs oder klassische Menüs.", "Menús a pantalla completa o clásicos.", "Passa dai menu a schermo intero a quelli classici."}},
+    {"Style", {"Use L1 and R1 to switch control styles.", "L1 et R1 changent le style de jeu.", "Mit L1 und R1 den Steuerungsstil wechseln.", "Cambia de estilo con L1 y R1.", "Usa L1 e R1 per cambiare stile di controllo."}},
+    {"Buttons", {"Assign keys, mouse and gamepad buttons.", "Associe les touches et les boutons.", "Tasten und Gamepad neu belegen.", "Asigna teclas y botones.", "Assegna i tasti di tastiera, mouse e controller."}},
+    {"Mouse", {"Adjust aim and movement sensitivity.", "Règle la sensibilité et la visée.", "Empfindlichkeit und Zielverhalten einstellen.", "Ajusta la sensibilidad y la puntería.", "Regola la sensibilità di mira e movimento."}},
+    {"Feedback", {"Set controller feedback.", "Règle les vibrations.", "Controller-Vibration einstellen.", "Ajusta la vibración del mando.", "Regola la vibrazione del controller."}},
     {"Display", {"Window or full screen.", "Fenêtre ou plein écran.", "Fenster oder Vollbild.", "Ventana o pantalla completa.", "Finestra o schermo intero."}},
     {"Monitor", {"Choose a screen for the game.", "Choisis un écran pour le jeu.", "Bildschirm für das Spiel wählen.", "Elige la pantalla de juego.", "Scegli lo schermo di gioco."}},
     {"Window Size", {"Set the size in windowed mode.", "Taille en mode fenêtre.", "Größe im Fenstermodus.", "Tamaño en modo ventana.", "Dimensioni in modalità finestra."}},
@@ -208,7 +220,7 @@ void localize(PauseRow& line) {
     if (!line.help.empty()) return; // Engine style rows already use the selected language.
     const std::string& key = line.name;
     int hint = Adjust;
-    if (!line.source) hint = ChangeSection;
+    if (!line.source) hint = Detect;
     else if (key == "Device") hint = ChooseDevice;
     else if (key == "Reset to Defaults") hint = Reset;
     else if (key == "Controller") hint = Detect;
@@ -228,7 +240,7 @@ void localize(PauseRow& line) {
     } else line.name = tr(key);
     line.value = tr(line.value);
     if (!line.note.empty()) line.help = tr(line.note);
-    if (!line.source) line.value = "< " + line.value + " >";
+    if (!line.source && line.index == 0) line.help = tr("Pick a controller.");
 }
 
 }  // namespace

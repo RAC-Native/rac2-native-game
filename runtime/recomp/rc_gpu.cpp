@@ -27,6 +27,8 @@
 #include "rac_game/prof.h"
 #include <rac/profiler/stall_dump.h>
 
+#include "rc_menu_content.h"
+#include <runtime/gs/menu_observer.h>
 #include <algorithm>
 #if defined(__aarch64__) || defined(__arm64__)
 #include <sse2neon.h>  // (_mm_pause)
@@ -2038,6 +2040,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
                              static_cast<unsigned long long>(g_wchain_regs_seen[0]));
         }
         gs.squeeze_frame();
+        menu_content_end();
         mrp::chain_2d_vsync(gs);
         gs::Pcrtc c;
         std::memcpy(&c, d, sizeof c);
@@ -2960,6 +2963,7 @@ void gpu_install() {
     if (std::getenv("RAC2_RACE_CHECK") != nullptr) gs::g_race_check = race_check;
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
+    gs::set_menu_observer(menu_content_draw);
     gs.set_primitive_sink([&gs](gs::Primitive& p) {
         g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
         if (mrp::world_state_check() != 0) world_check_prim(p);
@@ -2992,6 +2996,7 @@ void gpu_install() {
             std::fprintf(stderr, "\n");
         }
         if (edge_line(p)) return;
+        if (menu_scene_request.load(std::memory_order_relaxed)) menu_scene_capture(gs, p);
         if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
             upload_bytes_handed();
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
@@ -3210,6 +3215,8 @@ void pass_report() {
 
 void gpu_stop() {
     g_gs_thread.stop();
+    gs::set_menu_observer(nullptr);
+    menu_content_stop();
     mrp::g_tie_sink = nullptr;
     mrp::g_particle_sink = nullptr;
     mrp::g_tfrag_sink = nullptr;
@@ -3246,7 +3253,10 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::world_chain_vsync();
     mrp::fx_vsync();
     mrp::d2_vsync();
-    if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
+    if (!g_gs_thread.on()) {
+        gs::gs_global().squeeze_frame();
+        menu_content_end();
+    }
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
     else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
     else on = gs::read_display(gs::gs_global(), c, rgba, w, h);

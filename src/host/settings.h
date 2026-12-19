@@ -11,6 +11,7 @@ struct Settings {
     // the gamepad's rumble: 0 off, 1 low (half the game's strength), 2 high (the game's). Kept as vibration=0, low, 1
     int vibration = 2;
     int vibration_percent() const { return vibration <= 0 ? 0 : vibration == 1 ? 50 : 100; }
+    int hd_menus = 1;   // full-screen menu presentation, independent of render resolution
     int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
     // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
     // 4:3 .. 32:9: main.cpp window_aspect); the game's view widens to it (Hor+)

@@ -1,5 +1,6 @@
 // See graphics_menu.h.
 #include "host/graphics_menu.h"
+#include <runtime/recomp/rc_menu_screen.h>
 
 #include <runtime/kernel/languages.h>
 
@@ -101,6 +102,7 @@ const Option kDisplay[] = {
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
     {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
+    {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
@@ -234,6 +236,7 @@ void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more, const
     pages.push_back(&pages_[2]);  // (Language)
     pages.push_back(&pages_[3]);  // (Advanced)
     if (last != nullptr) pages.push_back(last);
+    rc::menu_presentation(shown_.hd_menus, shown_.hud);
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 
@@ -286,6 +289,7 @@ bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();
     shown_ = settings_;
+    rc::menu_presentation(shown_.hd_menus, shown_.hud);
     lists_.monitors = std::move(monitors);
     return changed;
 }

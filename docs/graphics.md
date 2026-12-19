@@ -31,7 +31,7 @@ settings of the run's own.
 ## Display
 
 The window and the picture, the original's picture whatever they hold: Display, Monitor, Window Size, V-Sync, Frame Rate Cap,
-Render Resolution, Aspect Ratio, Fit to Screen, Field of View, Anti-aliasing, HUD, Texture Detail, Level of Detail, GPU, and on Linux Video Driver.
+Render Resolution, Aspect Ratio, Fit to Screen, Field of View, Anti-aliasing, [HD Menus](settings.md), HUD, Texture Detail, Level of Detail, GPU, and on Linux Video Driver.
 
 No Renderer row (since 2026-11-12, for 0.1.0): players draw with the MRP's renderer. The GS replica is ours: the debug tools'
 Rendering tab (R3; at the next start) or `RAC2_RENDERER=replica`. A settings.ini written when the row was there, with
