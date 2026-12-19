@@ -78,11 +78,13 @@ set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system sn
 set(RAC_KNOB_FIBERS 1)             # (the fibers: the recompiled game's EE threads, runtime/recomp/rc_kernel.cpp)
 # (the EE's memory, coroutine, timer and interpreter, the VUs' interpreter, XGKICK, UNPACK, the SIF and the GS's registers are the
 # engine's: engine docs/a5.md, shared-code.md)
-set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3 iop=rac3 movie=rac3)  # (iop, movie: 989snd and the movies, the engine's since 2026-12-18)
+set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3 iop=rac3 movie=rac3 vu0 vu1=rac2)  # (iop, movie: 989snd and the movies, the engine's since 2026-12-18)
 set(RAC_KNOB_EE_INTERP 1)
 set(RAC_KNOB_VU_INTERP 1)
 set(RAC_KNOB_VU_FMAC_STALLS 1)     # (the VUs count cycles: rac/ps2/vu_stall.h)
 set(RAC_KNOB_VU_SSE2NEON 1)        # (ARM: the ports use more of SSE2 than the engine's twins have)
+set(RAC_KNOB_VU0_RAC2 1)           # (VU0: VIF0's whole packets, the spin loops' turns, the testing paths: the engine's vu0 group)
+set(RAC_KNOB_VU0_INTERLOCK 0)      # (no vif0_send nor run_to_mbit: RAC_KNOB_VU0_RAC2's)
 set(RAC_KNOB_SIF_FULL 2)           # (an IOP server the host has none of answers zeros)
 set(RAC_KNOB_EE_SESSION 1)         # (the 64 MB block: the PS2's 32 and the host's areas above them)
 set(RAC_KNOB_FPU_ARM_FZ 1)         # (AArch64: denormals are zero, as x86's FTZ and DAZ)
@@ -161,8 +163,6 @@ add_library(rac2_runtime STATIC
     runtime/kernel/languages.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
-    runtime/vu/vu0.cpp
-    runtime/vu/vu1.cpp
     runtime/gs/gs_emu.cpp
     runtime/mrp/tie_mrp.cpp
     runtime/mrp/asset_check.cpp
