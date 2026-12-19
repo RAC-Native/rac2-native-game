@@ -717,11 +717,12 @@ void control_style_view() {
     held = g_pivot_set || f.yaw_release > 0.0f || f.pitch_release > 0.0f;
 
     if (f.started) {
-        g_up = f.up;
+        g_up = f.up + s.aim_height;
         g_back = std::clamp(rcl::length(cam_pos - pivot), 2.5f, 8.0f);
     }
-    if (f.aiming && s.view == rcl::AimView::kShoulder) g_back = f.back, g_right = f.right, g_up = f.up;
-    else if (f.aiming) g_right = 0.0f, g_up = 0.4f;  // (Centred: the follow camera's distance, over his head)
+    // (Aim Height: the player's offset over the view's own height, in both views; rac::control Settings::aim_height)
+    if (f.aiming && s.view == rcl::AimView::kShoulder) g_back = f.back, g_right = f.right, g_up = f.up + s.aim_height;
+    else if (f.aiming) g_right = 0.0f, g_up = 0.4f + s.aim_height;  // (Centred: the follow camera's distance, over his head)
     if (log_on()) {
         static bool asked = false;
         if (f.started || f.ended || (g_want && !asked && !f.aiming))
