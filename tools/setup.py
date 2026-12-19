@@ -1032,9 +1032,13 @@ def latest_release_tag():
     return None
 
 
+# The development channel's branch (docs/branches.md: main has the releases, dev the work in progress)
+DEV_BRANCH = "dev"
+
+
 def update_channel(override):
     """The update channel: --channel when given (and kept for the next updates), else the last one used; stable by
-    default. Stable without any release yet: main, with a note."""
+    default. Stable without any release yet: dev, with a note."""
     state = load_state()
     channel = override or state.get("update_channel") or "stable"
     if override and state.get("update_channel") != override:
@@ -1044,7 +1048,7 @@ def update_channel(override):
     if channel == "stable":
         tag = latest_release_tag()
         if tag is None:
-            warn("There is no release yet: updating to the latest commits on main (the development channel).")
+            warn(f"There is no release yet: updating to the latest commits on {DEV_BRANCH} (the development channel).")
             channel = "development"
     return channel, tag
 
@@ -1084,22 +1088,22 @@ def git_out(*cmd):
 
 
 def update_git(channel, tag):
-    """Updates a git clone (`git fetch`, then checks out the release tag or fast-forwards main). Returns a restore
-    callback, or None when nothing was changed (another branch)."""
+    """Updates a git clone (`git fetch`, then checks out the release tag or fast-forwards dev, the development channel's
+    branch). Returns a restore callback, or None when nothing was changed (another branch)."""
     # (engine/ at another commit than the checkout's is not an edit: an update stopped half-way leaves it so, and the
     # setup brings it along; files edited inside it are kept by git submodule update and told by engine_check)
     if git_out("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
         fail("Your source files have local changes (git status). They are never overwritten: commit or stash them first.")
     branch = git_out("rev-parse", "--abbrev-ref", "HEAD")
     old_head = git_out("rev-parse", "HEAD")
-    if branch not in ("main", "HEAD"):
-        warn(f"This clone is on branch '{branch}' (not main): leaving the branch as it is.")
+    if branch not in ("main", DEV_BRANCH, "HEAD"):
+        warn(f"This clone is on branch '{branch}' (not main or {DEV_BRANCH}): leaving the branch as it is.")
         return None
-    restore_ref = branch if branch == "main" else old_head
+    restore_ref = branch if branch != "HEAD" else old_head
 
     def restore():
         subprocess.run(["git", "checkout", "-q", restore_ref], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if branch == "main" and old_head:
+        if branch != "HEAD" and old_head:
             subprocess.run(["git", "reset", "--hard", "-q", old_head], cwd=ROOT,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if (ROOT / ".gitmodules").is_file() and \
@@ -1122,24 +1126,30 @@ def update_git(channel, tag):
         ok(f"Checked out release {tag}.")
         return restore
 
-    print("  Fetching main from origin...", flush=True)
-    if subprocess.run(["git", "fetch", "origin", "main"], cwd=ROOT).returncode != 0:
-        fail("git fetch origin main failed (check your internet connection). Your current build was not changed.")
-    if subprocess.run(["git", "merge-base", "--is-ancestor", old_head, "origin/main"], cwd=ROOT).returncode != 0:
-        fail("This clone has local commits not on origin/main. They are never overwritten.")
-    new_head = git_out("rev-parse", "origin/main")
-    if branch != "main":
-        if subprocess.run(["git", "checkout", "-B", "main", "origin/main"], cwd=ROOT).returncode != 0:
+    dev, origin_dev = DEV_BRANCH, f"origin/{DEV_BRANCH}"
+    print(f"  Fetching {dev} from origin...", flush=True)
+    if subprocess.run(["git", "fetch", "origin", f"+refs/heads/{dev}:refs/remotes/{origin_dev}"], cwd=ROOT).returncode != 0:
+        fail(f"git fetch origin {dev} failed (check your internet connection). Your current build was not changed.")
+    new_head = git_out("rev-parse", origin_dev)
+    if branch == dev and subprocess.run(["git", "merge-base", "--is-ancestor", old_head, origin_dev], cwd=ROOT).returncode != 0:
+        fail(f"This clone has local commits not on {origin_dev}. They are never overwritten.")
+    if branch != dev:
+        # (from main or a release: main's commits are all on dev, so nothing of the clone's own is left behind there; a
+        # local dev branch with commits of its own is never reset)
+        if git_out("rev-parse", "--verify", "-q", f"refs/heads/{dev}") and subprocess.run(
+                ["git", "merge-base", "--is-ancestor", dev, origin_dev], cwd=ROOT).returncode != 0:
+            fail(f"This clone's {dev} branch has local commits not on {origin_dev}. They are never overwritten.")
+        if subprocess.run(["git", "checkout", "-B", dev, origin_dev], cwd=ROOT).returncode != 0:
             restore()
-            fail("Could not switch to main. Your current build was not changed.")
+            fail(f"Could not switch to {dev}. Your current build was not changed.")
     elif new_head != old_head:
-        if subprocess.run(["git", "merge", "--ff-only", "origin/main"], cwd=ROOT).returncode != 0:
+        if subprocess.run(["git", "merge", "--ff-only", origin_dev], cwd=ROOT).returncode != 0:
             restore()
-            fail("Could not fast-forward main. Your current build was not changed.")
-    if new_head == old_head and branch == "main":
-        ok(f"Already up to date on main ({new_head[:7]}).")
+            fail(f"Could not fast-forward {dev}. Your current build was not changed.")
+    if new_head == old_head and branch == dev:
+        ok(f"Already up to date on {dev} ({new_head[:7]}).")
     else:
-        ok(f"Updated to main ({new_head[:7]}).")
+        ok(f"Updated to {dev} ({new_head[:7]}).")
     return restore
 
 
@@ -1232,10 +1242,10 @@ def update_zip(channel, tag, over_git=False):
         ref, label = tag, f"release {tag}"
     else:
         try:
-            sha = str(github_get_json("/commits/main").get("sha") or "").strip()
+            sha = str(github_get_json(f"/commits/{DEV_BRANCH}").get("sha") or "").strip()
         except Exception:
             sha = ""
-        ref, label = "main", f"main ({sha[:7]})" if sha else "main"
+        ref, label = DEV_BRANCH, f"{DEV_BRANCH} ({sha[:7]})" if sha else DEV_BRANCH
 
     BUILD_DIR.mkdir(exist_ok=True)
     archive = BUILD_DIR / "update-download.zip"
@@ -1343,11 +1353,11 @@ def fetch_update(channel, tag):
     if problem is None:
         return update_git(channel, tag)
     warn(f"This folder is a git clone, but it cannot be updated with git: {problem}.")
-    print(f"      Downloading the {'release' if channel == 'stable' else 'main branch'}'s source zip from GitHub "
+    print(f"      Downloading the {'release' if channel == 'stable' else DEV_BRANCH + ' branch'}'s source zip from GitHub "
           "instead (no git needed): it replaces the source files,\n"
           "      and leaves assets/, build/, .git/ and any file of yours alone. "
           "(To update with git again later: install Git, then\n"
-          "      `git fetch` and `git reset --hard origin/main`, or the release's tag.)", flush=True)
+          "      `git fetch` and `git reset --hard origin/dev`, or the release's tag.)", flush=True)
     return update_zip(channel, tag, over_git=True)
 
 
@@ -1429,9 +1439,9 @@ def main():
     ap.add_argument("--play", action="store_true", help="start the game when the setup finishes without asking")
     ap.add_argument("--no-play", action="store_true", help="do not offer to start the game at the end")
     ap.add_argument("--update", action="store_true",
-                    help="update to the latest release (or main on the development channel), then rebuild what changed")
+                    help="update to the latest release (or dev on the development channel), then rebuild what changed")
     ap.add_argument("--channel", choices=("stable", "development"), default=None,
-                    help="with --update: the channel to update to, kept for the next updates (default: stable; main "
+                    help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
     args = ap.parse_args()
     if args.iso:

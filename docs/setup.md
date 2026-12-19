@@ -78,8 +78,8 @@ The logs of the last run are in `build/setup-recomp.log` and `build/setup-build.
 
 **`./setup.sh --update`** (Windows: **`setup.cmd --update`**) brings the game to the latest version and sets it up:
 
-1. The new sources: in a git clone, `git fetch`, then the release's tag checked out, or `main` fast-forwarded on the
-   development channel. A clone with local changes or commits of its own is never overwritten (the update stops), and
+1. The new sources: in a git clone, `git fetch`, then the release's tag checked out, or `dev` fast-forwarded on the
+   development channel (from `main` or a release, the clone switches to `dev`). A clone with local changes or commits of its own is never overwritten (the update stops), and
    a clone on another branch is left as it is. Without git (a zip download, or a clone git cannot read: Git not
    installed on Windows, "dubious ownership"), GitHub's source zip is downloaded and unpacked over the folder instead:
    it leaves `assets/`, `build/`, `.git/`, `.toolchain/` and every file of yours alone, removes only the files the
