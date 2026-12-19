@@ -26,7 +26,7 @@ the mouse moves.
   object it works on, which it finds by the thunk its update calls), gives them to `rac::ui::Menu`, then writes the widget's
   selection, with the menu's own sound, and adds Cross, Triangle, Up... to the pad's new presses (0x138344, and the same
   with the repeats, 0x138334: built again each frame). The widget's update does the rest.
-- Our pages (`rc_menu.cpp`) give their rows themselves (`menu_rows`); the Section row's two tabs are L1 and R1.
+- Our pages (`rc_menu.cpp`) give their rows themselves (`menu_rows`); the two Style tabs send L1 and R1. In HD, the rows and their hit boxes share the same layout in `rc_menu_screen.cpp`. Button presses and a right click both go through the same Back handler.
 - The Vendor is a screen of its own: `vendor_pointer()`, called by its hook before it reads the pad. Its strip slides under the
   pointer: its cells do not follow it, a click sends the strip to them with the pad's own presses.
 - The ship's map scrolls its list in the same way, and its entries are as tall as their names: two more hooks in the list's draw
@@ -40,6 +40,10 @@ Nothing is written to the game's memory while the mouse is not used, so a run's 
 ## Testing
 
 `RAC2_SIM_POINTER=<v>:<x>,<y>[l|r|u|d|p|o];...` (or `<v>:@<k>...` / `<v>:#<k>...`, the middle of the page's k-th item / button)
-plays a mouse in a headless run (`rac2-boot`): from vsync v on the pointer is at x, y of the 512 x 416 screen, then clicks (l),
+plays a mouse in a headless run (`rac2-boot`): from vsync v the pointer moves to x, y and clicks (l),
 right-clicks (r), turns the wheel (u, d), presses (p) or lets go (o). `RAC2_POINTER_LOG=1` prints each page's items and what the
 pointer did.
+
+Classic pages and native previews use 512 × 416 coordinates at 60 Hz. In the HD lists the canvas
+is 540 points tall and 960 points wide at 16:9. The width follows the window aspect. The indexed
+form of the script follows the hit boxes automatically at either size.

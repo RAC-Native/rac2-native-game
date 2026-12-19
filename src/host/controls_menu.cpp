@@ -93,6 +93,7 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
                 line.value = rcl::row_value(row, menu.shown_.control, lang);
                 line.help = rcl::row_help(row, lang);
                 if (row == rcl::Row::kStyle) {
+                    line.action = rc::Action::Tab;
                     auto other = rcl::step(row, menu.shown_.control, 1, game_rows(menu.shown_.dualsense));
                     line.name = rcl::row_value(row, other, lang);
                     line.second_tab = menu.shown_.control.style == rcl::Style::kModern;
@@ -100,6 +101,9 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
                 }
             } else {
                 menu.row(i, line.name, line.value);
+                if (i == kResetRow) line.action = rc::Action::Reset;
+                else if (i == kControllerRow) line.action = rc::Action::Detect;
+                else if (i >= kFirstRemap && i < kInvertRow) line.action = rc::Action::Bind;
                 if (i == kDeviceRow) line.value = menu.shown_.device == Device::kPad ? "Gamepad" : "Keyboard / Mouse";
                 if (group == Section::Buttons) line.note = menu.shown_.message;  // (seen from the row stepped, not the first)
             }

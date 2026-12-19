@@ -7,6 +7,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "rc_pause_text.h"
+#include "rc_menu_screen.h"
 
 namespace rac2::rc {
 
@@ -196,7 +197,17 @@ constexpr uint32_t kL1 = 4, kR1 = 8;
 bool redesigned() { return g_sections; }
 
 struct Pause {
-    Section section = Section::Controller;
+    Section section = Section::Count; // the Controls index
+    int parent = 0;
+    bool armed = false;
+    bool child() const { return g_cur == Controls && section != Section::Count; }
+    void close() {
+        armed = false;
+        if (!child()) return;
+        section = Section::Count;
+        g_sels[Controls] = parent;
+        g_tops[Controls] = 0;
+    }
     std::vector<PauseRow> lines;
     uint32_t draw = 0, measure = 0;
     int start = 0, pitch = 0;  // (the rows as last drawn: the mouse's)
@@ -213,46 +224,76 @@ struct Pause {
                     const int target = line.name == "Vibration" ? Controls : line.name == "Game Speed" ? Gameplay : Display;
                     if (target != g_cur) continue;
                 }
+                if (p == Exit && line.value != "No") line.action = Action::Confirm;
                 lines.push_back(std::move(line));
             }
         };
         if (g_cur == Controls) {
-            lines.push_back({nullptr, 0, "Section", section_name(section), {}});
-            if (section == Section::Feedback) append(Display);
-            g_page->section(*g_page, section, language(), lines);
+            if (child()) {
+                if (section == Section::Feedback) append(Display);
+                g_page->section(*g_page, section, language(), lines);
+            } else {
+                for (int i = 0; i < static_cast<int>(Section::Count); ++i) {
+                    lines.push_back({nullptr, i, section_name(static_cast<Section>(i)), {}, {}});
+                    lines.back().action = Action::Open;
+                }
+            }
         } else {
             append(g_cur);
             if (g_cur == Gameplay) append(Display);
         }
         for (auto& line : lines) localize(line);
         int& sel = g_sels[g_cur];
-        sel = std::clamp(sel, 0, static_cast<int>(lines.size()) - 1);
+        const int first = tabs() && lines.size() > 1 ? 1 : 0;
+        sel = std::clamp(sel, first, static_cast<int>(lines.size()) - 1);
+        if (lines[sel].action != Action::Reset) armed = false;
+        if (armed) {
+            lines[sel].value = tr("Confirm reset?");
+            lines[sel].help = tr("Cross again to reset. Triangle cancels.");
+        }
         int& top = g_tops[g_cur];
         top = std::clamp(top, std::max(0, sel - kVisible + 1), std::min(sel, std::max(0, static_cast<int>(lines.size()) - kVisible)));
     }
     void update(Ctx& c, uint32_t pad, uint32_t snd) {
+        if (!(pad & (kUp | kDown | kLeft | kRight | kCross | kL1 | kR1))) return;
         refresh();
         int& sel = g_sels[g_cur];
         int n = static_cast<int>(lines.size());
-        const bool shoulder = (pad & (kL1 | kR1)) != 0;
+        const int first = tabs() && n > 1 ? 1 : 0;
         if (pad & (kUp | kDown)) {
-            sel = (sel + ((pad & kUp) ? n - 1 : 1)) % n;
+            if (n - first < 2) return;
+            armed = false;
+            sel += (pad & kUp) ? -1 : 1;
+            if (sel < first) sel = n - 1;
+            if (sel >= n) sel = first;
             sound(c, snd, 3);
-        } else if (shoulder || (pad & (kCross | kRight | kLeft))) {
-            int dir = (pad & (kLeft | kL1)) ? -1 : (pad & (kRight | kR1)) ? 1 : 0;
-            if (g_cur == Controls && (shoulder ? !tabs() : sel == 0)) {
-                const int count = static_cast<int>(Section::Count);
-                section = static_cast<Section>((static_cast<int>(section) + (dir < 0 ? count - 1 : 1)) % count);
-                sel = g_tops[g_cur] = 0;
-            } else if (shoulder && !tabs()) {
-                sel = std::clamp(sel + dir * kVisible, 0, n - 1);
-            } else {
-                if (shoulder) sel = 1;
-                const auto& line = lines[sel];
-                line.source->step(line.source->user, line.index, dir);
-            }
-            sound(c, snd, 4);
+            return;
         }
+        const bool shoulder = (pad & (kL1 | kR1)) != 0;
+        if (shoulder && !tabs()) return;
+        const auto& line = lines[shoulder ? 0 : sel];
+        const int dir = (pad & (kLeft | kL1)) ? -1 : (pad & (kRight | kR1)) ? 1 : 0;
+        if (shoulder) {
+            line.source->step(line.source->user, line.index, dir);
+            sel = g_tops[g_cur] = 0;
+        } else if (dir) {
+            if (line.action != Action::Change && line.action != Action::Detect && line.action != Action::Confirm) return;
+            line.source->step(line.source->user, line.index, dir);
+        } else if (pad & kCross) {
+            if (line.action == Action::Open) {
+                parent = sel;
+                section = static_cast<Section>(line.index);
+                sel = g_tops[g_cur] = 0;
+            } else if (line.action == Action::Reset && !armed) {
+                armed = true;
+            } else {
+                if (line.action == Action::Tab || line.action == Action::Change) return;
+                armed = false;
+                line.source->step(line.source->user, line.index, 0);
+            }
+        } else
+            return;
+        sound(c, snd, 4);
     }
 } g_pause;
 
@@ -315,7 +356,7 @@ void draw_pause(const Ctx& source) {
         const int y = start + (i - top) * pitch;
         const auto color = i == sel ? bright : normal;
         if (i == sel) label(76, y, bright, ">");
-        if (g_pause.tabs() && i == 1) {
+        if (g_pause.tabs() && i == 0) {
             label(105, y, color, "L1");
             label(199, y, line.second_tab ? normal : bright, line.name);
             label(347, y, line.second_tab ? bright : normal, line.value);
@@ -324,7 +365,7 @@ void draw_pause(const Ctx& source) {
             continue;
         }
         auto name = fit(line.name, 226);
-        auto value = fit(line.value, 332 - width(name));
+        auto value = fit(line.action == Action::Open ? ">" : line.value, 332 - width(name));
         label(90 + width(name) / 2, y, color, name);
         label(429 - width(value) / 2, y, i == sel ? bright : ice, value);
     }
@@ -344,6 +385,7 @@ void menu_set_pages(const MenuPage* const* pages, int n) {
     for (int p = 0; p < g_count; ++p) g_pages[p] = pages[p];
     const char* enable = std::getenv("RAC2_PAUSE_SECTIONS");
     g_sections = (enable == nullptr || std::strcmp(enable, "0") != 0) && n == PageCount && g_pages[Controls]->section;
+
     g_cur = 0;
     g_page = g_count > 0 ? g_pages[0] : nullptr;
 }
@@ -433,6 +475,7 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
 
 void menu_list_update(Ctx& c) {
     const uint32_t widget = arg(c, 4), pad = arg(c, 5);
+    g_pause.close();
     g_open = -1;  // (the Options list is what is shown: no page of ours)
     if (g_list.items == 0 || r32(widget + 0x2fc) != kOptionsList) return;
     const uint32_t names = widget + 0x228;  // the names' list: its entries at +0x58, the selected at +0x50
@@ -506,7 +549,7 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     if (g_in_draw || !ours(state)) return false;
     const uint32_t widget = arg(c, 4);
     // the widget's draw with our title, our selection among the rows shown, our rows' texts (menu_text)
-    const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0);
+    const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0), prompt = r32(widget + 0x270);
     if (redesigned()) {
         g_pause.refresh();
         g_pause.draw = jal(self + 0x180);
@@ -523,7 +566,11 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     }
     std::string heading = g_page->entry;
     if (redesigned()) {
-        heading = tr(heading);
+        heading = g_pause.child() ? tr(section_name(g_pause.section)) : tr(heading);
+        const auto action = g_pause.lines[g_sels[g_cur]].action;
+        if (action == Action::Change || action == Action::Tab) {
+            w32(widget + 0x270, put(kSlotValue, action == Action::Tab ? "L1 / R1" : "<  /  >"));
+        }
         if (g_pause.lines.size() > kVisible) {
             const int top = g_tops[g_cur], count = static_cast<int>(g_pause.lines.size());
             heading += "  ";
@@ -540,6 +587,7 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     g_pause.draw = 0;
     w32(widget + 0x2a8, sel);
     w32(widget + 0x1e0, title);
+    w32(widget + 0x270, prompt);
     return true;
 }
 
@@ -610,6 +658,7 @@ void menu_display_list(Ctx& c, uint32_t state, uint32_t enter, uint32_t camera) 
 void menu_title_update(Ctx& c) {
     const uint32_t widget = arg(c, 4), pad = arg(c, 5), names = widget + 0x188;  // (the list: its entries at +0x58, the selected at +0x50)
     if (g_title.count < kTitleShown || r32(names + 0x58) != kTitleItems) return;
+    g_pause.close();
     g_open = -1;
     // (as menu_list_update's window)
     const int last = g_title.count - kTitleShown, sel = static_cast<int>(r32(names + 0x50));
@@ -640,6 +689,153 @@ void menu_display_icon(Ctx& c) {
         c.set32(2, static_cast<int32_t>(arg(c, 19)));
 }
 
+std::string menu_encode(const std::string& s) {
+    return glyphs(s);
+}
+std::string menu_translate(const std::string& s) {
+    return glyphs(tr(s));
+}
+
+std::string menu_string_at(uint32_t address) {
+    std::string s;
+    if (address < 0xf0000 || address >= 0x2000000 - 512) return s;
+    for (unsigned i = 0; i < 512; ++i) {
+        const auto ch = rd<uint8_t>(address + i);
+        if (!ch) break;
+        if (ch == '\n')
+            s += ' ';
+        else if (ch >= 16 && ch <= 0xac)
+            s += static_cast<char>(ch);
+    }
+    return s;
+}
+
+std::string menu_label(uint32_t id) {
+    if (id == kClassicPad) return menu_translate("Classic pad");
+    if (id == kClassicPadHelp) return menu_translate("Vibration and Quick Select pause.");
+    if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
+        int p = int(id - kTextEntry) / 2;
+        return id & 1 ? glyphs(page_help(p)) : menu_translate(g_pages[p]->entry);
+    }
+    // Same 16-byte entries as the game's text lookup. The first
+    // string follows the table and bounds the scan in every image.
+    const auto table = r32(menu_tables.strings);
+    if (!id || table < 0x100000 || table >= 0x2000000 - 16) return {};
+    const auto end = std::min({r32(table), table + 0x20000, 0x2000000u});
+    for (auto at = table; at + 16 <= end; at += 16)
+        if (r32(at + 4) == id) return menu_string_at(r32(at));
+    return {};
+}
+
+std::string menu_list_help(uint32_t list, int index) {
+    if (!g_list.help || list > 2 || index < 0 || index >= kShown) return {};
+    return menu_label(r32(g_list.help - kOptionsList * kTableSize + list * kTableSize + 4 * index));
+}
+
+bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v) {
+    if (!redesigned()) return false;
+    constexpr Icon page_icons[] = {Icon::Display, Icon::Cube, Icon::Pad, Icon::Globe, Icon::Sliders, Icon::Exit};
+    constexpr Icon group_icons[] = {Icon::Pad, Icon::Modern, Icon::Buttons, Icon::Mouse, Icon::Pulse};
+    if (ours(state)) {
+        g_pause.refresh();
+        v.front = g_title_pages;
+        v.path = menu_label(0x2d92) + " >";
+        v.title = menu_translate(g_page->entry);
+        if (g_pause.child()) {
+            v.path += " " + v.title + " >";
+            v.title = menu_translate(section_name(g_pause.section));
+        }
+        v.selected = g_sels[g_cur];
+        v.top = g_tops[g_cur];
+        v.tabs = g_pause.tabs();
+        v.second = v.tabs && g_pause.lines.front().second_tab;
+        v.confirm = g_pause.armed;
+        v.help = glyphs(g_pause.lines[v.selected].help);
+        if (v.tabs && !v.second && g_pause.lines.size() == 1) {
+            // Third Person has no sliders. Show the player's own bindings as a reference.
+            std::vector<PauseRow> bindings;
+            g_page->section(*g_page, Section::Buttons, language(), bindings);
+            for (const auto& b : bindings) {
+                if (b.name == "Device" || b.name == "Left Stick" || b.name == "Right Stick" || b.name == "Cross" || b.name == "Circle" ||
+                    b.name == "Square" || b.name == "Triangle")
+                    v.guide.push_back({menu_translate(b.name), menu_translate(b.value), b.name.ends_with("Stick") ? Icon::Stick : Icon::Buttons});
+            }
+            v.help = menu_translate("Use L1 and R1 to switch control styles.");
+        }
+        for (auto& l : g_pause.lines) {
+            Icon icon = page_icons[g_cur];
+            if (g_cur == Controls) icon = group_icons[g_pause.child() ? int(g_pause.section) : l.index];
+            if (l.action == Action::Reset) icon = Icon::Load;
+            if (l.action == Action::Bind) {
+                icon = l.name == tr("D-pad")                                       ? Icon::Dpad
+                       : l.name == tr("Left Stick") || l.name == tr("Right Stick") ? Icon::Stick
+                       : l.name == tr("Next Weapon")                               ? Icon::Next
+                       : l.name == tr("Previous Weapon")                           ? Icon::Previous
+                                                                                   : Icon::Key;
+            }
+            if (g_pause.tabs() && l.action != Action::Tab) icon = Icon::Aim;
+            if (l.name == tr("HUD") || l.name == tr("Aspect Ratio")) icon = Icon::Expand;
+            if (l.name == tr("Field of View")) icon = Icon::Eye;
+            if (l.name == tr("Voice")) icon = Icon::Speaker;
+            v.lines.push_back({glyphs(l.name), glyphs(l.value), icon, l.action});
+        }
+        v.count = int(v.lines.size());
+        return true;
+    }
+    if (!list || (list != g_list.items && list != kTitleItems)) return false;
+    v.front = list == kTitleItems;
+    v.title = menu_label(0x2d92);
+    v.path = menu_translate(v.front ? "Main menu" : "Pause") + " >";
+    v.offset = v.front ? g_title.top : g_list.top;
+    v.selected = selected;
+    v.count = v.front ? g_title.count : entries();
+    if (selected < 0 || selected >= (v.front ? kTitleShown : kShown)) return false;
+    for (int i = 0; i < (v.front ? kTitleShown : kShown); ++i) {
+        const auto id = r32(list + kEntrySize * i + 4);
+        Icon icon = Icon::Help;
+        switch (id) {
+        case 0x2d94:
+            icon = Icon::Save;
+            break;
+        case 0x2d95:
+            icon = Icon::Load;
+            break;
+        case 0x2d97:
+            icon = Icon::Speaker;
+            break;
+        case 0x2d98:
+            icon = Icon::Camera;
+            break;
+        case 0x2d99:
+            icon = Icon::Av;
+            break;
+        case 0x2d9a:
+            icon = Icon::Pulse;
+            break;
+        case 0x2d9b:
+            icon = Icon::Exit;
+            break;
+        case kClassicPad:
+            icon = Icon::Stick;
+            break;
+        default:
+            if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) icon = page_icons[(id - kTextEntry) / 2];
+        }
+        auto name = menu_label(id);
+        if (name.empty()) return false;
+        v.lines.push_back({name, {}, icon});
+        if (selected == i) {
+            if (!v.front)
+                v.help = menu_label(g_list.entry_help[g_list.top + i]);
+            else if (id >= kTextEntry)
+                v.help = menu_label(id + 1);
+            else
+                v.help = id == 0x2d99 ? menu_label(0x2dac) : menu_translate("Switch vibration on or off.");
+        }
+    }
+    return true;
+}
+
 // --- the mouse (rc_menu_pointer.h) ---
 
 bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
@@ -656,15 +852,32 @@ bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
     const float pitch = static_cast<float>(g_pause.pitch);
     for (int i = top; i < std::min(top + kVisible, n); ++i) {
         const float y = static_cast<float>(g_pause.start + (i - top) * g_pause.pitch) + 7.0f - pitch * 0.5f;
-        if (g_pause.tabs() && i == 1) {  // (the two tabs: each its shoulder button)
+        if (g_pause.tabs() && i == 0) {  // (the two tabs: each its shoulder button)
             out.push_back({i, {80.0f, y, 188.0f, pitch}, kL1});
             out.push_back({i, {268.0f, y, 168.0f, pitch}, kR1});
         } else {
             out.push_back({i, {72.0f, y, 368.0f, pitch}, 0});
+            const auto action = g_pause.lines[i].action;
+            if (action == Action::Change || action == Action::Detect || action == Action::Confirm) {
+                out.push_back({i, {312.0f, y, 64.0f, pitch}, kLeft});
+                out.push_back({i, {376.0f, y, 64.0f, pitch}, kRight});
+            }
         }
     }
     return true;
 }
-void menu_rows_select(int index) { g_sels[g_cur] = index; }
+void menu_rows_select(int index) {
+    if (g_sels[g_cur] != index) g_pause.armed = false;
+    g_sels[g_cur] = index;
+}
+
+bool menu_back(uint32_t state) {
+    if (!redesigned() || !ours(state) || !g_pause.child()) return false;
+    if (g_pause.armed)
+        g_pause.armed = false;
+    else
+        g_pause.close();
+    return true;
+}
 
 }  // namespace rac2::rc

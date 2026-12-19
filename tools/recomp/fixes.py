@@ -400,7 +400,7 @@ _MENU_ROW = (0x0044800B, 0x8E220030, 0x3C030001, 0x00431024, 0x5440000C, 0x8E220
 _MENU_ROW_END = (0x97A2000A, 0x3C040001, 0x97A5000E, 0x24420002, 0x8E260030, 0x00A21821, 0x00C41024, 0x14400015, 0xA7A3000A)
 
 
-def _menu_pointer(image, find, hi_lo, state, snd, log):
+def _menu_pointer(image, find, hi_lo, state, snd, tables, log):
     frame = find(_MENU_FRAME)
     found = [find(pat) for _, pat in _MENU_WIDGETS]
     missing = [name for (name, _), f in zip(_MENU_WIDGETS, found) if len(f) != 1]
@@ -415,8 +415,10 @@ def _menu_pointer(image, find, hi_lo, state, snd, log):
     if missing:
         raise SystemExit("fixes: the mouse in the menus: %s not found" % ", ".join(missing))
     addr = frame[0][0]
-    call = "{ const uint32_t w[] = {%s}; rc::menu_pointer(c, 0x%08xu, 0x%08xu, 0x%08xu, w); }" % (
-        ", ".join("0x%08xu" % f[0][0] for f in found), state, next(iter(objects)), snd)
+    call = ("{ const uint32_t w[] = {%s}; const uint32_t tables[] = {%s}; "
+            "rc::menu_pointer(c, 0x%08xu, 0x%08xu, 0x%08xu, w, tables); }") % (
+        ", ".join("0x%08xu" % f[0][0] for f in found), ", ".join("0x%08xu" % t for t in tables),
+        state, next(iter(objects)), snd)
     image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
     image.hooks[rows[0][0][0] + 4] = "rc::menu_row_in(c);"
     image.hooks[rows[1][0][0] + 4] = "rc::menu_row_out(c);"
@@ -533,7 +535,28 @@ def _options_menu(image, seg_words, log):
     if len(icons) != 1:
         raise SystemExit("fixes: Options: the display page's icon model choice not found (%d)" % len(icons))
     image.hooks[icons[0] + 12] = "rc::menu_display_icon(c);"
-    _menu_pointer(image, find, hi_lo, state, snd, log)
+    # The existing menu-frame hook carries this image's text and font tables.
+    # Camera draw -> centred label -> width and texture lookup. Only addresses
+    # are emitted. The level supplies the language, pixels and palette at run time.
+    def callee(pc):
+        if word.get(pc, 0) >> 26 != 3:
+            raise SystemExit("fixes: menu label call missing at %08x" % pc)
+        return target(word[pc])
+
+    def address(a, b, hi, lo):
+        if word.get(a, 0) >> 16 != hi or word.get(b, 0) >> 16 != lo:
+            raise SystemExit("fixes: menu table reference missing at %08x / %08x" % (a, b))
+        return hi_lo(word[a], word[b])
+
+    search = callee(text[0][0] + 0x0c)
+    label = callee(draw + 0x180)
+    width = callee(label + 0x34)
+    texture = callee(label + 0x44)
+    tables = (address(search + 0x1c, search + 0x20, 0x3c03, 0x8c63),
+              address(width + 4, width + 0x10, 0x3c06, 0x24c6),
+              address(texture + 0x3fc, texture + 0x404, 0x3c02, 0x2442),
+              address(texture + 0x4cc, texture + 0x4d0, 0x3c07, 0x8ce7))
+    _menu_pointer(image, find, hi_lo, state, snd, tables, log)
     log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x); the game's "
         "16:9 hidden (the Camera row's draw %08x, the display list %08x set at %08x)" % (update, draw, state, jals[1][3],
                                                                                         display[0], sets[0]))

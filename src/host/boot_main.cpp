@@ -8,6 +8,7 @@
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include <runtime/recomp/rc_menu_screen.h>
 #include "host/progress.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
@@ -101,6 +102,14 @@ int main(int argc, char** argv) {
 #endif
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
+    if (const char* h = std::getenv("RAC2_HUD")) graphics_settings.hud = std::clamp(std::atoi(h), 0, 3);
+    if (const char* h = std::getenv("RAC2_HD_MENUS")) graphics_settings.hd_menus = std::atoi(h) != 0;
+    rac2::rc::MenuPicture menu_picture;
+    int menu_w = 1280, menu_h = 720;
+    if (const char* size = std::getenv("RAC2_MRP_OUTPUT")) std::sscanf(size, "%dx%d", &menu_w, &menu_h);
+    const char* menu_dir = std::getenv("RAC2_DUMP_MENU");
+    const int menu_from = std::getenv("RAC2_DUMP_FROM") ? std::atoi(std::getenv("RAC2_DUMP_FROM")) : 0;
+    const int menu_every = std::getenv("RAC2_DUMP_EVERY") ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
     rac2::host::ExitMenu exit_menu;
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
@@ -234,6 +243,22 @@ int main(int argc, char** argv) {
         rac::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        if (menu_dir && menu_w > 0 && menu_w <= 16384 && menu_h > 0 && menu_h <= 8192) {
+            const auto* rgba = menu_picture.get(menu_w, menu_h);
+            if (rgba && f+1 >= menu_from && (f+1) % menu_every == 0) {
+                const auto file = std::string(menu_dir) + "/menu_" + std::to_string(f+1) + ".ppm";
+                if (auto* fp = std::fopen(file.c_str(), "wb")) {
+                    std::fprintf(fp, "P6\n%d %d\n255\n", menu_w, menu_h);
+                    std::vector<uint8_t> rgb(menu_w * 3);
+                    for (int j = 0; j < menu_h; ++j) {
+                        for (int i = 0; i < menu_w; ++i)
+                            for (int c = 0; c < 3; ++c) rgb[i*3+c] = uint8_t(rgba[j*menu_w+i] >> (8*c));
+                        std::fwrite(rgb.data(), 1, rgb.size(), fp);
+                    }
+                    std::fclose(fp);
+                }
+            }
+        }
         static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
         if (speed_log) rac2::host::game_speed_applies();
         if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);

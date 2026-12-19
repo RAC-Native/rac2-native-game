@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cfenv>
 #include <random>
+#include <tuple>
 
 using namespace rac2::host::controls;
 
@@ -52,6 +53,25 @@ HostState keys(std::initializer_list<int> codes) {
 int main() {
     Bindings b = default_bindings();
     CHECK(b.key_sensitivity[kStickLeft] == 1.0f && b.key_sensitivity[kStickRight] == 1.0f);
+
+    // Default navigation must reach the same PS2 button from either device.
+    for (auto [key, pad, button] : {
+             std::tuple{SDL_SCANCODE_UP, kPadDpadUp, PadControl::kUp},
+             std::tuple{SDL_SCANCODE_DOWN, kPadDpadDown, PadControl::kDown},
+             std::tuple{SDL_SCANCODE_LEFT, kPadDpadLeft, PadControl::kLeft},
+             std::tuple{SDL_SCANCODE_RIGHT, kPadDpadRight, PadControl::kRight},
+             std::tuple{SDL_SCANCODE_SPACE, kPadSouth, PadControl::kCross},
+             std::tuple{SDL_SCANCODE_E, kPadNorth, PadControl::kTriangle},
+             std::tuple{SDL_SCANCODE_Q, kPadLeftShoulder, PadControl::kL1},
+             std::tuple{SDL_SCANCODE_LSHIFT, kPadRightShoulder, PadControl::kR1},
+             std::tuple{SDL_SCANCODE_ESCAPE, kPadStart, PadControl::kStart}}) {
+        HostState keyboard{}, controller{};
+        keyboard.keys[key] = true;
+        controller.pad_present = true;
+        controller.pad_buttons[pad] = true;
+        CHECK(compute(b, keyboard).held == control_info(button).bit);
+        CHECK(compute(b, controller).held == control_info(button).bit);
+    }
 
     // --- 100 %: the bytes of before, over random keys, pad sticks, mouse and settings ---
     {

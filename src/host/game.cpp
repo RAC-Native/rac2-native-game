@@ -15,6 +15,7 @@
 #include <runtime/kernel/ee_memory.h>
 #include <cstdlib>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_hw.h>
 #include <runtime/recomp/rc_iop.h>
@@ -184,6 +185,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
+    rc::menu_tick();
     if (drawn != nullptr && !async) drawn(arg);
     running = rc::kernel_frame();
     progress_vsync();

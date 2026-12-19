@@ -223,7 +223,7 @@ void menu_display_list(Ctx& c, uint32_t state = 0, uint32_t enter = 0, uint32_t 
 void menu_display_icon(Ctx& c);  // (its icon loop: the last row left drawn with the last row's model)
 // (fixes.py _menu_pointer, rc_menu_pointer.cpp) the mouse in the menus, at the start of the menu's frame: its state, where the
 // menu object's pointer is, its sound, its widgets' updates
-void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const uint32_t* updates);
+void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const uint32_t* updates, const uint32_t* tables = nullptr);
 void menu_row_in(Ctx& c);   // (the ship's map's list: an entry about to be drawn, then drawn)
 void menu_row_out(Ctx& c);
 void trace_call(Ctx& c, uint32_t addr);  // (testing, fixes.py RAC2_RECOMP_TRACE)

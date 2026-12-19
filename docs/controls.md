@@ -6,29 +6,21 @@ still reads a DualShock 2 (`runtime/recomp/rc_pad.h`); only how its state is mad
 
 ## The Options pages
 
-Our pages in the game's Options list (the pause menu's and the title's) are sections, the same in every game
-(rac-engine's `docs/options-menu.md`): **Controls, Display, Graphics, Language, Gameplay** and, last, **Exit to Desktop**. They are
-drawn with the Camera page's frame, font, sounds and button bar, eight rows at a time with each row's help under them, in the
-language of the game's texts (English, French, German, Spanish, Italian: `runtime/recomp/rc_pause_text.h`; the style rows' words
-are the engine's). A longer list shows the row's place in the title ("9/15") and `<` / `>` for more rows before / after.
-The game's own Camera and Sound pages are as they were; its Controls page (vibration on / off, Quick Select pause) is
-**Classic pad**, so that one entry is named Controls. `RAC2_PAUSE_SECTIONS=0` gives the plain four-row pages in English.
+Both the title screen and the pause menu have **Options → Controls**. Up and Down choose a row. Cross opens
+the selected section. Triangle returns to the row that opened it. Left and Right only adjust values. Start
+resumes play from pause. These controls are the same in HD and classic presentation.
 
-**Controls** has five groups: left / right (or Cross) on **Section**, or L1 / R1 on any row, go from one to the next.
+| Section | What to do |
+| --- | --- |
+| Controller | Choose a pad with Left or Right. Cross waits for the next controller press. |
+| Style | L1 and R1 switch between Third Person and Modern. The rows below belong to that style. |
+| Buttons | Change the device, then use Cross on a binding to assign a new input. The last row resets only that device after a second Cross. Triangle cancels. |
+| Mouse | Adjust inversion, mouse look, mode, sensitivity and movement or camera speed on keys. |
+| Feedback | Choose the rumble strength. Adaptive triggers appear with Modern and a DualSense. |
 
-- **Controller**: which gamepad plays. Cross waits for the next controller press.
-- **Style**: Third Person and Modern as tabs, the one in use lit; L1 / R1 (or left / right on the tabs) switch, so the group is
-  left from Section. The rows under them are that style's (`rac::control`).
-- **Buttons**: the device to edit, then its bindings. Cross starts an assignment; the help line says what an input was taken
-  from. Reset is for the device shown.
-- **Mouse**: inversion, mouse look, mode, sensitivity, the keys' movement and camera speed.
-- **Feedback**: the rumble's strength and, with a DualSense and Modern, Adaptive Triggers.
-
-On the other pages L1 / R1 move by eight rows. Triangle goes back to Options, Start resumes play. With the default bindings the
-keyboard has the arrows, Space, E and Escape, Q and left Shift for L1 / R1. Settings files and keys are the same as before.
-
-For a headless check: `rac2-boot` with `RAC2_GRAPHICS_PAGE=1` and `RAC2_WARP=1`, a new game, Start at vsync 3600, five downs and
-Cross (Options), three downs and Cross (Controls).
+The original vibration and Quick Select pause switches are under **Classic pad**. On the default keyboard
+layout use the arrows, Space for Cross, E for Triangle, Q and left Shift for L1 and R1 and Escape for Start.
+See [menu settings and regression checks](settings.md) for the two layouts and a headless run.
 
 ## How the pad's state is made (`src/host/controls.*`, `main.cpp` `Input`)
 
