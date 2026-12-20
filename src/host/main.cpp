@@ -1120,6 +1120,19 @@ int run(const Options& opt) {
                     menu_mouse.pad(out);
                     if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
                     rc::PadState pad = Input::to_pad(out);
+                    // Both keys normally open Pause. Only modal questions
+                    // distinguish accept from cancel.
+                    static bool captured = false;
+                    const bool asking = !remapping && rc::menu_asking();
+                    const bool cancel = hs.keys[SDL_SCANCODE_ESCAPE];
+                    const bool accept = hs.keys[SDL_SCANCODE_RETURN] || hs.keys[SDL_SCANCODE_KP_ENTER];
+                    captured = (asking || captured) && (cancel || accept);
+                    if (captured) pad.buttons &= ~0x800;
+                    if (asking) {
+                        if (cancel || accept) pad.buttons |= cancel ? 0x10 : 0x40;
+                        if (hs.keys[SDL_SCANCODE_LEFT] || hs.keys[SDL_SCANCODE_UP]) pad.buttons |= 0x8000;
+                        if (hs.keys[SDL_SCANCODE_RIGHT] || hs.keys[SDL_SCANCODE_DOWN]) pad.buttons |= 0x2000;
+                    }
 #ifdef RAC2_DEVTOOLS
                     if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};

@@ -116,8 +116,16 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         require(at(6900)[1:] == (1, empty[2]), "Second slot should still be empty")
         require(at(7100)[:2] == (at(4000)[0], 1), "Back did not return to Load")
         if pictures:
-            for t in (4300, 4800, 5300, 5500, 5800, 6700, 6900, 7100):
+            for t in (4300, 4800, 5300, 5500, 5600, 5800, 6700, 6900, 7100):
                 require((pictures / f"menu_{t}.ppm").is_file(), f"Missing HD picture at {t}")
+            def answers(t):
+                with (pictures / f"menu_{t}.ppm").open("rb") as stream:
+                    require(stream.readline().strip() == b"P6", "Invalid HD picture")
+                    width, height = map(int, stream.readline().split())
+                    stream.readline()
+                    rgb = stream.read()
+                    return rgb[(height * 465 // 540) * width * 3:(height * 507 // 540) * width * 3]
+            require(answers(5500) != answers(5600), "Left did not change the overwrite answer")
         print("Save, overwrite cancellation, load list and back checks passed")
         return
 

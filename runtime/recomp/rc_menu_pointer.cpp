@@ -1,6 +1,7 @@
 // The mouse in the game's own menus: see rc_menu_pointer.h and docs/menu-mouse.md.
 #include <runtime/recomp/rc_menu_pointer.h>
 #include "rc_menu_screen.h"
+#include "rc_menu_content.h"
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -193,6 +194,7 @@ struct Shown {
     uint32_t at = 0;        // the part, in memory
     uint32_t list = 0;      // its list
     const GridPart* grid = nullptr;
+    bool cancel_exit = false;
     int option_window = -1;
     bool rows = false;      // a page of ours
     int row = 0;
@@ -576,8 +578,8 @@ struct DesktopRow {
                 std::string name, value;
                 page.row(page.user, 0, name, value);
                 row.name = menu_translate(name);
-                row.value = menu_translate(value);
-                row.action = value == "No" ? Action::Change : Action::Confirm;
+                row.value = menu_translate(value == "No" ? "No" : "Yes");
+                row.action = Action::Confirm;
             }
         }
         v.lines.push_back(std::move(row));
@@ -775,6 +777,8 @@ bool present(Shown& s) {
     // Hit testing uses exactly the drawing's layout and its visible rows.
     if (!menu_prepare(v)) return false;
     s.option_window = v.option_window;
+    const auto& selected = v.lines[v.selected];
+    s.cancel_exit = selected.icon == Icon::Exit && selected.action == Action::Confirm && selected.value == menu_translate("No");
     const MenuLayout l(v, menu_aspect());
     const uint32_t owner = s.rows ? s.page : s.focused;
     const float w = l.right - l.left;
@@ -802,9 +806,9 @@ bool present(Shown& s) {
     }
     if (s.kind == kYesNo) {
         if (v.lines[v.selected].action == Action::Overwrite) {
-            const float span = (w - 18) * .5f;
-            add(owner, 0, {l.left + 9, 465, span, 42}, kCircle, Item::Kind::kButton);
-            add(owner, 1, {l.left + 9 + span, 465, span, 42}, kTriangle, Item::Kind::kButton);
+            v.affirmative = kCircle;
+            if (auto previous = menu_question(); previous && previous->body == v.body && previous->owner == v.owner)
+                v.yes = previous->yes;
         }
         menu_publish(std::move(v));
         return true;
@@ -1179,6 +1183,45 @@ rac::ui::Mapping menu_pointer_mapping(float w, float h, float picture_aspect, fl
     return m;
 }
 
+// Once per vsync, including the blocking dialogs that never update their
+// parent. Return one native button edge and let the game perform the action.
+uint16_t menu_answer_pad(uint16_t buttons) {
+    static uint16_t previous = 0, consumed = 0;
+    const auto edge = buttons & ~previous;
+    previous = buttons;
+    consumed &= buttons;
+    auto question = menu_active && menu_hd() ? menu_question() : nullptr;
+    static rac::ui::Menu choices;
+    if (!question) {
+        choices.cancel();
+        return buttons & ~consumed;
+    }
+    consumed |= buttons;
+    const MenuLayout l(*question, menu_aspect());
+    const float span = (l.right - l.left - 18) * .5f;
+    choices.clear();
+    for (int i = 0; i < 2; ++i) {
+        Item it{};
+        it.owner = question->owner;
+        it.index = i;
+        it.box = {l.left + 9 + span * i, 465, span, 42};
+        choices.add(it);
+    }
+    const auto step = choices.step(take_frame(), {question->owner, question->yes ? 0 : 1});
+    g_over.store(choices.over_item(), std::memory_order_relaxed);
+    bool yes = question->yes;
+    if (step.choose || step.confirm) yes = step.item.index == 0;
+    if ((edge & (kLeft | kRight | kUp | kDown)) && !(edge & kCross)) yes = !yes;
+    if (step.back || (edge & kTriangle)) return kTriangle;
+    if (step.confirm || (edge & kCross)) return yes ? question->affirmative : kTriangle;
+    if (yes != question->yes) {
+        auto updated = *question;
+        updated.yes = yes;
+        menu_publish(std::move(updated));
+    }
+    return 0;
+}
+
 void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const uint32_t* updates, const uint32_t* tables) {
     if (tables) menu_tables = {tables[0], tables[1], tables[2], tables[3]};
     const uint32_t phase = r32(state + kPhase);
@@ -1249,6 +1292,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         add_items(s);
     if (desktop.index < 0) desktop = {};
     log_items(s);
+    if (menu_hd() && s.kind == kYesNo) return;
 
     // a page with nothing to point at (a picture, a text to be left, an option with one answer): a click anywhere is cross
     const bool free = g_menu.items().empty();
@@ -1293,6 +1337,10 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         }
     }
 
+    if (s.cancel_exit && (r32(kPressed) & kCross)) {
+        consume(kCross);
+        press(kTriangle);
+    }
     desktop.input(s);
     back();
 }

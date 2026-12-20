@@ -14,8 +14,8 @@ this page is R&C2's side: `runtime/recomp/rc_menu_pointer.*` (the game's) and `s
 | held on a volume's bar | the volume | | |
 
 On a page with nothing to choose (a picture, a text to be left) a click anywhere is Cross; on the question before a
-save is written over, Yes and No are buttons. Keys and pads work as before, and the first one pressed hides the pointer until
-the mouse moves.
+save is written over, Yes and No are buttons. In HD this also applies to the save creation and quit dialogs.
+Use the arrows or D-pad to change the selection, Enter or Cross to confirm and Escape or Triangle to go back.
 
 ## How
 

@@ -35,7 +35,7 @@ Addresses below identify static page records in level 01 of SCUS-97268 v1.01. Ot
 | Ship and destination missions | 2880d8, 2882d0 | Destination list and mission adapter |
 | Conditional pause branch | 288698, 288a10, 288f70, 2891b8, 2894c8, 289758, 289a38, 289dc8 | Generic list or dynamic reader by focused widget |
 | Other standalone list branch | 28a280, 28a4a0, 28a620, 28a880 | Generic list or dynamic reader by focused widget |
-| Blocking questions | Parent state | Reflowed question and button glyphs, including save creation and quit |
+| Blocking questions | Parent state | Two selectable answers for save creation, starting without a save and quit. Single-action notices retain their button |
 
 The vendor strip uses a separate in-world purchase loop outside this dispatcher. Its pointer mapping and purchase behaviour are unchanged. The in-game weapon wheel is also separate from the pause menu's Quick Select editor.
 

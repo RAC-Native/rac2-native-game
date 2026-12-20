@@ -103,6 +103,42 @@ void menu_hide() {
     published.reset();
 }
 
+// The card and quit prompts run outside the ordinary widget dispatcher.
+// Identify only a binary pair on one line. The disc chooses the positive
+// button, and a single acknowledgement or a busy message has no pair.
+static uint16_t question_action(const MenuFont& font, const MenuContent& content) {
+    int count = 0, first = 0, last = 0;
+    float y = 0;
+    for (const auto& g : content.glyphs) {
+        if (g.width != 24) continue;
+        for (int c = 16; c <= 19; ++c) {
+            const auto& m = font.metrics[c];
+            if (!m.advance || m.x != g.u || m.y != g.v) continue;
+            if (std::abs(g.y - y) > 6) count = 0;
+            if (!count) first = c;
+            y = g.y;
+            last = c;
+            ++count;
+            break;
+        }
+    }
+    if (count != 2 || last != 18) return 0;
+    return first == 17 ? 0x20 : first == 19 ? 0x80 : first == 16 ? 0x40 : 0;
+}
+
+std::shared_ptr<const MenuView> menu_question() {
+    std::lock_guard lock(view_mutex);
+    return published && published->affirmative ? published : nullptr;
+}
+
+bool menu_asking() {
+    std::lock_guard lock(view_mutex);
+    if (!published) return false;
+    const auto& row = published->lines[published->selected];
+    return published->affirmative || (row.icon == Icon::Exit && !row.value.empty() &&
+           (row.action == Action::Confirm || row.action == Action::Change));
+}
+
 void menu_tick() {
     if (!lifetime || --lifetime) return;
     // Blocking questions (memory card, quit) run their own drawing loop.
@@ -123,7 +159,18 @@ void menu_tick() {
             menu_publish(std::move(dialog));
             return;
         }
-        if (parent->content == parent->owner && menu_content_get(parent->owner)) return;
+        if (parent->content == parent->owner) {
+            if (auto content = menu_content_get(parent->owner)) {
+                const auto button = question_action(*parent->font, *content);
+                if (button != parent->affirmative) {
+                    MenuView dialog = *parent;
+                    dialog.affirmative = button;
+                    dialog.yes = false;
+                    menu_publish(std::move(dialog));
+                }
+                return;
+            }
+        }
     }
     menu_hide();
 }
@@ -474,8 +521,19 @@ class Screen : public MenuLayout {
         }
     }
 
-    // Dynamic pages use the game's translated text and button glyphs.
-    // Identify text runs, then lay them out in the available column.
+    void answers() {
+        const float span = (right - left - 18) * .5f;
+        const char* yes[] = {"Yes", "Oui", "Ja", "Sí", "Sì"};
+        const char* no[] = {"No", "Non", "Nein", "No", "No"};
+        for (int i = 0; i < 2; ++i) {
+            const bool active = menu.yes == (i == 0);
+            const float x = left + 9 + i * span;
+            box(x + 2, 469, span - 4, 34, 6, active ? white : steel, active ? ice : dim, cyan);
+            box(x + 4, 471, span - 8, 30, 5, active ? 0x218da8 : 0x0e435b, active ? 0x126684 : dark, ink);
+            text(x + span * .5f, 486, menu_encode((i ? no : yes)[menu.language]), 16, active ? white : cyan, span - 18, .5f);
+        }
+    }
+    // Identify translated text runs and lay them out in the available column.
     void reader(const MenuContent* data) {
         const bool dialog = menu.body == MenuBody::Dialog;
         frame(91, dialog ? 361 : 302, 0x0b3249, 0x061d2f);
@@ -558,15 +616,17 @@ class Screen : public MenuLayout {
                 rows.push_back(std::move(run));
         }
         if (dialog && !rows.empty()) {
-            // Modal choices come from the current question. Preserve
-            // Circle vs Cross and keep them separate from the message.
+            // Keep modal actions separate from the message.
             auto prompt = [](const std::string& value) { return !value.empty() && value.front() >= 16 && value.front() <= 19; };
             const auto& last = rows.back();
             if (prompt(last.value) && (last.field.empty() || prompt(last.field))) {
                 frame(465, 42, 0x0e3c56, 0x061e31);
-                const auto span = (right - left) / (last.field.empty() ? 1 : 2);
-                text(left + span * .5f, 486, last.value, 14, white, span - 20, .5f);
-                if (!last.field.empty()) text(left + span * 1.5f, 486, last.field, 14, white, span - 20, .5f);
+                if (menu.affirmative) answers();
+                else {
+                    const auto span = (right - left) / (last.field.empty() ? 1 : 2);
+                    text(left + span * .5f, 486, last.value, 14, white, span - 20, .5f);
+                    if (!last.field.empty()) text(left + span * 1.5f, 486, last.field, 14, white, span - 20, .5f);
+                }
                 rows.pop_back();
             }
         }
@@ -994,7 +1054,8 @@ void Screen::footer() {
 
     frame(465, 42, 0x0e3c56, 0x061e31);
     if (action == Action::Busy) return;
-    enum Key { Choose, Change, Cross, Circle, Style, Back, Resume };
+    if (overwrite) return answers();
+    enum Key { Choose, Change, Cross, Style, Back, Resume };
     struct Prompt {
         Key key;
         std::string name;
@@ -1004,8 +1065,7 @@ void Screen::footer() {
         const char* labels[] = {en, fr, de, es, it};
         prompts.push_back({k, menu_encode(labels[menu.language])});
     };
-    if (!overwrite && (menu.browse || menu.count > 1 + int(menu.tabs))) add(Choose, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
-    if (overwrite) add(Circle, "Overwrite", "Écraser", "Überschreiben", "Sobrescribir", "Sovrascrivi");
+    if (menu.browse || menu.count > 1 + int(menu.tabs)) add(Choose, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
     if (action == Action::Change || action == Action::Detect || action == Action::Confirm)
         add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
     if (action == Action::Volume) add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
@@ -1022,13 +1082,12 @@ void Screen::footer() {
     if (menu.confirm || action == Action::Confirm) add(Cross, "Confirm", "Confirmer", "Bestätigen", "Confirmar", "Conferma");
     if (menu.tabs) add(Style, "Style", "Style", "Stil", "Estilo", "Stile");
     add(Back, "Back", "Retour", "Zurück", "Volver", "Indietro");
-    if (!overwrite && !menu.front) add(Resume, "Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi");
+    if (!menu.front) add(Resume, "Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi");
     const float step = (right - left - 18) / prompts.size();
     float x = left + 9;
     for (const auto& [key, name] : prompts) {
         float pad = key == Style ? 55 : key == Resume ? 53 : 29;
         float len = std::min(step - pad - 10, measure(name) * 1.1f), a = x + (step - pad - len) * .5f;
-        if (key == Circle) button(a + 11, 486, 17, 21);
         if (key == Cross || key == Back) button(a + 11, 486, key == Cross ? 16 : 18, 21);
         if (key == Style) {
             button(a + 11, 486, 20, 18);

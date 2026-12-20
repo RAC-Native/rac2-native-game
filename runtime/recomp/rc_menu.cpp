@@ -264,7 +264,10 @@ struct Pause {
                         if (!rd<uint8_t>(kRumble)) line.value = "Off";
                     }
                 }
-                if (p == Exit && line.value != "No") line.action = Action::Confirm;
+                if (p == Exit && menu_hd()) {
+                    if (line.value != "No") line.value = "Yes";
+                    line.action = Action::Confirm;
+                } else if (p == Exit && line.value != "No") line.action = Action::Confirm;
                 lines.push_back(std::move(line));
             }
         };

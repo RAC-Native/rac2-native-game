@@ -99,6 +99,8 @@ struct MenuView {
     std::vector<std::string> style_names;
     int style = 0;
     bool front = false, tabs = false, confirm = false, browse = false;
+    bool yes = false;
+    uint16_t affirmative = 0;
     int option_window = -1; // first entry in the game's smaller Options widget
     int capacity() const { return option_window >= 0 ? count : 8; }
     bool operator==(const MenuView&) const = default;
@@ -141,6 +143,9 @@ void menu_begin();
 void menu_publish(MenuView view);
 void menu_hide();
 void menu_tick();
+bool menu_asking();
+uint16_t menu_answer_pad(uint16_t buttons);
+std::shared_ptr<const MenuView> menu_question();
 
 // One consumer per executable. In headless mode the same picture is
 // available to the capture harness.

@@ -103,6 +103,7 @@ constexpr Words labels[] = {
     {"Buy All Ammo", "Plein de munitions", "Alle Munition kaufen", "Comprar toda la munición", "Compra tutte le munizioni"},
     {"Quick Select Rings", "Roues de sélection", "Schnellwahlringe", "Anillos de selección", "Anelli scelta rapida"},
     {"Close the Game", "Fermer le jeu", "Spiel schließen", "Cerrar el juego", "Chiudi il gioco"},
+    {"Yes", "Oui", "Ja", "Sí", "Sì"},
     {"Yes (Cross)", "Oui (Croix)", "Ja (Kreuz)", "Sí (Equis)", "Sì (Croce)"},
     {"No", "Non", "Nein", "No", "No"},
     {"Device", "Périphérique", "Eingabegerät", "Dispositivo", "Dispositivo"},
