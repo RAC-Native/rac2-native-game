@@ -254,6 +254,13 @@ int main() {
         CHECK(!compute(none, down).next_weapon && !compute(none, up).prev_weapon);
         CHECK(compute(bindings_from_text(bindings_to_text(d)), down).next_weapon);
         CHECK(std::string(remap_row(15).name) == "Next Weapon" && row_label(d, 16, Device::kKeyboardMouse, PadStyle::kGeneric) == "Wheel Up");
+        // the Lock-On key: L2 and R2 at once (#30); an older file keeps it, less an input the player gave to something else
+        HostState g;
+        g.keys[SDL_SCANCODE_G] = true;
+        const auto both = control_info(PadControl::kL2).bit | control_info(PadControl::kR2).bit;
+        CHECK((compute(d, g).held & both) == both && std::string(remap_row(17).name) == "Lock-On (L2 + R2)");
+        CHECK((compute(bindings_from_text("cross = key:space\n"), g).held & both) == both);
+        CHECK((compute(bindings_from_text("cross = key:g\n"), g).held & both) == 0);
     }
 
     // --- the gamepad used: the last that started being held ---

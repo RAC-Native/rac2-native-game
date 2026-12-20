@@ -122,6 +122,9 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
 - `#` starts a comment. Unknown lines are reported and ignored.
 - `mouse:wheelup` / `mouse:wheeldown`: a notch of the wheel is a short press of what it is bound to (up to 4 wait their
   turn). By default down is the next weapon, up the previous one.
+- `lock_on`: L2 and R2 at once, for the weapons' Lock-On Mod on a single key or button (issue 30). By default the mouse's
+  second thumb button (`mouse:button5`) and G. The Controls page lists it as "Lock-On (L2 + R2)". A file without the line gets
+  the default, less any input the file gives to another control.
 - `mouse_mode`: `direct` or `stick`.
 - rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` are not taken here: such
   lines are reported and ignored.

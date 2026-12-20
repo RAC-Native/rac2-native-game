@@ -771,6 +771,7 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
                        : l.name == tr("Left Stick") || l.name == tr("Right Stick") ? Icon::Stick
                        : l.name == tr("Next Weapon")                               ? Icon::Next
                        : l.name == tr("Previous Weapon")                           ? Icon::Previous
+                       : l.name == tr("Lock-On (L2 + R2)")                         ? Icon::Aim
                                                                                    : Icon::Key;
             }
             if (g_pause.tabs() && l.action != Action::Tab) icon = Icon::Aim;

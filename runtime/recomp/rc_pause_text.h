@@ -81,6 +81,7 @@ constexpr Words labels[] = {
     {"Right Stick", "Stick droit", "Rechter Stick", "Stick derecho", "Levetta destra"},
     {"Next Weapon", "Arme suivante", "Nächste Waffe", "Arma siguiente", "Arma successiva"},
     {"Previous Weapon", "Arme précédente", "Vorige Waffe", "Arma anterior", "Arma precedente"},
+    {"Lock-On (L2 + R2)", "Verrouillage (L2 + R2)", "Zielerfassung (L2 + R2)", "Fijar blanco (L2 + R2)", "Aggancio (L2 + R2)"},
     {"Cross", "Croix", "Kreuz", "Equis", "Croce"},
     {"Circle", "Rond", "Kreis", "Círculo", "Cerchio"},
     {"Square", "Carré", "Quadrat", "Cuadrado", "Quadrato"},

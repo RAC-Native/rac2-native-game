@@ -23,6 +23,7 @@ enum class PadControl : std::uint8_t {
     kLeftStickLeft, kLeftStickRight, kLeftStickUp, kLeftStickDown,
     kRightStickLeft, kRightStickRight, kRightStickUp, kRightStickDown,
     kNextWeapon, kPrevWeapon,
+    kLockOn,  // (the PC's: L2 and R2 at once, the Lock-On Mod's hold on one key or button, #30)
     kCount
 };
 constexpr int kControlCount = static_cast<int>(PadControl::kCount);
@@ -151,7 +152,7 @@ struct RemapRow {
     PadControl controls[4];
     int count;
 };
-constexpr int kRemapRowCount = 17;
+constexpr int kRemapRowCount = 18;
 const RemapRow& remap_row(int i);
 
 // The pad's face labels: the controller database's names are positions; shown as the pad's own names

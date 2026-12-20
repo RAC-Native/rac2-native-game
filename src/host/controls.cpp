@@ -47,6 +47,7 @@ constexpr ControlInfo kControls[kControlCount] = {
     {"right_stick_down", "Right stick down", 0},
     {"next_weapon", "Next weapon", 0},
     {"previous_weapon", "Previous weapon", 0},
+    {"lock_on", "Lock-On (L2 + R2)", 0},
 };
 
 struct Name {
@@ -263,6 +264,8 @@ Bindings default_bindings() {
     set(P::kRightStickDown, {pad_axis(kAxisRightY, 1), mouse_axis(1, 1), key(SDL_SCANCODE_K)});
     set(P::kNextWeapon, {{InputKind::kMouseWheel, 0, -1}, key(SDL_SCANCODE_X)});  // (rac1-native's)
     set(P::kPrevWeapon, {{InputKind::kMouseWheel, 0, 1}});
+    // L2 and R2 together, the weapons' Lock-On Mod, on one input: the mouse's second thumb button, G
+    set(P::kLockOn, {mouse(kMouseX2), key(SDL_SCANCODE_G)});
     return b;
 }
 
@@ -374,7 +377,7 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
         given[ctl] = true;
     }
     // a file from before the PC's actions: their defaults, less what the player had given to something else (the wheel)
-    for (const PadControl c : {PadControl::kNextWeapon, PadControl::kPrevWeapon}) {
+    for (const PadControl c : {PadControl::kNextWeapon, PadControl::kPrevWeapon, PadControl::kLockOn}) {
         if (given[static_cast<int>(c)]) continue;
         std::erase_if(b.map[static_cast<int>(c)], [&](const HostInput& in) {
             for (int i = 0; i < kControlCount; ++i)
@@ -518,6 +521,8 @@ PadOutput compute(const Bindings& b, const HostState& s, bool direct) {
                 break;
             }
     using P = PadControl;
+    for (const HostInput& in : b.map[static_cast<int>(P::kLockOn)])
+        if (input_pressed(in, s, b)) o.held |= control_info(P::kL2).bit | control_info(P::kR2).bit;
     stick_from(b, s, P::kLeftStickLeft, P::kLeftStickRight, P::kLeftStickUp, P::kLeftStickDown, b.key_sensitivity[kStickLeft], o.lx, o.ly);
     stick_from(b, s, P::kRightStickLeft, P::kRightStickRight, P::kRightStickUp, P::kRightStickDown, b.key_sensitivity[kStickRight], o.rx, o.ry, direct);
     if (direct) {
@@ -571,6 +576,7 @@ constexpr RemapRow kRows[kRemapRowCount] = {
     {"Left Stick", {P::kLeftStickUp, P::kLeftStickDown, P::kLeftStickLeft, P::kLeftStickRight}, 4},
     {"Right Stick", {P::kRightStickUp, P::kRightStickDown, P::kRightStickLeft, P::kRightStickRight}, 4},
     {"Next Weapon", {P::kNextWeapon}, 1}, {"Previous Weapon", {P::kPrevWeapon}, 1},
+    {"Lock-On (L2 + R2)", {P::kLockOn}, 1},
 };
 
 bool contains(const std::vector<HostInput>& v, const HostInput& in) { return std::find(v.begin(), v.end(), in) != v.end(); }
