@@ -85,6 +85,9 @@ struct Settings {
     int video_driver = 0;
     static constexpr const char* kVideoDrivers[] = {"auto", "wayland", "x11"};
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
+    // Pause on Focus Loss (rac::ui::FocusHold): the game held while the window does not have the focus, once it has had it. Off by
+    // default (Daino, 2026-12-20)
+    int focus_pause = 0;
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
     // window, and the game's vsyncs on its refresh: main.cpp DisplayPace)
