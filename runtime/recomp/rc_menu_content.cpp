@@ -1,10 +1,12 @@
 #include "rc_menu_content.h"
 
 #include <rac/gs/gs_raster.h>
+#include <runtime/gs/gs_emu.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 namespace rac2::rc {
 
@@ -19,24 +21,29 @@ std::unique_ptr<MenuContent> pending;
 std::unique_ptr<rac::gs::Gs> model;
 bool model_drawn = false;
 int map_x = 0, map_y = 0;
+uint32_t scene_due = 0;  // GS thread only
 } // namespace
 
-// The game re-uploads its frozen RGB picture at 0x1e80 before the
-// black dimming strips. Read it once per menu, before the first strip.
-// This works with either GS backend, without reading a GPU target.
-static void menu_scene_capture(const rac::gs::Gs& gs, const rac::gs::Primitive& p) {
-    if (p.type != 6 || (p.st.frame & 0x3f01ff) != 0x800f4 || p.st.prim != 0x146 || p.v.size() != 2 || p.v[0].x > 1 || p.v[1].y < 400) return;
-    const auto request = menu_scene_request.exchange(0);
-    if (!request) return;
+// Carry the request with this frame through the draw queue. The GS
+// memory can still hold an older image while the GPU owns the scene.
+uint32_t menu_scene_take() { return std::exchange(scene_due, 0); }
+
+void menu_scene_publish(uint32_t generation, rac::gs::TexImage image) {
+    if (!generation || image.w <= 0 || image.h <= 0 || image.px.size() != size_t(image.w) * image.h) return;
     auto frame = std::make_shared<MenuContent>();
-    frame->page = request;
-    frame->height = p.v[1].y > 430 ? 448 : 416;
-    frame->pixels.resize(512 * frame->height);
-    for (int j = 0; j < frame->height; ++j)
-        gs.read_row(1, 0x1e80, 8, j, 0, 512, frame->pixels.data() + 512 * j);
+    frame->page = generation;
+    frame->width = image.w;
+    frame->height = image.h;
+    frame->pixels = std::move(image.px);
     std::lock_guard guard(lock);
+    if (menu_scene_request.compare_exchange_strong(generation, 0)) scene = std::move(frame);
+}
+
+void menu_scene_clear() {
+    std::lock_guard guard(lock);
+    menu_scene_request.store(0);
+    scene.reset();
     current.reset();
-    scene = std::move(frame);
 }
 
 std::shared_ptr<const MenuContent> menu_scene_get(uint32_t generation) {
@@ -48,17 +55,20 @@ void menu_content_stop() {
     if (model) rac::gs::raster_forget(*model);
     model.reset();
     pending.reset();
-    std::lock_guard guard(lock);
-    current.reset();
-    scene.reset();
+    scene_due = 0;
+    menu_scene_clear();
 }
 
 // Consume the two menu targets before they can reach the renderer. Only
 // semantic text and the isolated object/planet texture leave this stage.
 // In particular there is no framebuffer for the old page.
-bool menu_content_draw(const rac::gs::Gs& gs, const rac::gs::Primitive& p) {
+bool menu_content_draw(const rac2::gs::Gs& gs, const rac::gs::Primitive& p) {
     if (!menu_active.load(std::memory_order_relaxed)) return false;
-    if (menu_scene_request.load(std::memory_order_relaxed)) menu_scene_capture(gs, p);
+    // Menu dimming starts here. The HD pass consumes the strips, so
+    // this frame's display copy contains just the undimmed background.
+    if (p.type == 6 && p.st.prim == 0x146 && (p.st.frame & 0x3f01ff) == 0x800f4 && p.v.size() == 2 && p.v[0].x <= 1 && p.v[1].y >= 400 &&
+        gs.menu_background_uploaded())
+        scene_due = menu_scene_request.load(std::memory_order_relaxed);
     const auto page = menu_content_page.load(std::memory_order_relaxed);
     if (!page || p.v.empty()) return true;
     if (!pending || pending->page != page) {

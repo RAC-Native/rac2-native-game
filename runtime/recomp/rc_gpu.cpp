@@ -69,6 +69,17 @@ namespace {
 
 uint64_t g_prims = 0;
 gs::Backend* g_backend = nullptr;
+
+void draw_vsync(gs::Gs& gs, const gs::Pcrtc& crtc, uint32_t capture) {
+    if (!capture || menu_scene_request.load(std::memory_order_relaxed) != capture) {
+        g_backend->vsync(gs, crtc);
+        return;
+    }
+    rac::gs::TexImage image;
+    g_backend->vsync_capture(gs, crtc, &image);
+    menu_scene_publish(capture, std::move(image));
+}
+
 // (testing, RAC2_GPU_STATS) per frame: the primitives by frame buffer and source
 struct Stat {
     uint64_t n = 0, vu = 0, tex = 0;
@@ -556,7 +567,7 @@ void DrawStage::run() {
             case kVsync: {
                 RAC_PROF_ZONE(kDrawVsync);
                 test_load();
-                g_backend->vsync(gs, it.crtc);
+                draw_vsync(gs, it.crtc, it.a[0]);
                 ++vsyncs;
                 break;
             }
@@ -2049,10 +2060,11 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kVsync;
+            it.a[0] = menu_scene_take();
             it.crtc = c;
             g_gs_thread.draw_.flush();
         } else {
-            g_backend->vsync(gs, c);
+            draw_vsync(gs, c, menu_scene_take());
         }
     } else if (g_gs_thread.split()) {
         std::unique_lock<std::mutex> lock(g_mem_mu);
@@ -3257,8 +3269,17 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
         menu_content_end();
     }
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
-    else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
-    else on = gs::read_display(gs::gs_global(), c, rgba, w, h);
+    else if (g_backend != nullptr) draw_vsync(gs::gs_global(), c, menu_scene_take());
+    else {
+        on = gs::read_display(gs::gs_global(), c, rgba, w, h);
+        if (const auto capture = menu_scene_take(); capture && on) {
+            rac::gs::TexImage image;
+            image.w = w;
+            image.h = h;
+            image.px = rgba;
+            menu_scene_publish(capture, std::move(image));
+        }
+    }
     gs::g_xfer_trace = prim_dump_at(kernel_vsyncs() + 1);
     static const char* dir = std::getenv("RAC2_DUMP_FRAMES");
     static const int every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;

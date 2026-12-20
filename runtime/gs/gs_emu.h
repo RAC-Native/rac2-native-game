@@ -219,6 +219,7 @@ public:
     void squeeze(Primitive& p) { squeeze_2d(p); }
     uint8_t fx_kind() const { return fx_now_; }
     void emit_2d(Primitive& p);
+    bool menu_background_uploaded() const;
     // (the reader parsing in the replica's place: Gs::gif hands it the whole transfer, the replica parses nothing) the writes the
     // replica's parse made: a register as write_reg (its kicks left: the reader's), PACKED RGBAQ stored, an IMAGE's data uploaded
     void parsed_reg(uint32_t r, uint64_t v);
