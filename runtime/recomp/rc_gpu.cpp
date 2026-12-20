@@ -2996,7 +2996,6 @@ void gpu_install() {
             std::fprintf(stderr, "\n");
         }
         if (edge_line(p)) return;
-        if (menu_scene_request.load(std::memory_order_relaxed)) menu_scene_capture(gs, p);
         if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
             upload_bytes_handed();
             DrawStage::Item& it = g_gs_thread.draw_.next_item();

@@ -627,6 +627,7 @@ bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
 
 bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     if (g_in_draw || !ours(state)) return false;
+    if (menu_hd()) return true; // MenuView owns the entire settings page.
     const uint32_t widget = arg(c, 4);
     // the widget's draw with our title, our selection among the rows shown, our rows' texts (menu_text)
     const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0), prompt = r32(widget + 0x270);
@@ -810,6 +811,12 @@ std::string menu_list_help(uint32_t list, int index) {
     return menu_label(r32(g_list.help - kOptionsList * kTableSize + list * kTableSize + 4 * index));
 }
 
+std::vector<PauseRow> menu_bindings() {
+    std::vector<PauseRow> rows;
+    if (g_sections) g_pages[Controls]->section(*g_pages[Controls], Section::Buttons, language(), rows);
+    return rows;
+}
+
 bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v) {
     if (!redesigned()) return false;
     constexpr Icon page_icons[] = {Icon::Display, Icon::Cube, Icon::Pad, Icon::Speaker, Icon::Sliders, Icon::Exit};
@@ -917,6 +924,7 @@ bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
     if (!ours(state)) return false;
     const int top = g_tops[g_cur];
     selected = g_sels[g_cur];
+    if (menu_hd()) return true; // MenuLayout supplies the HD targets.
     if (!redesigned()) {
         constexpr float ys[kPageRows] = {120.0f, 155.0f, 190.0f, 225.0f};
         for (int i = 0; i < std::min(kPageRows, selectable(g_page) - top); ++i) out.push_back({top + i, {76.0f, ys[i] - 8.0f, 360.0f, 32.0f}, 0});

@@ -72,11 +72,10 @@ The slot pages use four HD cards. The game supplies its summary records at `0x13
 at `0x1a7c08`. The planet preview widget supplies a 256 × 128 indexed image as each planet is visited.
 The UI caches that image in memory. An icon stands in while a preview is unavailable. The original slot
 page and overwrite panel are never composited into the HD window. The card routines still perform all I/O.
-For inventory pages with game-owned previews the GS stage replays the content into a private surface using the engine's
-software GS. The observer runs before the HUD aspect transform so grids and their pointer targets agree.
-Blocking questions suspend their parent page. The HD renderer uses the game's glyph positions and pad
-symbols for these questions, including Circle to create a save file and Cross to quit. This pass never
-writes to the game's local memory.
+The [HD page inventory](native-menus.md) describes the grid and wheel navigation, entry transitions,
+map data and dynamic pages. Only isolated preview images and map geometry use a private image target.
+Blocking questions suspend their parent page. The port lays out the message and its own button glyphs,
+including Circle to create a save file and Cross to quit.
 
 For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`,
 and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory to save the HD pictures as PPM.

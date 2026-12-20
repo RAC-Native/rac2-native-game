@@ -113,8 +113,15 @@ Gs& gs_global() {
 static MenuObserver menu_observer = nullptr;
 void set_menu_observer(MenuObserver observer) { menu_observer = observer; }
 
+// Both the replica and the MRP 2D reader can produce menu packets.
+static bool consume_menu(const Gs& gs, const Primitive& p) {
+    const auto target = p.st.frame & 0x3f01ff;
+    return (target == 0x800f4 || target == 0x401df) && menu_observer && menu_observer(gs, p);
+}
+
 // a kicked primitive (the replica's, its state, vertices and textures made): the 2D's rules, its marks (false: not drawn now)
 bool Gs::kick(Primitive& p) {
+    if (consume_menu(*this, p)) return false;
     squeeze_2d(p);
     // a substituted range: both kept, marked (the drawing takes the projected 3D from the substitute, the 2D from the real range)
     p.marks = marks_now();
@@ -173,6 +180,8 @@ void Gs::flush_part() {
 
 // (the MRP's 2D) the reader's primitive into the sink, in the place of the replica's
 void Gs::emit_2d(Primitive& p) {
+    if (consume_menu(*this, p)) return;
+    squeeze_2d(p);
     if (scr_prim_ >= 0) screen_picture();
     if (sink_rules(p)) emit(p, true);
 }
@@ -286,9 +295,6 @@ const bool g_fx_stats_on = std::getenv("RAC2_MRP_FX_STATS") != nullptr;
 }  // namespace
 
 void Gs::squeeze_2d(Primitive& p) {
-    // The full menu and its small preview render target.
-    const auto target = p.st.frame & 0x3f01ff;
-    if ((target == 0x800f4 || target == 0x401df) && menu_observer) menu_observer(p);
     if (g_fx_stats_on && fx_now_ < mrp::kFxKinds) {
         FxStat& st = g_fx_stats[fx_now_];
         ++st.prims;

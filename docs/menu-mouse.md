@@ -35,7 +35,7 @@ the mouse moves.
   Mouse Look had it or if it was clicked there. Left, right and the wheel are then the pointer's, not their bindings;
   during a rebinding they are the rebinding's. The other mouse buttons keep their bindings.
 
-Nothing is written to the game's memory while the mouse is not used, so a run's traces are the same.
+HD pad navigation writes the selected cell and consumes the corresponding directional input. The [HD page inventory](native-menus.md) lists the routes and their input owners.
 
 ## Testing
 
@@ -44,6 +44,6 @@ plays a mouse in a headless run (`rac2-boot`): from vsync v the pointer moves to
 right-clicks (r), turns the wheel (u, d), presses (p) or lets go (o). `RAC2_POINTER_LOG=1` prints each page's items and what the
 pointer did.
 
-Classic pages and native previews use 512 × 416 coordinates at 60 Hz. In the HD lists the canvas
+Classic pages use 512 × 416 coordinates at 60 Hz. In HD the lists, grids and wheel share a canvas that
 is 540 points tall and 960 points wide at 16:9. The width follows the window aspect. The indexed
 form of the script follows the hit boxes automatically at either size.
