@@ -329,7 +329,8 @@ class Screen : public MenuLayout {
             stamp(g.u, g.v, g.width, x + (g.x - l) * scale, y + (g.y - t) * scale, scale, scale, white);
     }
     void draw(const MenuContent& scene) {
-        rails();
+        // Only the window over the paused scene: the outer rails to the screen's edges are left out (Daino, 20/12: the same
+        // as RAC3's menus). rails() stays for a full-screen page that wants them.
         header();
         if (menu.content) {
             if (menu.owner == menu.content) return;
