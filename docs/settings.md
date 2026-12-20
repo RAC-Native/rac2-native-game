@@ -5,10 +5,33 @@
 in settings.ini. Existing input files keep their formats. See [Controls](controls.md) and [Graphics](graphics.md)
 for the settings specific to Going Commando.
 
-The HD page fills the window. It uses a 1280 × 720 design at 16:9, the same height at 4:3 and more horizontal
-space on wider displays. **HUD** limits the width of the interactive area. The outer rails always reach the edges.
+The HD window sits over the paused scene. It uses a 1280 × 720 design at 16:9, the same height at 4:3 and more horizontal
+space on wider displays. **HUD** limits the width of the interactive area.
 Classic mode keeps the game's panels and draws the same sections with its labels. The developer switch
 `RAC2_PAUSE_SECTIONS=0` still selects the old four-row PC pages.
+
+## Where settings live
+
+The title and pause share **Controls, Display, Graphics, Audio & Language, Gameplay** as sibling
+categories, in that order. Pause starts with Save and Load and ends with Quit Game and Exit to Desktop.
+The title has Exit to Desktop. HD shows the entire index. The classic list scrolls over the same entries.
+
+| Section | Contents |
+| --- | --- |
+| Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
+| Display | HD Menus, window, presentation, HUD, field of view, detail and device options |
+| Graphics | Original or Enhanced, preset and ambient occlusion |
+| Audio & Language | Music, effects, Mono/Stereo, text, voice, subtitles |
+| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Quick Select pause, help text, spoken help, speed |
+
+Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
+strength control. A save with the motors disabled reads Off and the next increase starts at Low.
+Merely visiting the page never writes a setting. The two language choices retain their existing timing.
+Text applies on load. The audio levels and subtitle switch use the game's settings block.
+
+Style tabs come from the supported styles in `src/host/controls_menu.cpp`. The current player implements
+Third Person and Modern. Lock-On in Buttons sends both triggers. Lock-Strafe would require a movement and
+camera implementation before enabling its style bit. The shared UI can already enumerate additional styles.
 
 ## Input regression checklist
 
@@ -16,7 +39,7 @@ Run with a disposable profile for the assignment and reset checks.
 
 1. At the title, open Options. From a level, press Start, move down five rows to Options and open it. Check
    that Start appears only in pause. Check the end of each Options list, then wrap to the beginning.
-2. Open Controls with Cross. Move through all five entries. Neither Left nor Right opens any of them.
+2. Open Controls with Cross. Move through all six entries. Neither Left nor Right opens any of them.
    Cross opens each one. Triangle returns to that entry, and another Triangle returns to Controls in Options.
 3. On Controller, choose a pad with Left and Right. Cross listens for the next pad. Test disconnect and reconnect.
 4. On Style, use L1 and R1 in both directions. Check the Modern aim rows, both views, and both ends of a
@@ -29,7 +52,12 @@ Run with a disposable profile for the assignment and reset checks.
 7. Switch HD Menus off and on without leaving Display. Return to the same entry after opening a page. In HD,
    change HUD width and resize through 4:3, 16:9, 21:9 and 32:9. Check pointer targets, wrap, long German help
    and the legends on links, settings, bindings and confirmations. Repeat the navigation in classic mode.
-8. Check Camera, Sound, Classic pad, Save, Load and quit confirmations. Cancel without writing or quitting.
+8. Open Camera from Controls, change one axis and return to Camera with Triangle. Under Audio & Language
+   adjust both volumes, stereo and subtitles. Under Gameplay change Quick Select pause and both help switches.
+   Check the same values on re-entry and on a save reload. Cancel Quit.
+9. With a disposable card, save to an empty slot. Reopen it and cancel overwrite with Triangle. Open Load
+   and check all four rows. Move between empty and occupied slots by pad and mouse, then load the test slot.
+   At the title repeat Load and check New Game on an occupied slot. Only Circle confirms an overwrite.
    Return to pause and inspect the inventory, weapons and Quick Select. Press Start to resume play.
 
 ## Implementation and capture
@@ -40,7 +68,11 @@ The game thread publishes the selected page and labels. The host presents one co
 The GS stage reads the scene the game uploads to block `0x1e80` before the dimming pass. The menu
 uses this frozen scene at the edges and through the translucent list. It keeps the selected row opaque.
 The font and controller symbols come from the loaded game. The line icons are drawn by the port.
-For pages with game-owned previews the GS stage replays the content into a private surface using the engine's
+The slot pages use four HD cards. The game supplies its summary records at `0x139410` and active slot
+at `0x1a7c08`. The planet preview widget supplies a 256 × 128 indexed image as each planet is visited.
+The UI caches that image in memory. An icon stands in while a preview is unavailable. The original slot
+page and overwrite panel are never composited into the HD window. The card routines still perform all I/O.
+For inventory pages with game-owned previews the GS stage replays the content into a private surface using the engine's
 software GS. The observer runs before the HUD aspect transform so grids and their pointer targets agree.
 Blocking questions suspend their parent page. The HD renderer uses the game's glyph positions and pad
 symbols for these questions, including Circle to create a save file and Cross to quit. This pass never
@@ -73,3 +105,22 @@ switch styles in both directions, check the two reset paths and verify the retur
 | 6500, 6600, 6700 | Cancel, arm again, confirm |
 | 6900, 7300, 7800 | Mouse, Feedback, Display |
 | 8200, 8400, 8600 | Classic, HD at the same row, resumed game |
+
+## Memory card regression
+
+Use [pad_hd_slots.txt](../tools/test/pad_hd_slots.txt) for 7,200 frames with the same options and a **fresh,
+disposable** `RAC2_SAVE_DIR`. This run creates a save. Run
+`python3 tools/test/check_hd_menus.py LOG --slots --pictures DIRECTORY`. Check the creation prompt at 4300,
+the empty cards at 4800 and the occupied first slot at 5300. At 5500 only Circle and Triangle should be
+offered. Triangle must keep the file and restore the selected card. Load must list the same data at 6700.
+Check that moving to slot two and backing out returns to Load. Relaunch with that directory and open
+Load from the title to check that the saved game starts. Try New Game on the occupied slot and cancel.
+
+## Original controls and Lock-On
+
+Use [pad_hd_lock_on.txt](../tools/test/pad_hd_lock_on.txt) for 2,750 frames with a fresh Third Person profile and
+the same input logging. Run `python3 tools/test/check_hd_menus.py LOG --lock-on`. The item just before Reset
+should change from Lock-On to Previous Weapon after switching to Modern. The controls tests also check the
+shortcut on the keyboard and mouse and the mapping of both physical triggers with Trigger Fire on and off.
+In a progressed save, compare a weapon with the Lock-On Mod from Slim Cognito with one without the mod.
+Switch back to Third Person and check that the original binding still works.

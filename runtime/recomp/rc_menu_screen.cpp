@@ -77,7 +77,7 @@ void menu_publish(MenuView v) {
     std::lock_guard lock(view_mutex);
     if (published && *published == v) return;
     if (std::getenv("RAC2_POINTER_LOG"))
-        std::fprintf(stderr, "[menu] %s / %s #%d %s %s\n", v.path.c_str(), v.title.c_str(), v.selected + v.offset, v.lines[v.selected].name.c_str(),
+        std::fprintf(stderr, "[menu] %s / %s #%d %s %s\n", v.path.c_str(), v.title.c_str(), v.selected, v.lines[v.selected].name.c_str(),
                      v.lines[v.selected].value.c_str());
     published = std::make_shared<const MenuView>(std::move(v));
 }
@@ -122,13 +122,13 @@ MenuLayout::MenuLayout(const MenuView& v, float aspect) {
     left = std::max(42.f, (width - .892f * std::min(width, spans[std::clamp(v.hud, 0, 3)])) / 2);
     right = width - left;
     y = v.tabs ? 163 : 102;
-    const int count = std::min(8, int(v.lines.size()) - int(v.tabs));
-    pitch = (382 - y) / std::max(v.tabs ? 4 : 5, count);
+    const int count = std::min(v.capacity(), int(v.lines.size()) - int(v.tabs));
+    pitch = (382 - y) / (v.slots.empty() ? std::max(v.tabs ? 4 : 5, count) : count);
     y += (382 - y - count * pitch) * .5f;
 }
 
 float MenuLayout::row_end(const MenuView& view) const {
-    return right - (view.count > std::min(int(view.lines.size()), 8 + int(view.tabs)) ? 27 : 13);
+    return right - (view.count > std::min(int(view.lines.size()), view.capacity() + int(view.tabs)) ? 27 : 13);
 }
 
 float MenuLayout::field(const MenuView& view, const MenuLine& row) const {
@@ -307,6 +307,7 @@ class Screen : public MenuLayout {
     }
     void header();
     void rows();
+    void slot(int i, float top, float height, float x, float end);
     void footer();
 
   public:
@@ -564,22 +565,50 @@ inline void Screen::header() {
     }
     const int skip = menu.tabs && menu.lines.size() > 1;
     char pos[32];
-    std::snprintf(pos, sizeof pos, "%02d / %02d", menu.offset + menu.selected + 1 - skip, menu.count - skip);
+    std::snprintf(pos, sizeof pos, "%02d / %02d", menu.selected + 1 - skip, menu.count - skip);
     text(right - 55, 55, pos, 15, white, wing - 78, 1);
+}
+
+void Screen::slot(int i, float top, float height, float x, float end) {
+    const auto& card = menu.slots[i];
+    const auto& row = menu.lines[i];
+    const bool active = menu.selected == i;
+    const auto fg = active ? white : ice;
+    const float cy = top + height * .5f;
+    text(x + 25, cy, "0" + std::to_string(i + 1), 17, fg, 36, .5f);
+    const float a = x + 49, preview = std::min((end - x) * .30f, 182.f), b = a + preview + 18;
+    box(a - 2, top + 5, preview + 4, height - 10, 5, active ? ice : steel, ink, dark);
+    if (card.preview) {
+        const int l = X(a), r = X(a + preview), t = Y(top + 7), bottom = Y(top + height - 7);
+        for (int j = t; j < bottom; ++j) {
+            const auto* src = card.preview->data() + (j - t) * 128 / (bottom - t) * 256;
+            for (int k = l; k < r; ++k) pixels[j * w + k] = src[(k - l) * 256 / (r - l)];
+        }
+    } else {
+        icon(row.icon, a + preview * .5f, cy, 15, active ? cyan : steel);
+    }
+    const float span = end - b - 20;
+    text(b, row.value.empty() ? cy : cy - 12, row.name, 18, fg, span);
+    if (!row.value.empty()) {
+        text(b, cy + 13, row.value, 14, white, span * .60f);
+        text(end - 18, cy + 13, card.bolts, 14, fg, span * .37f, 1);
+    }
 }
 
 void Screen::rows() {
     frame(91, 302, 0x0b3249, 0x061d2f);
     if (menu.tabs) {
-        const float span = (right - left - 106) * .5f;
-        for (int i = 0; i < 2; ++i) {
+        const int count = int(menu.style_names.size());
+        const float span = (right - left - 106) / std::max(count, 1);
+        button(left + 29, 128, 20, 23);
+        button(right - 29, 128, 21, 23);
+        for (int i = 0; i < count; ++i) {
             float x = left + 53 + i * span;
-            bool active = bool(i) == menu.second;
+            bool active = i == menu.style;
             box(x + 2, 102, span - 4, 53, 8, active ? white : steel, active ? ice : dim, active ? cyan : dim);
             const float edge = active ? 3 : 1;
             box(x + 2 + edge, 102 + edge, span - 4 - edge * 2, 53 - edge * 2, 7, active ? 0x2081a0 : dark, active ? 0x156887 : ink, dark);
-            text(x + span * .5f, 128, i ? menu.lines[0].value : menu.lines[0].name, 19, active ? white : cyan, span - 24, .5f);
-            button(i ? right - 29 : left + 29, 128, 20 + i, 23);
+            text(x + span * .5f, 128, menu.style_names[i], 19, active ? white : cyan, span - 24, .5f);
         }
     }
     if (menu.guide.size() == 7) {
@@ -601,7 +630,7 @@ void Screen::rows() {
         return;
     }
     const int start = std::max(int(menu.tabs), menu.top);
-    const int visible = std::min(int(menu.lines.size()) - start, 8);
+    const int visible = std::min(int(menu.lines.size()) - start, menu.capacity());
     const bool scroll = row_end(menu) < right - 13;
     float x = left + 13, end = row_end(menu);
     for (int i = 0; i < visible; ++i) {
@@ -612,6 +641,10 @@ void Screen::rows() {
         const float b = active ? 2 : 1;
         box(x + b, top + b, end - x - 2 * b, height - 2 * b, 6, active ? 0x218da8 : 0x0e435b, active ? 0x126684 : dark,
             active ? 0x0c4964 : 0x061d31);
+        if (!menu.slots.empty()) {
+            slot(start + i, top, height, x, end);
+            continue;
+        }
         float tile = std::min(57.f, height + 12);
         box(x + 4, top + 3, tile, height - 6, 5, active ? ice : dim, active ? cyan : 0x103953, active ? 0x559cb4 : ink);
         icon(row.icon, x + 4 + tile * .5f, cy, std::min(15.f, height * .36f), active ? ink : ice);
@@ -621,6 +654,7 @@ void Screen::rows() {
         const float field = MenuLayout::field(menu, row);
         text(a, cy, row.name, font, !row.enabled ? steel : active ? white : 0xb9deeb, end - a - field - (link ? 51 : 26));
         if (link) {
+            text(end - 46, cy, row.value, font * .81f, active ? ice : 0x87b9cc, field, 1);
             path({{end - 30, cy - 7}, {end - 22, cy}, {end - 30, cy + 7}}, 2.4f, active ? white : cyan);
         } else {
             const float r = end - 16;
@@ -642,12 +676,14 @@ void Screen::rows() {
     if (scroll) {
         const float span = pitch * visible - 6, a = right - 17;
         rect(a, y + 3, 3, span, dim);
-        rect(a - 1, y + 3 + span * (menu.offset + start) / menu.count, 5, span * visible / menu.count, ice);
+        rect(a - 1, y + 3 + span * start / menu.count, 5, span * visible / menu.count, ice);
     }
 }
 
 void Screen::footer() {
-    frame(401, 55, 0x103c53, 0x081f30);
+    const auto action = menu.lines[menu.selected].action;
+    const bool overwrite = action == Action::Overwrite;
+    frame(401, 55, overwrite ? 0x854314 : 0x103c53, overwrite ? 0x391c0f : 0x081f30);
     icon(Icon::Help, left + 28, 428, 12, cyan);
     const float space = right - left - 68;
     const auto& help = menu.help;
@@ -664,7 +700,8 @@ void Screen::footer() {
     if (split != std::string::npos) text(left + 49, 438, help.substr(split + 1), 14, white, space);
 
     frame(465, 42, 0x0e3c56, 0x061e31);
-    enum Key { Choose, Change, Cross, Style, Back, Resume };
+    if (action == Action::Busy) return;
+    enum Key { Choose, Change, Cross, Circle, Style, Back, Resume };
     struct Prompt {
         Key key;
         std::string name;
@@ -674,11 +711,12 @@ void Screen::footer() {
         const char* labels[] = {en, fr, de, es, it};
         prompts.push_back({k, menu_encode(labels[menu.language])});
     };
-    if (menu.count > 1 + int(menu.tabs)) add(Choose, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
-    const auto action = menu.lines[menu.selected].action;
+    if (!overwrite && menu.count > 1 + int(menu.tabs)) add(Choose, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
+    if (overwrite) add(Circle, "Overwrite", "Écraser", "Überschreiben", "Sobrescribir", "Sovrascrivi");
     if (action == Action::Change || action == Action::Detect || action == Action::Confirm)
         add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
     if (action == Action::Volume) add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
+    if (action == Action::Select) add(Cross, "Select", "Valider", "Auswählen", "Seleccionar", "Seleziona");
     if (action == Action::Toggle) add(Cross, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
     if (action == Action::Open) add(Cross, "Open", "Ouvrir", "Öffnen", "Abrir", "Apri");
     if (action == Action::Bind) add(Cross, "Assign", "Affecter", "Belegen", "Asignar", "Assegna");
@@ -687,12 +725,13 @@ void Screen::footer() {
     if (menu.confirm || action == Action::Confirm) add(Cross, "Confirm", "Confirmer", "Bestätigen", "Confirmar", "Conferma");
     if (menu.tabs) add(Style, "Style", "Style", "Stil", "Estilo", "Stile");
     add(Back, "Back", "Retour", "Zurück", "Volver", "Indietro");
-    if (!menu.front) add(Resume, "Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi");
+    if (!overwrite && !menu.front) add(Resume, "Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi");
     const float step = (right - left - 18) / prompts.size();
     float x = left + 9;
     for (const auto& [key, name] : prompts) {
         float pad = key == Style ? 55 : key == Resume ? 53 : 29;
         float len = std::min(step - pad - 10, measure(name) * 1.1f), a = x + (step - pad - len) * .5f;
+        if (key == Circle) button(a + 11, 486, 17, 21);
         if (key == Cross || key == Back) button(a + 11, 486, key == Cross ? 16 : 18, 21);
         if (key == Style) {
             button(a + 11, 486, 20, 18);

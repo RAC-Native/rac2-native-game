@@ -62,14 +62,26 @@ struct MenuFont {
     std::array<uint32_t, 256 * 128> pixels{};
 };
 
+using MenuThumbnail = std::array<uint32_t, 256 * 128>;
+struct MenuSlot {
+    std::shared_ptr<const MenuThumbnail> preview;
+    std::string bolts;
+    bool operator==(const MenuSlot&) const = default;
+};
+
 struct MenuView {
     std::shared_ptr<const MenuFont> font;
     std::string title, path, help;
     std::vector<MenuLine> lines, guide;
-    int selected = 0, top = 0, count = 0, offset = 0;
+    std::vector<MenuSlot> slots;
+    int selected = 0, top = 0, count = 0;
     int language = 0, hud = 0;
     uint32_t content = 0, scene = 0, owner = 0;
-    bool front = false, tabs = false, second = false, confirm = false;
+    std::vector<std::string> style_names;
+    int style = 0;
+    bool front = false, tabs = false, confirm = false;
+    int option_window = -1; // first entry in the game's smaller Options widget
+    int capacity() const { return option_window >= 0 ? count : 8; }
     bool operator==(const MenuView&) const = default;
 };
 

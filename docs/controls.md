@@ -14,11 +14,12 @@ resumes play from pause. These controls are the same in HD and classic presentat
 | --- | --- |
 | Controller | Choose a pad with Left or Right. Cross waits for the next controller press. |
 | Style | L1 and R1 switch between Third Person and Modern. The rows below belong to that style. |
+| Camera | Set the vertical and horizontal axes and rotation speed. |
 | Buttons | Change the device, then use Cross on a binding to assign a new input. The last row resets only that device after a second Cross. Triangle cancels. |
 | Mouse | Adjust inversion, mouse look, mode, sensitivity and movement or camera speed on keys. |
 | Feedback | Choose the rumble strength. Adaptive triggers appear with Modern and a DualSense. |
 
-The original vibration and Quick Select pause switches are under **Classic pad**. On the default keyboard
+Feedback combines the original vibration switch and strength. Quick Select pause is under **Gameplay**. On the default keyboard
 layout use the arrows, Space for Cross, E for Triangle, Q and left Shift for L1 and R1 and Escape for Start.
 See [menu settings and regression checks](settings.md) for the two layouts and a headless run.
 
@@ -123,15 +124,17 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
 - `mouse:wheelup` / `mouse:wheeldown`: a notch of the wheel is a short press of what it is bound to (up to 4 wait their
   turn). By default down is the next weapon, up the previous one.
 - `lock_on`: L2 and R2 at once, for the weapons' Lock-On Mod on a single key or button (issue 30). By default the mouse's
-  second thumb button (`mouse:button5`) and G. The Controls page lists it as "Lock-On (L2 + R2)". A file without the line gets
-  the default, less any input the file gives to another control.
+  second thumb button (`mouse:button5`) and G. **Controls → Buttons** shows and enables this binding only in Third Person.
+  The game checks the equipped weapon's Lock-On Mod from Slim Cognito. Modern preserves the binding in the file but ignores it.
+  Pressing both physical triggers in Modern keeps L2 aiming and R2 firing if Trigger Fire is enabled. Disabling Trigger Fire
+  does not restore lock-on. A file without the line gets the default, less any input the file gives to another control.
 - `mouse_mode`: `direct` or `stick`.
 - rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` are not taken here: such
   lines are reported and ignored.
 
 ## The page: Options > Controls (`src/host/controls_menu.*`)
 
-A page in the game's Options (`runtime/recomp/rc_menu.h`). The game's own Controls page, the pad's picture, is Classic pad.
+A page in the game's Options (`runtime/recomp/rc_menu.h`). The original gamepad settings are part of the grouped pages.
 Its rows, in the groups above ("The Options pages"):
 
 - **Device**: Gamepad, or Keyboard / Mouse. This is the set of bindings shown and edited. The help line says how the last
@@ -145,7 +148,7 @@ Its rows, in the groups above ("The Options pages"):
   chooser (`__has_include`): with an older one the row shows Auto and every pad plays, as before.
 - **Control Style** (2026-12-16) and, with Modern, its settings: "The control style" below.
 - **One row per button**: Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, then the D-pad, the Left
-  Stick and the Right Stick.
+  Stick and the Right Stick. Next Weapon and Previous Weapon follow them. Third Person adds Lock-On.
 - **Invert Look**, **Mouse Look**, **Mouse Mode** (Direct, Stick), **Mouse Sensitivity** (x0.25 to x4).
 - **Key Movement**, **Key Camera**: Key sensitivity for the left and the right stick, shown x0.00 to x1.50 (0 % to 150 %;
   the game's font has no `%`).
@@ -250,4 +253,4 @@ Not aimed (the strafe as it was): tilted on neither kind of ground, and the stat
 - The aim sensitivity (the mouse's, while aiming).
 - A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
 - The vibration's own events and the DualSense's light bar (Advanced options). The game's own vibration
-  (Display > Vibration) goes to the pad last used.
+  (Controls > Feedback) goes to the pad last used.

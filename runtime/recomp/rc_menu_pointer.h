@@ -28,6 +28,9 @@ struct MenuRowBox {
 };
 bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected);  // false: the page shown is not ours
 void menu_rows_select(int index);
+int menu_option_select(bool front, int index);
+void menu_select_style(int index);
+void menu_volume_drag(int index, uint32_t value);
 bool menu_back(uint32_t state);
 // --- the Vendor, a screen of its own: each frame before it reads the pad, its state (rc_vendor.cpp, vendor_keys_in) ---
 void vendor_pointer(uint32_t st);

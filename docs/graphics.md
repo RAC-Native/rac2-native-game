@@ -5,8 +5,8 @@ under **Gameplay** (below: "Advanced", the page's name with `RAC2_PAUSE_SECTIONS
 Quick Select Rings. Graphics shows its other rows only when Enhanced. Exit to Desktop comes after the game's own entries and
 asks for confirmation.
 
-(The pause menu's other pages of ours: Controls, docs/controls.md, and Language, docs/languages.md. Advanced, how the game plays,
-holds Skip Cutscenes: Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
+See [Controls](controls.md) and [Languages](languages.md) for controller and language settings.
+Gameplay includes Skip Cutscenes. Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
 the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
 everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
 in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Fades: Original, the game's fades to black, 4 to 16
@@ -19,19 +19,16 @@ RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). Qui
 RAC2_RINGS_TRACE=1 says what turns). With the ring open L1 or L2 shows the one before and R1 or R2 the next, and the game never
 sees those presses; on the pause menu's Quick Select page L2 / R2 turn the ring edited (L1 / R1 stay the game's); the next and
 previous weapon step through the ring last shown; a new item goes to ring 2, then 3, when ring 1 is full. Ring 1 stays the
-game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. (No pause in the quick select, which rac1-native adds:
-this game's world holds still while the ring is open already.) Exit to Desktop is the last. All of them are in the title
-menu's Options too, around the game's Vibration and Subtitles.)
+game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Quick Select pause uses the original
+game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
 
-Two pages of the game's own pause menu, after Camera in the Options list (`runtime/recomp/rc_menu.*`: the entries, the pages
-as copies of the Camera page, 4 rows shown at a time; `src/host/graphics_menu.*`: the rows), as rac1-native's two pages
-(its `src/game/enhance/graphics.cpp`, docs/settings.md "Graphics"). `rac2-boot` shows them with `RAC2_GRAPHICS_PAGE=1`, on
-settings of the run's own.
+Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).
+The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its own settings.
 
 ## Display
 
-The window and the picture, the original's picture whatever they hold: Display, Monitor, Window Size, V-Sync, Frame Rate Cap,
-Render Resolution, Aspect Ratio, Fit to Screen, Field of View, Anti-aliasing, [HD Menus](settings.md), HUD, Texture Detail, Level of Detail, GPU, and on Linux Video Driver.
+[HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
+Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
 
 No Renderer row (since 2026-11-12, for 0.1.0): players draw with the MRP's renderer. The GS replica is ours: the debug tools'
 Rendering tab (R3; at the next start) or `RAC2_RENDERER=replica`. A settings.ini written when the row was there, with

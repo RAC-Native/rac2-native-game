@@ -8,6 +8,8 @@
 // Nothing here calls SDL (only its scancode numbers): main.cpp samples the devices into a HostState.
 #pragma once
 
+#include <rac/control/style.h>
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -132,7 +134,10 @@ struct PadOutput {
 };
 float input_value(const HostInput& in, const HostState& s, const Bindings& b);  // 0..1
 // direct: the mouse's movement bound to the right stick given as angles (look_x, look_y) instead
-PadOutput compute(const Bindings& b, const HostState& s, bool direct = false);
+// Lock-On is an original-controls shortcut. Keep its saved binding dormant in other styles.
+constexpr bool lock_on_available(rac::control::Style style) { return style == rac::control::Style::kThirdPerson; }
+PadOutput compute(const Bindings& b, const HostState& s, bool direct = false,
+                  rac::control::Style style = rac::control::Style::kThirdPerson);
 // The round stick's travel taken to the DualShock's square one (as the pad reports its corners)
 void stick_to_square(float& x, float& y);
 std::uint8_t axis_byte(float v);  // -1..1 -> 0..255, 0x80 at rest

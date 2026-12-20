@@ -113,6 +113,7 @@ struct VendorStrip {
 constexpr VendorStrip kVendorStrip = {229.0f, 325.0f, 58.0f, 456.0f}, kVendorStrip3 = {101.0f, 123.0f, 48.0f, 298.0f};  // (the kind 3: its own screen)
 
 // an action that is not the pad's: a place of the quick select's ring
+constexpr uint32_t kStyleTab = 0x40000000u;
 constexpr uint32_t kRing = 0x80000000u;
 
 rac::ui::Pointer g_pointer;
@@ -192,6 +193,7 @@ struct Shown {
     uint32_t at = 0;        // the part, in memory
     uint32_t list = 0;      // its list
     const GridPart* grid = nullptr;
+    int option_window = -1;
     bool rows = false;      // a page of ours
     int row = 0;
 };
@@ -384,7 +386,78 @@ Choice chosen(const Shown& s) {
     return c;
 }
 
-bool present(const Shown& s) {
+// The game's preview widget streams one planet at a time. Copy the
+// decoded PIF2 only when ready, keeping visited previews for the other
+// cards. Never give the display thread a pointer into game memory.
+std::shared_ptr<const MenuThumbnail> slot_preview(const Shown& s, int level) {
+    static std::array<std::shared_ptr<const MenuThumbnail>, 27> planets;
+    auto& result = planets[level];
+    if (result) return result;
+    for (int i = 0; i < kWidgetCount; ++i) {
+        const auto widget = r32(s.page + kWidgets + i * 4);
+        if (widget < 0x100000 || widget >= 0x2000000 - 0x60 || !(r32(widget + 0x34) & 0x100) ||
+            r32(widget + 0x44) != 2 || s32(widget + 0x50) != level) continue;
+        const auto at = r32(widget + 0x48);
+        if (at < 0x100000 || at > 0x2000000 - 0x8420 || r32(at) != 0x50494632 || r32(at + 8) != 256 ||
+            r32(at + 12) != 128 || r32(at + 16) != 0x13) continue;
+        auto pixels = std::make_shared<MenuThumbnail>();
+        for (unsigned j = 0; j < pixels->size(); ++j) {
+            const auto n = rd<uint8_t>(at + 0x420 + j);
+            const auto index = (n & 0xe7) | ((n & 8) << 1) | ((n & 16) >> 1);
+            (*pixels)[j] = r32(at + 0x20 + index * 4) | 0xff000000;
+        }
+        result = pixels;
+        break;
+    }
+    return result;
+}
+
+// Save, Load and New Game share the four 28-byte card summaries.
+// Read the same records as the slot widget (level 1, 0x34d248). The game
+// still checks the card, owns the selection and handles every confirmation.
+void slot_list(const Shown& s, MenuView& v) {
+    const bool load = s.kind == kLoad;
+    const bool question = s.kind == kYesNo;
+    if (question) v.selected = std::clamp(s32(kSlot), 0, kSlots - 1);
+    v.front = s.state == 0x1f2840 || s.state == 0x1ee840; // boot and return-to-title images
+    const bool new_game = s.kind == kNew || (question && v.front);
+    v.title = menu_label(load ? 0x2d9d : new_game ? 0x2d9f : 0x2d9e);
+    v.path = (v.front ? menu_translate("Main menu") : menu_label(0x2d92)) + " >";
+    v.help = menu_translate(load ? "Choose a game to load." : "Choose a slot to save.");
+    for (int i = 0; i < kSlots; ++i) {
+        const auto record = 0x139410u + 28 * i;
+        const int level = s32(record);
+        auto& card = v.slots.emplace_back();
+        std::string name = menu_label(0x2f14), value;
+        if (name.empty()) name = menu_translate("Empty");
+        if (level >= 0 && level <= 26) {
+            const auto planet = menu_label(0xb45 + level);
+            name = planet.empty() ? menu_translate("Slot") + " " + std::to_string(i + 1) : planet;
+            // The original card shows the completed rounds only after the first playthrough.
+            if (const auto rounds = r32(record + 8)) name += "  x" + std::to_string(std::min(rounds, 99u));
+            card.preview = slot_preview(s, level);
+            card.bolts = menu_translate("Bolts") + " " + std::to_string(r32(record + 4));
+            const auto minutes = r32(record + 12) / 3600;
+            char info[48];
+            std::snprintf(info, sizeof info, "%02u:%02u    %02x/%02x/%02x", minutes / 60, minutes % 60,
+                          rd<uint8_t>(record + 0x16), rd<uint8_t>(record + 0x15), rd<uint8_t>(record + 0x17));
+            value = info;
+            if (i == v.selected) {
+                const auto place = level ? menu_label(0xb2b + level) : std::string{};
+                if (!place.empty()) v.help = place + "    " + v.help;
+            }
+        }
+        v.lines.push_back({name, value, load ? Icon::Load : Icon::Save, Action::Select});
+    }
+    if (question) {
+        // The confirmation widget (0x34b448) also has a busy phase.
+        const bool busy = r32(s.state + 0xe4) == 3;
+        v.help = menu_label(busy ? 0x2dfc : 0x2df9);
+        v.lines[v.selected].action = busy ? Action::Busy : Action::Overwrite;
+    }
+}
+
+bool present(Shown& s) {
     g_content = false;
     static uint32_t category = 0;
     static std::string category_title, choice;
@@ -419,14 +492,15 @@ bool present(const Shown& s) {
                 v.lines.push_back({menu_label(0x2f11), menu_label(0x2f12 + (r32(0x1a7b98) != 0)), Icon::Av, Action::Toggle});
             } else {
                 const bool pad = s.part == kCentred;
-                if (pad) v.title = menu_translate("Classic pad");
-                v.help = pad ? menu_translate("Vibration and Quick Select pause.") : menu_label(0x2da6);
+                v.help = menu_label(pad ? 0x2da9 : 0x2da6);
                 auto value = [](uint32_t a) { return menu_label(rd<uint8_t>(a) ? 0x2dc6 : 0x2dc7); };
                 v.lines.push_back(
                     {menu_label(pad ? 0x2d9a : 0x2ddf), value(pad ? 0x1a7bb2 : 0x1a7b95), pad ? Icon::Pulse : Icon::Help, Action::Toggle});
                 v.lines.push_back(
                     {menu_label(pad ? 0x31e3 : 0x2dde), value(pad ? 0x1a7bb3 : 0x1a7b94), pad ? Icon::Dpad : Icon::Speaker, Action::Toggle});
             }
+        } else if (s.kind == kSave || s.kind == kLoad || s.kind == kNew || s.kind == kYesNo) {
+            slot_list(s, v);
         } else if (s.list && !on_map(s)) {
             v.front = s.part == kTitle || s.part == kTitleList;
             v.title = v.front ? menu_translate("Main menu") : menu_string_at(r32(s.at + 0x210));
@@ -476,16 +550,13 @@ bool present(const Shown& s) {
                     choice = name;
                 }
             }
-        } else if ((category && r32(s.page + 0xe0) == category) || s.grid || s.kind == kSave || s.kind == kLoad || s.kind == kNew ||
-                   s.kind == kYesNo || s.kind == kMissions || s.kind == kShip || s.kind == kList || s.kind == kListMain) {
+        } else if ((category && r32(s.page + 0xe0) == category) || s.grid ||
+                   s.kind == kMissions || s.kind == kShip || s.kind == kList || s.kind == kListMain) {
             uint32_t title = 0x2d92;
             if (s.part == kWeapons) title = 0x2d51;
             if (s.part == kGadgets) title = 0x2d52;
             if (s.part == kQuickSelect) title = 0x2d53;
             if (s.part == kItems) title = 0x2d54;
-            if (s.kind == kSave) title = 0x2d9e;
-            if (s.kind == kLoad) title = 0x2d9d;
-            if (s.kind == kNew) title = 0x2d9f;
             if (s.kind == kList || s.kind == kListMain) title = 0x2db3;
             if (s.kind == kMissions) title = 0x2dc5;
             if (s.kind == kShip) title = 0x2d65;
@@ -510,17 +581,29 @@ bool present(const Shown& s) {
 
     // Hit testing uses exactly the drawing's layout and its visible rows.
     if (!menu_prepare(v)) return false;
+    s.option_window = v.option_window;
     const MenuLayout l(v, menu_aspect());
     const uint32_t owner = s.rows ? s.page : s.focused;
     const float w = l.right - l.left;
     g_menu.clear();
+    if (s.kind == kYesNo) {
+        if (v.lines[v.selected].action == Action::Overwrite) {
+            const float span = (w - 18) * .5f;
+            add(owner, 0, {l.left + 9, 465, span, 42}, kCircle, Item::Kind::kButton);
+            add(owner, 1, {l.left + 9 + span, 465, span, 42}, kTriangle, Item::Kind::kButton);
+        }
+        menu_publish(std::move(v));
+        return true;
+    }
     if (v.tabs) {
-        const float span = (w - 106) * .5f;
-        add(owner, 0, {l.left + 53, 102, span, 53}, v.second ? kL1 : 0, Item::Kind::kButton);
-        add(owner, 0, {l.left + 53 + span, 102, span, 53}, v.second ? 0 : kR1, Item::Kind::kButton);
+        const float span = (w - 106) / std::max(1, int(v.style_names.size()));
+        for (int i = 0; i < int(v.style_names.size()); ++i)
+            add(owner, i, {l.left + 53 + i * span, 102, span, 53}, kStyleTab, Item::Kind::kButton);
+        add(owner, 0, {l.left + 7, 102, 46, 53}, kL1, Item::Kind::kButton);
+        add(owner, 0, {l.right - 53, 102, 46, 53}, kR1, Item::Kind::kButton);
     }
     const int first = std::max(v.top, int(v.tabs));
-    for (int i = first; i < std::min(first + 8, int(v.lines.size())); ++i) {
+    for (int i = first; i < std::min(first + v.capacity(), int(v.lines.size())); ++i) {
         if (!v.lines[i].enabled) continue;
         const float y = l.y + (i - first) * l.pitch;
         const auto action = v.lines[i].action;
@@ -556,7 +639,7 @@ bool reachable(const Shown& s, uint32_t from, uint32_t to) {
 
 // true: chosen, the menu's sound is due (the save slots' widgets make their own)
 bool choose(const Shown& s, const Item& i) {
-    const uint32_t v = static_cast<uint32_t>(i.index);
+    const uint32_t v = s.option_window >= 0 ? menu_option_select(s.part == kTitleOptions, i.index) : i.index;
     if (s.rows) {
         menu_rows_select(i.index);
     } else if (s.kind == kList || s.kind == kListMain) {
@@ -789,8 +872,11 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
 
     // a page with nothing to point at (a picture, a text to be left, an option with one answer): a click anywhere is cross
     const bool free = g_menu.items().empty();
-    const rac::ui::Step step = g_menu.step(p, chosen(s), free);
+    auto focus = chosen(s);
+    if (s.option_window >= 0) focus.index += s.option_window;
+    const rac::ui::Step step = g_menu.step(p, focus, free);
     g_over.store(g_menu.over_item(), std::memory_order_relaxed);
+    if (step.drag && s.rows) menu_volume_drag(step.item.index, static_cast<uint32_t>(step.level * kVolumeMax + 0.5f));
     if (step.drag && s.part == kSound && step.item.index < 2)
         w32(kVolumes[step.item.index], static_cast<uint32_t>(step.level * kVolumeMax + 0.5f));
     if (step.choose) {
@@ -813,6 +899,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     }
     if (step.confirm && step.item.kind != Item::Kind::kSlider) {
         if (on_map(s) && step.item.action == 0 && step.item.index != s32(s.focused + 0x40)) g_planet_to = step.item.index;
+        else if (step.item.action == kStyleTab) menu_select_style(step.item.index);
         else if ((step.item.action & kRing) != 0) w32(s.at + kRingPlace, step.item.action & 7);
         else bits |= step.item.action != 0 ? step.item.action : kCross;
     }

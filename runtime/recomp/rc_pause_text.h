@@ -14,6 +14,46 @@ int language() {
 
 using Words = const char* [5];
 constexpr Words labels[] = {
+    {"Exit to desktop", "Retour au bureau", "Zum Desktop", "Salir al escritorio", "Torna al desktop"},
+    {"Mouse settings", "Régler la vue à la souris", "Kamera mit der Maus steuern", "Ajustar vista con ratón", "Regola la visuale col mouse"},
+    {"Style and aim", "Style et visée", "Stil und Zielen", "Estilo y puntería", "Stile e mira"},
+    {"Return to title", "Retour au titre", "Zum Titelbild", "Volver al título", "Torna al titolo"},
+    {"Game options", "Options de jeu", "Spieloptionen", "Opciones de juego", "Opzioni di gioco"},
+    {"Quality and detail", "Qualité et détails", "Qualität und Details", "Calidad y detalle", "Qualità e dettagli"},
+    {"Window and resolution", "Fenêtre et résolution", "Fenster und Auflösung", "Ventana y resolución", "Finestra e risoluzione"},
+    {"Pad, aim and buttons", "Manette et visée", "Controller und Tasten", "Mando y botones", "Gamepad, mira e tasti"},
+    {"Open a save", "Charger une partie", "Spielstand öffnen", "Abrir partida", "Apri un salvataggio"},
+    {"Save progress", "Sauvegarder la partie", "Spielstand sichern", "Guardar progreso", "Salva i progressi"},
+    {"Audio & Language", "Audio et langue", "Audio und Sprache", "Audio e idioma", "Audio e lingua"},
+    {"Sound and subtitles", "Son et sous-titres", "Ton und Untertitel", "Sonido y subtítulos", "Suono e sottotitoli"},
+    {"Adjust sound, languages and subtitles.", "Règle le son, les langues et les sous-titres.", "Ton, Sprache und Untertitel einstellen.", "Ajusta sonido, idiomas y subtítulos.", "Regola audio, lingue e sottotitoli."},
+    {"Music volume", "Volume musique", "Musiklautstärke", "Volumen de música", "Volume musica"},
+    {"Effects volume", "Volume effets", "Effektlautstärke", "Volumen de efectos", "Volume effetti"},
+    {"Quick Select pause", "Pause sélection rapide", "Schnellwahlpause", "Pausa de selección rápida", "Pausa scelta rapida"},
+    {"Pause while choosing a weapon.", "Mets le jeu en pause pendant le choix.", "Spiel bei der Waffenwahl pausieren.", "Pausa al elegir arma.", "Metti in pausa mentre scegli un'arma."},
+    {"Help text", "Aide écrite", "Hilfetexte", "Texto de ayuda", "Testi di aiuto"},
+    {"Spoken help", "Aide vocale", "Sprachhilfe", "Ayuda de voz", "Aiuto vocale"},
+    {"Show gameplay tips.", "Affiche les conseils.", "Tipps im Spiel anzeigen.", "Muestra consejos de juego.", "Mostra i suggerimenti di gioco."},
+    {"Play spoken tips.", "Lis les conseils à voix haute.", "Tipps vorlesen.", "Reproduce los consejos de voz.", "Riproduci i suggerimenti vocali."},
+    {"Horizontal axis", "Axe horizontal", "Horizontale Achse", "Eje horizontal", "Asse orizzontale"},
+    {"Vertical axis", "Axe vertical", "Vertikale Achse", "Eje vertical", "Asse verticale"},
+    {"Rotation speed", "Vitesse de rotation", "Drehgeschwindigkeit", "Velocidad de giro", "Velocità rotazione"},
+    {"Inverted", "Inversé", "Invertiert", "Invertido", "Invertito"},
+    {"Normal", "Normal", "Normal", "Normal", "Normale"},
+    {"Axes and rotation speed", "Axes et vitesse de rotation", "Achsen und Drehgeschwindigkeit", "Ejes y velocidad de giro", "Assi e velocità di rotazione"},
+    {"Subtitles", "Sous-titres", "Untertitel", "Subtítulos", "Sottotitoli"},
+    {"Subtitles in the movies", "Sous-titres des vidéos", "Untertitel in den Filmen", "Subtítulos de los vídeos", "Sottotitoli nei filmati"},
+    {"Sound", "Son", "Ton", "Sonido", "Audio"},
+    {"Mono", "Mono", "Mono", "Mono", "Mono"},
+    {"Stereo", "Stéréo", "Stereo", "Estéreo", "Stereo"},
+    {"Output mode", "Mode de sortie", "Ausgabemodus", "Modo de salida", "Modalità di uscita"},
+    {"Camera", "Caméra", "Kamera", "Cámara", "Telecamera"},
+    {"Slow", "Lente", "Langsam", "Lenta", "Lenta"},
+    {"Slot", "Emplacement", "Platz", "Ranura", "Slot"},
+    {"Bolts", "Boulons", "Bolts", "Guitones", "Bolt"},
+    {"Choose a slot to save.", "Choisis un emplacement.", "Speicherplatz wählen.", "Elige una ranura para guardar.", "Scegli uno slot per salvare."},
+    {"Choose a game to load.", "Choisis une partie.", "Spielstand wählen.", "Elige una partida.", "Scegli una partita da caricare."},
+    {"Empty", "Vide", "Leer", "Vacío", "Vuoto"},
     {"Pause", "Pause", "Pause", "Pausa", "Pausa"},
     {"Main menu", "Menu principal", "Hauptmenü", "Menú principal", "Menu principale"},
     {"Select a category.", "Choisis une catégorie.", "Kategorie wählen.", "Elige una categoría.", "Scegli una categoria."},
@@ -29,7 +69,6 @@ constexpr Words labels[] = {
     {"Language", "Langue", "Sprache", "Idioma", "Lingua"},
     {"Gameplay", "Jeu", "Spiel", "Juego", "Gioco"},
     {"Exit to Desktop", "Quitter le jeu", "Zum Desktop", "Salir al escritorio", "Esci sul desktop"},
-    {"Classic pad", "Pad classique", "Klassisches Pad", "Mando clásico", "Pad classico"},
     {"Rumble strength", "Force des vibrations", "Vibrationsstärke", "Fuerza de vibración", "Forza vibrazione"},
     {"Weak", "Faible", "Schwach", "Baja", "Bassa"},
     {"Strong", "Forte", "Stark", "Alta", "Alta"},
@@ -134,7 +173,6 @@ constexpr Words labels[] = {
     {"Right", "Droite", "Rechts", "Derecha", "Destra"},
     {"Press ", "Appuie sur ", "Drücke ", "Pulsa ", "Premi "},
     {" or move the mouse", " ou bouge la souris", " oder Maus bewegen", " o mueve el ratón", " o muovi il mouse"},
-    {"Vibration and Quick Select pause.", "Vibration et pause du menu rapide.", "Vibration und Schnellwahlpause.", "Vibración y pausa de selección rápida.", "Vibrazione e pausa selezione rapida."},
 };
 
 // First six match GraphicsMenu::attach order.
@@ -143,7 +181,7 @@ constexpr Words hints[] = {
     {"Screen, image size and frame rate.", "Écran, taille et fréquence d'image.", "Bildschirm, Bildgröße und Bildrate.", "Pantalla, tamaño y FPS.", "Schermo, dimensioni e frequenza."},
     {"Choose original or enhanced graphics.", "Graphismes d'origine ou améliorés.", "Originale oder erweiterte Grafik.", "Gráficos originales o mejorados.", "Grafica originale o migliorata."},
     {"Controller, style, buttons and mouse.", "Manette, style, touches et souris.", "Controller, Stil, Tasten und Maus.", "Mando, estilo, botones y ratón.", "Controller, stile, tasti e mouse."},
-    {"Choose text and voice languages.", "Langue des textes et des voix.", "Text und Sprachausgabe wählen.", "Idioma del texto y las voces.", "Lingua dei testi e delle voci."},
+    {"Adjust sound, languages and subtitles.", "Règle le son, les langues et les sous-titres.", "Ton, Sprache und Untertitel einstellen.", "Ajusta sonido, idiomas y subtítulos.", "Regola audio, lingue e sottotitoli."},
     {"Scenes, quick select and game speed.", "Scènes, sélection rapide et vitesse.", "Videos, Schnellwahl und Spieltempo.", "Escenas, selección rápida y velocidad.", "Filmati, scelta rapida e velocità."},
     {"Unsaved progress will be lost.", "Progression non sauvegardée perdue.", "Ungespeicherte Daten gehen verloren.", "Perderás el progreso sin guardar.", "Perderai i progressi non salvati."},
     {"Cross to assign a new input.", "Croix pour changer de touche.", "Kreuz für neue Belegung.", "Equis para cambiar la asignación.", "Croce per assegnare un nuovo tasto."},
@@ -196,6 +234,7 @@ constexpr Hint details[] = {
 
 std::string tr(const std::string& s) {
     if (s == "PC Controls") return tr("Controls");
+    if (s == "Language") return tr("Audio & Language");
     if (s == "Advanced") return tr("Gameplay");
     for (auto& row : labels)
         if (row[0] == s) return row[language()];
@@ -211,7 +250,7 @@ std::string tr(const std::string& s) {
 }
 
 std::string section_name(Section section) {
-    constexpr const char* names[] = {"Controller", "Style", "Buttons", "Mouse", "Feedback"};
+    constexpr const char* names[] = {"Controller", "Style", "Camera", "Buttons", "Mouse", "Feedback"};
     return names[static_cast<int>(section)];
 }
 
@@ -241,6 +280,7 @@ void localize(PauseRow& line) {
     } else line.name = tr(key);
     line.value = tr(line.value);
     if (!line.note.empty()) line.help = tr(line.note);
+    if (!line.source && line.index == int(Section::Camera)) line.help = tr("Axes and rotation speed");
     if (!line.source && line.index == 0) line.help = tr("Pick a controller.");
 }
 

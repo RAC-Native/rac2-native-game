@@ -92,6 +92,7 @@ struct Option {
 // Options > Display: the window and the picture (rac1-native's Display page). No Renderer row: the players' renderer is the MRP's;
 // the GS replica is ours, from the debug tools' Rendering tab (R3) or RAC2_RENDERER=replica
 const Option kDisplay[] = {
+    {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
     {"Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text},
@@ -100,12 +101,11 @@ const Option kDisplay[] = {
     {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
-    {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
-    {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
-    {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
-    {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+    {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
+    {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+    {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
@@ -124,14 +124,14 @@ const Option kGraphics[] = {
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
-// Options > Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
+// Audio & Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
 // disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
 const Option kLanguage[] = {
     {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},
     {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
 };
 constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
-// Options > Advanced: how the game plays (rac1-native's Advanced page)
+// Gameplay: how the game plays (rac1-native's Advanced page)
 const char* const kSkips[] = {"Original", "Always"};
 const char* const kFades[] = {"Original", "Fast"};
 const char* const kRings[] = {"1", "3"};
@@ -204,6 +204,20 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
     lists_.video_driver_start = settings.video_driver;
     pages_[0].entry = "Display";
+    for (int i = 0; i < kDisplayCount; ++i) {
+        if (kDisplay[i].field == &Settings::vibration) pages_[0].vibration_row = i;
+        if (kDisplay[i].field == &Settings::game_speed) pages_[0].game_speed_row = i;
+    }
+    pages_[0].step_vibration = [](void* self, int i, int dir, bool enabled) {
+        auto& menu = *static_cast<GraphicsMenu*>(self);
+        std::lock_guard<std::mutex> lock(menu.m_);
+        // The game's Off switch overrides a stored host strength. Right
+        // from there always starts at Low, even on a save made on console.
+        if (!enabled && dir < 0) return false;
+        const int delta = enabled ? dir : 1 - menu.shown_.vibration;
+        if (delta && step(menu.shown_, menu.lists_, 0, i, delta)) menu.steps_.push_back({0, i, delta});
+        return menu.shown_.vibration != 0;
+    };
     pages_[0].help = kHelpDisplay;
     pages_[1].entry = "Graphics";
     pages_[1].help = "Original, or the PC version's additions.";

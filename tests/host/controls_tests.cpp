@@ -1,6 +1,7 @@
 // Checks of the PC controls (src/host/controls.{h,cpp}) with no devices: Key sensitivity's stick maths (100 % the bytes
 // of the controls before the setting), its file lines, and which gamepad is the one used (follow_pad).
 #include "host/controls.h"
+#include <rac/control/remap.h>
 
 #include <SDL3/SDL_scancode.h>
 
@@ -261,6 +262,26 @@ int main() {
         CHECK((compute(d, g).held & both) == both && std::string(remap_row(17).name) == "Lock-On (L2 + R2)");
         CHECK((compute(bindings_from_text("cross = key:space\n"), g).held & both) == both);
         CHECK((compute(bindings_from_text("cross = key:g\n"), g).held & both) == 0);
+
+        // A dormant shortcut must never become an aim + fire macro.
+        namespace rc = rac::control;
+        HostState thumb;
+        thumb.mouse_buttons[kMouseX2] = true;
+        for (const auto& shortcut : {g, thumb}) {
+            CHECK((compute(d, shortcut, false, rc::Style::kThirdPerson).held & both) == both);
+            CHECK((compute(d, shortcut, true, rc::Style::kModern).held & both) == 0);
+        }
+        const auto triggers = compute(d, keys({SDL_SCANCODE_Z, SDL_SCANCODE_C}), false, rc::Style::kModern).held;
+        CHECK((triggers & both) == both);
+        rc::Settings settings;
+        settings.style = rc::Style::kModern;
+        for (bool fire : {false, true}) {
+            settings.trigger_fire = fire;
+            const auto mapped = rc::remap(triggers, true, settings);
+            CHECK(mapped.aim && (mapped.held & both) == 0);
+            CHECK(((mapped.held & rc::ps2::kCircle) != 0) == fire);
+        }
+        CHECK(rc::remap(triggers, false, settings).held == triggers);
     }
 
     // --- the gamepad used: the last that started being held ---

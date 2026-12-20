@@ -58,10 +58,11 @@ struct Window {
     uint32_t items = 0, help = 0, icons = 0;  // the list's entries, the help texts' ids, the icons' indices
     uint32_t entry[kEntriesMax][5] = {};
     uint32_t entry_help[kEntriesMax] = {}, entry_icon[kEntriesMax] = {};
-    int top = 0;
+    uint32_t camera = 0; // keep the template even when Camera is a child of Controls
+    int top = 0, count = 0;
 } g_list;
 
-int entries() { return kShown + g_count; }
+int entries() { return g_list.count; }
 
 // the title menu's Options page (rc_menu.h): a list of 4 rows, the window over our pages' entries then the game's own
 constexpr int kTitleShown = 4;
@@ -191,10 +192,14 @@ void sound(Ctx& c, uint32_t snd, uint32_t which) {
 // stock widget's four rows.
 enum Page { Display, Graphics, Controls, Language, Gameplay, Exit, PageCount };
 constexpr int kVisible = 8;
-constexpr uint32_t kClassicPad = 0x7e20, kClassicPadHelp = 0x7e21;
 constexpr uint32_t kL1 = 4, kR1 = 8;
 
 bool redesigned() { return g_sections; }
+
+uint32_t jal(uint32_t pc);
+using Setting = GameSetting;
+constexpr uint32_t kRumble = 0x1a7bb2;
+constexpr uint32_t kMusic = 0x1a7b9c, kEffects = 0x1a7ba0;
 
 struct Pause {
     Section section = Section::Count; // the Controls index
@@ -212,6 +217,37 @@ struct Pause {
     uint32_t draw = 0, measure = 0;
     int start = 0, pitch = 0;  // (the rows as last drawn: the mouse's)
     bool tabs() const { return g_cur == Controls && section == Section::Style; }
+    bool volume_dirty = false;
+    void change(Ctx& c, const PauseRow& line, int dir) {
+        auto flip = [&](uint32_t at) { wr<uint8_t>(at, dir > 0); };
+        switch (line.setting) {
+        case Setting::Music:
+        case Setting::Effects: {
+            const auto at = line.setting == Setting::Music ? kMusic : kEffects;
+            w32(at, std::clamp(int(r32(at)) + dir * 30, 0, 1024));
+            volume_dirty = true;
+            break;
+        }
+        case Setting::Stereo:
+            if (r32(0x1a7b98) != unsigned(dir > 0)) {
+                w32(0x1a7b98, dir > 0);
+                c.set32(4, dir < 0);
+                call(c, 0x132938); // original Mono / Stereo action, shared core
+            }
+            break;
+        case Setting::Vertical: w32(0x1a7ba4, dir < 0); break;
+        case Setting::Horizontal: w32(0x1a7ba8, dir < 0); break;
+        case Setting::Speed: w32(0x1a7bac, std::clamp(int(r32(0x1a7bac)) + dir, 0, 2)); break;
+        case Setting::QuickPause: flip(0x1a7bb3); break;
+        case Setting::TextHelp: flip(0x1a7b95); break;
+        case Setting::VoiceHelp: flip(0x1a7b94); break;
+        case Setting::Subtitles: flip(0x1a7b96); break;
+        case Setting::Rumble:
+            wr<uint8_t>(kRumble, line.source->step_vibration(line.source->user, line.index, dir, rd<uint8_t>(kRumble) != 0));
+            break;
+        case Setting::None: line.source->step(line.source->user, line.index, dir); break;
+        }
+    }
     void refresh() {
         lines.clear();
         auto append = [&](int p) {
@@ -221,15 +257,31 @@ struct Pause {
                 PauseRow line{page, i, {}, {}, {}};
                 page->row(page->user, i, line.name, line.value);
                 if (p == Display) {
-                    const int target = line.name == "Vibration" ? Controls : line.name == "Game Speed" ? Gameplay : Display;
+                    const int target = i == page->vibration_row ? Controls : i == page->game_speed_row ? Gameplay : Display;
                     if (target != g_cur) continue;
+                    if (target == Controls) {
+                        line.setting = Setting::Rumble;
+                        if (!rd<uint8_t>(kRumble)) line.value = "Off";
+                    }
                 }
                 if (p == Exit && line.value != "No") line.action = Action::Confirm;
                 lines.push_back(std::move(line));
             }
         };
+        auto native = [&](Setting key, const char* name, const std::string& value, const char* hint = nullptr) {
+            lines.push_back({nullptr, 0, tr(name), tr(value), tr(hint ? hint : name)});
+            lines.back().setting = key;
+        };
+        auto toggle = [&](Setting key, uint32_t at, const char* name, const char* hint) {
+            native(key, name, rd<uint8_t>(at) ? "On" : "Off", hint);
+        };
         if (g_cur == Controls) {
-            if (child()) {
+            if (section == Section::Camera) {
+                native(Setting::Vertical, "Vertical axis", r32(0x1a7ba4) ? "Normal" : "Inverted", "Axes and rotation speed");
+                native(Setting::Horizontal, "Horizontal axis", r32(0x1a7ba8) ? "Normal" : "Inverted", "Axes and rotation speed");
+                constexpr const char* speed[] = {"Slow", "Medium", "Fast"};
+                native(Setting::Speed, "Rotation speed", speed[std::min(2u, r32(0x1a7bac))], "Axes and rotation speed");
+            } else if (child()) {
                 if (section == Section::Feedback) append(Display);
                 g_page->section(*g_page, section, language(), lines);
             } else {
@@ -239,8 +291,23 @@ struct Pause {
                 }
             }
         } else {
+            if (g_cur == Language) {
+                auto volume = [&](Setting key, uint32_t at, const char* name) {
+                    native(key, name, std::to_string((r32(at) * 100 + 512) / 1024) + " / 100");
+                    lines.back().action = Action::Volume;
+                };
+                volume(Setting::Music, kMusic, "Music volume");
+                volume(Setting::Effects, kEffects, "Effects volume");
+                native(Setting::Stereo, "Sound", r32(0x1a7b98) ? "Stereo" : "Mono", "Output mode");
+            }
             append(g_cur);
-            if (g_cur == Gameplay) append(Display);
+            if (g_cur == Language) toggle(Setting::Subtitles, 0x1a7b96, "Subtitles", "Subtitles in the movies");
+            if (g_cur == Gameplay) {
+                toggle(Setting::QuickPause, 0x1a7bb3, "Quick Select pause", "Pause while choosing a weapon.");
+                toggle(Setting::TextHelp, 0x1a7b95, "Help text", "Show gameplay tips.");
+                toggle(Setting::VoiceHelp, 0x1a7b94, "Spoken help", "Play spoken tips.");
+                append(Display);
+            }
         }
         for (auto& line : lines) localize(line);
         int& sel = g_sels[g_cur];
@@ -277,8 +344,8 @@ struct Pause {
             line.source->step(line.source->user, line.index, dir);
             sel = g_tops[g_cur] = 0;
         } else if (dir) {
-            if (line.action != Action::Change && line.action != Action::Detect && line.action != Action::Confirm) return;
-            line.source->step(line.source->user, line.index, dir);
+            if (line.action != Action::Change && line.action != Action::Volume && line.action != Action::Detect && line.action != Action::Confirm) return;
+            change(c, line, dir);
         } else if (pad & kCross) {
             if (line.action == Action::Open) {
                 parent = sel;
@@ -287,7 +354,7 @@ struct Pause {
             } else if (line.action == Action::Reset && !armed) {
                 armed = true;
             } else {
-                if (line.action == Action::Tab || line.action == Action::Change) return;
+                if (line.action == Action::Tab || line.action == Action::Change || line.action == Action::Volume) return;
                 armed = false;
                 line.source->step(line.source->user, line.index, 0);
             }
@@ -358,10 +425,13 @@ void draw_pause(const Ctx& source) {
         if (i == sel) label(76, y, bright, ">");
         if (g_pause.tabs() && i == 0) {
             label(105, y, color, "L1");
-            label(199, y, line.second_tab ? normal : bright, line.name);
-            label(347, y, line.second_tab ? bright : normal, line.value);
+            const int span = 278 / std::max(1, int(line.tabs.size()));
+            for (int j = 0; j < int(line.tabs.size()); ++j) {
+                const int x = 120 + span * j;
+                if (line.active_tab == j) label(x + 4, y, ice, ">");
+                label(x + span / 2 + 5, y, line.active_tab == j ? bright : normal, fit(line.tabs[j], span - 15));
+            }
             label(416, y, color, "R1");
-            label(line.second_tab ? 306 : 122, y, ice, ">");
             continue;
         }
         auto name = fit(line.name, 226);
@@ -396,8 +466,6 @@ bool menu_text(Ctx& c) {
     if (g_count == 0) return false;
     const uint32_t id = arg(c, 4);
     uint32_t at = 0;
-    if (redesigned() && id == kClassicPad) at = put(kSlotEntry, tr("Classic pad"));
-    if (redesigned() && id == kClassicPadHelp) at = put(kSlotHelp, tr("Vibration and Quick Select pause."));
     if (g_in_draw && g_pause.draw) {
         // s5 is the local sprintf format. An empty format suppresses all four original lines,
         // including the first one whose draw has no separate hook.
@@ -428,7 +496,7 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
     const uint32_t list = arg(c, 6);
     if (g_count == 0 || list == 0) return;
     if (list == g_list.items && window_there()) {  // (the Options page opened again)
-        if (g_title_pages) pages_make(g_list.entry[kCamera][3], 0);
+        if (g_title_pages) pages_make(g_list.camera, 0);
         return;
     }
     if (!is_options(list)) return;
@@ -454,22 +522,28 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
             w.entry_icon[e] = w.entry_icon[kCamera];
         }
     }
+    w.camera = w.entry[kCamera][3];
+    w.count = kShown + g_count;
     if (g_sections) {
-        // Keep Camera at its original index. Move the classic pad beside it, and put desktop exit last.
-        w.entry[3][1] = kClassicPad;
-        w.entry_help[3] = kClassicPadHelp;
-        w.entry_icon[8] = w.entry_icon[3];
-        w.entry_icon[11] = w.entry_icon[13];
-        constexpr int order[] = {0, 1, 2, 8, 4, 5, 3, 6, 7, 9, 10, 12, 13, 11};
-        static_assert(std::size(order) == kEntriesMax);
+        // Save, Load, the five shared categories, Quit Game, desktop exit.
+        // Reuse the game's actions for saving, loading and quitting only.
+        constexpr int page = kCamera + 1;
+        constexpr int quit = kShown - 1 + PageCount;
+        constexpr int order[] = {1, 2, page + Controls, page + Display, page + Graphics, page + Language,
+                                 page + Gameplay, quit, page + Exit};
+        static_assert(std::size(order) >= kShown && std::size(order) <= kEntriesMax);
+        w.entry_icon[page + Controls] = w.entry_icon[3];
+        w.entry_icon[page + Language] = w.entry_icon[4];
+        w.entry_icon[page + Exit] = w.entry_icon[quit];
         const Window old = w;
-        for (int i = 0; i < kEntriesMax; ++i) {
+        w.count = int(std::size(order));
+        for (int i = 0; i < w.count; ++i) {
             std::copy_n(old.entry[order[i]], 5, w.entry[i]);
             w.entry_help[i] = old.entry_help[order[i]];
             w.entry_icon[i] = old.entry_icon[order[i]];
         }
     }
-    pages_make(w.entry[kCamera][3], 0);
+    pages_make(w.camera, 0);
     window_write();
 }
 
@@ -525,6 +599,12 @@ bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
     g_in_update = false;
     if (redesigned()) {
         g_pause.update(c, pad, snd);
+        if (g_pause.volume_dirty) {
+            // The final call of the native sound widget applies both levels.
+            // Its offset from Camera is common to the front ends and levels.
+            if (const auto apply = jal(self + 0xd04)) call(c, apply);
+            g_pause.volume_dirty = false;
+        }
         c.set32(2, static_cast<int32_t>((pad >> 6) & 1));
         return true;
     }
@@ -568,7 +648,7 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     if (redesigned()) {
         heading = g_pause.child() ? tr(section_name(g_pause.section)) : tr(heading);
         const auto action = g_pause.lines[g_sels[g_cur]].action;
-        if (action == Action::Change || action == Action::Tab) {
+        if (action == Action::Change || action == Action::Volume || action == Action::Tab) {
             w32(widget + 0x270, put(kSlotValue, action == Action::Tab ? "L1 / R1" : "<  /  >"));
         }
         if (g_pause.lines.size() > kVisible) {
@@ -630,7 +710,7 @@ void menu_display_list(Ctx& c, uint32_t state, uint32_t enter, uint32_t camera) 
         constexpr int order[] = {Controls, Display, Graphics, Language, Gameplay};
         if (g_sections) std::for_each(std::begin(order), std::end(order), ours_entry);
         else for (int p = 0; p < g_count; ++p) ours_entry(p);
-        for (int i = kDisplayDropped; i < 4; ++i, ++t.count) {
+        for (int i = kDisplayDropped; !g_sections && i < 4; ++i, ++t.count) {
             for (uint32_t k = 0; k < 5; ++k) t.entry[t.count][k] = r32(list + static_cast<uint32_t>(i) * kEntrySize + k * 4);
             t.icon[t.count] = t.icons[i];
         }
@@ -711,8 +791,6 @@ std::string menu_string_at(uint32_t address) {
 }
 
 std::string menu_label(uint32_t id) {
-    if (id == kClassicPad) return menu_translate("Classic pad");
-    if (id == kClassicPadHelp) return menu_translate("Vibration and Quick Select pause.");
     if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
         int p = int(id - kTextEntry) / 2;
         return id & 1 ? glyphs(page_help(p)) : menu_translate(g_pages[p]->entry);
@@ -734,8 +812,8 @@ std::string menu_list_help(uint32_t list, int index) {
 
 bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v) {
     if (!redesigned()) return false;
-    constexpr Icon page_icons[] = {Icon::Display, Icon::Cube, Icon::Pad, Icon::Globe, Icon::Sliders, Icon::Exit};
-    constexpr Icon group_icons[] = {Icon::Pad, Icon::Modern, Icon::Buttons, Icon::Mouse, Icon::Pulse};
+    constexpr Icon page_icons[] = {Icon::Display, Icon::Cube, Icon::Pad, Icon::Speaker, Icon::Sliders, Icon::Exit};
+    constexpr Icon group_icons[] = {Icon::Pad, Icon::Modern, Icon::Camera, Icon::Buttons, Icon::Mouse, Icon::Pulse};
     if (ours(state)) {
         g_pause.refresh();
         v.front = g_title_pages;
@@ -748,10 +826,13 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
         v.selected = g_sels[g_cur];
         v.top = g_tops[g_cur];
         v.tabs = g_pause.tabs();
-        v.second = v.tabs && g_pause.lines.front().second_tab;
+        if (v.tabs) {
+            v.style = g_pause.lines.front().active_tab;
+            for (const auto& name : g_pause.lines.front().tabs) v.style_names.push_back(glyphs(name));
+        }
         v.confirm = g_pause.armed;
         v.help = glyphs(g_pause.lines[v.selected].help);
-        if (v.tabs && !v.second && g_pause.lines.size() == 1) {
+        if (v.tabs && g_pause.lines.size() == 1) {
             // Third Person has no sliders. Show the player's own bindings as a reference.
             std::vector<PauseRow> bindings;
             g_page->section(*g_page, Section::Buttons, language(), bindings);
@@ -765,6 +846,11 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
         for (auto& l : g_pause.lines) {
             Icon icon = page_icons[g_cur];
             if (g_cur == Controls) icon = group_icons[g_pause.child() ? int(g_pause.section) : l.index];
+            std::string value = l.value;
+            if (l.action == Action::Open) {
+                constexpr const char* notes[] = {"Gamepad", "Style and aim", "Axes and rotation speed", "Device", "Mouse settings", "Rumble strength"};
+                value = tr(notes[l.index]);
+            }
             if (l.action == Action::Reset) icon = Icon::Load;
             if (l.action == Action::Bind) {
                 icon = l.name == tr("D-pad")                                       ? Icon::Dpad
@@ -777,8 +863,9 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
             if (g_pause.tabs() && l.action != Action::Tab) icon = Icon::Aim;
             if (l.name == tr("HUD") || l.name == tr("Aspect Ratio")) icon = Icon::Expand;
             if (l.name == tr("Field of View")) icon = Icon::Eye;
+            if (g_cur == Language && (l.setting == Setting::Subtitles || l.source == g_page)) icon = Icon::Globe;
             if (l.name == tr("Voice")) icon = Icon::Speaker;
-            v.lines.push_back({glyphs(l.name), glyphs(l.value), icon, l.action});
+            v.lines.push_back({glyphs(l.name), glyphs(value), icon, l.action});
         }
         v.count = int(v.lines.size());
         return true;
@@ -787,54 +874,41 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
     v.front = list == kTitleItems;
     v.title = menu_label(0x2d92);
     v.path = menu_translate(v.front ? "Main menu" : "Pause") + " >";
-    v.offset = v.front ? g_title.top : g_list.top;
-    v.selected = selected;
-    v.count = v.front ? g_title.count : entries();
     if (selected < 0 || selected >= (v.front ? kTitleShown : kShown)) return false;
-    for (int i = 0; i < (v.front ? kTitleShown : kShown); ++i) {
-        const auto id = r32(list + kEntrySize * i + 4);
-        Icon icon = Icon::Help;
-        switch (id) {
-        case 0x2d94:
-            icon = Icon::Save;
-            break;
-        case 0x2d95:
-            icon = Icon::Load;
-            break;
-        case 0x2d97:
-            icon = Icon::Speaker;
-            break;
-        case 0x2d98:
-            icon = Icon::Camera;
-            break;
-        case 0x2d99:
-            icon = Icon::Av;
-            break;
-        case 0x2d9a:
-            icon = Icon::Pulse;
-            break;
-        case 0x2d9b:
-            icon = Icon::Exit;
-            break;
-        case kClassicPad:
-            icon = Icon::Stick;
-            break;
-        default:
-            if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) icon = page_icons[(id - kTextEntry) / 2];
-        }
-        auto name = menu_label(id);
+    v.option_window = v.front ? g_title.top : g_list.top;
+    v.selected = selected + v.option_window;
+    v.count = v.front ? g_title.count : entries();
+    constexpr const char* notes[] = {"Window and resolution", "Quality and detail", "Pad, aim and buttons",
+                                     "Sound and subtitles", "Game options", "Exit to desktop"};
+    for (int i = 0; i < v.count; ++i) {
+        const auto id = v.front ? g_title.entry[i][1] : g_list.entry[i][1];
+        const auto name = menu_label(id);
         if (name.empty()) return false;
-        v.lines.push_back({name, {}, icon});
-        if (selected == i) {
-            if (!v.front)
-                v.help = menu_label(g_list.entry_help[g_list.top + i]);
-            else if (id >= kTextEntry)
-                v.help = menu_label(id + 1);
-            else
-                v.help = id == 0x2d99 ? menu_label(0x2dac) : menu_translate("Switch vibration on or off.");
-        }
+        if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
+            const int p = int(id - kTextEntry) / 2;
+            v.lines.push_back({name, menu_translate(notes[p]), page_icons[p]});
+        } else if (id == 0x2d94)
+            v.lines.push_back({name, menu_translate("Save progress"), Icon::Save});
+        else if (id == 0x2d95)
+            v.lines.push_back({name, menu_translate("Open a save"), Icon::Load});
+        else
+            v.lines.push_back({name, menu_translate("Return to title"), Icon::Exit});
+        if (v.selected == i) v.help = menu_label(v.front ? id + 1 : g_list.entry_help[i]);
     }
     return true;
+}
+
+// The HD list fits every link. A mouse click can land outside the
+// current classic window. Move the window before the game's Cross action.
+int menu_option_select(bool front, int index) {
+    auto& top = front ? g_title.top : g_list.top;
+    const int shown = front ? kTitleShown : kShown;
+    const int count = front ? g_title.count : entries();
+    if (index < 0 || index >= count || count < shown) return 0;
+    top = std::clamp(top, std::max(0, index - shown + 1), std::min(index, count - shown));
+    if (front) title_write();
+    else window_write();
+    return index - top;
 }
 
 // --- the mouse (rc_menu_pointer.h) ---
@@ -859,7 +933,7 @@ bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
         } else {
             out.push_back({i, {72.0f, y, 368.0f, pitch}, 0});
             const auto action = g_pause.lines[i].action;
-            if (action == Action::Change || action == Action::Detect || action == Action::Confirm) {
+            if (action == Action::Change || action == Action::Volume || action == Action::Detect || action == Action::Confirm) {
                 out.push_back({i, {312.0f, y, 64.0f, pitch}, kLeft});
                 out.push_back({i, {376.0f, y, 64.0f, pitch}, kRight});
             }
@@ -867,6 +941,24 @@ bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
     }
     return true;
 }
+void menu_select_style(int index) {
+    if (!g_pause.tabs() || g_pause.lines.empty()) return;
+    const auto& row = g_pause.lines.front();
+    if (index < 0 || index >= int(row.tabs.size())) return;
+    for (int i = row.active_tab; i != index;) {
+        const int dir = i < index ? 1 : -1;
+        row.source->step(row.source->user, row.index, dir);
+        i += dir;
+    }
+    g_sels[Controls] = g_tops[Controls] = 0;
+}
+
+void menu_volume_drag(int index, uint32_t value) {
+    if (!redesigned() || g_cur != Language || (index != 0 && index != 1)) return;
+    w32(index == 0 ? kMusic : kEffects, std::min(value, 1024u));
+    g_pause.volume_dirty = true;
+}
+
 void menu_rows_select(int index) {
     if (g_sels[g_cur] != index) g_pause.armed = false;
     g_sels[g_cur] = index;

@@ -44,6 +44,7 @@ public:
     // (host thread, once a frame) The player's steps applied, the rebinding fed the devices (dt_ms since the last frame),
     // the file saved on a change. True while the game's pad is to be held idle (a rebinding).
     bool frame(const controls::HostState& s, double dt_ms, controls::PadStyle style);
+    rac::control::Style control_style() const { return styles_.get(1).style; }
     const controls::Bindings& bindings() const { return bindings_; }
     // (host thread) whether a DualSense plays (the Adaptive Triggers row)
     void set_dualsense(bool on) { dualsense_ = on; }

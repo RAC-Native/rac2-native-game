@@ -512,7 +512,7 @@ void stick_from(const Bindings& b, const HostState& s, PadControl left, PadContr
 }
 }  // namespace
 
-PadOutput compute(const Bindings& b, const HostState& s, bool direct) {
+PadOutput compute(const Bindings& b, const HostState& s, bool direct, rac::control::Style style) {
     PadOutput o;
     for (int i = 0; i < kButtonCount; ++i)
         for (const HostInput& in : b.map[i])
@@ -521,8 +521,10 @@ PadOutput compute(const Bindings& b, const HostState& s, bool direct) {
                 break;
             }
     using P = PadControl;
-    for (const HostInput& in : b.map[static_cast<int>(P::kLockOn)])
-        if (input_pressed(in, s, b)) o.held |= control_info(P::kL2).bit | control_info(P::kR2).bit;
+    if (lock_on_available(style)) {
+        for (const HostInput& in : b.map[static_cast<int>(P::kLockOn)])
+            if (input_pressed(in, s, b)) o.held |= control_info(P::kL2).bit | control_info(P::kR2).bit;
+    }
     stick_from(b, s, P::kLeftStickLeft, P::kLeftStickRight, P::kLeftStickUp, P::kLeftStickDown, b.key_sensitivity[kStickLeft], o.lx, o.ly);
     stick_from(b, s, P::kRightStickLeft, P::kRightStickRight, P::kRightStickUp, P::kRightStickDown, b.key_sensitivity[kStickRight], o.rx, o.ry, direct);
     if (direct) {

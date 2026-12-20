@@ -598,12 +598,8 @@ rc::PadState pad_filter(const rc::PadState& in, void*) {
     const ImageTable* t = image_table();
     const bool now = g_ready && t != nullptr && lw(t->g.game_mode) == 0 && rc::kernel_vsyncs() < g_frame_vsync + 8;
     if (!now) g_feel.store(0, std::memory_order_release);  // (the triggers let go in a pause, a menu, a load)
-    // L2 and R2 held together with R2 to Fire off: the game's own lock-on (a weapon's Lock-On Mod, the strafe facing the enemy, #40) sees
-    // both as the original's; the aim lets go meanwhile
-    if (now && !s.trigger_fire && (in.buttons & (rc::kPadL2 | rc::kPadR2)) == (rc::kPadL2 | rc::kPadR2)) {
-        g_want = false;
-        return in;
-    }
+    // Only the original style passes both triggers to the weapon mod. Modern keeps
+    // L2 for aim even when the player has turned Trigger Fire off.
     const rcl::Remapped r = rcl::remap(in.buttons, now, s);
     g_want = now ? r.aim : (in.buttons & rc::kPadL2) != 0;
     rc::PadState out = in;

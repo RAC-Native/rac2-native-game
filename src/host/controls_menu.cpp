@@ -30,12 +30,31 @@ constexpr int kRows = kResetRow + 1;
 // the control style's rows (rac::control's, from here on by its Row), shown after Controller
 constexpr int kStyleRow = kRows;
 namespace rcl = rac::control;
-// what RAC2 has: its own controls and Modern; its vibration is Options > Graphics' row, its movement its own
+// what RAC2 has: its own controls and Modern; Feedback gets vibration from the display settings provider
 rcl::GameRows game_rows(bool dualsense) {
     rcl::GameRows g;
     g.dualsense = dualsense;
     g.gadgets = true;  // (the Tractor Beam's Modern Gadgets row, #45)
     return g;
+}
+
+// Keep the tab order shared with RAC3. Only styles implemented by
+// this game's player and camera can be selected. The bindings for both
+// triggers (Lock-On) are independent of the Lock-Strafe capability.
+std::vector<rcl::Style> available_styles() {
+    std::vector<rcl::Style> styles;
+    for (auto style : {rcl::Style::kModern, rcl::Style::kThirdPerson, rcl::Style::kLockStrafe, rcl::Style::kFirstPerson})
+        if (game_rows(false).styles & (1u << static_cast<int>(style))) styles.push_back(style);
+    return styles;
+}
+
+rcl::Settings step_style(rcl::Row row, rcl::Settings settings, int dir, bool dualsense) {
+    if (row != rcl::Row::kStyle) return rcl::step(row, settings, dir, game_rows(dualsense));
+    const auto styles = available_styles();
+    const int n = int(styles.size());
+    const int selected = int(std::find(styles.begin(), styles.end(), settings.style) - styles.begin());
+    settings.style = styles[(selected + n + (dir < 0 ? -1 : 1)) % n];
+    return settings;
 }
 
 // Mouse Sensitivity's steps (rac1-native's 0.25 .. 4)
@@ -94,10 +113,12 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
                 line.help = rcl::row_help(row, lang);
                 if (row == rcl::Row::kStyle) {
                     line.action = rc::Action::Tab;
-                    auto other = rcl::step(row, menu.shown_.control, 1, game_rows(menu.shown_.dualsense));
-                    line.name = rcl::row_value(row, other, lang);
-                    line.second_tab = menu.shown_.control.style == rcl::Style::kModern;
-                    if (!line.second_tab) std::swap(line.name, line.value);
+                    auto choice = menu.shown_.control;
+                    for (auto style : available_styles()) {
+                        if (style == menu.shown_.control.style) line.active_tab = int(line.tabs.size());
+                        choice.style = style;
+                        line.tabs.push_back(rcl::row_value(row, choice, lang));
+                    }
                 }
             } else {
                 menu.row(i, line.name, line.value);
@@ -109,6 +130,8 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
             }
             out.push_back(std::move(line));
         }
+        // Match RAC3's Look, Mode, Speed, Invert, then the PC key speeds.
+        if (section == Section::Mouse && out.size() >= 4) std::rotate(out.begin(), out.begin() + 1, out.begin() + 4);
     };
     styles_path_ = (std::filesystem::path(path_).parent_path() / "control_styles.txt").string();
     {
@@ -150,7 +173,11 @@ std::vector<int> ControlsMenu::layout() const {
         const rcl::Row row = static_cast<rcl::Row>(r);
         if (row != rcl::Row::kVibration && rcl::shown(row, shown_.control, game_rows(shown_.dualsense))) rows.push_back(kStyleRow + r);
     }
-    for (int i = kFirstRemap; i < kRows; ++i) rows.push_back(i);
+    for (int i = kFirstRemap; i < kRows; ++i) {
+        if (i < kInvertRow && controls::remap_row(i - kFirstRemap).controls[0] == controls::PadControl::kLockOn &&
+            !controls::lock_on_available(shown_.control.style)) continue;
+        rows.push_back(i);
+    }
     return rows;
 }
 
@@ -216,7 +243,7 @@ void ControlsMenu::step_fn(void* self, int i, int dir) {
     // (the simple rows shown at once; the settings' own at frame)
     Shown& s = m->shown_;
     s.message.clear();
-    if (i >= kStyleRow) s.control = rcl::step(static_cast<rcl::Row>(i - kStyleRow), s.control, dir, game_rows(s.dualsense));
+    if (i >= kStyleRow) s.control = step_style(static_cast<rcl::Row>(i - kStyleRow), s.control, dir, s.dualsense);
     else if (i == kDeviceRow) s.device = s.device == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
     else if (i == kInvertRow) s.bindings.invert_look_y = !s.bindings.invert_look_y;
     else if (i == kMouseLookRow) s.bindings.mouse_look = !s.bindings.mouse_look;
@@ -243,7 +270,7 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     for (const Step& st : steps) {
         message_.clear();
         if (st.row >= kStyleRow) {
-            styles_.set(1, rcl::step(static_cast<rcl::Row>(st.row - kStyleRow), styles_.get(1), st.dir, game_rows(dualsense_)));
+            styles_.set(1, step_style(static_cast<rcl::Row>(st.row - kStyleRow), styles_.get(1), st.dir, dualsense_));
         } else if (st.row == kDeviceRow) {
             remap_.cancel();
             device_ = device_ == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
