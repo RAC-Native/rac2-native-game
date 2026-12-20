@@ -68,7 +68,7 @@ constexpr Words labels[] = {
     {"Controls", "Commandes", "Steuerung", "Controles", "Controlli"},
     {"Language", "Langue", "Sprache", "Idioma", "Lingua"},
     {"Gameplay", "Jeu", "Spiel", "Juego", "Gioco"},
-    {"Exit to Desktop", "Quitter le jeu", "Zum Desktop", "Salir al escritorio", "Esci sul desktop"},
+    {"Exit to Desktop", "Quitter le jeu", "Zum Desktop", "Salir al escritorio", "Esci al desktop"},
     {"Rumble strength", "Force des vibrations", "Vibrationsstärke", "Fuerza de vibración", "Forza vibrazione"},
     {"Weak", "Faible", "Schwach", "Baja", "Bassa"},
     {"Strong", "Forte", "Stark", "Alta", "Alta"},

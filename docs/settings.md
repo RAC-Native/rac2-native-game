@@ -123,3 +123,15 @@ should change from Lock-On to Previous Weapon after switching to Modern. The con
 shortcut on the keyboard and mouse and the mapping of both physical triggers with Trigger Fire on and off.
 In a progressed save, compare a weapon with the Lock-On Mod from Slim Cognito with one without the mod.
 Switch back to Third Person and check that the original binding still works.
+
+### Exit from the HD main menu
+
+The last row of the main menu opens **Exit to Desktop**. The first press
+selects **No**. Choose **Yes** with Left or Right and press Cross again to
+close. Triangle cancels. The same confirmation is available in Options.
+Quit Game in pause still returns to the title.
+
+For a headless check use the HD menu test setup with
+`tools/test/pad_hd_exit.txt` and 1100 frames. The first confirmation is
+cancelled. The second closes the process after the press at vsync 1050.
+Run `python3 tools/test/check_hd_menus.py LOG --desktop` on its pointer trace.

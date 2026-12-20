@@ -560,6 +560,58 @@ void inventory(const Shown& s, MenuView& v) {
     if (s.part != kQuickSelect) v.content = s.page;
 }
 
+// The extra row is host-only. Keep the game's cursor on a valid entry
+// while it has focus, including when a pointer clicks it directly.
+struct DesktopRow {
+    int index = -1;
+    bool focused = false, asking = false;
+
+    void show(MenuView& v, const MenuPage& page) {
+        index = int(v.lines.size());
+        MenuLine row{menu_translate(page.entry), {}, Icon::Exit};
+        if (focused) {
+            v.selected = index;
+            v.help = menu_desktop_warning();
+            if (asking) {
+                std::string name, value;
+                page.row(page.user, 0, name, value);
+                row.name = menu_translate(name);
+                row.value = menu_translate(value);
+                row.action = value == "No" ? Action::Change : Action::Confirm;
+            }
+        }
+        v.lines.push_back(std::move(row));
+    }
+
+    void input(const Shown& s) {
+        if (index < 0) return;
+        const auto* page = menu_desktop_exit();
+        if (!page) return;
+        const auto keys = r32(kPressed) | r32(kRepeated);
+        const int cursor = s32(s.list + 0x50);
+        if (!focused) {
+            if (!((cursor == 0 && (keys & kUp)) || (cursor == index - 1 && (keys & kDown)))) return;
+            focused = true;
+        } else if (keys & (kUp | kDown)) {
+            w32(s.list + 0x50, keys & kUp ? index - 1 : 0);
+            focused = asking = false;
+        } else if (keys & kTriangle) {
+            if (!asking) focused = false;
+            asking = false;
+        } else if (asking && (r32(kPressed) & (kLeft | kRight))) {
+            page->step(page->user, 0, keys & kLeft ? -1 : 1);
+        } else if (r32(kPressed) & kCross) {
+            if (asking) page->step(page->user, 0, 0);
+            else {
+                page->opened(page->user);
+                asking = true;
+            }
+        }
+        for (auto a : {kPressed, kRepeated}) w32(a, r32(a) & ~(kUp | kDown | kLeft | kRight | kCross | kTriangle));
+    }
+};
+DesktopRow desktop;
+
 bool present(Shown& s) {
     static uint32_t category = 0, choice = 0;
     static std::string category_title;
@@ -713,6 +765,9 @@ bool present(Shown& s) {
                 }
             }
         }
+        if (s.part == kTitle && !v.lines.empty()) {
+            if (const auto* page = menu_desktop_exit()) desktop.show(v, *page);
+        }
         v.count = int(v.lines.size());
     }
     if (v.selected < 0 || v.selected >= int(v.lines.size())) return false;
@@ -800,6 +855,11 @@ bool reachable(const Shown& s, uint32_t from, uint32_t to) {
 
 // true: chosen, the menu's sound is due (the save slots' widgets make their own)
 bool choose(const Shown& s, const Item& i) {
+    if (desktop.index >= 0) {
+        desktop.focused = i.index == desktop.index;
+        if (desktop.focused) return true;
+        desktop.asking = false;
+    }
     const uint32_t v = s.option_window >= 0 ? menu_option_select(s.part == kTitleOptions, i.index) : i.index;
     if (s.rows) {
         menu_rows_select(i.index);
@@ -1141,6 +1201,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     s.focused = r32(s.page + kFocus);
     const bool ready = phase == 4 && s.focused && r32(state + kEntered) && !r32(state + kPageNext);
     if (!ready || s.page != g_page) {
+        desktop = {};
         g_page = s.page;
         g_planet_to = -1;
         g_menu.cancel();
@@ -1172,23 +1233,27 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         if (s.part != 0 && l.part == s.part) s.list = s.at + l.list;
     for (const GridPart& g : kGridParts)
         if (s.part != 0 && g.part == s.part) s.grid = &g;
+    desktop.index = -1;
     if (reference.step(s, p, c, snd)) return;
     if (menu_hd()) {
         g_menu.clear();
         std::vector<MenuRowBox> rows;
         s.rows = menu_rows(s.state, rows, s.row);
         if (!present(s)) {
+            desktop = {};
             g_over.store(false, std::memory_order_relaxed);
             back();
             return;
         }
     } else
         add_items(s);
+    if (desktop.index < 0) desktop = {};
     log_items(s);
 
     // a page with nothing to point at (a picture, a text to be left, an option with one answer): a click anywhere is cross
     const bool free = g_menu.items().empty();
     auto focus = chosen(s);
+    if (desktop.focused) focus.index = desktop.index;
     if (s.option_window >= 0) focus.index += s.option_window;
     const rac::ui::Step step = g_menu.step(p, focus, free);
     g_over.store(g_menu.over_item(), std::memory_order_relaxed);
@@ -1227,6 +1292,8 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
             }
         }
     }
+
+    desktop.input(s);
     back();
 }
 

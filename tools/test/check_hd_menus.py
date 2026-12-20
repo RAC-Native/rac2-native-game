@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 
-def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=False):
+def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=False, desktop=False):
     # The game's strings are bytes in its font. Compare the same labels on
     # either side of an action, without depending on the selected language.
     states = {}
@@ -83,6 +83,16 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         print("Inventory, Help Log, extras, map and mission checks passed")
         return
 
+    if desktop:
+        row, question = at(730), at(810)
+        require(row[1] == 3 and question[:2] == row[:2] and row != question, "Exit did not ask for confirmation")
+        require(at(870) == row and at(930) == question, "Cancel did not restore the title row or reset the choice")
+        require(at(1000) != question, "Right did not change the answer")
+        chosen = re.findall(rb"vsync (\d+): Exit to Desktop chosen", log.read_bytes())
+        require(len(chosen) == 1 and 1050 <= int(chosen[0]) <= 1056, "Exit without a fresh confirmation")
+        print("Desktop exit, cancellation and confirmation checks passed")
+        return
+
     if lock_on:
         # The last binding precedes Reset. Removing Lock-On in Modern
         # must neither hide Previous Weapon nor leave a blank row.
@@ -143,7 +153,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--lock-on", action="store_true", help="check pad_hd_lock_on.txt instead")
     mode.add_argument("--slots", action="store_true", help="check pad_hd_slots.txt instead")
+    mode.add_argument("--desktop", action="store_true", help="check pad_hd_exit.txt instead")
     mode.add_argument("--inventory", action="store_true", help="check pad_hd_inventory.txt instead")
     mode.add_argument("--opening", action="store_true", help="check the 640x480 MRP pad_hd_opening.txt run")
     args = parser.parse_args()
-    check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening)
+    check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening, args.desktop)

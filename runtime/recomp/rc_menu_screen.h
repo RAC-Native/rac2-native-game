@@ -127,6 +127,9 @@ void menu_presentation(bool enabled, int hud);
 bool menu_hd();
 float menu_aspect();
 std::vector<PauseRow> menu_bindings();
+
+const MenuPage* menu_desktop_exit();
+std::string menu_desktop_warning();
 bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& view);
 std::string menu_encode(const std::string& s);
 std::string menu_translate(const std::string& s);

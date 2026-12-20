@@ -817,6 +817,9 @@ std::vector<PauseRow> menu_bindings() {
     return rows;
 }
 
+const MenuPage* menu_desktop_exit() { return redesigned() ? g_pages[Exit] : nullptr; }
+std::string menu_desktop_warning() { return glyphs(page_help(Exit)); }
+
 bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v) {
     if (!redesigned()) return false;
     constexpr Icon page_icons[] = {Icon::Display, Icon::Cube, Icon::Pad, Icon::Speaker, Icon::Sliders, Icon::Exit};
