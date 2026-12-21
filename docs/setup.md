@@ -93,20 +93,21 @@ The channel is `stable` (the latest release) unless `--channel development` was 
 release, the update takes `main`. No GitHub login is needed; when GitHub limits requests without one, the update
 uses the GitHub CLI's login (`gh auth login`) or a token in `GH_TOKEN`, if there is one.
 
-## The `native/1.0` branch: the engine submodule
+## The `dev` branch: the engine submodule
 
-The released game (`main`) needs nothing more than the steps above. The branch `native/1.0` (the work toward the shared
-engine, [RAC2 Native](native.md)) also builds `engine/`, the git submodule [rac-engine](https://github.com/RAC-Native/rac-engine),
-at the exact engine commit the branch names. Two things follow:
+The released game (`main`) needs nothing more than the steps above. The branch `dev` (the work toward the shared
+engine, [RAC2 Native](native.md); `native/1.0` until 2026-12-19) also builds `engine/`, the git submodule
+[rac-engine](https://github.com/RAC-Native/rac-engine), at the engine release the branch names (a tag `vX.Y.Z`, also in
+`RAC_GAME_ENGINE_VERSION`: [Branches](branches.md)). Two things follow:
 
 - **Use git, not a zip.** GitHub's "Download ZIP" (and the update's zip, above) does not contain the submodule: `engine/`
   is left empty, or keeps whatever engine was copied there before.
 
   ```sh
-  git clone -b native/1.0 --recurse-submodules https://github.com/RAC-Native/rac2-native-game.git
+  git clone -b dev --recurse-submodules https://github.com/RAC-Native/rac2-native-game.git
   ```
 
-- **After every `git pull`, update the submodule too**, because the branch moves the engine's commit often:
+- **After every `git pull`, update the submodule too**, because the branch moves to newer engine releases often:
 
   ```sh
   git submodule update --init
@@ -121,7 +122,7 @@ name. No GitHub login is needed. A git clone is still the better way.
 **The symptom of a wrong engine:** the configure step stops with
 `rac-engine: RAC_GAME_MODULES names 'gs'; the modules are: ...` (or another module name). The game asks for an engine
 module that the engine in `engine/` does not have yet: that `engine/` is an older or another branch's engine, not the
-one `native/1.0` names. The two commands above fix it; then run the setup again
+one `dev` names. The two commands above fix it; then run the setup again
 ([issue #33](https://github.com/RAC-Native/rac2-native-game/issues/33)).
 
 ## On Windows
