@@ -103,6 +103,7 @@ void Settings::load() {
         }
         else if (std::strcmp(line, "fullscreen") == 0) fullscreen = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "focus_pause") == 0) focus_pause = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(num(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
         else if (std::strcmp(line, "text_language") == 0) {
@@ -139,6 +140,7 @@ bool Settings::save() const {
         return false;
     }
     std::fprintf(f, "hd_menus=%d\n", hd_menus);
+    std::fprintf(f, "focus_pause=%d\n", focus_pause);
     std::fprintf(f, "aa=%d\nvibration=%s\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
                  vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
     std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nfades=%d\nvendor_buy_all=%d\nquick_rings=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),

@@ -31,6 +31,7 @@
 #include "render/gs_renderer.h"
 
 #include <rac/pad/dualsense.h>
+#include <rac/ui/focus.h>
 #include <runtime/kernel/languages.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
@@ -977,6 +978,16 @@ int run(const Options& opt) {
             while (running && (opt.frames < 0 || counted() < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
+#ifdef RAC2_HAVE_GAME
+                if (game) {  // Pause on Focus Loss (settings.h focus_pause; held only once the window has had the focus)
+                    static rac::ui::FocusHold focus_hold;
+                    const bool held = focus_hold.step(settings.focus_pause != 0, (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+                    if (focus_hold.changed())
+                        std::fprintf(stderr, held ? "rac2-native: the window lost the focus, the game held (Pause on Focus Loss)\n"
+                                                  : "rac2-native: the focus back, the game goes on\n");
+                    game->set_held(held);
+                }
+#endif
                 phase.to(prof::kPacing);
                 const int cap_fps = settings.fps_cap_applied();
 #ifdef RAC2_HAVE_GAME
@@ -988,7 +999,7 @@ int run(const Options& opt) {
                 // display paces the frames. No picture for 100 ms (a load): the frame anyway, the UI goes on; the game
                 // held (the debug tools): the cap. RAC2_WINDOW_PACE=0: the cap's timer, as before (for comparison).
                 static const bool follow = std::getenv("RAC2_WINDOW_PACE") == nullptr || std::atoi(std::getenv("RAC2_WINDOW_PACE")) != 0;
-                const bool follow_pictures = follow && game && !game->paused() && (settings.vsync == 0 || (cap_fps > 0 && cap_fps < 60) || !display_pace.free_run());
+                const bool follow_pictures = follow && game && !game->paused() && !game->held() && (settings.vsync == 0 || (cap_fps > 0 && cap_fps < 60) || !display_pace.free_run());
                 const int every = cap_fps > 0 && cap_fps < 60 ? (60 + cap_fps - 1) / cap_fps : 1;
                 bool fresh = false;
                 if (follow_pictures) {

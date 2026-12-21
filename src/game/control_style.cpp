@@ -9,6 +9,7 @@
 #include "game/ovl/ovl_common.h"
 
 #include <rac/control/aim.h>
+#include <rac/control/lock.h>
 #include <rac/control/remap.h>
 #include <rac/control/shot.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -118,6 +119,11 @@ float g_pivot_z = 0;                     // (the world's up) the pivot's height,
 float g_pivot_low = 0;                   // (another up) how far the eased pivot is under his own
 Vec3 g_pivot_pos{};                      // his place a frame ago
 bool g_pivot_set = false;
+// the Lock-Strafe Mode (lock_view)
+rcl::Lock g_lock;
+int g_lin = 0;                           // its view's ease, 0 .. kEase
+float g_lyaw = 0, g_lpitch = 0;          // its last aim (the elevation, up positive), kept while it eases out
+Vec3 g_leye{};                           // its last eye, the same
 Vec3 g_point{};                          // what the screen's centre is on
 bool g_point_met = false;                // (else nothing within the ray: the sky)
 
@@ -588,8 +594,24 @@ void take_tractor() {
     rc::register_override(image, addr, &tractor_update);
 }
 
+// The Lock-Strafe Mode's buttons (rac::control::lock_remap, R&C 3's or Deadlocked's layout) on RAC2's: crouch R1, jump Cross, fire Circle,
+// the quick select Triangle, the wrench Square; the look (L2 held) the game's own first-person aim, L1 (PAD_HELD's bit 2), which takes
+// the view and hides him. Only while the mode is in force (or in that first person): elsewhere (a vehicle, a level camera) the original's.
+constexpr rcl::ActionBits kLockBits{rcl::ps2::kL1, rcl::ps2::kR1, rcl::ps2::kCross, rcl::ps2::kCircle, rcl::ps2::kTriangle, rcl::ps2::kSquare};
+
 rc::PadState pad_filter(const rc::PadState& in, void*) {
     const rcl::Settings& s = settings();
+    if (s.style == rcl::Style::kLockStrafe) {
+        g_want = false;
+        const ImageTable* t = image_table();
+        const bool now = g_ready && t != nullptr && lw(t->g.game_mode) == 0 && rc::kernel_vsyncs() < g_frame_vsync + 8;
+        if (!now) g_feel.store(0, std::memory_order_release);
+        rc::PadState out = in;
+        // (states 1 and 0x1d: his look's, L1 held; the mode suspended in them, its buttons not, or the look would let itself go)
+        const int st = lw(STATE);
+        if (now && (g_lock.active() || lw(FIRST_PERSON) != 0 || st == 1 || st == 0x1d)) out.buttons = static_cast<uint16_t>(rcl::lock_remap(in.buttons, true, s, kLockBits));
+        return out;
+    }
     if (s.style != rcl::Style::kModern) {
         g_want = false;
         return in;
@@ -618,6 +640,113 @@ void feel(bool ready, bool on) {
                               : bit && (kHeavy >> item & 1)  ? rcl::WeaponFeel::kHeavy
                                                              : rcl::WeaponFeel::kSemi;
     g_feel.store((ready ? 1u : 0u) | (on ? 2u : 0u) | static_cast<uint32_t>(w) << 8, std::memory_order_release);
+}
+
+// --- the Lock-Strafe Mode of R&C 3 and Deadlocked ("Blocco spostamento") -------------------------------------------------
+// The mode is the engine's (rac::control::Lock: the stick, the limits, the camera's place behind the aim); here are RAC2's conditions, its
+// collision and the parts of the Modern aim it shares: him turned to the aim with the game's own strafe, the shots to the screen's centre.
+// In force in gameplay with the follow camera, whatever is in his hand; with a weapon he strafes. Suspended (the original's camera and
+// buttons) where the Modern aim is (why_not), and in the game's own first-person aim, which its look (L2) is.
+const char* lock_why_not() {
+    const ImageTable* t = image_table();
+    if (t == nullptr || lw(t->g.game_mode) != 0) return "not in gameplay";
+    if (lwu(HERO_MOBY) == 0) return "no hero";
+    const uint32_t cam = camera_view().active;
+    if (cam == 0 || camera_at(cam).type != kFollowCamera) return "not the follow camera";
+    if (lbu(HERO_BUSY) != 0 || lw(STATE_GROUP) == 0x14 || lw(HERO_RATCHET) == 0) return "the hero is held";
+    const int st = lw(STATE);
+    if (st == 0x6f || st == 0x31 || st == 0x1c || st == 0x8c || st == 1 || st == 0x1d) return "the hero's state";
+    if (st >= 0x61 && st <= 0x64) return "the arrival";  // (out of his ship, 0x61 to 0x64: the strafe held it open, no shot nor other weapon till he moved)
+    if (lw(FIRST_PERSON) != 0) return "the first-person aim";
+    if (!own_up() && hero_view().vec_20.z < 0.95f) return "not upright";
+    return nullptr;
+}
+
+void lock_view(const rcl::Settings& s) {
+    g_frame_vsync = rc::kernel_vsyncs();
+    const char* const why = s.style == rcl::Style::kLockStrafe ? lock_why_not() : "the style turned off";
+    const uint32_t cam = camera_view().active;
+    const Vec3 cam_pos = vec(camera_view().position.ee_addr()), cam_fwd = vec(camera_view().rows.r0.ee_addr());
+    frame_step(g_lin > 0);
+    const Vec3 cam_in = g_frame.in(cam_fwd);
+    const float cam_yaw = std::atan2(cam_in.y, cam_in.x), cam_pitch = std::asin(std::clamp(cam_in.z, -1.0f, 1.0f));
+
+    rcl::LockTuning t = rcl::lock_tuning(s.lock_layout);
+    t.invert_yaw = t.invert_pitch = false;  // (the stick signed below as the game's Camera options turn the follow camera)
+    rcl::LockInput in;
+    in.allowed = why == nullptr;
+    in.weapon = is_weapon(held_item());
+    const float rx = lwc1(STICK_RX), ry = lwc1(STICK_RY);
+    in.rx = lw(OPTION_X) != 0 ? -rx : rx;  // (the Lock turns the heading by -rx, the Modern aim by +rx: see control_style_view)
+    in.ry = lw(OPTION_Y) != 0 ? -ry : ry;
+    {
+        std::lock_guard<std::mutex> lock(g_m);
+        in.mouse_yaw = -g_mouse_yaw, in.mouse_pitch = g_mouse_pitch;
+        g_mouse_yaw = g_mouse_pitch = 0.0f;
+    }
+    in.camera_yaw = cam_yaw;
+    in.camera_pitch = -cam_pitch;
+
+    // the pivot over his feet (its height the mode's), eased over steps and slopes as the Modern aim's
+    const Vec3 feet = vec(hero_view().pos.ee_addr());
+    const auto pivot_at = [&](float height) {
+        Vec3 pivot = feet + g_frame.z * height;
+        if (g_frame.world) {
+            if (!g_pivot_set || std::fabs(pivot.z - g_pivot_z) > 2.0f) g_pivot_z = pivot.z;
+            g_pivot_z += (pivot.z - g_pivot_z) * 0.35f;
+            pivot.z = g_pivot_z;
+            g_pivot_low = 0.0f;
+        } else {
+            g_pivot_low += dot(feet - g_pivot_pos, g_frame.z);
+            g_pivot_low = !g_pivot_set || std::fabs(g_pivot_low) > 2.0f ? 0.0f : g_pivot_low * 0.65f;
+            pivot = pivot - g_frame.z * g_pivot_low;
+        }
+        return pivot;
+    };
+    // the wall behind the last view: the ray from the pivot back along it, 0.5 longer (R&C 3 0x411538)
+    if (in.allowed && g_lock.active()) {
+        const Rows r = rows_of(g_lyaw, g_lpitch);
+        const Vec3 from = feet + g_frame.z * t.pivot;
+        Vec3 hit;
+        if (collide(from, from - r.fwd * (t.back + 0.5f), 0, &hit)) in.wall = std::max(0.0f, rcl::length(hit - from) - 0.5f);
+    }
+    const rcl::LockFrame f = g_lock.step(s, in, t);
+    const Vec3 pivot = pivot_at(f.active ? f.height : t.pivot);
+    g_pivot_pos = feet;
+    g_pivot_set = f.active || g_lin > 0;
+    if (log_on() && (f.started || f.ended))
+        std::fprintf(stderr, "[lock] vsync %llu: %s (%s), item %d, camera type %d, state 0x%x\n", static_cast<unsigned long long>(g_frame_vsync),
+                     f.started ? "on" : "off", why != nullptr ? why : "in force", held_item(), cam != 0 ? static_cast<int>(camera_at(cam).type) : -1,
+                     static_cast<unsigned>(lw(STATE)));
+
+    g_lin = f.active ? std::min(kEase, g_lin + 1) : std::max(0, g_lin - 1);
+    if (f.active) {
+        g_lyaw = f.yaw;
+        g_lpitch = -f.pitch;
+        const Rows r = rows_of(g_lyaw, g_lpitch);
+        g_leye = reach(pivot, pivot - r.fwd * f.distance);
+        if (cam != 0 && camera_at(cam).type == kFollowCamera) follow_behind(cam, f.yaw);
+    }
+    if (g_lin > 0) {
+        // in: from the game's view to the mode's; out (suspended, or the style changed): back to the game's view
+        const float w = f.active && !f.started ? 1.0f : rcl::smoothstep01(static_cast<float>(g_lin) / static_cast<float>(kEase));
+        const float yaw = rcl::angle_add(cam_yaw, rcl::angle_add(g_lyaw, -cam_yaw) * w), pitch = cam_pitch + (g_lpitch - cam_pitch) * w;
+        const Rows r = rows_of(yaw, pitch);
+        const Vec3 eye = cam_pos + (g_leye - cam_pos) * w;
+        put(camera_view().position.ee_addr(), eye);
+        put(camera_view().rows.r0.ee_addr(), r.fwd);
+        put(camera_view().rows.r1.ee_addr(), r.left);
+        put(camera_view().rows.r2.ee_addr(), r.up);
+        if (f.active && f.strafe) {
+            hero_toward(r, yaw);
+            take_weapon();
+            write_shot(eye, r, pivot);
+        }
+    }
+    if (f.active && f.strafe) sh(STRAFE, 2);  // (the game's own strafe, next frame: he faces the aim and moves about it)
+    g_on = f.active && f.strafe;  // (the weapon's update bracketed: its shot and reticle at the screen's centre)
+    g_ready = in.allowed || lw(FIRST_PERSON) != 0 || lw(STATE) == 1 || lw(STATE) == 0x1d;  // (the look: its buttons still the mode's)
+    feel(in.allowed && in.weapon, f.active);
 }
 
 }  // namespace
@@ -650,6 +779,10 @@ rcl::TriggerFeel control_style_triggers() {
 
 void control_style_view() {
     const rcl::Settings& s = settings();
+    if (s.style == rcl::Style::kLockStrafe || g_lock.active() || g_lin > 0) {
+        if (s.style == rcl::Style::kLockStrafe && g_in != 0) g_in = 0, g_aim = rcl::Aim{};  // (from the Modern aim: the mode's view at once)
+        return lock_view(s);
+    }
     if (s.style != rcl::Style::kModern && !g_on && g_in == 0) {
         if (g_ready) {
             g_ready = false;

@@ -35,6 +35,7 @@ rcl::GameRows game_rows(bool dualsense) {
     rcl::GameRows g;
     g.dualsense = dualsense;
     g.gadgets = true;  // (the Tractor Beam's Modern Gadgets row, #45)
+    g.styles |= 1u << static_cast<int>(rcl::Style::kLockStrafe);  // (game/control_style.cpp lock_view)
     return g;
 }
 

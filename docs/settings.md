@@ -22,7 +22,7 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | Display | HD Menus, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
 | Audio & Language | Music, effects, Mono/Stereo, text, voice, subtitles |
-| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Quick Select pause, help text, spoken help, speed |
+| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
 strength control. A save with the motors disabled reads Off and the next increase starts at Low.
