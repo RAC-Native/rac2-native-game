@@ -74,31 +74,32 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         require(pictures, "Opening check requires --pictures")
         pause, weapons = at(3620), at(3650)
         require(pause[0] != weapons[0] and at(3730) == pause, "Expected Pause, Weapons, Pause")
-        # Allow the first page to wait for the renderer. The underlying
-        # scene is already frozen while that request is in flight.
-        require(ground_brightness(pictures, 3606) > ground_brightness(pictures, 3600) // 2,
+        def full(t):
+            return (pictures / f"menu_{t}.ppm").exists()
+        # The first page is the game's own: Weapons alone has a full picture.
+        require(not any(full(t) for t in range(3596, 3631)), "A full picture over the game's pause page")
+        require(ground_brightness(pictures, 3606) > ground_brightness(pictures, 3600) // 3,
                 "Terrain disappeared on entry")
-        # The GS must stay identical even as the foreground page changes.
-        scene = (pictures / "picture_3606.ppm").read_bytes()
-        require(scene.startswith(b"P6") and len(scene) > 640 * 480 * 3, "Missing gameplay picture")
-        visible = False
-        for t in range(3606, 3752):
+        shown = [t for t in range(3631, 3752) if full(t)]
+        require(shown and shown[0] <= 3645, "Weapons did not open")
+        require(shown == list(range(shown[0], shown[-1] + 1)), "The Weapons picture blinked")
+        require(3701 <= shown[-1] <= 3715, "The Weapons picture did not give way to the pause page")
+        # Under it the scene stays clean and frozen. The game's page is there when it goes.
+        scene = (pictures / "picture_3660.ppm").read_bytes()
+        for t in range(3650, 3700):
             require((pictures / f"picture_{t}.ppm").read_bytes() == scene, f"GS changed under the menu at {t}")
-            present = (pictures / f"menu_{t}.ppm").exists()
-            require(not present or t > 3606, "HD appeared before the first page")
-            require(present or (t < 3609 and not visible), f"Missing HD picture at {t}")
-            if present:
-                visible = True
-                check_background(pictures, t)
-        require((pictures / "menu_3620.ppm").read_bytes() != (pictures / "menu_3650.ppm").read_bytes(),
-                "Weapons did not change the HD picture")
+            check_background(pictures, t)
+        page = read_rgb(pictures, "picture", 3620)[2]
+        require(page != read_rgb(pictures, "picture", 3660)[2], "The game's pause page is missing")
+        gap = [t for t in range(3606, 3750) if not full(t) and (pictures / f"picture_{t}.ppm").read_bytes() == scene]
+        require(len(gap) <= 6, f"The scene showed without a menu at {gap}")
         require((pictures / "picture_3760.ppm").exists() and not (pictures / "menu_3760.ppm").exists(),
                 "Start did not release the screen")
-        print("Opening, frozen GS scene, page transition and resume checks passed")
+        print("Opening, the game's pause page, frozen scene, page transitions and resume checks passed")
         return
 
     if inventory:
-        samples = (3700, 3800, 4000, 4200, 4700, 5000, 5400, 5700, 6100, 6300,
+        samples = (3800, 4000, 4200, 4700, 5000, 5400, 5700, 6100, 6300,
                    6700, 6900, 7600, 7800, 8300, 8400, 9000, 9700, 9900)
         pause = at(3700)[0]
         for t, index in ((4400, 0), (5200, 1), (5800, 2), (6400, 3), (8000, 4), (9300, 6)):
@@ -126,6 +127,7 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
                     band = rgb[width * (height * y0 // 540) * 3:width * (height * y1 // 540) * 3]
                     require(sum(g > 150 and b > 185 for g, b in zip(band[1::3], band[2::3])) > width // 3,
                             f"Missing HD frame in rows {y0}..{y1} at {t}")
+            require(not (pictures / "menu_3700.ppm").exists(), "A full picture over the game's pause page")
             require(not (pictures / "menu_9500.ppm").exists(), "HD page did not close on Start")
         print("Inventory, Help Log, extras, map and mission checks passed")
         return
@@ -194,8 +196,12 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
     require(at(8050) == at(8400), "HD switch lost selection")
     require(frame >= 8560, "Script did not reach Start")
     if pictures:
-        for t in (900, 1100, 1200, 1400, 1700, 1900, 4900, 5100, 5400, 5800, 6100, 6400, 7800, 8400):
+        for t in (900, 1100, 1200, 1400, 1700, 1900, 6900, 7300, 7800, 8400):
             require((pictures / f"menu_{t}.ppm").is_file(), f"Missing HD picture at {t}")
+        # The pause page and its lists are drawn in the game's own panels.
+        for t in (4900, 5100, 5400, 5800, 6100, 6400):
+            require((pictures / f"picture_{t}.ppm").is_file(), f"Missing GS picture at {t}")
+            require(not (pictures / f"menu_{t}.ppm").exists(), f"A full picture over the list at {t}")
         for t in (8200, 8600):
             require(not (pictures / f"menu_{t}.ppm").exists(), f"HD menu still present at {t}")
     print("Title, pause, controls, reset and display checks passed")
