@@ -630,7 +630,7 @@ bool menu_page_update(Ctx& c, uint32_t self, uint32_t state, uint32_t snd) {
 
 bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     if (g_in_draw || !ours(state)) return false;
-    if (menu_hd()) return true; // MenuView owns the entire settings page.
+    if (menu_hd() && !menu_is_native()) return true; // MenuView owns the entire settings page.
     const uint32_t widget = arg(c, 4);
     // the widget's draw with our title, our selection among the rows shown, our rows' texts (menu_text)
     const uint32_t sel = r32(widget + 0x2a8), title = r32(widget + 0x1e0), prompt = r32(widget + 0x270);

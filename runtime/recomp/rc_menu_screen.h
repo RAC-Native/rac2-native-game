@@ -140,6 +140,12 @@ std::string menu_label(uint32_t id);
 std::string menu_list_help(uint32_t list, int index);
 bool menu_prepare(MenuView& view);
 void menu_begin();
+// The game's own page, or a list in its panel (rc_menu_list): the packets
+// reach the GS. `trace` is what the pointer log says of a page without a view.
+void menu_native(const MenuView* list, const std::string& trace = {});
+bool menu_is_native();
+bool menu_shown();
+void menu_keep();
 void menu_publish(MenuView view);
 void menu_hide();
 void menu_tick();

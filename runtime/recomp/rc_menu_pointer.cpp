@@ -2,6 +2,7 @@
 #include <runtime/recomp/rc_menu_pointer.h>
 #include "rc_menu_screen.h"
 #include "rc_menu_content.h"
+#include "rc_menu_list.h"
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -613,6 +614,37 @@ struct DesktopRow {
     }
 };
 DesktopRow desktop;
+
+// Keep the widget and its ordinary input, but replace its
+// panel packets in the GS. Hit boxes stay in the native 512-wide surface.
+bool present_list(Shown& s) {
+    if (!s.rows && s.part != kOptions) return false;
+    MenuView v;
+    if (!menu_options_view(s.state, s.list ? r32(s.list + 0x58) : 0, chosen(s).index, v) || v.front || v.lines.empty()) return false;
+    if (v.selected < 0 || v.selected >= int(v.lines.size())) return false;
+    if (!v.tabs && v.lines.front().action != Action::Open && v.lines.back().action != Action::Reset) return false;
+    if (!menu_prepare(v)) return false;
+
+    const ListLayout l(v);
+    const auto owner = s.rows ? s.page : s.focused;
+    s.option_window = v.option_window;
+    g_menu.clear();
+    if (v.tabs)
+        for (int i = 0; i < int(v.style_names.size()); ++i)
+            add(owner, i, {l.tab_left + i * (l.tab_width + 4), l.tab_y, l.tab_width, l.tab_height}, kStyleTab, Item::Kind::kButton);
+    for (int i = 0; i < l.size; ++i) {
+        const auto [index, y, h] = l.rows[i];
+        const float top = y - h * .5f;
+        add(owner, index, {43, top, 426, h});
+        if (v.lines[index].action == Action::Change) {
+            add(owner, index, {292, top, 84, h}, kLeft);
+            add(owner, index, {376, top, 93, h}, kRight);
+        }
+    }
+    v.owner = s.state;
+    menu_native(&v);
+    return true;
+}
 
 bool present(Shown& s) {
     static uint32_t category = 0, choice = 0;
@@ -1231,10 +1263,6 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         menu_hide();
         if (phase < 1 || phase > 4) return;
     }
-    if (menu_hd()) {
-        g_full = true;
-        menu_begin();
-    }
     const rac::ui::PointerFrame p = take_frame();
     Shown s;
     s.update = updates;
@@ -1242,6 +1270,25 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     s.object = r32(object);
     s.page = r32(state + kPageNow);
     s.focused = r32(s.page + kFocus);
+    auto locate = [&] {
+        s.kind = kind_of(s, s.focused);
+        if (s.kind < 0) s.part = part_of(r32(s.focused));
+        if (s.part != 0) {
+            s.at = s.object + s.part;
+            if (!there(s.at)) s.part = 0;
+        }
+        for (const ListPart& l : kListParts)
+            if (s.part != 0 && l.part == s.part) s.list = s.at + l.list;
+        for (const GridPart& g : kGridParts)
+            if (s.part != 0 && g.part == s.part) s.grid = &g;
+        if (!menu_hd()) return;
+        std::vector<MenuRowBox> rows;
+        s.rows = menu_rows(s.state, rows, s.row);
+    };
+    // The pause menu's first page is the game's own, and its lists are drawn
+    // in the game's panel (rc_menu_list): their packets reach the GS. Every
+    // other page is a full picture, which consumes them.
+    static uint32_t pause_state = 0;
     const bool ready = phase == 4 && s.focused && r32(state + kEntered) && !r32(state + kPageNext);
     if (!ready || s.page != g_page) {
         desktop = {};
@@ -1250,7 +1297,20 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         g_menu.cancel();
         g_menu.clear();
         g_over.store(false, std::memory_order_relaxed);
-        if (!ready || !menu_hd()) return;
+        if (!menu_hd()) return;
+        if (!ready) {
+            // Take over from the first transition tick, before any widget has
+            // focus, so that the page never shows in the presentation it does
+            // not have. A list stays until the picture after it is there.
+            if (phase == 4 && s.focused) locate();
+            if (s.part == kPause) menu_native(nullptr);
+            else if (phase == 4 && s.focused && present_list(s)) g_menu.clear();
+            else if (menu_is_native() && (list_active || phase != 4 || !s.focused)) menu_keep();
+            else if (!menu_shown() && state == pause_state) menu_native(nullptr);
+            else menu_begin();
+            g_full = !menu_is_native();
+            return;
+        }
     }
     // Consume a child page's Back before the game's page dispatcher sees it.
     auto back = [&] {
@@ -1266,30 +1326,28 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         g_over.store(false, std::memory_order_relaxed);
         return;
     }
-    s.kind = kind_of(s, s.focused);
-    if (s.kind < 0) s.part = part_of(r32(s.focused));
-    if (s.part != 0) {
-        s.at = s.object + s.part;
-        if (!there(s.at)) s.part = 0;
-    }
-    for (const ListPart& l : kListParts)
-        if (s.part != 0 && l.part == s.part) s.list = s.at + l.list;
-    for (const GridPart& g : kGridParts)
-        if (s.part != 0 && g.part == s.part) s.grid = &g;
+    locate();
     desktop.index = -1;
+    g_full = menu_hd();
     if (reference.step(s, p, c, snd)) return;
-    if (menu_hd()) {
-        g_menu.clear();
-        std::vector<MenuRowBox> rows;
-        s.rows = menu_rows(s.state, rows, s.row);
-        if (!present(s)) {
-            desktop = {};
-            g_over.store(false, std::memory_order_relaxed);
-            back();
-            return;
-        }
-    } else
+    if (!menu_hd()) add_items(s);
+    else if (s.part == kPause) {
+        pause_state = state;
         add_items(s);
+        std::string trace;
+        if (const int row = chosen(s).index; log_on())
+            trace = " / " + menu_translate("Pause") + " #" + std::to_string(row) + " " + menu_string_at(r32(s.at + 0x218 + 0x48 * row + 0x40));
+        menu_native(nullptr, trace);
+    } else if (!present_list(s) && !present(s)) {
+        menu_keep();
+        g_full = !menu_is_native();
+        desktop = {};
+        g_menu.clear();
+        g_over.store(false, std::memory_order_relaxed);
+        back();
+        return;
+    }
+    if (menu_hd()) g_full = !menu_is_native();
     if (desktop.index < 0) desktop = {};
     log_items(s);
     if (menu_hd() && s.kind == kYesNo) return;

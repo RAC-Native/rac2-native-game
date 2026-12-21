@@ -1,6 +1,7 @@
 #include "rc_menu_screen.h"
 #include "rc_menu_content.h"
 #include "rc_gpu.h"
+#include "rc_menu_list.h"
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/kernel/languages.h>
 
@@ -21,6 +22,11 @@ std::shared_ptr<const MenuView> published;
 std::mutex view_mutex;
 int lifetime = 0;
 uint32_t generation = 0;
+// The page is the game's own, or a list in its panel (game thread only).
+bool native = false;
+int linger = 0;
+std::shared_ptr<const MenuView> list_view;
+std::string traced;
 
 // The centred label uses slot 2, the 256x128 indexed font and pad sheet.
 std::shared_ptr<const MenuFont> font() {
@@ -74,14 +80,44 @@ bool menu_prepare(MenuView& v) {
 // Own the menu from the first transition tick, before any widget has
 // focus. The replica can still display the previous HUD during entry.
 void menu_begin() {
-    if (!lifetime) {
+    if (!lifetime || native) {
         // Gameplay uses the same GS targets. Finish parsing its queued
         // packets before the menu observer can consume them.
         gpu_drain();
-        ++generation;
+        if (!lifetime) ++generation;
         menu_active.store(true);
+        native = false;
+        linger = 0;
+        list_view.reset();
+        list_publish(nullptr);
     }
     lifetime = 4;
+}
+
+void menu_native(const MenuView* list, const std::string& trace) {
+    if (!lifetime || !native) {
+        // The full picture stays up while its last frames leave the queue.
+        if (lifetime) gpu_drain();
+        else ++generation;
+        menu_content_page.store(0, std::memory_order_relaxed);
+        menu_active.store(false);
+        native = true;
+        linger = 4;
+    } else if (linger && !--linger) {
+        std::lock_guard lock(view_mutex);
+        published.reset();
+    }
+    lifetime = 4;
+    if (!list) list_view.reset();
+    else if (!list_view || !(*list_view == *list)) list_view = std::make_shared<const MenuView>(*list);
+    list_publish(list);
+    if (list) traced.clear();
+    else if (!trace.empty() && trace != traced) std::fprintf(stderr, "[menu] %s\n", (traced = trace).c_str());
+}
+bool menu_is_native() { return lifetime && native; }
+bool menu_shown() { return lifetime != 0; }
+void menu_keep() {
+    if (lifetime) lifetime = 4;
 }
 
 void menu_publish(MenuView v) {
@@ -93,7 +129,9 @@ void menu_publish(MenuView v) {
     std::lock_guard lock(view_mutex);
     // Arm capture once the first page is ready. Transition ticks can
     // upload the back buffer while the display still shows gameplay.
-    if (!published) menu_scene_request.store(generation);
+    // The scene is frozen: one capture serves every page of this pause.
+    if (!published && !menu_scene_get(generation)) menu_scene_request.store(generation);
+    traced.clear();
     if (published && *published == v) return;
     if (std::getenv("RAC2_POINTER_LOG"))
         std::fprintf(stderr, "[menu] %s / %s #%d %s %s\n", v.path.c_str(), v.title.c_str(), v.selected, v.lines[v.selected].name.c_str(),
@@ -109,6 +147,11 @@ void menu_hide() {
     menu_scene_clear();
     menu_active.store(false);
     lifetime = 0;
+    native = false;
+    linger = 0;
+    list_view.reset();
+    traced.clear();
+    list_publish(nullptr);
     std::lock_guard lock(view_mutex);
     published.reset();
 }
@@ -156,7 +199,7 @@ void menu_tick() {
     std::shared_ptr<const MenuView> parent;
     {
         std::lock_guard lock(view_mutex);
-        parent = published;
+        parent = native ? list_view : published;
     }
     lifetime = 1;
     if (parent && parent->owner && rd<uint32_t>(parent->owner) == 4 && menu_hd()) {
