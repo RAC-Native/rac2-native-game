@@ -17,9 +17,11 @@ the MRP (the Modern Rendering Pipeline established by rac1-native). It has been 
 from the boot with the debug tools. The known issues of the 0.1.x versions are on the
 [milestone](https://github.com/RAC-Native/rac2-native-game/milestone/1). See [Plan](docs/plan.md).
 
-**Branch `native/1.0`:** the work toward the shared engine of the native ports ([RAC2 Native](docs/native.md)). This branch
-has `engine/`, the submodule [rac-engine](https://github.com/RAC-Native/rac-engine). Get it with git, not a zip, and run `git submodule update --init` after each pull ([Setup](docs/setup.md#the-native10-branch-the-engine-submodule)).
-The released game is on `main`, which needs no engine.
+**Branch `dev`:** the work toward the shared engine of the native ports ([RAC2 Native](docs/native.md); until 2026-12-19
+it was on `native/1.0`, now merged into `dev`). This branch has `engine/`, the submodule
+[rac-engine](https://github.com/RAC-Native/rac-engine), pinned to an engine release (v0.1.9 today,
+[Branches](docs/branches.md)). Get it with git, not a zip, and run `git submodule update --init` after each pull
+([Setup](docs/setup.md#the-dev-branch-the-engine-submodule)). The released game is on `main`, which needs no engine.
 
 ## Legal
 
