@@ -165,8 +165,11 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         require(at(6900)[1:] == (1, empty[2]), "Second slot should still be empty")
         require(at(7100)[:2] == (at(4000)[0], 1), "Back did not return to Load")
         if pictures:
-            for t in (4300, 4800, 5300, 5500, 5600, 5800, 6700, 6900, 7100):
+            for t in (4300, 4800, 5300, 5500, 5600, 5800, 6700, 6900):
                 require((pictures / f"menu_{t}.ppm").is_file(), f"Missing HD picture at {t}")
+            # Back in the pause's Options: a list in the game's own panel, no HD picture over it.
+            require((pictures / "picture_7100.ppm").is_file() and not (pictures / "menu_7100.ppm").exists(),
+                    "The pause's Options should be in the game's panel at 7100")
             def answers(t):
                 with (pictures / f"menu_{t}.ppm").open("rb") as stream:
                     require(stream.readline().strip() == b"P6", "Invalid HD picture")
