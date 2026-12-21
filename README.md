@@ -94,4 +94,4 @@ image>.iso`.
 
 ## Licence
 
-MIT (`LICENSE`); third parties in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT (`LICENSE`, RAC-Native contributors, see [CREDITS.md](CREDITS.md)); third parties in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
