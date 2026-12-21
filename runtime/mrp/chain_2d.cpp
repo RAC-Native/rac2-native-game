@@ -459,7 +459,6 @@ private:
                 for (gs::Vertex& w : p.v) w.r = p.v.back().r, w.g = p.v.back().g, w.b = p.v.back().b, w.a = p.v.back().a;
             p.vu = vu_;
             p.vu_start = vu_ ? gs.vu_start() : 0;
-            gs.squeeze(p);  // (the wide picture's 2D rules)
             p.marks = gs::marks::make(gs.moby_kick(), false, 0, gs.fx_kind(), 0);  // (the reader's: no substitute's marks)
             gs.emit_2d(p);
         }

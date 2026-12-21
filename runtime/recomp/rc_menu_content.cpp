@@ -1,48 +1,49 @@
 #include "rc_menu_content.h"
 
 #include <rac/gs/gs_raster.h>
+#include <runtime/gs/gs_emu.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 namespace rac2::rc {
 
-std::atomic<uint32_t> menu_content_page{0}, menu_scene_request{0};
+std::atomic<bool> menu_active{false};
+std::atomic<uint32_t> menu_content_page{0}, menu_scene_request{0}, menu_map_page{0};
 
 namespace {
 std::mutex lock;
 std::shared_ptr<const MenuContent> current, scene;
 
-// Keep the game's 3D previews, grid cells, icons, save details and their
-// animated selections. Replay the foreground packets on a private surface.
-// No readback from the window and no changes to the replica or its VRAM.
-struct ContentPass {
-    rac::gs::Gs target;
-    uint32_t page = 0;
-    int height = 416;
-    rac::gs::Primitive part;
-    std::shared_ptr<rac::gs::TexImage> preview;
-    std::vector<MenuGlyph> glyphs;
-};
-std::unique_ptr<ContentPass> pass;
+std::unique_ptr<MenuContent> pending;
+std::unique_ptr<rac::gs::Gs> model;
+bool model_drawn = false;
+int map_x = 0, map_y = 0;
+uint32_t scene_due = 0;  // GS thread only
 } // namespace
 
-// The game re-uploads its frozen RGB picture at 0x1e80 before the
-// black dimming strips. Read it once per menu, before the first strip.
-// This works with either GS backend, without reading a GPU target.
-void menu_scene_capture(const rac::gs::Gs& gs, const rac::gs::Primitive& p) {
-    if (p.type != 6 || (p.st.frame & 0x3f01ff) != 0x800f4 || p.st.prim != 0x146 || p.v.size() != 2 || p.v[0].x > 1 || p.v[1].y < 400) return;
-    const auto request = menu_scene_request.exchange(0);
-    if (!request) return;
+// Carry the request with this frame through the draw queue. The GS
+// memory can still hold an older image while the GPU owns the scene.
+uint32_t menu_scene_take() { return std::exchange(scene_due, 0); }
+
+void menu_scene_publish(uint32_t generation, rac::gs::TexImage image) {
+    if (!generation || image.w <= 0 || image.h <= 0 || image.px.size() != size_t(image.w) * image.h) return;
     auto frame = std::make_shared<MenuContent>();
-    frame->page = request;
-    frame->height = p.v[1].y > 430 ? 448 : 416;
-    frame->pixels.resize(512 * frame->height);
-    for (int j = 0; j < frame->height; ++j)
-        gs.read_row(1, 0x1e80, 8, j, 0, 512, frame->pixels.data() + 512 * j);
+    frame->page = generation;
+    frame->width = image.w;
+    frame->height = image.h;
+    frame->pixels = std::move(image.px);
     std::lock_guard guard(lock);
-    scene = std::move(frame);
+    if (menu_scene_request.compare_exchange_strong(generation, 0)) scene = std::move(frame);
+}
+
+void menu_scene_clear() {
+    std::lock_guard guard(lock);
+    menu_scene_request.store(0);
+    scene.reset();
+    current.reset();
 }
 
 std::shared_ptr<const MenuContent> menu_scene_get(uint32_t generation) {
@@ -50,91 +51,102 @@ std::shared_ptr<const MenuContent> menu_scene_get(uint32_t generation) {
     return scene && scene->page == generation ? scene : nullptr;
 }
 
-// Release the private depth buffers while the engine is still running.
 void menu_content_stop() {
-    if (pass) rac::gs::raster_forget(pass->target);
-    pass.reset();
-    std::lock_guard guard(lock);
-    current.reset();
-    scene.reset();
+    if (model) rac::gs::raster_forget(*model);
+    model.reset();
+    pending.reset();
+    scene_due = 0;
+    menu_scene_clear();
 }
 
-void menu_content_draw(const rac::gs::Primitive& p) {
-    if (!menu_content_page.load(std::memory_order_relaxed) || p.type > 6 || p.v.empty()) return;
-    constexpr uint32_t previewBlock = 0x1df * 32;
-    const bool renderPreview = (p.st.frame & 0x3f01ff) == 0x401df;
-    const bool samplePreview = (p.st.prim & 16) && (p.st.tex0 & 0xfffff) == (previewBlock | (4u << 14));
-    if ((p.st.prim & 16) && !p.tex && !samplePreview) return;
-    // The full-size copy of the scene and the empty margin strips are
-    // separate sprite packets.
-    if (p.type == 6 && p.v.size() == 2 && std::abs(p.v[1].y - p.v[0].y) > 370) return;
-    if (!pass) pass = std::make_unique<ContentPass>();
-    auto& dst = *pass;
-    if (!dst.page) {
-        dst.glyphs.clear();
-        dst.height = 416;
-        dst.page = menu_content_page.load(std::memory_order_relaxed);
-        if (!dst.page) return;
-        std::memset(dst.target.vram(), 0, 512 * 448 * 4);
+// Consume the two menu targets before they can reach the renderer. Only
+// semantic text and the isolated object/planet texture leave this stage.
+// In particular there is no framebuffer for the old page.
+bool menu_content_draw(const rac2::gs::Gs& gs, const rac::gs::Primitive& p) {
+    if (!menu_active.load(std::memory_order_relaxed)) return false;
+    // Menu dimming starts here. The HD pass consumes the strips, so
+    // this frame's display copy contains just the undimmed background.
+    if (p.type == 6 && p.st.prim == 0x146 && (p.st.frame & 0x3f01ff) == 0x800f4 && p.v.size() == 2 && p.v[0].x <= 1 && p.v[1].y >= 400 &&
+        gs.menu_background_uploaded())
+        scene_due = menu_scene_request.load(std::memory_order_relaxed);
+    const auto page = menu_content_page.load(std::memory_order_relaxed);
+    if (!page || p.v.empty()) return true;
+    if (!pending || pending->page != page) {
+        pending = std::make_unique<MenuContent>();
+        pending->page = page;
+        model_drawn = false;
     }
-    if (!renderPreview && ((p.st.scissor >> 48) & 2047) > 430) dst.height = 448;
-    // A modal message is made of pairs of triangles on the font sheet.
-    // Keep the first corner of each glyph, including the actual button
-    // prompts. Save and quit use different confirmation buttons.
-    if (p.type == 3 && p.st.prim == 0x154 && p.tex && p.tex->w == 256 && p.tex->h == 128 && p.v.size() >= 3) {
-        const auto& a = p.v[0];
-        const float width = p.v[1].u - a.u;
-        if ((width == 16 || width == 24) && p.v[2].v - a.v == 16 && a.u >= 0 && a.u + width <= 256 && a.v >= 0 && a.v <= 112)
-            dst.glyphs.push_back({a.x, a.y, int(a.u), int(a.v), int(width)});
-    }
-    auto& part = dst.part;
-    part.type = p.type;
-    part.st = p.st;
-    part.st.frame = renderPreview ? 0x401df : 8ull << 16;
-    part.st.zbuf = 1ull << 32;
-    part.st.test = (part.st.test & 0x3fff) | (3 << 16);
-    // Missions render the picture into a 256-square surface before
-    // sampling it in the page. Only the private pass has those pixels.
-    if (samplePreview) {
-        if (!dst.preview) {
-            dst.preview = std::make_shared<rac::gs::TexImage>();
-            dst.preview->w = dst.preview->h = 256;
-            dst.preview->px.resize(256 * 256);
+    auto& out = *pending;
+    // A map consists of a grid, clipped terrain and markers. Use only
+    // these textures, transformed into the map's own local coordinates.
+    const bool map = page == menu_map_page.load(std::memory_order_relaxed);
+    if (map) {
+        if (p.type == 6 && p.st.prim == 0x156 && p.tex && p.v.size() == 2 && p.v[1].u >= 512) {
+            const auto clip = p.st.scissor;
+            map_x = clip & 2047;
+            map_y = (clip >> 32) & 2047;
+            out.width = std::clamp(int((clip >> 16) & 2047) - map_x + 1, 1, 512);
+            out.height = std::clamp(int((clip >> 48) & 2047) - map_y + 1, 1, 448);
         }
-        for (int j = 0; j < 256; ++j)
-            dst.target.read_row(0, previewBlock, 4, j, 0, 256, dst.preview->px.data() + j * 256);
-        part.tex = dst.preview;
-    } else {
-        part.tex = p.tex;
     }
-    const auto stride = p.type == 3 ? 3u : p.v.size();
-    part.v.resize(stride);
-    for (size_t i = 0; i + stride <= p.v.size(); i += stride) {
-        std::copy_n(p.v.begin() + i, stride, part.v.begin());
-        rac::gs::raster(dst.target, part);
+    const bool terrain = map && p.tex &&
+                         ((p.type == 6 && p.st.prim == 0x156 && p.v.size() == 2 && (p.v[1].u >= 512 || p.tex->w <= 64)) ||
+                          (p.type == 3 && p.st.prim == 0x154 && p.tex->w == 64));
+    if (terrain || (p.st.frame & 0x3f01ff) == 0x401df) {
+        // The mission viewer renders into a separate 256-square target.
+        if (!model) model = std::make_unique<rac::gs::Gs>();
+        if (!terrain) out.width = out.height = 256;
+        if (!model_drawn) std::memset(model->vram(), 0, terrain ? 512 * 448 * 4 : 256 * 256 * 4);
+        model_drawn = true;
+        auto part = p;
+        part.st.frame = (terrain ? 8ull : 4ull) << 16;
+        if (terrain) part.st.scissor = (uint64_t(out.width - 1) << 16) | (uint64_t(out.height - 1) << 48);
+        part.st.zbuf = 1ull << 32;
+        part.st.test = (part.st.test & 0x3fff) | (3 << 16);
+        const size_t stride = p.type == 3 ? 3 : p.v.size();
+        part.v.resize(stride);
+        for (size_t i = 0; i + stride <= p.v.size(); i += stride) {
+            std::copy_n(p.v.begin() + i, stride, part.v.begin());
+            if (terrain)
+                for (auto& vertex : part.v) {
+                    vertex.x -= map_x;
+                    vertex.y -= map_y;
+                }
+            rac::gs::raster(*model, part);
+        }
+        return true;
     }
+    if (p.type != 3 || (p.st.prim & ~8u) != 0x154 || !p.tex || p.v.size() < 3) return true;
+    const auto& tex = *p.tex;
+    if (tex.w == 256 && tex.h == 128) {
+        // A glyph is two triangles. Runs can be batched by the GS.
+        for (size_t i = 0; i + 2 < p.v.size(); i += 3) {
+            const auto& a = p.v[i];
+            const float width = p.v[i + 1].u - a.u;
+            if ((width == 16 || width == 24) && p.v[i + 2].v - a.v == 16 && a.u >= 0 && a.u + width <= 256 && a.v >= 0 && a.v <= 112)
+                out.glyphs.push_back({a.x, a.y, (p.v[i + 1].x - a.x) / width, int(a.u), int(a.v), int(width),
+                                      (uint32_t(a.a) << 24) | (uint32_t(a.r) << 16) | (uint32_t(a.g) << 8) | a.b});
+        }
+    } else if (tex.w == 256 && tex.h == 256 && tex.px.size() >= 256 * 256 && p.v[1].u - p.v[0].u == 256 && p.v[2].v - p.v[0].v == 256) {
+        out.width = out.height = 256;
+        out.pixels.assign(tex.px.begin(), tex.px.begin() + 256 * 256);
+    }
+    return true;
 }
 
 void menu_content_end() {
-    if (!pass || !pass->page) {
-        if (menu_content_page.load(std::memory_order_relaxed)) {
-            std::lock_guard guard(lock);
-            current.reset();
-        }
-        return;
+    if (!pending) return;
+    auto frame = std::move(pending);
+    if (frame->page != menu_content_page.load(std::memory_order_relaxed)) return;
+    if (model_drawn) {
+        const bool map = frame->page == menu_map_page.load(std::memory_order_relaxed);
+        frame->pixels.resize(frame->width * frame->height);
+        for (int j = 0; j < frame->height; ++j) model->read_row(0, 0, map ? 8 : 4, j, 0, frame->width, frame->pixels.data() + frame->width * j);
     }
-    auto& dst = *pass;
-    const uint32_t page = dst.page;
-    dst.page = 0;
-    if (page != menu_content_page.load(std::memory_order_relaxed)) return;
-    auto frame = std::make_shared<MenuContent>();
-    frame->page = page;
-    frame->height = dst.height;
-    frame->glyphs = dst.glyphs;
-    frame->pixels.resize(512 * frame->height);
-    for (int j = 0; j < frame->height; ++j)
-        dst.target.read_row(0, 0, 8, j, 0, 512, frame->pixels.data() + 512 * j);
     std::lock_guard guard(lock);
+    if (current && frame->page == current->page && current->width == frame->width && current->height == frame->height && current->glyphs == frame->glyphs &&
+        current->pixels == frame->pixels)
+        return;
     current = std::move(frame);
 }
 

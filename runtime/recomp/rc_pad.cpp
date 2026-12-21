@@ -1,4 +1,5 @@
 // See rc_pad.h.
+#include "rc_menu_screen.h"
 #include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -193,6 +194,7 @@ void pad_vsync() {
         ++g_next;
     }
     g_seen[0] = rings_pad(g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0]);
+    g_seen[0].buttons = menu_answer_pad(g_seen[0].buttons);
     g_seen[1] = g_pad[1];
 }
 

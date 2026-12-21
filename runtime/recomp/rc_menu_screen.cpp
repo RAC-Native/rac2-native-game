@@ -1,5 +1,7 @@
 #include "rc_menu_screen.h"
 #include "rc_menu_content.h"
+#include "rc_gpu.h"
+#include "rc_menu_list.h"
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/kernel/languages.h>
 
@@ -19,6 +21,12 @@ std::atomic<float> output_aspect{16.f / 9};
 std::shared_ptr<const MenuView> published;
 std::mutex view_mutex;
 int lifetime = 0;
+uint32_t generation = 0;
+// The page is the game's own, or a list in its panel (game thread only).
+bool native = false;
+int linger = 0, capture = 0; // ticks
+std::shared_ptr<const MenuView> list_view;
+std::string traced;
 
 // The centred label uses slot 2, the 256x128 indexed font and pad sheet.
 std::shared_ptr<const MenuFont> font() {
@@ -69,13 +77,66 @@ bool menu_prepare(MenuView& v) {
     return true;
 }
 
+// Own the menu from the first transition tick, before any widget has
+// focus. The replica can still display the previous HUD during entry.
+void menu_begin() {
+    if (!lifetime || native) {
+        // Gameplay uses the same GS targets. Finish parsing its queued
+        // packets before the menu observer can consume them.
+        gpu_drain();
+        if (!lifetime) ++generation, capture = 0;
+        menu_active.store(true);
+        native = false;
+        linger = 0;
+        list_view.reset();
+        list_publish(nullptr);
+    }
+    lifetime = 4;
+}
+
+void menu_native(const MenuView* list, const std::string& trace) {
+    if (!lifetime || !native) {
+        // The full picture stays up while its last frames leave the queue.
+        if (lifetime) gpu_drain();
+        else ++generation;
+        menu_content_page.store(0, std::memory_order_relaxed);
+        menu_active.store(false);
+        native = true;
+        linger = 4;
+    } else if (linger && !--linger) {
+        std::lock_guard lock(view_mutex);
+        published.reset();
+    }
+    lifetime = 4;
+    if (!list) list_view.reset();
+    else if (!list_view || !(*list_view == *list)) list_view = std::make_shared<const MenuView>(*list);
+    list_publish(list);
+    if (list) traced.clear();
+    else if (!trace.empty() && trace != traced) std::fprintf(stderr, "[menu] %s\n", (traced = trace).c_str());
+}
+bool menu_is_native() { return lifetime && native; }
+bool menu_capture() {
+    if (native || menu_scene_get(generation)) return true;
+    menu_begin();
+    if (!capture) menu_scene_request.store(generation);
+    return ++capture > 12; // (no upload of the background: go on without it)
+}
+void menu_keep() {
+    if (lifetime) lifetime = 4;
+}
+
 void menu_publish(MenuView v) {
+    menu_begin();
+    menu_map_page.store(v.body == MenuBody::Map ? v.content : 0, std::memory_order_relaxed);
     menu_content_page.store(v.content, std::memory_order_relaxed);
-    static uint32_t generation = 0;
-    if (!lifetime) menu_scene_request.store(++generation);
     v.scene = generation;
     lifetime = 4;
     std::lock_guard lock(view_mutex);
+    // Arm capture once the first page is ready. Transition ticks can
+    // upload the back buffer while the display still shows gameplay.
+    // The scene is frozen: one capture serves every page of this pause.
+    if (!published && !menu_scene_get(generation)) menu_scene_request.store(generation);
+    traced.clear();
     if (published && *published == v) return;
     if (std::getenv("RAC2_POINTER_LOG"))
         std::fprintf(stderr, "[menu] %s / %s #%d %s %s\n", v.path.c_str(), v.title.c_str(), v.selected, v.lines[v.selected].name.c_str(),
@@ -85,11 +146,55 @@ void menu_publish(MenuView v) {
 
 void menu_hide() {
     if (!lifetime) return;
+    // Let the GS consume the last menu packets before resuming the game.
+    gpu_drain();
     menu_content_page.store(0, std::memory_order_relaxed);
-    menu_scene_request.store(0);
+    menu_scene_clear();
+    menu_active.store(false);
     lifetime = 0;
+    native = false;
+    linger = 0;
+    list_view.reset();
+    traced.clear();
+    list_publish(nullptr);
     std::lock_guard lock(view_mutex);
     published.reset();
+}
+
+// The card and quit prompts run outside the ordinary widget dispatcher.
+// Identify only a binary pair on one line. The disc chooses the positive
+// button, and a single acknowledgement or a busy message has no pair.
+static uint16_t question_action(const MenuFont& font, const MenuContent& content) {
+    int count = 0, first = 0, last = 0;
+    float y = 0;
+    for (const auto& g : content.glyphs) {
+        if (g.width != 24) continue;
+        for (int c = 16; c <= 19; ++c) {
+            const auto& m = font.metrics[c];
+            if (!m.advance || m.x != g.u || m.y != g.v) continue;
+            if (std::abs(g.y - y) > 6) count = 0;
+            if (!count) first = c;
+            y = g.y;
+            last = c;
+            ++count;
+            break;
+        }
+    }
+    if (count != 2 || last != 18) return 0;
+    return first == 17 ? 0x20 : first == 19 ? 0x80 : first == 16 ? 0x40 : 0;
+}
+
+std::shared_ptr<const MenuView> menu_question() {
+    std::lock_guard lock(view_mutex);
+    return published && published->affirmative ? published : nullptr;
+}
+
+bool menu_asking() {
+    std::lock_guard lock(view_mutex);
+    if (!published) return false;
+    const auto& row = published->lines[published->selected];
+    return published->affirmative || (row.icon == Icon::Exit && !row.value.empty() &&
+           (row.action == Action::Confirm || row.action == Action::Change));
 }
 
 void menu_tick() {
@@ -99,7 +204,7 @@ void menu_tick() {
     std::shared_ptr<const MenuView> parent;
     {
         std::lock_guard lock(view_mutex);
-        parent = published;
+        parent = native ? list_view : published;
     }
     lifetime = 1;
     if (parent && parent->owner && rd<uint32_t>(parent->owner) == 4 && menu_hd()) {
@@ -108,10 +213,22 @@ void menu_tick() {
             dialog.title = parent->lines[parent->selected].name;
             dialog.path = parent->title + " >";
             dialog.content = parent->owner;
+            dialog.body = MenuBody::Dialog;
             menu_publish(std::move(dialog));
             return;
         }
-        if (parent->content == parent->owner && menu_content_get(parent->owner)) return;
+        if (parent->content == parent->owner) {
+            if (auto content = menu_content_get(parent->owner)) {
+                const auto button = question_action(*parent->font, *content);
+                if (button != parent->affirmative) {
+                    MenuView dialog = *parent;
+                    dialog.affirmative = button;
+                    dialog.yes = false;
+                    menu_publish(std::move(dialog));
+                }
+                return;
+            }
+        }
     }
     menu_hide();
 }
@@ -128,8 +245,41 @@ MenuLayout::MenuLayout(const MenuView& v, float aspect) {
     y += (382 - y - count * pitch) * .5f;
 }
 
+// The pointer and the renderer share the same logical cells. Leave
+// room on the right for the selected item or the quick-select wheel.
+MenuLayout::Bounds MenuLayout::tile(MenuBody body, int cell) const {
+    const int z = cell >> 8, row = (cell >> 4) & 15, col = cell & 15;
+    float x = left + 17, top = 102, span = split() - x - 8, step = 47;
+    int columns = 4;
+    if (body == MenuBody::Gadgets) {
+        columns = z == 3 ? 2 : 3;
+        top = z == 0 ? 126 : z == 3 ? 246 : 332;
+        step = 50;
+    } else if (body == MenuBody::Items) {
+        if (z == 1) x += span * .75f;
+        if (z == 2) top = 157;
+        if (z == 3) {
+            top = 268;
+            columns = 2;
+            span *= .55f;
+            step = 56;
+        }
+    } else if (body == MenuBody::Quick && z == 1) {
+        columns = 3;
+        x = split() + 9;
+        step = 38;
+        top = 308;
+    }
+    return {x + col * span / columns, top + row * step, span / columns, step};
+}
+MenuLayout::Bounds MenuLayout::socket(int i) const {
+    const float a = i * .7853981634f;
+    return {(split() + right) * .5f - 25 + std::sin(a) * std::min(124.f, (right - split()) * .33f), 183 - std::cos(a) * 76, 44, 41};
+}
+
 float MenuLayout::row_end(const MenuView& view) const {
-    return right - (view.count > std::min(int(view.lines.size()), view.capacity() + int(view.tabs)) ? 27 : 13);
+    const auto limit = view.body == MenuBody::Reference && !view.detail.empty() ? split() : right;
+    return limit - (view.count > std::min(int(view.lines.size()), view.capacity() + int(view.tabs)) ? 27 : 13);
 }
 
 float MenuLayout::field(const MenuView& view, const MenuLine& row) const {
@@ -297,12 +447,12 @@ class Screen : public MenuLayout {
         const int first = X(left + 6), end = X(right - 6);
         const int row = menu.selected - std::max(int(menu.tabs), menu.top);
         const int top = Y(y + row * pitch), bottom = Y(y + (row + 1) * pitch);
-        for (int j = Y(97); j < Y(menu.content ? 501 : 387); ++j) {
-            if (!menu.content && row >= 0 && j >= top && j < bottom) continue;
-            const auto* scan = scene.pixels.data() + (j * scene.height / h) * 512;
+        for (int j = Y(97); j < Y(menu.body == MenuBody::Dialog ? 446 : 387); ++j) {
+            if (menu.body == MenuBody::List && row >= 0 && j >= top && j < bottom) continue;
+            const auto* scan = scene.pixels.data() + (j * scene.height / h) * scene.width;
             for (int i = first; i < end; ++i) {
                 auto& p = pixels[j * w + i];
-                if ((p & 255) < 20 && ((p >> 8) & 255) < 83) p = 0xff000000 | mix(p, scan[i * 512 / w], .40f);
+                if ((p & 255) < 20 && ((p >> 8) & 255) < 83) p = 0xff000000 | mix(p, scan[i * scene.width / w], .40f);
             }
         }
     }
@@ -311,38 +461,280 @@ class Screen : public MenuLayout {
     void slot(int i, float top, float height, float x, float end);
     void footer();
 
-  public:
-    static Colour pane(Colour rgb) { return mix(0x382408, rgb, .40f); }
-    Screen(const MenuView& view, uint32_t* dst, int ww, int hh)
-        : MenuLayout(view, float(ww) / hh), menu(view), pixels(dst), w(ww), h(hh), sx(w / width), sy(h / 540.f) {}
-    void question(const std::vector<MenuGlyph>& glyphs) {
-        float l = 512, r = 0, t = 448, b = 0;
-        for (const auto& g : glyphs) {
-            l = std::min(l, g.x);
-            r = std::max(r, g.x + g.width);
-            t = std::min(t, g.y);
-            b = std::max(b, g.y + 16);
+    void image(const uint32_t* src, int sw, int sh, Bounds b, bool alpha) {
+        const int x0 = X(b.x), x1 = X(b.x + b.w), y0 = Y(b.y), y1 = Y(b.y + b.h);
+        for (int j = y0; j < y1; ++j) {
+            const auto* row = src + sw * ((j - y0) * sh / (y1 - y0));
+            for (int i = x0; i < x1; ++i) {
+                const auto p = row[(i - x0) * sw / (x1 - x0)];
+                auto& dest = pixels[j * w + i];
+                dest = 0xff000000 | (alpha ? mix(dest, p, (p >> 24) / 128.f) : p);
+            }
         }
-        const float scale = std::min({1.85f, (right - left - 68) / (r - l), 326 / (b - t)});
-        const float x = (width - (r - l) * scale) * .5f;
-        const float y = 299 - (b - t) * scale * .5f;
-        frame(y - 25, (b - t) * scale + 50, 0x0d4059, 0x061d2f);
-        for (const auto& g : glyphs)
-            stamp(g.u, g.v, g.width, x + (g.x - l) * scale, y + (g.y - t) * scale, scale, scale, white);
     }
-    void draw(const MenuContent& scene) {
-        // Only the window over the paused scene: the outer rails to the screen's edges are left out (Daino, 20/12: the same
-        // as RAC3's menus). rails() stays for a full-screen page that wants them.
-        header();
-        if (menu.content) {
-            if (menu.owner == menu.content) return;
-            frame(91, 416, 0x0b3249, 0x061d2f);
-            glass(scene);
+
+    void card(Bounds b, const std::shared_ptr<const ItemImage>& img, bool active, int number) {
+        const float x = b.x + 2, t = b.y + 2, dx = b.w - 4, dy = b.h - 4, cx = x + dx / 2, cy = t + dy / 2;
+        const float edge = active ? 2.5f : 1;
+        box(x, t, dx, dy, 7, active ? white : img ? cyan : steel, active ? cyan : dim, dim);
+        box(x + edge, t + edge, dx - 2 * edge, dy - 2 * edge, 6, active ? 0x218ba9 : img ? 0x155470 : 0x0b3249, active ? 0x105578 : ink, dark);
+        if (img) {
+            const float size = std::min(dx, dy) - 5;
+            image(img->data(), 32, 32, {cx - size / 2, cy - size / 2, size, size}, true);
+        } else if (number) {
+            text(cx, cy, std::to_string(number), 12, active ? white : steel, dx - 8, .5f);
+        } else {
+            line({cx - 4, cy}, {cx + 4, cy}, 1.6f, active ? white : dim);
+            line({cx, cy - 4}, {cx, cy + 4}, 1.6f, active ? white : dim);
+        }
+        if (active) rect(cx - 11, t + dy - 3, 22, 3, white);
+    }
+
+    void preview(const MenuContent* data, float x, float t, float span, float height) {
+        box(x, t, span, height, 10, steel, dim, dim);
+        box(x + 1, t + 1, span - 2, height - 2, 9, dark, ink, ink);
+        const float cx = x + span / 2, cy = t + height / 2;
+        ring(cx, cy, height * .36f, 1, dim, 48);
+        ring(cx, cy, height * .27f, 1, dim, 48);
+        if (data && !data->pixels.empty()) {
+            const float size = std::min(span - 14, (height - 12) * 1.33333f);
+            image(data->pixels.data(), data->width, data->height, {cx - size / 2, cy - size * .375f, size, size * .75f}, false);
+        } else
+            icon(menu.body == MenuBody::Weapons ? Icon::Weapon : Icon::Bag, cx, cy, 26, steel);
+        for (int side : {-1, 1}) {
+            float a = cx + side * (span / 2 - 9);
+            for (float j : {t + 12, t + height - 12}) line({a, j}, {a - side * 11, j}, 2, cyan);
+        }
+    }
+
+    void description() {
+        const float span = right - split() - 46;
+        std::vector<std::string> lines;
+        float size = 16;
+        do {
+            lines.clear();
+            std::string current;
+            for (size_t first = 0; first < menu.detail.size();) {
+                const auto end = menu.detail.find(' ', first);
+                const auto word = menu.detail.substr(first, end - first);
+                if (!current.empty() && measure(current + " " + word) * size * .089f > span) {
+                    lines.push_back(std::move(current));
+                    current.clear();
+                }
+                if (!current.empty()) current += ' ';
+                current += word;
+                if (end == std::string::npos) break;
+                first = end + 1;
+            }
+            if (!current.empty()) lines.push_back(current);
+            if (lines.size() * size * 1.45f <= 245) break;
+            size -= .5f;
+        } while (size > 8);
+        const auto step = std::min(size * 1.45f, 247.f / std::max(1, int(lines.size())));
+        const auto x = split() + 21;
+        box(x - 12, 109, span + 24, 265, 9, dark, ink, dark);
+        float t = 242 - step * (int(lines.size()) - 1) / 2;
+        for (const auto& row : lines) {
+            text(x, t, row, std::min(size, step * .76f), white, span);
+            t += step;
+        }
+    }
+
+    void inventory(const MenuContent* data) {
+        frame(91, 302, 0x0b3249, 0x061d2f);
+        const auto body = menu.body;
+        const float x = split() + 9, span = right - 17 - x, cx = x + span / 2;
+        line({split(), 110}, {split(), 375}, 1, dim);
+        if (body == MenuBody::Gadgets) {
+            for (int z : {0, 3, 1}) {
+                auto b = tile(body, z << 8);
+                text(b.x + 3, b.y - 13, menu.groups[z], 14, ice, span - 12);
+                line({b.x, b.y - 3}, {split() - 10, b.y - 3}, 1, steel);
+            }
+        }
+        if (body == MenuBody::Items) {
+            for (int i = 0; i < 3; ++i) text(left + 17 + span * .57f, 290 + i * 32, menu.groups[i], 13, ice, span * .42f);
+        }
+        for (const auto& item : menu.tiles) {
+            auto b = tile(body, item.cell);
+            const bool special = body == MenuBody::Items && item.cell >> 8 == 3;
+            card(b, item.image, item.cell == menu.tiles[menu.selected].cell, 0);
+            if (special) {
+                constexpr Icon resources[] = {Icon::Bolt, Icon::Crystal, Icon::Moon, Icon::Ore};
+                icon(resources[((item.cell >> 4) & 1) * 2 + (item.cell & 1)], b.x + b.w / 2, b.y + b.h / 2, 14, ice);
+            }
+        }
+        if (body == MenuBody::Quick) {
+            ring(cx, 203, 75, 1, steel, 64);
+            ring(cx, 203, 45, 2, dim, 48);
+            text(cx, 201, std::to_string(menu.socket + 1), 26, white, 60, .5f);
+            button(x + 20, 124, 20, 19);
+            button(right - 37, 124, 21, 19);
+            for (int i = 0; i < 8; ++i) card(socket(i), menu.ring[i], menu.socket == i, i + 1);
+
+        } else {
+            preview(data, x, 104, span, 205);
+            text(cx, body == MenuBody::Weapons ? 331 : 345, menu.detail, 19, white, span - 14, .5f);
+            if (body == MenuBody::Weapons) text(cx, 361, menu.groups[0], 14, ice, span - 12, .5f);
+        }
+    }
+
+    void answers() {
+        const float span = (right - left - 18) * .5f;
+        const char* yes[] = {"Yes", "Oui", "Ja", "Sí", "Sì"};
+        const char* no[] = {"No", "Non", "Nein", "No", "No"};
+        for (int i = 0; i < 2; ++i) {
+            const bool active = menu.yes == (i == 0);
+            const float x = left + 9 + i * span;
+            box(x + 2, 469, span - 4, 34, 6, active ? white : steel, active ? ice : dim, cyan);
+            box(x + 4, 471, span - 8, 30, 5, active ? 0x218da8 : 0x0e435b, active ? 0x126684 : dark, ink);
+            text(x + span * .5f, 486, menu_encode((i ? no : yes)[menu.language]), 16, active ? white : cyan, span - 18, .5f);
+        }
+    }
+    // Identify translated text runs and lay them out in the available column.
+    void reader(const MenuContent* data) {
+        const bool dialog = menu.body == MenuBody::Dialog;
+        frame(91, dialog ? 361 : 302, 0x0b3249, 0x061d2f);
+        if (menu.body == MenuBody::Map) {
+            const float span = split() - left - 32;
+            text(left + 20 + span / 2, 132, menu.detail, 18, white, span - 18, .5f);
+            for (int i = 0; i < 4; ++i) {
+                const auto t = 164.f + 52 * i;
+                box(left + 20, t, span, 48, 7, 0x114960, dark, steel);
+                text(left + 36, t + 24, menu.groups[i], 16, ice, span - 32);
+            }
+            preview(data, split() + 9, 109, right - split() - 26, 266);
             return;
         }
-        rows();
+        if (!data) return;
+        struct Run {
+            float y, x;
+            std::string value;
+            bool active = false;
+            std::string field;
+        };
+        std::vector<Run> runs;
+        for (size_t i = 0; i < data->glyphs.size(); ++i) {
+            const auto& g = data->glyphs[i];
+            if (menu.body == MenuBody::Missions && (g.y < 60 || g.y > 290)) continue;
+            int ch = g.width == 24 ? 16 : 33, end = g.width == 24 ? 32 : 128;
+            for (; ch < end; ++ch) {
+                const auto& m = menu.font->metrics[ch];
+                // Empty metrics share the UV of A but have no advance.
+                if (m.advance && m.x == g.u && m.y == g.v) break;
+            }
+            if (ch == end) ch = -1;
+            // Accented letters arrive as a mark followed by a base.
+            if (g.width == 16 && i + 1 < data->glyphs.size()) {
+                const auto& next = data->glyphs[i + 1];
+                for (int letter = 128; letter < 172; ++letter) {
+                    const auto& mark = menu.font->metrics[letter + 64];
+                    const auto& base = menu.font->metrics[letter];
+                    if (mark.x == g.u && mark.y == g.v && base.x == next.u && base.y == next.v && std::abs(next.x - g.x) < 3) {
+                        ch = letter;
+                        ++i;
+                        break;
+                    }
+                }
+            }
+            if (ch < 0) continue;
+            const float baseline = g.y - menu.font->metrics[ch].offset;
+            if (runs.empty() || std::abs(runs.back().y - baseline) > 5 || g.x < runs.back().x - 6 || g.x > runs.back().x + 25)
+                runs.push_back({baseline, g.x, {}, false, {}});
+            auto& line = runs.back();
+            // The GS rounds both edges of scaled glyphs. Leave room
+            // for that error before inferring a word break.
+            if (g.x - line.x >= 3.2f * g.scale) line.value += ' ';
+            line.value += char(ch);
+            line.x = g.x + (menu.font->metrics[ch].advance + .35f) * g.scale;
+            const auto rgb = g.colour & 0xffffff;
+            line.active |= rgb == 0xffa129 || rgb == 0xffff20 || rgb == 0xffc149 || (g.colour >> 24) == 0x70;
+        }
+        std::erase_if(runs, [&](const auto& r) {
+            if (dialog) return false;
+            if (r.value.empty() || r.value.front() == 18) return true;
+            if (r.value.front() == 16 && menu.lines[menu.selected].action == Action::Toggle) return true;
+            if (r.value == menu.title) return true;
+            if (!menu.browse) return false;
+            auto compact = [](std::string value) {
+                std::erase(value, ' ');
+                return value;
+            };
+            return compact(r.value) == compact(menu.title);
+        });
+        std::stable_sort(runs.begin(), runs.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
+        std::vector<Run> rows;
+        for (auto& run : runs) {
+            if (!rows.empty() && std::abs(rows.back().y - run.y) < 5 && rows.back().field.empty()) {
+                auto& row = rows.back();
+                if (row.x > run.x) std::swap(row.value, run.value);
+                row.field = std::move(run.value);
+                row.active |= run.active;
+            } else
+                rows.push_back(std::move(run));
+        }
+        if (dialog && !rows.empty()) {
+            // Keep modal actions separate from the message.
+            auto prompt = [](const std::string& value) { return !value.empty() && value.front() >= 16 && value.front() <= 19; };
+            const auto& last = rows.back();
+            if (prompt(last.value) && (last.field.empty() || prompt(last.field))) {
+                frame(465, 42, 0x0e3c56, 0x061e31);
+                if (menu.affirmative) answers();
+                else {
+                    const auto span = (right - left) / (last.field.empty() ? 1 : 2);
+                    text(left + span * .5f, 486, last.value, 14, white, span - 20, .5f);
+                    if (!last.field.empty()) text(left + span * 1.5f, 486, last.field, 14, white, span - 20, .5f);
+                }
+                rows.pop_back();
+            }
+        }
+        if (menu.body == MenuBody::Missions) {
+            std::vector<Run> objectives;
+            for (auto& row : rows) {
+                if (!objectives.empty() && row.y - objectives.back().y <= 18 && row.active == objectives.back().active) {
+                    objectives.back().value += " " + row.value;
+                    objectives.back().y = row.y;
+                } else
+                    objectives.push_back(std::move(row));
+            }
+            rows = std::move(objectives);
+        }
+        const bool art = !data->pixels.empty() && !dialog;
+        if (art) preview(data, split() + 9, 113, right - split() - 26, 256);
+        const float span = (art ? split() : right) - left - 46;
+        const float step = std::min(40.f, 273.f / std::max(1, int(rows.size())));
+        float t = (dialog ? 271 : 242) - step * (int(rows.size()) - 1) / 2;
+        for (const auto& run : rows) {
+            const float size = std::min(17.f, step * .63f);
+            if (run.active) {
+                box(left + 19, t - step * .47f, span + 8, step * .94f, 6, 0x2084a4, 0x104261, steel);
+                rect(left + 23, t - step * .29f, 3, step * .58f, ice);
+            }
+            if (run.field.empty())
+                text(left + 23 + span / 2, t, run.value, size, run.active ? ice : white, span - 16, .5f);
+            else {
+                if (!run.active) box(left + 19, t - step * .47f, span + 8, step * .94f, 6, dark, ink, dim);
+                text(left + 38, t, run.value, size, white, span * .52f - 20);
+                text(left + span + 9, t, run.field, size, ice, span * .48f - 20, 1);
+            }
+            t += step;
+        }
+    }
+
+  public:
+    Screen(const MenuView& view, uint32_t* dst, int ww, int hh)
+        : MenuLayout(view, float(ww) / hh), menu(view), pixels(dst), w(ww), h(hh), sx(w / width), sy(h / 540.f) {}
+    void draw(const MenuContent& scene, const MenuContent* data) {
+        header();
+        if (!menu.tiles.empty())
+            inventory(data);
+        else if (menu.body == MenuBody::List || menu.body == MenuBody::Reference) {
+            rows();
+            if (menu.body == MenuBody::Reference && !menu.detail.empty()) description();
+        } else
+            reader(data);
         glass(scene);
-        footer();
+        if (menu.body != MenuBody::Dialog) footer();
     }
 };
 
@@ -501,6 +893,24 @@ inline void Screen::icon(Icon kind, float x, float y, float r, Colour c) {
         stroke({{-5, -4}, {-3, -7}, {3, -7}, {5, -4}, {5, -2}, {0, 2}, {0, 4}});
         stroke({{0, 6}, {0, 9}});
         break;
+    case Icon::Bolt:
+        stroke({{-12, -10}, {-6, -14}, {6, -14}, {12, -10}, {12, -4}, {7, -1}, {7, 11}, {-5, 14}, {-7, 11}, {-7, -1}, {-12, -4}, {-12, -10}});
+        stroke({{-12, -9}, {-6, -6}, {6, -6}, {12, -9}});
+        for (float t : {3.f, 8.f}) stroke({{-8, t}, {8, t - 4}});
+        break;
+    case Icon::Crystal:
+        stroke({{-14, -5}, {-8, -12}, {8, -12}, {14, -5}, {0, 13}, {-14, -5}, {14, -5}});
+        stroke({{-2, -12}, {-6, -5}, {0, 12}, {6, -5}, {2, -12}});
+        break;
+    case Icon::Moon:
+        stroke({{-12, 6}, {-10, -5}, {-2, -13}, {8, -10}, {13, 1}, {5, 12}, {-5, 13}, {-12, 6}});
+        ring(x - 4 * k, y - 2 * k, 3 * k, 1.8f * k, c);
+        ring(x + 4 * k, y + 4 * k, 2 * k, 1.8f * k, c);
+        break;
+    case Icon::Ore:
+        stroke({{-14, -4}, {-8, -8}, {-4, -3}, {0, -14}, {6, -10}, {7, -3}, {13, -7}, {11, 8}, {1, 13}, {-10, 9}, {-14, -4}});
+        stroke({{-4, -3}, {0, 12}, {7, -3}});
+        break;
     case Icon::Star:
         stroke({{0, -14}, {4, -5}, {14, -4}, {7, 3}, {9, 13}, {0, 8}, {-9, 13}, {-7, 3}, {-14, -4}, {-4, -5}, {0, -14}});
         break;
@@ -558,7 +968,7 @@ inline void Screen::header() {
     }
     std::string pathText = menu.path;
     text(left + 54, 55, pathText, 13, white, wing - 74);
-    if (menu.content) return;
+    if (menu.body == MenuBody::Dialog || menu.body == MenuBody::Reader || menu.body == MenuBody::Map || menu.body == MenuBody::Missions) return;
     if (menu.tabs && menu.lines.size() == 1) {
         button(right - 98, 55, 20, 19);
         button(right - 68, 55, 21, 19);
@@ -632,7 +1042,7 @@ void Screen::rows() {
     }
     const int start = std::max(int(menu.tabs), menu.top);
     const int visible = std::min(int(menu.lines.size()) - start, menu.capacity());
-    const bool scroll = row_end(menu) < right - 13;
+    const bool scroll = menu.count > std::min(int(menu.lines.size()), menu.capacity() + int(menu.tabs));
     float x = left + 13, end = row_end(menu);
     for (int i = 0; i < visible; ++i) {
         const auto& row = menu.lines[start + i];
@@ -675,7 +1085,7 @@ void Screen::rows() {
         }
     }
     if (scroll) {
-        const float span = pitch * visible - 6, a = right - 17;
+        const float span = pitch * visible - 6, a = end + 10;
         rect(a, y + 3, 3, span, dim);
         rect(a - 1, y + 3 + span * start / menu.count, 5, span * visible / menu.count, ice);
     }
@@ -687,7 +1097,7 @@ void Screen::footer() {
     frame(401, 55, overwrite ? 0x854314 : 0x103c53, overwrite ? 0x391c0f : 0x081f30);
     icon(Icon::Help, left + 28, 428, 12, cyan);
     const float space = right - left - 68;
-    const auto& help = menu.help;
+    const auto& help = menu.body == MenuBody::Quick ? menu.detail : menu.help;
     float best = measure(help);
     size_t split = std::string::npos;
     if (best * 1.3f > space) {
@@ -702,7 +1112,8 @@ void Screen::footer() {
 
     frame(465, 42, 0x0e3c56, 0x061e31);
     if (action == Action::Busy) return;
-    enum Key { Choose, Change, Cross, Circle, Style, Back, Resume };
+    if (overwrite) return answers();
+    enum Key { Choose, Change, Cross, Style, Back, Resume };
     struct Prompt {
         Key key;
         std::string name;
@@ -712,12 +1123,15 @@ void Screen::footer() {
         const char* labels[] = {en, fr, de, es, it};
         prompts.push_back({k, menu_encode(labels[menu.language])});
     };
-    if (!overwrite && menu.count > 1 + int(menu.tabs)) add(Choose, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
-    if (overwrite) add(Circle, "Overwrite", "Écraser", "Überschreiben", "Sobrescribir", "Sovrascrivi");
+    if (menu.browse || menu.count > 1 + int(menu.tabs)) add(Choose, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
     if (action == Action::Change || action == Action::Detect || action == Action::Confirm)
         add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
     if (action == Action::Volume) add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
-    if (action == Action::Select) add(Cross, "Select", "Valider", "Auswählen", "Seleccionar", "Seleziona");
+    if (menu.body == MenuBody::Quick) add(Style, "Slot", "Case", "Platz", "Hueco", "Slot");
+    if (action == Action::Select && !menu.tiles.empty())
+        add(Cross, "Equip", "Équiper", "Ausrüsten", "Equipar", "Equipaggia");
+    else if (action == Action::Select)
+        add(Cross, "Select", "Valider", "Auswählen", "Seleccionar", "Seleziona");
     if (action == Action::Toggle) add(Cross, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
     if (action == Action::Open) add(Cross, "Open", "Ouvrir", "Öffnen", "Abrir", "Apri");
     if (action == Action::Bind) add(Cross, "Assign", "Affecter", "Belegen", "Asignar", "Assegna");
@@ -726,13 +1140,12 @@ void Screen::footer() {
     if (menu.confirm || action == Action::Confirm) add(Cross, "Confirm", "Confirmer", "Bestätigen", "Confirmar", "Conferma");
     if (menu.tabs) add(Style, "Style", "Style", "Stil", "Estilo", "Stile");
     add(Back, "Back", "Retour", "Zurück", "Volver", "Indietro");
-    if (!overwrite && !menu.front) add(Resume, "Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi");
+    if (!menu.front) add(Resume, "Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi");
     const float step = (right - left - 18) / prompts.size();
     float x = left + 9;
     for (const auto& [key, name] : prompts) {
         float pad = key == Style ? 55 : key == Resume ? 53 : 29;
         float len = std::min(step - pad - 10, measure(name) * 1.1f), a = x + (step - pad - len) * .5f;
-        if (key == Circle) button(a + 11, 486, 17, 21);
         if (key == Cross || key == Back) button(a + 11, 486, key == Cross ? 16 : 18, 21);
         if (key == Style) {
             button(a + 11, 486, 20, 18);
@@ -743,7 +1156,9 @@ void Screen::footer() {
             box(a + 1, 478, 44, 16, 3, dark, ink, ink);
             text(a + 23, 486, "START", 9, white, 39, .5f);
         }
-        if (key == Choose || key == Change)
+        if (key == Choose && !menu.tiles.empty())
+            icon(Icon::Dpad, a + 11, 486, 10, ice);
+        else if (key == Choose || key == Change)
             for (int d : {-1, 1}) {
                 auto at = [&](float i, float j) { return key == Choose ? Point{a + 11 + j, 486 + d * i} : Point{a + 11 + d * i, 486 + j}; };
                 path({at(3, -5), at(8, 0), at(3, 5)}, 2, ice);
@@ -768,46 +1183,23 @@ const uint32_t* MenuPicture::get(int w, int h) {
         return nullptr;
     }
     auto frame = view->content ? menu_content_get(view->content) : nullptr;
-    if (view->content && !frame) return nullptr;
-    const bool question = frame && view->content == view->owner && !frame->glyphs.empty();
-    if (last_ != view || width_ != w || height_ != h || (question && (!content_ || frame->glyphs != content_->glyphs))) {
+    if (last_ != view || width_ != w || height_ != h || content_ != frame) {
         auto scene = menu_scene_get(view->scene);
         if (!scene) return nullptr;
         pixels_.resize(size_t(w) * h);
         for (int y = 0; y < h; ++y) {
-            const auto* row = scene->pixels.data() + (y * scene->height / h) * 512;
+            const auto* row = scene->pixels.data() + (y * scene->height / h) * scene->width;
             for (int x = 0; x < w; ++x) {
-                const auto rgb = row[x * 512 / w];
+                const auto rgb = row[x * scene->width / w];
                 pixels_[size_t(y) * w + x] = 0xff000000 | (((rgb & 0xfefefe) >> 1) + ((rgb & 0xfcfcfc) >> 2));
             }
         }
         Screen screen(*view, pixels_.data(), w, h);
-        screen.draw(*scene);
-        if (question) screen.question(frame->glyphs);
-        content_.reset();
+        screen.draw(*scene, frame.get());
+        content_ = std::move(frame);
         last_ = view;
         width_ = w;
         height_ = h;
-    }
-    if (question)
-        content_ = frame;
-    else if (frame) {
-        if (content_ != frame) {
-            auto scene = menu_scene_get(view->scene);
-            if (!scene) return nullptr;
-            const int hh = std::max(1, h * 396 / 540), ww = std::min(w, std::max(1, hh * 4 / 3));
-            const int x = (w - ww) / 2, y = h * 101 / 540;
-            for (int j = 0; j < hh; ++j) {
-                const auto* src = frame->pixels.data() + j * frame->height / hh * 512;
-                auto* dst = pixels_.data() + (j + y) * w + x;
-                for (int i = 0; i < ww; ++i) {
-                    const auto p = src[i * 512 / ww];
-                    const auto rgb = scene->pixels[((j + y) * scene->height / h) * 512 + (x + i) * 512 / w];
-                    dst[i] = p ? p | 0xff000000 : 0xff000000 | Screen::pane(rgb);
-                }
-            }
-            content_ = std::move(frame);
-        }
     }
     return pixels_.data();
 }

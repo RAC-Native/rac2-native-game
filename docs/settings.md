@@ -22,7 +22,7 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | Display | HD Menus, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
 | Audio & Language | Music, effects, Mono/Stereo, text, voice, subtitles |
-| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Quick Select pause, help text, spoken help, speed |
+| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
 strength control. A save with the motors disabled reads Off and the next increase starts at Low.
@@ -57,7 +57,7 @@ Run with a disposable profile for the assignment and reset checks.
    Check the same values on re-entry and on a save reload. Cancel Quit.
 9. With a disposable card, save to an empty slot. Reopen it and cancel overwrite with Triangle. Open Load
    and check all four rows. Move between empty and occupied slots by pad and mouse, then load the test slot.
-   At the title repeat Load and check New Game on an occupied slot. Only Circle confirms an overwrite.
+   At the title repeat Load and check New Game on an occupied slot. In HD, choose Yes and press Cross or Enter. Verify that No, Escape and right click leave the slot intact.
    Return to pause and inspect the inventory, weapons and Quick Select. Press Start to resume play.
 
 ## Implementation and capture
@@ -65,18 +65,22 @@ Run with a disposable profile for the assignment and reset checks.
 The existing menu-frame hook receives four data addresses from the recompiler for each image. These locate the
 loaded string table, label metrics, texture descriptors and texture bank. No new game function is intercepted.
 The game thread publishes the selected page and labels. The host presents one complete picture.
-The GS stage reads the scene the game uploads to block `0x1e80` before the dimming pass. The menu
-uses this frozen scene at the edges and through the translucent list. It keeps the selected row opaque.
+Once the first page is ready, the GS waits for the paused scene upload and the dimming strips that follow it.
+The drawing thread reads the visible output at its rendered size once per opening.
+The menu uses this frozen image at the edges and through the translucent list.
+The selected row stays opaque. In classic mode the game draws its own menu and
+the renderer preserves the full-resolution back buffer on a matching upload. See
+[paused frames](../engine/docs/gs-paused-frames.md).
 The font and controller symbols come from the loaded game. The line icons are drawn by the port.
 The slot pages use four HD cards. The game supplies its summary records at `0x139410` and active slot
 at `0x1a7c08`. The planet preview widget supplies a 256 × 128 indexed image as each planet is visited.
 The UI caches that image in memory. An icon stands in while a preview is unavailable. The original slot
 page and overwrite panel are never composited into the HD window. The card routines still perform all I/O.
-For inventory pages with game-owned previews the GS stage replays the content into a private surface using the engine's
-software GS. The observer runs before the HUD aspect transform so grids and their pointer targets agree.
-Blocking questions suspend their parent page. The HD renderer uses the game's glyph positions and pad
-symbols for these questions, including Circle to create a save file and Cross to quit. This pass never
-writes to the game's local memory.
+The [HD page inventory](native-menus.md) describes the grid and wheel navigation, entry transitions,
+map data and dynamic pages. Only isolated preview images and map geometry use a private image target.
+Blocking questions suspend their parent page. The port lays out the message and presents Yes and No on binary questions.
+No is the initial choice. Use the arrow keys or D-pad to select an answer, Enter or Cross to confirm,
+Escape or Triangle to cancel, or click the answer. Single-action notices keep their original prompts.
 
 For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`,
 and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory to save the HD pictures as PPM.
@@ -111,8 +115,8 @@ switch styles in both directions, check the two reset paths and verify the retur
 Use [pad_hd_slots.txt](../tools/test/pad_hd_slots.txt) for 7,200 frames with the same options and a **fresh,
 disposable** `RAC2_SAVE_DIR`. This run creates a save. Run
 `python3 tools/test/check_hd_menus.py LOG --slots --pictures DIRECTORY`. Check the creation prompt at 4300,
-the empty cards at 4800 and the occupied first slot at 5300. At 5500 only Circle and Triangle should be
-offered. Triangle must keep the file and restore the selected card. Load must list the same data at 6700.
+the empty cards at 4800 and the occupied first slot at 5300. Overwrite starts on No at 5500. Left selects
+Yes at 5600. Right and Cross cancel and restore the selected card. Load must list the same data at 6700.
 Check that moving to slot two and backing out returns to Load. Relaunch with that directory and open
 Load from the title to check that the saved game starts. Try New Game on the occupied slot and cancel.
 
@@ -124,3 +128,15 @@ should change from Lock-On to Previous Weapon after switching to Modern. The con
 shortcut on the keyboard and mouse and the mapping of both physical triggers with Trigger Fire on and off.
 In a progressed save, compare a weapon with the Lock-On Mod from Slim Cognito with one without the mod.
 Switch back to Third Person and check that the original binding still works.
+
+### Exit from the HD main menu
+
+The last row of the main menu opens **Exit to Desktop**. The first press
+selects **No**. Choose **Yes** with Left or Right and press Cross again to
+close. Triangle cancels. The same confirmation is available in Options.
+Quit Game in pause still returns to the title.
+
+For a headless check use the HD menu test setup with
+`tools/test/pad_hd_exit.txt` and 1100 frames. The first confirmation is
+cancelled. The second closes the process after the press at vsync 1050.
+Run `python3 tools/test/check_hd_menus.py LOG --desktop` on its pointer trace.

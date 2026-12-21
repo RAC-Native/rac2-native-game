@@ -1,7 +1,10 @@
-// Watch the original menu geometry before the HUD aspect transform.
+// Return true to consume a menu packet before the HUD transform and renderer.
 #pragma once
-namespace rac::gs { struct Primitive; }
+namespace rac::gs {
+struct Primitive;
+}
 namespace rac2::gs {
-using MenuObserver = void (*)(const rac::gs::Primitive&);
+class Gs;
+using MenuObserver = bool (*)(const Gs&, const rac::gs::Primitive&);
 void set_menu_observer(MenuObserver observer);
 }

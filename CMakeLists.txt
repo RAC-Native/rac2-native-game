@@ -66,8 +66,8 @@ set(RAC_GAME_APP_NAME rac2-native)
 set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC2_ name)
 set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
-# the engine release engine/ is pinned to (the tag v0.1.0, engine/CHANGELOG.md): the configure stops when they differ
-set(RAC_GAME_ENGINE_VERSION 0.1.8)
+# the engine release engine/ is pinned to (the tag v0.1.9, engine/CHANGELOG.md): the configure stops when they differ
+set(RAC_GAME_ENGINE_VERSION 0.1.9)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
 set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision moby formats ui sound)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)
@@ -322,6 +322,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
+    runtime/recomp/rc_menu_list.cpp
     runtime/recomp/rc_menu_screen.cpp
     runtime/recomp/rc_menu_content.cpp
     runtime/recomp/rc_menu_pointer.cpp
@@ -335,6 +336,9 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_port_check.cpp
 )
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui)
+add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
+target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
+
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
 target_compile_options(rac2-mmi-tests PRIVATE -O1)  # (the generated code's)

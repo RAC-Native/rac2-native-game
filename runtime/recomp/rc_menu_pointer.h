@@ -1,11 +1,11 @@
 #pragma once
 // The mouse in the game's own menus: the bridge between the engine's rac::ui (engine docs/menu-pointer.md) and the menus of
 // the recompiled game (the main menu, the pause menu and its pages, our Options pages, the save slots, the Vendor);
-// docs/menu-mouse.md. Enhancement: not a port.
+// docs/menu-mouse.md and docs/native-menus.md.
 //
 // The game's thread: one host call at the start of the menu's frame (tools/recomp/fixes.py _menu_pointer) works out where the
 // items of the page shown are, from its widgets' own state, and turns what the pointer did into the widget's selection and
-// into the pad's new presses: the widget's update does the rest. Nothing is written while the mouse is not touched.
+// into the pad's new presses. HD inventory navigation and reference pages consume their own inputs.
 #include <cstdint>
 #include <rac/ui/pointer.h>
 #include <vector>

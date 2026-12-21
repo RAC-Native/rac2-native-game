@@ -32,6 +32,8 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
     void scene_draw(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_draw(id, t); }
 #endif
     std::uint64_t program_hash(std::uint32_t page) override { return vu1::program_hash(page); }
+    // The game freezes this back buffer for the pause menu.
+    bool preserve_scaled_store(std::uint32_t fbp) override { return fbp == 0x1e80; }
     float hud_squeeze() override { return gs::hud_squeeze(); }
     bool race_checking() override { return gs::g_race_check != nullptr; }
     void race_check(std::uint32_t lo, std::uint32_t hi, bool write, const char* what) override {

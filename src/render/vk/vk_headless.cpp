@@ -154,6 +154,7 @@ public:
     bool frame_texture(uint32_t tpsm, uint32_t fpsm) const override { return gs_->frame_texture(tpsm, fpsm); }
     void store(rac::gs::Gs& gs, uint32_t bp, uint32_t bw, uint32_t psm) override { gs_->store(gs, bp, bw, psm); }
     void vsync(rac::gs::Gs& gs, const gs::Pcrtc& crtc) override { gs_->vsync(gs, crtc); }
+    void vsync_capture(rac::gs::Gs& gs, const gs::Pcrtc& crtc, rac::gs::TexImage* out) override { gs_->vsync_capture(gs, crtc, out); }
     void sync_all(rac::gs::Gs& gs) override { gs_->sync_all(gs); }
     bool picture(GpuPicture& out) override { return gs_->picture(out); }
     void set_scale(int n) override { gs_->set_scale(n); }

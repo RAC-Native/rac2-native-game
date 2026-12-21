@@ -141,6 +141,10 @@ public:
     void upload_rows(GsImage* target, GsImage* copy, const GsBuffer* src, std::uint64_t off, std::uint32_t w, std::uint32_t y0, std::uint32_t y1,
                      float sx, float sy) override;
     void copy_regions(GsImage* target, GsImage* copy, const std::vector<GsRect>& regions) override;
+    // The scaled replica restores the same rows it copied at store().
+    void copy_image(GsImage* src, GsRect r, GsImage* dst, std::int32_t dx, std::int32_t dy) override {
+        if (dx == r.x && dy == r.y) copy_regions(src, dst, {r});
+    }
     void read_rows(GsImage* target, GsImage* copy, std::uint32_t w, std::uint32_t y0, std::uint32_t y1, float sx, float sy, GsBuffer* dst) override;
     void upload_texture(GsImage* tex, const GsBuffer* src, std::uint64_t off) override;
     void begin_rendering(GsImage* target, GsImage* depth) override;
