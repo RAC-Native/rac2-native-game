@@ -607,7 +607,9 @@ rc::PadState pad_filter(const rc::PadState& in, void*) {
         const bool now = g_ready && t != nullptr && lw(t->g.game_mode) == 0 && rc::kernel_vsyncs() < g_frame_vsync + 8;
         if (!now) g_feel.store(0, std::memory_order_release);
         rc::PadState out = in;
-        if (now && (g_lock.active() || lw(FIRST_PERSON) != 0)) out.buttons = static_cast<uint16_t>(rcl::lock_remap(in.buttons, true, s, kLockBits));
+        // (states 1 and 0x1d: his look's, L1 held; the mode suspended in them, its buttons not, or the look would let itself go)
+        const int st = lw(STATE);
+        if (now && (g_lock.active() || lw(FIRST_PERSON) != 0 || st == 1 || st == 0x1d)) out.buttons = static_cast<uint16_t>(rcl::lock_remap(in.buttons, true, s, kLockBits));
         return out;
     }
     if (s.style != rcl::Style::kModern) {
@@ -742,7 +744,7 @@ void lock_view(const rcl::Settings& s) {
     }
     if (f.active && f.strafe) sh(STRAFE, 2);  // (the game's own strafe, next frame: he faces the aim and moves about it)
     g_on = f.active && f.strafe;  // (the weapon's update bracketed: its shot and reticle at the screen's centre)
-    g_ready = in.allowed || lw(FIRST_PERSON) != 0;
+    g_ready = in.allowed || lw(FIRST_PERSON) != 0 || lw(STATE) == 1 || lw(STATE) == 0x1d;  // (the look: its buttons still the mode's)
     feel(in.allowed && in.weapon, f.active);
 }
 
