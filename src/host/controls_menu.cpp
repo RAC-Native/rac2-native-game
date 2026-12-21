@@ -126,6 +126,8 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
                 if (i == kResetRow) line.action = rc::Action::Reset;
                 else if (i == kControllerRow) line.action = rc::Action::Detect;
                 else if (i >= kFirstRemap && i < kInvertRow) line.action = rc::Action::Bind;
+                line.listening = (line.action == rc::Action::Detect && line.value == "Press a button") ||
+                                 (line.action == rc::Action::Bind && menu.shown_.waiting_row == i - kFirstRemap);
                 if (i == kDeviceRow) line.value = menu.shown_.device == Device::kPad ? "Gamepad" : "Keyboard / Mouse";
                 if (group == Section::Buttons) line.note = menu.shown_.message;  // (seen from the row stepped, not the first)
             }

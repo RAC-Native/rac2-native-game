@@ -17,6 +17,7 @@ struct ListLayout {
     std::array<Row, limit> rows{};
     int size = 0;
     bool bindings, tabs;
+    static constexpr float volume_x = 295, volume_width = 88;
     float tab_left = 48, tab_width = 206, tab_y = 63, tab_height = 29;
     explicit ListLayout(const MenuView& view);
 };

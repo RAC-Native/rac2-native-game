@@ -82,7 +82,7 @@ int main() {
     gs.emit_2d(quad);
     menu_content_end();
     page = menu_content_get(22);
-    check(page && page->pixels == preview->px, "Isolated preview was lost");
+    check(page && page->pixels.empty() && page->glyphs.empty(), "A preview entered the dialog text");
 
     auto font = std::make_shared<rac::gs::TexImage>();
     font->w = 256;

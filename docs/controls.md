@@ -13,7 +13,7 @@ resumes play from pause. These controls are the same in HD and classic presentat
 | Section | What to do |
 | --- | --- |
 | Controller | Choose a pad with Left or Right. Cross waits for the next controller press. |
-| Style | L1 and R1 switch between Third Person and Modern. The rows below belong to that style. |
+| Style | L1 and R1 cycle through Modern, Third Person and Lock-Strafe. The rows below belong to that style. |
 | Camera | Set the vertical and horizontal axes and rotation speed. |
 | Buttons | Change the device, then use Cross on a binding to assign a new input. The last row resets only that device after a second Cross. Triangle cancels. |
 | Mouse | Adjust inversion, mouse look, mode, sensitivity and movement or camera speed on keys. |
@@ -171,6 +171,11 @@ comes in 5 seconds, it gives up.
 The movement and aiming styles every game of the series offers (rac-engine docs/control-styles.md, `rac::control`), here on
 Options > Controls > Style. **Third Person**, the default, is the original game's own controls: nothing of ours runs.
 
+**Lock-Strafe** keeps the follow camera behind the aim. Ratchet strafes with a weapon equipped.
+L2 still enters the game's first-person view. In the extended list the three tab names come from
+the controls provider. Each has its own pointer target. Device and Reset stay visible while the
+middle ten assignments scroll. Triangle cancels an armed reset.
+
 **Modern**, with a weapon in hand (the wrench, the gadgets and the vehicles keep their own controls):
 
 - **L2 held** aims: the view over the shoulder (or centred), the right stick (or the mouse) turns the aim, Ratchet faces it and
@@ -189,7 +194,7 @@ The rows (a row that does nothing with the others' values is not shown):
 
 | Row | Values |
 |---|---|
-| Control Style | Third Person, Modern |
+| Control Style | Third Person, Modern, Lock-Strafe |
 | Aim View | Shoulder, Centred (the follow camera's distance, behind him) |
 | Aim Distance | 2.5 to 6, how far behind (Shoulder) |
 | Aim Side Offset | 0 to 1.2, how far to the right (Shoulder) |

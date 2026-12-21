@@ -5,8 +5,9 @@
 in settings.ini. Existing input files keep their formats. See [Controls](controls.md) and [Graphics](graphics.md)
 for the settings specific to Going Commando.
 
-The HD window sits over the paused scene. It uses a 1280 × 720 design at 16:9, the same height at 4:3 and more horizontal
-space on wider displays. **HUD** limits the width of the interactive area.
+The extended lists use the game's blue frames, font and pad glyphs. Short pages have room between
+rows. Long lists show up to twelve entries. Position, scroll marks, help and button prompts are
+outside the selection. The paused scene remains visible beyond the centred panel.
 Classic mode keeps the game's panels and draws the same sections with its labels. The developer switch
 `RAC2_PAUSE_SECTIONS=0` still selects the old four-row PC pages.
 
@@ -29,9 +30,9 @@ strength control. A save with the motors disabled reads Off and the next increas
 Merely visiting the page never writes a setting. The two language choices retain their existing timing.
 Text applies on load. The audio levels and subtitle switch use the game's settings block.
 
-Style tabs come from the supported styles in `src/host/controls_menu.cpp`. The current player implements
-Third Person and Modern. Lock-On in Buttons sends both triggers. Lock-Strafe would require a movement and
-camera implementation before enabling its style bit. The shared UI can already enumerate additional styles.
+Style tabs come from `src/host/controls_menu.cpp`. The current order is Modern, Third Person and
+Lock-Strafe. From the default Third Person use L1 for Modern or R1 for Lock-Strafe. Lock-On in Buttons
+uses both triggers and is available with Third Person.
 
 ## Input regression checklist
 
@@ -43,7 +44,7 @@ Run with a disposable profile for the assignment and reset checks.
    Cross opens each one. Triangle returns to that entry, and another Triangle returns to Controls in Options.
 3. On Controller, choose a pad with Left and Right. Cross listens for the next pad. Test disconnect and reconnect.
 4. On Style, use L1 and R1 in both directions. Check the Modern aim rows, both views, and both ends of a
-   scrolling list. Switch to Third Person while on the last row. The selection must stay valid.
+   scrolling list. Visit Lock-Strafe and both neighbouring tabs. Switch to Third Person while on the last row. The selection must stay valid.
 5. On Buttons, change device. Cross on a binding starts assignment. Check timeout and swapping. Wrap from
    Device to Reset. Press Cross once, then Triangle. Verify the bindings remain. Press Cross twice and verify
    only the selected device resets.
@@ -64,28 +65,21 @@ Run with a disposable profile for the assignment and reset checks.
 
 The existing menu-frame hook receives four data addresses from the recompiler for each image. These locate the
 loaded string table, label metrics, texture descriptors and texture bank. No new game function is intercepted.
-The game thread publishes the selected page and labels. The host presents one complete picture.
-Once the first page is ready, the GS waits for the paused scene upload and the dimming strips that follow it.
-The drawing thread reads the visible output at its rendered size once per opening.
-The menu uses this frozen image at the edges and through the translucent list.
-The selected row stays opaque. In classic mode the game draws its own menu and
-the renderer preserves the full-resolution back buffer on a matching upload. See
-[paused frames](../engine/docs/gs-paused-frames.md).
-The font and controller symbols come from the loaded game. The line icons are drawn by the port.
-The slot pages use four HD cards. The game supplies its summary records at `0x139410` and active slot
-at `0x1a7c08`. The planet preview widget supplies a 256 × 128 indexed image as each planet is visited.
-The UI caches that image in memory. An icon stands in while a preview is unavailable. The original slot
-page and overwrite panel are never composited into the HD window. The card routines still perform all I/O.
-The [HD page inventory](native-menus.md) describes the grid and wheel navigation, entry transitions,
-map data and dynamic pages. Only isolated preview images and map geometry use a private image target.
+The game thread publishes an immutable list to the GS. The list replaces the plate and label packets
+in the game render target. The original widgets draw the pause index, equipment, maps, missions and
+other specialised pages. See the [page inventory](native-menus.md) for the routes and ownership.
+
+Cards and blocking questions use a separate picture. The GS consumes their packets before drawing
+and reads the undimmed scene once at its rendered size. The four summaries come from `0x139410` and
+the active slot from `0x1a7c08`. Planet thumbnails come from the preview widget at runtime. The game
+keeps ownership of card I/O. See [paused frames](../engine/docs/gs-paused-frames.md).
 Blocking questions suspend their parent page. The port lays out the message and presents Yes and No on binary questions.
 No is the initial choice. Use the arrow keys or D-pad to select an answer, Enter or Cross to confirm,
 Escape or Triangle to cancel, or click the answer. Single-action notices keep their original prompts.
 
 For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`,
-and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory to save the HD pictures as PPM.
-The cadence follows `RAC2_DUMP_FROM` and `RAC2_DUMP_EVERY`. `RAC2_DUMP_PICTURE` captures the underlying GS
-output, including classic pages. Use `RAC2_POINTER_LOG=1` to trace selected rows and `RAC2_SIM_POINTER`
+and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory for card and blocking question images.
+The cadence follows `RAC2_DUMP_FROM` and `RAC2_DUMP_EVERY`. `RAC2_DUMP_PICTURE` captures GS output, including the extended lists and classic pages. Set both variables to the same directory for the tests. Use `RAC2_POINTER_LOG=1` to trace selected rows and `RAC2_SIM_POINTER`
 for mouse tests. The default keyboard and pad bindings are checked in `rac2-controls-tests`.
 
 ## Repeatable pad run
@@ -110,6 +104,16 @@ switch styles in both directions, check the two reset paths and verify the retur
 | 6900, 7300, 7800 | Mouse, Feedback, Display |
 | 8200, 8400, 8600 | Classic, HD at the same row, resumed game |
 
+Repeat the same setup with the following short tours. Each one needs its own empty profile and save directory.
+
+| Pad script | Frames | What to check |
+| --- | --- | --- |
+| [Title](../tools/test/pad_hd_front.txt) | 3,200 | Controller, Camera, Graphics, Audio & Language, Gameplay and Exit. Return to the title on Options |
+| [Assignments](../tools/test/pad_hd_device.txt) | 2,350 | Select a binding, listen for a button, cancel and return |
+| [Pause settings](../tools/test/pad_hd_tour.txt) | 8,160 | Visit all three styles, Camera, Graphics, Audio & Language and Gameplay. Cancel Quit and Exit |
+| [Help](../tools/test/pad_hd_help.txt) | 6,300 | Open Controls, Moves, Weapons and Gadgets. Each returns to the same entry in Help |
+| [Inventory](../tools/test/pad_hd_inventory.txt) | 10,100 | Follow the [page inventory](native-menus.md) including the map and mission screen |
+
 ## Memory card regression
 
 Use [pad_hd_slots.txt](../tools/test/pad_hd_slots.txt) for 7,200 frames with the same options and a **fresh,
@@ -117,8 +121,9 @@ disposable** `RAC2_SAVE_DIR`. This run creates a save. Run
 `python3 tools/test/check_hd_menus.py LOG --slots --pictures DIRECTORY`. Check the creation prompt at 4300,
 the empty cards at 4800 and the occupied first slot at 5300. Overwrite starts on No at 5500. Left selects
 Yes at 5600. Right and Cross cancel and restore the selected card. Load must list the same data at 6700.
-Check that moving to slot two and backing out returns to Load. Relaunch with that directory and open
-Load from the title to check that the saved game starts. Try New Game on the occupied slot and cancel.
+Check that moving to slot two and backing out returns to Load. Relaunch with a copy of that save directory and
+[pad_hd_load.txt](../tools/test/pad_hd_load.txt) for 5,700 frames. Verify Load from the title, a change of slot,
+New Game on an occupied slot, cancellation of the overwrite and a return to the saved level through Load.
 
 ## Original controls and Lock-On
 
