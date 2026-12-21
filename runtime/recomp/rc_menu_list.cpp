@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 
 namespace rac2::rc {
 
@@ -40,7 +41,13 @@ constexpr Colour text = 0xc3d9e180, accent = 0x86ccd980;
 
 // A single immutable page from the game thread. The GS can be one or
 // more frames behind. Never follow pointers back to live game memory.
-std::atomic<std::shared_ptr<const MenuView>> offered;
+// (a lock, not std::atomic<std::shared_ptr>: libc++, on Windows and macOS, has none)
+std::mutex offered_lock;
+std::shared_ptr<const MenuView> offered;
+std::shared_ptr<const MenuView> offered_page() {
+    std::lock_guard lock(offered_lock);
+    return offered;
+}
 struct Frame {
     std::shared_ptr<const MenuView> page;
     Primitive shapes;
@@ -330,7 +337,10 @@ void list_publish(const MenuView* page) {
                      page->help.c_str());
     }
     last = page ? std::make_shared<const MenuView>(*page) : nullptr;
-    offered.store(last);
+    {
+        std::lock_guard lock(offered_lock);
+        offered = last;
+    }
     list_active.store(page != nullptr, std::memory_order_relaxed);
 }
 
@@ -352,7 +362,7 @@ ListPacket list_packet(Primitive& p, Primitive& frame) {
     if (plate ? (p.st.tex0 & 0x3fff) != 0x3ffb : !font && !icon) return ListPacket::Pass;
     auto& run = pending;
     if (!run.page) {
-        if (!plate || !(run.page = offered.load())) return ListPacket::Pass;
+        if (!plate || !(run.page = offered_page())) return ListPacket::Pass;
     }
     if (run.drawn) return ListPacket::Consume;
     if (plate) {
