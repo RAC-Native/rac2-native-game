@@ -322,6 +322,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
+    runtime/recomp/rc_menu_list.cpp
     runtime/recomp/rc_menu_screen.cpp
     runtime/recomp/rc_menu_content.cpp
     runtime/recomp/rc_menu_pointer.cpp

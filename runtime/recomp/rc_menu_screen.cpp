@@ -1,5 +1,6 @@
 #include "rc_menu_screen.h"
 #include "rc_menu_content.h"
+#include "rc_menu_list.h"
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/kernel/languages.h>
 
@@ -93,6 +94,7 @@ void menu_hide() {
 }
 
 void menu_tick() {
+    list_tick();
     if (!lifetime || --lifetime) return;
     // Blocking questions (memory card, quit) run their own drawing loop.
     // The parent page stops updating until the question returns.

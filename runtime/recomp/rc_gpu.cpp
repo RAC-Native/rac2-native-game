@@ -28,6 +28,7 @@
 #include <rac/profiler/stall_dump.h>
 
 #include "rc_menu_content.h"
+#include "rc_menu_list.h"
 #include <runtime/gs/menu_observer.h>
 #include <algorithm>
 #if defined(__aarch64__) || defined(__arm64__)
@@ -2040,6 +2041,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
                              static_cast<unsigned long long>(g_wchain_regs_seen[0]));
         }
         gs.squeeze_frame();
+        list_end_frame();
         menu_content_end();
         mrp::chain_2d_vsync(gs);
         gs::Pcrtc c;
@@ -2964,7 +2966,7 @@ void gpu_install() {
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
     gs::set_menu_observer(menu_content_draw);
-    gs.set_primitive_sink([&gs](gs::Primitive& p) {
+    auto submit = [&gs](gs::Primitive& p) {
         g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
         if (mrp::world_state_check() != 0) world_check_prim(p);
         if (g_stats_on) {
@@ -3015,6 +3017,17 @@ void gpu_install() {
         } else {
             gs::raster(gs, p);
         }
+    };
+    gs.set_primitive_sink([submit](gs::Primitive& p) {
+        if (!p.vu && p.type == 3 && (p.st.frame & 0x3f01ff) == 0x800f4 && list_active.load(std::memory_order_relaxed)) {
+            gs::Primitive panel;
+            switch (list_packet(p, panel)) {
+            case ListPacket::Consume: return;
+            case ListPacket::Draw: submit(panel); break;
+            case ListPacket::Pass: break;
+            }
+        }
+        submit(p);
     });
     mrp::chain_2d_install(gs);  // (the MRP's 2D: its own reader of the GIF data, mrp/chain_2d.h)
     if (g_backend != nullptr) {
@@ -3216,6 +3229,8 @@ void pass_report() {
 void gpu_stop() {
     g_gs_thread.stop();
     gs::set_menu_observer(nullptr);
+    list_end_frame();
+    list_publish(nullptr);
     menu_content_stop();
     mrp::g_tie_sink = nullptr;
     mrp::g_particle_sink = nullptr;
@@ -3255,6 +3270,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::d2_vsync();
     if (!g_gs_thread.on()) {
         gs::gs_global().squeeze_frame();
+        list_end_frame();
         menu_content_end();
     }
     if (g_gs_thread.on()) g_gs_thread.vsync(c);

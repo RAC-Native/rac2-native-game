@@ -1,6 +1,7 @@
 // The mouse in the game's own menus: see rc_menu_pointer.h and docs/menu-mouse.md.
 #include <runtime/recomp/rc_menu_pointer.h>
 #include "rc_menu_screen.h"
+#include "rc_menu_list.h"
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -457,6 +458,36 @@ void slot_list(const Shown& s, MenuView& v) {
     }
 }
 
+// Prototype B. Keep the widget and its ordinary input, but replace its
+// panel packets in the GS. Hit boxes stay in the native 512-wide surface.
+bool present_list(Shown& s) {
+    if (!s.rows && s.part != kOptions) return false;
+    MenuView v;
+    if (!menu_options_view(s.state, s.list ? r32(s.list + 0x58) : 0, chosen(s).index, v) || v.front || v.lines.empty()) return false;
+    if (v.selected < 0 || v.selected >= int(v.lines.size())) return false;
+    if (!v.tabs && v.lines.front().action != Action::Open && v.lines.back().action != Action::Reset) return false;
+    if (!menu_prepare(v)) return false;
+
+    const ListLayout l(v);
+    const auto owner = s.rows ? s.page : s.focused;
+    s.option_window = v.option_window;
+    g_menu.clear();
+    if (v.tabs)
+        for (int i = 0; i < int(v.style_names.size()); ++i)
+            add(owner, i, {l.tab_left + i * (l.tab_width + 4), l.tab_y, l.tab_width, l.tab_height}, kStyleTab, Item::Kind::kButton);
+    for (int i = 0; i < l.size; ++i) {
+        const auto [index, y, h] = l.rows[i];
+        const float top = y - h * .5f;
+        add(owner, index, {43, top, 426, h});
+        if (v.lines[index].action == Action::Change) {
+            add(owner, index, {292, top, 84, h}, kLeft);
+            add(owner, index, {376, top, 93, h}, kRight);
+        }
+    }
+    list_publish(&v);
+    return true;
+}
+
 bool present(Shown& s) {
     g_content = false;
     static uint32_t category = 0;
@@ -818,6 +849,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     const uint32_t phase = r32(state + kPhase);
     if (phase < 1 || phase > 4 || !menu_hd()) {
         g_full = false;
+        list_publish(nullptr);
         menu_hide();
         if (phase < 1 || phase > 4) return;
     }
@@ -829,6 +861,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     s.page = r32(state + kPageNow);
     s.focused = r32(s.page + kFocus);
     if (phase != 4 || s.page != g_page || s.focused == 0 || r32(state + kEntered) == 0 || r32(state + kPageNext) != 0) {  // (not over a page change)
+        list_publish(nullptr);
         g_page = s.page;
         g_planet_to = -1;
         g_menu.cancel();
@@ -866,7 +899,9 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     for (const GridPart& g : kGridParts)
         if (s.part != 0 && g.part == s.part) s.grid = &g;
     add_items(s);
-    g_full = menu_hd() && present(s);
+    const bool native = menu_hd() && present_list(s);
+    if (!native) list_publish(nullptr);
+    g_full = !native && s.part != kPause && menu_hd() && present(s);
     if (!g_full) menu_hide();
     log_items(s);
 
@@ -922,6 +957,7 @@ void menu_row_out(Ctx& c) {
 
 void vendor_pointer(uint32_t st) {
     g_full = false;
+    list_publish(nullptr);
     menu_hide();
     const rac::ui::PointerFrame p = take_frame();
     if (st != g_page) {  // (just opened)
