@@ -4,11 +4,13 @@
 
 ## Rendering and input
 
-The existing per-image menu frame hook claims presentation during entry, before a widget has focus. It keeps the last page during a page transition. In HD the RAC2 GS replica and the MRP 2D reader consume packets for the menu targets before the aspect transform and renderer. The gameplay picture comes from the game's frozen scene upload. The host submits one picture. Classic mode passes the packets through.
+The existing per-image menu frame hook claims presentation during entry, before a widget has focus. It keeps the last page during a page transition. In HD the RAC2 GS replica and the MRP 2D reader consume packets for the menu targets before the aspect transform and renderer. The game thread calls `gpu_drain()` once on entry and once on exit. This lets the GS finish parsing the previous packets before the menu filter changes state. Otherwise the filter can discard part of the terrain from a queued gameplay frame. Classic mode passes the packets through.
+
+A transition can upload a background while the display still shows the gameplay HUD. The menu arms capture only when it publishes the first populated page. The GS waits for a full tiled upload of the back buffer at block `0x1e80` followed by the dimming strips. It consumes the strips and requests the rendered image for that frame. The request travels in the draw queue with that frame. A stale response from a previous opening is discarded. The host submits one picture.
 
 The port owns the screen, rows, grids, wheel, descriptions and pointer coordinates. The logical height is 540 points, or 720 design pixels. The width follows the window. HUD limits the interactive span to 4:3, 16:9, 21:9 or the full window. The same layout computes draw rectangles and pointer targets. The selected cell is a zone, row and column. The port sends that selection back to the game so equipping, committing a ring and updating a preview use gameplay state.
 
-The game still runs its menu dispatcher. Some widgets prepare translated text and preview textures in their draw routines. The port uses their text runs or isolated image data. It never samples a picture of the complete menu. The HD settings page skips the Camera widget draw. The reference pages keep the Help index on the originating row, handle their own scrolling and consume Back locally. No new recompiler hook or common engine change is required.
+The game still runs its menu dispatcher. Some widgets prepare translated text and preview textures in their draw routines. The port uses their text runs or isolated image data. It never samples a picture of the complete menu. The HD settings page skips the Camera widget draw. The reference pages keep the Help index on the originating row, handle their own scrolling and consume Back locally. There is no new recompiler hook. The [engine capture and restore paths](../engine/docs/gs-paused-frames.md) preserve the resolution of the scene.
 
 ## Page census
 
@@ -55,7 +57,13 @@ Run the scripts in [settings](settings.md) with a disposable profile. Use [pad_h
 | 8300, 8400, 9000 | Special index, Cheats and Skill Points |
 | 9500, 9700, 9900 | Resume, local map and missions |
 
-For continuous opening captures use [pad_hd_opening.txt](../tools/test/pad_hd_opening.txt) through frame 3770 with the MRP at 640×480, HUD 0 and a cadence of one starting at 3596. Run the checker with `--opening --pictures DIRECTORY`. It compares every underlying picture from the first freeze through Pause, Weapons and the return to Pause. Check the images immediately before the freeze visually. Repeat with HD disabled for a visual comparison.
+For continuous opening captures use [pad_hd_opening.txt](../tools/test/pad_hd_opening.txt) through frame 3770 with the MRP at 640×480, HUD 0 and a cadence of one starting at 3596. Run the checker with `--opening --pictures DIRECTORY`. It compares every underlying picture from the first freeze through Pause, Weapons and the return to Pause. The script checks the ground at Ratchet's feet against the last gameplay frames. The first HD page can follow the frozen picture by up to three frames while the drawing thread returns the capture. The checker verifies the exposed pixels on every visible frame. Check the images immediately before the freeze visually. Repeat with HD disabled for a visual comparison.
+
+At higher resolutions use a cadence of ten and run `python3 tools/test/check_hd_menus.py LOG --pictures DIRECTORY --background 3620 3650 3730`. The test checks the exposed margins pixel by pixel against the same frame after HD dimming. Use matching output and menu dimensions.
+
+For a second opening use [pad_hd_reopen.txt](../tools/test/pad_hd_reopen.txt) through frame 4220 with `RAC2_GS_DEPTH=2` and 1280×720 output. Start at 600 and capture every 40 frames. Check `--background 800 3640 3720 4080`. The two pause views at 3720 and 4080 must differ because the right stick moves the camera between them.
+
+For a scaled classic comparison, repeat with `RAC2_RENDERER=replica RAC2_SCALE=3 RAC2_HD_MENUS=0` and inspect the scene at 3600 and 3620. With HD enabled, use the same scale, capture at 1536×1344 to match the replica output and check `--background 3609 3610 3620`. Verify that the weapon counter from the preceding gameplay frame is absent.
 
 For mouse coverage of the inventory script set `RAC2_SIM_POINTER=3850:@1;3880:@0;5430:#4l` as one quoted value. The weapon selection must follow the first two targets and destination five must highlight on click.
 

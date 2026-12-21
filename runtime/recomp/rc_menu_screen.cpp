@@ -1,5 +1,6 @@
 #include "rc_menu_screen.h"
 #include "rc_menu_content.h"
+#include "rc_gpu.h"
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/kernel/languages.h>
 
@@ -71,10 +72,13 @@ bool menu_prepare(MenuView& v) {
 }
 
 // Own the menu from the first transition tick, before any widget has
-// focus. The scene copy can arrive before the first populated page.
+// focus. The replica can still display the previous HUD during entry.
 void menu_begin() {
     if (!lifetime) {
-        menu_scene_request.store(++generation);
+        // Gameplay uses the same GS targets. Finish parsing its queued
+        // packets before the menu observer can consume them.
+        gpu_drain();
+        ++generation;
         menu_active.store(true);
     }
     lifetime = 4;
@@ -87,6 +91,9 @@ void menu_publish(MenuView v) {
     v.scene = generation;
     lifetime = 4;
     std::lock_guard lock(view_mutex);
+    // Arm capture once the first page is ready. Transition ticks can
+    // upload the back buffer while the display still shows gameplay.
+    if (!published) menu_scene_request.store(generation);
     if (published && *published == v) return;
     if (std::getenv("RAC2_POINTER_LOG"))
         std::fprintf(stderr, "[menu] %s / %s #%d %s %s\n", v.path.c_str(), v.title.c_str(), v.selected, v.lines[v.selected].name.c_str(),
@@ -96,8 +103,10 @@ void menu_publish(MenuView v) {
 
 void menu_hide() {
     if (!lifetime) return;
+    // Let the GS consume the last menu packets before resuming the game.
+    gpu_drain();
     menu_content_page.store(0, std::memory_order_relaxed);
-    menu_scene_request.store(0);
+    menu_scene_clear();
     menu_active.store(false);
     lifetime = 0;
     std::lock_guard lock(view_mutex);
@@ -392,10 +401,10 @@ class Screen : public MenuLayout {
         const int top = Y(y + row * pitch), bottom = Y(y + (row + 1) * pitch);
         for (int j = Y(97); j < Y(menu.body == MenuBody::Dialog ? 446 : 387); ++j) {
             if (menu.body == MenuBody::List && row >= 0 && j >= top && j < bottom) continue;
-            const auto* scan = scene.pixels.data() + (j * scene.height / h) * 512;
+            const auto* scan = scene.pixels.data() + (j * scene.height / h) * scene.width;
             for (int i = first; i < end; ++i) {
                 auto& p = pixels[j * w + i];
-                if ((p & 255) < 20 && ((p >> 8) & 255) < 83) p = 0xff000000 | mix(p, scan[i * 512 / w], .40f);
+                if ((p & 255) < 20 && ((p >> 8) & 255) < 83) p = 0xff000000 | mix(p, scan[i * scene.width / w], .40f);
             }
         }
     }
@@ -1131,9 +1140,9 @@ const uint32_t* MenuPicture::get(int w, int h) {
         if (!scene) return nullptr;
         pixels_.resize(size_t(w) * h);
         for (int y = 0; y < h; ++y) {
-            const auto* row = scene->pixels.data() + (y * scene->height / h) * 512;
+            const auto* row = scene->pixels.data() + (y * scene->height / h) * scene->width;
             for (int x = 0; x < w; ++x) {
-                const auto rgb = row[x * 512 / w];
+                const auto rgb = row[x * scene->width / w];
                 pixels_[size_t(y) * w + x] = 0xff000000 | (((rgb & 0xfefefe) >> 1) + ((rgb & 0xfcfcfc) >> 2));
             }
         }

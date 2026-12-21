@@ -5,6 +5,44 @@ from pathlib import Path
 import re
 
 
+def read_rgb(pictures, name, frame):
+    with (pictures / f"{name}_{frame}.ppm").open("rb") as stream:
+        if stream.readline().strip() != b"P6":
+            raise ValueError(f"Expected RGB image at {frame}")
+        w, h = map(int, stream.readline().split())
+        if stream.readline().strip() != b"255":
+            raise ValueError(f"Expected 8-bit channels at {frame}")
+        data = stream.read()
+        if len(data) != 3 * w * h:
+            raise ValueError(f"Truncated {name} at {frame}")
+        return w, h, data
+
+
+def ground_brightness(pictures, frame):
+    # The opening script stands still on Oozla. If the menu consumes
+    # pending terrain packets, the patch at Ratchet's feet goes black.
+    w, h, data = read_rgb(pictures, "picture", frame)
+    x0, x1 = 45 * w // 100, 55 * w // 100
+    return sum(sum(data[3 * (y * w + x0):3 * (y * w + x1)])
+               for y in range(79 * h // 100, 93 * h // 100))
+
+
+def check_background(pictures, frame):
+    """Both dumps must be at display size. Check the unobstructed side margins."""
+    w, h, source = read_rgb(pictures, "picture", frame)
+    mw, mh, menu = read_rgb(pictures, "menu", frame)
+    if (mw, mh) != (w, h):
+        raise ValueError("Set the menu and renderer to the same output size")
+    # MenuPicture dims each channel by half plus a quarter. A stale
+    # title image or a 512-wide re-sample cannot reproduce these pixels.
+    dim = bytes((c >> 1) + (c >> 2) for c in range(256))
+    span = 3 * max(1, w // 32)
+    for y in range(h):
+        for start in (y * w * 3, (y + 1) * w * 3 - span):
+            if source[start:start+span].translate(dim) != menu[start:start+span]:
+                raise ValueError(f"Pause background differs from the renderer at frame {frame}, row {y}")
+
+
 def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=False, desktop=False):
     # The game's strings are bytes in its font. Compare the same labels on
     # either side of an action, without depending on the selected language.
@@ -36,13 +74,22 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         require(pictures, "Opening check requires --pictures")
         pause, weapons = at(3620), at(3650)
         require(pause[0] != weapons[0] and at(3730) == pause, "Expected Pause, Weapons, Pause")
-        # The first frozen scene precedes the first HD page by one frame.
+        # Allow the first page to wait for the renderer. The underlying
+        # scene is already frozen while that request is in flight.
+        require(ground_brightness(pictures, 3606) > ground_brightness(pictures, 3600) // 2,
+                "Terrain disappeared on entry")
         # The GS must stay identical even as the foreground page changes.
         scene = (pictures / "picture_3606.ppm").read_bytes()
         require(scene.startswith(b"P6") and len(scene) > 640 * 480 * 3, "Missing gameplay picture")
+        visible = False
         for t in range(3606, 3752):
             require((pictures / f"picture_{t}.ppm").read_bytes() == scene, f"GS changed under the menu at {t}")
-            require((pictures / f"menu_{t}.ppm").exists() == (t >= 3607), f"Unexpected HD visibility at {t}")
+            present = (pictures / f"menu_{t}.ppm").exists()
+            require(not present or t > 3606, "HD appeared before the first page")
+            require(present or (t < 3609 and not visible), f"Missing HD picture at {t}")
+            if present:
+                visible = True
+                check_background(pictures, t)
         require((pictures / "menu_3620.ppm").read_bytes() != (pictures / "menu_3650.ppm").read_bytes(),
                 "Weapons did not change the HD picture")
         require((pictures / "picture_3760.ppm").exists() and not (pictures / "menu_3760.ppm").exists(),
@@ -164,5 +211,14 @@ if __name__ == "__main__":
     mode.add_argument("--desktop", action="store_true", help="check pad_hd_exit.txt instead")
     mode.add_argument("--inventory", action="store_true", help="check pad_hd_inventory.txt instead")
     mode.add_argument("--opening", action="store_true", help="check the 640x480 MRP pad_hd_opening.txt run")
+    mode.add_argument("--background", nargs="+", type=int, metavar="FRAME",
+                      help="compare HD margins to the full-resolution GS picture")
     args = parser.parse_args()
-    check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening, args.desktop)
+    if args.background:
+        if not args.pictures:
+            parser.error("--background requires --pictures")
+        for frame in args.background:
+            check_background(args.pictures, frame)
+        print("Full-resolution background checks passed")
+    else:
+        check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening, args.desktop)

@@ -66,8 +66,8 @@ set(RAC_GAME_APP_NAME rac2-native)
 set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC2_ name)
 set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
-# the engine release engine/ is pinned to (the tag v0.1.0, engine/CHANGELOG.md): the configure stops when they differ
-set(RAC_GAME_ENGINE_VERSION 0.1.0)
+# the engine release engine/ is pinned to (the tag v0.1.9, engine/CHANGELOG.md): the configure stops when they differ
+set(RAC_GAME_ENGINE_VERSION 0.1.9)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
 set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 collision moby formats ui sound)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)

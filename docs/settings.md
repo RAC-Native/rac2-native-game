@@ -65,8 +65,12 @@ Run with a disposable profile for the assignment and reset checks.
 The existing menu-frame hook receives four data addresses from the recompiler for each image. These locate the
 loaded string table, label metrics, texture descriptors and texture bank. No new game function is intercepted.
 The game thread publishes the selected page and labels. The host presents one complete picture.
-The GS stage reads the scene the game uploads to block `0x1e80` before the dimming pass. The menu
-uses this frozen scene at the edges and through the translucent list. It keeps the selected row opaque.
+Once the first page is ready, the GS waits for the paused scene upload and the dimming strips that follow it.
+The drawing thread reads the visible output at its rendered size once per opening.
+The menu uses this frozen image at the edges and through the translucent list.
+The selected row stays opaque. In classic mode the game draws its own menu and
+the renderer preserves the full-resolution back buffer on a matching upload. See
+[paused frames](../engine/docs/gs-paused-frames.md).
 The font and controller symbols come from the loaded game. The line icons are drawn by the port.
 The slot pages use four HD cards. The game supplies its summary records at `0x139410` and active slot
 at `0x1a7c08`. The planet preview widget supplies a 256 × 128 indexed image as each planet is visited.

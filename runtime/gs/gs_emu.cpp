@@ -110,6 +110,14 @@ Gs& gs_global() {
     return gs;
 }
 
+// The first dimming pass can precede the actual pause picture. Wait
+// for the tiled 24-bit upload of the back buffer in this frame.
+bool Gs::menu_background_uploaded() const {
+    for (const auto& upload : sq_uploads_)
+        if (upload.first == 0x1e80 && upload.area >= 512 * 416) return true;
+    return false;
+}
+
 static MenuObserver menu_observer = nullptr;
 void set_menu_observer(MenuObserver observer) { menu_observer = observer; }
 
