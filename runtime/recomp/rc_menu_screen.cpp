@@ -24,7 +24,7 @@ int lifetime = 0;
 uint32_t generation = 0;
 // The page is the game's own, or a list in its panel (game thread only).
 bool native = false;
-int linger = 0;
+int linger = 0, capture = 0; // ticks
 std::shared_ptr<const MenuView> list_view;
 std::string traced;
 
@@ -84,7 +84,7 @@ void menu_begin() {
         // Gameplay uses the same GS targets. Finish parsing its queued
         // packets before the menu observer can consume them.
         gpu_drain();
-        if (!lifetime) ++generation;
+        if (!lifetime) ++generation, capture = 0;
         menu_active.store(true);
         native = false;
         linger = 0;
@@ -115,7 +115,12 @@ void menu_native(const MenuView* list, const std::string& trace) {
     else if (!trace.empty() && trace != traced) std::fprintf(stderr, "[menu] %s\n", (traced = trace).c_str());
 }
 bool menu_is_native() { return lifetime && native; }
-bool menu_shown() { return lifetime != 0; }
+bool menu_capture() {
+    if (native || menu_scene_get(generation)) return true;
+    menu_begin();
+    if (!capture) menu_scene_request.store(generation);
+    return ++capture > 12; // (no upload of the background: go on without it)
+}
 void menu_keep() {
     if (lifetime) lifetime = 4;
 }

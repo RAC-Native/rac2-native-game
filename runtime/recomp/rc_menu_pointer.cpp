@@ -1288,7 +1288,6 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     // The pause menu's first page is the game's own, and its lists are drawn
     // in the game's panel (rc_menu_list): their packets reach the GS. Every
     // other page is a full picture, which consumes them.
-    static uint32_t pause_state = 0;
     const bool ready = phase == 4 && s.focused && r32(state + kEntered) && !r32(state + kPageNext);
     if (!ready || s.page != g_page) {
         desktop = {};
@@ -1300,13 +1299,9 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         if (!menu_hd()) return;
         if (!ready) {
             // Take over from the first transition tick, before any widget has
-            // focus, so that the page never shows in the presentation it does
-            // not have. A list stays until the picture after it is there.
-            if (phase == 4 && s.focused) locate();
-            if (s.part == kPause) menu_native(nullptr);
-            else if (phase == 4 && s.focused && present_list(s)) g_menu.clear();
-            else if (menu_is_native() && (list_active || phase != 4 || !s.focused)) menu_keep();
-            else if (!menu_shown() && state == pause_state) menu_native(nullptr);
+            // focus. Between two pages keep what is up: a list, or a full
+            // picture, stays until the page after it is ready.
+            if (menu_is_native()) menu_keep();
             else menu_begin();
             g_full = !menu_is_native();
             return;
@@ -1332,12 +1327,12 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     if (reference.step(s, p, c, snd)) return;
     if (!menu_hd()) add_items(s);
     else if (s.part == kPause) {
-        pause_state = state;
         add_items(s);
         std::string trace;
         if (const int row = chosen(s).index; log_on())
             trace = " / " + menu_translate("Pause") + " #" + std::to_string(row) + " " + menu_string_at(r32(s.at + 0x218 + 0x48 * row + 0x40));
-        menu_native(nullptr, trace);
+        // The scene without a menu is there only before the first page.
+        if (menu_capture()) menu_native(nullptr, trace);
     } else if (!present_list(s) && !present(s)) {
         menu_keep();
         g_full = !menu_is_native();

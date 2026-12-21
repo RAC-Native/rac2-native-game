@@ -144,7 +144,8 @@ void menu_begin();
 // reach the GS. `trace` is what the pointer log says of a page without a view.
 void menu_native(const MenuView* list, const std::string& trace = {});
 bool menu_is_native();
-bool menu_shown();
+// Keep the scene alone until its picture is back. False while it is due.
+bool menu_capture();
 void menu_keep();
 void menu_publish(MenuView view);
 void menu_hide();
