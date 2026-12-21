@@ -656,6 +656,7 @@ const char* lock_why_not() {
     if (lbu(HERO_BUSY) != 0 || lw(STATE_GROUP) == 0x14 || lw(HERO_RATCHET) == 0) return "the hero is held";
     const int st = lw(STATE);
     if (st == 0x6f || st == 0x31 || st == 0x1c || st == 0x8c || st == 1 || st == 0x1d) return "the hero's state";
+    if (st >= 0x61 && st <= 0x64) return "the arrival";  // (out of his ship, 0x61 to 0x64: the strafe held it open, no shot nor other weapon till he moved)
     if (lw(FIRST_PERSON) != 0) return "the first-person aim";
     if (!own_up() && hero_view().vec_20.z < 0.95f) return "not upright";
     return nullptr;
