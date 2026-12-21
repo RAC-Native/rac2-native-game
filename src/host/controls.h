@@ -65,6 +65,7 @@ struct Bindings {
     std::array<std::vector<HostInput>, kControlCount> map;
     float mouse_sensitivity = 1.0f;  // 1.0: 20 pixels in a game frame (1/60 s) tilt the stick fully
     bool mouse_look = true;          // a click in the window captures the cursor for the mouse's stick bindings
+    bool menu_mouse = true;          // the mouse's pointer in the menus (host/menu_mouse.h); false: the menus by pad and keyboard only
     bool mouse_direct = true;        // the mouse's movement on the right stick turns the follow camera by its angle (game/mouse_look.h); false: a stick
     bool invert_look_y = false;      // the right stick's up / down swapped, whatever drives it (pad, mouse, keys)
     // Key sensitivity: how far the keys (and mouse buttons) bound to a stick push it, per stick (kStickLeft: movement,

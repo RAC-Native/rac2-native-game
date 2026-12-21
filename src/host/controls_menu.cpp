@@ -25,7 +25,8 @@ constexpr int kMouseModeRow = kMouseLookRow + 1;   // Direct, Stick (game/mouse_
 constexpr int kSensitivityRow = kMouseModeRow + 1;
 constexpr int kKeyMoveRow = kSensitivityRow + 1;    // Key sensitivity: the left stick's keys (movement)
 constexpr int kKeyCameraRow = kKeyMoveRow + 1;     // the right stick's (the camera)
-constexpr int kResetRow = kKeyCameraRow + 1;
+constexpr int kMenuMouseRow = kKeyCameraRow + 1;  // the mouse's pointer in the menus (host/menu_mouse.h)
+constexpr int kResetRow = kMenuMouseRow + 1;
 constexpr int kRows = kResetRow + 1;
 // the control style's rows (rac::control's, from here on by its Row), shown after Controller
 constexpr int kStyleRow = kRows;
@@ -228,6 +229,9 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
         const int k = key_step_index(s.bindings.key_sensitivity[key_stick(i)]);
         std::snprintf(b, sizeof b, "x%d.%d0", k / 10, k % 10);
         value = b;
+    } else if (i == kMenuMouseRow) {
+        name = "Mouse in Menus";
+        value = s.bindings.menu_mouse ? "On" : "Off";
     } else if (i == kResetRow) {
         name = "Reset to Defaults";
         value = pad ? "Gamepad" : "Keyboard / Mouse";
@@ -248,6 +252,7 @@ void ControlsMenu::step_fn(void* self, int i, int dir) {
     else if (i == kDeviceRow) s.device = s.device == Device::kPad ? Device::kKeyboardMouse : Device::kPad;
     else if (i == kInvertRow) s.bindings.invert_look_y = !s.bindings.invert_look_y;
     else if (i == kMouseLookRow) s.bindings.mouse_look = !s.bindings.mouse_look;
+    else if (i == kMenuMouseRow) s.bindings.menu_mouse = !s.bindings.menu_mouse;
     else if (i == kMouseModeRow) s.bindings.mouse_direct = !s.bindings.mouse_direct;
     else if (i == kSensitivityRow) {
         const int k = sensitivity_index(s.bindings.mouse_sensitivity);
@@ -286,6 +291,9 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
             changed = true;
         } else if (st.row == kMouseLookRow) {
             bindings_.mouse_look = !bindings_.mouse_look;
+            changed = true;
+        } else if (st.row == kMenuMouseRow) {
+            bindings_.menu_mouse = !bindings_.menu_mouse;
             changed = true;
         } else if (st.row == kMouseModeRow) {
             bindings_.mouse_direct = !bindings_.mouse_direct;

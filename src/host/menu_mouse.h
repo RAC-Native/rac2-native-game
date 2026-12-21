@@ -25,14 +25,15 @@ public:
     bool takes() const { return open_ && !rebinding_; }  // its clicks and its wheel (a rebinding on the Controls page takes them all)
 
     // Once a frame, before the devices are read. `free`: nothing else has the mouse (the debug tools). `captured`: Mouse
-    // Look has it now. `look`: Mouse Look may take it in play. Returns whether it is to be captured from now.
-    bool frame(SDL_Window* window, bool free, bool captured, bool look, bool rebinding, float picture_aspect, float view_aspect) {
+    // Look has it now. `look`: Mouse Look may take it in play. `on`: Mouse in Menus (off: no menu is the mouse's). Returns whether it is to be captured from now.
+    bool frame(SDL_Window* window, bool on, bool free, bool captured, bool look, bool rebinding, float picture_aspect, float view_aspect) {
         const bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
         const bool was = open_;
-        open_ = free && rc::menu_pointer_open();
+        rac::ui::Pointer& p = rc::menu_pointer_state();
+        p.set_enabled(on);
+        open_ = on && free && rc::menu_pointer_open();
         rebinding_ = rebinding;
         if (open_ && !was) resume_ = captured;
-        rac::ui::Pointer& p = rc::menu_pointer_state();
         p.set_active(open_);
         if (open_) {
             int w = 0, h = 0;
