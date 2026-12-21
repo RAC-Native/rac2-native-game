@@ -34,6 +34,8 @@ Use the arrows or D-pad to change the selection, Enter or Cross to confirm and E
 - The host frees the mouse while `menu_pointer_open()` (a menu ran in the last 250 ms) and takes it again when the menu closes, if
   Mouse Look had it or if it was clicked there. Left, right and the wheel are then the pointer's, not their bindings;
   during a rebinding they are the rebinding's. The other mouse buttons keep their bindings.
+- PC Controls > **Mouse in Menus** (On; `menu_mouse` in `controls.txt`) turns all of it off: no pointer shows, and the mouse keeps
+  its capture and its bindings in the menus, as before.
 
 HD pad navigation writes the selected cell and consumes the corresponding directional input. The [HD page inventory](native-menus.md) lists the routes and their input owners.
 

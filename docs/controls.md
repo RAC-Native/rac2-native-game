@@ -102,6 +102,7 @@ rac1-native's, so a file can be copied between the two:
 ```
 mouse_sensitivity = 1
 mouse_look = 1
+menu_mouse = 1
 mouse_mode = direct
 invert_look_y = 0
 key_sensitivity_left_stick = 1

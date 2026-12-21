@@ -1112,7 +1112,7 @@ int run(const Options& opt) {
                     static bool rebinding = false;
                     {  // (a menu of the game's open: the mouse is its pointer, not captured; docs/menu-mouse.md)
                         const bool look = controls_menu.bindings().mouse_look && controls::uses_mouse_axes(controls_menu.bindings());
-                        const bool take = menu_mouse.frame(window, !tools && !ImGui::GetIO().WantCaptureMouse, input.captured, look, rebinding, aspect, view_aspect);
+                        const bool take = menu_mouse.frame(window, controls_menu.bindings().menu_mouse, !tools && !ImGui::GetIO().WantCaptureMouse, input.captured, look, rebinding, aspect, view_aspect);
                         if (take && !input.captured) input.swallow_click = true;
                         input.capture(window, take);
                     }

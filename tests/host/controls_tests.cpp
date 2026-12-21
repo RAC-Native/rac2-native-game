@@ -312,6 +312,15 @@ int main() {
         b.mouse_direct = false;
         CHECK(!bindings_from_text(bindings_to_text(b)).mouse_direct && bindings_from_text("").mouse_direct);
     }
+    // Mouse in Menus: On unless the file says, kept, On again with the keyboard and mouse's defaults
+    {
+        Bindings b = bindings_from_text("menu_mouse = 0\n");
+        CHECK(bindings_from_text("").menu_mouse && !b.menu_mouse && !bindings_from_text(bindings_to_text(b)).menu_mouse);
+        reset_device(b, Device::kPad);
+        CHECK(!b.menu_mouse);
+        reset_device(b, Device::kKeyboardMouse);
+        CHECK(b.menu_mouse);
+    }
     std::printf(g_fail == 0 ? "controls tests: ok\n" : "controls tests: %d failed\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -113,6 +113,7 @@ constexpr Words labels[] = {
     {"Invert Look", "Inverser la vue", "Blick umkehren", "Invertir vista", "Inverti visuale"},
     {"Mouse Look", "Vue à la souris", "Mausblick", "Vista con ratón", "Visuale con mouse"},
     {"Mouse Mode", "Mode souris", "Mausmodus", "Modo del ratón", "Modalità mouse"},
+    {"Mouse in Menus", "Souris dans les menus", "Maus in Menüs", "Ratón en menús", "Mouse nei menu"},
     {"Direct", "Direct", "Direkt", "Directo", "Diretto"},
     {"Mouse Sensitivity", "Sensibilité souris", "Mausempfindlichkeit", "Sensibilidad", "Sensibilità mouse"},
     {"Key Movement", "Touches de mouvement", "Bewegungstasten", "Teclas de movimiento", "Tasti movimento"},
@@ -231,6 +232,7 @@ constexpr Hint details[] = {
     {"Mouse Look", {"Move the camera with the mouse.", "Caméra à la souris.", "Kamera mit der Maus bewegen.", "Mueve la cámara con el ratón.", "Muovi la telecamera con il mouse."}},
     {"Mouse Mode", {"Direct motion or stick emulation.", "Mouvement direct ou stick.", "Direkt oder Stick simulieren.", "Directo o emulación de stick.", "Movimento diretto o levetta."}},
     {"Mouse Sensitivity", {"Adjust the mouse speed.", "Vitesse de la souris.", "Tempo der Maus.", "Velocidad del ratón.", "Velocità del mouse."}},
+    {"Mouse in Menus", {"Use the mouse in the menus.", "Utilise la souris dans les menus.", "Menüs mit der Maus bedienen.", "Usa el ratón en los menús.", "Usa il mouse nei menu."}},
     {"Key Movement", {"Movement speed with keys.", "Vitesse de marche au clavier.", "Tempo mit Bewegungstasten.", "Velocidad con las teclas.", "Velocità di movimento con i tasti."}},
     {"Key Camera", {"Camera speed with keys.", "Vitesse de caméra au clavier.", "Tempo mit Kameratasten.", "Velocidad de cámara con teclas.", "Velocità telecamera con i tasti."}},
 };
