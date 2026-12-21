@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 
-def check(log, pictures, slots=False, lock_on=False):
+def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=False, desktop=False):
     # The game's strings are bytes in its font. Compare the same labels on
     # either side of an action, without depending on the selected language.
     states = {}
@@ -32,6 +32,67 @@ def check(log, pictures, slots=False, lock_on=False):
         if not ok:
             raise ValueError(message)
 
+    if opening:
+        require(pictures, "Opening check requires --pictures")
+        pause, weapons = at(3620), at(3650)
+        require(pause[0] != weapons[0] and at(3730) == pause, "Expected Pause, Weapons, Pause")
+        # The first frozen scene precedes the first HD page by one frame.
+        # The GS must stay identical even as the foreground page changes.
+        scene = (pictures / "picture_3606.ppm").read_bytes()
+        require(scene.startswith(b"P6") and len(scene) > 640 * 480 * 3, "Missing gameplay picture")
+        for t in range(3606, 3752):
+            require((pictures / f"picture_{t}.ppm").read_bytes() == scene, f"GS changed under the menu at {t}")
+            require((pictures / f"menu_{t}.ppm").exists() == (t >= 3607), f"Unexpected HD visibility at {t}")
+        require((pictures / "menu_3620.ppm").read_bytes() != (pictures / "menu_3650.ppm").read_bytes(),
+                "Weapons did not change the HD picture")
+        require((pictures / "picture_3760.ppm").exists() and not (pictures / "menu_3760.ppm").exists(),
+                "Start did not release the screen")
+        print("Opening, frozen GS scene, page transition and resume checks passed")
+        return
+
+    if inventory:
+        samples = (3700, 3800, 4000, 4200, 4700, 5000, 5400, 5700, 6100, 6300,
+                   6700, 6900, 7600, 7800, 8300, 8400, 9000, 9700, 9900)
+        pause = at(3700)[0]
+        for t, index in ((4400, 0), (5200, 1), (5800, 2), (6400, 3), (8000, 4), (9300, 6)):
+            require(at(t)[:2] == (pause, index), f"Back lost the pause row at {t}")
+        for t, index in ((3800, 0), (4000, 1), (4200, 5), (4700, 0), (5000, 6),
+                         (5400, 0), (5700, 1), (6100, 11), (6300, 13)):
+            require(at(t)[1] == index, f"Unexpected inventory selection at {t}")
+        require(len({at(t)[0] for t in (3700, 3800, 4700, 5400, 6100, 6700, 6900,
+                                         7600, 8300, 8400, 9000, 9700, 9900)}) == 13,
+                "Missing inventory, help, extra or map page")
+        require(at(7800)[:2] == (at(6700)[0], 1), "Help Log did not restore its parent selection")
+        require(frame >= 10000, "Map test did not finish")
+        if pictures:
+            for t in samples:
+                picture = pictures / f"menu_{t}.ppm"
+                require(picture.is_file(), f"Missing HD picture at {t}")
+                with picture.open("rb") as stream:
+                    require(stream.readline().strip() == b"P6", "Expected an RGB picture")
+                    width, height = map(int, stream.readline().split())
+                    require(stream.readline().strip() == b"255", "Expected 8-bit channels")
+                    rgb = stream.read()
+                require(len(rgb) == width * height * 3, f"Truncated HD picture at {t}")
+                # All HD pages share a bright frame at the top and the key strip below.
+                for y0, y1 in ((22, 86), (465, 507)):
+                    band = rgb[width * (height * y0 // 540) * 3:width * (height * y1 // 540) * 3]
+                    require(sum(g > 150 and b > 185 for g, b in zip(band[1::3], band[2::3])) > width // 3,
+                            f"Missing HD frame in rows {y0}..{y1} at {t}")
+            require(not (pictures / "menu_9500.ppm").exists(), "HD page did not close on Start")
+        print("Inventory, Help Log, extras, map and mission checks passed")
+        return
+
+    if desktop:
+        row, question = at(730), at(810)
+        require(row[1] == 3 and question[:2] == row[:2] and row != question, "Exit did not ask for confirmation")
+        require(at(870) == row and at(930) == question, "Cancel did not restore the title row or reset the choice")
+        require(at(1000) != question, "Right did not change the answer")
+        chosen = re.findall(rb"vsync (\d+): Exit to Desktop chosen", log.read_bytes())
+        require(len(chosen) == 1 and 1050 <= int(chosen[0]) <= 1056, "Exit without a fresh confirmation")
+        print("Desktop exit, cancellation and confirmation checks passed")
+        return
+
     if lock_on:
         # The last binding precedes Reset. Removing Lock-On in Modern
         # must neither hide Previous Weapon nor leave a blank row.
@@ -55,8 +116,16 @@ def check(log, pictures, slots=False, lock_on=False):
         require(at(6900)[1:] == (1, empty[2]), "Second slot should still be empty")
         require(at(7100)[:2] == (at(4000)[0], 1), "Back did not return to Load")
         if pictures:
-            for t in (4300, 4800, 5300, 5500, 5800, 6700, 6900, 7100):
+            for t in (4300, 4800, 5300, 5500, 5600, 5800, 6700, 6900, 7100):
                 require((pictures / f"menu_{t}.ppm").is_file(), f"Missing HD picture at {t}")
+            def answers(t):
+                with (pictures / f"menu_{t}.ppm").open("rb") as stream:
+                    require(stream.readline().strip() == b"P6", "Invalid HD picture")
+                    width, height = map(int, stream.readline().split())
+                    stream.readline()
+                    rgb = stream.read()
+                    return rgb[(height * 465 // 540) * width * 3:(height * 507 // 540) * width * 3]
+            require(answers(5500) != answers(5600), "Left did not change the overwrite answer")
         print("Save, overwrite cancellation, load list and back checks passed")
         return
 
@@ -92,5 +161,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--lock-on", action="store_true", help="check pad_hd_lock_on.txt instead")
     mode.add_argument("--slots", action="store_true", help="check pad_hd_slots.txt instead")
+    mode.add_argument("--desktop", action="store_true", help="check pad_hd_exit.txt instead")
+    mode.add_argument("--inventory", action="store_true", help="check pad_hd_inventory.txt instead")
+    mode.add_argument("--opening", action="store_true", help="check the 640x480 MRP pad_hd_opening.txt run")
     args = parser.parse_args()
-    check(args.log, args.pictures, args.slots, args.lock_on)
+    check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening, args.desktop)
