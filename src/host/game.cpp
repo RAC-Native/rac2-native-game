@@ -319,7 +319,7 @@ void GameThread::run() {
     std::vector<std::uint32_t> pic;
     int w = 0, h = 0;
     while (!stop_) {
-        if (paused_ && steps_ == 0) {  // (the debug tools: held between two vsyncs)
+        if ((paused_ || held_) && steps_ == 0) {  // (the debug tools, Pause on Focus Loss: held between two vsyncs)
             RAC_PROF_ZONE(kGamePacing);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             next = clock::now();

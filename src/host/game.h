@@ -70,6 +70,9 @@ public:
     bool exited() const { return exited_.load(); }
 
     // (the debug tools) the game held between two vsyncs, one vsync run while held, the pacing off (as fast as it goes)
+    // Pause on Focus Loss (main.cpp: rac::ui::FocusHold): held between two vsyncs as the debug tools' pause, apart from it
+    void set_held(bool on) { held_.store(on); }
+    bool held() const { return held_.load(); }
     void set_paused(bool on) { paused_.store(on); }
     bool paused() const { return paused_.load(); }
     void step() { steps_.fetch_add(1); }
@@ -112,6 +115,7 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false}, exited_{false};
     std::atomic<bool> paused_{false}, unpaced_{false};
+    std::atomic<bool> held_{false};
     std::atomic<int> steps_{0};
     std::atomic<float> speed_{1.0f}, player_speed_{1.0f}, pace_speed_{1.0f};
     std::mutex tick_m_;
