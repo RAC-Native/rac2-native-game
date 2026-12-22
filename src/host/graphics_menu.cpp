@@ -128,7 +128,7 @@ const Option kGraphics[] = {
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
-// Audio & Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
+// Audio and Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
 // disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
 const Option kLanguage[] = {
     {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},

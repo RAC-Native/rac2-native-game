@@ -45,7 +45,7 @@ Addresses below identify static page records in level 01 of SCUS-97268 v1.01. Ot
 | Monsterpedia and Ship help | 2846e0, 286f98 | Game text and preview widgets |
 | Help Log and Controls | 2848d0, 287b78 | Extended reference lists using acquired messages and current bindings |
 | Moves, weapon and gadget guides | 2853e0, 286ba8, 286da8 | Game previews and descriptions. HD shows an empty message until the first hand tool is acquired |
-| Options and original children | 2856e0, 2852b0, 286a78, 287120, 2874b0, 287a48 | Grouped Display, Graphics, Controls, Audio & Language, Gameplay and exit actions. Port sections are created at runtime |
+| Options and original children | 2856e0, 2852b0, 286a78, 287120, 2874b0, 287a48 | Grouped Display, Graphics, Controls, Audio and Language, Gameplay and exit actions. Port sections are created at runtime |
 | Save, Load, overwrite | 287688, 2877b8, 2884c0 | Four blue rows, planet thumbnails and explicit confirmation and localized progress notices |
 | Alternate entry, title and option branches | 2830a8, 2831d8, 283308, 283438, 287250, 287380, 28a750 | Extended lists on the title and both Options routes |
 | Additional load, new-game and card prompts | 28aa08, 28ab38, 28ad58, 28ae88, 28b008 | Same slot and question adapters |

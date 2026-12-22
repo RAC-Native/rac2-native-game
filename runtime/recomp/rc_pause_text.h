@@ -24,7 +24,7 @@ constexpr Words labels[] = {
     {"Pad, aim and buttons", "Manette et visée", "Controller und Tasten", "Mando y botones", "Gamepad, mira e tasti"},
     {"Open a save", "Charger une partie", "Spielstand öffnen", "Abrir partida", "Apri un salvataggio"},
     {"Save progress", "Sauvegarder la partie", "Spielstand sichern", "Guardar progreso", "Salva i progressi"},
-    {"Audio & Language", "Audio et langue", "Audio und Sprache", "Audio e idioma", "Audio e lingua"},
+    {"Audio and Language", "Audio et langue", "Audio und Sprache", "Audio e idioma", "Audio e lingua"},
     {"Sound and subtitles", "Son et sous-titres", "Ton und Untertitel", "Sonido y subtítulos", "Suono e sottotitoli"},
     {"Adjust sound, languages and subtitles.", "Règle le son, les langues et les sous-titres.", "Ton, Sprache und Untertitel einstellen.", "Ajusta sonido, idiomas y subtítulos.", "Regola audio, lingue e sottotitoli."},
     {"Music volume", "Volume musique", "Musiklautstärke", "Volumen de música", "Volume musica"},
@@ -244,7 +244,7 @@ constexpr Hint details[] = {
 
 std::string tr(const std::string& s) {
     if (s == "PC Controls") return tr("Controls");
-    if (s == "Language") return tr("Audio & Language");
+    if (s == "Language") return tr("Audio and Language");
     if (s == "Advanced") return tr("Gameplay");
     for (auto& row : labels)
         if (row[0] == s) return row[language()];

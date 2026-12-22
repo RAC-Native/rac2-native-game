@@ -23,7 +23,7 @@ Classic mode keeps the game's panels and draws the same sections with its labels
 
 ## Where settings live
 
-The title and pause share **Controls, Display, Graphics, Audio & Language, Gameplay** as sibling
+The title and pause share **Controls, Display, Graphics, Audio and Language, Gameplay** as sibling
 categories, in that order. Pause starts with Save and Load and ends with Quit Game and Exit to Desktop.
 The title has Exit to Desktop. HD shows the entire index. The classic list scrolls over the same entries.
 
@@ -32,7 +32,7 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
-| Audio & Language | Music, effects, Mono/Stereo, text, voice, subtitles |
+| Audio and Language | Music, effects, Mono/Stereo, text, voice, subtitles |
 | Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
@@ -63,7 +63,7 @@ Run with a disposable profile for the assignment and reset checks.
 7. Switch HD Menus off and on without leaving Display. Return to the same entry after opening a page. In HD,
    change HUD width and resize through 4:3, 16:9, 21:9 and 32:9. Check pointer targets, wrap, long German help
    and the legends on links, settings, bindings and confirmations. Repeat the navigation in classic mode.
-8. Open Camera from Controls, change one axis and return to Camera with Triangle. Under Audio & Language
+8. Open Camera from Controls, change one axis and return to Camera with Triangle. Under Audio and Language
    adjust both volumes, stereo and subtitles. Under Gameplay change Quick Select pause and both help switches.
    Check the same values on re-entry and on a save reload. Cancel Quit.
 9. With a disposable card, save to an empty slot. Reopen it and cancel overwrite with Triangle. Open Load
@@ -119,9 +119,9 @@ Repeat the same setup with the following short tours. Each one needs its own emp
 
 | Pad script | Frames | What to check |
 | --- | --- | --- |
-| [Title](../tools/test/pad_hd_front.txt) | 3,200 | Controller, Camera, Graphics, Audio & Language, Gameplay and Exit. Return to the title on Options |
+| [Title](../tools/test/pad_hd_front.txt) | 3,200 | Controller, Camera, Graphics, Audio and Language, Gameplay and Exit. Return to the title on Options |
 | [Assignments](../tools/test/pad_hd_device.txt) | 2,350 | Select a binding, listen for a button, cancel and return |
-| [Pause settings](../tools/test/pad_hd_tour.txt) | 8,160 | Visit all three styles, Camera, Graphics, Audio & Language and Gameplay. Cancel Quit and Exit |
+| [Pause settings](../tools/test/pad_hd_tour.txt) | 8,160 | Visit all three styles, Camera, Graphics, Audio and Language and Gameplay. Cancel Quit and Exit |
 | [Help](../tools/test/pad_hd_help.txt) | 6,300 | Open Controls, Moves, Weapons and Gadgets. Each returns to the same entry in Help |
 | [Inventory](../tools/test/pad_hd_inventory.txt) | 10,100 | Follow the [page inventory](native-menus.md) including the map and mission screen |
 
