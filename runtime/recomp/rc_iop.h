@@ -8,8 +8,11 @@
 #ifndef RAC2_RUNTIME_RECOMP_RC_IOP_H
 #define RAC2_RUNTIME_RECOMP_RC_IOP_H
 
+namespace rac::io {
+class IsoImage;
+}
 namespace rac2::formats {
-class Iso;
+using Iso = rac::io::IsoImage;  // (formats/iso9660.h)
 }
 
 namespace rac2::rc {
