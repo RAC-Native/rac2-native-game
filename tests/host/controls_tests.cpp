@@ -11,6 +11,7 @@
 #include <cfenv>
 #include <random>
 #include <tuple>
+#include <vector>
 
 using namespace rac2::host::controls;
 
@@ -51,7 +52,36 @@ HostState keys(std::initializer_list<int> codes) {
 }
 }  // namespace
 
+// LockTap: L2's key tapped, then pressed again within kGapMs and held, gives L2 + R2; slow presses and other styles do not
+void lock_tap_checks() {
+    Bindings b = default_bindings();
+    const auto l2_key = [&]() { for (const HostInput& in : b.map[static_cast<int>(PadControl::kL2)]) if (in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton) return in; return HostInput{}; }();
+    CHECK(l2_key.kind != InputKind::kNone);
+    const std::uint16_t both = control_info(PadControl::kL2).bit | control_info(PadControl::kR2).bit;
+    const auto run = [&](const std::vector<std::pair<bool, int>>& steps, rac::control::Style style) {  // (held, frames of 16 ms)
+        LockTap t;
+        PadOutput o;
+        for (const auto& [down, frames] : steps)
+            for (int f = 0; f < frames; ++f) {
+                HostState s;
+                if (l2_key.kind == InputKind::kKey) s.keys[l2_key.code] = down;
+                else s.mouse_buttons[l2_key.code] = down;
+                o = compute(b, s, false, style);
+                t.frame(b, s, 16.0, style, o);
+            }
+        return (o.held & both) == both;
+    };
+    using St = rac::control::Style;
+    CHECK(run({{true, 5}, {false, 5}, {true, 20}}, St::kThirdPerson));    // tap, gap, hold: locks on
+    CHECK(!run({{true, 5}, {false, 5}, {true, 20}, {false, 2}}, St::kThirdPerson));  // let go: no more
+    CHECK(!run({{true, 30}, {false, 5}, {true, 20}}, St::kThirdPerson));  // a long first press is no tap
+    CHECK(!run({{true, 5}, {false, 30}, {true, 20}}, St::kThirdPerson));  // too long a gap
+    CHECK(!run({{true, 40}}, St::kThirdPerson));                          // a plain hold: L2 only
+    CHECK(!run({{true, 5}, {false, 5}, {true, 20}}, St::kModern));         // not in Modern
+}
+
 int main() {
+    lock_tap_checks();
     Bindings b = default_bindings();
     CHECK(b.key_sensitivity[kStickLeft] == 1.0f && b.key_sensitivity[kStickRight] == 1.0f);
 
