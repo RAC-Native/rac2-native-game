@@ -825,8 +825,6 @@ std::string menu_desktop_warning() { return glyphs(page_help(Exit)); }
 
 bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v) {
     if (!redesigned()) return false;
-    constexpr Icon page_icons[] = {Icon::Display, Icon::Cube, Icon::Pad, Icon::Speaker, Icon::Sliders, Icon::Exit};
-    constexpr Icon group_icons[] = {Icon::Pad, Icon::Modern, Icon::Camera, Icon::Buttons, Icon::Mouse, Icon::Pulse};
     if (ours(state)) {
         g_pause.refresh();
         v.front = g_title_pages;
@@ -837,13 +835,13 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
             v.title = menu_translate(section_name(g_pause.section));
         }
         v.selected = g_sels[g_cur];
-        v.top = g_tops[g_cur];
         v.tabs = g_pause.tabs();
         if (v.tabs) {
             v.style = g_pause.lines.front().active_tab;
             for (const auto& name : g_pause.lines.front().tabs) v.style_names.push_back(glyphs(name));
         }
         v.confirm = g_pause.armed;
+        v.listening = g_pause.lines[v.selected].listening;
         v.help = glyphs(g_pause.lines[v.selected].help);
         if (v.tabs && g_pause.lines.size() == 1) {
             // Third Person has no sliders. Show the player's own bindings as a reference.
@@ -852,33 +850,17 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
             for (const auto& b : bindings) {
                 if (b.name == "Device" || b.name == "Left Stick" || b.name == "Right Stick" || b.name == "Cross" || b.name == "Circle" ||
                     b.name == "Square" || b.name == "Triangle")
-                    v.guide.push_back({menu_translate(b.name), menu_translate(b.value), b.name.ends_with("Stick") ? Icon::Stick : Icon::Buttons});
+                    v.guide.push_back({menu_translate(b.name), menu_translate(b.value)});
             }
             v.help = menu_translate("Use L1 and R1 to switch control styles.");
         }
         for (auto& l : g_pause.lines) {
-            Icon icon = page_icons[g_cur];
-            if (g_cur == Controls) icon = group_icons[g_pause.child() ? int(g_pause.section) : l.index];
             std::string value = l.value;
             if (l.action == Action::Open) {
                 constexpr const char* notes[] = {"Gamepad", "Style and aim", "Axes and rotation speed", "Device", "Mouse settings", "Rumble strength"};
                 value = tr(notes[l.index]);
             }
-            if (l.action == Action::Reset) icon = Icon::Load;
-            if (l.action == Action::Bind) {
-                icon = l.name == tr("D-pad")                                       ? Icon::Dpad
-                       : l.name == tr("Left Stick") || l.name == tr("Right Stick") ? Icon::Stick
-                       : l.name == tr("Next Weapon")                               ? Icon::Next
-                       : l.name == tr("Previous Weapon")                           ? Icon::Previous
-                       : l.name == tr("Lock-On (L2 + R2)")                         ? Icon::Aim
-                                                                                   : Icon::Key;
-            }
-            if (g_pause.tabs() && l.action != Action::Tab) icon = Icon::Aim;
-            if (l.name == tr("HUD") || l.name == tr("Aspect Ratio")) icon = Icon::Expand;
-            if (l.name == tr("Field of View")) icon = Icon::Eye;
-            if (g_cur == Language && (l.setting == Setting::Subtitles || l.source == g_page)) icon = Icon::Globe;
-            if (l.name == tr("Voice")) icon = Icon::Speaker;
-            v.lines.push_back({glyphs(l.name), glyphs(value), icon, l.action});
+            v.lines.push_back({glyphs(l.name), glyphs(value), l.action});
         }
         v.count = int(v.lines.size());
         return true;
@@ -899,13 +881,13 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
         if (name.empty()) return false;
         if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
             const int p = int(id - kTextEntry) / 2;
-            v.lines.push_back({name, menu_translate(notes[p]), page_icons[p]});
+            v.lines.push_back({name, menu_translate(notes[p])});
         } else if (id == 0x2d94)
-            v.lines.push_back({name, menu_translate("Save progress"), Icon::Save});
+            v.lines.push_back({name, menu_translate("Save progress")});
         else if (id == 0x2d95)
-            v.lines.push_back({name, menu_translate("Open a save"), Icon::Load});
+            v.lines.push_back({name, menu_translate("Open a save")});
         else
-            v.lines.push_back({name, menu_translate("Return to title"), Icon::Exit});
+            v.lines.push_back({name, menu_translate("Return to title")});
         if (v.selected == i) v.help = menu_label(v.front ? id + 1 : g_list.entry_help[i]);
     }
     return true;
@@ -930,7 +912,7 @@ bool menu_rows(uint32_t state, std::vector<MenuRowBox>& out, int& selected) {
     if (!ours(state)) return false;
     const int top = g_tops[g_cur];
     selected = g_sels[g_cur];
-    if (menu_hd()) return true; // MenuLayout supplies the HD targets.
+    if (menu_hd()) return true; // ListLayout supplies the extended targets.
     if (!redesigned()) {
         constexpr float ys[kPageRows] = {120.0f, 155.0f, 190.0f, 225.0f};
         for (int i = 0; i < std::min(kPageRows, selectable(g_page) - top); ++i) out.push_back({top + i, {76.0f, ys[i] - 8.0f, 360.0f, 32.0f}, 0});
