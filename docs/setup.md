@@ -156,6 +156,15 @@ On a machine with two GPUs (a laptop's integrated one and a discrete or external
 Options > Display > GPU chooses another, from the next start; `RAC2_GPU=<part of its name>` (`RAC2_GPU=890m`,
 `RAC2_GPU=4070`) does it for one run. The log's `[gpu]` lines say which card was used and why (docs/graphics.md "GPU").
 
+## Your saves
+
+The memory card is a folder, as in rac1-native and rac3-native: `~/.local/share/rac2-native/memcard`
+(`%APPDATA%\rac2-native\memcard` on Windows, `~/Library/Application Support/rac2-native/memcard` on macOS). The
+game's own folder on it is `BASCUS-97268RATCHET`. Every save is written beside the old one and renamed over it.
+Releases before the engine's memory card kept the saves in the game folder's `saves/mc0`: the first run copies them
+to the card (when the card has no `BASCUS-97268RATCHET` yet) and leaves the old folder as it was. `RAC2_SAVE_DIR`
+(the card is then `$RAC2_SAVE_DIR/mc0`) or `RAC2_MEMCARD_DIR` (the card itself) choose another place.
+
 ## Ratchet & Clank 1's saves
 
 Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds
