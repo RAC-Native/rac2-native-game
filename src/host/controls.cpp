@@ -288,6 +288,7 @@ std::string bindings_to_text(const Bindings& b) {
     std::snprintf(buf, sizeof buf, "%g", static_cast<double>(b.mouse_sensitivity));
     o << "mouse_sensitivity = " << buf << "\n";
     o << "mouse_look = " << (b.mouse_look ? 1 : 0) << "\n";
+    o << "menu_mouse = " << (b.menu_mouse ? 1 : 0) << "\n";
     o << "mouse_mode = " << (b.mouse_direct ? "direct" : "stick") << "\n";
     o << "invert_look_y = " << (b.invert_look_y ? 1 : 0) << "\n";
     for (int k = 0; k < 2; ++k) {  // (in hundredths, as integers: printf under the EE's rounding toward zero wrote 0.7 as 0.699999)
@@ -336,6 +337,10 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
         }
         if (name == "mouse_look") {
             b.mouse_look = std::atoi(value.c_str()) != 0;
+            continue;
+        }
+        if (name == "menu_mouse") {
+            b.menu_mouse = std::atoi(value.c_str()) != 0;
             continue;
         }
         if (name == "mouse_mode") {
@@ -785,6 +790,7 @@ void reset_device(Bindings& b, Device d) {
     if (d == Device::kKeyboardMouse) {
         b.mouse_sensitivity = def.mouse_sensitivity;
         b.mouse_look = def.mouse_look;
+        b.menu_mouse = def.menu_mouse;
         b.mouse_direct = def.mouse_direct;
         b.key_sensitivity = def.key_sensitivity;
     }
