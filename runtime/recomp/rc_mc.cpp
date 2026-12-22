@@ -131,7 +131,7 @@ fs::path host_path(uint32_t port, std::string name, bool reading = false) {
 }
 
 // An open file: its bytes in memory. One opened for writing is put back on the card only at its close, written to a file
-// beside it and then renamed over it, so a game closed, a crash or a full disk during a save leaves the old save whole
+// beside it (.tmp), on the disk, and then renamed over it, so a game closed, a crash or a full disk during a save leaves the old save whole
 // (before, the file was truncated at the open and written in place). A failed write is the close's error (kWriteFailed).
 struct McFile {
     fs::path path;
@@ -141,33 +141,10 @@ struct McFile {
     bool rings = false;  // (its quick select rings read or written)
 };
 constexpr int32_t kWriteFailed = -2;  // (sceMcResNoEntry's neighbour: the card full or not written)
-bool commit(const McFile& f) {
-    fs::path tmp = f.path;
-    tmp += ".writing";
-    std::error_code ec;
-    {
-        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-        if (o.is_open()) o.write(f.data.data(), static_cast<std::streamsize>(f.data.size()));
-        if (o.is_open()) o.flush();
-        if (!o.is_open() || !o.good()) {
-            o.close();
-            fs::remove(tmp, ec);
-            std::fprintf(stderr, "[mc] %s: not saved (could not write %s)\n", f.path.string().c_str(), tmp.string().c_str());
-            return false;
-        }
-    }
-    if (fs::file_size(tmp, ec) != f.data.size() || ec) {
-        fs::remove(tmp, ec);
-        std::fprintf(stderr, "[mc] %s: not saved (short write)\n", f.path.string().c_str());
-        return false;
-    }
-    fs::rename(tmp, f.path, ec);
-    if (ec) {
-        std::fprintf(stderr, "[mc] %s: not saved (%s)\n", f.path.string().c_str(), ec.message().c_str());
-        fs::remove(tmp, ec);
-        return false;
-    }
-    return true;
+bool commit(const McFile& f) {  // (the engine's: the bytes on the disk itself before the rename)
+    if (platform::write_file_replace(f.path, f.data.data(), f.data.size())) return true;
+    std::fprintf(stderr, "[mc] %s: not saved (the card's folder could not be written)\n", f.path.string().c_str());
+    return false;
 }
 std::map<int, McFile> g_fds;
 constexpr int kSaveHead = 8 + 7416;  // a save's head, what the list of saves shows
@@ -236,6 +213,7 @@ int32_t get_dir(uint32_t port, const std::string& pattern, uint32_t flags, uint3
         const std::string name = e.path().filename().string();
         if (n >= max) break;
         if (!glob(pat.c_str(), name.c_str())) continue;
+        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tmp") == 0) continue;  // (a save being written, or one a crash left)
         const bool is_dir = e.is_directory(ec);
         put_entry(table + 64 * n++, name, is_dir ? 0 : static_cast<uint32_t>(e.file_size(ec)), is_dir ? kAttrDir : kAttrFile,
                   e.last_write_time(ec));
