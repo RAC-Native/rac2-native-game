@@ -32,6 +32,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -129,11 +130,45 @@ fs::path host_path(uint32_t port, std::string name, bool reading = false) {
     return p;
 }
 
+// An open file: its bytes in memory. One opened for writing is put back on the card only at its close, written to a file
+// beside it and then renamed over it, so a game closed, a crash or a full disk during a save leaves the old save whole
+// (before, the file was truncated at the open and written in place). A failed write is the close's error (kWriteFailed).
 struct McFile {
     fs::path path;
-    std::fstream f;
+    std::vector<char> data;
+    std::size_t pos = 0;
+    bool writable = false, dirty = false;
     bool rings = false;  // (its quick select rings read or written)
 };
+constexpr int32_t kWriteFailed = -2;  // (sceMcResNoEntry's neighbour: the card full or not written)
+bool commit(const McFile& f) {
+    fs::path tmp = f.path;
+    tmp += ".writing";
+    std::error_code ec;
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (o.is_open()) o.write(f.data.data(), static_cast<std::streamsize>(f.data.size()));
+        if (o.is_open()) o.flush();
+        if (!o.is_open() || !o.good()) {
+            o.close();
+            fs::remove(tmp, ec);
+            std::fprintf(stderr, "[mc] %s: not saved (could not write %s)\n", f.path.string().c_str(), tmp.string().c_str());
+            return false;
+        }
+    }
+    if (fs::file_size(tmp, ec) != f.data.size() || ec) {
+        fs::remove(tmp, ec);
+        std::fprintf(stderr, "[mc] %s: not saved (short write)\n", f.path.string().c_str());
+        return false;
+    }
+    fs::rename(tmp, f.path, ec);
+    if (ec) {
+        std::fprintf(stderr, "[mc] %s: not saved (%s)\n", f.path.string().c_str(), ec.message().c_str());
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
 std::map<int, McFile> g_fds;
 constexpr int kSaveHead = 8 + 7416;  // a save's head, what the list of saves shows
 bool own_save(const fs::path& p) {   // (not RC1's, which the game only looks into)
@@ -248,26 +283,37 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         if (!fs::exists(p, ec) && !create) return kNotFound;
         McFile f;
         f.path = p;
-        std::ios::openmode m = std::ios::binary | std::ios::in;
-        if (write) m |= std::ios::out;
-        if (!fs::exists(p, ec)) std::ofstream(p, std::ios::binary).close();
-        if (mode & 0x400) m |= std::ios::trunc;  // (O_TRUNC)
-        f.f.open(p, m);
-        if (!f.f.is_open()) return kNotFound;
+        f.writable = write;
+        if (fs::exists(p, ec)) {
+            std::ifstream in(p, std::ios::binary);
+            if (!in.is_open()) return kNotFound;
+            if ((mode & 0x400) == 0) f.data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            else f.dirty = true;  // (O_TRUNC: empty, on the card at the close)
+        } else {
+            f.dirty = true;  // (created: on the card at the close)
+        }
         const int fd = g_next_fd++;
         g_fds[fd] = std::move(f);
         return fd;
     }
-    case 0x03: return g_fds.erase(static_cast<int>(r32(s))) ? 0 : kBadFd;
+    case 0x03: {
+        const auto it = g_fds.find(static_cast<int>(r32(s)));
+        if (it == g_fds.end()) return kBadFd;
+        const bool ok = !it->second.writable || !it->second.dirty || commit(it->second);
+        g_fds.erase(it);
+        return ok ? 0 : kWriteFailed;
+    }
     case 0x04: {
         const auto it = g_fds.find(static_cast<int>(r32(s)));
         if (it == g_fds.end()) return kBadFd;
         const int32_t off = static_cast<int32_t>(r32(s + 0x10));
-        const std::ios::seekdir dir = r32(s + 0x14) == 0 ? std::ios::beg : r32(s + 0x14) == 1 ? std::ios::cur : std::ios::end;
-        it->second.f.clear();
-        it->second.f.seekg(off, dir);
-        it->second.f.seekp(it->second.f.tellg());
-        return static_cast<int32_t>(it->second.f.tellg());
+        McFile& f = it->second;
+        const uint32_t whence = r32(s + 0x14);
+        const int64_t base = whence == 0 ? 0 : whence == 1 ? static_cast<int64_t>(f.pos) : static_cast<int64_t>(f.data.size());
+        const int64_t to = base + off;
+        if (to < 0) return -1;
+        f.pos = static_cast<std::size_t>(to);
+        return static_cast<int32_t>(f.pos);
     }
     case 0x05: {
         const auto it = g_fds.find(static_cast<int>(r32(s)));
@@ -278,14 +324,12 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         }
         if (it == g_fds.end()) return kBadFd;
         const uint32_t n = std::min<uint32_t>(r32(s + 0xc), 8u * 1024 * 1024), buf = r32(s + 0x18);  // (a card holds 8 MB)
-        std::vector<char> data(n);
-        it->second.f.clear();
-        it->second.f.read(data.data(), n);
-        const auto got = static_cast<uint32_t>(it->second.f.gcount());
-        for (uint32_t i = 0; i < got; ++i) w8(buf + i, static_cast<uint8_t>(data[i]));
-        it->second.f.seekp(it->second.f.tellg());
+        McFile& f = it->second;
+        const auto got = static_cast<uint32_t>(f.pos < f.data.size() ? std::min<std::size_t>(n, f.data.size() - f.pos) : 0);
+        for (uint32_t i = 0; i < got; ++i) w8(buf + i, static_cast<uint8_t>(f.data[f.pos + i]));
+        f.pos += got;
         // (the list of saves reads each one's head; a load reads on)
-        if (!it->second.rings && got != 0 && it->second.f.tellg() > std::streamoff(kSaveHead) && own_save(it->second.path)) {
+        if (!it->second.rings && got != 0 && f.pos > static_cast<std::size_t>(kSaveHead) && own_save(it->second.path)) {
             it->second.rings = true;
             rings_load(it->second.path.string());
         }
@@ -298,10 +342,12 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         std::vector<char> data;
         for (uint32_t i = 0; i < head && i < 16; ++i) data.push_back(static_cast<char>(rd<uint8_t>(phys(s + 0x20 + i))));
         for (uint32_t i = 0; i < n; ++i) data.push_back(static_cast<char>(rd<uint8_t>(phys(buf + i))));
-        it->second.f.clear();
-        it->second.f.write(data.data(), static_cast<std::streamsize>(data.size()));
-        it->second.f.flush();
-        it->second.f.seekg(it->second.f.tellp());
+        McFile& f = it->second;
+        if (!f.writable) return kBadFd;
+        if (f.data.size() < f.pos + data.size()) f.data.resize(f.pos + data.size());
+        std::copy(data.begin(), data.end(), f.data.begin() + static_cast<std::ptrdiff_t>(f.pos));
+        f.pos += data.size();
+        f.dirty = true;
         if (!it->second.rings && own_save(it->second.path)) {
             it->second.rings = true;
             rings_store(it->second.path.string());

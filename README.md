@@ -8,7 +8,7 @@ front end, all 27 level overlays, and the VU micro programs. The North American 
 (`SCUS-97268`, v1.01). The PS2's hardware is replaced at a high level, and the GS draws on the GPU (Metal on macOS,
 Vulkan elsewhere). It is not an
 emulator: the game's code runs as native code. The hardware layer comes from
-[rac1-native](https://github.com/daino-selvatico/rac1-native-game). Hand ports of single functions, proved against
+[rac1-native](https://github.com/RAC-Native/rac1-native-game). Hand ports of single functions, proved against
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
 **Status (0.1.0):** the game is playable from start to end, with audio and the FMV movies, at 1x to 4x resolution, on
