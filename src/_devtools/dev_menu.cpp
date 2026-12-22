@@ -2,7 +2,6 @@
 #include "dev_menu.h"
 
 #include "dev_game.h"
-#include "dev_profiler.h"
 
 #include "host/settings.h"
 #ifdef RAC2_HAVE_GAME
@@ -20,6 +19,7 @@
 #endif
 #include <platform/platform.h>
 #include "rac_game/prof.h"
+#include <rac/profiler/view/profiler_view.h>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -658,6 +658,18 @@ bool tab(const char* name) {
     return shown;
 }
 
+
+// The Profiler tab and its overlay: the engine's view (rac::prof::view, docs/profiler.md) with RAC2's lanes, the window as
+// the debug menu sizes it, no GL object count (no GL), the GPU lanes by their short names, the game lane drawn blue.
+const char* gpu_lane_label(int g) { return g == prof::kGpuGs ? "the GS" : g == prof::kGpuWindow ? "the window" : nullptr; }
+rac::prof::view::Options profiler_options() {
+    rac::prof::view::Options o;
+    o.min_window_w = o.min_window_h = 0;
+    o.alloc_scan = false;
+    o.gpu_lane_label = gpu_lane_label;
+    o.graph_lane = prof::kLaneGame;
+    return o;
+}
 }  // namespace
 
 void set_host(const HostView& view) {
@@ -739,7 +751,7 @@ void draw(host::GameThread* game) {
     if (g_open && g_pad_drives) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     if (g_stats) stats_overlay(game);
-    profiler_overlay();
+    rac::prof::view::overlay(profiler_options());
     if (!g_open) {
         g_tab_step = 0;
         return;
@@ -764,7 +776,7 @@ void draw(host::GameThread* game) {
     if (ImGui::Begin("Debug tools (F2 / R3)", &g_open)) {
         if (ImGui::BeginTabBar("tabs")) {
             if (tab("Profiler")) {
-                tab_profiler();
+                rac::prof::view::tab(profiler_options());
                 ImGui::EndTabItem();
             }
             if (tab("Game")) {

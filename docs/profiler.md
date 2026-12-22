@@ -1,7 +1,8 @@
 # The profiler
 
 Where the time goes, thread by thread: the engine's profiler (rac-engine's `rac/profiler`, `rac::prof`; RAC2's zones in `src/rac_game/profiler_zones.def`, since the switch of docs/native.md stage A) measures, the debug tools' **Profiler** tab
-(`src/_devtools/dev_profiler.cpp`, F2) shows it. It is rac1-native's profiler made for rac2-native's threads: rac1-native
+(F2; since engine 0.1.14 the engine's view, `rac::prof::view` in `engine/src/rac/profiler/view`, with RAC2's options in
+`src/_devtools/dev_menu.cpp`) shows it. It is rac1-native's profiler made for rac2-native's threads: rac1-native
 runs the game and draws on one thread, rac2-native on six.
 
 | thread | its stages |

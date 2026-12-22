@@ -2,7 +2,7 @@
 // stages in the order RAC2's own profiler had them (src/profiler/host_profiler.h until the switch, 6e2013c), its threads as
 // lanes, its GPU's two pushed lanes (the GS's picture, the window's). From rac-engine's draft (tests/profiler_replay/rac2,
 // engine-1.0 858467e). RAC2's kFrameCap is the engine's kPacing; kGameThreadWait and kProfiler, which the engine's code
-// names, come after RAC2's. The profiler's view is the debug tools' Profiler tab (src/_devtools/dev_profiler.cpp).
+// names, come after RAC2's. The profiler's view is the debug tools' Profiler tab (the engine's rac::prof::view).
 #define RAC_PROF_EVENTS 0
 #define RAC_PROF_LANES 1
 #define RAC_PROF_GPU_LANES 1
