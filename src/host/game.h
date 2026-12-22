@@ -15,8 +15,11 @@
 #include <thread>
 #include <vector>
 
+namespace rac::io {
+class IsoImage;
+}
 namespace rac2::formats {
-class Iso;
+using Iso = rac::io::IsoImage;  // (formats/iso9660.h)
 }
 namespace rac::gs_gpu {
 class Backend;
