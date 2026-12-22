@@ -1,5 +1,5 @@
 // The engine's vector math (VU0 macro code), linked again into every level's overlay and the front end at other
-// addresses: one port each (tools/recomp/overrides.txt `same`), on math/vecmath.cpp's bodies (one body per operation).
+// addresses: one port each (tools/recomp/overrides.txt `same`), on math/vecmath.h's (the engine's rac::math: one body per operation).
 #include "game/math/vecmath.h"
 #include "game/math/vu0_math.h"
 #include "game/ports.h"
@@ -9,7 +9,7 @@ namespace rac2::game {
 using namespace vu0m;
 
 // orig: L22:0x002f3d60 (the same code in every level's overlay and the front end)
-// vec3_set_length(Vec4* out a0, const Vec4* in a1, float length f12): math/vecmath.cpp's vec3_set_length on the quadwords
+// vec3_set_length(Vec4* out a0, const Vec4* in a1, float length f12): math/vecmath.h's vec3_set_length on the quadwords
 // at a1 and a0 (LQC2 / SQC2: the addresses' low 4 bits ignored). VU0's vf1..vf3, ACC, Q and flags are its scratch: none of
 // its callers reads them after the call.
 void vec3_set_length(Ctx& c) {

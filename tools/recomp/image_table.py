@@ -372,7 +372,7 @@ FUNCTIONS = {
     0x00312608: "surface_height_at",  # (rac1's name: the water surface's height at a point)  # (RAC2's only: the view's projection words reset, camera_select_first's last call)
     0x0031A588: "planet_up",  # (the up at a place: away from the small planet's centre, z elsewhere)
     0x003743B8: "flight_frame_add",  # (RAC2's: a shot's velocity goes round a small planet with the up where it is, 0x374498)
-    0x002E3A78: "asin_f",  # (math/vecmath.cpp's asin_f: its coefficients, gp-0x2930 in L1, checked the same in every image)
+    0x002E3A78: "asin_f",  # (rac::math's asin_f, math/vecmath.h: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
     0x002E34A0: "vec3_sub", 0x002E3560: "vec3_dot", 0x002E35A0: "vec3_length", 0x002E3738: "vec3_set_length",
