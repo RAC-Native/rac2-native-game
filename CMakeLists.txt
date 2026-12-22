@@ -84,7 +84,7 @@ set(RAC_KNOB_FIBERS 1)             # (the fibers: the recompiled game's EE threa
 # (the EE's memory, coroutine, timer and interpreter, the VUs' interpreter, XGKICK, UNPACK, the SIF and the GS's registers are the
 # engine's: engine docs/a5.md, shared-code.md)
 set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3 iop=rac3 movie=rac3 vu0 vu1=rac2 memcard)  # (iop, movie: 989snd and the movies, the engine's since 2026-12-18)
-set(RAC_KNOB_MEMCARD_DOTS 0)       # (the memory card's listings without "." and "..", as RAC2's own card had them: rc_mc.cpp)
+set(RAC_KNOB_MEMCARD_DOTS 1)       # (the memory card's listings with "." and ".." first, as a PS2 card's and RAC2's own card had them)
 set(RAC_KNOB_EE_INTERP 1)
 set(RAC_KNOB_VU_INTERP 1)
 set(RAC_KNOB_VU_FMAC_STALLS 1)     # (the VUs count cycles: rac/ps2/vu_stall.h)
