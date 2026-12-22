@@ -53,16 +53,16 @@ void menu_content_stop() {
     menu_scene_clear();
 }
 
-// Consume the two menu targets before they can reach the renderer. Only
-// the glyphs of blocking questions leave this stage.
-// In particular there is no framebuffer for the old page.
+// Consume the original page after the background pass. Keep the glyphs
+// of blocking questions without allocating a framebuffer for the old page.
 bool menu_content_draw(const rac2::gs::Gs& gs, const rac::gs::Primitive& p) {
     if (!menu_active.load(std::memory_order_relaxed)) return false;
-    // Menu dimming starts here. The HD pass consumes the strips, so
-    // this frame's display copy contains just the undimmed background.
-    if (p.type == 6 && p.st.prim == 0x146 && (p.st.frame & 0x3f01ff) == 0x800f4 && p.v.size() == 2 && p.v[0].x <= 1 && p.v[1].y >= 400 &&
-        gs.menu_background_uploaded())
-        scene_due = menu_scene_request.load(std::memory_order_relaxed);
+    // Keep the game's dimming strips on the freshly uploaded scene.
+    // Cards and dialogs then get exactly the same background as the GS lists.
+    if (gs.menu_background_strip(p)) {
+        if (p.v[0].x <= 1) scene_due = menu_scene_request.load(std::memory_order_relaxed);
+        return false;
+    }
     const auto page = menu_content_page.load(std::memory_order_relaxed);
     if (!page || p.v.empty()) return true;
     if (!pending || pending->page != page) {

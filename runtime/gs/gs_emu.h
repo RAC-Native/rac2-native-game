@@ -1,7 +1,7 @@
 // rac2's GS: the engine's replica (rac::gs::Gs, rac-engine src/rac/gs/gs_replica.h) with rac2's own parts around it (rac-engine
 // docs/gs-g6.md, step 3). The replica walks the GIF data, keeps the local memory and its textures, and makes each drawing kick a
 // primitive with the state it was kicked with; what is rac2's reaches it through its hooks (rac::gs::Hooks, rac::gs::Vif1):
-//   - the marks a primitive carries (Primitive::marks: moby 1, wide 2, sub << 2, fx << 8, fx_id << 32; the helpers below);
+//   - the marks a primitive carries (Primitive::marks: moby 1, wide 2, sub << 2, UI start 16, fx << 8, fx_id << 32; the helpers below);
 //   - the VIF1 chain's walk with the MRP's skip ranges, effects ranges and the widescreen's substitutes (walked here, over the
 //     replica's VIF1 stream: vif1_packet);
 //   - the wide picture's 2D rules (squeeze_2d), the MRP's sky, the particles' quads, the frame's IMAGE transfers as type 7;
@@ -48,10 +48,11 @@ using rac::gs::Vertex;
 //   wide   from a substituted chain (Gs::add_chain_substitute): drawn past the frame's sides
 //   sub    1 from a substitute, 2 from the real range it stands for (the drawing takes the projected 3D from the substitute and
 //          the 2D from the real range)
+//   UI start   first dimming strip over a freshly uploaded menu background
 //   fx     kicked inside an effects range (Gs::set_chain_fx): the producer's kind; fx_id the range's id
 //   (the sky's vertices in clip space: Primitive::clip)
 namespace marks {
-constexpr uint64_t kMoby = 1, kWide = 2;
+constexpr uint64_t kMoby = 1, kWide = 2, kUiStart = 1ull << 4;
 constexpr uint64_t make(bool moby, bool wide, uint8_t sub, uint8_t fx, uint32_t fx_id) {
     return (moby ? kMoby : 0) | (wide ? kWide : 0) | (uint64_t{sub} << 2) | (uint64_t{fx} << 8) | (uint64_t{fx_id} << 32);
 }
@@ -220,6 +221,7 @@ public:
     uint8_t fx_kind() const { return fx_now_; }
     void emit_2d(Primitive& p);
     bool menu_background_uploaded() const;
+    bool menu_background_strip(const Primitive& p) const;
     // (the reader parsing in the replica's place: Gs::gif hands it the whole transfer, the replica parses nothing) the writes the
     // replica's parse made: a register as write_reg (its kicks left: the reader's), PACKED RGBAQ stored, an IMAGE's data uploaded
     void parsed_reg(uint32_t r, uint64_t v);

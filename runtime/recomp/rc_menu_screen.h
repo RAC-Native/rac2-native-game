@@ -14,6 +14,7 @@ struct MenuLine {
     std::string name, value;
     Action action = Action::Open;
     bool enabled = true;
+    Button button = NoButton;
     bool operator==(const MenuLine&) const = default;
 };
 
@@ -48,6 +49,11 @@ struct MenuView {
     bool yes = false, listening = false;
     uint16_t affirmative = 0;
     int option_window = -1; // first entry in the game's smaller Options widget
+    // The label sheet has a pad symbol in the ampersand cell.
+    const char* conjunction() const {
+        constexpr const char* words[] = {"and", "et", "und", "y", "e"};
+        return words[language];
+    }
     bool operator==(const MenuView&) const = default;
 };
 
@@ -65,7 +71,6 @@ struct MenuTables {
     uint32_t strings, metrics, textures, bank;
 };
 extern MenuTables menu_tables;
-uint32_t menu_item_rows();
 void menu_presentation(bool enabled);
 bool menu_hd();
 float menu_aspect();

@@ -35,6 +35,7 @@
 
 #include <string>
 #include <vector>
+#include "rc_icons.h"
 
 namespace rac2::rc {
 
@@ -52,6 +53,7 @@ struct PauseRow {
     Action action = Action::Change;
     GameSetting setting = GameSetting::None;
     bool listening = false;
+    Button button = NoButton;
 };
 
 struct MenuPage {

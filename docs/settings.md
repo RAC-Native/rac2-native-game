@@ -5,7 +5,17 @@
 in settings.ini. Existing input files keep their formats. See [Controls](controls.md) and [Graphics](graphics.md)
 for the settings specific to Going Commando.
 
-The extended lists use the game's blue frames, font and pad glyphs. Short pages have room between
+**Options → Display → HD Fonts** switches live between Oozla and the original bitmap text. It
+defaults to on (`hd_fonts=1` in settings.ini) and works independently of HD Menus. It applies to
+both menu layouts, the HUD, help, gameplay hints and subtitles. The subtitle switch in Audio &
+Language still controls visibility. See [Oozla](../fonts/README.md) for implementation and tests.
+
+**Options → Display → HD Icons** switches the PlayStation button artwork
+independently of both options above. The default is on (`hd_icons=1`).
+The [SVG set](../icons/README.md) also supplies the directional hints in HD menus.
+Configured inputs and controller detection are unchanged.
+
+The extended lists use the game's blue frames, character metrics and pad glyphs. Short pages have room between
 rows. Long lists show up to twelve entries. Position, scroll marks, help and button prompts are
 outside the selection. The paused scene remains visible beyond the centred panel.
 Classic mode keeps the game's panels and draws the same sections with its labels. The developer switch
@@ -20,7 +30,7 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | Section | Contents |
 | --- | --- |
 | Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
-| Display | HD Menus, window, presentation, HUD, field of view, detail and device options |
+| Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
 | Audio & Language | Music, effects, Mono/Stereo, text, voice, subtitles |
 | Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
@@ -69,15 +79,16 @@ The game thread publishes an immutable list to the GS. The list replaces the pla
 in the game render target. The original widgets draw the pause index, equipment, maps, missions and
 other specialised pages. See the [page inventory](native-menus.md) for the routes and ownership.
 
-Cards and blocking questions use a separate picture. The GS consumes their packets before drawing
-and reads the undimmed scene once at its rendered size. The four summaries come from `0x139410` and
+Cards and blocking questions use a separate picture. The GS keeps the background dimming strips and
+reads the resulting scene once at its rendered size. The four summaries come from `0x139410` and
 the active slot from `0x1a7c08`. Planet thumbnails come from the preview widget at runtime. The game
-keeps ownership of card I/O. See [paused frames](../engine/docs/gs-paused-frames.md).
+keeps ownership of card I/O. While the flag at page offset `0x138` is set, the localized label at
+`0x13c` replaces the slot actions. The overwrite question uses phase 3 at `0xe4` for the same purpose. See [paused frames](../engine/docs/gs-paused-frames.md).
 Blocking questions suspend their parent page. The port lays out the message and presents Yes and No on binary questions.
 No is the initial choice. Use the arrow keys or D-pad to select an answer, Enter or Cross to confirm,
 Escape or Triangle to cancel, or click the answer. Single-action notices keep their original prompts.
 
-For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`,
+For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`, `RAC2_ASPECT=1.777778`,
 and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory for card and blocking question images.
 The cadence follows `RAC2_DUMP_FROM` and `RAC2_DUMP_EVERY`. `RAC2_DUMP_PICTURE` captures GS output, including the extended lists and classic pages. Set both variables to the same directory for the tests. Use `RAC2_POINTER_LOG=1` to trace selected rows and `RAC2_SIM_POINTER`
 for mouse tests. The default keyboard and pad bindings are checked in `rac2-controls-tests`.
@@ -114,15 +125,22 @@ Repeat the same setup with the following short tours. Each one needs its own emp
 | [Help](../tools/test/pad_hd_help.txt) | 6,300 | Open Controls, Moves, Weapons and Gadgets. Each returns to the same entry in Help |
 | [Inventory](../tools/test/pad_hd_inventory.txt) | 10,100 | Follow the [page inventory](native-menus.md) including the map and mission screen |
 
+For the Help tour, run a devtools build with `RAC2_DEVTOOLS_SCRIPT=3400:unlock` and check
+`python3 tools/test/check_hd_menus.py LOG --guides --pictures DIRECTORY`. The selection and preview should
+change on all three illustrated pages. On a separate fresh run without the unlock, check that Gadgets
+shows the empty message. Try `RAC2_SIM_POINTER='4701:@3l;5201:@0l'` to select a move and a weapon.
+
 ## Memory card regression
 
 Use [pad_hd_slots.txt](../tools/test/pad_hd_slots.txt) for 7,200 frames with the same options and a **fresh,
-disposable** `RAC2_SAVE_DIR`. This run creates a save. Run
+disposable** `RAC2_SAVE_DIR`. Set `RAC2_DUMP_FROM=3900` and `RAC2_DUMP_EVERY=50`. This run creates a save. Run
 `python3 tools/test/check_hd_menus.py LOG --slots --pictures DIRECTORY`. Check the creation prompt at 4300,
-the empty cards at 4800 and the occupied first slot at 5300. Overwrite starts on No at 5500. Left selects
+the empty cards at 4800, the saving notice at 5050 and the occupied first slot at 5300. Overwrite starts on No at 5500. Left selects
 Yes at 5600. Right and Cross cancel and restore the selected card. Load must list the same data at 6700.
 Check that moving to slot two and backing out returns to Load. Relaunch with a copy of that save directory and
-[pad_hd_load.txt](../tools/test/pad_hd_load.txt) for 5,700 frames. Verify Load from the title, a change of slot,
+[pad_hd_load.txt](../tools/test/pad_hd_load.txt) for 5,700 frames. Use a fresh capture directory with
+`RAC2_DUMP_FROM=800` and `RAC2_DUMP_EVERY=100`. Run `python3 tools/test/check_hd_menus.py LOG --load --pictures DIRECTORY`
+to check the loading notice and the return to level 01. Verify Load from the title, a change of slot,
 New Game on an occupied slot, cancellation of the overwrite and a return to the saved level through Load.
 
 ## Original controls and Lock-On

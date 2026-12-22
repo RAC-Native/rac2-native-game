@@ -55,6 +55,7 @@ enum Part : uint32_t {
     kItems = 0x39f38,       // the items
     kQuickSelect = 0x3a388, // the quick select's ring and what goes in it
     kOptions = 0x3be08,     // Options' list, HelpDesk's
+    kGuide = 0x3c108,       // Help > Weapons / Gadgets, scrolling icon strip
     kCentred = 0x3cdb0,     // two centred lines
     kCamera = 0x3d060,      // Camera (and our pages: rc_menu.cpp)
     kCentred2 = 0x3d310,    // two centred lines
@@ -63,7 +64,7 @@ enum Part : uint32_t {
     kTitleOptions = 0x3e1d8,
     kTitleList = 0x3edb8,
 };
-constexpr uint32_t kParts[] = {kPause, kWeapons, kGadgets, kItems, kQuickSelect, kOptions, kCentred, kCamera, kCentred2, kSound, kTitle, kTitleOptions, kTitleList};
+constexpr uint32_t kParts[] = {kPause, kWeapons, kGadgets, kItems, kQuickSelect, kOptions, kGuide, kCentred, kCamera, kCentred2, kSound, kTitle, kTitleOptions, kTitleList};
 
 // a grid of cells in a part: its zone's number, its columns and rows, the cells' size, its first cell's middle from the
 // part's own place (the places are the code's constants)
@@ -195,7 +196,7 @@ struct Shown {
     uint32_t at = 0;        // the part, in memory
     uint32_t list = 0;      // its list
     const GridPart* grid = nullptr;
-    bool cancel_exit = false;
+    bool cancel_exit = false, card_busy = false;
     int option_window = -1;
     bool rows = false;      // a page of ours
     int row = 0;
@@ -346,6 +347,39 @@ void add_question(const Shown& s) {
     add(s.focused, 1, {334.0f, y, 140.0f, 44.0f}, kTriangle, Item::Kind::kButton);
 }
 
+// The guide keeps its selection in the middle of the visible icons.
+// The widget computes the available rows above and below it as it scrolls.
+constexpr uint32_t kGuideIcons = 0x298;
+void add_guide(const Shown& s) {
+    const auto strip = s.at + kGuideIcons, place = r32(strip);
+    const int count = s32(strip + 16), current = s32(strip + 20);
+    const float pitch = f32(strip + 12);
+    if (!there(place) || !(pitch > 0 && pitch < 80) || count <= 0 || count > 25 || current < 0 || current >= count) return;
+    const float x = f32(place), y = f32(place + 4) + s32(strip + 144);
+    // The widget also prepares off-screen rows for its animation.
+    const int first = std::clamp(s32(strip + 32), -std::min(3, current), 0);
+    const int last = std::clamp(s32(strip + 36), 0, std::min(3, count - current - 1));
+    for (int i = first; i <= last; ++i)
+        add(s.focused, current + i, {x - 18, y + (i - .5f) * pitch, 36, pitch});
+}
+
+// Moves uses a scrolling text widget (level 1: 0x348210). Its draw is
+// different from the fixed lists. Use the same row pitch and scroll offset.
+bool add_moves(const Shown& s) {
+    const auto list = r32(s.focused + 0x34);
+    if ((r32(list) & 0xffff) != 0xa6b || (r32(list + 12) & 0xffff) != 0xa65) return false;
+    constexpr float pitch = 14 + 8; // label height and trailing space
+    const float y = s32(s.focused + 0x1c), bottom = y + s32(s.focused + 0x24) - 4;
+    const float top = y + 5 - s32(s.focused + 0x44);
+    for (int i = 0; i < 16; ++i) {
+        const auto row = r32(list + 12 * i);
+        if (!(row & 0xffff)) break;
+        const float a = std::max(y + 4, top + i * pitch), b = std::min(bottom, top + (i + 1) * pitch);
+        if ((row >> 16) && b > a) add(s.focused, i, {12, a, 215, b - a});
+    }
+    return true;
+}
+
 void add_items(Shown& s) {
     g_menu.clear();
     std::vector<MenuRowBox> rows;
@@ -355,6 +389,7 @@ void add_items(Shown& s) {
         return;
     }
     if (on_map(s)) return add_map(s);
+    if (s.kind == kList && add_moves(s)) return;
     switch (s.kind) {
         case kList:
         case kListMain: return add_lists(s);
@@ -369,6 +404,7 @@ void add_items(Shown& s) {
     if (s.grid != nullptr) return add_grids(s);
     switch (s.part) {
         case kPause: return add_pause(s);
+        case kGuide: return add_guide(s);
         case kCamera: return add_lines(s, {120.0f, 155.0f, 190.0f});  // (the 4th, the game's 16:9, is hidden: rc_menu.cpp)
         case kCentred:
         case kCentred2: return add_lines(s, {150.0f, 190.0f});
@@ -384,6 +420,7 @@ Choice chosen(const Shown& s) {
     else if (s.kind == kSave || s.kind == kLoad || s.kind == kNew) c.index = s32(kSlot);
     else if (s.list != 0) c.index = s32(s.list + 0x50);
     else if (s.grid != nullptr) c.index = cell(s.grid->zone != 0 ? s32(s.at + s.grid->zone) : 0, s32(s.at + s.grid->row), s32(s.at + s.grid->column));
+    else if (s.part == kGuide) c.index = s32(s.at + kGuideIcons + 20);
     else if (s.part == kPause) c.index = s32(s.at + 0x43c);
     else if (s.part != 0) c.index = s32(s.at + 0x2a8);
     return c;
@@ -421,7 +458,6 @@ std::shared_ptr<const MenuThumbnail> slot_preview(const Shown& s, int level) {
 void slot_list(const Shown& s, MenuView& v) {
     const bool load = s.kind == kLoad;
     const bool question = s.kind == kYesNo;
-    if (question) v.selected = std::clamp(s32(kSlot), 0, kSlots - 1);
     v.front = s.state == 0x1f2840 || s.state == 0x1ee840; // boot and return-to-title images
     const bool new_game = s.kind == kNew || (question && v.front);
     v.title = menu_label(load ? 0x2d9d : new_game ? 0x2d9f : 0x2d9e);
@@ -452,27 +488,17 @@ void slot_list(const Shown& s, MenuView& v) {
         }
         v.lines.push_back({name, value, Action::Select});
     }
-    if (question) {
+    // The slot updates set the pending flag and the localized message
+    // together (level 1: 0x34c390 / 0x34c820). Overwrite has its own phase.
+    if (!question && r32(s.state + 0x138)) {
+        v.help = menu_label(r32(s.state + 0x13c));
+        v.lines[v.selected].action = Action::Busy;
+    } else if (question) {
         // The confirmation widget (0x34b448) also has a busy phase.
         const bool busy = r32(s.state + 0xe4) == 3;
         v.help = menu_label(busy ? 0x2dfc : 0x2df9);
         v.lines[v.selected].action = busy ? Action::Busy : Action::Overwrite;
     }
-}
-
-// Order is the inventory order, not the numerical order of item IDs.
-// Zero is a gap in the hand tools grid, not a selectable empty slot.
-int item_id(uint32_t part, int zone, int n) {
-    constexpr int weapons[] = {30, 42, 22, 24, 23, 41, 26, 45, 31, 29, 37, 27, 28, 25, 32, 16, 18, 12, 53, 14, 17, 43, 44, 9};
-    constexpr int tools[] = {13, 36, 39, 0, 46, 55}, packs[] = {2, 3}, boots[] = {20, 19, 54};
-    constexpr int items[] = {21, 7, 50, 5, 38, 51, 4, 8};
-    if (part == kWeapons || (part == kQuickSelect && !zone)) return weapons[n];
-    if (part == kQuickSelect || (part == kGadgets && !zone)) return tools[n];
-    if (part == kGadgets) return zone == 3 ? packs[n] : boots[n];
-    if (zone == 0) return 47 + n;
-    if (zone == 1) return 6;
-    if (zone == 2) return items[n];
-    return -1 - n;
 }
 
 // The extra row is host-only. Keep the game's cursor on a valid entry
@@ -533,6 +559,9 @@ bool present_list(Shown& s) {
     if (!s.rows && !s.list) return false;
     MenuView v;
     const auto list = s.list ? r32(s.list + 0x58) : 0;
+    // Help's original index carries its own pictograms and a separate
+    // description panel. Leave its illustrated children to the game too.
+    if (s.part == kOptions && r32(list + 4) == 0x31c6) return false;
     v.owner = s.state;
     v.selected = chosen(s).index;
     if (!menu_options_view(s.state, list, v.selected, v)) {
@@ -588,26 +617,20 @@ bool present_card(Shown& s) {
     if (s.kind != kSave && s.kind != kLoad && s.kind != kNew && s.kind != kYesNo) return false;
     MenuView v;
     v.owner = s.state;
-    v.selected = chosen(s).index;
+    v.selected = s32(kSlot);
+    if (v.selected < 0 || v.selected >= kSlots) return false;
     slot_list(s, v);
     v.count = int(v.lines.size());
-    if (v.selected < 0 || v.selected >= v.count || !menu_prepare(v)) return false;
+    if (!menu_prepare(v)) return false;
     g_menu.clear();
-    if (s.kind == kYesNo) {
-        if (v.lines[v.selected].action == Action::Overwrite) {
-            // The game title embeds an inline symbol in this notice.
-            // In the label font it renders as a solid pad cell.
-            const auto first = v.help.find("Ratchet ");
-            if (first != std::string::npos) {
-                const auto second = v.help.find(" Clank", first + 8);
-                if (second != std::string::npos && second == first + 9) {
-                    constexpr const char* conjunction[] = {"and", "et", "und", "y", "e"};
-                    v.help.replace(first + 8, 1, conjunction[v.language]);
-                }
-            }
-            v.affirmative = kCircle;
-            if (auto q = menu_question(); q && !q->dialog && q->owner == v.owner) v.yes = q->yes;
-        }
+    s.card_busy = v.lines[v.selected].action == Action::Busy;
+    if (s.card_busy) {
+        g_over.store(false, std::memory_order_relaxed);
+    } else if (s.kind == kYesNo) {
+        if (const auto pos = v.help.find("Ratchet & Clank"); pos != std::string::npos)
+            v.help.replace(pos + 8, 1, v.conjunction());
+        v.affirmative = kCircle;
+        if (auto q = menu_question(); q && !q->dialog && q->owner == v.owner) v.yes = q->yes;
     } else {
         const float x = CardLayout::offset(menu_aspect()) + CardLayout::left;
         for (int i = 0; i < v.count; ++i)
@@ -659,6 +682,10 @@ bool choose(const Shown& s, const Item& i) {
         if (s.grid->zone != 0) w32(s.at + s.grid->zone, v >> 8);
         w32(s.at + s.grid->row, v >> 4 & 15);
         w32(s.at + s.grid->column, v & 15);
+    } else if (s.part == kGuide) {
+        const auto strip = s.at + kGuideIcons;
+        if (r32(strip + 24) || v >= r32(strip + 16)) return false;
+        w32(strip + 20, v);
     } else if (s.part == kPause) {
         w32(s.at + 0x43c, v);
     } else if (s.part != 0) {
@@ -721,28 +748,14 @@ struct ReferencePage {
             for (const auto& binding : menu_bindings()) {
                 if (binding.action != Action::Bind) continue;
                 append(menu_translate(binding.name), menu_translate(binding.help), menu_translate(binding.value));
+                view.lines.back().button = binding_icon(binding.name);
             }
-        } else if (id == 0x2d62) {
-            const auto list = r32(widget + 0x34);
-            const auto bindings = menu_bindings();
-            const bool lock = std::any_of(bindings.begin(), bindings.end(), [](const auto& b) { return b.name == "Lock-On (L2 + R2)"; });
-            for (int i = 0; i < 16; ++i) {
-                const auto key = r32(list + i * 12) & 65535;
-                if (!key) break;
-                if (key == 0x2d7e && !lock) continue;
-                append(menu_label(key), menu_label(key == 0x2d7e ? 0x2d91 : key == 0x2d7d ? 0x2d8f : 0x2d7f + i));
-            }
-        } else if (id == 0x2d51 || id == 0x2d52) {
-            const auto table = menu_item_rows();
-            for (auto& grid : kGrids) {
-                if (grid.part != (id == 0x2d51 ? kWeapons : kGadgets)) continue;
-                for (int i = 0; i < grid.rows * grid.columns; ++i) {
-                    const auto item = item_id(grid.part, grid.zone, i);
-                    if (!item || !rd<uint8_t>(0x1a7af8 + item)) continue;
-                    const auto row = table + 0xe0 * rd<uint8_t>(0x139568 + item);
-                    append(menu_label(r32(row + 8)), menu_label(r32(row + 0x40) >> 16));
-                }
-            }
+        } else if (id == 0x2d52) {
+            // The game's gadget guide only covers the five hand tools.
+            // Until the first one, it would draw an empty picture and cursor.
+            for (const int tool : {13, 36, 39, 46, 55})
+                if (rd<uint8_t>(0x1a7af8 + tool)) return;
+            append(menu_translate("No gadgets yet."), {});
         } else
             return;
         if (view.lines.empty()) append(menu_translate("Empty"), view.title);
@@ -1035,7 +1048,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     if (reference.step(s, p, c, snd)) return;
     if (!menu_hd()) add_items(s);
     else if (!menu_capture()) {
-        // Obtain the undimmed scene once, even if a card is the first page.
+        // Obtain the dimmed scene once, even if a card is the first page.
         g_menu.clear();
         return;
     } else if (!present_card(s) && !present_list(s)) {
@@ -1043,7 +1056,9 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         std::string trace;
         if (log_on()) {
             const int row = chosen(s).index;
-            if (s.part == kPause && row >= 0 && row < 8)
+            if (s.part == kOptions && s.list && row >= 0 && row < 8)
+                trace = " / " + menu_string_at(r32(s.at + 0x210)) + " #" + std::to_string(row) + " " + menu_label(r32(r32(s.list + 0x58) + 20 * row + 4));
+            else if (s.part == kPause && row >= 0 && row < 8)
                 trace = " / " + menu_translate("Pause") + " #" + std::to_string(row) + " " + menu_string_at(r32(s.at + 0x218 + 0x48 * row + 0x40));
             else
                 trace = " / widget-" + std::to_string(s.page) + " #" + std::to_string(row) + " ";
@@ -1053,7 +1068,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     g_full = menu_hd() && !menu_is_native();
     if (desktop.index < 0) desktop = {};
     log_items(s);
-    if (menu_hd() && s.kind == kYesNo) return;
+    if (menu_hd() && (s.kind == kYesNo || s.card_busy)) return;
 
     // a page with nothing to point at (a picture, a text to be left, an option with one answer): a click anywhere is cross
     const bool free = g_menu.items().empty();

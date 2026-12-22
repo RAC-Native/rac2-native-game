@@ -1,6 +1,8 @@
 // See graphics_menu.h.
 #include "host/graphics_menu.h"
 #include <runtime/recomp/rc_menu_screen.h>
+#include <runtime/recomp/rc_font.h>
+#include <runtime/recomp/rc_icons.h>
 
 #include <runtime/kernel/languages.h>
 
@@ -93,6 +95,8 @@ struct Option {
 // the GS replica is ours, from the debug tools' Rendering tab (R3) or RAC2_RENDERER=replica
 const Option kDisplay[] = {
     {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
+    {"HD Fonts", &Settings::hd_fonts, 0, 1, kOnOff, nullptr},
+    {"HD Icons", &Settings::hd_icons, 0, 1, kOnOff, nullptr},
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
     {"Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text},
@@ -252,6 +256,8 @@ void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more, const
     pages.push_back(&pages_[3]);  // (Advanced)
     if (last != nullptr) pages.push_back(last);
     rc::menu_presentation(shown_.hd_menus);
+    rc::set_hd_fonts(shown_.hd_fonts);
+    rc::set_hd_icons(shown_.hd_icons);
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 
@@ -305,6 +311,8 @@ bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     steps_.clear();
     shown_ = settings_;
     rc::menu_presentation(shown_.hd_menus);
+    rc::set_hd_fonts(shown_.hd_fonts);
+    rc::set_hd_icons(shown_.hd_icons);
     lists_.monitors = std::move(monitors);
     return changed;
 }
