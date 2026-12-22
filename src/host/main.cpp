@@ -1126,8 +1126,11 @@ int run(const Options& opt) {
                     rebinding = remapping;
                     const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)
                     const bool direct = controls_menu.bindings().mouse_direct && (aim || game::mouse_look_direct());
-                    const controls::PadOutput out = remapping ? controls::PadOutput{}
+                    controls::PadOutput out = remapping ? controls::PadOutput{}
                         : controls::compute(controls_menu.bindings(), hs, direct, controls_menu.control_style());
+                    static controls::LockTap lock_tap;  // (L2 or R2 double-tapped and held: the Lock-On, issue 30)
+                    if (remapping) lock_tap.clear();
+                    else lock_tap.frame(controls_menu.bindings(), hs, dt_ms, controls_menu.control_style(), out);
                     menu_mouse.pad(out);
                     if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
                     rc::PadState pad = Input::to_pad(out);

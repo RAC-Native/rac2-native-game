@@ -872,6 +872,37 @@ void WheelPulse::frame(HostState& s, double dt_ms) {
     s.wheel_down = held_ < 0;
 }
 
+void LockTap::frame(const Bindings& b, const HostState& s, double dt_ms, rac::control::Style style, PadOutput& o) {
+    using P = PadControl;
+    if (!lock_on_available(style)) {
+        clear();
+        return;
+    }
+    const P triggers[2] = {P::kL2, P::kR2};
+    bool lock = false;
+    for (int i = 0; i < 2; ++i) {
+        bool down = false;  // (its keys and mouse buttons only)
+        for (const HostInput& in : b.map[static_cast<int>(triggers[i])])
+            if (is_key_like(in) && input_pressed(in, s, b)) down = true;
+        Trigger& t = t_[i];
+        if (down && !t.held) {  // pressed: a second press soon after a tap locks on
+            t.locking = t.since_tap_ms <= kGapMs;
+            t.held_ms = 0.0;
+            t.since_tap_ms = 1e9;
+        } else if (down) {
+            t.held_ms += dt_ms;
+        } else if (t.held) {  // let go: a short press that did not lock is a tap
+            t.since_tap_ms = !t.locking && t.held_ms <= kTapMs ? 0.0 : 1e9;
+            t.locking = false;
+        } else if (t.since_tap_ms < 1e9) {
+            t.since_tap_ms += dt_ms;
+        }
+        t.held = down;
+        lock = lock || t.locking;
+    }
+    if (lock) o.held |= control_info(P::kL2).bit | control_info(P::kR2).bit;
+}
+
 void Remapper::begin(int row, Device d) {
     row_ = std::clamp(row, 0, kRemapRowCount - 1);
     device_ = d;

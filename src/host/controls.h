@@ -139,6 +139,23 @@ float input_value(const HostInput& in, const HostState& s, const Bindings& b);  
 constexpr bool lock_on_available(rac::control::Style style) { return style == rac::control::Style::kThirdPerson; }
 PadOutput compute(const Bindings& b, const HostState& s, bool direct = false,
                   rac::control::Style style = rac::control::Style::kThirdPerson);
+// Lock-On by a double tap (issue 30, Anya's): on the keyboard and the mouse, L2's or R2's key or button tapped, then pressed
+// again within kGapMs and held, holds both L2 and R2 as long as it is held: the weapons' Lock-On Mod without a key of its own.
+// Third Person only (lock_on_available); a pad's triggers are left alone (both are under the fingers there).
+class LockTap {
+public:
+    static constexpr double kTapMs = 250.0;  // a press at most this long is a tap
+    static constexpr double kGapMs = 250.0;  // from the tap's release to the press that holds
+    void frame(const Bindings& b, const HostState& s, double dt_ms, rac::control::Style style, PadOutput& o);
+    void clear() { *this = LockTap{}; }
+
+private:
+    struct Trigger {
+        bool held = false, locking = false;
+        double held_ms = 0.0, since_tap_ms = 1e9;  // how long held; since a tap ended (1e9: none)
+    };
+    Trigger t_[2];  // L2, R2
+};
 // The round stick's travel taken to the DualShock's square one (as the pad reports its corners)
 void stick_to_square(float& x, float& y);
 std::uint8_t axis_byte(float v);  // -1..1 -> 0..255, 0x80 at rest

@@ -125,7 +125,9 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
 - `mouse:wheelup` / `mouse:wheeldown`: a notch of the wheel is a short press of what it is bound to (up to 4 wait their
   turn). By default down is the next weapon, up the previous one.
 - `lock_on`: L2 and R2 at once, for the weapons' Lock-On Mod on a single key or button (issue 30). By default the mouse's
-  second thumb button (`mouse:button5`) and G. **Controls → Buttons** shows and enables this binding only in Third Person.
+  second thumb button (`mouse:button5`) and G. On the keyboard and the mouse there is also a double tap: L2's or R2's key or
+  button tapped, then pressed again within a quarter of a second and held, holds both as long as it is held (Anya's idea,
+  `controls::LockTap`; Third Person only, a gamepad's triggers are not changed). **Controls → Buttons** shows and enables this binding only in Third Person.
   The game checks the equipped weapon's Lock-On Mod from Slim Cognito. Modern preserves the binding in the file but ignores it.
   Pressing both physical triggers in Modern keeps L2 aiming and R2 firing if Trigger Fire is enabled. Disabling Trigger Fire
   does not restore lock-on. A file without the line gets the default, less any input the file gives to another control.
