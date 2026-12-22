@@ -141,7 +141,6 @@ target_link_libraries(rac2_profiler INTERFACE rac::profiler rac2_platform)
 
 # ---- src/formats/: the game's file formats (our own decoders) ----
 add_library(rac2_formats STATIC
-    src/formats/iso9660.cpp
     src/formats/level_core.cpp
     src/formats/mrp_textures.cpp
     src/formats/tie_class.cpp

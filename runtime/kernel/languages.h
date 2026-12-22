@@ -26,8 +26,11 @@
 #include <cstdint>
 #include <string>
 
+namespace rac::io {
+class IsoImage;
+}
 namespace rac2::formats {
-class Iso;
+using Iso = rac::io::IsoImage;  // (formats/iso9660.h)
 }
 
 namespace rac2 {
