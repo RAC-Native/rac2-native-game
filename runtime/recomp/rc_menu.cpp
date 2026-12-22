@@ -91,7 +91,13 @@ std::string glyphs(const std::string& text) {
     std::string out;
     for (size_t i = 0; i < text.size(); ++i) {
         unsigned char ch = text[i];
-        if (ch == 0xc3 && i + 1 < text.size()) {
+        if (ch == 0xc2 && i + 1 < text.size()) {
+            const auto code = static_cast<unsigned char>(text[++i]);
+            ch = code == 0xbf ? 0xaf : code == 0xa1 ? 0xae : '?';
+        } else if (ch == 0xc5 && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) == 0x93) {
+            ++i;
+            ch = 0xb0; // oe ligature
+        } else if (ch == 0xc3 && i + 1 < text.size()) {
             ch = static_cast<unsigned char>(text[++i]);
             bool capital = ch >= 0x80 && ch <= 0x9c;  // (a capital: its small letter's code, then the font's four before it)
             if (capital) ch = static_cast<unsigned char>(ch + 0x20);
@@ -312,7 +318,10 @@ struct Pause {
                 append(Display);
             }
         }
-        for (auto& line : lines) localize(line);
+        for (auto& line : lines) {
+            if (line.action == Action::Bind) line.button = binding_icon(line.name);
+            localize(line);
+        }
         int& sel = g_sels[g_cur];
         const int first = tabs() && lines.size() > 1 ? 1 : 0;
         sel = std::clamp(sel, first, static_cast<int>(lines.size()) - 1);
@@ -788,7 +797,7 @@ std::string menu_string_at(uint32_t address) {
         if (!ch) break;
         if (ch == '\n')
             s += ' ';
-        else if (ch >= 16 && ch <= 0xac)
+        else if (ch >= 16 && ch <= 0xb0)
             s += static_cast<char>(ch);
     }
     return s;
@@ -850,7 +859,7 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
             for (const auto& b : bindings) {
                 if (b.name == "Device" || b.name == "Left Stick" || b.name == "Right Stick" || b.name == "Cross" || b.name == "Circle" ||
                     b.name == "Square" || b.name == "Triangle")
-                    v.guide.push_back({menu_translate(b.name), menu_translate(b.value)});
+                    v.guide.push_back({menu_translate(b.name), menu_translate(b.value), b.action, true, binding_icon(b.name)});
             }
             v.help = menu_translate("Use L1 and R1 to switch control styles.");
         }
@@ -860,7 +869,7 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
                 constexpr const char* notes[] = {"Gamepad", "Style and aim", "Axes and rotation speed", "Device", "Mouse settings", "Rumble strength"};
                 value = tr(notes[l.index]);
             }
-            v.lines.push_back({glyphs(l.name), glyphs(value), l.action});
+            v.lines.push_back({glyphs(l.name), glyphs(value), l.action, true, l.button});
         }
         v.count = int(v.lines.size());
         return true;

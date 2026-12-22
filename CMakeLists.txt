@@ -316,6 +316,23 @@ if(WIN32)
 endif()
 
 # ==== The static recompiler's run time (ADR 1) and the generated code ====
+# Ship the actual font in both executables. No runtime files or Python required.
+set(OOZLA_TTF "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Oozla-Regular.ttf")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OOZLA_TTF}")
+file(READ "${OOZLA_TTF}" OOZLA_BYTES HEX)
+string(REGEX REPLACE "(..)" "0x\\1," OOZLA_BYTES "${OOZLA_BYTES}")
+configure_file(fonts/oozla_data.h.in oozla_data.h @ONLY)
+unset(OOZLA_BYTES)
+set(BUTTON_STRIP "${CMAKE_CURRENT_SOURCE_DIR}/icons/playstation.abgr")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BUTTON_STRIP}")
+file(READ "${BUTTON_STRIP}" BUTTON_BYTES HEX)
+string(REGEX REPLACE "(........)" "0x\\1," BUTTON_BYTES "${BUTTON_BYTES}")
+configure_file(icons/playstation_data.h.in playstation_data.h @ONLY)
+unset(BUTTON_BYTES)
+add_library(rac2_font STATIC runtime/recomp/rc_font.cpp runtime/recomp/rc_icons.cpp)
+target_include_directories(rac2_font PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(rac2_font SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+target_link_libraries(rac2_font PRIVATE rac::gs)
 add_library(rac2_recomp STATIC
     runtime/recomp/rc_runtime.cpp
     runtime/recomp/rc_kernel.cpp
@@ -338,7 +355,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_oracle.cpp
     runtime/recomp/rc_port_check.cpp
 )
-target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui)
+target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui rac2_font)
 add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
 target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
 

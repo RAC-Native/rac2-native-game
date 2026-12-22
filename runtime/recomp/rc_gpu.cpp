@@ -28,6 +28,7 @@
 #include <rac/profiler/stall_dump.h>
 
 #include "rc_menu_content.h"
+#include "rc_font.h"
 #include "rc_menu_list.h"
 #include <runtime/gs/menu_observer.h>
 #include <algorithm>
@@ -2978,7 +2979,27 @@ void gpu_install() {
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
     gs::set_menu_observer(menu_content_draw);
-    auto submit = [&gs](gs::Primitive& p) {
+    auto dispatch = [&gs](gs::Primitive& p, bool host_font) {
+        if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
+            upload_bytes_handed();
+            DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            g_item = g_gs_thread.draw_.made();
+            it.kind = DrawStage::kPrim;
+            it.writes = g_backend->memory_writes();
+            if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
+            it.reread = !host_font && note_reread(p);
+            // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
+            std::vector<gs::Vertex> spare = std::move(it.p.v);
+            it.p = std::move(p);
+            p.v = std::move(spare);
+            g_gs_thread.draw_.commit();
+        } else if (g_backend != nullptr) {
+            g_backend->draw(gs, p);
+        } else {
+            gs::raster(gs, p);
+        }
+    };
+    auto submit = [&gs, dispatch](gs::Primitive& p) {
         g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
         if (mrp::world_state_check() != 0) world_check_prim(p);
         if (g_stats_on) {
@@ -3010,24 +3031,12 @@ void gpu_install() {
             std::fprintf(stderr, "\n");
         }
         if (edge_line(p)) return;
-        if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
-            upload_bytes_handed();
-            DrawStage::Item& it = g_gs_thread.draw_.next_item();
-            g_item = g_gs_thread.draw_.made();
-            it.kind = DrawStage::kPrim;
-            it.writes = g_backend->memory_writes();
-            if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
-            it.reread = note_reread(p);
-            // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
-            std::vector<gs::Vertex> spare = std::move(it.p.v);
-            it.p = std::move(p);
-            p.v = std::move(spare);
-            g_gs_thread.draw_.commit();
-        } else if (g_backend != nullptr) {
-            g_backend->draw(gs, p);
-        } else {
-            gs::raster(gs, p);
-        }
+        // The menu observers need the original glyph UVs. Replace only
+        // after their work, and keep the host atlas out of GS re-decodes.
+        std::optional<gs::Primitive> bitmap;
+        const bool host_font = font_packet(gs, p, bitmap);
+        if (bitmap) dispatch(*bitmap, false);
+        dispatch(p, host_font);
     };
     gs.set_primitive_sink([submit](gs::Primitive& p) {
         if (!p.vu && p.type == 3 && (p.st.frame & 0x3f01ff) == 0x800f4 && list_active.load(std::memory_order_relaxed)) {

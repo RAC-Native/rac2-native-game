@@ -1,6 +1,7 @@
 // The replaced game functions: see rc_game.h.
 #include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
@@ -190,6 +191,9 @@ void play_movie(Ctx& c, const MoviePlayer& player) {
         c.set32(2, 1);
         return;
     }
+    // New Game can enter the movie loop without another menu tick. Release
+    // the frozen dialog and let the movie submit its own subtitle packets.
+    menu_hide();
     static const char* const dump = std::getenv("RAC2_MOVIE_DUMP");  // (testing) <dir>: every 60th picture as movie_<n>.ppm
     const double fps = movie_hw_fps();
     const uint64_t v0 = kernel_vsyncs();

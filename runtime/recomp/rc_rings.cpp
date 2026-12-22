@@ -4,7 +4,6 @@
 // are tools/recomp/fixes.py's `_rings`. Rings 2 and 3 are kept beside each save (rings_load / rings_store, rc_mc.cpp).
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_kernel.h>
-#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -113,7 +112,6 @@ std::filesystem::path beside(const std::filesystem::path& save) {
 void set_quick_rings(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
 uint32_t quick_item(uint32_t place) { return item(shown(), place % kPlaces); }
-uint32_t menu_item_rows() { return g_rows; }
 
 // the table filled from ring 1 (t1 the items' versions, t2 their table, a1 past the table's last row)
 void rings_fill_out(Ctx& c) {

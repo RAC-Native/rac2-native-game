@@ -2,6 +2,8 @@
 #include "rc_menu_content.h"
 #include "rc_gpu.h"
 #include "rc_menu_list.h"
+#include "rc_menu_paint.h"
+#include "rc_font.h"
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/kernel/languages.h>
 
@@ -140,6 +142,8 @@ void menu_publish(MenuView v) {
     if (std::getenv("RAC2_POINTER_LOG"))
         std::fprintf(stderr, "[menu] %s / %s #%d %s %s\n", v.path.c_str(), v.title.c_str(), v.selected, v.lines[v.selected].name.c_str(),
                      v.lines[v.selected].value.c_str());
+    if (std::getenv("RAC2_POINTER_LOG") && v.lines[v.selected].action == Action::Busy)
+        std::fprintf(stderr, "[card] busy %s\n", v.help.c_str());
     published = std::make_shared<const MenuView>(std::move(v));
 }
 
@@ -234,15 +238,13 @@ void menu_tick() {
 // Keep the full-resolution scene and compose their blue panels once per edit.
 // Every other page goes through the game renderer.
 namespace {
-using Colour = uint32_t;
-constexpr Colour rim = 0x70c0f0, white = 0xf0f0f0, ice = 0x8ddeff, fill = 0x002d44;
-
-class CardScreen {
-    const MenuView& menu;
+class CardScreen final : public MenuPainter {
+    const std::shared_ptr<const FontAtlas> atlas;
+    std::vector<uint32_t> button_pixels;
     uint32_t* pixels;
     int w, h;
     float sx, sy, offset;
-    static uint32_t rgba(Colour c) { return 0xff000000 | ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255); }
+    static uint32_t rgba(Colour c) { return ((c & 0xff00) << 8) | ((c >> 8) & 0xff00) | (c >> 24); }
     static Colour mix(Colour a, Colour b, float t) {
         const unsigned k = unsigned(std::clamp(t, 0.f, 1.f) * 256);
         auto channel = [&](unsigned mask) { return (((a & mask) * (256 - k) + (b & mask) * k) >> 8) & mask; };
@@ -250,80 +252,104 @@ class CardScreen {
     }
     int X(float x) const { return std::clamp(int((x + offset) * sx + .5f), 0, w); }
     int Y(float y) const { return std::clamp(int(y * sy + .5f), 0, h); }
-    // Eight short bevels and straight edges, in the same units as ListLayout.
-    void bar(float l, float r, float y, float height, float cut, Colour inner, Colour edge, float weight = 2) {
-        const float top = y - height * .5f;
-        for (int j = Y(top); j < Y(top + height); ++j) {
-            const float distance = height * .5f - std::abs((j + .5f) / sy - y);
-            const float bevel = std::max(0.f, cut - distance);
-            const float inset = std::max(weight, cut - distance + 1.414f * weight);
-            const int a = X(l + bevel), b = X(r - bevel);
-            const int i0 = X(l + inset), i1 = X(r - inset);
-            for (int i = a; i < b; ++i) {
+    // Scan the same triangles that the GS draws for lists. Half-open spans
+    // keep the shared edges of translucent triangles from blending twice.
+    void tri(Point a, Point b, Point c, Colour colour) override {
+        if (b.y < a.y) std::swap(a, b);
+        if (c.y < a.y) std::swap(a, c);
+        if (c.y < b.y) std::swap(b, c);
+        const auto rgb = rgba(colour);
+        const float opacity = (colour & 255) / 128.f;
+        const int middle = Y(b.y), bottom = Y(c.y);
+        for (int j = Y(a.y); j < bottom; ++j) {
+            const float y = (j + .5f) / sy;
+            auto at = [&](Point p, Point q) { return X(p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y)); };
+            int l = at(a, c), r = j < middle ? at(a, b) : at(b, c);
+            if (l > r) std::swap(l, r);
+            for (int i = l; i < r; ++i) {
                 auto& dest = pixels[j * w + i];
-                if (distance < weight || i < i0 || i >= i1)
-                    dest = 0xff000000 | mix(dest, rgba(edge), edge == rim ? .68f : .98f);
-                else if (inner)
-                    dest = 0xff000000 | mix(dest, rgba(inner), .8f);
+                dest = 0xff000000 | mix(dest, rgb, opacity);
             }
         }
     }
-    void sprite(unsigned ch, float x, float y, float kx, float ky, Colour c) {
-        const auto& g = menu.font->metrics[ch];
-        stamp(g.x, g.y, ch < 32 ? 24 : 16, x, y, kx, ky, c);
-    }
-    void stamp(int u0, int v0, int dx, float x, float y, float kx, float ky, Colour c) {
-        if (u0 + dx > 256 || v0 > 112) return;
-        const auto* src = menu.font->pixels.data() + v0 * 256 + u0;
+    void glyph(unsigned char ch, float x, float y, float kx, float ky, Colour c) override {
+        const auto& g = page.font->metrics[ch];
+        const auto* art = icon(ch);
+        const bool button = ch < 32;
+        const int dx = art ? art->width : button ? 24 : 16;
+        if (!art && (g.x + dx > 256 || g.y > 112)) return;
+        const bool hd = atlas && !button;
+        const int scale = art ? std::clamp((h + 180) / 360, 2, Icon::scale) : hd ? atlas->scale : 1;
+        const int stride = (art ? dx : 256) * scale;
+        if (art) {
+            button_pixels.resize(stride * 16 * scale);
+            draw_icon(*art, button_pixels.data(), stride, scale);
+        }
+        const auto* src = art ? button_pixels.data() : page.font->pixels.data() + g.y * 256 + g.x;
+        const auto* mask = hd ? atlas->alpha.data() + (g.y * stride + g.x) * scale : nullptr;
         const int x1 = X(x + dx * kx), y1 = Y(y + 16 * ky);
         for (int j = Y(y); j < y1; ++j) {
-            float v = std::clamp(((j + .5f) / sy - y) / ky - .5f, 0.f, 14.999f);
-            const int row = int(v) * 256;
+            float v = std::clamp(((j + .5f) / sy - y) * scale / ky - .5f, 0.f, 16 * scale - 1.001f);
+            const int row = int(v) * stride;
             v -= int(v);
             for (int i = X(x); i < x1; ++i) {
-                float u = std::clamp(((i + .5f) / sx - offset - x) / kx - .5f, 0.f, dx - 1.001f);
-                const auto* p = src + row + int(u);
+                float u = std::clamp(((i + .5f) / sx - offset - x) * scale / kx - .5f, 0.f, dx * scale - 1.001f);
+                const int index = row + int(u);
                 u -= int(u);
-                const float a = ((p[0] >> 24) * (1 - u) + (p[1] >> 24) * u) * (1 - v) + ((p[256] >> 24) * (1 - u) + (p[257] >> 24) * u) * v;
+                auto alpha = [&](int n) { return hd ? mask[index + n] : src[index + n] >> 24; };
+                const float a = (alpha(0) * (1 - u) + alpha(1) * u) * (1 - v) + (alpha(stride) * (1 - u) + alpha(stride + 1) * u) * v;
                 if (a < .5f) continue;
                 auto& dest = pixels[j * w + i];
-                const Colour colour = dx == 24 ? mix(mix(p[0], p[1], u), mix(p[256], p[257], u), v) : rgba(c);
-                const float opacity = dx == 24 ? a / 128.f : (a - 18.f) / 88.f;
+                Colour colour = rgba(c);
+                if (button) {
+                    const auto* p = src + index;
+                    colour = mix(mix(p[0], p[1], u), mix(p[stride], p[stride + 1], u), v);
+                }
+                const float opacity = a / 128.f;
                 dest = 0xff000000 | mix(dest, colour, opacity);
             }
         }
     }
-    float measure(const std::string& s) const {
-        float total = 0;
-        for (unsigned char ch : s)
-            total += menu.font->metrics[ch].advance + 1;
-        return std::max(1.f, total - 1);
-    }
-    void text(float x, float y, const std::string& s, float height, Colour c, float available, float align = 0) {
-        if (s.empty() || available < 1) return;
-        const float span = measure(s), ky = height / 10, kx = std::min(.89f * ky, available / span);
-        x -= span * kx * align;
-        for (unsigned char ch : s) {
-            const auto& m = menu.font->metrics[ch];
-            if (ch >= 128 && ch < 172) sprite(ch + 64, x, y + (menu.font->metrics[ch + 64].offset - 8) * ky, kx, ky, c);
-            if (ch != ' ') sprite(ch, x, y + (m.offset - 8) * ky, kx, ky, c);
-            x += (m.advance + 1) * kx;
+    void message(std::string value, bool busy) {
+        // A line break in the game can leave two sentences joined. The
+        // operation ends in a period in German and an ellipsis in Italian.
+        const auto stop = value.find('.');
+        if (busy && stop != std::string::npos) {
+            const auto n = value.find_first_not_of('.', stop);
+            label(256, 379, value.substr(0, n), 405, 1.18f, white, .5f);
+            value.erase(0, n);
+        }
+        for (auto i = value.find('.'); i != std::string::npos; i = value.find('.', i + 1)) {
+            if (i + 1 < value.size() && value[i + 1] != '.' && value[i + 1] != ' ') value.insert(i + 1, 1, ' ');
+        }
+        std::vector<std::string> lines;
+        for (size_t start = 0, end; start < value.size(); start = end + 1) {
+            end = value.find(' ', start);
+            if (end == std::string::npos) end = value.size();
+            if (start == end) continue;
+            const auto word = value.substr(start, end - start);
+            if (lines.empty() || units(lines.back() + " " + word) > 350)
+                lines.push_back(word);
+            else
+                lines.back() += " " + word;
+        }
+        const float pitch = std::min(23.f, 260.f / std::max<size_t>(1, lines.size()));
+        float y = 201 - pitch * (int(lines.size()) - 1) * .5f;
+        for (const auto& line : lines) {
+            label(256, y, line, 398, std::min(1.24f, pitch * .63f), white, .5f);
+            y += pitch;
         }
     }
-    void button(float x, float y, unsigned ch, float height) {
-        sprite(ch, x - height * .64f, y - height * .5f, height * .058f, height / 16, white);
-    }
-
     void answers() {
         const char* yes[] = {"Yes", "Oui", "Ja", "Sí", "Sì"};
         const char* no[] = {"No", "Non", "Nein", "No", "No"};
         for (int i = 0; i < 2; ++i) {
             const float x = 256 + (i - 1) * CardLayout::answer_width, y = CardLayout::answer_y;
-            const bool active = menu.yes == (i == 0);
-            bar(x + 2, x + 204, y, 24, 9, active ? 0x0e6084 : fill, active ? white : rim);
-            if (active) button(x + 41, y, 16, 16);
-            if (i == 1) button(x + 165, y, 18, 16);
-            text(x + 103, y, menu_encode((i ? no : yes)[menu.language]), 12, active ? white : ice, 98, .5f);
+            const bool active = page.yes == (i == 0);
+            bar(x + 2, x + 204, y, 24, 9, active ? 0x0e608477 : fill, active ? white : rim, 2);
+            if (active) key(x + 41, y, 16);
+            if (i == 1) key(x + 165, y, 18);
+            label(x + 103, y, menu_encode((i ? no : yes)[page.language]), 98, 1.2f, active ? white : ice, .5f);
         }
     }
     void dialog(const MenuContent* data) {
@@ -336,9 +362,10 @@ class CardScreen {
         std::vector<Run> runs;
         for (size_t i = 0; i < data->glyphs.size(); ++i) {
             const auto& g = data->glyphs[i];
-            int ch = g.width == 24 ? 16 : 33, end = g.width == 24 ? 32 : 128;
+            int ch = g.width == 24 ? 16 : 33, end = g.width == 24 ? 32 : 0xb1;
             for (; ch < end; ++ch) {
-                const auto& m = menu.font->metrics[ch];
+                if (ch >= 128 && ch < 168) continue; // combined accents are matched below
+                const auto& m = page.font->metrics[ch];
                 // Empty metrics share the UV of A but have no advance.
                 if (m.advance && m.x == g.u && m.y == g.v) break;
             }
@@ -346,9 +373,9 @@ class CardScreen {
             // Accented letters arrive as a mark followed by a base.
             if (g.width == 16 && i + 1 < data->glyphs.size()) {
                 const auto& next = data->glyphs[i + 1];
-                for (int letter = 128; letter < 172; ++letter) {
-                    const auto& mark = menu.font->metrics[letter + 64];
-                    const auto& base = menu.font->metrics[letter];
+                for (int letter = 128; letter < 168; ++letter) {
+                    const auto& mark = page.font->metrics[letter + 64];
+                    const auto& base = page.font->metrics[letter];
                     if (mark.x == g.u && mark.y == g.v && base.x == next.u && base.y == next.v && std::abs(next.x - g.x) < 3) {
                         ch = letter;
                         ++i;
@@ -357,15 +384,17 @@ class CardScreen {
                 }
             }
             if (ch < 0) continue;
-            const float baseline = g.y - menu.font->metrics[ch].offset;
+            const float baseline = g.y - page.font->metrics[ch].offset;
             if (runs.empty() || std::abs(runs.back().y - baseline) > 5 || g.x < runs.back().x - 6 || g.x > runs.back().x + 25)
                 runs.push_back({baseline, g.x, {}, {}});
             auto& line = runs.back();
             // The GS rounds both edges of scaled glyphs. Leave room
             // for that error before inferring a word break.
             if (g.x - line.x >= 3.2f * g.scale) line.value += ' ';
-            line.value += char(ch);
-            line.x = g.x + (menu.font->metrics[ch].advance + .35f) * g.scale;
+            // The body font's ampersand shares the pad sheet's Cross UV.
+            if (ch == '&') line.value += page.conjunction();
+            else line.value += char(ch);
+            line.x = g.x + (page.font->metrics[ch].advance + .35f) * g.scale;
         }
         std::stable_sort(runs.begin(), runs.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
         std::vector<Run> rows;
@@ -382,11 +411,11 @@ class CardScreen {
             auto prompt = [](const std::string& value) { return !value.empty() && value.front() >= 16 && value.front() <= 19; };
             const auto& last = rows.back();
             if (prompt(last.value) && (last.field.empty() || prompt(last.field))) {
-                if (menu.affirmative) answers();
+                if (page.affirmative) answers();
                 else {
                     const auto span = 410.f / (last.field.empty() ? 1 : 2);
-                    text(51 + span * .5f, 379, last.value, 12, white, span - 14, .5f);
-                    if (!last.field.empty()) text(51 + span * 1.5f, 379, last.field, 12, white, span - 14, .5f);
+                    label(51 + span * .5f, 379, last.value, span - 14, 1.2f, white, .5f);
+                    if (!last.field.empty()) label(51 + span * 1.5f, 379, last.field, span - 14, 1.2f, white, .5f);
                 }
                 rows.pop_back();
             }
@@ -395,18 +424,19 @@ class CardScreen {
         float y = 201 - pitch * (int(rows.size()) - 1) / 2;
         for (const auto& row : rows) {
             auto line = row.field.empty() ? row.value : row.value + "  " + row.field;
-            text(256, y, line, std::min(13.f, pitch * .63f), white, 409, .5f);
+            label(256, y, line, 409, std::min(1.24f, pitch * .63f), white, .5f);
             y += pitch;
         }
     }
     void slots() {
-        for (int i = 0; i < int(menu.slots.size()); ++i) {
-            const auto& row = menu.lines[i];
-            const auto& card = menu.slots[i];
+        for (int i = 0; i < int(page.slots.size()); ++i) {
+            const auto& row = page.lines[i];
+            const auto& card = page.slots[i];
             const float y = CardLayout::top + (i + .5f) * CardLayout::pitch;
-            const bool active = i == menu.selected;
-            bar(43, 469, y, 55, 10, active ? 0x0e6084 : 0x002338, active ? white : rim);
-            text(64, y, std::to_string(i + 1), 14, active ? white : ice, 18, .5f);
+            const bool active = i == page.selected;
+            bar(43, 469, y, 55, 10, active ? 0x0e608477 : 0x00233845, active ? 0xabeaff80 : rim, active ? 2 : 1.5f);
+            if (active) arrow(56, y, 5, 0, white);
+            label(71, y, std::to_string(i + 1), 16, 1.17f, active ? white : ice, .5f);
             if (card.preview) {
                 const int x0 = X(83), x1 = X(167), y0 = Y(y - 21), y1 = Y(y + 21);
                 for (int j = y0; j < y1; ++j)
@@ -414,70 +444,27 @@ class CardScreen {
                         pixels[j * w + x] = (*card.preview)[(j - y0) * 128 / (y1 - y0) * 256 + (x - x0) * 256 / (x1 - x0)];
             }
             const float a = card.preview ? 181 : 84;
-            text(a, y - (row.value.empty() ? 0 : 10), row.name, 12.5f, active ? white : ice, 450 - a);
-            text(a, y + 10, card.bolts, 10, white, 308 - a);
-            text(451, y + 10, row.value, 10, white, 135, 1);
+            label(a, y - (row.value.empty() ? 0 : 10), row.name, 450 - a, 1.17f, active ? white : text);
+            label(a, y + 10, card.bolts, 308 - a, 1.04f, active ? white : ice);
+            label(451, y + 10, row.value, 135, 1.04f, active ? white : ice, 1);
         }
-        const auto action = menu.lines[menu.selected].action;
-        // The localized overwrite notice can be much longer than a slot
-        // caption. Break it on spaces before fitting individual lines.
-        std::vector<std::string> help;
-        for (size_t start = 0, end; start < menu.help.size(); start = end + 1) {
-            end = menu.help.find(' ', start);
-            if (end == std::string::npos) end = menu.help.size();
-            if (start == end) continue;
-            const auto word = menu.help.substr(start, end - start);
-            if (help.empty() || measure(help.back() + " " + word) > 411)
-                help.push_back(word);
-            else
-                help.back() += " " + word;
-        }
-        const float pitch = std::min(15.f, 37.f / std::max<size_t>(1, help.size()));
-        float y = 325 - pitch * (int(help.size()) - 1) * .5f;
-        for (const auto& line : help) {
-            text(256, y, line, std::min(11.f, pitch * .78f), white, 411, .5f);
-            y += pitch;
-        }
-        if (action == Action::Busy) return;
-        if (menu.affirmative) return answers();
-        const char* select[] = {"Select", "Valider", "Auswählen", "Seleccionar", "Seleziona"};
-        const char* back[] = {"Back", "Retour", "Zurück", "Volver", "Indietro"};
-        const char* resume[] = {"Resume", "Reprendre", "Weiter", "Reanudar", "Riprendi"};
-        const char* choose[] = {"Choose", "Choisir", "Wählen", "Elegir", "Scegli"};
-        const float dx = 414.f / (menu.front ? 3 : 4);
-        for (int i = 0; i < (menu.front ? 3 : 4); ++i) {
-            const float x = 49 + dx * i;
-            const char* const* labels[] = {choose, select, back, resume};
-            if (i == 0) {
-                // Slots follow the vertical arrows of the game list.
-                for (int j = Y(371); j < Y(387); ++j) {
-                    const float dy = std::abs((j + .5f) / sy - 379);
-                    if (dy < 2) continue;
-                    const float half = std::max(0.f, 8 - dy);
-                    std::fill(pixels + j * w + X(x + 15 - half), pixels + j * w + X(x + 15 + half), rgba(ice));
-                }
-            } else if (i == 3) text(x + 20, 379, "START", 9, ice, 35, .5f);
-            else button(x + 15, 379, i == 1 ? 16 : 18, 18);
-            const float start = i == 3 ? 41 : 29;
-            text(x + start, 379, menu_encode(labels[i][menu.language]), 10, white, dx - start - 4);
-        }
+        help();
+        prompts();
     }
 
   public:
     CardScreen(const MenuView& v, uint32_t* dst, int width, int height)
-        : menu(v), pixels(dst), w(width), h(height), sx(w / CardLayout::width(float(w) / h)), sy(h / 416.f), offset(CardLayout::offset(float(w) / h)) {}
+        : MenuPainter(v), atlas(font_atlas(height)), pixels(dst), w(width), h(height), sx(w / CardLayout::width(float(w) / h)), sy(h / 416.f), offset(CardLayout::offset(float(w) / h)) {}
     void draw(const MenuContent* data) {
-        bar(118, 394, 26, 38, 12, fill, rim, 3);
-        bar(124, 388, 26, 28, 8, 0, rim, 1);
-        text(256, 25, menu.title, 13, white, 235, .5f);
-        bar(190, 322, 50, 10, 5, rim, rim, 1);
-        bar(26, 486, 202, 296, 14, fill, rim, 3.5f);
-        bar(32, 480, 202, 284, 10, 0, rim, 1.5f);
-        bar(190, 322, 354, 8, 4, rim, rim, 1);
-        bar(38, 474, 379, 40, 7, fill, rim, 3);
-        bar(43, 469, 379, 30, 4, 0, rim, 1.25f);
-        if (menu.dialog) dialog(data);
-        else slots();
+        const bool busy = page.lines[page.selected].action == Action::Busy;
+        const bool notice = busy || page.affirmative;
+        panel_frame(true, !notice && !page.dialog);
+        header();
+        if (page.dialog) dialog(data);
+        else if (notice) {
+            message(page.help, busy);
+            if (page.affirmative) answers();
+        } else slots();
     }
 };
 } // namespace
@@ -503,7 +490,7 @@ const uint32_t* MenuPicture::get(int w, int h) {
             const auto* row = scene->pixels.data() + (y * scene->height / h) * scene->width;
             for (int x = 0; x < w; ++x) {
                 const auto rgb = row[x * scene->width / w];
-                pixels_[size_t(y) * w + x] = 0xff000000 | (((rgb & 0xfefefe) >> 1) + ((rgb & 0xfcfcfc) >> 2));
+                pixels_[size_t(y) * w + x] = 0xff000000 | rgb;
             }
         }
         CardScreen screen(*view, pixels_.data(), w, h);

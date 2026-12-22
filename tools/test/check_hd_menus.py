@@ -29,30 +29,32 @@ def ground_brightness(pictures, frame):
 
 def check_background(pictures, frame):
     """Both dumps must be at display size. Check the unobstructed side margins."""
-    w, h, source = read_rgb(pictures, "picture", frame)
+    # In the slots script, 4000 is the live Options menu, right before Save.
+    # Comparing to that page catches both wrong dimming and a stale scene.
+    w, h, source = read_rgb(pictures, "picture", 4000)
     mw, mh, menu = read_rgb(pictures, "menu", frame)
     if (mw, mh) != (w, h):
         raise ValueError("Set the menu and renderer to the same output size")
-    # MenuPicture dims each channel by half plus a quarter. A stale
-    # title image or a 512-wide re-sample cannot reproduce these pixels.
-    dim = bytes((c >> 1) + (c >> 2) for c in range(256))
     span = 3 * max(1, w // 32)
     for y in range(h):
         for start in (y * w * 3, (y + 1) * w * 3 - span):
-            if source[start:start+span].translate(dim) != menu[start:start+span]:
+            if source[start:start+span] != menu[start:start+span]:
                 raise ValueError(f"Pause background differs from the renderer at frame {frame}, row {y}")
 
 
-def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=False, desktop=False):
+def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=False, desktop=False, guides=False, load=False):
     # The game's strings are bytes in its font. Compare the same labels on
     # either side of an action, without depending on the selected language.
     states = {}
+    notices = {}
     widgets = {}
     frame = 0
     for line in log.read_bytes().split(b"\n"):
         event = re.match(rb"\[pad\] vsync (\d+): buttons", line)
         if event:
             frame = int(event[1])
+        if line.startswith(b"[card] busy "):
+            notices[frame] = line[12:].strip()
         widget = re.match(rb"\[pointer\] vsync (\d+) page .* kind (-?\d+) part ", line)
         if widget:
             widgets[int(widget[1])] = int(widget[2])
@@ -132,7 +134,35 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         print("Original and Modern Lock-On visibility checks passed")
         return
 
+    if guides:
+        # pad_hd_help with the test profile's equipment unlocked.
+        parent = at(3900)[0]
+        for t, index in ((4400, 2), (4900, 3), (5400, 4), (5900, 5)):
+            require(at(t)[:2] == (parent, index), f"Back lost the Help row at {t}")
+        for t, u in ((4700, 4800), (5200, 5300), (5700, 5800)):
+            require(at(t)[0].startswith(b"widget-") and at(t)[0] == at(u)[0] and at(t)[1] != at(u)[1],
+                    f"Missing illustrated page or selection change at {t}. Use RAC2_DEVTOOLS_SCRIPT=3400:unlock")
+            if pictures:
+                def preview(frame):
+                    w, h, rgb = read_rgb(pictures, "picture", frame)
+                    x0, x1 = w // 2, w // 2 + h // 2
+                    return b"".join(rgb[3*(w*y+x0):3*(w*y+x1)] for y in range(h//6, h*2//5))
+                a, b = preview(t), preview(u)
+                require(sum(abs(x-y) > 16 for x, y in zip(a, b)) > len(a) // 20,
+                        f"Preview did not change between {t} and {u}")
+        print("Illustrated Moves, Weapons, Gadgets and Help return checks passed")
+        return
+
+    if load:
+        require(any(3160 <= t < 3200 and value for t, value in notices.items()), "Load notice missing")
+        require(b"[rc] overlay level01" in log.read_bytes(), "Load did not reach the saved level")
+        if pictures:
+            read_rgb(pictures, "menu", 3200)
+        print("Load notice and return to the saved level passed")
+        return
+
     if slots:
+        require(any(5040 <= t < 5100 and value for t, value in notices.items()), "Save notice missing")
         # Save, modal overwrite, Save again, Load. Check that the actual
         # widget changes and that the card still has the same summary.
         for t, kind in ((4800, 2), (5500, 5), (5800, 2), (6700, 3)):
@@ -145,7 +175,7 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
         require(at(6900)[1:] == (1, empty[2]), "Second slot should still be empty")
         require(at(7100)[:2] == (at(4000)[0], 1), "Back did not return to Load")
         if pictures:
-            for t in (4300, 4800, 5300, 5500, 5600, 5800, 6700, 6900):
+            for t in (4300, 4800, 5050, 5300, 5500, 5600, 5800, 6700, 6900):
                 require((pictures / f"menu_{t}.ppm").is_file(), f"Missing HD picture at {t}")
             # Back in the pause's Options: a list in the game's own panel, no HD picture over it.
             require((pictures / "picture_7100.ppm").is_file() and not (pictures / "menu_7100.ppm").exists(),
@@ -157,6 +187,7 @@ def check(log, pictures, slots=False, lock_on=False, inventory=False, opening=Fa
                     stream.readline()
                     rgb = stream.read()
                     return rgb[(height * 362 // 416) * width * 3:(height * 396 // 416) * width * 3]
+            require(answers(5050) != answers(4800), "Saving still shows the slot controls")
             require(answers(5500) != answers(5600), "Left did not change the overwrite answer")
         print("Save, overwrite cancellation, load list and back checks passed")
         return
@@ -198,6 +229,8 @@ if __name__ == "__main__":
     parser.add_argument("--pictures", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--lock-on", action="store_true", help="check pad_hd_lock_on.txt instead")
+    mode.add_argument("--guides", action="store_true", help="check pad_hd_help.txt with equipment unlocked")
+    mode.add_argument("--load", action="store_true", help="check pad_hd_load.txt on the test save")
     mode.add_argument("--slots", action="store_true", help="check pad_hd_slots.txt instead")
     mode.add_argument("--desktop", action="store_true", help="check pad_hd_exit.txt instead")
     mode.add_argument("--inventory", action="store_true", help="check pad_hd_inventory.txt instead")
@@ -212,4 +245,4 @@ if __name__ == "__main__":
             check_background(args.pictures, frame)
         print("Full-resolution background checks passed")
     else:
-        check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening, args.desktop)
+        check(args.log, args.pictures, args.slots, args.lock_on, args.inventory, args.opening, args.desktop, args.guides, args.load)

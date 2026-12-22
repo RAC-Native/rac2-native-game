@@ -37,6 +37,8 @@ Use the arrows or D-pad to change the selection, Enter or Cross to confirm and E
 - PC Controls > **Mouse in Menus** (On; `menu_mouse` in `controls.txt`) turns all of it off: no pointer shows, and the mouse keeps
   its capture and its bindings in the menus, as before.
 
+In Help, the Moves targets follow the text scroll offset. The weapon and gadget guides expose the visible icons around the current selection.
+
 The game moves the cursor in its own grids. Pointer selection uses the same item coordinates as Classic. The [page inventory](native-menus.md) lists the routes and their input owners.
 
 ## Testing

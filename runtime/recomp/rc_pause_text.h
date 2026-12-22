@@ -53,6 +53,7 @@ constexpr Words labels[] = {
     {"Bolts", "Boulons", "Bolts", "Guitones", "Bolt"},
     {"Choose a slot to save.", "Choisis un emplacement.", "Speicherplatz wählen.", "Elige una ranura para guardar.", "Scegli uno slot per salvare."},
     {"Choose a game to load.", "Choisis une partie.", "Spielstand wählen.", "Elige una partida.", "Scegli una partita da caricare."},
+    {"No gadgets yet.", "Aucun gadget pour le moment.", "Noch keine Gadgets.", "Aún no tienes artilugios.", "Non hai ancora gadget."},
     {"Empty", "Vide", "Leer", "Vacío", "Vuoto"},
     {"Pause", "Pause", "Pause", "Pausa", "Pausa"},
     {"Main menu", "Menu principal", "Hauptmenü", "Menú principal", "Menu principale"},
@@ -60,6 +61,8 @@ constexpr Words labels[] = {
     {"Use L1 and R1 to switch control styles.", "L1 et R1 changent le style de jeu.", "Mit L1 und R1 den Steuerungsstil wechseln.", "Cambia de estilo con L1 y R1.", "Usa L1 e R1 per cambiare stile di controllo."},
     {"Pick a controller.", "Choisis une manette.", "Controller wählen.", "Elige un mando.", "Scegli il controller da usare."},
     {"Switch vibration on or off.", "Active ou coupe les vibrations.", "Vibration ein- oder ausschalten.", "Activa o desactiva la vibración.", "Attiva o disattiva la vibrazione."},
+    {"HD Fonts", "Polices HD", "HD-Schrift", "Letras HD", "Caratteri HD"},
+    {"HD Icons", "Icônes HD", "HD-Symbole", "Iconos HD", "Icone HD"},
     {"HD Menus", "Menus HD", "HD-Menüs", "Menús HD", "Menu HD"},
     {"Confirm reset?", "Confirmer ?", "Zurücksetzen?", "¿Confirmar?", "Confermi?"},
     {"Cross again to reset. Triangle cancels.", "Croix pour réinitialiser. Triangle annule.", "Kreuz zum Zurücksetzen. Dreieck bricht ab.", "Equis para restablecer. Triángulo cancela.", "Di nuovo Croce per ripristinare. Triangolo annulla."},
@@ -200,6 +203,8 @@ constexpr Words hints[] = {
 
 struct Hint { const char* key; Words text; };
 constexpr Hint details[] = {
+    {"HD Fonts", {"Use scalable text in menus, HUD and subtitles.", "Texte net dans les menus, le HUD et les sous-titres.", "Skalierbare Schrift in Menüs, HUD und Untertiteln.", "Texto escalable en menús, HUD y subtítulos.", "Testo scalabile nei menu, nell'HUD e nei sottotitoli."}},
+    {"HD Icons", {"Use detailed PlayStation button icons.", "Afficher les touches PlayStation en HD.", "PlayStation-Tastensymbole in HD anzeigen.", "Mostrar los botones de PlayStation en HD.", "Mostra i tasti PlayStation in alta definizione."}},
     {"HD Menus", {"Switch between full-screen and classic menus.", "Menus plein écran ou classiques.", "Vollbildmenüs oder klassische Menüs.", "Menús a pantalla completa o clásicos.", "Passa dai menu a schermo intero a quelli classici."}},
     {"Style", {"Use L1 and R1 to switch control styles.", "L1 et R1 changent le style de jeu.", "Mit L1 und R1 den Steuerungsstil wechseln.", "Cambia de estilo con L1 y R1.", "Usa L1 e R1 per cambiare stile di controllo."}},
     {"Buttons", {"Assign keys, mouse and gamepad buttons.", "Associe les touches et les boutons.", "Tasten und Gamepad neu belegen.", "Asigna teclas y botones.", "Assegna i tasti di tastiera, mouse e controller."}},

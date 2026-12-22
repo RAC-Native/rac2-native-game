@@ -1,4 +1,5 @@
 #include "rc_menu_list.h"
+#include "rc_menu_paint.h"
 
 #include <runtime/gs/gs_emu.h>
 #include <algorithm>
@@ -39,10 +40,6 @@ ListLayout::ListLayout(const MenuView& v) : bindings(v.lines.back().action == Ac
 namespace {
 using rac::gs::Primitive;
 using rac::gs::Vertex;
-using Colour = uint32_t;
-constexpr Colour rim = 0x70c0f055, fill = 0x002d4460, ice = 0x8ddeff80, white = 0xf0f0f080;
-constexpr Colour text = 0xc3d9e180, accent = 0x86ccd980;
-
 // A single immutable page from the game thread. The GS can be one or
 // more frames behind. Never follow pointers back to live game memory.
 // (a lock, not std::atomic<std::shared_ptr>: libc++, on Windows and macOS, has none)
@@ -59,11 +56,11 @@ struct Frame {
 };
 Frame pending;
 
-struct Point {
-    float x, y;
-};
-struct Painter {
-    const MenuView& page;
+struct Painter final : MenuPainter {
+    Painter(const MenuView& view, std::vector<Vertex>& shapes, std::vector<Vertex>& letters)
+        : MenuPainter(view), layout(view), panel(shapes), type(letters) {}
+    using MenuPainter::header;
+    using MenuPainter::prompts;
     const ListLayout layout;
     std::vector<Vertex>& panel;
     std::vector<Vertex>& type;
@@ -71,29 +68,7 @@ struct Painter {
 
     float screen(float x) const { return 256 + (x - 256) / squeeze; }
     Vertex at(Point p, Colour c) const { return {screen(p.x), p.y, 0, uint8_t(c >> 24), uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)}; }
-    void tri(Point a, Point b, Point c, Colour colour) { panel.insert(panel.end(), {at(a, colour), at(b, colour), at(c, colour)}); }
-    void quad(Point a, Point b, Point c, Point d, Colour colour) {
-        tri(a, b, c, colour);
-        tri(a, c, d, colour);
-    }
-    void rect(float l, float t, float r, float b, Colour colour) { quad({l, t}, {r, t}, {r, b}, {l, b}, colour); }
-    // The title's two triangular end caps also indicate a field which can change.
-    void arrow(float x, float y, float dx, float dy, Colour colour) { tri({x + dx, y + dy}, {x - dy, y + dx}, {x + dy, y - dx}, colour); }
-    // Keep the bevel sizes fixed. Grow only the straight runs.
-    void bar(float l, float r, float y, float h, float cut, Colour inner, Colour edge, float w = 1.5f) {
-        auto outline = [&](float inset, float bevel) {
-            float a = l + inset, b = r - inset, t = y - h * .5f + inset, u = y + h * .5f - inset;
-            return std::array<Point, 8>{
-                {{a + bevel, t}, {b - bevel, t}, {b, t + bevel}, {b, u - bevel}, {b - bevel, u}, {a + bevel, u}, {a, u - bevel}, {a, t + bevel}}};
-        };
-        auto outer = outline(0, cut), mid = outline(w, std::max(0.f, cut - w * .58f));
-        for (int i = 0; i < 8; ++i) {
-            int j = (i + 1) % 8;
-            if (edge) quad(outer[i], outer[j], mid[j], mid[i], edge);
-            if (inner) tri({(l + r) * .5f, y}, mid[i], mid[j], inner);
-        }
-    }
-
+    void tri(Point a, Point b, Point c, Colour colour) override { panel.insert(panel.end(), {at(a, colour), at(b, colour), at(c, colour)}); }
     // The title has three independent pointed bars. Repeat the first mesh
     // for the extra desktop action, extending the straight middle only.
     void main_menu(const std::vector<Vertex>& original) {
@@ -145,70 +120,37 @@ struct Painter {
                 panel.push_back(v);
             }
         }
-        if (panel.empty()) {
-            bar(118, 394, 26, 38, 12, fill, rim, 3);
-            bar(124, 388, 26, 28, 8, 0, rim, 1);
-            arrow(137, 25, 5, 0, ice);
-            arrow(375, 25, -5, 0, ice);
-        }
-        // The small plate linking the header to the main panel.
-        quad({198, 46}, {312, 46}, {323, 56}, {187, 56}, rim);
-        bar(26, 486, 202, 296, 14, fill, rim, 3.5f);
-        bar(32, 480, 202, 284, 10, 0, rim, 1.5f);
-        // Keep the help separate from the scrolling part of the list.
-        rect(45, 309, 467, 310.5f, rim);
-        quad({185, 350}, {327, 350}, {319, 358}, {193, 358}, rim);
-        bar(38, 474, 379, 40, 7, fill, rim, 3);
-        bar(43, 469, 379, 30, 4, 0, rim, 1.25f);
-        quad({40, 399}, {472, 399}, {465, 405}, {47, 405}, rim);
+        panel_frame(panel.empty());
     }
 
-    float units(const std::string& str) const {
-        float total = 0;
-        for (unsigned char ch : str) total += page.font->metrics[ch].advance + 1;
-        return std::max(1.f, total - 1);
-    }
-    void glyph(unsigned char ch, float x, float y, float kx, float ky, Colour colour) {
+    void glyph(unsigned char ch, float x, float y, float kx, float ky, Colour colour) override {
         const auto m = page.font->metrics[ch];
-        const float width = ch < 32 ? 24 : 16;
+        const auto* art = icon(ch);
+        const float width = art ? art->width : ch < 32 ? 24 : 16;
         auto get = [&](float dx, float dy) {
             // Sample only this cell under linear filtering, including on ultrawide.
             dx = std::clamp(dx, .5f, width - .5f);
             dy = std::clamp(dy, .5f, 15.5f);
             auto v = at({x + dx * kx, y + dy * ky}, colour);
-            v.u = m.x + dx;
-            v.v = m.y + dy;
+            v.u = (art ? art->u : m.x) + dx;
+            v.v = (art ? art->v : m.y) + dy;
             v.z = 0xfffff0;
             return v;
         };
         auto a = get(0, 0), b = get(width, 0), c = get(0, 16), d = get(width, 16);
         type.insert(type.end(), {a, b, c, b, c, d});
     }
-    void label(float x, float y, const std::string& str, float width, float scale, Colour colour, float align = 0) {
-        const float len = units(str);
-        const float kx = std::min(width / len, scale * .91f);
-        x -= kx * len * align;
-        for (unsigned char ch : str) {
-            const auto m = page.font->metrics[ch];
-            auto draw = [&](unsigned char g) { glyph(g, x, y + (page.font->metrics[g].offset - 8) * scale, kx, scale, colour); };
-            if (ch >= 128 && ch < 172) draw(ch + 64);
-            if (ch != ' ') draw(ch);
-            x += (m.advance + 1) * kx;
+    // The left column names the PS2 control. The right column remains
+    // the actual user binding, including keyboard, mouse and other pads.
+    void binding(float x, float y, const MenuLine& row, float width, float scale, Colour colour) {
+        if (remastered && row.button) {
+            const bool wide = row.button == Start || row.button == Select;
+            key(x + (wide ? 19 : 11), y, row.button, .94f);
+            if (wide || (row.button >= L1 && row.button <= R2) || row.button == L3 || row.button == R3) return;
+            x += 28;
+            width -= 28;
         }
-    }
-    void key(float x, float y, int ch, float scale = 1.f) { glyph(ch, x - 11 * scale, y - 8 * scale, .92f * scale, scale, 0x80808080); }
-    void header() {
-        const int index = page.selected + 1 - int(page.tabs);
-        const int count = int(page.lines.size()) - int(page.tabs);
-        if (count < 2) {
-            label(255, 24, page.title, 200, 1.27f, white, .5f);
-            return;
-        }
-        char pos[32];
-        std::snprintf(pos, sizeof(pos), "%02d / %02d", index, count);
-        label(218, 24, page.title, 143, 1.24f, white, .5f);
-        rect(294, 16, 295.5f, 33, rim);
-        label(329, 24, pos, 58, 1, ice, .5f);
+        label(x, y, row.name, width, scale, colour);
     }
     void tabs() {
         if (!page.tabs) return;
@@ -227,17 +169,20 @@ struct Painter {
         }
     }
     void rows();
-    void help();
-    void prompts();
+    using MenuPainter::help;
 };
 
 void Painter::rows() {
+    if (page.reference && page.count == 1 && page.help.empty() && page.lines.front().value.empty()) {
+        label(256, 186, page.lines.front().name, 390, 1.17f, white, .5f);
+        return;
+    }
     const bool scroll = layout.size < int(page.lines.size()) - int(page.tabs);
     const float right = scroll ? 452 : 469;
     if (layout.tabs && !layout.size) {
         for (int i = 0; i < int(page.guide.size()); ++i) {
             float y = 119 + 25 * i;
-            label(65, y, page.guide[i].name, 208, 1.08f, text);
+            binding(65, y, page.guide[i], 208, 1.08f, text);
             label(448, y, page.guide[i].value, 157, 1.08f, ice, 1);
         }
     }
@@ -285,7 +230,7 @@ void Painter::rows() {
             continue;
         }
         const float mid = link ? 253.f : 301.f;
-        label(68, y, row.name, mid - 78, scale, active ? white : text);
+        binding(68, y, row, mid - 78, scale, active ? white : text);
         if (link) {
             // The original Options list ends each bar in a small socket.
             // One direction arrow replaces repeated Camera thumbnails.
@@ -316,7 +261,9 @@ void Painter::rows() {
     }
 }
 
-void Painter::help() {
+} // namespace
+
+void MenuPainter::help() {
     const auto& s = page.help;
     float longest = units(s);
     size_t split = std::string::npos;
@@ -332,7 +279,7 @@ void Painter::help() {
     if (two) label(256, 335, s.substr(split + 1), 418, .97f, white, .5f);
 }
 
-void Painter::prompts() {
+void MenuPainter::prompts() {
     const auto& row = page.lines[page.selected];
     if (page.listening) {
         label(256, 379, row.value, 397, 1.24f, white, .5f);
@@ -358,6 +305,7 @@ void Painter::prompts() {
     if (page.count > 1 + int(page.tabs)) add(Move, "Choose", "Choisir", "Wählen", "Elegir", "Scegli");
     if (action == Action::Change || action == Action::Volume || action == Action::Confirm || action == Action::Detect)
         add(Change, "Change", "Modifier", "Ändern", "Cambiar", "Cambia");
+    if (action == Action::Select) add(Cross, "Select", "Valider", "Auswählen", "Seleccionar", "Seleziona");
     if (action == Action::Open) add(Cross, "Open", "Ouvrir", "Öffnen", "Abrir", "Apri");
     if (action == Action::Detect) add(Cross, "Detect", "Détecter", "Erkennen", "Detectar", "Rileva");
     if (action == Action::Bind) add(Cross, "Assign", "Affecter", "Belegen", "Asignar", "Assegna");
@@ -376,16 +324,18 @@ void Painter::prompts() {
         const float u = x + k.cap * .5f;
         switch (k.key) {
         case Move:
+            if (remastered) { key(u, y, Vertical, 1.13f); break; }
             arrow(u, y - 2, 0, -4, ice);
             arrow(u, y + 2, 0, 4, ice);
             break;
         case Change:
+            if (remastered) { key(u, y, Horizontal, 1.13f); break; }
             arrow(u - 3, y, -4, 0, ice);
             arrow(u + 3, y, 4, 0, ice);
             break;
         case Style:
-            key(u - 10, y, 20);
-            key(u + 10, y, 21);
+            key(u - 10.5f, y, 20, remastered ? .93f : 1.f);
+            key(u + 10.5f, y, 21, remastered ? .93f : 1.f);
             break;
         case Cross:
             key(u, y, 16, 1.1f);
@@ -394,6 +344,7 @@ void Painter::prompts() {
             key(u, y, 18, 1.1f);
             break;
         case Resume:
+            if (remastered) { key(u, y, Start); break; }
             bar(x, x + k.cap, y, 15, 4, fill, rim, 1);
             label(u, y, "START", 35, .81f, ice, .5f);
             break;
@@ -403,8 +354,6 @@ void Painter::prompts() {
         x += k.cap + 4 + width + gap;
     }
 }
-} // namespace
-
 std::atomic<bool> list_active{false};
 
 void list_publish(const MenuView* page) {
@@ -466,7 +415,22 @@ ListPacket list_packet(Primitive& p, Primitive& frame) {
     p.st.clamp = 0x5;
     p.v.clear();
     const auto& page = *run.page;
-    Painter painter{page, ListLayout(page), frame.v, p.v};
+    // The first 256x128 packet can be the shaded title face. Its lowercase
+    // letters sit at different heights. Always pair the label metrics with
+    // their own sheet, including after a change of level.
+    static std::shared_ptr<const MenuFont> last_font;
+    static std::shared_ptr<const rac::gs::TexImage> sheet;
+    if (last_font != page.font) {
+        auto image = std::make_shared<rac::gs::TexImage>();
+        image->id = gs::gs_global().new_tex_id();
+        image->w = 256;
+        image->h = 128;
+        image->px.assign(page.font->pixels.begin(), page.font->pixels.end());
+        sheet = std::move(image);
+        last_font = page.font;
+    }
+    p.tex = sheet;
+    Painter painter{page, frame.v, p.v};
     if (page.main) painter.main_menu(source);
     else {
         painter.frame(source);

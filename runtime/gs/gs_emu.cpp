@@ -118,6 +118,11 @@ bool Gs::menu_background_uploaded() const {
     return false;
 }
 
+bool Gs::menu_background_strip(const Primitive& p) const {
+    return p.type == 6 && p.st.prim == 0x146 && (p.st.frame & 0x3f01ff) == 0x800f4 && p.v.size() == 2 &&
+           p.v[0].y <= 1 && p.v[1].y >= 400 && menu_background_uploaded();
+}
+
 static MenuObserver menu_observer = nullptr;
 void set_menu_observer(MenuObserver observer) { menu_observer = observer; }
 
@@ -130,9 +135,10 @@ static bool consume_menu(const Gs& gs, const Primitive& p) {
 // a kicked primitive (the replica's, its state, vertices and textures made): the 2D's rules, its marks (false: not drawn now)
 bool Gs::kick(Primitive& p) {
     if (consume_menu(*this, p)) return false;
+    const bool ui = menu_background_strip(p) && p.v[0].x <= 1;
     squeeze_2d(p);
     // a substituted range: both kept, marked (the drawing takes the projected 3D from the substitute, the 2D from the real range)
-    p.marks = marks_now();
+    p.marks = marks_now() | (ui ? marks::kUiStart : 0);
     if (sub_drop_) ++sub_dropped_;
     return sink_rules(p);
 }
@@ -189,6 +195,10 @@ void Gs::flush_part() {
 // (the MRP's 2D) the reader's primitive into the sink, in the place of the replica's
 void Gs::emit_2d(Primitive& p) {
     if (consume_menu(*this, p)) return;
+    // Keep the decision on the packet. The drawing thread can be several
+    // transfers behind the reader when the back buffer changes role.
+    p.marks &= ~marks::kUiStart;
+    if (menu_background_strip(p) && p.v[0].x <= 1) p.marks |= marks::kUiStart;
     squeeze_2d(p);
     if (scr_prim_ >= 0) screen_picture();
     if (sink_rules(p)) emit(p, true);

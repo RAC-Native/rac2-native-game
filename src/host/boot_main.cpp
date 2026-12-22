@@ -9,6 +9,8 @@
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
 #include <runtime/recomp/rc_menu_screen.h>
+#include <runtime/recomp/rc_font.h>
+#include <runtime/recomp/rc_icons.h>
 #include "host/progress.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
@@ -107,6 +109,11 @@ int main(int argc, char** argv) {
     rac2::rc::MenuPicture menu_picture;
     int menu_w = 1280, menu_h = 720;
     if (const char* size = std::getenv("RAC2_MRP_OUTPUT")) std::sscanf(size, "%dx%d", &menu_w, &menu_h);
+    if (const char* h = std::getenv("RAC2_HD_FONTS")) graphics_settings.hd_fonts = std::atoi(h) != 0;
+    if (const char* h = std::getenv("RAC2_HD_ICONS")) graphics_settings.hd_icons = std::atoi(h) != 0;
+    rac2::rc::set_hd_fonts(graphics_settings.hd_fonts);
+    rac2::rc::set_hd_icons(graphics_settings.hd_icons);
+    rac2::rc::font_output_height(menu_h);
     const char* menu_dir = std::getenv("RAC2_DUMP_MENU");
     const int menu_from = std::getenv("RAC2_DUMP_FROM") ? std::atoi(std::getenv("RAC2_DUMP_FROM")) : 0;
     const int menu_every = std::getenv("RAC2_DUMP_EVERY") ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
