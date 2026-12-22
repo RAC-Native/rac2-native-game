@@ -29,7 +29,7 @@ struct MenuContent {
     std::vector<uint32_t> pixels;
 };
 
-extern std::atomic<uint32_t> menu_content_page, menu_scene_request, menu_map_page;
+extern std::atomic<uint32_t> menu_content_page, menu_scene_request;
 extern std::atomic<bool> menu_active;
 uint32_t menu_scene_take();
 void menu_scene_publish(uint32_t generation, rac::gs::TexImage image);

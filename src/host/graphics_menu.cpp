@@ -251,7 +251,7 @@ void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more, const
     pages.push_back(&pages_[2]);  // (Language)
     pages.push_back(&pages_[3]);  // (Advanced)
     if (last != nullptr) pages.push_back(last);
-    rc::menu_presentation(shown_.hd_menus, shown_.hud);
+    rc::menu_presentation(shown_.hd_menus);
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 
@@ -304,7 +304,7 @@ bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();
     shown_ = settings_;
-    rc::menu_presentation(shown_.hd_menus, shown_.hud);
+    rc::menu_presentation(shown_.hd_menus);
     lists_.monitors = std::move(monitors);
     return changed;
 }

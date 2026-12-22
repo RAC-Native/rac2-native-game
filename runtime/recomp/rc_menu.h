@@ -51,6 +51,7 @@ struct PauseRow {
     int active_tab = 0;
     Action action = Action::Change;
     GameSetting setting = GameSetting::None;
+    bool listening = false;
 };
 
 struct MenuPage {

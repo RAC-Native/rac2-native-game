@@ -26,7 +26,7 @@ Use the arrows or D-pad to change the selection, Enter or Cross to confirm and E
   object it works on, which it finds by the thunk its update calls), gives them to `rac::ui::Menu`, then writes the widget's
   selection, with the menu's own sound, and adds Cross, Triangle, Up... to the pad's new presses (0x138344, and the same
   with the repeats, 0x138334: built again each frame). The widget's update does the rest.
-- Our pages (`rc_menu.cpp`) give their rows themselves (`menu_rows`); the two Style tabs send L1 and R1. In HD, the rows and their hit boxes share the same layout in `rc_menu_screen.cpp`. Button presses and a right click both go through the same Back handler.
+- Our pages (`rc_menu.cpp`) give their rows themselves (`menu_rows`); Classic uses two shoulder targets. Extended rows, volume tracks and each Style tab use `ListLayout` in `rc_menu_list.cpp`. Cards and answers use `CardLayout` in `rc_menu_screen.h`. Button presses and a right click both go through the same Back handler.
 - The Vendor is a screen of its own: `vendor_pointer()`, called by its hook before it reads the pad. Its strip slides under the
   pointer: its cells do not follow it, a click sends the strip to them with the pad's own presses.
 - The ship's map scrolls its list in the same way, and its entries are as tall as their names: two more hooks in the list's draw
@@ -37,7 +37,7 @@ Use the arrows or D-pad to change the selection, Enter or Cross to confirm and E
 - PC Controls > **Mouse in Menus** (On; `menu_mouse` in `controls.txt`) turns all of it off: no pointer shows, and the mouse keeps
   its capture and its bindings in the menus, as before.
 
-HD pad navigation writes the selected cell and consumes the corresponding directional input. The [HD page inventory](native-menus.md) lists the routes and their input owners.
+The game moves the cursor in its own grids. Pointer selection uses the same item coordinates as Classic. The [page inventory](native-menus.md) lists the routes and their input owners.
 
 ## Testing
 
