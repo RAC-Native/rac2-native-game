@@ -832,6 +832,7 @@ int run(const Options& opt) {
             }
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
+            rc::mc_use_player_card();
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
