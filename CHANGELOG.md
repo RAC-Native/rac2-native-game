@@ -41,6 +41,8 @@ control styles are the engine's, and the game's code is translated from your dis
   much shorter.
 - No more plants or mobys missing at 32:9, no level whose memory grows without end, no Vulkan device lost on NVIDIA from
   the window's pictures.
+- Options > Graphics > Ambient Occlusion has **HBAO** beside MXAO and MXAO 1/2 (MXAO stays the default). The occlusion's
+  shaders are now the engine's, shared with RAC1; with the same setting the pictures are as before.
 
 ### Fixed
 - "Quit Game" from a level's front end no longer closes the program.
