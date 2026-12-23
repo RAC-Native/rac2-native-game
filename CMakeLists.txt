@@ -70,7 +70,7 @@ set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_ENGINE_VERSION 0.1.23)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
 if(RAC2_DEVTOOLS)
     list(APPEND RAC_GAME_MODULES profiler_view)  # (the debug tools' Profiler tab: rac::prof::view, docs/profiler.md)
 endif()
@@ -248,7 +248,9 @@ target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE imgui)
 target_include_directories(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INTERFACE_INCLUDE_DIRECTORIES>)
 target_compile_definitions(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INTERFACE_COMPILE_DEFINITIONS>)
 if(RAC2_VULKAN)
-    rac2_add_spirv(rac2_render_shaders SOURCES
+    # (the MRP's occlusion: the engine's bodies, rac/look/glsl.h, as files on glslc's include path -- docs/mrp-ao.md)
+    rac_engine_look_glsl(RAC2_LOOK_GLSL)
+    rac2_add_spirv(rac2_render_shaders INCLUDES ${RAC2_LOOK_GLSL} SOURCES
         src/render/vk/shaders/triangle.vert
         src/render/vk/shaders/triangle.frag
         src/render/vk/shaders/picture.vert

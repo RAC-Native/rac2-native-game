@@ -3,12 +3,17 @@
 # rac2_add_spirv(<target> SOURCES <file.vert|file.frag ...>) makes an INTERFACE target <target> whose
 # include directory holds, for each shader, <file>.spv.inc: the SPIR-V words as a C initialiser list
 # (glslc -mfmt=num), so the code includes it inside an array and the executable needs no shader files.
+# INCLUDES: directories on glslc's include path (-I), such as the engine's occlusion bodies (rac_engine_look_glsl).
 # NOPAL_SOURCES: shaders compiled a second time with -DNO_PAL into <file>.nopal.spv.inc (the GS fragment shaders
 # without the CLUT's 1024 bytes of push constants, for a device whose push constants cannot hold them).
 find_program(RAC2_GLSLC glslc HINTS ${Vulkan_GLSLC_EXECUTABLE} REQUIRED)
 
 function(rac2_add_spirv target)
-    cmake_parse_arguments(ARG "" "" "SOURCES;NOPAL_SOURCES" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;NOPAL_SOURCES;INCLUDES" ${ARGN})
+    set(incs)
+    foreach(dir IN LISTS ARG_INCLUDES)
+        list(APPEND incs -I ${dir})
+    endforeach()
     set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/${target})
     file(MAKE_DIRECTORY ${out_dir})
     set(outputs)
@@ -18,7 +23,7 @@ function(rac2_add_spirv target)
         set(out ${out_dir}/${name}.spv.inc)
         add_custom_command(
             OUTPUT  ${out}
-            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num -MD -MF ${out}.d ${abs} -o ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
             DEPENDS ${abs}
             DEPFILE ${out}.d
             COMMENT "glslc ${name}"
@@ -31,7 +36,7 @@ function(rac2_add_spirv target)
         set(out ${out_dir}/${name}.nopal.spv.inc)
         add_custom_command(
             OUTPUT  ${out}
-            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -DNO_PAL -mfmt=num -MD -MF ${out}.d ${abs} -o ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -DNO_PAL -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
             DEPENDS ${abs}
             DEPFILE ${out}.d
             COMMENT "glslc ${name} (NO_PAL)"
