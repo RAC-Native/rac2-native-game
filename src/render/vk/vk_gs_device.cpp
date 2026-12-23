@@ -84,6 +84,9 @@ const std::uint32_t kMrpMxaoFrag[] = {
 const std::uint32_t kMrpAoBlurFrag[] = {
 #include "mrp_ao_blur.frag.spv.inc"
 };
+const std::uint32_t kMrpAoModesFrag[] = {
+#include "mrp_ao_modes.frag.spv.inc"
+};
 const std::uint32_t kGsFetchFrag[] = {
 #include "gs_fetch.frag.spv.inc"
 };
@@ -280,10 +283,11 @@ private:
     bool ao_ready_ = false, ao_failed_ = false;
     VkDescriptorSetLayout ao_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_layout_ = VK_NULL_HANDLE;
-    VkShaderModule ao_mods_[4] = {};
+    VkShaderModule ao_mods_[5] = {};
     VkPipeline ao_pyr_pipe_ = VK_NULL_HANDLE, ao_mx_pipe_ = VK_NULL_HANDLE, ao_blur_pipe_ = VK_NULL_HANDLE, ao_mul_pipe_ = VK_NULL_HANDLE,
                ao_show_pipe_ = VK_NULL_HANDLE;
     VkPipeline ao_mx2_pipe_ = VK_NULL_HANDLE, ao_blur2_pipe_ = VK_NULL_HANDLE;  // (MXAO 1/2's: RG16F, the occlusion and its distance)
+    VkPipeline ao_modes_pipe_ = VK_NULL_HANDLE;  // (the engine's other modes, GsAo::shader 1 .. 4: kAoBody, R8 at the region's size)
     VkSampler ao_near_ = VK_NULL_HANDLE, ao_lin_ = VK_NULL_HANDLE;
     // the passes' images, a set per size: the game's 3D and a cutscene's smaller target both take the occlusion each vsync,
     // and one set remade at each size change waited for the GPU twice a vsync and freed images the slot being recorded still
@@ -295,6 +299,8 @@ private:
     static constexpr int kAoSizes = 4;
     std::array<AoSet, kAoSizes> ao_imgs_{};
     std::uint64_t ao_use_ = 0;
+    AoSet& ao_set(std::uint32_t aw, std::uint32_t ah, VkFormat ofmt, std::uint32_t tw, std::uint32_t th, std::uint32_t pmips);
+    bool ao_modes(VkImg& color, VkImg& depth, const GsAo& ao);
     struct AoDead {
         AoImg img;
         int starts;  // slot starts left before it is freed
@@ -366,7 +372,7 @@ VkGsDevice::~VkGsDevice() {
     for (AoSet& st : ao_imgs_)
         for (AoImg* im : {&st.pyr, &st.occ, &st.tmp}) ao_free(*im);
     for (AoDead& d : ao_dead_) ao_free(d.img);
-    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mx2_pipe_, ao_blur2_pipe_, ao_mul_pipe_, ao_show_pipe_})
+    for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mx2_pipe_, ao_blur2_pipe_, ao_mul_pipe_, ao_show_pipe_, ao_modes_pipe_})
         if (p) vkDestroyPipeline(dev_, p, nullptr);
     for (VkShaderModule m : ao_mods_)
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
@@ -1237,9 +1243,10 @@ bool VkGsDevice::ao_init() {
     lci.pushConstantRangeCount = 1;
     lci.pPushConstantRanges = &push;
     if (vkCreatePipelineLayout(dev_, &lci, nullptr, &ao_layout_) != VK_SUCCESS) return false;
-    const std::pair<const std::uint32_t*, std::size_t> code[4] = {{kMrpAoVert, sizeof kMrpAoVert}, {kMrpMxaoPyrFrag, sizeof kMrpMxaoPyrFrag},
-                                                                  {kMrpMxaoFrag, sizeof kMrpMxaoFrag}, {kMrpAoBlurFrag, sizeof kMrpAoBlurFrag}};
-    for (int i = 0; i < 4; ++i) {
+    const std::pair<const std::uint32_t*, std::size_t> code[5] = {{kMrpAoVert, sizeof kMrpAoVert}, {kMrpMxaoPyrFrag, sizeof kMrpMxaoPyrFrag},
+                                                                  {kMrpMxaoFrag, sizeof kMrpMxaoFrag}, {kMrpAoBlurFrag, sizeof kMrpAoBlurFrag},
+                                                                  {kMrpAoModesFrag, sizeof kMrpAoModesFrag}};
+    for (int i = 0; i < 5; ++i) {
         auto sm = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
         sm.codeSize = code[i].second;
         sm.pCode = code[i].first;
@@ -1307,7 +1314,7 @@ bool VkGsDevice::ao_init() {
     if (!make(ao_mods_[1], VK_FORMAT_R16G16B16A16_SFLOAT, false, ao_pyr_pipe_) || !make(ao_mods_[2], VK_FORMAT_R8_UNORM, false, ao_mx_pipe_) ||
         !make(ao_mods_[3], VK_FORMAT_R8_UNORM, false, ao_blur_pipe_) || !make(ao_mods_[3], kColorFormat, true, ao_mul_pipe_) ||
         !make(ao_mods_[3], kColorFormat, false, ao_show_pipe_) || !make(ao_mods_[2], VK_FORMAT_R16G16_SFLOAT, false, ao_mx2_pipe_) ||
-        !make(ao_mods_[3], VK_FORMAT_R16G16_SFLOAT, false, ao_blur2_pipe_))
+        !make(ao_mods_[3], VK_FORMAT_R16G16_SFLOAT, false, ao_blur2_pipe_) || !make(ao_mods_[4], VK_FORMAT_R8_UNORM, false, ao_modes_pipe_))
         return false;
     for (auto& sets : ao_sets_) {
         std::array<VkDescriptorSetLayout, kAoSets> l;
@@ -1437,9 +1444,59 @@ void VkGsDevice::ao_pass(VkImageView view, VkFormat, std::uint32_t w, std::uint3
     if (tie_on_ && s.tie_set != VK_NULL_HANDLE) vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &s.tie_set, 0, nullptr);
 }
 
+// the passes' images for a size: the set made for it, else an unused one, else the one used longest ago
+VkGsDevice::AoSet& VkGsDevice::ao_set(std::uint32_t aw, std::uint32_t ah, VkFormat ofmt, std::uint32_t tw, std::uint32_t th, std::uint32_t pmips) {
+    AoSet* set = nullptr;
+    for (AoSet& st : ao_imgs_)
+        if (st.occ.image != VK_NULL_HANDLE && st.occ.w == aw && st.occ.h == ah && st.occ.fmt == ofmt && st.tmp.w == tw && st.tmp.h == th &&
+            st.pyr.mips == pmips)
+            set = &st;
+    if (set == nullptr)
+        for (AoSet& st : ao_imgs_)
+            if (set == nullptr || (set->occ.image != VK_NULL_HANDLE && (st.occ.image == VK_NULL_HANDLE || st.used < set->used))) set = &st;
+    set->used = ++ao_use_;
+    return *set;
+}
+
+// the engine's other modes (GsAo::shader 1 .. 4: SSAO, SSAO+, HBAO, GTAO -- rac/look/glsl.h kAoBody, mrp_ao_modes.frag): the occlusion
+// at the region's size from its depth, then MXAO's blur at the target's size, across into the copy and down multiplying the target
+bool VkGsDevice::ao_modes(VkImg& color, VkImg& depth, const GsAo& ao) {
+    AoSet& set = ao_set(ao.w, ao.h, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1);
+    // (no pyramid: a texel, so that the set's match by its levels holds)
+    if (!ao_image(set.pyr, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 1) || !ao_image(set.occ, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1) ||
+        !ao_image(set.tmp, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1))
+        return false;
+    ao_depth_view_ = depth.view;
+    to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao_layout(set.tmp, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);  // (the occlusion's pass's second binding: unread)
+    struct Push {
+        float dmap[4], proj[4], param[4], param2[4], lin[4], blur[4];
+    } pu{};
+    static_assert(sizeof(Push) == 96);
+    pu.dmap[2] = static_cast<float>(ao.w) / static_cast<float>(depth.w);
+    pu.dmap[3] = static_cast<float>(ao.h) / static_cast<float>(depth.h);
+    pu.proj[0] = ao.cx, pu.proj[1] = ao.cy, pu.proj[2] = ao.fx, pu.proj[3] = ao.fy;
+    pu.param[0] = ao.radius, pu.param[1] = ao.strength, pu.param[2] = ao.bias, pu.param[3] = static_cast<float>(ao.shader);
+    pu.param2[1] = 30.0f;
+    pu.lin[0] = ao.depth, pu.lin[2] = static_cast<float>(ao.w), pu.lin[3] = static_cast<float>(ao.h);
+    ao_layout(set.occ, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(set.occ.view0, VK_FORMAT_R8_UNORM, ao.w, ao.h, ao_modes_pipe_, set.tmp.view, &pu);
+    ao_layout(set.occ, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    pu.blur[0] = 1.0f / static_cast<float>(ao.w);
+    ao_layout(set.tmp, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(set.tmp.view0, VK_FORMAT_R8_UNORM, ao.w, ao.h, ao_blur_pipe_, set.occ.view, &pu);
+    ao_layout(set.tmp, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    pu.blur[0] = 0.0f;
+    pu.blur[1] = 1.0f / static_cast<float>(ao.h);
+    to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, set.tmp.view, &pu);
+    return true;
+}
+
 bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     if (!ao_init() || ao.w < 8 || ao.h < 8) return false;
     VkImg &color = *img(gc), &depth = *img(gd);
+    if (ao.shader != 5) return ao_modes(color, depth, ao);
     const std::uint32_t aw = ao.half ? std::max(4u, ao.w / 2) : ao.w, ah = ao.half ? std::max(4u, ao.h / 2) : ao.h;
     // (MXAO 1/2: the blur at the occlusion's size, the distance beside the occlusion, then the upsample onto the target -- the blur's two
     // passes at the target's size, each reading the depth 9 times a pixel, were 1.3 of its 2.4 ms at 5120 x 1440. RAC2_AO_BLUR_FULL=1: the
@@ -1457,15 +1514,7 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     while (levels < 5 && (aw >> levels) >= 4 && (ah >> levels) >= 4) ++levels;
     const std::uint32_t pmips = std::max(1u, levels - 1);
     // this size's set: the one made for it, else an unused one, else the one used longest ago
-    AoSet* set = nullptr;
-    for (AoSet& st : ao_imgs_)
-        if (st.occ.image != VK_NULL_HANDLE && st.occ.w == aw && st.occ.h == ah && st.occ.fmt == ofmt && st.tmp.w == tw && st.tmp.h == th &&
-            st.pyr.mips == pmips)
-            set = &st;
-    if (set == nullptr)
-        for (AoSet& st : ao_imgs_)
-            if (set == nullptr || (set->occ.image != VK_NULL_HANDLE && (st.occ.image == VK_NULL_HANDLE || st.used < set->used))) set = &st;
-    set->used = ++ao_use_;
+    AoSet* set = &ao_set(aw, ah, ofmt, tw, th, pmips);
     AoImg &ao_pyr_ = set->pyr, &ao_occ_ = set->occ, &ao_tmp_ = set->tmp;
     if (!ao_image(ao_pyr_, VK_FORMAT_R16G16B16A16_SFLOAT, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) ||
         !ao_image(ao_occ_, ofmt, aw, ah, 1) || !ao_image(ao_tmp_, ofmt, tw, th, 1))

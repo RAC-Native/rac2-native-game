@@ -271,6 +271,7 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/mrp_gsz.vert
         src/render/vk/shaders/mrp_tfrag.comp
         src/render/vk/shaders/mrp_ao.vert
+        src/render/vk/shaders/mrp_ao_modes.frag
         src/render/vk/shaders/mrp_mxao_pyr.frag
         src/render/vk/shaders/mrp_mxao.frag
         src/render/vk/shaders/mrp_ao_blur.frag
