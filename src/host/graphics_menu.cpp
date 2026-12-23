@@ -30,7 +30,7 @@ const char* const kVideoDriverNames[] = {"Automatic", "Wayland", "X11"};
 #endif
 const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
 const char* const kTextures[] = {"Full", "Original (PS2)"};
-const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2"};
+const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2", "HBAO"};
 const char* const kAoIntensities[] = {"x0.25", "x0.50", "x0.75", "x1.00", "x1.25"};  // (the game's font has no '%')
 const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"};
 const char* const kGraphicsModes[] = {"Original", "Enhanced"};
@@ -123,7 +123,7 @@ constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay
 const Option kGraphics[] = {
     {"Graphics", &Settings::graphics, 0, 1, kGraphicsModes, nullptr},
     {"Preset", nullptr, 0, Settings::kPresetCount, kPresetNames, nullptr},
-    {"Ambient Occlusion", &Settings::ao, 0, 2, kAos, nullptr},
+    {"Ambient Occlusion", &Settings::ao, 0, 3, kAos, nullptr},
     {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);

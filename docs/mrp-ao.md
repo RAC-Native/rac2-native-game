@@ -1,7 +1,7 @@
 # The MRP's ambient occlusion (MXAO)
 
 Options > Graphics (Graphics: Enhanced, docs/graphics.md) > **Ambient Occlusion**: Off, **MXAO** (the preset High's),
-**MXAO 1/2** (Medium's); **AO Intensity** 25 .. 125 % (75 % by default). With Graphics: Original none is drawn, whatever the
+**MXAO 1/2** (Medium's), **HBAO** (the engine's, below: chosen on 23/12 from the pictures of the four, beside MXAO); **AO Intensity** 25 .. 125 % (75 % by default). With Graphics: Original none is drawn, whatever the
 rows hold. Only on the MRP's frame (`RAC2_RENDERER=mrp`), on Vulkan. Metal's device keeps `GsDevice::ambient_occlusion`'s
 default and draws none.
 
@@ -88,8 +88,8 @@ frame at 5120 x 1440", for the differences measured.
 
 The engine's SSAO, SSAO+, HBAO and GTAO (`kAoBody`, `rac/look/params.h` for their reach, strength and bias), in
 `shaders/mrp_ao_modes.frag` with this game's hooks (the view-space point from the ray and its distance, the depth compared as a
-distance). They draw the occlusion at the region's size, then MXAO's blur at full size. They are not in the menu: only `RAC2_AO`
-selects them, until their pictures are approved.
+distance). They draw the occlusion at the region's size, then MXAO's blur at full size. Of the four only HBAO is in the menu (its
+setting 3, the GS core's mode 5: `Settings::ao_applied`); SSAO, SSAO+ and GTAO only through `RAC2_AO`.
 
 ## The mobys' share (`RAC2_AO_MOBY=<percent>`, testing)
 
@@ -117,6 +117,5 @@ D32, nothing is marked and nothing changes.
 
 - **Mobys:** their share is 100 % until its pictures are approved (`RAC2_AO_MOBY`).
 - **Bounce:** the optional bounce (`GsAo::bounce`) is off, as in rac1-native.
-- **The other modes in the menu:** after their pictures are approved.
 - **The blur from the engine:** `mrp_ao_blur.frag` is still this game's own (MXAO 1/2's blur at the occlusion's size and its
   upsample are not in the engine's `kAoBlurBody`).

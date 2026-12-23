@@ -41,7 +41,8 @@ struct Settings {
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
-    // the ambient occlusion (rac1-native's MXAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half resolution); its
+    // the ambient occlusion (the engine's MXAO and HBAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half
+    // resolution), 3 HBAO (the GS core's mode 5: ao_applied); its
     // intensity, kAoIntensities[ao_intensity] percent of its strength
     int ao = 1;
     int ao_intensity = 2;
@@ -50,7 +51,7 @@ struct Settings {
     // Options > Graphics (rac1-native's): 0 Original, the original's picture whatever the additions' rows hold (kept, not
     // reset); 1 Enhanced, the additions as the rows have them. Every addition is applied through it (the *_applied values).
     int graphics = 0;
-    int ao_applied() const { return graphics != 0 ? ao : 0; }
+    int ao_applied() const { return graphics == 0 ? 0 : ao == 3 ? 5 : ao; }  // (the GS core's modes: 3..6 SSAO, SSAO+, HBAO, GTAO)
     // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount
     // (Custom) for none
     struct Preset {
