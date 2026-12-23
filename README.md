@@ -11,17 +11,17 @@ emulator: the game's code runs as native code. The hardware layer comes from
 [rac1-native](https://github.com/RAC-Native/rac1-native-game). Hand ports of single functions, proved against
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
-**Status (0.1.0):** the game is playable from start to end, with audio and the FMV movies, at 1x to 4x resolution, on
-the MRP (the Modern Rendering Pipeline established by rac1-native). It has been playtested on Windows (Clang) and Linux
-(x86-64); macOS (arm64) ran the earlier builds and is not retested for this release. Every level can also be reached
-from the boot with the debug tools. The known issues of the 0.1.x versions are on the
-[milestone](https://github.com/RAC-Native/rac2-native-game/milestone/1). See [Plan](docs/plan.md).
+**Status (0.2.0):** the game is playable from start to end, with audio and the FMV movies, on the shared engine of
+the native ports, [rac-engine](https://github.com/RAC-Native/rac-engine) (the submodule `engine/`, pinned to an engine
+release), with HD menus, the Modern control style and saves on the engine's memory card. It is tested on
+Linux (x86-64); Windows (Clang) and macOS (arm64) are built for every change, and 0.1.0 was playtested on Windows. What
+changed is in the [Changelog](CHANGELOG.md); the known issues are in the
+[issues](https://github.com/RAC-Native/rac2-native-game/issues). See [Plan](docs/plan.md).
 
-**Branch `dev`:** the work toward the shared engine of the native ports ([RAC2 Native](docs/native.md); until 2026-12-19
-it was on `native/1.0`, now merged into `dev`). This branch has `engine/`, the submodule
-[rac-engine](https://github.com/RAC-Native/rac-engine), pinned to an engine release (v0.1.10 today,
-[Branches](docs/branches.md)). Get it with git, not a zip, and run `git submodule update --init` after each pull
-([Setup](docs/setup.md#the-dev-branch-the-engine-submodule)). The released game is on `main`, which needs no engine.
+**Get it with git, not a zip** (`git clone --recursive`), and run `git submodule update --init` after each pull
+([Setup](docs/setup.md#the-dev-branch-the-engine-submodule)); a zip still works, as the setup then fetches the engine
+its sources pin. The released game is on `main`, the work in progress on `dev` ([Branches](docs/branches.md)). The
+easiest way to install and update it is the [RAC Native Launcher](https://github.com/RAC-Native/rac-native-launcher).
 
 ## Legal
 
