@@ -444,8 +444,21 @@ void languages_load_starts(uint32_t lba, uint64_t bytes) {
     g_text_loaded = g_text;
 }
 
+void languages_keep_text() {
+    // A loaded save brings back the byte it was made with (its copy of the core): the memory card's screens, then the
+    // menus until the next load, were in the save's language. The byte stays the last load's (the texts shown now).
+    if (ee_detail::g_ram == nullptr || g_toc.empty() || ee_read<uint8_t>(kTextByte) == g_text_loaded) return;
+    std::lock_guard<std::mutex> l(g_m);
+    const uint8_t was = ee_read<uint8_t>(kTextByte);
+    if (was == g_text_loaded) return;
+    ee_write<uint8_t>(kTextByte, static_cast<uint8_t>(g_text_loaded));
+    std::fprintf(stderr, "[lang] the text byte %u (a save's) put back to %s\n", was, language_code(g_text_loaded));
+}
+
 void languages_frame() {
-    if (!g_ee_dirty.exchange(false) || ee_detail::g_ram == nullptr) return;
+    if (ee_detail::g_ram == nullptr) return;
+    languages_keep_text();
+    if (!g_ee_dirty.exchange(false)) return;
     std::lock_guard<std::mutex> l(g_m);
     const std::vector<uint8_t>& src = g_patched.empty() ? g_toc : g_patched;
     // the copies in the EE: each header found by its first words ({size, sector}), its voice places written again

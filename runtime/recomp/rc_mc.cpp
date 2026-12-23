@@ -26,6 +26,7 @@
 // PAL and Japanese discs' too) and, with one, gives the Megacorp discount. rac1-native keeps its card as plain files
 // too (its memcard folder: one folder per disc, save0.bin ..), so that folder is shown on this card as it is, never
 // written back, when the card has none of its own by that name (mc_set_rc1_saves; rc1_dir; mc_card_show_folder).
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -239,6 +240,7 @@ void mc_start() {
         for (uint32_t i = 0; i + 4 <= rsize; i += 4) w32(recv + i, 0);
         g_send = send;
         const int32_t r = mc_call(fno, send, recv, rsize);
+        languages_keep_text();
         if (rsize >= 4) w32(recv, static_cast<uint32_t>(r));
         if (g_trace) {
             if (fno == 0x02 || fno == 0x0d || fno == 0x0f)
