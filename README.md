@@ -8,14 +8,20 @@ front end, all 27 level overlays, and the VU micro programs. The North American 
 (`SCUS-97268`, v1.01). The PS2's hardware is replaced at a high level, and the GS draws on the GPU (Metal on macOS,
 Vulkan elsewhere). It is not an
 emulator: the game's code runs as native code. The hardware layer comes from
-[rac1-native](https://github.com/daino-selvatico/rac1-native-game). Hand ports of single functions, proved against
+[rac1-native](https://github.com/RAC-Native/rac1-native-game). Hand ports of single functions, proved against
 the original code in an R5900 interpreter (the oracle), can replace generated functions one at a time.
 
-**Status (0.1.0):** the game is playable from start to end, with audio and the FMV movies, at 1x to 4x resolution, on
-the MRP (the Modern Rendering Pipeline established by rac1-native). It has been playtested on Windows (Clang) and Linux
-(x86-64); macOS (arm64) ran the earlier builds and is not retested for this release. Every level can also be reached
-from the boot with the debug tools. The known issues of the 0.1.x versions are on the
-[milestone](https://github.com/RAC-Native/rac2-native-game/milestone/1). See [Plan](docs/plan.md).
+**Status (0.2.0):** the game is playable from start to end, with audio and the FMV movies, on the shared engine of
+the native ports, [rac-engine](https://github.com/RAC-Native/rac-engine) (the submodule `engine/`, pinned to an engine
+release), with HD menus, the Modern control style and saves on the engine's memory card. It is tested on
+Linux (x86-64); Windows (Clang) and macOS (arm64) are built for every change, and 0.1.0 was playtested on Windows. What
+changed is in the [Changelog](CHANGELOG.md); the known issues are in the
+[issues](https://github.com/RAC-Native/rac2-native-game/issues). See [Plan](docs/plan.md).
+
+**Get it with git, not a zip** (`git clone --recursive`), and run `git submodule update --init` after each pull
+([Setup](docs/setup.md#the-dev-branch-the-engine-submodule)); a zip still works, as the setup then fetches the engine
+its sources pin. The released game is on `main`, the work in progress on `dev` ([Branches](docs/branches.md)). The
+easiest way to install and update it is the [RAC Native Launcher](https://github.com/RAC-Native/rac-native-launcher).
 
 ## Legal
 
@@ -47,9 +53,8 @@ The setup needs nothing but the disc: the VU micro programs are rebuilt from it 
 recompiled code stays in `build/gen`; do not share it.
 
 How long it takes, on an M3 Max: the recompiler runs on every core in about 30 s (`RAC2_RECOMP_JOBS=<n>` limits it),
-then the build compiles about 700 MB of generated C++ in about 4 minutes. From a fresh clone, the whole setup takes
-about 5 minutes. A rebuild after a change
-compiles only the files that changed. To build only the game, use `cmake --build build --target rac2-native`.
+then the setup writes the functions the levels repeat once (one process, 1.2 GB of memory; 2.6 minutes on a Ryzen AI 9 HX 470),
+which leaves about 90 MB of C++ to compile instead of 700. A rebuild after a change compiles only the files that changed. To build only the game, use `cmake --build build --target rac2-native`.
 `rac2-boot` is the headless test runner.
 
 FFmpeg's libavcodec decodes the FMV movies. Configure with `-DRAC2_MOVIES=OFF` to build without it; the movies are
@@ -91,4 +96,4 @@ image>.iso`.
 
 ## Licence
 
-MIT (`LICENSE`); third parties in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT (`LICENSE`, RAC-Native contributors, see [CREDITS.md](CREDITS.md)); third parties in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

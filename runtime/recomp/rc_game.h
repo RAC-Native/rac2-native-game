@@ -6,6 +6,7 @@
 #define RAC2_RUNTIME_RECOMP_RC_GAME_H
 
 #include <cstdint>
+#include <string>
 
 namespace rac2::rc {
 
@@ -18,13 +19,26 @@ void set_view_aspect(float aspect);
 float view_aspect();
 // The field of view: the game's own times `scale` (both angles; 1 the original), in the widened copy as the shape is
 void set_view_fov(float scale);
+// Options > Advanced > Skip Cutscenes: Start ends any scene or movie (the game's own skip). Off: the game's rule.
+void set_skip_scenes(bool always);
+// Options > Advanced > Fades: Fast, the fades to black without their frames. Off: the game's.
+void set_fast_fades(bool fast);
+// Options > Advanced > Buy All Ammo: the vendor opens on an entry that buys all the ammo missing (rc_vendor.cpp)
+void set_vendor_buy_all(bool on);
+// Options > Advanced > Quick Select Rings: 1, or 3 (rc_rings.cpp). The item at a place of the ring shown; rings 2 and 3 beside a
+// save's file, as the game reads and writes it
+void set_quick_rings(bool on);
+uint32_t quick_item(uint32_t place);
+void rings_load(const std::string& save);
+void rings_store(const std::string& save);
 // How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
 // elements are anchored to, centred in the picture and never wider than it (0 or 4:3: the original, in the 4:3 middle;
 // a huge value: the picture's whole width).
 void set_hud_aspect(float aspect);
-// (the DMA's sinks, the game thread) the side the HUD element whose packets are at EE address `a` is anchored to:
-// 1 left, 2 right, 3 the HUD's where it is, 0 not the HUD's
-uint8_t hud_side_at(uint32_t a);
+// (the DMA's sinks, the game thread) the mark of the HUD element whose packets are at EE address `a`: its side in the low byte
+// (1 left, 2 right, 3 the HUD's where it is, 4 by its primitives' places -- the ship's HUD --, 5 narrowed about its middle -- a
+// lock-on box --, 0 not the HUD's), a lock-on box's middle above it (x on the 512-wide screen, in sixteenths); gs::Gs::set_hud_side
+uint32_t hud_mark_at(uint32_t a);
 
 }  // namespace rac2::rc
 

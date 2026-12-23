@@ -9,6 +9,7 @@
 #include <runtime/kernel/ee_memory.h>
 
 #include <cstdint>
+#include <string>
 #include <cstring>
 #include <vector>
 
@@ -112,6 +113,9 @@ struct ImageDesc {
     uint32_t nfns;
 };
 void register_image(const ImageDesc* d);
+// Called with an overlay's name when it is found in memory, before any of its code runs: the levels' code folded into one body a
+// function (the engine's docs/codegen.md) takes that level's numbers there (img_fold::fold_select). Null: none.
+void set_image_select(void (*select)(const char* image));
 // A hand port (src/game, `// orig:`) in place of the generated function at addr in the named image ("core",
 // "front", "level01", ...); it wins over the generated one in the dispatch.
 void register_override(const char* image, uint32_t addr, Fn fn);
@@ -165,6 +169,24 @@ void wide_view_end(Ctx& c);  // (its return)
 void view_window_open(Ctx& c);
 void view_window_close(Ctx& c);
 // (fixes.py _moby_side) the moby pass's side test, on the path that draws a moby: again with the 4:3 scales; after it
+void fade_in(Ctx& c);         // (fixes.py _fades) the screen's fades without their frames, when set (rc_game.h set_fast_fades)
+void vendor_items_in(Ctx& c);  // (fixes.py _vendor, rc_vendor.cpp) Buy All Ammo, the vendor's entry
+void vendor_list_in(Ctx& c);
+void vendor_keys_in(Ctx& c);
+void vendor_buy_in(Ctx& c);
+void vendor_name_in(Ctx& c);
+void vendor_price_in(Ctx& c);
+void rings_fill_out(Ctx& c);  // (fixes.py _rings, rc_rings.cpp) the quick select's three rings
+bool rings_commit_in(Ctx& c);
+void rings_update_in(Ctx& c, uint32_t sound_fn);
+void rings_draw_in(Ctx& c, uint32_t text_fn);
+uint32_t rings_item(Ctx& c, uint32_t w);
+void rings_place_in(Ctx& c);
+void rings_add_in(Ctx& c);
+void rings_new_game();
+void rings_page_in(Ctx& c, uint32_t sound_fn);
+uint32_t menu_string(const std::string& text);  // (rc_menu.cpp) a text of the host's for a page of the game's: its place
+void skip_scenes_in(Ctx& c);  // (fixes.py _skip_scenes) Start may end any scene or movie, when set (rc_game.h set_skip_scenes)
 void moby_side_in(Ctx& c);
 void moby_side_out(Ctx& c);
 void wide_hud_scale(Ctx& c);
@@ -178,6 +200,8 @@ void hud_widget_in(Ctx& c, uint32_t cursor);
 void hud_widget_out(Ctx& c, uint32_t cursor);
 void hud_element_in(Ctx& c, uint32_t cursor, uint32_t side);
 void hud_element_out(Ctx& c, uint32_t cursor);
+void hud_lock_in(Ctx& c, uint32_t cursor);   // (fixes.py _lock_box)
+void hud_lock_out(Ctx& c, uint32_t cursor);
 // (fixes.py _d2_rect, rc_2d.cpp) the textured rectangle's 2D call starts, returns: its primitive made from its arguments, handed to
 // the MRP in its packet's place (runtime/mrp/d2_native.h)
 void d2_rect_in(Ctx& c, uint32_t cursor);
@@ -193,8 +217,15 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state);
 // list (16:9, Progressive Scan, Vibration, Subtitles) as it is set (the first two dropped)
 void menu_wide_row(Ctx& c);
 void menu_row(Ctx& c, int k);
-void menu_display_list(Ctx& c);
+void menu_title_update(Ctx& c);  // (the title's Options list: the window over our pages)
+// the title's Options list set; the menu's state, the function it is in (its page's handler), the Camera page
+void menu_display_list(Ctx& c, uint32_t state = 0, uint32_t enter = 0, uint32_t camera = 0);  // (none: code generated before them, our pages left out)
 void menu_display_icon(Ctx& c);  // (its icon loop: the last row left drawn with the last row's model)
+// (fixes.py _menu_pointer, rc_menu_pointer.cpp) the mouse in the menus, at the start of the menu's frame: its state, where the
+// menu object's pointer is, its sound, its widgets' updates
+void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const uint32_t* updates, const uint32_t* tables = nullptr);
+void menu_row_in(Ctx& c);   // (the ship's map's list: an entry about to be drawn, then drawn)
+void menu_row_out(Ctx& c);
 void trace_call(Ctx& c, uint32_t addr);  // (testing, fixes.py RAC2_RECOMP_TRACE)
 u128 sqc2(int vf);
 

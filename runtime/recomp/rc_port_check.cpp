@@ -4,7 +4,11 @@
 //   RAC2_PORT_CHECK_VSYNCS=<a>-<b>            only the calls in vsyncs a..b (default: all)
 //   RAC2_PORT_CHECK_CASES=<n>                 the calls checked per port (default 200), then the port just runs
 //   RAC2_PORT_CHECK_KEEP=port | original      the run whose results the game goes on from (default port)
+//   RAC2_PORT_CHECK_HI=0                      s0..s7 by their low 64 bits (an original that works in MMI registers and restores
+//                                             them with ld leaves its own bits in the high halves; a port keeps the caller's)
 //   RAC2_PORT_CHECK_SHOW=<n>                  the differing calls printed per port (default 3)
+//   RAC2_PORT_CHECK_SPR=0                     the scratchpad, its transfers and the hardware registers are not compared
+//                                             (a port that does its work in the host's memory)
 #include "rc_port_check.h"
 
 #include <runtime/recomp/rc_hw.h>
@@ -249,7 +253,12 @@ void check(const Port& port, Ctx& c) {
         if (o != q) reg("f0", {o, 0}, {q, 0});
     }
     static const char* const kSaved[] = {"s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"};
-    for (int r = 16; r <= 23; ++r) reg(kSaved[r - 16], out.gpr[r], c.gpr[r]);
+    static const bool high_halves = env_u64("RAC2_PORT_CHECK_HI", 1) != 0;
+    for (int r = 16; r <= 23; ++r) {
+        u128 o = out.gpr[r], q = c.gpr[r];
+        if (!high_halves) o.hi = q.hi = 0;
+        reg(kSaved[r - 16], o, q);
+    }
     reg("gp", out.gpr[28], c.gpr[28]);
     reg("sp", out.gpr[29], c.gpr[29]);
     reg("fp", out.gpr[30], c.gpr[30]);
@@ -258,7 +267,8 @@ void check(const Port& port, Ctx& c) {
     const uint32_t skip_lo = sp < kRam && sp > kStackSkip ? sp - kStackSkip : 0, skip_hi = sp < kRam ? sp : 0;
     int shown = 0;
     std::vector<uint32_t> differ;  // (pages)
-    for (uint32_t pg = 0; pg < kPages; ++pg) {
+    static const bool compare_spr = env_u64("RAC2_PORT_CHECK_SPR", 1) != 0;
+    for (uint32_t pg = 0; pg < (compare_spr ? kPages : kRam / kPage); ++pg) {
         const uint8_t *now = live(pg), *want = expected(s, pg);
         if (std::memcmp(now, want, kPage) == 0) continue;
         differ.push_back(pg);
@@ -272,8 +282,8 @@ void check(const Port& port, Ctx& c) {
         }
     }
     if (shown > kWordsShown) diffs += "  ... " + std::to_string(shown - kWordsShown) + " more words\n";
-    diffs += dma_diff(s.dma_orig, s.dma_port);
-    {
+    if (compare_spr) {
+        diffs += dma_diff(s.dma_orig, s.dma_port);
         HwState now;
         hw_save(now);
         int hw_shown = 0;

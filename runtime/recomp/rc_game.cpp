@@ -1,12 +1,14 @@
 // The replaced game functions: see rc_game.h.
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/vu/vu_native.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/gs/gs_emu.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/mrp/mrp_view.h>
 #include <runtime/kernel/ee_page_filter.h>
 #include <runtime/mrp/mark_cache.h>
@@ -48,7 +50,7 @@ struct MoviePlayer {
     const char* image;
     uint32_t play, buffers, display;
 };
-constexpr MoviePlayer kMoviePlayers[28] = {
+constexpr MoviePlayer kMoviePlayers[29] = {
     {"front", 0x0034ef58u, 0x001b23c8u, 0x00284088u},
     {"level00", 0x00444898u, 0x001b2728u, 0x002ef6a0u},
     {"level01", 0x004478a0u, 0x001b2de8u, 0x002e4a08u},
@@ -77,6 +79,7 @@ constexpr MoviePlayer kMoviePlayers[28] = {
     {"level24", 0x00423780u, 0x001b2028u, 0x002edde0u},
     {"level25", 0x00450f18u, 0x001b2928u, 0x00302198u},
     {"level26", 0x00436e30u, 0x001b24a8u, 0x002ef900u},
+    {"front2", 0x00349c60u, 0x001b23a8u, 0x0027f928u},
 };
 
 // The pictures through the game's own packets (as the player's decoding thread and vsync handler make them): each
@@ -128,7 +131,7 @@ struct GamePictures {
     void show(Ctx& c, const std::vector<uint8_t>& rgba, int w, int h) {
         if (w <= 0 || h <= 0 || rgba.size() < static_cast<size_t>(w) * h * 4) return;  // (a picture smaller than the header said)
         const int mw = w / 16, mh = h / 16;
-        uint8_t* pic = ee_detail::g_ram + (buf & 0x01ffffffu);
+        uint8_t* pic = ee_detail::g_ram + (buf & 0x03ffffffu);
         for (int x = 0; x < mw; ++x)
             for (int y = 0; y < mh; ++y) {
                 uint8_t* mb = pic + (static_cast<size_t>(x) * mh + y) * 0x400;
@@ -180,11 +183,17 @@ void play_movie(Ctx& c, const MoviePlayer& player) {
     const uint32_t lba = static_cast<uint32_t>(c.gpr[4].lo), bytes = static_cast<uint32_t>(c.gpr[5].lo);
     const int track = static_cast<int>(c.gpr[8].lo);
     static const bool off = std::getenv("RAC2_NO_MOVIES") != nullptr;
-    if (off || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track)) {
+    uint32_t s_lba = 0, s_bytes = 0;  // (the voices' language: another disc's sound, languages.h)
+    int s_track = 0;
+    if (!movie_voice(lba, s_lba, s_bytes, s_track)) s_bytes = 0;
+    if (off || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track, s_lba, s_bytes, s_track)) {
         std::fprintf(stderr, "[game] movie at sector %#x (%u bytes) skipped\n", lba, bytes);
         c.set32(2, 1);
         return;
     }
+    // New Game can enter the movie loop without another menu tick. Release
+    // the frozen dialog and let the movie submit its own subtitle packets.
+    menu_hide();
     static const char* const dump = std::getenv("RAC2_MOVIE_DUMP");  // (testing) <dir>: every 60th picture as movie_<n>.ppm
     const double fps = movie_hw_fps();
     const uint64_t v0 = kernel_vsyncs();
@@ -343,7 +352,7 @@ bool wide_legacy() { return !g_shadow && kernel_vsyncs() > g_window_vsync + 4; }
 // the game's own two functions run on a copy of the context (what they leave below the stack put back).
 uint32_t side_scale(const Ctx& c, uint32_t own, uint32_t a, uint32_t b) {
     Ctx sub = c;
-    const uint32_t sp = static_cast<uint32_t>(sub.gpr[29].lo) & 0x01ffffffu;
+    const uint32_t sp = static_cast<uint32_t>(sub.gpr[29].lo) & 0x03ffffffu;
     if (sp < 0x400u) return 0;
     std::array<uint8_t, 0x400> below;
     std::memcpy(below.data(), ee_detail::g_ram + sp - 0x400u, below.size());
@@ -428,7 +437,7 @@ uint8_t* view_byte(uint32_t a) { return a >= SPR_BASE ? ee_detail::g_spr + (a - 
 
 void view_shadow(const Ctx& c) {
     if (!view_scaled() || g_projection == 0 || g_shadow) return;
-    const uint32_t sp = static_cast<uint32_t>(c.gpr[29].lo) & 0x01ffffffu;
+    const uint32_t sp = static_cast<uint32_t>(c.gpr[29].lo) & 0x03ffffffu;
     if (sp < kStackBelow) return;
     ShadowPages& sh = g_shadow_pages[g_projection];
     const bool learn = sh.learned < kLearn;
@@ -499,8 +508,8 @@ void wide_view_out(Ctx& c, uint32_t projection, uint32_t side_a, uint32_t side_b
     if (!view_scaled() || (!g_shadow && !wide_legacy())) {
         if (!view_scaled()) {  // (the frame drawn with the game's own view: the MRP's screen passes take it; else the widened copy's, below)
             float tx, ty;
-            std::memcpy(&tx, ee_detail::g_ram + (cam & 0x01ffffffu), 4);
-            std::memcpy(&ty, ee_detail::g_ram + ((cam + 4) & 0x01ffffffu), 4);
+            std::memcpy(&tx, ee_detail::g_ram + (cam & 0x03ffffffu), 4);
+            std::memcpy(&ty, ee_detail::g_ram + ((cam + 4) & 0x03ffffffu), 4);
             mrp::g_view_tan_x.store(tx, std::memory_order_relaxed);
             mrp::g_view_tan_y.store(ty, std::memory_order_relaxed);
         }
@@ -665,6 +674,21 @@ void picture_squeeze_update() {
 }
 }  // namespace
 
+namespace {
+std::atomic<bool> g_skip_scenes{false}, g_fast_fades{false};
+}
+void set_skip_scenes(bool always) { g_skip_scenes.store(always, std::memory_order_relaxed); }
+// before the test's `and v0,v0,v1` (v1 0xffff0000): v0 with a bit of it set
+void skip_scenes_in(Ctx& c) {
+    if (g_skip_scenes.load(std::memory_order_relaxed)) c.set32(2, static_cast<int32_t>(0xffff0000u));
+}
+
+void set_fast_fades(bool fast) { g_fast_fades.store(fast, std::memory_order_relaxed); }
+// the fade's count of frames, in v0
+void fade_in(Ctx& c) {
+    if (g_fast_fades.load(std::memory_order_relaxed)) c.set32(2, 0);
+}
+
 void set_view_fov(float scale) {
     scale = std::clamp(scale, 0.5f, 2.0f);
     if (g_view_fov.exchange(scale, std::memory_order_relaxed) != scale) g_view_dirty.store(true, std::memory_order_relaxed);
@@ -682,7 +706,9 @@ void set_view_fov(float scale) {
 namespace {
 struct HudNote {
     uint32_t first, end;
-    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is)
+    uint8_t side;  // 1 left, 2 right, 3 none (the HUD's, where it is), 4 by place (the ship's HUD, fixes.py _ship_hud), 5 about
+                   // its middle (a lock-on box, fixes.py _lock_box)
+    uint16_t middle;  // (side 5) the box's middle, x on the 512-wide screen in sixteenths
     uint64_t vsync;
 };
 std::vector<HudNote> g_hud_notes;
@@ -695,6 +721,7 @@ mrp::MarkCache g_hud_cache;
 struct HudOpen {
     uint8_t side;
     uint32_t at;
+    uint16_t middle;
 };
 std::vector<HudOpen> g_hud_open;
 bool hud_wide() {
@@ -706,31 +733,32 @@ bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f /
 // 18.5; health in the middle stays). The bounds are tight: the Load Game page's first slot frame is at 87, 74, the weapons
 // page's first icon at 34 .. 50, 59 .. 77.
 uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 40.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
-void hud_note(uint32_t first, uint32_t end, uint8_t side) {
+void hud_note(uint32_t first, uint32_t end, uint8_t side, uint16_t middle = 0) {
     const uint64_t now = kernel_vsyncs();
     ++g_hud_gen;
-    if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side)
+    if (!g_hud_notes.empty() && g_hud_notes.back().end == first && g_hud_notes.back().side == side && g_hud_notes.back().middle == middle)
         g_hud_notes.back().end = end, g_hud_notes.back().vsync = now;
     else
-        g_hud_notes.push_back({first, end, side, now});
+        g_hud_notes.push_back({first, end, side, middle, now});
     g_hud_pages.add(first, end);
 }
-void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, float y = 0) {
+void hud_begin(uint8_t side, uint32_t cursor, Ctx* c = nullptr, float x = 0, float y = 0, uint16_t middle = 0) {
     static const bool log = std::getenv("RAC2_HUD_LOG") != nullptr;  // (testing) each element with a side
     if (log && c != nullptr && side != 0)
         std::fprintf(stderr, "[hud] vsync %llu: side %u at %.1f, %.1f, ra %08x, depth %zu\n", static_cast<unsigned long long>(kernel_vsyncs()),
                      side, x, y, static_cast<uint32_t>(c->gpr[31].lo), g_hud_open.size());
     if (g_hud_open.size() >= 16) g_hud_open.clear();  // (unbalanced: never expected)
     const uint8_t parent = g_hud_open.empty() ? 0 : g_hud_open.back().side;
-    g_hud_open.push_back({parent != 0 ? parent : side, rd<uint32_t>(cursor) & 0x01ffffffu});
+    g_hud_open.push_back({parent != 0 && side != 5 ? parent : side, rd<uint32_t>(cursor) & 0x03ffffffu, middle});
 }
 void hud_end(uint32_t cursor) {
     if (g_hud_open.empty()) return;
     const HudOpen o = g_hud_open.back();
     g_hud_open.pop_back();
-    const uint32_t end = rd<uint32_t>(cursor) & 0x01ffffffu;
+    const uint32_t end = rd<uint32_t>(cursor) & 0x03ffffffu;
     if (end <= o.at || end - o.at >= 0x100000u) return;
-    if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
+    if (o.side == 5) hud_note(o.at, end, 5, o.middle);  // (a lock-on box: its own, wherever it is drawn)
+    else if (o.side != 0 && (g_hud_open.empty() || g_hud_open.back().side == 0)) hud_note(o.at, end, o.side);
     else hud_note(o.at, end, 3);
 }
 }  // namespace
@@ -780,6 +808,16 @@ void hud_element_in(Ctx&, uint32_t cursor, uint32_t side) {
 }
 void hud_element_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
+// (fixes.py _lock_box) a lock-on box: four corners turned about its middle (f12, f13: its place on the 512-wide screen), drawn on
+// the 4:3 screen where the widened view puts the enemy -- its place right, its corners stretched with the 2D; noted with its middle,
+// the GS replica narrows its primitives about it (whatever the HUD option: a shape, not a place)
+void hud_lock_in(Ctx& c, uint32_t cursor) {
+    if (!view_wide()) return g_hud_open.clear();
+    const float x = std::clamp(c.fpr[12], 0.0f, 4095.0f);
+    hud_begin(5, cursor, &c, x, c.fpr[13], static_cast<uint16_t>(x * 16.0f));
+}
+void hud_lock_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
+
 // the HUD's model draw (fixes.py _wide_hud), within a slot or a widget or not (the weapon's icon): its packets the HUD's,
 // in the 2D list and in the 3D one (the icons' models)
 namespace {
@@ -790,34 +828,34 @@ void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     // (its side its widget's, as it is drawn inside one -- the top bar's icons --; one drawn on its own is a menu's, the weapons
     // page's grid's at the top left among them, and stays)
     hud_begin(0, cursor);
-    g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+    g_hud_model_3d = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x03ffffffu;
 }
 void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor) {
     const uint8_t side = g_hud_open.empty() || g_hud_open.back().side == 0 ? 3 : g_hud_open.back().side;
     hud_end(cursor);
     if (!view_wide() || g_hud_model_3d == 0) return;
-    const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x01ffffffu;
+    const uint32_t end = rd<uint32_t>(static_cast<uint32_t>(c.gpr[28].lo) + static_cast<uint32_t>(static_cast<int16_t>(gp_cursor))) & 0x03ffffffu;
     if (end > g_hud_model_3d && end - g_hud_model_3d < 0x100000u) hud_note(g_hud_model_3d, end, side);
     g_hud_model_3d = 0;
 }
 
 namespace {
-// the scan (an address on a page the notes touch): the side of the notes covering `a` (a note with a side wins); `e` the range it
-// holds for (mrp/mark_cache.h)
-uint8_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
+// the scan (an address on a page the notes touch): the mark of the notes covering `a` (a note with a side wins), its side and
+// (side 5) its middle above (hud_mark_at); `e` the range it holds for (mrp/mark_cache.h)
+uint32_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     e.gen = g_hud_gen;
     e.check = 0;
     e.lo = 0, e.hi = 0x02000000u;
-    uint8_t side = 0;
+    uint32_t mark = 0;
     for (const HudNote& n : g_hud_notes) {
         mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);
-        if (a >= n.first && a < n.end && side != 1 && side != 2) side = n.side;
+        if (a >= n.first && a < n.end && ((mark & 0xff) == 0 || (mark & 0xff) == 3)) mark = n.side | static_cast<uint32_t>(n.middle) << 8;
     }
-    return side;
+    return mark;
 }
 }  // namespace
 
-uint8_t hud_side_at(uint32_t a) {
+uint32_t hud_mark_at(uint32_t a) {
     if (g_hud_notes.empty()) return 0;
     const uint64_t now = kernel_vsyncs();
     if (g_hud_notes.front().vsync + 2 < now) {
@@ -827,19 +865,19 @@ uint8_t hud_side_at(uint32_t a) {
         for (const HudNote& n : g_hud_notes) g_hud_pages.add(n.first, n.end);
         ++g_hud_gen;
     }
-    a &= 0x01ffffffu;
+    a &= 0x03ffffffu;
     if (!g_hud_pages.maybe(a)) return 0;  // (most transfers: a page no note touches)
     if (const mrp::MarkCache::Entry* c = g_hud_cache.find(g_hud_gen, a)) {
         if (mrp::marks_check_on()) {
             mrp::MarkCache::Entry e;
             mrp::marks_check(0, hud_scan(a, e) == c->val);
         }
-        return static_cast<uint8_t>(c->val);
+        return c->val;
     }
     mrp::MarkCache::Entry e;
     e.val = hud_scan(a, e);
     g_hud_cache.put(e);
-    return static_cast<uint8_t>(e.val);
+    return e.val;
 }
 
 void trace_call(Ctx& c, uint32_t addr) {
@@ -853,9 +891,9 @@ void trace_call(Ctx& c, uint32_t addr) {
 }
 
 // The movie player's copy in each level's code (the movies a level plays: Aranos' third, ...): the same function as the
-// front end's (0x34ef58), at these addresses (level00 .. level26)
+// front end's (0x34ef58), at these addresses (level00 .. level26, front2)
 void game_register() {
-    register_movie_players(std::make_integer_sequence<int, 28>{});
+    register_movie_players(std::make_integer_sequence<int, 29>{});
     if (std::getenv("RAC2_TRACE_MPEG") != nullptr)
         register_traced(std::make_integer_sequence<int, static_cast<int>(sizeof kTraced / sizeof kTraced[0])>{});
 }

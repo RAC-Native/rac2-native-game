@@ -1,5 +1,5 @@
 // The MRP's ties (docs/mrp.md): a tie class as its VU1 instance program draws it (a template), and an instance as
-// the record the program reads. The template is built from VU1 memory where the class has been unpacked (src/game/vu1_tie.cpp:
+// the record the program reads. The template is built from VU1 memory where the class has been unpacked (src/game/render/vu1_tie.cpp:
 // its vertices in their lists, the GIF packet with its vertex slots); an instance is its matrix rows, its morph factor, its fog
 // and one colour per vertex. tie_expand makes the packet the program would kick from the two, bit for bit (but the ST
 // quadwords' w, a slot address the GS does not read).
@@ -12,12 +12,17 @@
 #include <runtime/vu/vu_native_fast.h>
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
-namespace rac2::gs {
+namespace rac::gs {
 struct Vertex;
+}
+namespace rac2::gs {
+using rac::gs::Vertex;
 }
 
 namespace rac2::mrp {
@@ -52,15 +57,20 @@ inline vun::I4 tie_morph(vun::I4 pos, vun::I4 delta, vun::I4 f) {
     return tie_clampv(vadd(cop4(tie_clampv(vmul(cop4(pos), f))), cop4(delta)));
 }
 
-// One vertex: the position (xyz) through the matrix, the divide, s t q scaled by 1/w. `st` gets the ST quadword's s t q
-// (its w left to the caller), `xyzf` the XYZF2 quadword (fog its w).
-inline void tie_vertex(const TieRows& m, uint32_t fog, vun::I4 pos, vun::I4 stq, vun::I4& st, uint32_t xyzf[4]) {
+// A position (xyz) through the matrix: the clip vector.
+inline vun::I4 tie_clip(const TieRows& m, vun::I4 pos) {
     using namespace vun;
     const I4 p = cop4(pos);
     I4 acc = m.r3c;
     acc = tie_clampv(vadd(acc, vmul(m.r0, VUN_BC(p, 0))));
     acc = tie_clampv(vadd(acc, vmul(m.r1, VUN_BC(p, 1))));
-    const I4 clip = tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+    return tie_clampv(vadd(acc, vmul(m.r2, VUN_BC(p, 2))));
+}
+// One vertex: the position (xyz) through the matrix, the divide, s t q scaled by 1/w. `st` gets the ST quadword's s t q
+// (its w left to the caller), `xyzf` the XYZF2 quadword (fog its w).
+inline void tie_vertex(const TieRows& m, uint32_t fog, vun::I4 pos, vun::I4 stq, vun::I4& st, uint32_t xyzf[4]) {
+    using namespace vun;
+    const I4 clip = tie_clip(m, pos);
     // DIV Q, vf00w, clip.w
     const uint32_t wu = tie_lane(clip, 3);
     float q;
@@ -84,6 +94,48 @@ struct TieVertex {
     uint32_t morph = 0;  // 1: position * factor + delta
 };
 
+// A vector templates hold between them (tie_intern: those of one geometry, which differ in their registers alone): read as a vector;
+// written, a copy of its own first when another holds it
+template <class T>
+class Shared {
+public:
+    using value_type = T;
+    size_t size() const { return v_ != nullptr ? v_->size() : 0; }
+    bool empty() const { return size() == 0; }
+    const T* data() const { return v_ != nullptr ? v_->data() : nullptr; }
+    const T* begin() const { return data(); }
+    const T* end() const { return data() + size(); }
+    const T& operator[](size_t i) const { return (*v_)[i]; }
+    const T& back() const { return v_->back(); }
+    T* data() { return own().data(); }
+    T* begin() { return own().data(); }
+    T* end() { return own().data() + size(); }
+    T& operator[](size_t i) { return own()[i]; }
+    T& back() { return own().back(); }
+    std::vector<T>& own() {
+        if (v_ == nullptr) v_ = std::make_shared<std::vector<T>>();
+        else if (v_.use_count() > 1) v_ = std::make_shared<std::vector<T>>(*v_);
+        return *v_;
+    }
+    Shared& operator=(std::vector<T>&& v) {
+        v_ = std::make_shared<std::vector<T>>(std::move(v));
+        return *this;
+    }
+    void resize(size_t n) { own().resize(n); }
+    void resize(size_t n, const T& x) { own().resize(n, x); }
+    void assign(size_t n, const T& x) { own().assign(n, x); }
+    void push_back(const T& x) { own().push_back(x); }
+    void emplace_back() { own().emplace_back(); }
+    template <class It>
+    void append(It a, It b) {
+        std::vector<T>& v = own();
+        v.insert(v.end(), a, b);
+    }
+
+private:
+    std::shared_ptr<std::vector<T>> v_;
+};
+
 // The packet as the GS reads it (tie_intern): groups of A+D writes then strips of one PRIM -- a drawing state each
 struct TieStrip {
     uint32_t first = 0, n = 0;  // its vertices: plan.vidx[first .. first + n)
@@ -100,17 +152,22 @@ struct TieGroup {
 struct TiePlan {
     bool ok = false;  // the packet is A+D tags and vertex tags with PRE (triangles or a strip) only
     std::vector<std::pair<uint32_t, uint64_t>> ad;  // (register, value)
-    std::vector<TieStrip> strips;
-    std::vector<uint16_t> vidx;
-    std::vector<TieGroup> groups;
+    Shared<TieStrip> strips;
+    Shared<uint16_t> vidx;
+    Shared<TieGroup> groups;
 };
 
 struct TieTemplate {
     uint64_t hash = 0;
     uint32_t id = 0;               // (its index in the cache, from 1)
-    std::vector<TieVertex> verts;  // in the program's order: the instance's colours follow it
-    std::vector<uint8_t> skel;     // the kicked packet, its vertex slots zero
-    std::vector<int32_t> slot;     // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2); (a moby chunk's)
+    // The game loads its textures into a ring of slots: a class comes back with its TEX0 and MIPTBP1 alone others, a template each time
+    // (level 3 in four and a half minutes: 78,000 templates of 1,200 geometries, 500 MB when each had its own). What does not change is
+    // held once, the first one's; `geo` that one (itself for the first): what is worked out from the geometry alone goes by it
+    const TieTemplate* geo = nullptr;
+    Shared<TieVertex> verts;       // in the program's order: the instance's colours follow it
+    Shared<uint8_t> skel;          // the kicked packet, its vertex slots zero -- but for `patch`: read by skel_copy / skel_low
+    std::vector<std::pair<uint32_t, uint64_t>> patch;  // (the quadwords of skel with data of this template's own, rising: the low 8 bytes)
+    Shared<int32_t> slot;          // per quadword of the packet: -1, or vertex * 3 + 0 (ST), 1 (RGBAQ), 2 (XYZF2); (a moby chunk's)
                                    // -2: its w not known, 0 in skel (A+D data's: the GS does not read it)
     TiePlan plan;
     // (the world drawn natively, world_assets.h: the class whose exported packet the vertices are; -1 the VU1 memory's)
@@ -129,8 +186,21 @@ struct TieTemplate {
     // (a moby chunk's, moby_intern: no vertices of its own -- the record's occurrences --, its packets one after the other)
     bool moby = false;
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
-    std::vector<uint16_t> gv;       // the packets' vertices: occurrence | ADC << 15 (slot's and plan.vidx's vertices index it)
-    std::vector<uint32_t> packets;  // each packet's quadwords
+    Shared<uint16_t> gv;            // the packets' vertices: occurrence | ADC << 15 (slot's and plan.vidx's vertices index it)
+    Shared<uint32_t> packets;       // each packet's quadwords
+
+    void skel_copy(uint8_t* out) const {
+        if (skel.empty()) return;
+        std::memcpy(out, skel.data(), skel.size());
+        for (const auto& [q, v] : patch) std::memcpy(out + size_t{q} * 16, &v, 8);
+    }
+    uint64_t skel_low(size_t q) const {  // (quadword q's low 8 bytes)
+        for (const auto& [k, v] : patch)
+            if (k == q) return v;
+        uint64_t v;
+        std::memcpy(&v, skel.data() + q * 16, 8);
+        return v;
+    }
 };
 
 struct TieInstance {
@@ -189,7 +259,7 @@ struct TieDraw {
 // The colours (RGBA) of an instance: `col`, or (a moby chunk's lighting left to the GPU) worked out from its normals once, on
 // whichever thread asks first (moby_mrp.cpp: as the game's skinning does)
 const std::vector<uint32_t>& tie_col(const TieDraw& d);
-// A moby chunk's vertex as the moby program (src/game/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
+// A moby chunk's vertex as the moby program (src/game/render/vu1_moby.cpp) works it out: the position's integers (ITOF0) through the
 // rows (x y z first when `flags` & 1, else z y x; `flags` & 4: x y z, row 3 last -- the clipping program 0x00a's, past a chunk's first
 // two vertices), Q = num / w, x y z times Q plus the offset (FTOI4), s t q's integers (ITOF12) times Q -- twice when `flags` & 2. The rows
 // as operands, row 3 clamped (TieRows), `off` an operand.
@@ -294,8 +364,8 @@ extern bool g_moby_fill_later;
 using MobyChunkHook = void (*)(const uint8_t* mem, uint32_t b);
 extern MobyChunkHook g_moby_chunk_hook;
 // RAC2_MRP_MOBY_DRAW: 0 off, 1 (the default) the moby chunks drawn from records (primitives of type 9: the GPU works their vertices
-// out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, every chunk's
-// primitives checked against those its packets make (testing: Gs::moby_check)
+// out), 2 check: every chunk's packets made from its record and compared with the program's (testing), 3 as 1, the skinning's
+// check (moby_skin_verify; the primitives' check, Gs::moby_check, went with rac2's own replica: rac-engine docs/gs-g6.md)
 int moby_draw_mode();
 
 // RAC2_MRP_TIE: 0 off, 1 on (the default), 2 check: every instance's packet expanded from its template and compared with the
@@ -304,7 +374,7 @@ int tie_mode();
 // RAC2_MRP_WORLD (with RAC2_RENDERER=mrp): native (the default) the world drawn by the MRP from its own data, in its own projection
 // (docs/mrp-world.md); replica (or 0) the records drawn at the GS's positions, as before -- the reference
 bool world_native_on();
-// RAC2_MRP_SHRUB: the same for the shrubs' instances (src/game/vu1_shrub.cpp; 1, the default, as RAC2_MRP_TIE)
+// RAC2_MRP_SHRUB: the same for the shrubs' instances (src/game/render/vu1_shrub.cpp; 1, the default, as RAC2_MRP_TIE)
 int shrub_mode();
 
 }  // namespace rac2::mrp

@@ -1,4 +1,6 @@
 // See rc_pad.h.
+#include "rc_menu_screen.h"
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -19,6 +21,7 @@ PadState g_seen[2];  // what the game reads: g_pad, port 0 through the filter (s
 PadFilter g_filter = nullptr;
 void* g_filter_user = nullptr;
 std::atomic<GameHook> g_game_hook{nullptr};
+std::atomic<GameHook> g_action_hook{nullptr};
 
 uint32_t arg(const Ctx& c, int i) { return static_cast<uint32_t>(c.gpr[4 + i].lo); }
 void ret(Ctx& c, int32_t v) { c.set32(2, v); }
@@ -50,6 +53,8 @@ void get_act_profile(Ctx& c) {
 
 // 0x128a50 Read(socket, out): 18 bytes
 void read_pad(Ctx& c) {
+    languages_frame();  // (a voice language changed: its places in the EE's copies)
+    if (GameHook h = g_action_hook.load(std::memory_order_acquire); h != nullptr && arg(c, 0) == 0) h(c);
     if (GameHook h = g_game_hook.load(std::memory_order_acquire); h != nullptr) h(c);
     const int p = port_of(arg(c, 0));
     if (p < 0 || !g_pad[p].connected) {
@@ -100,6 +105,7 @@ void set_act(Ctx& c) {
 struct Step {
     uint64_t vsync;
     uint16_t buttons;
+    bool next = false, prev = false;
     uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;  // (lu / ld / ll / lr, ru / rd / rl / rr: a stick pushed fully)
 };
 std::vector<Step> g_script;
@@ -142,6 +148,8 @@ void parse_script(const char* s) {
                 else if (n == "rd") st.ry = 0xff;
                 else if (n == "rl") st.rx = 0x00;
                 else if (n == "rr") st.rx = 0xff;
+                else if (n == "next") st.next = true;
+                else if (n == "prev") st.prev = true;
                 else if (n != "-" && !n.empty()) st.buttons |= button_of(n);
                 k = e + 1;
             }
@@ -180,10 +188,13 @@ void pad_vsync() {
         g_pad[0].ly = st.ly;
         g_pad[0].rx = st.rx;
         g_pad[0].ry = st.ry;
+        g_pad[0].next_weapon = st.next;
+        g_pad[0].prev_weapon = st.prev;
         std::fprintf(stderr, "[pad] vsync %llu: buttons %04x\n", static_cast<unsigned long long>(vs), g_pad[0].buttons);
         ++g_next;
     }
-    g_seen[0] = g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0];
+    g_seen[0] = rings_pad(g_filter != nullptr ? g_filter(g_pad[0], g_filter_user) : g_pad[0]);
+    g_seen[0].buttons = menu_answer_pad(g_seen[0].buttons);
     g_seen[1] = g_pad[1];
 }
 
@@ -191,6 +202,7 @@ PadMotors pad_motors(int port) { return port >= 0 && port < 2 ? g_motors[port] :
 
 PadState pad_seen(int port) { return port == 0 || port == 1 ? g_seen[port] : PadState{}; }
 
+void pad_set_action_hook(GameHook hook) { g_action_hook.store(hook, std::memory_order_release); }
 void pad_set_game_hook(GameHook hook) { g_game_hook.store(hook, std::memory_order_release); }
 
 void pad_set_filter(PadFilter f, void* user) {

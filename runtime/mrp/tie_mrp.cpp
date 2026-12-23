@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 namespace rac2::mrp {
@@ -20,6 +21,7 @@ namespace {
 
 std::mutex g_mu;
 std::unordered_map<uint64_t, std::vector<std::unique_ptr<TieTemplate>>> g_templates;
+std::unordered_map<uint64_t, std::vector<const TieTemplate*>> g_geos;  // (the first template of each geometry, by geo_hash)
 uint32_t g_ids = 0;
 
 uint64_t fnv(uint64_t h, const void* p, size_t n) {
@@ -28,9 +30,32 @@ uint64_t fnv(uint64_t h, const void* p, size_t n) {
     return h;
 }
 
+template <class T>
+bool same_bytes(const Shared<T>& a, const Shared<T>& b) {
+    static_assert(std::has_unique_object_representations_v<T>);
+    return a.size() == b.size() && (a.data() == b.data() || a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+// the quadwords of `b`'s packet that are not `a`'s skeleton's: their low 8 bytes into `patch`; false: more than those differ
+bool skel_diff(const TieTemplate& a, const TieTemplate& b, std::vector<std::pair<uint32_t, uint64_t>>& patch) {
+    patch.clear();
+    if (a.skel.size() != b.skel.size()) return false;
+    const uint8_t *x = a.skel.data(), *y = b.skel.data();
+    for (size_t i = 0; i + 16 <= a.skel.size(); i += 16) {
+        if (std::memcmp(x + i, y + i, 16) == 0) continue;
+        if (std::memcmp(x + i + 8, y + i + 8, 8) != 0) return false;
+        uint64_t v;
+        std::memcpy(&v, y + i, 8);
+        patch.emplace_back(static_cast<uint32_t>(i / 16), v);
+    }
+    return true;
+}
+
+// (`a` kept, `b` just made: its skeleton whole)
 bool same(const TieTemplate& a, const TieTemplate& b) {
-    if (a.verts.size() != b.verts.size() || a.skel != b.skel || a.slot != b.slot) return false;
-    if (a.moby != b.moby || a.nocc != b.nocc || a.gv != b.gv || a.packets != b.packets) return false;
+    if (a.verts.size() != b.verts.size() || !same_bytes(a.slot, b.slot)) return false;
+    if (a.moby != b.moby || a.nocc != b.nocc || !same_bytes(a.gv, b.gv) || !same_bytes(a.packets, b.packets)) return false;
+    std::vector<std::pair<uint32_t, uint64_t>> d;
+    if (!skel_diff(a, b, d) || d != a.patch) return false;
     for (size_t i = 0; i < a.verts.size(); ++i) {
         const TieVertex &x = a.verts[i], &y = b.verts[i];
         if (std::memcmp(x.pos, y.pos, 16) != 0 || std::memcmp(x.delta, y.delta, 16) != 0 || std::memcmp(x.stq, y.stq, 16) != 0 || x.morph != y.morph)
@@ -153,7 +178,7 @@ void make_moby_plan(TieTemplate& t) {
             st.first = static_cast<uint32_t>(pl.vidx.size());
             st.n = strip ? run_n + 2 : 3 * run_n;
             const uint32_t i0 = strip ? run0 : 3 * run0;
-            pl.vidx.insert(pl.vidx.end(), seq.begin() + i0, seq.begin() + i0 + st.n);
+            pl.vidx.append(seq.begin() + i0, seq.begin() + i0 + st.n);
             pl.strips.push_back(st);
             ++g->strip_n;
             run_n = 0;
@@ -274,9 +299,61 @@ int shrub_mode() {
     return mode;
 }
 
+namespace {
+// (under g_mu, its plan made, the template about to be kept) its geometry the first one's that has the same: the vectors shared, the
+// packet's registers that are not its skeleton's in `patch`
+void share_geometry(TieTemplate& tm) {
+    const TieTemplate& t = tm;
+    uint64_t h = fnv(0x9ae16a3b2f90404full, t.slot.data(), t.slot.size() * 4);
+    h = fnv(h, t.gv.data(), t.gv.size() * 2);
+    h = fnv(h, t.packets.data(), t.packets.size() * 4);
+    h = fnv(h, &t.nocc, 4);
+    for (const TieVertex& v : t.verts) {
+        h = fnv(h, v.pos, 16);
+        h = fnv(h, v.delta, 16);
+        h = fnv(h, v.stq, 16);
+        h = fnv(h, &v.morph, 4);
+    }
+    auto& list = g_geos[h];
+    std::vector<std::pair<uint32_t, uint64_t>> patch;
+    for (const TieTemplate* g : list) {
+        if (g->moby != t.moby || g->nocc != t.nocc || g->plan.ok != t.plan.ok || g->plan.ad.size() != t.plan.ad.size()) continue;
+        if (!same_bytes(g->slot, t.slot) || !same_bytes(g->gv, t.gv) || !same_bytes(g->packets, t.packets) || !same_bytes(g->verts, t.verts)) continue;
+        // (the plan: the groups' bounds are their vertices')
+        if (!same_bytes(g->plan.strips, t.plan.strips) || !same_bytes(g->plan.vidx, t.plan.vidx) || g->plan.groups.size() != t.plan.groups.size()) continue;
+        bool ok = true;
+        for (size_t i = 0; i < t.plan.groups.size() && ok; ++i) {
+            const TieGroup &a = g->plan.groups[i], &b = t.plan.groups[i];
+            ok = a.ad_first == b.ad_first && a.ad_n == b.ad_n && a.strip_first == b.strip_first && a.strip_n == b.strip_n && a.prim == b.prim;
+        }
+        if (!ok || !skel_diff(*g, t, patch)) continue;
+        tm.geo = g;
+        tm.verts = g->verts;
+        tm.slot = g->slot;
+        tm.gv = g->gv;
+        tm.packets = g->packets;
+        tm.skel = g->skel;
+        tm.patch.assign(patch.begin(), patch.end());  // (its own size, no more)
+        tm.plan.strips = g->plan.strips;
+        tm.plan.vidx = g->plan.vidx;
+        tm.plan.groups = g->plan.groups;
+        tm.plan.ad.shrink_to_fit();
+        return;
+    }
+    tm.geo = &tm;
+    list.push_back(&tm);
+}
+
+const TieTemplate* keep(std::vector<std::unique_ptr<TieTemplate>>& list, TieTemplate&& t) {
+    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
+    share_geometry(*list.back());
+    return list.back().get();
+}
+}  // namespace
+
 const TieTemplate* tie_intern(TieTemplate&& t) {
     uint64_t h = 0xcbf29ce484222325ull;
-    for (const TieVertex& v : t.verts) {
+    for (const TieVertex& v : std::as_const(t.verts)) {
         h = fnv(h, v.pos, 16);
         h = fnv(h, v.delta, 16);
         h = fnv(h, v.stq, 16);
@@ -295,9 +372,9 @@ const TieTemplate* tie_intern(TieTemplate&& t) {
         WorldAssetRef r;
         if (world_asset_geometry(t, r)) t.asset_class = static_cast<int32_t>(r.id);
     }
-    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
-    if (g_tie_intern_hook != nullptr) g_tie_intern_hook(*list.back());
-    return list.back().get();
+    const TieTemplate* k = keep(list, std::move(t));
+    if (g_tie_intern_hook != nullptr) g_tie_intern_hook(*k);
+    return k;
 }
 
 const TieTemplate* moby_intern(TieTemplate&& t) {
@@ -315,8 +392,7 @@ const TieTemplate* moby_intern(TieTemplate&& t) {
         if (same(*k, t)) return k.get();
     t.id = ++g_ids;
     make_moby_plan(t);
-    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
-    return list.back().get();
+    return keep(list, std::move(t));
 }
 
 namespace {
@@ -335,7 +411,7 @@ void moby_occs(const TieDraw& d, std::vector<uint32_t>& out) {
 void tie_expand(const TieInstance& in, uint8_t* out) {
     using namespace vun;
     const TieTemplate& t = *in.t;
-    std::memcpy(out, t.skel.data(), t.skel.size());
+    t.skel_copy(out);
     const I4 f = _mm_set1_epi32(static_cast<int>(in.factor));
     const size_t nq = t.slot.size();
     // (each vertex's three quadwords, then put at its slots)
@@ -368,7 +444,7 @@ void tie_expand(const TieInstance& in, uint8_t* out) {
 void tie_expand(const TieDraw& d, uint8_t* out) {
     if (d.t->moby) {
         const TieTemplate& t = *d.t;
-        std::memcpy(out, t.skel.data(), t.skel.size());
+        t.skel_copy(out);
         thread_local std::vector<uint32_t> oc;
         moby_occs(d, oc);
         const std::vector<uint32_t>& col = tie_col(d);
@@ -514,6 +590,102 @@ bool moby_group_q(const TieDraw& d, uint32_t group, float& amin, float& amax) {
     return group_q(pl, pl.groups[group], oq, amin, amax);
 }
 
+namespace {
+// A world vertex before its divide: the world drawn natively keeps the instances that cross the camera's plane or the view's sides,
+// and tie.vert hands their clip vectors on for the GPU to clip. Made here their triangles are clipped here: divided as they are, a
+// vertex behind the camera lands anywhere and the GS's 16 bits wrap -- a triangle across the whole screen.
+struct ClipVertex {
+    float c[4];   // x y z w
+    float st[3];  // s t q
+    float rgba[4];
+    uint8_t fog;
+};
+constexpr float kNearW = 0.125f;             // (the MRP's near plane: gs_core.cpp kMrpDepth)
+constexpr float kGsSide = 65535.0f / 16.0f;  // (X and Y, 12.4)
+constexpr int kClipPlanes = 5;
+float clip_distance(const ClipVertex& v, int plane) {
+    switch (plane) {
+        case 0: return v.c[3] - kNearW;
+        case 1: return v.c[0];
+        case 2: return kGsSide * v.c[3] - v.c[0];
+        case 3: return v.c[1];
+        default: return kGsSide * v.c[3] - v.c[1];
+    }
+}
+bool clip_inside(const ClipVertex& v) {
+    for (int p = 0; p < kClipPlanes; ++p)
+        if (!(clip_distance(v, p) >= 0.0f)) return false;
+    return v.c[2] >= 0.0f && v.c[2] < 16777216.0f * v.c[3];  // (and its Z in XYZF2's 24 bits)
+}
+// The GS's Z from w: Z = a + b / w through the world's projection. A record of the game's clipping chain (chain b: the instances that
+// cross the view's planes) has the clipper's z in its rows, z = w - 2 -- tie.vert does not read it, but the drawing takes a triangle
+// whose Z is not its Q's for another projection's and puts it at its Z's depth: the far plane, behind everything.
+struct WorldZ {
+    double a = -478.0, b = 16776000.0;  // (level 7's; from each record of the other chain after)
+};
+WorldZ z_of_rows(const TieRows& m) {
+    alignas(16) float r[4][4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(r[0]), m.r0);
+    _mm_store_si128(reinterpret_cast<__m128i*>(r[1]), m.r1);
+    _mm_store_si128(reinterpret_cast<__m128i*>(r[2]), m.r2);
+    _mm_store_si128(reinterpret_cast<__m128i*>(r[3]), m.r3c);
+    int i = 0;
+    for (int k = 1; k < 3; ++k)
+        if (std::fabs(r[k][3]) > std::fabs(r[i][3])) i = k;
+    if (r[i][3] == 0.0f) return {0.0, 0.0};
+    WorldZ z;
+    z.a = static_cast<double>(r[i][2]) / r[i][3];
+    z.b = r[3][2] - z.a * r[3][3];
+    return z;
+}
+// the triangle clipped, its fan pushed to `out`
+void clip_triangle(const ClipVertex* const tri[3], float ox, float oy, std::vector<gs::Vertex>& out) {
+    ClipVertex a[3 + kClipPlanes], b[3 + kClipPlanes];
+    int n = 3;
+    for (int i = 0; i < 3; ++i) a[i] = *tri[i];
+    for (int p = 0; p < kClipPlanes && n >= 3; ++p) {
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const ClipVertex &u = a[i], &v = a[(i + 1) % n];
+            const float du = clip_distance(u, p), dv = clip_distance(v, p);
+            if (du >= 0.0f) b[m++] = u;
+            if ((du >= 0.0f) == (dv >= 0.0f)) continue;
+            const float t = du / (du - dv);
+            ClipVertex& w = b[m++];
+            for (int k = 0; k < 4; ++k) w.c[k] = u.c[k] + (v.c[k] - u.c[k]) * t;
+            for (int k = 0; k < 3; ++k) w.st[k] = u.st[k] + (v.st[k] - u.st[k]) * t;
+            for (int k = 0; k < 4; ++k) w.rgba[k] = u.rgba[k] + (v.rgba[k] - u.rgba[k]) * t;
+            w.fog = u.fog;
+        }
+        n = m;
+        std::copy(b, b + m, a);
+    }
+    if (n < 3) return;
+    gs::Vertex o[3 + kClipPlanes];
+    for (int i = 0; i < n; ++i) {
+        const float q = 1.0f / std::max(a[i].c[3], kNearW);
+        o[i].x = (std::clamp(a[i].c[0] * q, 0.0f, kGsSide) * 16.0f - ox) / 16.0f;
+        o[i].y = (std::clamp(a[i].c[1] * q, 0.0f, kGsSide) * 16.0f - oy) / 16.0f;
+        // (not cut to XYZF2's 24 bits: the drawing takes a triangle whose Q is not what its Z says for another projection's, and its
+        // depth from Z then -- near the camera Z passes them)
+        o[i].z = static_cast<uint32_t>(std::clamp(a[i].c[2] * q, 0.0f, 4294967040.0f));
+        o[i].s = a[i].st[0] * q;
+        o[i].t = a[i].st[1] * q;
+        o[i].q = a[i].st[2] * q;
+        o[i].r = static_cast<uint8_t>(a[i].rgba[0] + 0.5f);
+        o[i].g = static_cast<uint8_t>(a[i].rgba[1] + 0.5f);
+        o[i].b = static_cast<uint8_t>(a[i].rgba[2] + 0.5f);
+        o[i].a = static_cast<uint8_t>(a[i].rgba[3] + 0.5f);
+        o[i].fog = a[i].fog;
+    }
+    for (int i = 1; i + 1 < n; ++i) {
+        out.push_back(o[0]);
+        out.push_back(o[i]);
+        out.push_back(o[i + 1]);
+    }
+}
+}  // namespace
+
 void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool flat, std::vector<gs::Vertex>& out) {
     using namespace vun;
     const TieTemplate& t = *d.t;
@@ -523,6 +695,12 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
     // (the template's vertices, once per instance)
     thread_local uint64_t last = 0;
     thread_local std::vector<gs::Vertex> vx;
+    // (the world's drawn natively: the vertices before the divide, and whether each is in front of the camera and in the GS's window)
+    // (not under RAC2_MRP_TIE_VERIFY, which compares the GS's positions corner by corner)
+    static const bool verify = std::getenv("RAC2_MRP_TIE_VERIFY") != nullptr;
+    const bool native = !t.moby && !verify && world_native_on();
+    thread_local std::vector<ClipVertex> cv;
+    thread_local std::vector<uint8_t> in;
     const float ox = static_cast<float>(xyoffset & 0xffff), oy = static_cast<float>((xyoffset >> 32) & 0xffff);
     if (t.moby && (last != d.serial || vx.size() != t.nocc * 2)) {  // (a moby chunk's: per occurrence, without ADC and with)
         last = d.serial;
@@ -551,6 +729,14 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
     } else if (!t.moby && (last != d.serial || vx.size() != t.verts.size())) {
         last = d.serial;
         vx.resize(t.verts.size());
+        thread_local WorldZ world_z;
+        bool clipper_z = false;
+        if (native) {
+            cv.resize(t.verts.size()), in.resize(t.verts.size());
+            const WorldZ z = z_of_rows(d.m);
+            clipper_z = !(z.b > 65536.0);
+            if (!clipper_z) world_z = z;
+        }
         const I4 f = _mm_set1_epi32(static_cast<int>(d.factor));
         for (size_t i = 0; i < t.verts.size(); ++i) {
             const TieVertex& v = t.verts[i];
@@ -575,6 +761,18 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
             o.y = (static_cast<float>(xyzf[1] & 0xffff) - oy) / 16.0f;
             o.z = (xyzf[2] >> 4) & 0xffffff;
             o.fog = static_cast<uint8_t>((xyzf[3] >> 4) & 0xff);
+            if (native) {
+                ClipVertex& k = cv[i];
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(k.c), tie_clip(d.m, pos));
+                for (int c2 = 0; c2 < 3; ++c2) k.st[c2] = copf(f_of(v.stq[c2]));
+                k.rgba[0] = o.r, k.rgba[1] = o.g, k.rgba[2] = o.b, k.rgba[3] = o.a;
+                k.fog = o.fog;
+                if (clipper_z) {
+                    k.c[2] = static_cast<float>(world_z.a * k.c[3] + world_z.b);
+                    o.z = static_cast<uint32_t>(std::clamp(k.c[2] / std::max(k.c[3], kNearW), 0.0f, 16777215.0f));
+                }
+                in[i] = clip_inside(k);
+            }
         }
     }
     const TieGroup& g = pl.groups[group];
@@ -586,6 +784,14 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         for (uint32_t k = 0; k < ntri; ++k) {
             const uint32_t i = strip ? k : 3 * k;
             const size_t at = out.size();
+            if (native && !(in[ix[i]] && in[ix[i + 1]] && in[ix[i + 2]])) {
+                ClipVertex v[3] = {cv[ix[i]], cv[ix[i + 1]], cv[ix[i + 2]]};
+                if (flat)
+                    for (int j = 0; j < 2; ++j) std::copy(v[2].rgba, v[2].rgba + 4, v[j].rgba);
+                const ClipVertex* const tri[3] = {&v[0], &v[1], &v[2]};
+                clip_triangle(tri, ox, oy, out);
+                continue;
+            }
             // (a moby chunk's: occurrence | ADC << 15)
             auto at_ = [&](uint16_t v) -> const gs::Vertex& { return t.moby ? vx[(v & 0x7fffu) + ((v & 0x8000u) != 0 ? t.nocc : 0)] : vx[v]; };
             out.push_back(at_(ix[i]));

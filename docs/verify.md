@@ -18,7 +18,7 @@ What a frame holds (little-endian; the addresses are SCUS-97268 v1.01's, from `s
 | header (156 bytes) | the vsync, the game's frame counter | `rc::kernel_vsyncs`; the images' table's `frame_counter` |
 | | the level, the overlay | 0x1a79f0 (core); `rc::overlay_name` (0 .. 26, -1 the front end) |
 | | the game's mode | the images' table's `game_mode` |
-| | the random number generator's state | newlib's `_reent` (0x133e74) + 0x58 (`rand`, src/game/libc.cpp) |
+| | the random number generator's state | newlib's `_reent` (0x133e74) + 0x58 (`rand`, src/game/lib/libc.cpp) |
 | | the bolts | 0x1a79f8 |
 | | the hero: position, angles, velocity | the player block 0x189e20 + 0x80, + 0x90, + 0xf0 |
 | | his nanotech, the item in hand, its ammo | + 0x24cc; + 0x24b4; 0x139688 + the item * 4 |

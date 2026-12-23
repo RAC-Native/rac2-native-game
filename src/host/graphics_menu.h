@@ -26,8 +26,8 @@ class GraphicsMenu {
 public:
     explicit GraphicsMenu(Settings& settings);
 
-    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them, before the game runs.
-    void attach(std::initializer_list<const rc::MenuPage*> more = {});
+    // The pages shown in the game's menu (rc::menu_set_pages), with `more` after them, then Language and Advanced, then `last`, before the game runs.
+    void attach(std::initializer_list<const rc::MenuPage*> more = {}, const rc::MenuPage* last = nullptr);
 
     // (host thread, once a frame) The player's changes applied to the settings: true when one changed (the caller
     // applies and saves them). The settings as they are now, and the displays' names (the Monitor row's values), go to
@@ -48,6 +48,7 @@ public:
         std::vector<std::string> monitors;
         std::vector<GpuValue> gpus{GpuValue{"Automatic", {}, {}}};
         int gpu_start = 0;  // (the GPU row's value when the game started)
+        int video_driver_start = 0;  // (the Video Driver row's)
     };
 
 private:
@@ -62,7 +63,7 @@ private:
         int page, row, dir;
     };
     Settings& settings_;
-    rc::MenuPage pages_[2]{};  // Display, Graphics
+    rc::MenuPage pages_[4]{};  // Display, Graphics, Language, Advanced
     std::mutex m_;
     Settings shown_;  // (the game's thread's copy, sync's)
     Lists lists_;  // (the monitors: sync's; the GPUs: set_gpus')

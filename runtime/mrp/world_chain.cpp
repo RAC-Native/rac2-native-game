@@ -29,15 +29,15 @@ void world_chain_frame() {
 }
 
 void world_chain_note(uint32_t first, uint32_t end) {
-    first &= 0x01ffffffu;
-    end &= 0x01ffffffu;
+    first &= 0x03ffffffu;
+    end &= 0x03ffffffu;
     if (end <= first) return;
     g_cur.push_back({first, end, g_vsync, ee_read<uint64_t>(first), ee_read<uint64_t>(first + 8)});
     g_pages.add(first, end);
 }
 
 bool world_chain_at(uint32_t addr) {
-    addr &= 0x01ffffffu;
+    addr &= 0x03ffffffu;
     if (!g_pages.maybe(addr)) return false;
     for (const auto* v : {&g_cur, &g_prev})
         for (const Note& n : *v)

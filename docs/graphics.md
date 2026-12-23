@@ -1,15 +1,39 @@
 # Options > Display and Options > Graphics
 
-Two pages of the game's own pause menu, after Camera in the Options list (`runtime/recomp/rc_menu.*`: the entries, the pages
-as copies of the Camera page, 4 rows shown at a time; `src/host/graphics_menu.*`: the rows), as rac1-native's two pages
-(its `src/game/enhance/graphics.cpp`, docs/settings.md "Graphics"). `rac2-boot` shows them with `RAC2_GRAPHICS_PAGE=1`, on
-settings of the run's own.
+How the pages look and are grouped: [controls.md](controls.md#the-options-pages). Vibration is under Controls > Feedback, Game Speed
+under **Gameplay** (below: "Advanced", the page's name with `RAC2_PAUSE_SECTIONS=0`) with Skip Cutscenes, Fades, Buy All Ammo and
+Quick Select Rings. Graphics shows its other rows only when Enhanced. Exit to Desktop comes after the game's own entries and
+asks for confirmation.
+
+See [Controls](controls.md) and [Languages](languages.md) for controller and language settings.
+Gameplay includes Skip Cutscenes. Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
+the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
+everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
+in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Fades: Original, the game's fades to black, 4 to 16
+frames with the game held; Fast, the same without those frames (`_fades` in the same file, `fades` in settings.ini,
+RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). Buy All Ammo: Off, or On, an All Ammo entry in the vendor's list,
+the one it opens on: its price is all the ammo the listed weapons lack, and one press of Cross buys it, or as much as the bolts pay
+for in the list's order (`runtime/recomp/rc_vendor.cpp`, hooked by `_vendor` in the same file; `vendor_buy_all` in settings.ini,
+RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). Quick Select Rings: 1, or 3, two more rings of eight places
+(`runtime/recomp/rc_rings.cpp`, hooked by `_rings`; `quick_rings` in settings.ini, RAC2_QUICK_RINGS=3 for rac2-boot,
+RAC2_RINGS_TRACE=1 says what turns). With the ring open L1 or L2 shows the one before and R1 or R2 the next, and the game never
+sees those presses; on the pause menu's Quick Select page L2 / R2 turn the ring edited (L1 / R1 stay the game's); the next and
+previous weapon step through the ring last shown; a new item goes to ring 2, then 3, when ring 1 is full. Ring 1 stays the
+game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Quick Select pause uses the original
+game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
+
+Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).
+The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its own settings.
 
 ## Display
 
-The window and the picture, the original's picture whatever they hold: Display, Monitor, Window Size, V-Sync, Frame Rate Cap,
-Render Resolution, Aspect Ratio, Fit to Screen, Field of View, Anti-aliasing, HUD, Texture Detail, Level of Detail, Vibration,
-Game Speed, GPU.
+[HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
+Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
+
+HD Menus enables the extended blue lists on the title screen and in pause. The setting is independent
+of display resolution. The panel stays within the centred 4∶3 game area for every HUD span. Wider windows
+show the scene on both sides. Text, glyphs and hit testing use the same positions. Switch the setting off
+to use the classic lists without leaving the selected row.
 
 No Renderer row (since 2026-11-12, for 0.1.0): players draw with the MRP's renderer. The GS replica is ours: the debug tools'
 Rendering tab (R3; at the next start) or `RAC2_RENDERER=replica`. A settings.ini written when the row was there, with
@@ -72,6 +96,26 @@ The `[display]` line's second line counts how many presents each picture stayed 
 got (`RAC2_MIRROR_DUMP`, 20 s of play each): at x0.50 no sample-to-sample jump above 1,787 (x1.00: 1,941), none above 6,000,
 no 50 ms window near silence (rms below 30: 0 of 400), the same mean jump at the 800-frame blocks' edges as inside them
 (77 against 75; x1.00 79 against 69): the blocks the mirror plays alone join the game's without a click.
+
+## Video Driver (Linux)
+
+How the window reaches the desktop: **Automatic** (the default: SDL's choice, Wayland in a Wayland session), **Wayland**,
+**X11** (through XWayland). `video_driver=auto|wayland|x11` in settings.ini (missing: Automatic); taken at the next start
+(the row reads "Video Driver (next start)" until then); `SDL_VIDEO_DRIVER` wins for one run. The log says which one runs
+(`rac2-native: video driver wayland`).
+
+X11 is for one case: a PC whose monitor is on one GPU and whose game runs on another (an integrated AMD with the screen, an
+NVIDIA for the game), where GNOME composes on the game's GPU. GNOME takes `/dev/dri/card0` as its primary GPU, and which
+card is card0 can change from one boot to the next (found 2026-12-03: an eGPU NVIDIA came up first after a kernel update).
+In full screen GNOME then asks the game's driver for buffers the monitor's GPU can show (linear, 5120 x 1440), cannot import
+them into its own renderer ("failed to import supplied dmabufs: Could not bind the given EGLImage to a CoglTexture2D",
+`WAYLAND_DEBUG=client` shows it) and closes the connection: the game ends with "Wayland display connection closed by server".
+A window works. The fix on such a PC is GNOME's primary GPU, the monitor's: `tools/linux/61-mutter-primary-gpu.rules.example`
+(a udev rule, mutter's `mutter-device-preferred-primary` tag); X11 is the way round it without changing the system.
+
+The window is made full screen from its creation (SDL's create property, then asked again and synced before the renderer's
+swap chain): a window made full screen after the renderer has drawn into it committed a frame of its old size before
+GNOME's new configuration was acknowledged ("Buggy client ... working around" in GNOME's log).
 
 ## GPU
 

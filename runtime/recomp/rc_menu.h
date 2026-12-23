@@ -9,7 +9,7 @@
 //  - The Options list (8 entries of 0x14 bytes {alpha 1.0, text id, action, page, 0}: HelpDesk 0x2d93, Save, Load,
 //    Controls, Sound, Camera 0x2d98, Subtitles, Quit Game 0x2d9b) is shown by the menu's list widget (+0x3be08), with a
 //    help text and an icon per entry from tables of the level (0x2999d0, 0x299a30). Its frame is a model with 8 bars and
-//    no more, so the list stays 8 long: a window over the entries (ours after Camera) that scrolls past either end,
+//    no more, so the list stays 8 long: a window over the entries that scrolls past either end,
 //    the level's own tables rewritten in place with the window's entries (rc::menu_lists, rc::menu_list_update).
 //  - Our entries (Display, Graphics: menu_set_pages) open our pages: each a copy of the Camera page (action 3, our page; its parent the Options page). The
 //    Camera page's widget (+0x3d060) draws 4 rows "name: value" (texts 0x2de2, 0x2de1, 0x2f18, 0x31e4, the selected one
@@ -22,14 +22,39 @@
 //    display list (front end's Options, 5 entries of 0x14 bytes in every image's data: 16:9 0x31e4, Progressive Scan
 //    0x31e5, Vibration 0x2d9a, Subtitles 0x2d99, the end) loses its first two entries as it is set (its entries open
 //    their pages by their own fields, not by their place).
+//  - The title menu's Options page is that display list (the menu object's widget at +0x3e1d8: 4 rows, an icon each): our
+//    grouped entries replace the separate Vibration and Subtitles links. The list scrolls like the pause
+//    menu's; the pages are copies of that image's Camera page with the title's page as their parent.
+//  - With the host's six pages (menu_set_pages) they are sections, docs/controls.md "The Options pages": the Camera widget
+//    draws its frame, title and buttons with its four lines emptied, and eight rows with the selected one's help are
+//    drawn with the widget's own label call, found in its code (rc_menu.cpp draw_pause). RAC2_PAUSE_SECTIONS=0: four rows.
 //  - Our texts: ids 0x7e00.. answered by the text lookup (0x2fecb8) before the game's table, the strings in a free
 //    block of EE RAM (0xf0000.., in the PS2 kernel's first megabyte: nothing of the game or of the run time is there).
 #ifndef RAC2_RUNTIME_RECOMP_RC_MENU_H
 #define RAC2_RUNTIME_RECOMP_RC_MENU_H
 
 #include <string>
+#include <vector>
+#include "rc_icons.h"
 
 namespace rac2::rc {
+
+enum class Section { Controller, Style, Camera, Buttons, Mouse, Feedback, Count };
+struct MenuPage;
+enum class Action { Change, Open, Bind, Detect, Reset, Confirm, Tab, Toggle, Volume, Select, Overwrite, Busy };
+enum class GameSetting { None, Music, Effects, Stereo, Subtitles, Vertical, Horizontal, Speed, QuickPause, TextHelp, VoiceHelp, Rumble };
+struct PauseRow {
+    const MenuPage* source;
+    int index;
+    std::string name, value, help;
+    std::string note = {};  // said in the help's place (a binding swapped, the defaults restored), in English
+    std::vector<std::string> tabs = {};
+    int active_tab = 0;
+    Action action = Action::Change;
+    GameSetting setting = GameSetting::None;
+    bool listening = false;
+    Button button = NoButton;
+};
 
 struct MenuPage {
     const char* entry;  // the Options entry's name and the page's title
@@ -42,11 +67,20 @@ struct MenuPage {
     void* user;
     // (the game thread; optional) the rows now, when they change as the page is stepped (else `rows`)
     int (*count)(void* user) = nullptr;
+    // the last rows: a note, drawn and not selected
+    int notes = 0;
+    // (the game thread; optional) the page opened from the Options list
+    void (*opened)(void* user) = nullptr;
+    // The display settings provider also stores two rows used by other sections.
+    int vibration_row = -1, game_speed_row = -1;
+    bool (*step_vibration)(void* user, int i, int dir, bool enabled) = nullptr;
+    // The Controls page can also supply one section at a time for the pause widget.
+    void (*section)(const MenuPage&, Section, int language, std::vector<PauseRow>&) = nullptr;
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
 void menu_set_page(const MenuPage* page);
-// Our pages, in this order after Camera in the Options list (four at most: Display, Graphics, PC Controls). Before the game runs.
+// Our pages, in this order after Camera in the Options list (six at most: Display, Graphics, PC Controls, Language, Advanced, Exit to Desktop). Before the game runs.
 void menu_set_pages(const MenuPage* const* pages, int n);
 
 }  // namespace rac2::rc

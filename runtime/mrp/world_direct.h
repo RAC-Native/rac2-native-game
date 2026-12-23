@@ -20,12 +20,12 @@ namespace rac2::mrp {
 
 struct TieTemplate;
 
-// (the VU1 stage's thread; src/game/vu1_tie.cpp) `n` tie instances whose records were made from the chain: their effects on VU1 and
+// (the VU1 stage's thread; src/game/render/vu1_tie.cpp) `n` tie instances whose records were made from the chain: their effects on VU1 and
 // the VIF besides memory, as their tags and starts would leave them
 extern void (*g_tie_skip)(vu1::Vu1& vu, uint32_t n);
-// (the same, src/game/vu1_shrub.cpp) shrub batches of `counts[i]` instances whose records were made from the chain
+// (the same, src/game/render/vu1_shrub.cpp) shrub batches of `counts[i]` instances whose records were made from the chain
 extern void (*g_shrub_skip)(vu1::Vu1& vu, const uint32_t* counts, uint32_t n);
-// (the same, src/game/vu1_tie.cpp) the template of the tie class the tie program's class start just unpacked into `s` (world_tie_chain_a's
+// (the same, src/game/render/vu1_tie.cpp) the template of the tie class the tie program's class start just unpacked into `s` (world_tie_chain_a's
 // program, 884397c4944830c3: its instance draw's first steps, nothing drawn), as the instance draw learns it; nullptr if it would not
 extern const TieTemplate* (*g_tie_learn)(const VUState& s);
 
@@ -68,7 +68,7 @@ uint64_t world_direct_pending_key();
 void world_direct_learn(const TieTemplate* t, uint32_t start);
 void world_direct_set_pending(uint64_t key);
 // (the VU1 stage's thread) a shrub instance's fog from its row 3's w, as the shrub program works it out: r3w * vf30.z + vf30.w, clamped
-// to [vf29.x, vf29.y], FTOI4 (src/game/vu1_shrub.cpp)
+// to [vf29.x, vf29.y], FTOI4 (src/game/render/vu1_shrub.cpp)
 uint32_t world_direct_shrub_fog(const VUState& s, uint32_t r3w);
 
 // RAC2_MRP_WORLD_DIRECT (with the world drawn natively): bit 1 the ties' instances as records from the chain, bit 2 the shrubs'; 3 by

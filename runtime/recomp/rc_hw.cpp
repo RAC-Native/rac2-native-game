@@ -59,7 +59,7 @@ int channel_of(uint32_t chcr_addr) {
 // A quadword of EE memory a DMA address names: RAM (any mirror), or the scratchpad (bit 31: the SPR).
 uint8_t* dma_ptr(uint32_t a) {
     if (a & 0x80000000u) return ee_detail::g_spr + (a & 0x3ff0u);
-    return ee_detail::g_ram + (a & 0x01fffff0u);
+    return ee_detail::g_ram + (a & 0x03fffff0u);
 }
 
 void dma_spr(int ch) {
@@ -72,7 +72,7 @@ void dma_spr(int ch) {
         for (uint32_t q = 0; q < n;) {
             const uint32_t a = ram + q * 16, sa = (sadr + q * 16) & 0x3ff0u;
             // (the "RAM" side in the scratchpad itself: a quadword at a time, as overlapping copies go)
-            const uint32_t ram_left = (a & 0x80000000u) ? 1u : (0x02000000u - (a & 0x01fffff0u)) / 16;
+            const uint32_t ram_left = (a & 0x80000000u) ? 1u : (0x04000000u - (a & 0x03fffff0u)) / 16;
             const uint32_t run = std::min({n - q, ram_left, (0x4000u - sa) / 16});
             uint8_t* r = dma_ptr(a);
             uint8_t* s = ee_detail::g_spr + sa;
@@ -419,7 +419,7 @@ void hw_replay(const DmaCapture& cap) {
                 const size_t n = cap.piece_bytes(p);
                 // (from the memory when it still holds them: a sink may tell the data by their address, rc_gpu's hud_mark)
                 const uint8_t* at = p.is_tag ? kept : dma_ptr(p.addr);
-                if (!p.is_tag && ((p.addr & 0x80000000u) != 0 || (p.addr & 0x01fffff0u) + n > 0x02000000u || std::memcmp(at, kept, n) != 0))
+                if (!p.is_tag && ((p.addr & 0x80000000u) != 0 || (p.addr & 0x03fffff0u) + n > 0x04000000u || std::memcmp(at, kept, n) != 0))
                     at = kept;
                 g_chain_tag = p.tag;
                 g_sink[t.ch](at, p.qwc, p.is_tag);

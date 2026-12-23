@@ -1,4 +1,5 @@
 // See game.h.
+#include "game/control_style.h"
 #include "host/behav_trace.h"
 #include "host/game.h"
 #include "host/progress.h"
@@ -6,14 +7,15 @@
 #include <formats/iso9660.h>
 #include <game/image_table.h>
 #include <game/ports.h>
-#include <profiler/host_profiler.h>
+#include "rac_game/prof.h"
 #include <runtime/ee/ps2_fpu.h>
-#include <runtime/iop/snd989_iop.h>
-#include <runtime/iop/snd989_stream.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/snd989_iop.h>
+#include <rac/ps2/snd989_stream.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <cstdlib>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_hw.h>
 #include <runtime/recomp/rc_iop.h>
@@ -110,6 +112,7 @@ bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& erro
     rc::game_register();
     rc::pad_register();
     game::ports_register();
+    game::control_style_install();  // (the Modern style's triggers; nothing in Third Person)
     rc::iop_start(&iso, iso_path.c_str());
     rc::hw_install();
     rc::gpu_install();
@@ -159,7 +162,7 @@ bool game_speed_applies() {
     // logos, its menus), nor a movie
     const game::ImageTable* t = game::image_table();
     const int mode = t != nullptr ? rc::rd<std::int32_t>(t->g.game_mode) : -1;
-    const bool front = t == nullptr || std::strcmp(t->image, "front") == 0, movie = movie_hw_is_open();
+    const bool front = t == nullptr || std::strncmp(t->image, "front", 5) == 0, movie = movie_hw_is_open();
     const bool applies = !front && mode == 0 && !movie;
     static const bool log = std::getenv("RAC2_SPEED_LOG") != nullptr;
     static int last_mode = -2, last = -1;
@@ -177,46 +180,47 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
 #if defined(__linux__)
     VsyncRusage vsync_rusage;
 #endif
-    RAC2_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
+    RAC_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
+    rc::menu_tick();
     if (drawn != nullptr && !async) drawn(arg);
-    snd989_stream_vsync();
     running = rc::kernel_frame();
     progress_vsync();
-    {  // the IOP's 1/60 s (ADR 0013): the sounds' state the game reads advances (a sound ends, its handle frees), and
-       // the commands of this vsync go to the host's mirror (the audio thread, when a device plays)
-        RAC2_PROF_ZONE(kGameSound);
-        static std::int16_t pcm[800 * 2];
-        static std::FILE* const dump = std::getenv("RAC2_PCM_DUMP") != nullptr ? std::fopen(std::getenv("RAC2_PCM_DUMP"), "wb") : nullptr;
-        static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
-        // rendered beside the game's next work (snd989_iop_render_begin), up to the game's next sound command; in place with
-        // RAC2_SOUND_SYNC=1
-        static const bool in_place = std::getenv("RAC2_SOUND_SYNC") != nullptr;
-        if (in_place) snd989_iop_render(pcm, 800);
-        else snd989_iop_render_begin(pcm, 800);
-        if (dump != nullptr || stats) snd989_iop_render_end();  // (its samples read here)
-        snd989_mirror_vsync(nullptr, 0, 1.0f, 1.0f, pcm);
-        if (dump != nullptr) std::fwrite(pcm, sizeof pcm, 1, dump);  // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
-        if (stats) {
-            // the game's 52 sound slots (0x70 bytes from 0x1886d0, every level; state byte +4) and the SPU2 voices sounding:
-            // their peaks (tools/recomp/fixes.py: the slots fill in a busy fight)
-            static int slot_peak = 0, voice_peak = 0;
-            int in_use = 0;
-            for (std::uint32_t i = 0; i < 52; ++i) in_use += *static_cast<const std::uint8_t*>(ee_ram_ptr_const(0x1886d4u + i * 0x70u)) != 0;
-            slot_peak = std::max(slot_peak, in_use);
-            voice_peak = std::max(voice_peak, snd989_iop_live_voices());
-            static int n = 0, peak = 0;
-            for (const std::int16_t v : pcm) peak = std::max(peak, std::abs(static_cast<int>(v)));
-            if (++n == 600) {
-                std::fprintf(stderr, "[pcm] vsync %llu: peak %d, sounds %d, slots peak %d, voices peak %d\n",
-                             static_cast<unsigned long long>(rc::kernel_vsyncs()), peak, snd989_iop_active_sounds(), slot_peak, voice_peak);
-                slot_peak = voice_peak = 0;
-                n = peak = 0;
+    {  // the IOP's 1/60 s (ADR 0013; the engine's group iop): the sounds' state the game reads advances (a sound ends, its handle
+       // frees), the movie's sound of that 1/60 s is taken, and the commands of this vsync go to the host's mirror (the audio thread,
+       // when a device plays)
+        RAC_PROF_ZONE(kGameSound);
+        static const bool set = [] {
+            static std::FILE* const dump = std::getenv("RAC2_PCM_DUMP") != nullptr ? std::fopen(std::getenv("RAC2_PCM_DUMP"), "wb") : nullptr;
+            static const bool stats = std::getenv("RAC2_PCM_STATS") != nullptr;  // (testing) the sound's peak, every 10 s
+            static std::FILE* const dump_ = dump;
+            if (dump_ != nullptr || stats) {
+                rac2::snd989_set_sink([](const rac2::Snd989Out& out, int frames) {
+                    // (testing) the IOP's sound, raw 48 kHz s16 stereo, 800 frames a vsync
+                    if (dump_ != nullptr) std::fwrite(out.pcm, sizeof(std::int16_t) * 2, static_cast<size_t>(frames), dump_);
+                    if (!stats) return;
+                    // the game's 52 sound slots (0x70 bytes from 0x1886d0, every level; state byte +4): their peak
+                    static int slot_peak = 0, n = 0, peak = 0;
+                    int in_use = 0;
+                    for (std::uint32_t i = 0; i < 52; ++i) in_use += *static_cast<const std::uint8_t*>(ee_ram_ptr_read(0x1886d4u + i * 0x70u)) != 0;
+                    slot_peak = std::max(slot_peak, in_use);
+                    for (int i = 0; i < frames * 2; ++i) peak = std::max(peak, std::abs(static_cast<int>(out.pcm[i])));
+                    if (++n == 600) {
+                        std::fprintf(stderr, "[pcm] vsync %llu: peak %d, sounds %d, slots peak %d\n", static_cast<unsigned long long>(rc::kernel_vsyncs()),
+                                     peak, rac2::snd989_iop_active_sounds(), slot_peak);
+                        slot_peak = 0;
+                        n = peak = 0;
+                    }
+                });
             }
-        }
+            rac2::snd989_set_unheard(true);  // (the game's IOP mixes only for a sink: the mirror's is what is heard)
+            return true;
+        }();
+        (void)set;
+        rac2::snd989_iop_vsync();
     }
     static const bool speed = std::getenv("RAC2_SPEED") != nullptr;  // (testing) the game's vsyncs a second
     if (speed) {
@@ -315,8 +319,8 @@ void GameThread::run() {
     std::vector<std::uint32_t> pic;
     int w = 0, h = 0;
     while (!stop_) {
-        if (paused_ && steps_ == 0) {  // (the debug tools: held between two vsyncs)
-            RAC2_PROF_ZONE(kGamePacing);
+        if ((paused_ || held_) && steps_ == 0) {  // (the debug tools, Pause on Focus Loss: held between two vsyncs)
+            RAC_PROF_ZONE(kGamePacing);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             next = clock::now();
             continue;
@@ -380,7 +384,7 @@ void GameThread::run() {
             st_t0 = now;
         }
         if (ticking_.load() && speed == 1.0f) {  // the window's refresh paces the vsyncs (display_tick)
-            RAC2_PROF_ZONE(kGamePacing);
+            RAC_PROF_ZONE(kGamePacing);
             std::unique_lock<std::mutex> lock(tick_m_);
             if (!tick_cv_.wait_for(lock, period * 2, [this] { return tick_ || !ticking_.load() || stop_.load(); })) {
                 ticking_ = false;  // the window stopped presenting (a drag, a resize): the clock again, until its next tick
@@ -410,7 +414,7 @@ void GameThread::run() {
             if (now > next + period / 2) next = now, ++st_resync;
             continue;
         }
-        RAC2_PROF_ZONE(kGamePacing);
+        RAC_PROF_ZONE(kGamePacing);
         if (next - now > spin * 2) std::this_thread::sleep_until(next - spin);
         while (clock::now() < next) std::this_thread::yield();
     }

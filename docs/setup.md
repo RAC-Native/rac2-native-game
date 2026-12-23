@@ -5,13 +5,14 @@ From a fresh clone and your own disc image to the game, with one command: **`./s
 
 1. checks the system and says what to install (with the command to run);
 2. checks your disc image (and remembers its path in `assets/iso-path.txt`);
-3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`);
+3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`), with the functions the
+   levels repeat written once (`engine/tools/codegen/fold_images.py`: 52 MB of source for 719);
 4. builds the game (`build/rac2-native`);
 5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`);
 6. offers to start the game.
 
 It can be run again at any time (after a `git pull`, say): the build only recompiles what changed, and the code is
-translated again only when the disc or the recompiler's sources (`tools/recomp/`, `tools/codegen/`, `tools/disc/`)
+translated again only when the disc or the recompiler's sources (`tools/recomp/`, `tools/codegen/`, `tools/disc/`, the engine's `fold_images.py`)
 changed since it last ran. The record is `assets/setup-state.json`. Nothing it makes goes into the repository (the
 `tools/git-hooks/pre-commit` hook refuses it: `git config core.hooksPath tools/git-hooks` once per clone).
 
@@ -20,7 +21,15 @@ changed since it last ran. The record is `assets/setup-state.json`. Nothing it m
 ### Your game disc, as an ISO image
 
 *Ratchet & Clank: Going Commando*, the North American disc (`SCUS-97268`, v1.01), as a plain `.iso` dump (not
-`.chd`, `.cso` or `.bin`/`.cue`). The European and Japanese discs are recognised but not supported yet.
+`.chd`, `.cso` or `.bin`/`.cue`). The European and Japanese discs are recognised but not supported yet to play; they can
+give the game their voices (below).
+
+### Other discs, for their voices (optional)
+
+The North American disc speaks English only. The European disc (`SCES-51607`) adds French, German, Spanish and Italian
+voices, the Japanese one (`SCPS-15056`) Japanese voices: Options > Language > Voice ([Language](languages.md)). Give them
+to the setup with `--data-disc <image>` (once per disc), or put them beside your game's image or in `assets/iso/`: the
+game finds them there by itself. The texts in the five European languages are on the North American disc already.
 
 ### The tools and libraries
 
@@ -54,6 +63,7 @@ job per core, but no more than one per GB of free memory (the generated code's l
 | | |
 |---|---|
 | `--iso <path>` | your disc image (the first time; later runs use the one remembered, or `RAC2_ISO`) |
+| `--data-disc <path>` | the European or Japanese disc, for its voices (kept in `assets/data-discs.txt`; again for the other) |
 | `--force` | translate the game's code again, even if it is up to date |
 | `-j N` | parallel jobs (the recompiler and the build) |
 | `--no-build` | skip the build |
@@ -68,8 +78,8 @@ The logs of the last run are in `build/setup-recomp.log` and `build/setup-build.
 
 **`./setup.sh --update`** (Windows: **`setup.cmd --update`**) brings the game to the latest version and sets it up:
 
-1. The new sources: in a git clone, `git fetch`, then the release's tag checked out, or `main` fast-forwarded on the
-   development channel. A clone with local changes or commits of its own is never overwritten (the update stops), and
+1. The new sources: in a git clone, `git fetch`, then the release's tag checked out, or `dev` fast-forwarded on the
+   development channel (from `main` or a release, the clone switches to `dev`). A clone with local changes or commits of its own is never overwritten (the update stops), and
    a clone on another branch is left as it is. Without git (a zip download, or a clone git cannot read: Git not
    installed on Windows, "dubious ownership"), GitHub's source zip is downloaded and unpacked over the folder instead:
    it leaves `assets/`, `build/`, `.git/`, `.toolchain/` and every file of yours alone, removes only the files the
@@ -82,6 +92,38 @@ The logs of the last run are in `build/setup-recomp.log` and `build/setup-build.
 The channel is `stable` (the latest release) unless `--channel development` was given once; while there is no
 release, the update takes `main`. No GitHub login is needed; when GitHub limits requests without one, the update
 uses the GitHub CLI's login (`gh auth login`) or a token in `GH_TOKEN`, if there is one.
+
+## The `dev` branch: the engine submodule
+
+The released game (`main`) needs nothing more than the steps above. The branch `dev` (the work toward the shared
+engine, [RAC2 Native](native.md); `native/1.0` until 2026-12-19) also builds `engine/`, the git submodule
+[rac-engine](https://github.com/RAC-Native/rac-engine), at the engine release the branch names (a tag `vX.Y.Z`, also in
+`RAC_GAME_ENGINE_VERSION`: [Branches](branches.md)). Two things follow:
+
+- **Use git, not a zip.** GitHub's "Download ZIP" (and the update's zip, above) does not contain the submodule: `engine/`
+  is left empty, or keeps whatever engine was copied there before.
+
+  ```sh
+  git clone -b dev --recurse-submodules https://github.com/RAC-Native/rac2-native-game.git
+  ```
+
+- **After every `git pull`, update the submodule too**, because the branch moves to newer engine releases often:
+
+  ```sh
+  git submodule update --init
+  git submodule status    # no "+" or "-" before engine: engine/ is at the commit the branch names
+  ```
+
+**From a zip, the setup fetches the engine itself**: the zip carries the commit it was made from
+(`tools/source-commit.txt`); in a folder without git the setup asks GitHub which engine commit that one pins and downloads
+that engine into `engine/` (an engine already there is moved to `build/engine-previous/` first). The folder can have any
+name. No GitHub login is needed. A git clone is still the better way.
+
+**The symptom of a wrong engine:** the configure step stops with
+`rac-engine: RAC_GAME_MODULES names 'gs'; the modules are: ...` (or another module name). The game asks for an engine
+module that the engine in `engine/` does not have yet: that `engine/` is an older or another branch's engine, not the
+one `dev` names. The two commands above fix it; then run the setup again
+([issue #33](https://github.com/RAC-Native/rac2-native-game/issues/33)).
 
 ## On Windows
 
@@ -114,6 +156,15 @@ On a machine with two GPUs (a laptop's integrated one and a discrete or external
 Options > Display > GPU chooses another, from the next start; `RAC2_GPU=<part of its name>` (`RAC2_GPU=890m`,
 `RAC2_GPU=4070`) does it for one run. The log's `[gpu]` lines say which card was used and why (docs/graphics.md "GPU").
 
+## Your saves
+
+The memory card is a folder, as in rac1-native and rac3-native: `~/.local/share/rac2-native/memcard`
+(`%APPDATA%\rac2-native\memcard` on Windows, `~/Library/Application Support/rac2-native/memcard` on macOS). The
+game's own folder on it is `BASCUS-97268RATCHET`. Every save is written beside the old one and renamed over it.
+Releases before the engine's memory card kept the saves in the game folder's `saves/mc0`: the first run copies them
+to the card (when the card has no `BASCUS-97268RATCHET` yet) and leaves the old folder as it was. `RAC2_SAVE_DIR`
+(the card is then `$RAC2_SAVE_DIR/mc0`) or `RAC2_MEMCARD_DIR` (the card itself) choose another place.
+
 ## Ratchet & Clank 1's saves
 
 Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds
@@ -134,3 +185,6 @@ python3 tools/recomp/recomp.py <your image>.iso build/gen   # the game's code, f
 cmake -S . -B build && cmake --build build                # links the game into rac2-native
 build/rac2-extract <your image>.iso export assets/generated/mrp   # the new renderer's assets
 ```
+
+Without the setup the levels' code is as `recomp.py` writes it, each level with its own copy of every function: it runs the
+same, with about 700 MB of C++ to compile and a program four times the size.

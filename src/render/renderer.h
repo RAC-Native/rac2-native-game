@@ -4,6 +4,10 @@
 #include <cstdint>
 #include <string_view>
 
+namespace rac::gs_gpu {
+struct GpuPicture;
+}  // namespace rac::gs_gpu
+
 namespace rac2::render {
 
 // The graphics API behind a renderer (src/render/backend.h chooses it).
@@ -19,11 +23,7 @@ struct Color {
 
 // A picture the GPU already holds (the GS renderer's, src/render/gs_renderer.h): `handle` is the backend's own, `w` x `h`
 // its pixels.
-struct GpuPicture {
-    const void* handle = nullptr;
-    int w = 0, h = 0;
-    float v1 = 1.0f;  // (the picture the image's top rows only: their share of its height -- the MRP's target shown as it is)
-};
+using GpuPicture = rac::gs_gpu::GpuPicture;  // (the engine's GS core's: rac-engine src/rac/gs_gpu/gs_renderer.h defines it)
 
 // One frame is begin_frame(), then any number of clear() / draw calls, then end_frame(), which submits and
 // presents. A backend (Vulkan; Metal on macOS) hides every API type behind this interface, so nothing above

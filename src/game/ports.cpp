@@ -1,16 +1,27 @@
 // See ports.h.
-#include "game/moby_draw.h"
-#include "game/moby_native.h"
+#include "game/ovl/moby_draw.h"
+#include "game/ovl/moby_native.h"
 #include "game/ports.h"
-#include "game/update.h"
-#include "game/vu1_moby.h"
+
+#include "game/hero/weapon_step.h"
+#include "game/ovl/update.h"
+#include "game/render/vu1_moby.h"
 
 #include <runtime/recomp/rc_oracle.h>
 #include <runtime/vu/vu1.h>
 
+#ifdef RAC2_FOLDED
+namespace rac2::rc::img_fold {
+void fold_select(const char* image);  // (the generated code's fold/select.cpp)
+}
+#endif
+
 namespace rac2::game {
 
 void ports_register() {
+#ifdef RAC2_FOLDED
+    rc::set_image_select(&rc::img_fold::fold_select);
+#endif
     using rc::Ret;
     rc::register_port("core", 0x001163b0u, rand_, "rand", Ret::Int);
     rc::register_port("level22", 0x002f3d60u, vec3_set_length, "vec3_set_length", Ret::None);
@@ -31,6 +42,9 @@ void ports_register() {
     world_tie_register();
     collision_register();
     update_register();  // (the game update: docs/native-update.md)
+    camera_register();  // (the camera: docs/native.md stage C)
+    camera_types_register();
+    weapon_step_register();  // (the PC's next / previous weapon)
     moby_scene_init();
     moby_native_init();  // (after the scene: its observer chained after the scene's)
     // the VU1 programs (the code's hash as tools/codegen/vu registers it; the second range the start runs through)

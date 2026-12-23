@@ -81,8 +81,8 @@ live (`game::set_lod`). It works with either renderer: it changes what the game'
 
 rac1-native runs each pass a second time, its distances scaled in EE memory inside a journal (a shadow run), and draws the
 shadow's chain. RC2's widened view already works on the real passes (docs/widescreen.md), and so does this: the passes read
-their distances into registers, and there, where each was just read, the host scales it (`src/game/moby_lod.cpp`,
-`src/game/world_lod.cpp`, hooks in the hand ports `moby_draw.cpp`, `world_tie.cpp`, `world_shrub.cpp`, `world_tfrag.cpp`); EE
+their distances into registers, and there, where each was just read, the host scales it (`src/game/ovl/moby_lod.cpp`,
+`src/game/ovl/world_lod.cpp`, hooks in the hand ports `moby_draw.cpp`, `world_tie.cpp`, `world_shrub.cpp`, `world_tfrag.cpp`); EE
 memory is not written.
 
 | what | where the pass reads it | scaled |
@@ -327,7 +327,7 @@ game's thread the one whose frames ran to 25 ms (the 1 % low 30 .. 36 frames a s
 
 | cut | where | before -> after |
 |---|---|---|
-| the chains' notes asked for each VIF1 transfer (the HUD's, the effects', the world's, the mobys'): a filter of the 1 KB pages they touch answers most at once, and the mobys' chain marked this vsync is remembered | `runtime/kernel/ee_page_filter.h`; `rc_game.cpp` `hud_side_at`, `fx_native.cpp`, `world_chain.cpp`, `src/game/moby_native.cpp` `at` | `vif1_sink` 20 -> 10 % of the game's thread |
+| the chains' notes asked for each VIF1 transfer (the HUD's, the effects', the world's, the mobys'): a filter of the 1 KB pages they touch answers most at once, and the mobys' chain marked this vsync is remembered | `runtime/kernel/ee_page_filter.h`; `rc_game.cpp` `hud_side_at`, `fx_native.cpp`, `world_chain.cpp`, `src/game/ovl/moby_native.cpp` `at` | `vif1_sink` 20 -> 10 % of the game's thread |
 | the generated code at -O2 (as rac1-native's), not -O1: 13 against 11 s for a 3 MB file, the same memory | `CMakeLists.txt` | the game's code 14.9 -> 13.2 ms |
 | the EE's COP2 FMAC ops on four lanes (the fast VU ports' form, `fin_flags`), not lane by lane (`macw`, `status`: about a tenth of the game's thread) | `tools/recomp/recomp.py` `cop2_fast` | the game's code 13.2 -> 12.0 ms |
 | the ambient occlusion's `getenv` a primitive (3 % of the drawing thread) | `gs_core.cpp` | |
@@ -782,7 +782,7 @@ read as anything. What binds now: the GPU on most levels, the game's thread on 2
 docs/mrp-world.md, "The world's walk on the game's thread": `RAC2_MRP_WALK_FAST` (3; 0 as before) -- the walk's per-block lookups in one
 flat table, the instances' tags read once, the records written straight into the VU1 stage's batch (the stages' batches no longer
 zero-filled), the lean tfrag walk's unpacks and records moved to the VU1 stage; and world_tie_lighting's VU0 micro program native on
-four lanes (`src/game/world_tie_light.cpp`, `RAC2_GENERATED=world_tie_light` for VU0's). The game thread's CPU a vsync (samples of its
+four lanes (`src/game/ovl/world_tie_light.cpp`, `RAC2_GENERATED=world_tie_light` for VU0's). The game thread's CPU a vsync (samples of its
 own CPU time, 2,400 .. 3,010): level 2 5.90 -> 5.79 ms, 3 6.80 -> 6.44, 5 5.08 -> 4.25, 7 6.44 -> 6.09, 12 6.58 -> 6.22; of it the DMA end
 handler (`dma_send`) 1.73 -> 1.36, 2.25 -> 1.89, 1.90 -> 1.34, 2.13 -> 1.85, 2.50 -> 2.10. Vsyncs a second on the loaded machine: level 7
 up in both pairs (62 -> 68 .. 70), 2, 5, 12 within the noise, 3 down in both (77 -> 71 .. 72; its CPU time down, its wall time up). EE
@@ -1896,7 +1896,7 @@ Fixed by the room budget below.
 
 ### The level of detail's room budget (2026-11-17)
 
-`RAC2_LOD_ROOM` (1 by default; 0: `kRoom` alone, as before), `src/game/moby_lod.cpp`. Two parts:
+`RAC2_LOD_ROOM` (1 by default; 0: `kRoom` alone, as before), `src/game/ovl/moby_lod.cpp`. Two parts:
 
 - **The budget.** The draw loop's hooks count each drawn moby's bytes in the packet buffer, from one moby's far-mesh hook to the
   next one's. A moby drawn at the game's distances leaves its bytes in a table (by its address); a scaled moby counts what it was last
@@ -1994,7 +1994,7 @@ Not causes: glibc returning memory to the system (`GLIBC_TUNABLES` with a 1 GB t
 
 ### The moby scene (`RAC2_MOBY_SCENE_FRAME`, 1 by default)
 
-`moby_scene_begin_frame` (src/game/moby_scene.cpp) began a frame only when the draw observer was the scene's own. `moby_native_init`
+`moby_scene_begin_frame` (src/game/ovl/moby_scene.cpp) began a frame only when the draw observer was the scene's own. `moby_native_init`
 puts its own observer in front (calling the scene's), so with the MRP's native mobys -- always, with the MRP -- no frame ever began:
 `g_building` kept every moby drawn since the boot, about 70 a vsync on level 13 (65,536 entries of 184 bytes, each with two vectors, by
 vsync 5,224: tens of MB an hour of play, never freed), and each doubling moved the whole vector on the game's thread. Now a frame

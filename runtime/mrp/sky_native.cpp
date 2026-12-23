@@ -114,7 +114,7 @@ std::shared_ptr<const SkyAsset> load(int level, uint32_t sky) {
         img->w = t.width;
         img->h = t.height;
         img->px.resize(static_cast<size_t>(t.width) * t.height);
-        for (size_t p = 0; p < img->px.size() && !t.mips.empty() && p < t.mips[0].size(); ++p) img->px[p] = t.palette[t.mips[0][p]];
+        for (size_t p = 0; p < img->px.size() && !t.mips.empty() && p < t.mips[0].size(); ++p) img->px[p] = formats::palette_colour(t, t.mips[0][p]);
         a->tex.push_back(std::move(img));
     }
     std::fprintf(stderr, "[mrp-sky] level %d: the sky from sky.mrps (%zu shells, %zu triangles, %zu textures)\n", level, a->sky.shells.size(), tris,
@@ -139,8 +139,8 @@ bool sky_native_env() {
 }
 
 bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sky) {
-    first &= 0x01ffffffu;
-    end &= 0x01ffffffu;
+    first &= 0x03ffffffu;
+    end &= 0x03ffffffu;
     if (end <= first) return false;
     f.asset = load(level, sky);
     if (f.asset == nullptr) return false;
@@ -157,7 +157,7 @@ bool sky_note(uint32_t first, uint32_t end, SkyFrame&& f, int level, uint32_t sk
 }
 
 std::shared_ptr<const SkyFrame> sky_at(uint32_t addr) {
-    addr &= 0x01ffffffu;
+    addr &= 0x03ffffffu;
     if (!g_pages.maybe(addr)) return nullptr;
     if (g_cache.find(g_gen, addr) != nullptr) {
         if (marks_check_on()) {

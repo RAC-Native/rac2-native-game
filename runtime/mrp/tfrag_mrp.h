@@ -16,8 +16,11 @@
 #include <cstdint>
 #include <vector>
 
-namespace rac2::gs {
+namespace rac::gs {
 struct Vertex;
+}
+namespace rac2::gs {
+using rac::gs::Vertex;
 }
 
 namespace rac2::mrp {

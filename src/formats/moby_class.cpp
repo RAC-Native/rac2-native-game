@@ -1,6 +1,6 @@
 // See moby_class.h.
 #include <formats/moby_class.h>
-#include <formats/wad_lz.h>
+#include <rac/formats/wad_lz.h>
 
 #include <cstring>
 
@@ -105,10 +105,7 @@ bool read_pifs(const std::vector<std::uint8_t>& b, std::vector<Texture>& out, st
         }
         t.width = static_cast<std::uint16_t>(w);
         t.height = static_cast<std::uint16_t>(h);
-        for (std::uint32_t c = 0; c < 256; ++c) {
-            const std::uint32_t j = (c & 0xe7) | ((c & 0x08) << 1) | ((c & 0x10) >> 1);
-            std::memcpy(&t.palette[c], b.data() + o + 0x20 + 4 * j, 4);
-        }
+        std::memcpy(t.palette.data(), b.data() + o + 0x20, 1024);
         t.mips.emplace_back(b.begin() + static_cast<std::ptrdiff_t>(o + 0x20 + 1024), b.begin() + static_cast<std::ptrdiff_t>(o + 0x20 + 1024 + w * h));
         out.push_back(std::move(t));
     }
@@ -176,7 +173,7 @@ bool read_gadgets(const Iso& iso, std::vector<MobyClass>& out, std::string& erro
         // the mesh: 16 bytes, then a WAD LZ stream: the class, the level's layout
         const auto mesh = sectors(iso, *f, ms, mn);
         std::vector<std::uint8_t> cls;
-        if (mesh.size() < 16 || !is_wad_lz(mesh.data() + 16, mesh.size() - 16) || !wad_lz_decompress(mesh.data() + 16, mesh.size() - 16, cls)) {
+        if (mesh.size() < 16 || !rac::formats::is_wad_lz(mesh.data() + 16, mesh.size() - 16) || !rac::formats::wad_lz_decompress(mesh.data() + 16, mesh.size() - 16, cls)) {
             error = "gadget class " + std::to_string(id) + ": its mesh does not decompress";
             return false;
         }

@@ -501,7 +501,7 @@ struct Counts {
 Counts g_n;
 int g_printed = 0;
 
-const uint8_t* ram(uint32_t a) { return ee_detail::g_ram + (a & 0x1ffffff); }
+const uint8_t* ram(uint32_t a) { return ee_detail::g_ram + (a & 0x03ffffffu); }
 
 }  // namespace
 
@@ -586,7 +586,7 @@ void moby_skinned() {
 
 namespace {
 
-uint8_t* ram_w(uint32_t a) { return ee_detail::g_ram + (a & 0x1ffffff); }
+uint8_t* ram_w(uint32_t a) { return ee_detail::g_ram + (a & 0x03ffffffu); }
 
 // a record's skinning by the reference: per part its chain's positions and colours (where the game's skinning writes them),
 // VU0's matrices after it, the next record; false when the reference does not do it
@@ -614,7 +614,7 @@ const SkinPacket* decode_part(uint32_t vd, uint32_t qwc, SkinPacket& own) {
     if (!skin_fast()) return skin_decode(ram(vd), qwc, own) ? &own : nullptr;
     const uint8_t* b = ram(vd);
     const size_t size = static_cast<size_t>(qwc) * 16;
-    DecodedPart& e = g_decoded[vd & 0x1ffffffu];
+    DecodedPart& e = g_decoded[vd & 0x03ffffffu];
     if (e.raw.size() == size && (size == 0 || std::memcmp(e.raw.data(), b, size) == 0) && !e.raw.empty())
         return e.ok ? &e.pk : nullptr;
     e.raw.assign(b, b + size);

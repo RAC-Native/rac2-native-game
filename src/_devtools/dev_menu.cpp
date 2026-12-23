@@ -2,14 +2,13 @@
 #include "dev_menu.h"
 
 #include "dev_game.h"
-#include "dev_profiler.h"
 
 #include "host/settings.h"
 #ifdef RAC2_HAVE_GAME
-#include "game/moby_draw.h"
+#include "game/ovl/moby_draw.h"
 #include "host/game.h"
-#include <runtime/iop/snd989_iop.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/snd989_iop.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -19,7 +18,8 @@
 #include "render/gs_renderer.h"
 #endif
 #include <platform/platform.h>
-#include <profiler/host_profiler.h>
+#include "rac_game/prof.h"
+#include <rac/profiler/view/profiler_view.h>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -83,7 +83,7 @@ constexpr int kSoundSlotCount = 52;
 
 template <typename T>
 T ee(std::uint32_t a) {
-    const void* p = ee_ram_ptr_const(a);
+    const void* p = ee_ram_ptr_read(a);
     T v{};
     if (p != nullptr) std::memcpy(&v, p, sizeof v);
     return v;
@@ -313,7 +313,7 @@ void tab_rendering() {
 #ifdef RAC2_HAVE_GAME
     ImGui::SeparatorText("Level of Detail (live)");
     {
-        // (src/game/moby_lod.cpp, world_lod.cpp: rac1-native's slider; Options > Graphics sets it at 0 / 25 / 50 / 75 / 100)
+        // (src/game/ovl/moby_lod.cpp, world_lod.cpp: rac1-native's slider; Options > Graphics sets it at 0 / 25 / 50 / 75 / 100)
         int v = game::lod();
         ImGui::SetNextItemWidth(240.0f);
         if (ImGui::SliderInt("Level of Detail", &v, 0, 100, v == 0 ? "Original" : v == 100 ? "Maximum (no limit)" : "%d")) game::set_lod(v);
@@ -508,7 +508,7 @@ void tab_audio() {
     ImGui::SliderFloat("Movie volume", &g_movie_volume, 0.0f, 2.0f);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A factor on the movies' sound (RAC2_MOVIE_VOLUME at the start). Not part of the original.");
     ImGui::Checkbox("Trace 989snd commands (stderr; RAC2_SND_TRACE)", &g_snd989_trace);
-    ImGui::Text("Sounds playing %d   SPU2 voices sounding %d", snd989_iop_active_sounds(), snd989_iop_live_voices());
+    ImGui::Text("Sounds playing %d", snd989_iop_active_sounds());
     ImGui::Text("The mirror (the audio thread's) %s, %d vsyncs queued", snd989_mirror_enabled() ? "on" : "off (no device)", snd989_mirror_queued());
     ImGui::SeparatorText("The game's sound slots (0x1886d0)");
     if (ImGui::BeginTable("slots", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 220))) {
@@ -658,6 +658,18 @@ bool tab(const char* name) {
     return shown;
 }
 
+
+// The Profiler tab and its overlay: the engine's view (rac::prof::view, docs/profiler.md) with RAC2's lanes, the window as
+// the debug menu sizes it, no GL object count (no GL), the GPU lanes by their short names, the game lane drawn blue.
+const char* gpu_lane_label(int g) { return g == prof::kGpuGs ? "the GS" : g == prof::kGpuWindow ? "the window" : nullptr; }
+rac::prof::view::Options profiler_options() {
+    rac::prof::view::Options o;
+    o.min_window_w = o.min_window_h = 0;
+    o.alloc_scan = false;
+    o.gpu_lane_label = gpu_lane_label;
+    o.graph_lane = prof::kLaneGame;
+    return o;
+}
 }  // namespace
 
 void set_host(const HostView& view) {
@@ -739,7 +751,7 @@ void draw(host::GameThread* game) {
     if (g_open && g_pad_drives) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     if (g_stats) stats_overlay(game);
-    profiler_overlay();
+    rac::prof::view::overlay(profiler_options());
     if (!g_open) {
         g_tab_step = 0;
         return;
@@ -764,7 +776,7 @@ void draw(host::GameThread* game) {
     if (ImGui::Begin("Debug tools (F2 / R3)", &g_open)) {
         if (ImGui::BeginTabBar("tabs")) {
             if (tab("Profiler")) {
-                tab_profiler();
+                rac::prof::view::tab(profiler_options());
                 ImGui::EndTabItem();
             }
             if (tab("Game")) {

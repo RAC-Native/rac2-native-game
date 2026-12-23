@@ -6,23 +6,28 @@
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
 #include "host/controls_menu.h"
+#include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include <runtime/recomp/rc_menu_screen.h>
+#include <runtime/recomp/rc_font.h>
+#include <runtime/recomp/rc_icons.h>
 #include "host/progress.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
 #endif
 
 #include <formats/iso9660.h>
+#include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_gpu.h>
 #include <runtime/recomp/rc_iop.h>
 #if RAC2_HAVE_GPU_GS
 #include "render/gs_renderer.h"
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
-#include <runtime/ipu/movie_hw.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/vu/vu0.h>
@@ -51,6 +56,10 @@ int main(int argc, char** argv) {
     }
     rac2::movie_hw_enable(std::getenv("RAC2_MOVIES") != nullptr);
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
+    if (const char* v = std::getenv("RAC2_VENDOR_BUY_ALL")) rac2::rc::set_vendor_buy_all(v[0] == '1');
+    if (const char* v = std::getenv("RAC2_QUICK_RINGS")) rac2::rc::set_quick_rings(v[0] == '3');
+    if (const char* v = std::getenv("RAC2_FAST_FADES")) rac2::rc::set_fast_fades(v[0] == '1');
+    if (const char* v = std::getenv("RAC2_SKIP_CUTSCENES")) rac2::rc::set_skip_scenes(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FOV")) rac2::rc::set_view_fov(static_cast<float>(std::atof(v)) / 100.0f);  // (percent)
     if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width)
         const int i = std::atoi(h);
@@ -95,13 +104,27 @@ int main(int argc, char** argv) {
 #endif
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
+    if (const char* h = std::getenv("RAC2_HUD")) graphics_settings.hud = std::clamp(std::atoi(h), 0, 3);
+    if (const char* h = std::getenv("RAC2_HD_MENUS")) graphics_settings.hd_menus = std::atoi(h) != 0;
+    rac2::rc::MenuPicture menu_picture;
+    int menu_w = 1280, menu_h = 720;
+    if (const char* size = std::getenv("RAC2_MRP_OUTPUT")) std::sscanf(size, "%dx%d", &menu_w, &menu_h);
+    if (const char* h = std::getenv("RAC2_HD_FONTS")) graphics_settings.hd_fonts = std::atoi(h) != 0;
+    if (const char* h = std::getenv("RAC2_HD_ICONS")) graphics_settings.hd_icons = std::atoi(h) != 0;
+    rac2::rc::set_hd_fonts(graphics_settings.hd_fonts);
+    rac2::rc::set_hd_icons(graphics_settings.hd_icons);
+    rac2::rc::font_output_height(menu_h);
+    const char* menu_dir = std::getenv("RAC2_DUMP_MENU");
+    const int menu_from = std::getenv("RAC2_DUMP_FROM") ? std::atoi(std::getenv("RAC2_DUMP_FROM")) : 0;
+    const int menu_every = std::getenv("RAC2_DUMP_EVERY") ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
+    rac2::host::ExitMenu exit_menu;
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
     // (and Options > PC Controls: its file RAC2_CONTROLS_FILE, else the player's; no devices: a rebinding times out)
     std::unique_ptr<rac2::host::ControlsMenu> controls_menu;
     if (graphics_page) {
         controls_menu = std::make_unique<rac2::host::ControlsMenu>();
-        graphics_menu.attach({controls_menu->page()});
+        graphics_menu.attach({controls_menu->page()}, exit_menu.page());
     }
     if (!rac2::host::game_boot(iso, argv[1], error)) {
         std::fprintf(stderr, "rac2-boot: %s\n", error.c_str());
@@ -109,7 +132,7 @@ int main(int argc, char** argv) {
     }
     std::vector<uint32_t> picture;
     int pw = 0, ph = 0;
-    rac2::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
+    rac::prof::thread_name("game (rac2-boot)");  // (RAC2_PROFILER_*: a host frame is a vsync here)
     // (testing) RAC2_BOOT_PACE=<vsync>: from that vsync on (1: all), each vsync paced to 1/59.94 s as the window's game thread paces it (GameThread::run: the next slot
     // slept to; a vsync more than half a slot late starts the slots again from now) -- what a player at 60 gets, not the uncapped rate.
     // The frames a second the profiler prints are then at most 59.94; a vsync over its slot shows as a longer host frame.
@@ -224,17 +247,48 @@ int main(int argc, char** argv) {
                 for (int b = 0; b < 3 && past > std::chrono::microseconds(500 << b); ++b) ++pace_past[b];
             }
         }
-        rac2::prof::frame_mark();
+        rac::prof::frame_mark();
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
+        if (menu_dir && menu_w > 0 && menu_w <= 16384 && menu_h > 0 && menu_h <= 8192) {
+            const auto* rgba = menu_picture.get(menu_w, menu_h);
+            if (rgba && f+1 >= menu_from && (f+1) % menu_every == 0) {
+                const auto file = std::string(menu_dir) + "/menu_" + std::to_string(f+1) + ".ppm";
+                if (auto* fp = std::fopen(file.c_str(), "wb")) {
+                    std::fprintf(fp, "P6\n%d %d\n255\n", menu_w, menu_h);
+                    std::vector<uint8_t> rgb(menu_w * 3);
+                    for (int j = 0; j < menu_h; ++j) {
+                        for (int i = 0; i < menu_w; ++i)
+                            for (int c = 0; c < 3; ++c) rgb[i*3+c] = uint8_t(rgba[j*menu_w+i] >> (8*c));
+                        std::fwrite(rgb.data(), 1, rgb.size(), fp);
+                    }
+                    std::fclose(fp);
+                }
+            }
+        }
         static const bool speed_log = std::getenv("RAC2_SPEED_LOG") != nullptr;  // (testing) where Game Speed would apply
         if (speed_log) rac2::host::game_speed_applies();
         if (controls_menu) controls_menu->frame(rac2::host::controls::HostState{}, 1000.0 / 60.0, rac2::host::controls::PadStyle::kPlayStation);
-        if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"}))
-            std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d\n", f + 1,
+        {  // (testing) RAC2_VOICE_CHANGE=<vsync>:<code>: the voice changed there, as the Language page would (docs/languages.md)
+            static const std::string vc = std::getenv("RAC2_VOICE_CHANGE") != nullptr ? std::getenv("RAC2_VOICE_CHANGE") : "";
+            const size_t colon = vc.find(':');
+            if (colon != std::string::npos && std::atoi(vc.c_str()) == f + 1) {
+                rac2::languages_set(rac2::text_language(), rac2::language_from_code(vc.substr(colon + 1)));
+                std::fprintf(stderr, "rac2-boot: vsync %d: voice %s\n", f + 1, vc.substr(colon + 1).c_str());
+            }
+        }
+        if (graphics_page && graphics_menu.sync({"Display 1", "Display 2"})) {
+            std::fprintf(stderr, "rac2-boot: vsync %d: Graphics: render %d, aspect %d, fit %d, hud %d, vsync %d, cap %d, text %s, voice %s\n", f + 1,
                          graphics_settings.render_scale, graphics_settings.aspect, graphics_settings.fit, graphics_settings.hud,
-                         graphics_settings.vsync, graphics_settings.fps_cap);
-        rac2::prof::vsync_mark();
+                         graphics_settings.vsync, graphics_settings.fps_cap, rac2::language_code(graphics_settings.text_language_value()),
+                         rac2::language_code(graphics_settings.voice_language_value()));
+            rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
+        }
+        if (exit_menu.chosen()) {
+            std::fprintf(stderr, "rac2-boot: vsync %d: Exit to Desktop chosen\n", f + 1);
+            break;
+        }
+        rac::prof::vsync_mark();
         // (testing) RAC2_RAM_DUMP=<vsync>[,<vsync>...]: the EE's 32 MB written to ram_<vsync>.bin
         static const std::string ram_dump = std::getenv("RAC2_RAM_DUMP") != nullptr ? "," + std::string(std::getenv("RAC2_RAM_DUMP")) + "," : "";
         if (!ram_dump.empty() && ram_dump.find("," + std::to_string(f + 1) + ",") != std::string::npos) {
@@ -266,7 +320,7 @@ int main(int argc, char** argv) {
             rac2::vu1::fallback_report();
             rac2::vu1::hand_verify_report();
             if (rac2::vuprof::enabled()) rac2::vuprof::report();
-            rac2::prof::shutdown();
+            rac::prof::shutdown();
             return 0;
         }
     }
@@ -281,7 +335,7 @@ int main(int argc, char** argv) {
     rac2::rc::gpu_stop();  // (the GS thread done before the backend goes)
     rac2::mrp::tfrag_check_report();
     rac2::mrp::moby_check_report();
-    rac2::prof::shutdown();
+    rac::prof::shutdown();
     rac2::vu0::fallback_report();  // (RAC2_VU_FALLBACK=1: the VU programs that had no port)
     rac2::vu1::fallback_report();
     rac2::vu1::hand_verify_report();

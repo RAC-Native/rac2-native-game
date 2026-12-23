@@ -24,9 +24,13 @@
 #include <runtime/gs/gs_raster.h>
 #include <runtime/vu/vu0.h>
 #include <runtime/vu/vu1.h>
-#include <profiler/host_profiler.h>
-#include <profiler/stall_dump.h>
+#include "rac_game/prof.h"
+#include <rac/profiler/stall_dump.h>
 
+#include "rc_menu_content.h"
+#include "rc_font.h"
+#include "rc_menu_list.h"
+#include <runtime/gs/menu_observer.h>
 #include <algorithm>
 #if defined(__aarch64__) || defined(__arm64__)
 #include <sse2neon.h>  // (_mm_pause)
@@ -67,6 +71,17 @@ namespace {
 
 uint64_t g_prims = 0;
 gs::Backend* g_backend = nullptr;
+
+void draw_vsync(gs::Gs& gs, const gs::Pcrtc& crtc, uint32_t capture) {
+    if (!capture || menu_scene_request.load(std::memory_order_relaxed) != capture) {
+        g_backend->vsync(gs, crtc);
+        return;
+    }
+    rac::gs::TexImage image;
+    g_backend->vsync_capture(gs, crtc, &image);
+    menu_scene_publish(capture, std::move(image));
+}
+
 // (testing, RAC2_GPU_STATS) per frame: the primitives by frame buffer and source
 struct Stat {
     uint64_t n = 0, vu = 0, tex = 0;
@@ -196,13 +211,13 @@ public:
     }
     void wait_vsync(uint64_t n) {  // until n vsyncs are done
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("a stage's vsync done (obj: the vsync, arg: its queue; the stage's name next)", n, queue_.size());
-        rac2::stall::Wait sw_name(name_);
+        rac::stall::Wait sw("a stage's vsync done (obj: the vsync, arg: its queue; the stage's name next)", n, queue_.size());
+        rac::stall::Wait sw_name(name_);
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     void wait_idle() {  // until what was handed on is done (the producer flushed it)
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("a stage idle (wait_idle; obj: the stage, arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
+        rac::stall::Wait sw("a stage idle (wait_idle; obj: the stage, arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void stop() {
@@ -224,7 +239,7 @@ private:
             StageBuf b;
             {
                 std::unique_lock<std::mutex> lock(m_);
-                rac2::stall::Wait sw("work: an empty queue (obj: the stage)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
+                rac::stall::Wait sw("work: an empty queue (obj: the stage)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
                 work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
                 if (queue_.empty()) return;
                 b = std::move(queue_.front());
@@ -397,7 +412,7 @@ public:
                 lock.unlock();
                 gs_unlocked([&] {
                     std::unique_lock<std::mutex> l2(m_);
-                    rac2::stall::Wait sw("the drawing's queue: room (64 batches queued)", reinterpret_cast<uintptr_t>(this), queue_.size());
+                    rac::stall::Wait sw("the drawing's queue: room (64 batches queued)", reinterpret_cast<uintptr_t>(this), queue_.size());
                     done_cv_.wait(l2, [&] { return queue_.size() < 64; });
                 });
                 lock.lock();
@@ -408,12 +423,12 @@ public:
     }
     void wait_idle() {
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("the drawing idle (arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
+        rac::stall::Wait sw("the drawing idle (arg: its queue)", reinterpret_cast<uintptr_t>(this), queue_.size());
         done_cv_.wait(lock, [this] { return queue_.empty() && !busy_; });
     }
     void wait_vsync(uint64_t n) {
         std::unique_lock<std::mutex> lock(m_);
-        rac2::stall::Wait sw("the drawing's vsync (obj: the vsync waited for, arg: its queue)", n, queue_.size());
+        rac::stall::Wait sw("the drawing's vsync (obj: the vsync waited for, arg: its queue)", n, queue_.size());
         done_cv_.wait(lock, [&] { return done_vsyncs_ >= n; });
     }
     // (the GS stage's thread) the items made so far, numbered from 1 (the last one made: made()); those done
@@ -424,7 +439,7 @@ public:
         flush();
         std::unique_lock<std::mutex> lock(m_);
         want_.store(n, std::memory_order_seq_cst);
-        rac2::stall::Wait sw("the drawing's item (obj: the item, arg: those done)", n, done_.load());
+        rac::stall::Wait sw("the drawing's item (obj: the item, arg: those done)", n, done_.load());
         done_cv_.wait(lock, [&] { return done_.load(std::memory_order_seq_cst) >= n; });
         want_.store(0, std::memory_order_relaxed);
     }
@@ -489,7 +504,7 @@ void DrawStage::run() {
         Batch* b;
         {
             std::unique_lock<std::mutex> lock(m_);
-            rac2::stall::Wait sw("work: the drawing's queue empty (arg: vsyncs done)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
+            rac::stall::Wait sw("work: the drawing's queue empty (arg: vsyncs done)", reinterpret_cast<uintptr_t>(this), done_vsyncs_);
             work_cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
             if (queue_.empty()) return;
             b = queue_.front();
@@ -523,8 +538,8 @@ void DrawStage::run() {
                     PassStat& ps = g_pass[std::min(p.vu_start >> 12, vu1::kStatProgs - 1)];
                     const uint64_t dt = pass_now() - t;
                     ps.draw_ns += dt;
-                    if (p.type == 9 && p.tie != nullptr && p.tie->t != nullptr) {  // (the records' primitives, by kind: the drawing's side)
-                        GifStat& g = p.tie->t->moby ? g_draw_moby : g_draw_tie;
+                    if (p.type == 9 && gs::tie(p) != nullptr && gs::tie(p)->t != nullptr) {  // (the records' primitives, by kind: the drawing's side)
+                        GifStat& g = gs::tie(p)->t->moby ? g_draw_moby : g_draw_tie;
                         g.ns += dt, ++g.packets;
                     }
                     ps.prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
@@ -540,21 +555,21 @@ void DrawStage::run() {
                 break;
             }
             case kUpload: {
-                RAC2_PROF_ZONE(kDrawXfers);
+                RAC_PROF_ZONE(kDrawXfers);
                 g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]);
                 g_backend->upload_bytes(gs, it.bytes_lo, it.bytes.data(), static_cast<uint32_t>(it.bytes.size()));
                 if (it.bytes.capacity() > (256u << 10)) std::vector<uint8_t>().swap(it.bytes);  // (an item slot keeps no big buffer)
                 break;
             }
             case kStore: {
-                RAC2_PROF_ZONE(kDrawXfers);
+                RAC_PROF_ZONE(kDrawXfers);
                 g_backend->store(gs, it.a[0], it.a[1], it.a[2]);
                 break;
             }
             case kVsync: {
-                RAC2_PROF_ZONE(kDrawVsync);
+                RAC_PROF_ZONE(kDrawVsync);
                 test_load();
-                g_backend->vsync(gs, it.crtc);
+                draw_vsync(gs, it.crtc, it.a[0]);
                 ++vsyncs;
                 break;
             }
@@ -621,7 +636,7 @@ public:
         ++vsyncs_;
         const auto t0 = std::chrono::steady_clock::now();
         {
-            RAC2_PROF_ZONE(kGameGsWait);
+            RAC_PROF_ZONE(kGameGsWait);
             const uint64_t d = gs_depth();
             if (vsyncs_ > d) {
                 if (draw_on_) draw_.wait_vsync(vsyncs_ - d);
@@ -646,7 +661,7 @@ public:
     // (draw: the drawing waited for too; not when what is read next is memory the drawing does not write)
     void drain(bool draw = true) {
         if (!on_) return;
-        RAC2_PROF_ZONE(kGameDrain);
+        RAC_PROF_ZONE(kGameDrain);
         const auto t0 = std::chrono::steady_clock::now();
         first().flush();
         if (vu_on_) vu_.wait_idle();
@@ -1323,7 +1338,7 @@ struct MobyWorker {
         for (;;) {
             {
                 std::unique_lock<std::mutex> lock(m);
-                rac2::stall::Wait sw("work: the moby worker's queue empty");
+                rac::stall::Wait sw("work: the moby worker's queue empty");
                 cv.wait(lock, [&] { return !q.empty(); });
                 mine.swap(q);
             }
@@ -1361,8 +1376,8 @@ inline void moby_ready(const mrp::TieDraw& r) {
         if (spin < 64) {
             _mm_pause();
         } else {
-            if (spin == 64 && rac2::stall::on()) {  // (RAC2_STALL_DUMP: a record the moby worker has not filled yet)
-                rac2::stall::Wait sw("the moby worker: a record's fill (spinning; obj: the record, arg: its serial)",
+            if (spin == 64 && rac::stall::on()) {  // (RAC2_STALL_DUMP: a record the moby worker has not filled yet)
+                rac::stall::Wait sw("the moby worker: a record's fill (spinning; obj: the record, arg: its serial)",
                                      reinterpret_cast<uintptr_t>(&r), r.serial);
                 while (p.load(std::memory_order_acquire) != 0) std::this_thread::yield();
                 return;
@@ -1543,9 +1558,9 @@ void world_check_prim_body(const gs::Primitive& p) {
         const float f[7] = {v.x, v.y, v.q, v.s, v.t, v.u, v.v};
         wmix(f, sizeof f), wmix(&v.z, 4), wmix(&c, 4), wmix(&v.fog, 1);
     }
-    if (p.type == 9 && p.tie != nullptr) {
-        const mrp::TieDraw& d = *p.tie;
-        wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.tie_group, 4);
+    if (p.type == 9 && gs::tie(p) != nullptr) {
+        const mrp::TieDraw& d = *gs::tie(p);
+        wmix(&d.m, sizeof d.m), wmix(&d.factor, 4), wmix(&d.fog, 4), wmix(&p.group, 4);
         if (d.t != nullptr) wmix(&d.t->hash, 8);
         // (RAC2_MRP_WORLD_STATE_SHRUB6=1: a 6-vertex shrub's vertex 3 colour left out -- the program reads it from outside the record,
         // memory the world off VU1 leaves otherwise: docs/mrp-world.md, "The world off VU1")
@@ -1562,15 +1577,15 @@ void world_check_prim_body(const gs::Primitive& p) {
     // (RAC2_MRP_WORLD_STATE_TFRAG=1: a tfrag's record by what it draws -- its packets as tfrag_expand makes them, the ST quadwords' w
     // left out -- not by its image's bytes, some of which (memory its unpacks leave as it was) no start reads)
     static const bool tfrag_drawn = std::getenv("RAC2_MRP_WORLD_STATE_TFRAG") != nullptr;
-    if (p.type == 10 && p.tfrag != nullptr && tfrag_drawn) {
+    if (p.type == 10 && gs::tfrag(p) != nullptr && tfrag_drawn) {
         thread_local std::vector<mrp::TfragPacket> pk;
-        if (mrp::tfrag_expand(p.tfrag->r, pk))
+        if (mrp::tfrag_expand(gs::tfrag(p)->r, pk))
             for (const mrp::TfragPacket& x : pk)
                 for (size_t q = 0; q < x.part.size(); ++q) wmix(&x.q[q * 4], x.part[q] == 2 ? 12 : 16);
-        wmix(&p.tie_group, 4);
-    } else if (p.type == 10 && p.tfrag != nullptr) {
-        wmix(&p.tfrag->r.start, 4), wmix(&p.tfrag->r.base, 4), wmix(p.tfrag->r.image, sizeof p.tfrag->r.image), wmix(p.tfrag->r.consts, sizeof p.tfrag->r.consts);
-        wmix(&p.tie_group, 4);
+        wmix(&p.group, 4);
+    } else if (p.type == 10 && gs::tfrag(p) != nullptr) {
+        wmix(&gs::tfrag(p)->r.start, 4), wmix(&gs::tfrag(p)->r.base, 4), wmix(gs::tfrag(p)->r.image, sizeof gs::tfrag(p)->r.image), wmix(gs::tfrag(p)->r.consts, sizeof gs::tfrag(p)->r.consts);
+        wmix(&p.group, 4);
     }
 }
 void world_check_prim(const gs::Primitive& p) {
@@ -1591,8 +1606,8 @@ void world_check_prim(const gs::Primitive& p) {
                      static_cast<unsigned long long>(p.st.texa), static_cast<unsigned long long>(p.st.fba), static_cast<unsigned long long>(p.st.colclamp),
                      static_cast<unsigned long long>(p.st.pabe), static_cast<unsigned long long>(p.st.fogcol), static_cast<unsigned long long>(p.st.dthe),
                      static_cast<unsigned long long>(p.st.miptbp1), static_cast<unsigned long long>(p.st.xyoffset));
-        if (p.type == 10 && p.tfrag != nullptr) {  // (the record's quadwords, each its own hash's low 32 bits)
-            const mrp::TfragRecord& r = p.tfrag->r;
+        if (p.type == 10 && gs::tfrag(p) != nullptr) {  // (the record's quadwords, each its own hash's low 32 bits)
+            const mrp::TfragRecord& r = gs::tfrag(p)->r;
             std::fprintf(stderr, "[world-dump]   tfrag start %x base %x image", r.start, r.base);
             const auto* q = reinterpret_cast<const uint8_t*>(r.image);
             for (size_t k = 0; k < sizeof r.image / 16; ++k) {
@@ -1605,8 +1620,8 @@ void world_check_prim(const gs::Primitive& p) {
             for (size_t k = 0; k < sizeof r.consts / 4; ++k) std::fprintf(stderr, " %08x", cq[k]);
             std::fprintf(stderr, "\n");
         }
-        if (p.type == 9 && p.tie != nullptr) {
-            const mrp::TieDraw& d = *p.tie;
+        if (p.type == 9 && gs::tie(p) != nullptr) {
+            const mrp::TieDraw& d = *gs::tie(p);
             auto hh = [](const void* q, size_t n) {
                 uint64_t h = 0xcbf29ce484222325ull;
                 for (size_t i = 0; i < n; ++i) h = (h ^ static_cast<const uint8_t*>(q)[i]) * 0x100000001b3ull;
@@ -1799,9 +1814,9 @@ void tie_keep(TieDrawPtr&& d) {
 
 // (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
 // batch -- gs::Gs::tie_draw_batch, a primitive per group for all of them --; 0 each as before. Not with the testing that reads each
-// primitive: the world's state check, RAC2_DUAL)
+// primitive: the world's state check)
 bool tie_batch_on() {
-    static const bool on = mrp::world_native_on() && mrp::world_state_check() == 0 && std::getenv("RAC2_DUAL") == nullptr &&
+    static const bool on = mrp::world_native_on() && mrp::world_state_check() == 0 &&
                            (std::getenv("RAC2_MRP_TIE_BATCH") == nullptr || std::atoi(std::getenv("RAC2_MRP_TIE_BATCH")) != 0);
     return on;
 }
@@ -1892,7 +1907,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         return;
     }
     if (k == Stage::kHud) {
-        gs.set_hud_side(static_cast<uint8_t>(start));
+        gs.set_hud_side(start);
         return;
     }
     if (k == Stage::kFx) {  // (an effect producer's data begins, its kind; 0 ends: mrp/fx_native.h)
@@ -2038,6 +2053,8 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
                              static_cast<unsigned long long>(g_wchain_regs_seen[0]));
         }
         gs.squeeze_frame();
+        list_end_frame();
+        menu_content_end();
         mrp::chain_2d_vsync(gs);
         gs::Pcrtc c;
         std::memcpy(&c, d, sizeof c);
@@ -2046,10 +2063,11 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kVsync;
+            it.a[0] = menu_scene_take();
             it.crtc = c;
             g_gs_thread.draw_.flush();
         } else {
-            g_backend->vsync(gs, c);
+            draw_vsync(gs, c, menu_scene_take());
         }
     } else if (g_gs_thread.split()) {
         std::unique_lock<std::mutex> lock(g_mem_mu);
@@ -2234,7 +2252,10 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         }
         for (uint32_t i = 0; i < sy.nq; ++i) std::memcpy(&vu.st.mem[(q[i] & 0x3ff) * 16], data + i * 4, 16);
         mrp::tfrag_vif_to(sy.vif, sy.set, vu);
-        if ((sy.set & mrp::kTfragSetStart) != 0) vu.next_pc = sy.next_pc;
+        if ((sy.set & mrp::kTfragSetStart) != 0) {
+            vu.next_pc = sy.next_pc;
+            vu.st.clipflag = 0;  // (as the tfrag program's starts leave it: the clipping program, next in the chain, reads it)
+        }
         vu.st.data_gen += sy.gen;
         return;
     }
@@ -2352,7 +2373,10 @@ void GsThreads::start(bool vu_stage_on, bool draw_stage_on) {
         const char* r = std::getenv("RAC2_RENDERER");
         return r != nullptr && std::string(r) == "mrp";
     }();
-    if (mrp_frame) prof::name_gs_lane("MRP reader", "MRP reader: GIF data, uploads, records");
+    if (mrp_frame) {  // (the GS lane and its stage named after the MRP reader: RAC_PROF_RENAME)
+        prof::rename_lane(prof::kLaneGs, "MRP reader");
+        prof::rename_stage(prof::kGsReplica, "MRP reader: GIF data, uploads, records");
+    }
     gs_.last = !draw_on_;
     gs_.start(gs_stage, prof::kGsReplica, mrp_frame ? "MRP reader" : "GS replica");
     if (vu_on_) {
@@ -2553,11 +2577,11 @@ std::vector<uint8_t> g_buf;
 
 // The HUD's side elements (rc::hud_side_at): the side of the data the DMA hands on, told to the GS replica when it
 // changes, in the data's order (through the stages)
-uint8_t g_hud_side_sent = 0;
+uint32_t g_hud_side_sent = 0;
 void hud_mark(const uint8_t* data) {
     const uint8_t* ram = ee_detail::g_ram;
-    uint8_t side = data >= ram && data < ram + 0x2000000 ? hud_side_at(static_cast<uint32_t>(data - ram)) : 0;
-    if (side == 0 && hw_dma_tag() != 0) side = hud_side_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    uint32_t side = data >= ram && data < ram + 0x4000000 ? hud_mark_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (side == 0 && hw_dma_tag() != 0) side = hud_mark_at(hw_dma_tag() & 0x03ffffffu);  // (a ref's data: by its tag)
     if (side == g_hud_side_sent) return;
     g_hud_side_sent = side;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kHud, nullptr, 0, side);
@@ -2570,8 +2594,8 @@ uint8_t g_fx_sent = 0;
 void fx_mark(const uint8_t* data) {
     if (!mrp::fx_marks_on()) return;
     const uint8_t* ram = ee_detail::g_ram;
-    uint8_t kind = data >= ram && data < ram + 0x2000000 ? mrp::fx_at(static_cast<uint32_t>(data - ram)) : 0;
-    if (kind == 0 && hw_dma_tag() != 0) kind = mrp::fx_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    uint8_t kind = data >= ram && data < ram + 0x4000000 ? mrp::fx_at(static_cast<uint32_t>(data - ram)) : 0;
+    if (kind == 0 && hw_dma_tag() != 0) kind = mrp::fx_at(hw_dma_tag() & 0x03ffffffu);  // (a ref's data: by its tag)
     if (kind == g_fx_sent) return;
     g_fx_sent = kind;
     if (g_gs_thread.on()) g_gs_thread.put(Stage::kFx, nullptr, 0, kind);
@@ -2584,7 +2608,7 @@ void fx_mark(const uint8_t* data) {
 bool d2_mark(const uint8_t* data, uint32_t qwc) {
     if (mrp::d2_mode() == 0 || !g_tag_pending || qwc == 0) return false;
     const uint8_t* ram = ee_detail::g_ram;
-    if (data < ram || data >= ram + 0x2000000) return false;
+    if (data < ram || data >= ram + 0x4000000) return false;
     uint32_t c0, c1;
     std::memcpy(&c0, g_tag + 8, 4);
     std::memcpy(&c1, g_tag + 12, 4);
@@ -2606,8 +2630,8 @@ bool d2_mark(const uint8_t* data, uint32_t qwc) {
 void moby_mark(const uint8_t* data, uint32_t qwc) {
     if (mrp::g_moby_native_at == nullptr) return;
     const uint8_t* ram = ee_detail::g_ram;
-    mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x2000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
-    if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x01ffffffu);  // (a ref's data: by its tag)
+    mrp::MobyNativeMoby* m = data >= ram && data < ram + 0x4000000 ? mrp::moby_native_at(static_cast<uint32_t>(data - ram)) : nullptr;
+    if (m == nullptr && hw_dma_tag() != 0) m = mrp::moby_native_at(hw_dma_tag() & 0x03ffffffu);  // (a ref's data: by its tag)
     if (m == nullptr) return;
     // (the VIF codes ahead of the moby's first data -- the tag's two, then the data's own up to the first that carries data --: an
     // MSCAL there is the moby before's last start)
@@ -2656,7 +2680,7 @@ void world_mark(bool world) {
 const mrp::SkyFrame* g_sky_sent = nullptr;
 void sky_mark() {
     if (!mrp::sky_native_on()) return;
-    std::shared_ptr<const mrp::SkyFrame> f = hw_dma_tag() != 0 ? mrp::sky_at(hw_dma_tag() & 0x01ffffffu) : nullptr;
+    std::shared_ptr<const mrp::SkyFrame> f = hw_dma_tag() != 0 ? mrp::sky_at(hw_dma_tag() & 0x03ffffffu) : nullptr;
     if (f.get() == g_sky_sent) return;
     if (g_sky_sent != nullptr && f == nullptr) mrp::sky_done(g_sky_sent);
     g_sky_sent = f.get();
@@ -2799,10 +2823,10 @@ void vif1_stats(const uint8_t* data, uint32_t qwc, long every) {
     const uint32_t t = hw_dma_tag();
     const uint8_t* ram = ee_detail::g_ram;
     uint32_t w = 0;
-    if (t != 0 && (t & 0x80000000u) == 0) std::memcpy(&w, ram + (t & 0x01fffff0u), 4);
+    if (t != 0 && (t & 0x80000000u) == 0) std::memcpy(&w, ram + (t & 0x03fffff0u), 4);
     const uint32_t id = t != 0 && (t & 0x80000000u) == 0 ? (w >> 28) & 7 : 8;
     by_id[id] += qwc;
-    const uint64_t at = data >= ram && data < ram + 0x2000000 ? static_cast<uint64_t>(data - ram) : ~0ull;
+    const uint64_t at = data >= ram && data < ram + 0x4000000 ? static_cast<uint64_t>(data - ram) : ~0ull;
     by_at[at == ~0ull ? 3 : at < 0x100000 ? 0 : at < 0x1000000 ? 1 : 2] += qwc;
     ++pieces;
     const uint64_t vs = kernel_vsyncs();
@@ -2822,12 +2846,12 @@ void vif1_stats(const uint8_t* data, uint32_t qwc, long every) {
 
 void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
     gs::Gs& gs = gs::gs_global();
-    world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x01ffffffu));
+    world_mark(hw_dma_tag() != 0 && mrp::world_chain_at(hw_dma_tag() & 0x03ffffffu));
     sky_mark();
     if (gs::g_xfer_trace && !tag && qwc >= 64) {
         const uint8_t* ram = ee_detail::g_ram;
         std::fprintf(stderr, "[vif1] data ee %08llx qwc %u\n",
-                     static_cast<unsigned long long>(data >= ram && data < ram + 0x2000000 ? data - ram : 0xffffffffull), qwc);
+                     static_cast<unsigned long long>(data >= ram && data < ram + 0x4000000 ? data - ram : 0xffffffffull), qwc);
     }
     if (tag) {
         std::memset(g_tag, 0, 8);
@@ -2844,7 +2868,7 @@ void vif1_sink(const uint8_t* data, uint32_t qwc, bool tag) {
         if (stats_every > 0) vif1_stats(data, qwc, stats_every);
         if (g_tag_pending && qwc >= kRefMinQw && ref_ptr_on() && hw_dma_tag() != 0 && (hw_dma_tag() & 0x80000000u) == 0) {
             uint32_t w;  // (a REF / REFS tag's data: elsewhere than the chain)
-            std::memcpy(&w, ee_detail::g_ram + (hw_dma_tag() & 0x01fffff0u), 4);
+            std::memcpy(&w, ee_detail::g_ram + (hw_dma_tag() & 0x03fffff0u), 4);
             const uint32_t id = (w >> 28) & 7;
             if ((id == 3 || id == 4) && ref_by_address(data, qwc)) {
                 g_tag_pending = false;
@@ -2898,6 +2922,19 @@ void gif_sink(const uint8_t* data, uint32_t qwc, bool tag) {
 
 }  // namespace
 
+// (host) The game's last primitive over its finished picture is a black line down the first of its 512 columns, which a TV's edge
+// hid: in the MRP's picture most of a black strip at the left (5 pixels of 2560, 2 without it), so it is not drawn there. RAC2_EDGE_LINE=1: drawn.
+static bool edge_line(const gs::Primitive& p) {
+    static const bool skip = [] {
+        const char *r = std::getenv("RAC2_RENDERER"), *e = std::getenv("RAC2_EDGE_LINE");
+        return r != nullptr && std::strcmp(r, "mrp") == 0 && (e == nullptr || std::atoi(e) == 0);
+    }();
+    if (!skip || p.type != 1 || p.tex != nullptr || p.v.size() != 2) return false;
+    const gs::Vertex &a = p.v[0], &b = p.v[1];
+    // (its coordinates a fraction of a pixel below 0)
+    return std::abs(a.x) < 1 && std::abs(b.x) < 1 && std::abs(a.y) < 1 && b.y >= 400 && (a.r | a.g | a.b | b.r | b.g | b.b) == 0;
+}
+
 // RAC2_PRIM_DUMP=<vsync>[:<last>:<step>]: the vsyncs whose primitives are printed (testing)
 static bool prim_dump_at(uint64_t vs) {
     static long a = -1, b = -1, step = 1;
@@ -2913,86 +2950,9 @@ static bool prim_dump_at(uint64_t vs) {
 }
 static bool prim_dump_now() { return prim_dump_at(kernel_vsyncs()); }
 
-// RAC2_DUAL=<vsync> (testing, with a GPU backend): from 4 vsyncs before, a copy of the GS replica is fed the same GIF
-// data and drawn by the software raster; at <vsync> both pictures are written (dual_gpu_N.ppm, dual_soft_N.ppm)
-std::unique_ptr<gs::Gs> g_dual;
-// (RAC2_DUAL=<first>:<last>:<step>: every step-th vsync, step >= 8)
-long g_dual_vs = -1, g_dual_last = -1, g_dual_step = 0;
-const bool g_dual_parsed = [] {
-    if (const char* e = std::getenv("RAC2_DUAL")) {
-        if (std::sscanf(e, "%ld:%ld:%ld", &g_dual_vs, &g_dual_last, &g_dual_step) < 3) g_dual_last = g_dual_vs, g_dual_step = 8;
-        g_dual_step = std::max(8L, g_dual_step);
-    }
-    return true;
-}();
-
-void write_ppm(const std::string& path, const std::vector<uint32_t>& rgba, int w, int h) {
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
-        std::fprintf(f, "P6\n%d %d\n255\n", w, h);
-        for (uint32_t px : rgba) {
-            const unsigned char rgb[3] = {static_cast<unsigned char>(px), static_cast<unsigned char>(px >> 8), static_cast<unsigned char>(px >> 16)};
-            std::fwrite(rgb, 1, 3, f);
-        }
-        std::fclose(f);
-    }
-}
-
-void dual_vsync(gs::Gs& gs, const gs::Pcrtc& c) {
-    if (g_backend == nullptr || g_dual_vs < 0) return;
-    const uint64_t vs = kernel_vsyncs();
-    if (vs + 4 == static_cast<uint64_t>(g_dual_vs) || (g_dual != nullptr && vs == static_cast<uint64_t>(g_dual_vs))) g_gs_thread.drain();
-    if (vs + 4 == static_cast<uint64_t>(g_dual_vs)) {
-        g_backend->sync_all(gs);
-        g_dual = std::make_unique<gs::Gs>(gs);
-        g_dual->set_mirror(nullptr);
-        g_dual->drop_snapshots();
-        gs::Gs* d = g_dual.get();
-        g_dual->set_batch_runs(false);  // (the raster takes one triangle at a time)
-        g_dual->set_primitive_sink([d](const gs::Primitive& p) { gs::raster(*d, p); });
-        gs.set_mirror(d);
-        std::fprintf(stderr, "[dual] vsync %llu: the software copy starts\n", static_cast<unsigned long long>(vs));
-    } else if (g_dual != nullptr && vs == static_cast<uint64_t>(g_dual_vs)) {
-        gs.set_mirror(nullptr);
-        g_backend->sync_all(gs);
-        std::vector<uint32_t> rgba;
-        int w = 0, h = 0;
-        if (gs::read_display(gs, c, rgba, w, h)) write_ppm("dual_gpu_" + std::to_string(vs) + ".ppm", rgba, w, h);
-        if (gs::read_display(*g_dual, c, rgba, w, h)) write_ppm("dual_soft_" + std::to_string(vs) + ".ppm", rgba, w, h);
-        if (const char* e = std::getenv("RAC2_DUAL_ALPHA")) {  // (testing) <fbp block>,<fbw>,<w>,<h>: the frame's alpha, both
-            unsigned fbp = 0, fbw = 0, aw = 0, ah = 0;
-            if (std::sscanf(e, "%x,%u,%u,%u", &fbp, &fbw, &aw, &ah) == 4) {
-                gs::Gs* both[2] = {&gs, g_dual.get()};
-                for (int k = 0; k < 2; ++k) {
-                    std::vector<uint32_t> a(static_cast<size_t>(aw) * ah);
-                    for (unsigned y = 0; y < ah; ++y)
-                        for (unsigned x = 0; x < aw; ++x) {
-                            const uint32_t v = std::min(255u, (both[k]->read_pixel(0, fbp, fbw, x, y) >> 24) * 2);
-                            a[static_cast<size_t>(y) * aw + x] = v | v << 8 | v << 16;
-                        }
-                    write_ppm(std::string(k == 0 ? "dual_gpu_alpha_" : "dual_soft_alpha_") + std::to_string(vs) + ".ppm", a, static_cast<int>(aw), static_cast<int>(ah));
-                }
-            }
-        }
-        if (std::getenv("RAC2_DUAL_MEM") != nullptr) {  // (testing) the pages whose bytes differ between the two copies
-            std::fprintf(stderr, "[dual] vsync %llu: pages differing:", static_cast<unsigned long long>(vs));
-            const uint8_t* a = gs.vram();
-            const uint8_t* b = g_dual->vram();
-            for (uint32_t pg = 0; pg < 512; ++pg) {
-                uint32_t n = 0;
-                for (uint32_t i = pg * 8192; i < pg * 8192 + 8192; ++i) n += a[i] != b[i];
-                if (n != 0) std::fprintf(stderr, " %x(%u)", pg * 32, n);
-            }
-            std::fprintf(stderr, "\n");
-        }
-        std::fprintf(stderr, "[dual] vsync %llu: pictures written (%dx%d)\n", static_cast<unsigned long long>(vs), w, h);
-        g_dual.reset();
-        if (g_dual_vs + g_dual_step <= g_dual_last) g_dual_vs += g_dual_step;
-    }
-}
-
 // (the GS stage's thread) a transfer waits until the drawing is idle
 void xfer_wait_idle() {
-    RAC2_PROF_ZONE(kGsXferWait);
+    RAC_PROF_ZONE(kGsXferWait);
     const auto t0 = std::chrono::steady_clock::now();
     gs_unlocked([] { g_gs_thread.draw_.wait_idle(); });
     drawing_idle();
@@ -3018,7 +2978,28 @@ void gpu_install() {
     if (std::getenv("RAC2_RACE_CHECK") != nullptr) gs::g_race_check = race_check;
     static const char* runs_env = std::getenv("RAC2_GS_RUNS");
     gs.set_batch_runs(g_backend != nullptr && (runs_env == nullptr || std::strcmp(runs_env, "0") != 0));
-    gs.set_primitive_sink([&gs](gs::Primitive& p) {
+    gs::set_menu_observer(menu_content_draw);
+    auto dispatch = [&gs](gs::Primitive& p, bool host_font) {
+        if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
+            upload_bytes_handed();
+            DrawStage::Item& it = g_gs_thread.draw_.next_item();
+            g_item = g_gs_thread.draw_.made();
+            it.kind = DrawStage::kPrim;
+            it.writes = g_backend->memory_writes();
+            if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
+            it.reread = !host_font && note_reread(p);
+            // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
+            std::vector<gs::Vertex> spare = std::move(it.p.v);
+            it.p = std::move(p);
+            p.v = std::move(spare);
+            g_gs_thread.draw_.commit();
+        } else if (g_backend != nullptr) {
+            g_backend->draw(gs, p);
+        } else {
+            gs::raster(gs, p);
+        }
+    };
+    auto submit = [&gs, dispatch](gs::Primitive& p) {
         g_prims += p.type == 3 && p.v.size() > 3 ? p.v.size() / 3 : 1;
         if (mrp::world_state_check() != 0) world_check_prim(p);
         if (g_stats_on) {
@@ -3049,24 +3030,24 @@ void gpu_install() {
                 std::fprintf(stderr, " (%.0f,%.0f z %x rgba %02x%02x%02x%02x f %d uv %.0f,%.0f st %.2f,%.2f q %.3g)", v.x, v.y, v.z, v.r, v.g, v.b, v.a, v.fog, v.u, v.v, v.s, v.t, v.q);
             std::fprintf(stderr, "\n");
         }
-        if (g_gs_thread.split()) {  // (the drawing's thread: a copy, its textures' decodes stamped)
-            upload_bytes_handed();
-            DrawStage::Item& it = g_gs_thread.draw_.next_item();
-            g_item = g_gs_thread.draw_.made();
-            it.kind = DrawStage::kPrim;
-            it.writes = g_backend->memory_writes();
-            if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
-            it.reread = note_reread(p);
-            // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
-            std::vector<gs::Vertex> spare = std::move(it.p.v);
-            it.p = std::move(p);
-            p.v = std::move(spare);
-            g_gs_thread.draw_.commit();
-        } else if (g_backend != nullptr) {
-            g_backend->draw(gs, p);
-        } else {
-            gs::raster(gs, p);
+        if (edge_line(p)) return;
+        // The menu observers need the original glyph UVs. Replace only
+        // after their work, and keep the host atlas out of GS re-decodes.
+        std::optional<gs::Primitive> bitmap;
+        const bool host_font = font_packet(gs, p, bitmap);
+        if (bitmap) dispatch(*bitmap, false);
+        dispatch(p, host_font);
+    };
+    gs.set_primitive_sink([submit](gs::Primitive& p) {
+        if (!p.vu && p.type == 3 && (p.st.frame & 0x3f01ff) == 0x800f4 && list_active.load(std::memory_order_relaxed)) {
+            gs::Primitive panel;
+            switch (list_packet(p, panel)) {
+            case ListPacket::Consume: return;
+            case ListPacket::Draw: submit(panel); break;
+            case ListPacket::Pass: break;
+            }
         }
+        submit(p);
     });
     mrp::chain_2d_install(gs);  // (the MRP's 2D: its own reader of the GIF data, mrp/chain_2d.h)
     if (g_backend != nullptr) {
@@ -3267,6 +3248,10 @@ void pass_report() {
 
 void gpu_stop() {
     g_gs_thread.stop();
+    gs::set_menu_observer(nullptr);
+    list_end_frame();
+    list_publish(nullptr);
+    menu_content_stop();
     mrp::g_tie_sink = nullptr;
     mrp::g_particle_sink = nullptr;
     mrp::g_tfrag_sink = nullptr;
@@ -3276,6 +3261,8 @@ void gpu_stop() {
     if (g_pass_on.exchange(false)) pass_report();
     mrp::moby_native_report();
 }
+
+void gpu_drain() { g_gs_thread.drain(false); }
 
 uint64_t gpu_primitives() { return g_prims; }
 
@@ -3301,11 +3288,23 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::world_chain_vsync();
     mrp::fx_vsync();
     mrp::d2_vsync();
-    if (!g_gs_thread.on()) gs::gs_global().squeeze_frame();  // (else on the GS's thread)
+    if (!g_gs_thread.on()) {
+        gs::gs_global().squeeze_frame();
+        list_end_frame();
+        menu_content_end();
+    }
     if (g_gs_thread.on()) g_gs_thread.vsync(c);
-    else if (g_backend != nullptr) g_backend->vsync(gs::gs_global(), c);
-    else on = gs::read_display(gs::gs_global(), c, rgba, w, h);
-    dual_vsync(gs::gs_global(), c);
+    else if (g_backend != nullptr) draw_vsync(gs::gs_global(), c, menu_scene_take());
+    else {
+        on = gs::read_display(gs::gs_global(), c, rgba, w, h);
+        if (const auto capture = menu_scene_take(); capture && on) {
+            rac::gs::TexImage image;
+            image.w = w;
+            image.h = h;
+            image.px = rgba;
+            menu_scene_publish(capture, std::move(image));
+        }
+    }
     gs::g_xfer_trace = prim_dump_at(kernel_vsyncs() + 1);
     static const char* dir = std::getenv("RAC2_DUMP_FRAMES");
     static const int every = std::getenv("RAC2_DUMP_EVERY") != nullptr ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;

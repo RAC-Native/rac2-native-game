@@ -47,6 +47,9 @@ void render_frame_register();
 void render_view_setup(Ctx& c);
 void projection_setup(Ctx& c);
 void render_view_register();
+// ovl/camera.cpp: the camera system's ports (rac1's camera.cpp: ovl/ovl.h), every image's copy
+void camera_register();
+void camera_types_register();
 // moby_pass.cpp: the moby pass's frame (its start, end, and moby_draw_list), every image's copy
 void moby_pass(Ctx& c);
 void moby_pass_start(Ctx& c);
@@ -86,11 +89,12 @@ void world_tie_lighting(Ctx& c);
 void tie_light_vcallms(Ctx& c, uint32_t start);
 void world_tie_end(Ctx& c);
 void world_tie_register();
-// collision.cpp: the level's collision tests (rac1's segment_collide_v, sphere_collide_v), every image's copy
-void coll_tree_walk(Ctx& c);
+// collision.cpp: the collision queries (the engine's module), every image's copy
 void segment_collide_v(Ctx& c);
 void sphere_collide_v(Ctx& c);
-void sphere_collide_v_kept(Ctx& c);  // (instruction for instruction: collision_native.cpp's for flags & 0x40)
+void capsule_collide_v(Ctx& c);
+void mobys_in_sphere(Ctx& c);
+void sphere_mesh_collide(Ctx& c);
 void collision_register();
 
 // All of them in place of the generated functions (after the images are registered).

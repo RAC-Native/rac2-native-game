@@ -25,7 +25,7 @@ bool write_textures(const std::string& path, const std::vector<Texture>& texture
                                    static_cast<std::uint8_t>(t.height), static_cast<std::uint8_t>(t.height >> 8),
                                    static_cast<std::uint8_t>(t.mips.size()), 0, 0, 0};
         put(h, sizeof h);
-        put(t.palette.data(), 1024);
+        put(palette_reordered(t.palette).data(), 1024);
         for (const auto& m : t.mips) put(m.data(), m.size());
     }
     std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -39,7 +39,7 @@ bool write_textures(const std::string& path, const std::vector<Texture>& texture
     return ok;
 }
 
-bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error) {
+bool read_textures_by_index(const std::string& path, std::vector<Texture>& textures, std::string& error) {
     textures.clear();
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) {
@@ -87,6 +87,12 @@ bool read_textures(const std::string& path, std::vector<Texture>& textures, std:
         textures.push_back(std::move(t));
     }
     return true;
+}
+
+bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error) {
+    const bool ok = read_textures_by_index(path, textures, error);
+    for (Texture& t : textures) t.palette = palette_reordered(t.palette);
+    return ok;
 }
 
 }  // namespace rac2::formats

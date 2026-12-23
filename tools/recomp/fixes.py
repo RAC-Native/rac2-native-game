@@ -346,6 +346,7 @@ _THUNK_A1 = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0xFFBF0000, 0x14400003, 0x0080282D, 0
              0x00442021)
 _THUNK = (0x27BDFFF0, ~0x3C02, ~0x8C42, 0x10400005, 0xFFBF0000, ~0x3C04, ~0x3484, -1, 0x00442021)
 _LIST_WIDGET = 0x3BE08
+_TITLE_WIDGET = 0x3E1D8  # the title's Options list's
 _CAMERA_ROWS = (0x24042DE2, 0x24042DE1, 0x24042F18, 0x240431E4)  # li a0,<the rows' texts>
 # the display page's icon loop: the 4th row's model, the others' (xori v1,s0,3; li v0,0xeaa6; movz v0,s3,v1; lw a2,0x178(s1))
 _DISPLAY_ICON = (0x3A030003, 0x3402EAA6, 0x0263100A, 0x8E260178)
@@ -365,6 +366,65 @@ def _match(words, k, pat):
     return True
 
 
+# The mouse in the menus (runtime/recomp/rc_menu_pointer.cpp; docs/menu-mouse.md; level01's addresses): one host call at the
+# start of the menu's frame (0x33a0e0, which runs the phase the menu is in: entering, a page, leaving), before any widget's
+# update. Given the menu's state and its sound (_options_menu's), where the pointer to the menu object is, and the updates of
+# the widgets whose code is the page's own, by their first words: the host knows by them what a widget's record is. (The
+# menu object's parts it finds itself, by the thunks the updates call.)
+_MENU_FRAME = (0x27BDFFF0, ~0x3C02, 0xFFB00000, ~0x2447, 0xFFBF0008, 0x0040802D, 0x24047CFF, 0x00E0282D, 0x8CE20120)
+# (in rc_menu_pointer.cpp's order: enum Update)
+_MENU_WIDGETS = (
+    ("the lists' update", (0x27BDFFD0, ~0x3C02, 0xFFB20020, 0x0000402D, 0xFFB00010, 0x0040902D, 0xFFB10018, ~0x2442, 0xFFBF0028,
+                           0x0080802D, ~0x8C43, 0x8E050034, 0x8C6200E8, 0x84A40000, 0x00501026, 0x10800026)),  # 0x3456f8
+    ("the extras' lists' update", (0x27BDFFF0, ~0x3C02, 0xFFBF0000, 0x0080302D, ~0x8C43, 0x8C6400E8, 0x14860054, ~0x3C02, 0x2404FFBF,
+                                   0x0040382D, ~0x2442, ~0x8C43, 0x00641824, 0x10600006)),  # 0x33c7a0
+    ("the Save slots' update", (0x27BDFFD0, ~0x3C02, 0xFFB00000, 0xFFB10008, 0x0080802D, 0xFFB20010, ~0x2451, 0xFFB30018, 0x0040902D,
+                                0xFFB40020, 0xFFBF0028, 0x8E230014, 0x8C6200E8, 0x1450010E)),  # 0x34c390
+    ("the Load slots' update", (0x27BDFFD0, ~0x3C02, ~0x8C42, 0xFFB10008, 0xFFB00000, 0x0080882D, 0xFFB20010, 0xFFB30018, 0xFFBF0028,
+                                0xFFB40020, 0x10400006, 0x8E340040, ~0x3C04, 0x0280282D, 0x3484CAA8)),  # 0x34c820
+    ("the New Game slots' update", (0x27BDFFC0, ~0x3C02, 0xFFB00000, 0xFFB10008, 0x0080802D, 0xFFB20010, ~0x2451, 0xFFB30018, 0x0040902D,
+                                    0xFFB40020, 0xFFB50028, 0xFFBF0030, 0x8E230014, 0x8C6200E8, 0x1450016B)),  # 0x34cc38
+    ("the question's update", (~0x3C03, ~0x8C63, 0x24020010, 0x1062000A, 0x24020001, 0x10620009, ~0x3C02, ~0x3C03, 0x0000102D, ~0x2463,
+                               ~0x8C64, 0x8C8500E0, 0x03E00008, ~0xAC65)),  # 0x34b3b0
+    ("the ship's destinations' update", (0x27BDFFB0, 0xFFB30018, 0xFFBE0040, 0xFFB00000, 0xFFB10008, 0xFFB20010, 0xFFB40020, 0xFFB50028,
+                                         0xFFB60030, 0xFFB70038, 0xFFBF0048, -1, ~0x3C1E, ~0x3C02, ~0x3C03, ~0x2445)),  # 0x346770
+    ("the missions' update", (0x27BDFFB0, ~0x3C02, 0xFFB30018, ~0x2446, 0xFFB60030, ~0x3C03, 0xFFB70038, 0x0060B02D, 0xFFB00000, 0x0040B82D,
+                              0xFFB10008, ~0x2463, 0xFFB20010, 0x0080982D)),  # 0x346ed0
+    ("the lists' draw", (0x27BDFF90, ~0x3C02, 0xFFB00020, ~0x2442, 0xFFB30038, ~0x3C03, 0xFFB10028, 0x0080982D, 0xFFB20030, ~0x2463,
+                         0xFFB40040, 0x2410000C)),  # 0x345a68
+)
+
+
+# the ship's map's list, whose entries are as tall as their texts: its draw (0x347ce8) with an entry's top known, and its bottom
+_MENU_ROW = (0x0044800B, 0x8E220030, 0x3C030001, 0x00431024, 0x5440000C, 0x8E220034, 0x12600009, 0x97A2000A)
+_MENU_ROW_END = (0x97A2000A, 0x3C040001, 0x97A5000E, 0x24420002, 0x8E260030, 0x00A21821, 0x00C41024, 0x14400015, 0xA7A3000A)
+
+
+def _menu_pointer(image, find, hi_lo, state, snd, tables, log):
+    frame = find(_MENU_FRAME)
+    found = [find(pat) for _, pat in _MENU_WIDGETS]
+    missing = [name for (name, _), f in zip(_MENU_WIDGETS, found) if len(f) != 1]
+    if len(frame) != 1 or hi_lo(frame[0][1][1], frame[0][1][3]) != state:
+        missing.append("the menu's frame")
+    objects = {hi_lo(w[1], w[2]) for _, w in find(_THUNK) + find(_THUNK_A1)}
+    if len(objects) != 1:
+        missing.append("the menu object's pointer (%d)" % len(objects))
+    rows = [find(_MENU_ROW), find(_MENU_ROW_END)]
+    if len(rows[0]) != 1 or len(rows[1]) != 1:
+        missing.append("the ship's list's entries (%d, %d)" % (len(rows[0]), len(rows[1])))
+    if missing:
+        raise SystemExit("fixes: the mouse in the menus: %s not found" % ", ".join(missing))
+    addr = frame[0][0]
+    call = ("{ const uint32_t w[] = {%s}; const uint32_t tables[] = {%s}; "
+            "rc::menu_pointer(c, 0x%08xu, 0x%08xu, 0x%08xu, w, tables); }") % (
+        ", ".join("0x%08xu" % f[0][0] for f in found), ", ".join("0x%08xu" % t for t in tables),
+        state, next(iter(objects)), snd)
+    image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+    image.hooks[rows[0][0][0] + 4] = "rc::menu_row_in(c);"
+    image.hooks[rows[1][0][0] + 4] = "rc::menu_row_out(c);"
+    log("the mouse in the menus: the menu's frame %08x hooked" % addr)
+
+
 def _options_menu(image, seg_words, log):
     word = {}
     for seg, words in seg_words:
@@ -376,7 +436,7 @@ def _options_menu(image, seg_words, log):
         for seg, words in seg_words:
             first = pat[0]
             for k in range(len(words) - len(pat)):
-                if words[k] == first and _match(words, k, pat):
+                if (words[k] == first or first < 0) and _match(words, k, pat):
                     out.append((seg.addr + k * 4, words[k:k + len(pat)]))
         return out
 
@@ -461,12 +521,42 @@ def _options_menu(image, seg_words, log):
             and word.get(a + 12) == 0x00902021]  # (its delay slot: addu a0,a0,s0, the page's widget)
     if len(sets) != 1:
         raise SystemExit("fixes: Options: the display list (%d) or its setting (%d) not found" % (len(display), len(sets)))
-    image.hooks[sets[0]] = "rc::menu_display_list(c);"
+    # (the title's Options page: our pages in its list too, copies of this image's Camera page: the Options list's entry 0x2d98)
+    camera = [struct.unpack_from("<I", seg.data, k + 8)[0] for seg in image.segments for k in range(0, len(seg.data) - 12, 4)
+              if struct.unpack_from("<2I", seg.data, k) == (0x2D98, 3)]
+    enter = next(a for a in range(sets[0], sets[0] - 0x100, -4) if word.get(a, 0) >> 16 == 0x27BD and word[a] & 0x8000)
+    title_updates = {t for _, off, t in thunks_a1 if off == _TITLE_WIDGET}
+    if len(camera) != 1 or len(title_updates) != 1:
+        raise SystemExit("fixes: Options: the title's list: %d Camera pages, %d updates" % (len(camera), len(title_updates)))
+    image.hooks[sets[0]] = "rc::menu_display_list(c, 0x%08xu, 0x%08xu, 0x%08xu);" % (state, enter, camera[0])
+    image.hooks[next(iter(title_updates))] = "rc::menu_title_update(c);"
     # its icons: the last row's model (0xea9e, closed at the bottom; the game's for its 4th row) for the last row left
     icons = [a for a, _ in find(_DISPLAY_ICON)]
     if len(icons) != 1:
         raise SystemExit("fixes: Options: the display page's icon model choice not found (%d)" % len(icons))
     image.hooks[icons[0] + 12] = "rc::menu_display_icon(c);"
+    # The existing menu-frame hook carries this image's text and font tables.
+    # Camera draw -> centred label -> width and texture lookup. Only addresses
+    # are emitted. The level supplies the language, pixels and palette at run time.
+    def callee(pc):
+        if word.get(pc, 0) >> 26 != 3:
+            raise SystemExit("fixes: menu label call missing at %08x" % pc)
+        return target(word[pc])
+
+    def address(a, b, hi, lo):
+        if word.get(a, 0) >> 16 != hi or word.get(b, 0) >> 16 != lo:
+            raise SystemExit("fixes: menu table reference missing at %08x / %08x" % (a, b))
+        return hi_lo(word[a], word[b])
+
+    search = callee(text[0][0] + 0x0c)
+    label = callee(draw + 0x180)
+    width = callee(label + 0x34)
+    texture = callee(label + 0x44)
+    tables = (address(search + 0x1c, search + 0x20, 0x3c03, 0x8c63),
+              address(width + 4, width + 0x10, 0x3c06, 0x24c6),
+              address(texture + 0x3fc, texture + 0x404, 0x3c02, 0x2442),
+              address(texture + 0x4cc, texture + 0x4d0, 0x3c07, 0x8ce7))
+    _menu_pointer(image, find, hi_lo, state, snd, tables, log)
     log("options menu: Graphics hooked (the Camera widget's update %08x, draw %08x; the menu's state %08x); the game's "
         "16:9 hidden (the Camera row's draw %08x, the display list %08x set at %08x)" % (update, draw, state, jals[1][3],
                                                                                         display[0], sets[0]))
@@ -537,6 +627,279 @@ def _traces(image, log):
             log("trace: %s" % addr)
 
 
+# The ship's HUD in the space battles (Feltzin, Hrugis, Gorn, Wupash: level05 0x41df58, level10 0x421790, level15 0x42e1b0, level25
+# 0x40d208): one function draws all of it -- the top bar (the ships' box, the shield, the weapon's box), the enemy and wave panels,
+# the radar -- not through the slots or the widgets. It is found by its icons: five calls of the icon draw (a0 the icon, a1 / a2 its
+# place, a3 / t0 its size: 30 x 30), at x 0x15 (the left box's) and 0x1ce (the right box's). A host call at its start and one at its
+# return note its packets as the ship's HUD (side 4): the GS replica moves each of its primitives by its own place
+# (runtime/gs/gs_emu.cpp, Gs::squeeze_2d_).
+def _ship_hud(image, seg_words, log):
+    n = 0
+    cur = None
+    for seg, words in seg_words:
+        starts = [i for i, w in enumerate(words) if w >> 16 == 0x27BD and w & 0x8000]  # addiu sp,sp,-n
+        for si, start in enumerate(starts):
+            end = starts[si + 1] if si + 1 < len(starts) else len(words)
+            body = words[start:end]
+            if 0x240501CE not in body or 0x24050015 not in body:  # li a1,0x1ce; li a1,0x15
+                continue
+            calls = {}
+            for w in body:
+                if w >> 26 == 0x03:
+                    calls[w] = calls.get(w, 0) + 1
+            if 5 not in calls.values():  # (the icon draw)
+                continue
+            frame = 0x10000 - (words[start] & 0xFFFF)
+            rets = [i for i in range(start, end - 1) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame]
+            if len(rets) != 1:
+                raise SystemExit("fixes: the ship's HUD at %08x: %d returns" % (seg.addr + start * 4, len(rets)))
+            cur = cur or _hud_cursor(seg_words)
+            if cur is None:
+                raise SystemExit("fixes: the ship's HUD at %08x: the packet cursor not found" % (seg.addr + start * 4))
+            for a, call in ((start, "rc::hud_element_in(c, 0x%08xu, 4u);" % cur), (rets[0], "rc::hud_element_out(c, 0x%08xu);" % cur)):
+                addr = seg.addr + a * 4
+                image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+            n += 1
+            log("ship's HUD: %08x hooked (the packet cursor %08x)" % (seg.addr + start * 4, cur))
+    return n
+
+
+# A lock-on box (the ship's, in the space battles and the orbits: level05 0x444df8, level10 0x446bf8, level15 0x451790, level22,
+# level23, level25): four corners turned about its middle (f12, f13), the reticle's texture (`li a0,0x3f`, 0x41 on level 20) drawn
+# four times by one corner draw (`li a0,0x3f; li a1,0x3f` before each). Drawn on the 4:3 screen at the widened view's place of the
+# enemy, depth tested as the world: the 2D's narrowing left it out, stretched. A host call at its start (its middle) and one at its
+# return note its packets: the GS replica narrows them about its middle (rc::hud_lock_in, Gs::squeeze_2d_).
+def _lock_box(image, seg_words, log):
+    n = 0
+    cur = None
+    for seg, words in seg_words:
+        starts = [i for i, w in enumerate(words) if w >> 16 == 0x27BD and w & 0x8000]  # addiu sp,sp,-n
+        for si, start in enumerate(starts):
+            end = starts[si + 1] if si + 1 < len(starts) else len(words)
+            body = words[start:end]
+            if body.count(0x2404003F) < 5 or body.count(0x2405003F) != 4:  # li a0,0x3f; li a1,0x3f
+                continue
+            calls = {}
+            for w in body:
+                if w >> 26 == 0x03:
+                    calls[w] = calls.get(w, 0) + 1
+            if 4 not in calls.values():  # (the corner draw)
+                continue
+            frame = 0x10000 - (words[start] & 0xFFFF)
+            rets = [i for i in range(start, end - 1) if words[i] == 0x03E00008 and words[i + 1] == 0x27BD0000 | frame]
+            if len(rets) != 1:
+                raise SystemExit("fixes: the lock-on box at %08x: %d returns" % (seg.addr + start * 4, len(rets)))
+            cur = cur or _hud_cursor(seg_words)
+            if cur is None:
+                raise SystemExit("fixes: the lock-on box at %08x: the packet cursor not found" % (seg.addr + start * 4))
+            for a, call in ((start, "rc::hud_lock_in(c, 0x%08xu);" % cur), (rets[0], "rc::hud_lock_out(c, 0x%08xu);" % cur)):
+                addr = seg.addr + a * 4
+                image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+            n += 1
+            log("lock-on box: %08x hooked (the packet cursor %08x)" % (seg.addr + start * 4, cur))
+    return n
+
+
+# --- the voices' place (every level and front) ------------------------------------------------------------------
+# Not a bug: Options > Language's Voice (runtime/kernel/languages.h). The sound player (level 2's 0x333d60) finds a sound's
+# sectors by its id: 1000 .. in AUDIO.WAD's first table, 2000 .. in the level's sound table, both a line in five
+# languages in a row read at `id + (lang ? lang - 1 : 0)` with the text's byte (0x1a7bb4). Not every disc's tables have
+# the five (the North American level 11's lines are English alone: a place further is the next line), so the game reads
+# a line's first place, which the host writes with the voice language's (its lines matched by their names): the byte's
+# load becomes `move v0,zero`. With English text (the byte 0) it reads what it read.
+_VOICE_PLACE = (0x3C02001A, 0x90427BB4, 0x3C030015, 0x2463B540, 0x2444FFFF, 0x0082100B)  # lui v0,0x1a; lbu v0,0x7bb4(v0); lui v1,0x15; addiu v1,v1,-0x4ac0; addiu a0,v0,-1; movn v0,a0,v0
+_VOICE_BASES = (0x2442FC18, 0x2442F830)  # addiu v0,v0,-0x3e8 (1000 ..) / -0x7d0 (2000 ..)
+_MOVE_V0_ZERO = 0x0000102D
+
+
+def _voice_place(seg_words, log):
+    found = []
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_VOICE_PLACE)):
+            if tuple(words[k:k + len(_VOICE_PLACE)]) == _VOICE_PLACE and words[k + len(_VOICE_PLACE)] in _VOICE_BASES:
+                words[k + 1] = _MOVE_V0_ZERO
+                found.append(seg.addr + (k + 1) * 4)
+    if found:
+        if len(found) != 2:
+            raise SystemExit("fixes: the voices' place: %d reads (two expected)" % len(found))
+        log("voices' place: %s read the first" % ", ".join("%08x" % a for a in found))
+
+
+# --- skipping the scenes (every level and front) ------------------------------------------------------------------
+# Not a bug: Options > Advanced > Skip Cutscenes (docs/graphics.md). Start ends a scene or a movie in the fronts and on the
+# first planet (0x1a79f0, the level, not over 0); on the others only when 0x1a7a08's high half or 0x1a7478 is not 0 (what the two
+# hold is not known); L1+L2+R1+R2 with another key always does. The
+# test is in two places of the scenes' update and one of the movies' player (a level has the three, the fronts two), the same four
+# words in all. A host call before its `and v0,v0,v1` makes the first word allow it when the setting is Always
+# (rc::skip_scenes_in): the skip itself is the game's.
+_SKIP_TEST = (0x3C02001A, 0x8C427A08, 0x3C03FFFF, 0x00431024)  # lui v0,0x1a; lw v0,0x7a08(v0); lui v1,0xffff; and v0,v0,v1
+
+
+def _skip_scenes(image, seg_words, log):
+    found = []
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_SKIP_TEST)):
+            if tuple(words[k:k + len(_SKIP_TEST)]) == _SKIP_TEST and words[k + 4] >> 16 == 0x1440:  # bne v0,zero
+                found.append(seg.addr + (k + 3) * 4)
+    for a in found:
+        if a in image.hooks:
+            raise SystemExit("fixes: skip cutscenes: %08x has a hook already" % a)
+        image.hooks[a] = "rc::skip_scenes_in(c);"
+    if found:
+        if len(found) != (2 if image.name.startswith("front") else 3):
+            raise SystemExit("fixes: skip cutscenes: %d tests in %s" % (len(found), image.name))
+        log("skip cutscenes: %s" % ", ".join("%08x" % a for a in found))
+
+
+# --- the screen's fade (every level and front) ----------------------------------------------------------------------
+# Not a bug: Options > Advanced > Fades (docs/graphics.md). The fade to black (L1 0x2dc9a0, rac1's 0x1f9838) draws as many
+# frames as it is asked for (4 to 16) with the game held; asked for none, it only clears the frame's packets. A host call after
+# its `move v0,a0` (the count) makes it none when the setting is Fast (rc::fade_in).
+_FADE = (0x27BDFFD0, 0x0080102D, 0xFFB00000, 0x24040001, 0xFFB10008, 0xFFB20010, 0xFFB30018, 0xFFB40020, 0xFFBF0028)
+
+
+def _fades(image, seg_words, log):
+    found = []
+    for seg, words in seg_words:
+        for k in range(len(words) - len(_FADE) - 2):
+            if words[k] == _FADE[0] and tuple(words[k:k + len(_FADE)]) == _FADE and words[k + 10] == 0x2450FFFF:  # addiu s0,v0,-1
+                found.append(seg.addr + k * 4)
+    if not found:
+        return
+    if len(found) != 1 or found[0] + 8 in image.hooks:
+        raise SystemExit("fixes: fades: %d in %s, or hooked already" % (len(found), image.name))
+    image.hooks[found[0] + 8] = "rc::fade_in(c);"
+    log("fades: %08x" % found[0])
+
+
+# --- the vendor's Buy All Ammo (every level and front) ----------------------------------------------------------------
+# Not a bug: Options > Advanced > Buy All Ammo (docs/graphics.md, runtime/recomp/rc_vendor.cpp). Six host calls in the vendor's
+# code (level 1's 0x3673d0, the list's making: its table of the items, its end; 0x36aa28, the list's keys; 0x369738, the purchase;
+# 0x36d0f8, the name and the price shown): what each does is there. Found by level 1's words, the immediates of the addresses
+# and the calls' targets left out; each must be there once. (what, the hook's place from the first word, the call, the words)
+_VENDOR = (
+    ("the items", 0xc, "rc::vendor_items_in(c);", (
+        0x240500E0, 0x02031821, 0x26A437A0, 0x90620000, 0x00451018, 0x00441021, 0x8C430000, 0x106000E9,)),
+    ("the list", 0x8, "rc::vendor_list_in(c);", (
+        0x55C0FFAE, 0x8FC20740, 0xDFB00010, 0xDFB10018, 0xDFB20020, 0xDFB30028, 0xDFB40030, 0xDFB50038,
+        0xDFB60040, 0xDFB70048, 0xDFBE0050, 0xDFBF0058, 0x03E00008, 0x27BD0060,)),
+    ("the keys", 0x24, "rc::vendor_keys_in(c);", (
+        0x27BDFFD0, 0x3C030023, 0xFFB00000, 0xFFB30018, 0x2470FEC0, 0xFFB10008, 0xFFB20010, 0xFFB40020,
+        0xFFBF0028, 0x8E020084, 0x144000DE, 0x0060982D, 0x3C030014, 0x0060A02D,)),
+    ("the purchase", 0x0, "rc::vendor_buy_in(c);", (
+        0x27BDFED0, 0x3C020023, 0xFFB000E0, 0x2447FEC0, 0xFFB50108, 0x0080802D, 0xFFB100E8, 0x0040A82D,
+        0xFFB200F0, 0xFFB300F8, 0x24040001, 0xFFB40100, 0xFFB60110, 0xFFB70118, 0xFFBF0120, 0x8CE30084,)),
+    ("the name", 0x14, "rc::vendor_name_in(c);", (
+        0x03A0202D, 0x0220282D, 0x0200302D, 0x0C04576A, 0x0040382D, 0x3C014389, 0x44810800, 0x340680F0,
+        0x00063438, 0x34C6F0F0, 0x3C01001B, 0xC4202CA0, 0x03A0382D, 0x3C013F00,)),
+    ("the price", 0x18, "rc::vendor_price_in(c);", (
+        0x00531021, 0x90430000, 0x00741018, 0x00521821, 0x0C0DAEEE, 0x94650088, 0x8EC30080, 0x3C058020,
+        0x3C04001A, 0x8C8479F8, 0x34A520F0, 0x007E1018, 0x00551821, 0x8C620000, 0x00531021, 0x90430000,
+        0x00741018, 0x00521821, 0x94620088, 0x0082202A,)),
+)
+
+
+def _vendor_mask(w):
+    op = w >> 26
+    if op in (2, 3):  # j, jal
+        return 0xFC000000
+    if op in (0x09, 0x0F, 0x19) or op >= 0x20:  # addiu, lui, daddiu, the loads and stores
+        return 0xFFFF0000
+    return 0xFFFFFFFF
+
+
+def _vendor(image, seg_words, log):
+    hooks = []
+    for what, off, call, sig in _VENDOR:
+        mask = [_vendor_mask(w) for w in sig]
+        want = [w & m for w, m in zip(sig, mask)]
+        found = []
+        for seg, words in seg_words:
+            for k in range(len(words) - len(sig)):
+                if words[k] & mask[0] == want[0] and all(words[k + j] & mask[j] == want[j] for j in range(1, len(sig))):
+                    found.append(seg.addr + k * 4 + off)
+        if len(found) > 1 or any(a in image.hooks for a in found):
+            raise SystemExit("fixes: the vendor's %s: %d in %s, or hooked already" % (what, len(found), image.name))
+        hooks += [(a, call) for a in found]
+    if not hooks:
+        return
+    if len(hooks) != len(_VENDOR):
+        raise SystemExit("fixes: the vendor: %d of %d places in %s" % (len(hooks), len(_VENDOR), image.name))
+    for a, call in hooks:
+        image.hooks[a] = call
+    log("vendor: %s" % ", ".join("%08x" % a for a, _ in hooks))
+
+
+# Not a bug: Options > Advanced > Quick Select Rings (docs/graphics.md, runtime/recomp/rc_rings.cpp): ten places of the quick
+# select, of the pause menu's page that edits it and of the items' start, by their code in level 1 (0x2ecbb0, 0x2ecbe8,
+# 0x2ecc80, 0x2ed650, 0x2ed818, 0x2eda38, 0x445d38, 0x2e8bd8, 0x34e58c, 0x4384d0). %(sound)s and %(text)s: the game's functions, from
+# the calls of them 0x5f0 past the update's start and 0xd4 past the first item's
+_RINGS = (
+    ("the table filled", 0x30, "rc::rings_fill_out(c);", (
+        0x8CE40000, 0x24C6FFFF, 0x24E70004, 0xACA40018, 0x00891821, 0x90620000, 0x00481818, 0x006A1021,
+        0x9443003C, 0xACA30000, 0x04C1FFF5, 0x24A5001C, 0x03E00008, 0x00000000,)),
+    ("the table kept", 0x0, "if (rc::rings_commit_in(c)) return;", (
+        0x3C07001B, 0x8CE722D4, 0x0000302D, 0x3C04001A, 0x248473B8, 0x24050007, 0x8CE20000, 0x24A5FFFF,
+        0x8C830000, 0x00C21021, 0x8C420018, 0x10620002, 0x24C6001C, 0xAC820000, 0x04A1FFF7,)),
+    ("the update", 0x0, "rc::rings_update_in(c, %(sound)s);", (
+        0x27BDFF80, 0x3C02001B, 0x8C428FF4, 0xFFB10008, 0xFFB00000, 0x0080882D, 0xFFB20010, 0xFFB30018,
+        0xFFB40020, 0xFFB50028, 0xFFB60030, 0xFFB70038, 0xFFBF0040, 0xE7B80070, 0xE7B70068, 0xE7B60060,
+        0xE7B50058, 0x14400211,)),
+    ("the drawing", 0x20, "rc::rings_draw_in(c, %(text)s);", (
+        0x8EA30054, 0x8EA20050, 0x02A0202D, 0xAFA30054, 0x27A50050, 0xAFA20050, 0x0C0BB138, 0x27A60054,
+        0x3C03001B, 0x8C6322D0,)),
+    ("the first item", 0x1C, "c.set32(6, static_cast<int32_t>(rc::rings_item(c, W(c, 6))));", (
+        0x3C04001A, 0x248473B8, 0x0060B02D, 0x3C020014, 0x00641821, 0x0040F02D, 0x8C660000, 0x24429568,
+        0x240500E0, 0x3C030026, 0x00C21021, 0x0060B82D,)),
+    ("the second item", 0x18, "c.set32(3, static_cast<int32_t>(rc::rings_item(c, W(c, 3))));", (
+        0x3C03001A, 0x246373B8, 0x27C49568, 0x02C31021, 0x240500E0, 0x8C430000, 0x26E637A0, 0x00641821,
+        0x90620000, 0x00451018, 0x00461021, 0x94430088,)),
+    ("a place's colour", 0x18, "rc::rings_place_in(c);", (
+        0x10800028, 0x00A2800A, 0x2402001C, 0x8C840000, 0x02221018, 0x00441021, 0x8C430000, 0x10600022,
+        0x02122018, 0x8C460018, 0x240400E0, 0x3C020014,)),
+    ("a new item", 0x1C, "rc::rings_add_in(c);", (
+        0x8C43000C, 0x5460001E, 0xDFB00000, 0x0C0BA290, 0x0200202D, 0x5440001A, 0xDFB00000, 0x3C02001A,
+        0x8C4273B8, 0x1040000E, 0x0000182D, 0x1050000D, 0x28620008, 0x3C04001A,)),
+    ("a new game", 0x10, "rc::rings_new_game();", (
+        0x2402001E, 0x2403002A, 0x8FB83704, 0x3C01001A, 0xAC2273B8, 0x3C01001A, 0xAC2373BC, 0x3C01001A,
+        0xA4207A1A, 0x3C01001A, 0xAC207A1C, 0x3C01001A,)),
+    ("the page", 0x0, "rc::rings_page_in(c, %(sound)s);", (
+        0x27BDFEE0, 0x24060008, 0xFFB200D0, 0x0080902D, 0xAFA500AC, 0xE7B40110, 0x03A0202D, 0xFFB000C0,
+        0xFFB100C8, 0xFFB300D8, 0xFFB400E0, 0xFFB500E8, 0xFFB600F0, 0xFFB700F8, 0xFFBE0100, 0xFFBF0108,)),
+)
+
+
+def _rings(image, seg_words, log):
+    at, words_at = {}, {}
+    for seg, words in seg_words:
+        for what, _, _, sig in _RINGS:
+            mask = [_vendor_mask(w) for w in sig]
+            want = [w & m for w, m in zip(sig, mask)]
+            for k in range(len(words) - len(sig)):
+                if words[k] & mask[0] == want[0] and all(words[k + j] & mask[j] == want[j] for j in range(1, len(sig))):
+                    if what in at:
+                        raise SystemExit("fixes: the rings' %s twice in %s" % (what, image.name))
+                    at[what], words_at[what] = seg.addr + k * 4, (words, k)
+    if not at:
+        return
+    if len(at) != len(_RINGS):
+        raise SystemExit("fixes: the rings: %d of %d places in %s" % (len(at), len(_RINGS), image.name))
+
+    def callee(what, off):
+        words, k = words_at[what]
+        w = words[k + off // 4]
+        if w >> 26 != 3:
+            raise SystemExit("fixes: the rings: no call %#x past %s in %s" % (off, what, image.name))
+        return "0x%08xu" % ((w & 0x3FFFFFF) * 4)
+
+    fns = {"sound": callee("the update", 0x5F0), "text": callee("the first item", 0xD4)}
+    for what, off, call, _ in _RINGS:
+        a, text = at[what] + off, call % fns
+        # (the sides' hooks may be there already: the quick select is one of the HUD's elements)
+        image.hooks[a] = image.hooks[a] + " " + text if a in image.hooks else text
+    log("rings: %s" % ", ".join("%08x" % a for a in at.values()))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -550,8 +913,15 @@ def apply(image, log=print):
     _render_window(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_sides(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _hud_bolts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _ship_hud(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _lock_box(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _voice_place(seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _moby_skin(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _d2_rect(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _skip_scenes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _fades(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _vendor(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _rings(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)

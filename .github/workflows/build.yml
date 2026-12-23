@@ -7,6 +7,8 @@
 # leaves out rac2-boot and the game's link. These builds catch compile errors on each system and compiler; the game
 # itself is built and checked on a machine with the disc (docs/plan.md).
 #
+# engine/ is the submodule rac-engine (public): the checkout brings it.
+#
 # Linux builds in Debian trixie (its SDL3: Ubuntu 24.04 has none), the system of tools/linux/Dockerfile.
 name: build
 
@@ -21,9 +23,10 @@ permissions:
 jobs:
   macos:
     name: macOS arm64 (Apple clang)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with: {submodules: recursive}
       - name: Install the build's dependencies
         run: brew install cmake ninja sdl3 ffmpeg
       - name: Configure  # (Metal: no Vulkan on macOS)
@@ -47,6 +50,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
             clang lld cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
       - uses: actions/checkout@v4
+        with: {submodules: recursive}
       - name: The setup's scripts
         run: |
           bash -n setup.sh
@@ -75,6 +79,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
             g++ cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
       - uses: actions/checkout@v4
+        with: {submodules: recursive}
       - name: Configure
         run: CC=gcc CXX=g++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - name: Build
@@ -96,6 +101,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates \
             clang lld cmake ninja-build python3 pkg-config libvulkan-dev glslc libsdl3-dev libavcodec-dev
       - uses: actions/checkout@v4
+        with: {submodules: recursive}
       - name: Configure
         run: CC=clang CXX=clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - name: Build
@@ -115,6 +121,7 @@ jobs:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
+        with: {submodules: recursive}
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANG64

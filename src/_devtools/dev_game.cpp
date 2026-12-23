@@ -162,7 +162,7 @@ constexpr const char* kLevels[27] = {
 
 template <typename T>
 T rd(std::uint32_t a) {
-    const void* p = ee_ram_ptr_const(a);
+    const void* p = ee_ram_ptr_read(a);
     T v{};
     if (p != nullptr) std::memcpy(&v, p, sizeof v);
     return v;
@@ -295,6 +295,14 @@ void run_script(std::uint64_t vs) {
         } else if (st.cmd == "up") {
             const Vec3 p = rv(kPos);
             hero_teleport({p.x, p.y, p.z + static_cast<float>(st.arg)}, nullptr);
+        } else if (st.cmd == "dump" || st.cmd == "dumpp") {  // (`dump <addr> <words>`) words of EE memory, eight a line;
+            // (`dumpp <addr> <words> <offset>`) from the address the word at <addr> holds, plus the offset
+            std::uint32_t at = static_cast<std::uint32_t>(st.arg);
+            if (st.cmd == "dumpp") at = rd<std::uint32_t>(at) + static_cast<std::uint32_t>(st.arg3);
+            if (st.cmd == "dumpp" && st.arg3 == 0x68) at = rd<std::uint32_t>(at);  // (a moby's pVars: what it points at)
+            for (int i = 0; i < static_cast<int>(st.arg2); ++i)
+                std::fprintf(stderr, "%s%08x", i % 8 == 0 ? (i ? "\n[devtools]   " : "[devtools]   ") : " ", rd<std::uint32_t>(at + 4u * static_cast<std::uint32_t>(i)));
+            std::fprintf(stderr, "\n");
         } else if (st.cmd == "goto") {
             hero_teleport({static_cast<float>(st.arg), static_cast<float>(st.arg2), static_cast<float>(st.arg3)}, nullptr);
         } else if (st.cmd == "near") {
@@ -668,8 +676,9 @@ void mobys_say(double metres) {
     std::fprintf(stderr, "[devtools]   %zu live mobys within %.0f m:", near.size(), metres);
     for (const auto& [d, m] : near) {
         const Vec3 p = rv(m + 0x10);
-        std::fprintf(stderr, " [%08x class %d at %.1f %.1f %.1f, %.1f m]", m, moby_class(m), static_cast<double>(p.x), static_cast<double>(p.y),
-                     static_cast<double>(p.z), static_cast<double>(d));
+        std::fprintf(stderr, " [%08x class %d update %08x kind %d at %.1f %.1f %.1f, %.1f m]", m, moby_class(m), rd<std::uint32_t>(m + 0x64),
+                     rd<std::uint32_t>(m + 0x24) ? rd<std::int16_t>(rd<std::uint32_t>(m + 0x24) + 70) : -1,
+                     static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z), static_cast<double>(d));
     }
     std::fprintf(stderr, "\n");
 }

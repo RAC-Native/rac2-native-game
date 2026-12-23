@@ -1,7 +1,7 @@
 # Game data: never committed
 /iso/
 /extracted/
-/assets/
+/assets
 /work/
 /build*/
 .DS_Store

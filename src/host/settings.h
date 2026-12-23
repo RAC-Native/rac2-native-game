@@ -8,7 +8,12 @@ namespace rac2::host {
 
 struct Settings {
     int aa = 0;     // the picture's anti-aliasing: 0 none, 1 FXAA
-    int vibration = 1;  // the gamepad's rumble: 0 off, 1 on
+    // the gamepad's rumble: 0 off, 1 low (half the game's strength), 2 high (the game's). Kept as vibration=0, low, 1
+    int vibration = 2;
+    int vibration_percent() const { return vibration <= 0 ? 0 : vibration == 1 ? 50 : 100; }
+    int hd_fonts = 1;   // scalable game text, independent of the menu layout
+    int hd_icons = 1;   // remastered PlayStation prompts
+    int hd_menus = 1;   // full-screen menu presentation, independent of render resolution
     int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
     // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
     // 4:3 .. 32:9: main.cpp window_aspect); the game's view widens to it (Hor+)
@@ -36,7 +41,8 @@ struct Settings {
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
-    // the ambient occlusion (rac1-native's MXAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half resolution); its
+    // the ambient occlusion (the engine's MXAO and HBAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half
+    // resolution), 3 HBAO (the GS core's mode 5: ao_applied); its
     // intensity, kAoIntensities[ao_intensity] percent of its strength
     int ao = 1;
     int ao_intensity = 2;
@@ -45,7 +51,7 @@ struct Settings {
     // Options > Graphics (rac1-native's): 0 Original, the original's picture whatever the additions' rows hold (kept, not
     // reset); 1 Enhanced, the additions as the rows have them. Every addition is applied through it (the *_applied values).
     int graphics = 0;
-    int ao_applied() const { return graphics != 0 ? ao : 0; }
+    int ao_applied() const { return graphics == 0 ? 0 : ao == 3 ? 5 : ao; }  // (the GS core's modes: 3..6 SSAO, SSAO+, HBAO, GTAO)
     // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount
     // (Custom) for none
     struct Preset {
@@ -63,7 +69,7 @@ struct Settings {
         ao = kPresets[i].ao;
         ao_intensity = kPresets[i].ao_intensity;
     }
-    // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/moby_lod.cpp, world_lod.cpp): 0 the original,
+    // Level of Detail (rac1-native's): kLods[lod], the distances' slider (src/game/ovl/moby_lod.cpp, world_lod.cpp): 0 the original,
     // 100 no limit; RAC2_LOD wins
     int lod = 0;
     static constexpr int kLods[] = {0, 25, 50, 75, 100};
@@ -76,7 +82,15 @@ struct Settings {
     // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
     std::string gpu_name, gpu_uuid;
     int gpu = 0;
+    // the video driver (Options > Display > Video Driver, Linux only; taken at the next start, SDL_VIDEO_DRIVER wins): 0 Automatic
+    // (SDL's: Wayland in a Wayland session), 1 Wayland, 2 X11 (through XWayland). X11 is for a PC where GNOME composes on
+    // another GPU than the monitor's and closes a full-screen Wayland game (tools/linux/61-mutter-primary-gpu.rules.example)
+    int video_driver = 0;
+    static constexpr const char* kVideoDrivers[] = {"auto", "wayland", "x11"};
     static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
+    // Pause on Focus Loss (rac::ui::FocusHold): the game held while the window does not have the focus, once it has had it. Off by
+    // default (Daino, 2026-12-20)
+    int focus_pause = 0;
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
     // window, and the game's vsyncs on its refresh: main.cpp DisplayPace)
@@ -96,9 +110,28 @@ struct Settings {
     static constexpr int kGameSpeeds[] = {100, 90, 80, 70, 60, 50};
     static constexpr int kGameSpeedCount = static_cast<int>(sizeof kGameSpeeds / sizeof kGameSpeeds[0]);
     int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
+    // Options > Advanced > Skip Cutscenes (rac1-native's): 0 Original (the game's rule: from the second planet on, only when it allows it), 1 Always
+    int skip_cutscenes = 0;
+    // Options > Advanced > Fades: 0 Original, 1 Fast (the fades to black without their frames)
+    int fades = 0;
+    // Options > Advanced > Buy All Ammo: the vendor's entry that buys all the ammo missing
+    int vendor_buy_all = 0;
+    // Options > Advanced > Quick Select Rings: 0 the game's one, 1 three
+    int quick_rings = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
+    // Options > Language (runtime/kernel/languages.h): the texts' language, kTextLanguages[text_language] (the game's byte:
+    // 0 English, 2 French, 3 German, 4 Spanish, 5 Italian), and the voices': 0 the same as the texts, else
+    // kVoiceLanguages[voice_language] (6 Japanese: ours). Kept as text_language=en .. / voice_language=same, en ..
+    int text_language = 0;
+    int voice_language = 0;
+    static constexpr int kTextLanguages[] = {0, 2, 3, 4, 5};
+    static constexpr int kTextLanguageCount = 5;
+    static constexpr int kVoiceLanguages[] = {-1, 0, 2, 3, 4, 5, 6};
+    static constexpr int kVoiceLanguageCount = 7;
+    int text_language_value() const { return kTextLanguages[text_language < 0 || text_language >= kTextLanguageCount ? 0 : text_language]; }
+    int voice_language_value() const { return kVoiceLanguages[voice_language < 0 || voice_language >= kVoiceLanguageCount ? 0 : voice_language]; }
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
     float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }

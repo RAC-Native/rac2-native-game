@@ -7,6 +7,7 @@
 
 #include "game/image_table.inc"
 
+#include <runtime/recomp/rc_oracle.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <cstdint>
@@ -39,6 +40,8 @@ const ImageTable& image_row(const char* port);
 // A port of one of the table's functions registered over every image's copy (rc::register_port_copies: the oracle's /
 // the port checker's name), unless RAC2_GENERATED names it (a comma list: the generated copies kept, for comparison).
 void register_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name);
+// The same with what the port returns (the oracle compares it), the images where the table has no copy (0) left out.
+void register_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name, rc::Ret ret);
 
 }  // namespace rac2::game
 

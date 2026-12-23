@@ -19,6 +19,19 @@ It covers the three kinds of models the VU1 programs draw most:
 (the VU1 stage's thread), its packets on the GS replica, its drawing (`GsCore`); `RAC2_VU1_DROP=<name text>` drops the
 kicks of the programs whose name holds the text (what a program is worth, at most).
 
+### What a skipped program must leave: the clip flag
+
+Two VU1 starts read the clip flag before they have made their own: the near ground's clipping program (`2a1b011291666a63`, 0x002) and the
+EE strips' (`3dc739c28ad6ece5`, 0xe). Every start of the tfrag program, which runs before the first, leaves it 0 (190,000 starts on levels 1,
+2 and 4, 2026-12-16); where its records stand for it the flag is now set to 0 (`vu1_tfrag.cpp`, and `kTfragSync` in `rc_gpu.cpp`). Before, the
+clipping program's packets were wrong in 730 of 4,810 starts on level 4, 287 of 6,859 on level 1, 32 of 3,066 on level 2. It is not the tearing
+of issue #26: in the first 60 wrong starts looked at on level 4 only the ADC bit of the first strip's first two vertices differs, and those two
+never complete a triangle, so nothing drawn changes (42 pictures of levels 1 and 4 are the same with and without it). No VU1 program reads the
+MAC flags.
+
+`RAC2_VU1_CLIP_TEST=1 RAC2_MRP_WORLD_DIRECT=0` runs each start on copies of its state, the flag 0, all ones, as found and as the programs before
+it would have left it, and counts what differs (`KICKS WRONG` must be 0). `RAC2_MRP_TFRAG_RUN=2` says when a tfrag start leaves another flag than 0.
+
 ### Every VU1 program `RAC2_PASS_STATS` names (checked 2026-11-09)
 
 The pass table names a program by the hash of its code range (`vu1 <hash> 0x0..<last>`), not by what it draws. What each
@@ -73,7 +86,7 @@ before writing them).
 
 ## Ties
 
-`src/game/vu1_tie.cpp` (the instance draw, start 0), `runtime/mrp/tie_mrp.*` (templates, records, expansion),
+`src/game/render/vu1_tie.cpp` (the instance draw, start 0), `runtime/mrp/tie_mrp.*` (templates, records, expansion),
 `src/game/vu1_mrp.*` (a template from VU memory), `src/render/vk/shaders/tie_main.glsl` and `src/render/metal/shaders/tie.metal` (the vertex shader, Vulkan's and Metal's).
 
 1. **Template.** When an instance is drawn, its class has been unpacked into VU memory (start 6 / 8): the vertices in
@@ -114,7 +127,7 @@ On level 22 the ties went from 1.29 ms per vsync on the GS replica and 1.45 ms o
 
 ## Shrubs
 
-`src/game/vu1_shrub.cpp`: start 0x063, the instances of a class the same program has unpacked (start 0x11 / 0x15,
+`src/game/render/vu1_shrub.cpp`: start 0x063, the instances of a class the same program has unpacked (start 0x11 / 0x15,
 still the generated port) into the class buffer at vi11. The class becomes a `TieTemplate` (`vu1mrp::template_from`),
 cached per class and output buffer, and each instance a `TieInstance` (rows, fog, colours) handed to the ties' sink: the
 shrubs are drawn by the ties' path from there on. `RAC2_MRP_SHRUB=0` / `1` / `2` as `RAC2_MRP_TIE`; `0` still runs the
@@ -122,7 +135,7 @@ hand port, kicking the packets.
 
 ## Mobys
 
-`src/game/vu1_moby.cpp`: start 0x00e, a moby chunk drawn without culling or clipping (88% of the moby calls on
+`src/game/render/vu1_moby.cpp`: start 0x00e, a moby chunk drawn without culling or clipping (88% of the moby calls on
 level 22). Start 0x00a, the same with back-face culling and the clipper, is data dependent and stays the generated
 port.
 
@@ -157,7 +170,7 @@ runs: 3.4M groups, the same levels as per vertex).
 
 | env | |
 |---|---|
-| `RAC2_MRP_MOBY_DRAW=0` / `1` / `2` / `3` | the packets kicked / drawn from records (the default) / the packets kicked, each checked against the one its record makes / drawn from records, each chunk's primitives checked against those its packets make (`Gs::moby_check`) |
+| `RAC2_MRP_MOBY_DRAW=0` / `1` / `2` / `3` | the packets kicked / drawn from records (the default) / the packets kicked, each checked against the one its record makes / drawn from records, the skinning checked (each chunk's primitives against its packets', `Gs::moby_check`, went with rac2's own replica at the engine's GS, rac-engine docs/gs-g6.md) |
 | `RAC2_MRP_MOBY_LIGHT=1` | (with `RAC2_MRP_MOBY=4` / `5`) the skinned vertices' colours lit by tie.vert (below); off by default |
 | `RAC2_MOBY_LIGHT_CPU=1` | (testing, Metal) the device without the lighting: GsCore uploads the colours the CPU works out |
 
@@ -197,6 +210,6 @@ deterministic past ~1400 vsync):
 
 * VU1 hand ports: `RAC2_VU1_HAND_VERIFY=1` on every level (`[vu1-hand]` at exit).
 * Templates against packets: `RAC2_MRP_TIE=2`, `RAC2_MRP_SHRUB=2`, `RAC2_MRP_MOBY_DRAW=2`.
-* The type 9 primitives against the packets': `RAC2_MRP_MOBY_DRAW=3`.
+* The type 9 primitives against the packets': `RAC2_MRP_MOBY_DRAW=3` (until the engine's GS, 2026-12-11: gone with rac2's own replica).
 * The vertex shader against the CPU: `RAC2_MRP_TIE_VERIFY=1`.
-* The pictures: `RAC2_DUAL` (the GPU against the software raster on the same frames) stays within the usual ≤0.8%.
+* The pictures: `RAC2_DUAL` (the GPU against the software raster on the same frames) stayed within the usual ≤0.8% (gone with rac2's own replica at the engine's GS, 2026-12-11: `RAC2_GPU_GS=0` draws with the engine's raster).

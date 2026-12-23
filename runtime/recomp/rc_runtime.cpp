@@ -21,6 +21,7 @@ Hw g_hw;
 namespace {
 
 constexpr uint32_t kRam = 0x02000000u;  // 32 MB
+constexpr uint32_t kHostRam = 0x04000000u;  // (and the host's own 32 MB above them: the moby pass's packets, ovl/moby_pass.cpp)
 
 // The host pointer for an address that is RAM or scratchpad (any mirror), else nullptr.
 uint8_t* host_ptr(uint32_t a) {
@@ -29,7 +30,7 @@ uint8_t* host_ptr(uint32_t a) {
         return nullptr;
     }
     const uint32_t phys = a & 0x1fffffffu;  // kseg0 / kseg1, the uncached mirrors (0x2000_0000, 0x3000_0000)
-    if (phys < 0x10000000u) return ee_detail::g_ram + (phys & (kRam - 1));
+    if (phys < 0x10000000u) return ee_detail::g_ram + (phys & (kHostRam - 1));
     return nullptr;
 }
 
@@ -195,6 +196,8 @@ bool same_sample(const ImageDesc* d, const std::vector<uint8_t>& kept) {
     return kept.size() == sizeof now && std::memcmp(now, kept.data(), sizeof now) == 0;
 }
 
+void (*g_image_select)(const char*) = nullptr;
+
 void identify_overlay() {
     Registry& r = reg();
     r.overlay_dirty = false;
@@ -209,6 +212,7 @@ void identify_overlay() {
         if (d->text_lo < kOverlayLo || !matches(d)) continue;
         r.overlay = d;
         r.overlay_sample = sampled(d);
+        if (g_image_select != nullptr) g_image_select(d->name);
         install(d, true);
         std::fprintf(stderr, "[rc] overlay %s\n", d->name);
         return;
@@ -222,6 +226,8 @@ const char* overlay_name() {
     const ImageDesc* o = reg().overlay;
     return o != nullptr ? o->name : nullptr;
 }
+
+void set_image_select(void (*select)(const char* image)) { g_image_select = select; }
 
 void register_image(const ImageDesc* d) {
     Registry& r = reg();

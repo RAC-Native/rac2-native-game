@@ -61,21 +61,21 @@ rac1's tfrag program). The passes' EE side is rac1's in shape; the tie pass is n
 
 | rac1 | RC2: L1 / L22 / front | conf. | differences | rac2 today |
 |---|---|---|---|---|
-| `world_tfrag_pass` 0x294240, assets/generated/…/world_cull.cpp | 0x35f550 / 0x36ca48 / 0x2ef3b0 | high | the same view (identity, camera × -1024, the product) unpacked to VU1 at 5 and 0x14d; the lighting list copied out by the scratchpad's DMA (`spr_to_ram` 0x2e3340, rac1's 0x1ff180) to 0x226a00 (rac1 0x1c5400); no enables test | **ported** (`src/game/world_tfrag.cpp`, docs/image-table.md "The world passes"); VU1: `vu1_tfrag.cpp` records (phase 1), the MRP's tfrag compute shader |
+| `world_tfrag_pass` 0x294240, assets/generated/…/world_cull.cpp | 0x35f550 / 0x36ca48 / 0x2ef3b0 | high | the same view (identity, camera × -1024, the product) unpacked to VU1 at 5 and 0x14d; the lighting list copied out by the scratchpad's DMA (`spr_to_ram` 0x2e3340, rac1's 0x1ff180) to 0x226a00 (rac1 0x1c5400); no enables test | **ported** (`src/game/ovl/world_tfrag.cpp`, docs/image-table.md "The world passes"); VU1: `vu1_tfrag.cpp` records (phase 1), the MRP's tfrag compute shader |
 | `world_tfrag_cull` 0x294368 | 0x35f620 / 0x36cb18 / 0x2ef480 | high | camera +0x140, +0x0.. and the view at +0x100..+0x130 in vf28..31, vf12..15 | ported |
 | `world_tfrag_packets` 0x294058 | 0x35f388 / 0x36c880 / 0x2ef1e8 | high | same callees | ported |
 | `world_tfrag_visible_textures` 0x294f90 | 0x360248 / 0x36d740 / 0x2f00a8 | high | | ported |
 | `world_tfrag_texture_packets` 0x295100 | 0x3603b8 / 0x36d8b0 / 0x2f0218 | high | | ported |
 | `world_tfrag_lighting` 0x295350, assets/generated/…/world_lighting.cpp | 0x360608 / 0x36db00 / 0x2f0468 | high | list 0x226a00 (L1), 0x2271c0 (L22) | ported |
 | `world_tfrag_end` 0x2941a0 | 0x35f4b0 / 0x36c9a8 / 0x2ef310 | medium | | ported |
-| `world_tie_pass` 0x295c80 | 0x361098 / 0x36e590 / 0x2f0ef8 | high (the pass), see below | starts with a GS write (TEST_1, 0x47); after the cull and the packet part, three more stages (below, "The tie pass's stages"). rac1's cull 0x295fa0 builds the chain itself. The lighting list is not copied out here: the cull writes it to RAM itself (tie_list_light) | **ported** (`src/game/world_tie.cpp`); VU1: `vu1_tie.cpp` (start 0), `tie_mrp` templates and records |
+| `world_tie_pass` 0x295c80 | 0x361098 / 0x36e590 / 0x2f0ef8 | high (the pass), see below | starts with a GS write (TEST_1, 0x47); after the cull and the packet part, three more stages (below, "The tie pass's stages"). rac1's cull 0x295fa0 builds the chain itself. The lighting list is not copied out here: the cull writes it to RAM itself (tie_list_light) | **ported** (`src/game/ovl/world_tie.cpp`); VU1: `vu1_tie.cpp` (start 0), `tie_mrp` templates and records |
 | `world_tie_cull` 0x295fa0 | 0x3611f8 / 0x36e850 / 0x2f1010 | medium | camera +0x140, +0x0.., +0x80..+0xb0; 916 instructions against rac1's ~1400: culling and LOD only, five lists written out by fromSPR at its end, the chain left to the stages after | ported |
 | `world_tie_packets` 0x2959f8 | 0x360fa8 / 0x36e4a0 / 0x2f0e08 | high | | ported |
 | `world_tie_texture_packets` 0x297478 | 0x3634e8 / 0x370b40 / 0x2f3300 | high | | ported |
 | (none) | 0x363798, 0x362070, 0x362c20 / 0x370df0, 0x36f6c8, 0x370278 / 0x2f35b0, 0x2f1e88, 0x2f2a38 | high | RC2 only: a stage that keeps the instances' state (no chain) and two chain builders, one per list ("The tie pass's stages") | ported |
 | `world_tie_lighting` 0x297728 | 0x364060 / 0x3716b8 / 0x2f3e78 | medium | no list argument (rac1: 0x1c7300) | ported |
 | `world_tie_end` 0x295b38 | 0x360fd8 / 0x36e4d0 / 0x2f0e38 | medium | | ported |
-| `world_shrub_pass` 0x286e60 | 0x350dc8 / 0x35e380 / 0x2e11c0 | high | lighting list by the scratchpad's DMA (`spr_to_ram`) to 0x220ca0 (rac1 0x1bcfb0), before the packet part, not after | **ported** (`src/game/world_shrub.cpp`); VU1: `vu1_shrub.cpp` (start 0x63) |
+| `world_shrub_pass` 0x286e60 | 0x350dc8 / 0x35e380 / 0x2e11c0 | high | lighting list by the scratchpad's DMA (`spr_to_ram`) to 0x220ca0 (rac1 0x1bcfb0), before the packet part, not after | **ported** (`src/game/ovl/world_shrub.cpp`); VU1: `vu1_shrub.cpp` (start 0x63) |
 | `world_shrub_cull` 0x286f10 | 0x350e30 / 0x35e3e8 / 0x2e1228 | high | the tie cull's camera loads | ported |
 | `world_shrub_packets` 0x286c18 | 0x350ba0 / 0x35e158 / 0x2e0f98 | high | | ported |
 | `world_shrub_texture_packets` 0x288658 | 0x352590 / 0x35fb48 / 0x2e2988 | high | | ported |
@@ -127,7 +127,7 @@ table's, `tools/recomp/image_table.py`):
 | `moby_joints` 0x24fd80, generated moby_skin.cpp | 0x307920 / 0x3170c0 / 0x2a0180 | high | the scratchpad's 0x3800 from 0x26xxxx (rac1 0x166080) | none |
 | `moby_skin_all` 0x2558e0 | 0x30da50 / 0x31d1f0 / 0x2a4d88 | high | | `_moby_skin`: `rc::moby_pose` / `rc::moby_skinned` (runtime/recomp/rc_mrp.cpp) |
 | `moby_pose` 0x250fe0, ovl/moby_joints.cpp | 0x309128 / 0x3188c8 / 0x2a1738 | high | | none |
-| `moby_skin` 0x1ee858 (VU0 0x100090) | 0x2d2818 / 0x2e32a0 / 0x274d90 | high (docs/mrp-roadmap.md: word for word) | the copies differ in their globals | overrides.txt, every image: `src/game/moby_skin.cpp` (`runtime/mrp/moby_mrp`'s reference with `RAC2_MRP_MOBY=1`) |
+| `moby_skin` 0x1ee858 (VU0 0x100090) | 0x2d2818 / 0x2e32a0 / 0x274d90 | high (docs/mrp-roadmap.md: word for word) | the copies differ in their globals | overrides.txt, every image: `src/game/ovl/moby_skin.cpp` (`runtime/mrp/moby_mrp`'s reference with `RAC2_MRP_MOBY=1`) |
 | `moby_texture_slots` 0x24fad0 | 0x307680 / 0x316e20 / 0x29fee0 | medium | | none |
 | `moby_shadows` 0x24fc38, ovl/moby_shadows.cpp | 0x3077e8 / 0x316f88 / 0x2a0048 | medium | the same gate (a word moby_pass_start clears: L1 0x1b2580, rac1 0x160000) | none |
 | `moby_submesh_fill` 0x255870 | — | — | not called by RC2's pass end | — |

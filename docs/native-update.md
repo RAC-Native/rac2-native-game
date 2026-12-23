@@ -53,7 +53,7 @@ special floats among them, the inline code against the interpreter): it now comp
 88 forms (74 EFU, 14 ACC), 0 differ; with one VSQRT deliberately replaced by a VRSQRT it finds that one. Level 7's fn_003.cpp:
 52 `rc::cop2` calls before, 1 after; in all the images what remains is CFC2 / CTC2 and VSQI (1,599 sites, rare at run time).
 
-### VU0's angle program as C++ (`src/game/update_vu0.cpp`)
+### VU0's angle program as C++ (`src/game/ovl/update_vu0.cpp`)
 
 The micro program at 0x190 .. 0x1ed (its code's hash 115121753a51f441, the same in every micro image the game uploads) has three
 entries: 0x190 cos(vf1.x), 0x192 sin(vf1.x) (the angle folded into [-pi/2, pi/2] by MINI / MAX against +-pi minus itself, then
@@ -73,7 +73,7 @@ Its callers, ported over every image's copy (they have no globals: `same` lines)
 `vu0_tan`, which projection_setup calls), `vu0_sin` (0x2e3a60), `euler_rows` / `euler_matrix` (0x2e3cb8 / 0x2e3cd8), and the moby
 transform (below).
 
-### The mobys' update (`src/game/update_mobys.cpp`)
+### The mobys' update (`src/game/ovl/update_mobys.cpp`)
 
 Rewritten from RC2's generated code with rac1-native's ports as the map (its ovl/moby_update.cpp and ovl/ovl_24_25.cpp: the same
 functions with other offsets in the moby, +0x40.. instead of +0x50..):
@@ -86,14 +86,13 @@ functions with other offsets in the moby, +0x40.. instead of +0x50..):
 - `moby_anim_advance` (0x307f98): the frame position, the frames stepped forward or backward through the animation, the sound
   events (tail calls to `sound_event_start` / `moby_sound_update` with the original's arguments). The EE FPU's ops as the
   generated code rounds them (`rc::ps2d` / `ps2in`, `fpu::div`).
-- `moby_transform` (0x308938) and `moby_transform_kept` (0x308ad8, the rows kept): the angle program at once, the root offset
-  (blended, captured, or cached at +0x80), the rows stored (row 1 mirrored with flag 0x8000), the position, the frame counter, and
-  the moby filed again in the grid when its cell rectangle changed. Its VU0 ops on four lanes with their flags (`vu_native_fast.h`),
-  so VU0's registers are the original's at the end.
+- `moby_transform` (0x308938) and `moby_transform_kept` (0x308ad8, the rows kept), and `moby_grid_move` (0x308658, with its blocks'
+  0x308578 / 0x3085d8): since 2026-12-17 the engine's module `moby` (engine/docs/shared-moby.md), one copy for the four games. VU0's
+  registers stay as they were, where the originals left the matrix in vf20 .. vf22 (below, "The shared mobys").
 
 They call each other straight, not through the dispatch (`RAC2_GENERATED` naming one sends its calls back through it).
 
-### The joint chains' pose (`src/game/update_joints.cpp`)
+### The joint chains' pose (`src/game/ovl/update_joints.cpp`)
 
 `moby_pose_masked` (L1 0x30c2c0; rac1's moby_pose_matrices_masked 0x254108, the map), hand-written VU0 code of about 660
 instructions, rewritten as C++ on four lanes: the toSPR chain of the bind pose and the two key frames (the same tags and DMA
@@ -107,11 +106,11 @@ bit; VU0's registers and flags are its scratch and not kept (its callers, the ch
 instruction for instruction it was barely faster than the generated function (one function already, its time in the VU0 macro
 ops' flags and clamps, not in the dispatch).
 
-### The poses and the collision tests kept as they are (`src/game/update_pose.cpp`)
+### The poses and the collision tests kept as they are (`src/game/ovl/update_pose.cpp`)
 
 (The second round, below, made `moby_pose_local`, `mobys_in_sphere`, `sphere_mesh_collide` and collision.cpp's segment and
-sphere tests native, the fourth `capsule_collide_v`; `moby_chain_pose`, `moby_chain_points_pose` and `moby_grid_move` are still
-these.)
+sphere tests native, the fourth `capsule_collide_v`; `moby_chain_pose` and `moby_chain_points_pose` are still these; `moby_grid_move`
+is the engine's.)
 
 Hand-written VU0 code (registers parked in 128-bit halves, the scratchpad's DMA started by its registers and waited for on a
 sentinel word, the EFU's normalisations), kept instruction for instruction by `tools/recomp/port_body.py` as the collision tests
@@ -123,7 +122,6 @@ they are no faster than the generated code (below): proved, they wait for the na
 |---|---|---|
 | `moby_pose_local` | 0x30cd20 | moby_pose_eval 0x254b58 |
 | `moby_chain_pose` / `moby_chain_points_pose` | 0x30c158 / 0x30c000 | moby_chain_matrices 0x253fa0 |
-| `moby_grid_move` (+ `grid_bits_free` / `grid_bits_alloc`, its subroutines) | 0x308658 (0x308578 / 0x3085d8) | (moby_grid_move64) |
 | `mobys_in_sphere` | 0x2d68b8 | mobys_in_sphere_v 0x1f2868 |
 | `capsule_collide_v` | 0x2d59d0 | capsule_collide_v 0x1f19a0 |
 | `sphere_mesh_collide` | 0x2d71e0 | 0x1f3170 |
@@ -239,7 +237,7 @@ hardware register writes, the MRP's marks for the effects, the HUD and the sky. 
 (runtime/recomp/rc_hw.cpp, runtime/mrp): nothing the game sends through it is anything but the frame's drawing, and no generated
 code under it is worth a port.
 
-### What is native now (`src/game/collision_native.cpp`, `src/game/update_joints.cpp`)
+### What is native now (the collision queries: the engine's `collision` module since 2026-12-16, then `src/game/collision/collision_native.cpp`; `src/game/ovl/update_joints.cpp`)
 
 | port | L1 | rac1-native's map | |
 |---|---|---|---|
@@ -359,7 +357,7 @@ render_frame's moby pass (effects drawn at the mobys' joints) and particles: the
 
 ### What is native now
 
-**capsule_collide_v** (`src/game/collision_native.cpp`, every image's copy): the upright capsule (its bottom a0, radius f12,
+**capsule_collide_v** (the engine's `collision` module since 2026-12-16, every image's copy): the upright capsule (its bottom a0, radius f12,
 height f13) against the level's collision and the mobys, as the sphere test's native form: the cells its bottom's sphere touches
 (as the original: only those), the chunks fetched double-buffered, each triangle's nearest point to the axis (where the axis
 crosses the plane when the face is more level than not and the ends lie on both sides of the triangle's heights, else the nearer
@@ -369,14 +367,14 @@ hit leaves $at's top word there: QMTC2 of the scale's LUI keeps $at's upper half
 mobys' QMFC2), vf2.w (stored with the pushed-out point), vf5 (its y read by the mobys' test when its z is +0), $a3 (the joints
 ring), vf24 .. vf31.
 
-**The angle program on four lanes** (`src/game/update_vu0.cpp`): the three angles' sin / cos run at once, one angle a lane (the
+**The angle program on four lanes** (`src/game/ovl/update_vu0.cpp`): the three angles' sin / cos run at once, one angle a lane (the
 y and z angles as the program reads them, 0 + vf31), then the rows; each op's lane sets (zero, sign, underflow, overflow) OR'd
 as vectors for the status flag's sticky bits, the MAC flag computed for the three ops whose flag counts (the angles' read by
 FMOR, the program's last op), the registers the last sin / cos run leaves written from its lane. `RAC2_UPDATE_VU0_CHECK=1`
 compares every call with the generated micro program (the whole register file, ACC, I, vi, the MAC and status flags):
 524,288 calls on level 5, 0 differ. `RAC2_GENERATED=vu0_angles` runs the generated micro program instead.
 
-**The engine's VU0 helpers** (`src/game/vu0_helpers.cpp`): 21 small functions linked again into every level's overlay (vec3_add,
+**The engine's VU0 helpers** (`src/game/math/vu0_helpers.cpp`): 21 small functions linked again into every level's overlay (vec3_add,
 _sub, _lerp, _scale, vec4_scale, vec4_mul, vec3_div, _dot, _cross, _length, vec2_length, vec3_length_sq, vec3_dist, vec2_dist,
 mat4_apply, mat4_apply4, mat3_mul, mat4_mul, vu0_atan2), each a port of every copy (`same level01` lines in overrides.txt; atan2,
 whose copies read their own level's tables, one line per image and its table addresses read from the loaded copy's LUI / ADDIU).
@@ -473,7 +471,7 @@ it). What is left on the game thread is flat:
 
 ### What is native or cheaper now
 
-**The four VU0 routines** (`src/game/draw_vu0.cpp`, every image's copy: `draw_vu0_sites.inc`, the per-image lines in overrides.txt):
+**The four VU0 routines** (`src/game/ovl/draw_vu0.cpp`, every image's copy: `draw_vu0_sites.inc`, the per-image lines in overrides.txt):
 `sky_project` (L1 0x353a5c), `sky_cull` (0x353f90), `shadow_project` (0x34fc90), `shadow_clip` (0x3507b0) -- hand-written VU0 macro
 code, now straight C++ on four lanes: each VU0 register a local, each op the generated code's (vu_lanes.h: the operands and the
 result clamped, a multiply-add's product rounded first), its lanes written as the op's mask writes them, Q and the clip flag as
@@ -576,7 +574,7 @@ the update driver 8 .. 18 %. Under them, by share of the thread:
 
 ### What is native or cheaper now
 
-**The effect quad** (`effect_quad` in `src/game/draw_vu0.cpp`, L1 0x2e02d8, every image's copy): an effect's quad (its four corners
+**The effect quad** (`effect_quad` in `src/game/ovl/draw_vu0.cpp`, L1 0x2e02d8, every image's copy): an effect's quad (its four corners
 turned by an optional matrix, less the camera's position, into the view) culled by its corners' clip codes, else a GS packet at
 gp's pointer (the tag 0x2e091c writes, inline): each corner divided by w to 1/16 of a pixel, its UV times 1 / w, its fog byte, the
 depth's sort key into $s3. Its VU0 registers are locals; its integer and MMI ops are the generated code's own (`rc::I_*` on the
@@ -681,7 +679,7 @@ not write them before the stage reads them: nothing tracks the EE's writes.
 of 8 MB, read at random (a cache miss a call). The last 1,024 found are kept by address (of each thread), valid while the table is
 the same (a counter `install` moves). `RAC2_LOOKUP_CACHE=0`: none.
 
-**The WAD unpacker** (`wad_unpack` in src/game/draw_vu0.cpp, L1 0x303f80, every image's copy): the game's LZ unpacker, its packed
+**The WAD unpacker** (`wad_unpack` in src/game/ovl/draw_vu0.cpp, L1 0x303f80, every image's copy): the game's LZ unpacker, its packed
 data brought into the scratchpad's two 8 KB halves by toSPR DMA (the same register writes as 0x304250 / 0x304270), unpacked into
 RAM. Its registers are locals, each op's result as setw / setd leave it. It runs at loads (16 calls up to vsync 4,300 on level 9):
 the profile's 0.3 .. 0.9 % was the level's start, not the frames. `RAC2_GENERATED=wad_unpack` keeps the generated copies.
@@ -843,6 +841,22 @@ One binary, `RAC2_TEX_SUBALLOC=0` then 1, per level (headless, load 6 .. 14: oth
 
 The lows up on six of the seven levels, the worst frames down on six. What is left under 60 in these lows: the GPU's throughput (level
 22's, level 1's), the MRP reader's and the VU1 stage's, and each level's load (one long frame, the game's own: a loading pause).
+
+## The shared mobys, and the PS2's hardware from the engine
+
+The mobys' place, kept place and grid move are rac-engine's (`rac/moby`, docs/shared-moby.md there): `update_mobys.cpp` gives
+them RC2's layout from the image table. The EE's and the VUs' interpreters, the VIF's unpacking, the SIF, the GS's state, the
+level core's reader, the WAD unpacker and the VU and EE code generators are the engine's too (docs/shared-code.md there); RAC2's
+copies are gone. Checked against f526359:
+
+- the translated code generated again with the engine's generators: no file differs; the assets exported for the MRP, 274 files: none;
+- levels 1, 4, 7 and 22, the scripted run: the EE's memory at vsyncs 4,400, 5,000 and 5,600 and 9 pictures a level are the same,
+  also with the VU0 registers the originals leave overwritten after each call (nothing reads them);
+- the GS replica's pictures on levels 1 and 4: the same;
+- with the full textures (the game started where `assets/generated/mrp` is), levels 1 and 4 at 1280x960: 87 pictures each, the same.
+  (The engine keeps a texture's palette in the disc's order, its renderer takes it in the indices': `read_textures_by_index`.)
+- `RAC2_PORT_CHECK`: every call compared matches the original on those levels (3,000 of `moby_transform` a level, 1,176 to 3,000 of
+  `moby_transform_kept`, 465 to 1,398 of `moby_grid_move`).
 
 ## Not done
 

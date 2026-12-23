@@ -55,7 +55,7 @@ int d2_mode() {
 }
 
 void d2_note(uint32_t lo, uint32_t hi, const D2Quad& q) {
-    lo &= 0x01ffffffu, hi &= 0x01ffffffu;
+    lo &= 0x03ffffffu, hi &= 0x03ffffffu;
     if (hi <= lo + 16 || hi > 0x02000000u) return;
     Note& n = g_notes[lo + 16];
     n.q = q;
@@ -67,7 +67,7 @@ void d2_note(uint32_t lo, uint32_t hi, const D2Quad& q) {
 }
 
 const D2Quad* d2_at(uint32_t addr, uint32_t qwc) {
-    addr &= 0x01ffffffu;
+    addr &= 0x03ffffffu;
     if (!g_pages.maybe(addr)) return nullptr;
     auto it = g_notes.find(addr);
     if (it == g_notes.end()) return nullptr;

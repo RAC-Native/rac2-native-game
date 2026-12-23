@@ -140,7 +140,7 @@ void progress_vsync() {
     const char* name = rc::overlay_name();
     const std::string now = name != nullptr ? name : "";
     if (now != g.overlay) {
-        const bool from_front = g.overlay == "front";
+        const bool from_front = g.overlay == "front" || g.overlay == "front2";
         g.overlay = now;
         int level = -1;
         if (now.size() == 7 && now.compare(0, 5, "level") == 0) level = std::atoi(now.c_str() + 5);
@@ -154,7 +154,7 @@ void progress_vsync() {
             write();
         }
     }
-    if (g.level >= 0 && g.overlay != "front") {
+    if (g.level >= 0 && g.overlay != "front" && g.overlay != "front2") {
         ++g.vsyncs;
         if (++g.unwritten >= kWriteEvery) write();
     }

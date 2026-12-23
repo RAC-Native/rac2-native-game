@@ -63,4 +63,18 @@ void register_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const cha
     rc::register_port_copies(sites, port, name, rc::Ret::None);
 }
 
+void register_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name, rc::Ret ret) {
+    if (const char* gen = std::getenv("RAC2_GENERATED")) {
+        const std::string list = std::string(",") + gen + ",";
+        if (list.find(std::string(",") + name + ",") != std::string::npos) {
+            std::fprintf(stderr, "[port] %s: the generated copies (RAC2_GENERATED)\n", name);
+            return;
+        }
+    }
+    std::vector<rc::Site> sites;
+    for (const ImageTable& t : kRows)
+        if (addr(t) != 0) sites.push_back({t.image, addr(t)});  // (0: none in that image)
+    rc::register_port_copies(sites, port, name, ret);
+}
+
 }  // namespace rac2::game

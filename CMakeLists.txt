@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(rac2-native VERSION 0.1.0 LANGUAGES C CXX ASM)
+project(rac2-native VERSION 0.2.0 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,26 +40,111 @@ endif()
 
 include(cmake/dependencies.cmake)
 
-# ---- third_party/ (THIRD_PARTY_NOTICES.md) ----
-add_subdirectory(third_party/989snd)
-
-# ---- src/platform/: the operating system's calls behind one interface ----
-if(WIN32)
-    add_library(rac2_platform STATIC src/platform/platform_win32.cpp)
-    target_link_libraries(rac2_platform PUBLIC winmm)
+# FFmpeg's libavcodec: the movies' MPEG-2 pictures (the engine's ps2 group movie: RAC_KNOB_MOVIE_DECODER 1 links the target
+# ffmpeg_avcodec, made here before the engine). Without it (RAC2_MOVIES=OFF) the movies are skipped.
+option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
+if(RAC2_MOVIES)
+    find_path(AVCODEC_INCLUDE_DIR libavcodec/avcodec.h)
+    find_library(AVCODEC_LIBRARY avcodec)
+    find_library(AVUTIL_LIBRARY avutil)
+    if(NOT AVCODEC_INCLUDE_DIR OR NOT AVCODEC_LIBRARY OR NOT AVUTIL_LIBRARY)
+        message(FATAL_ERROR "rac2: FFmpeg's libavcodec not found (the movies): install it (brew install ffmpeg; "
+                            "apt install libavcodec-dev), or configure with -DRAC2_MOVIES=OFF to skip the movies")
+    endif()
+    add_library(ffmpeg_avcodec INTERFACE)
+    target_include_directories(ffmpeg_avcodec SYSTEM INTERFACE ${AVCODEC_INCLUDE_DIR})
+    target_link_libraries(ffmpeg_avcodec INTERFACE ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
+    set(RAC_KNOB_MOVIE_DECODER 1)
 else()
-    add_library(rac2_platform STATIC src/platform/platform_posix.cpp src/platform/fiber_posix.cpp src/platform/coroutine_aarch64.S src/platform/coroutine_x86_64.S)
+    set(RAC_KNOB_MOVIE_DECODER 0)
 endif()
-target_include_directories(rac2_platform PUBLIC src)
 
-# ---- src/profiler/: the host's profiler (docs/profiler.md); its view is the debug tools' (src/_devtools) ----
-add_library(rac2_profiler STATIC src/profiler/host_profiler.cpp src/profiler/sample_prof.cpp src/profiler/stall_dump.cpp)
-target_include_directories(rac2_profiler PUBLIC src)
-target_link_libraries(rac2_profiler PUBLIC rac2_platform)
+# ---- engine/: the shared engine rac-engine (docs/native.md), after the compile options so its targets get them ----
+set(RAC_GAME_ID 2)
+set(RAC_GAME_NAME rac2)
+set(RAC_GAME_APP_NAME rac2-native)
+set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC2_ name)
+set(RAC_GAME_NAMESPACE rac2)
+set(RAC_GAME_ENGINE_API 0)
+# the engine release engine/ is pinned to (the tag v0.1.14, engine/CHANGELOG.md): the configure stops when they differ
+set(RAC_GAME_ENGINE_VERSION 0.1.25)
+set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
+# (the modules taken so far: docs/native.md, stage A)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
+if(RAC2_DEVTOOLS)
+    list(APPEND RAC_GAME_MODULES profiler_view)  # (the debug tools' Profiler tab: rac::prof::view, docs/profiler.md)
+endif()
+set(RAC_GAME_PROFILER_ZONES ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game/profiler_zones.def)
+set(RAC_KNOB_PROFILER_GL 0)
+set(RAC_KNOB_PROFILER_TOOLS 1)
+set(RAC_KNOB_COROUTINE 1)          # (the coroutine: the hand-written switch on x86-64 / AArch64 POSIX, ucontext elsewhere)
+set(RAC_KNOB_COROUTINE_WIN32 0)    # (Windows: the coroutine resumed from the thread that started it)
+set(RAC_KNOB_WIN32_THREAD_LIST 0)  # (Windows: the threads listed by a system snapshot at each sample)
+set(RAC_KNOB_FIBERS 1)             # (the fibers: the recompiled game's EE threads, runtime/recomp/rc_kernel.cpp)
+# (the EE's memory, coroutine, timer and interpreter, the VUs' interpreter, XGKICK, UNPACK, the SIF and the GS's registers are the
+# engine's: engine docs/a5.md, shared-code.md)
+set(RAC_GAME_PS2_GROUPS ee_memory ee_interp vu_interp xgkick vif_unpack sif gs_state=rac3 iop=rac3 movie=rac3 vu0 vu1=rac2 memcard)  # (iop, movie: 989snd and the movies, the engine's since 2026-12-18)
+set(RAC_KNOB_MEMCARD_DOTS 1)       # (the memory card's listings with "." and ".." first, as a PS2 card's and RAC2's own card had them)
+set(RAC_KNOB_EE_INTERP 1)
+set(RAC_KNOB_VU_INTERP 1)
+set(RAC_KNOB_VU_FMAC_STALLS 1)     # (the VUs count cycles: rac/ps2/vu_stall.h)
+set(RAC_KNOB_VU_SSE2NEON 1)        # (ARM: the ports use more of SSE2 than the engine's twins have)
+set(RAC_KNOB_VU0_RAC2 1)           # (VU0: VIF0's whole packets, the spin loops' turns, the testing paths: the engine's vu0 group)
+set(RAC_KNOB_VU0_INTERLOCK 0)      # (no vif0_send nor run_to_mbit: RAC_KNOB_VU0_RAC2's)
+set(RAC_KNOB_SIF_FULL 2)           # (an IOP server the host has none of answers zeros)
+set(RAC_KNOB_EE_SESSION 1)         # (the 64 MB block: the PS2's 32 and the host's areas above them)
+set(RAC_KNOB_FPU_ARM_FZ 1)         # (AArch64: denormals are zero, as x86's FTZ and DAZ)
+set(RAC_KNOB_THREAD_NAMES 1)       # (thread names cut to 15 on Linux, descriptions on Windows, macOS's threads through Mach)
+# the GS module (rac::gs, the replica; rac::gs_gpu, the GPU core) with rac2's MRP: its types from <rac_gs_gpu_mrp.h>
+# (src/rac_game/), the functions that read them rac2's gs_gpu::Hooks (rac-engine docs/gs-g6.md, step 2)
+set(RAC_KNOB_GS_GPU_MRP 1)
+set(RAC_GAME_GS_GPU_MRP_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src/rac_game ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    list(APPEND RAC_GAME_GS_GPU_MRP_DIRS ${sse2neon_SOURCE_DIR})  # (the MRP's types include the fast VU programs' header)
+endif()
+set(RAC_KNOB_GS_GPU_PROFILER 1)    # (the core's kDrawFenceWait zone through rac::profiler: profiler_zones.def names it)
+# the GS core's second device, the engine's facade (rac::gpu::Device on rac2's own Vulkan device; RAC2_GS_DEVICE=facade,
+# rac-engine docs/gs-g6.md layer 2): the module vk_gpu_device on the loader's prototypes (rac2 has no volk)
+if(NOT APPLE)
+    find_package(Vulkan REQUIRED)
+    list(APPEND RAC_GAME_MODULES vk_gpu_device)
+    set(RAC_KNOB_VK_GPU_DEVICE_LOADER 1)
+endif()
+# (local engine work: -DRAC_ENGINE_DIR=<a rac-engine checkout> instead of the submodule)
+set(RAC_ENGINE_DIR "" CACHE PATH "a rac-engine checkout to build instead of the submodule engine/ (local engine work only)")
+# (the engine's native world renderer, docs/native.md: taken when the engine has it)
+set(_rac2_engine ${CMAKE_CURRENT_SOURCE_DIR}/engine)
+if(RAC_ENGINE_DIR)
+    set(_rac2_engine ${RAC_ENGINE_DIR})
+endif()
+if(NOT APPLE AND EXISTS ${_rac2_engine}/src/rac/scene/CMakeLists.txt)
+    list(APPEND RAC_GAME_MODULES scene)
+    if(EXISTS ${_rac2_engine}/src/rac/level/CMakeLists.txt)  # (the levels read from the game's memory, for it)
+        list(APPEND RAC_GAME_MODULES level)
+    endif()
+endif()
+if(RAC_ENGINE_DIR)
+    add_subdirectory(${RAC_ENGINE_DIR} engine)
+else()
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/engine/CMakeLists.txt)
+        message(FATAL_ERROR "engine/ is empty: run git submodule update --init (tools/setup.py does it)")
+    endif()
+    add_subdirectory(engine)
+endif()
+target_link_libraries(rac_gs_gpu PUBLIC rac::ps2)  # (the MRP's types include the runtime/ headers, which are the engine's)
+
+# ---- src/platform/: the operating system's calls behind one interface, the engine's rac::platform (src/platform/platform.h
+# forwards) ----
+add_library(rac2_platform INTERFACE)
+target_include_directories(rac2_platform INTERFACE src)
+target_link_libraries(rac2_platform INTERFACE $<LINK_ONLY:rac::platform>)
+
+# ---- the profiler: the engine's rac::profiler (docs/profiler.md; RAC2's zones src/rac_game/profiler_zones.def); its view is the debug tools' (src/_devtools) ----
+add_library(rac2_profiler INTERFACE)
+target_link_libraries(rac2_profiler INTERFACE rac::profiler rac2_platform)
 
 # ---- src/formats/: the game's file formats (our own decoders) ----
 add_library(rac2_formats STATIC
-    src/formats/iso9660.cpp
     src/formats/level_core.cpp
     src/formats/mrp_textures.cpp
     src/formats/tie_class.cpp
@@ -70,27 +155,19 @@ add_library(rac2_formats STATIC
     src/formats/mrp_mobys.cpp
     src/formats/sky.cpp
     src/formats/ratchet_exe.cpp
-    src/formats/wad_lz.cpp
 )
 target_include_directories(rac2_formats PUBLIC src)
-target_link_libraries(rac2_formats PUBLIC rac2_platform)
+target_link_libraries(rac2_formats PUBLIC rac2_platform rac::formats)
 
 # ---- runtime/: the PS2 hardware layer only, no game logic ----
+# (what the engine's memory asks of the game: a library of its own, after the engine's in the link)
+add_library(rac2_ee_hooks STATIC runtime/kernel/ee_hooks.cpp)
+target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
-    runtime/kernel/ee_memory.cpp
     runtime/kernel/disc.cpp
-    runtime/ipu/movie_hw.cpp
+    runtime/kernel/languages.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
-    runtime/ee/ee_interpreter.cpp
-    runtime/ee/ee_thread.cpp
-    runtime/ee/ee_timer.cpp
-    runtime/vu/vu_interpreter.cpp
-    runtime/vu/vif_unpack.cpp
-    runtime/vu/vu_xgkick.cpp
-    runtime/vu/vu0.cpp
-    runtime/vu/vu1.cpp
-    runtime/gs/gs_state.cpp
     runtime/gs/gs_emu.cpp
     runtime/mrp/tie_mrp.cpp
     runtime/mrp/asset_check.cpp
@@ -109,30 +186,10 @@ add_library(rac2_runtime STATIC
     runtime/mrp/fx_native.cpp
     runtime/mrp/chain_2d.cpp
     runtime/mrp/d2_native.cpp
-    runtime/gs/gs_raster.cpp
-    runtime/sif/sif_rpc.cpp
-    runtime/iop/snd989_iop.cpp
-    runtime/iop/snd989_stream.cpp
-    runtime/iop/iop_ram.cpp
     runtime/iop/stash_iop.cpp
 )
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(rac2_runtime PUBLIC rac2_platform rac2_profiler rac2_formats glm_headers sse2neon_headers opengoal_989snd)
-
-# FFmpeg's libavcodec: the movies' MPEG-2 video (runtime/ipu/movie_hw). Without it (RAC2_MOVIES=OFF) the movies are skipped.
-option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
-if(RAC2_MOVIES)
-    find_path(AVCODEC_INCLUDE_DIR libavcodec/avcodec.h)
-    find_library(AVCODEC_LIBRARY avcodec)
-    find_library(AVUTIL_LIBRARY avutil)
-    if(NOT AVCODEC_INCLUDE_DIR OR NOT AVCODEC_LIBRARY OR NOT AVUTIL_LIBRARY)
-        message(FATAL_ERROR "rac2: FFmpeg's libavcodec not found (the movies): install it (brew install ffmpeg; "
-                            "apt install libavcodec-dev), or configure with -DRAC2_MOVIES=OFF to skip the movies")
-    endif()
-    target_include_directories(rac2_runtime SYSTEM PRIVATE ${AVCODEC_INCLUDE_DIR})
-    target_link_libraries(rac2_runtime PUBLIC ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
-    target_compile_definitions(rac2_runtime PRIVATE RAC2_HAVE_AVCODEC)
-endif()
+target_link_libraries(rac2_runtime PUBLIC rac2_platform rac::ps2 rac2_profiler rac2_formats glm_headers sse2neon_headers rac::sound)
 
 # ---- the tools of the setup: identify and extract the disc ----
 add_executable(rac2-extract src/setup/extract_main.cpp)
@@ -187,8 +244,13 @@ endif()
 add_library(rac2_render STATIC src/render/backend.cpp)
 target_include_directories(rac2_render PUBLIC src)
 target_link_libraries(rac2_render PUBLIC SDL3::SDL3 rac2_profiler PRIVATE imgui)
+# (GpuPicture: the engine's GS core's, rac::gs_gpu)
+target_include_directories(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INTERFACE_COMPILE_DEFINITIONS>)
 if(RAC2_VULKAN)
-    rac2_add_spirv(rac2_render_shaders SOURCES
+    # (the MRP's occlusion: the engine's bodies, rac/look/glsl.h, as files on glslc's include path -- docs/mrp-ao.md)
+    rac_engine_look_glsl(RAC2_LOOK_GLSL)
+    rac2_add_spirv(rac2_render_shaders INCLUDES ${RAC2_LOOK_GLSL} SOURCES
         src/render/vk/shaders/triangle.vert
         src/render/vk/shaders/triangle.frag
         src/render/vk/shaders/picture.vert
@@ -209,9 +271,17 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/mrp_gsz.vert
         src/render/vk/shaders/mrp_tfrag.comp
         src/render/vk/shaders/mrp_ao.vert
+        src/render/vk/shaders/mrp_ao_modes.frag
         src/render/vk/shaders/mrp_mxao_pyr.frag
         src/render/vk/shaders/mrp_mxao.frag
         src/render/vk/shaders/mrp_ao_blur.frag
+        NOPAL_SOURCES
+        src/render/vk/shaders/gs.frag
+        src/render/vk/shaders/gs_early.frag
+        src/render/vk/shaders/gs_simple.frag
+        src/render/vk/shaders/gs_simple_early.frag
+        src/render/vk/shaders/gs_fetch.frag
+        src/render/vk/shaders/gs_dst.frag
     )
     target_sources(rac2_render PRIVATE src/render/vk/vk_renderer.cpp)
     target_link_libraries(rac2_render PRIVATE Vulkan::Vulkan rac2_render_shaders)
@@ -227,14 +297,15 @@ endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
 add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp src/host/controls.cpp)
-target_link_libraries(rac2-native PRIVATE rac2_render rac2_platform rac2_profiler imgui SDL3::SDL3)
+target_link_libraries(rac2-native PRIVATE rac2_render rac2_runtime rac2_platform rac2_profiler imgui SDL3::SDL3 rac::pad rac::ui rac::control)  # (rac2_runtime: the languages, settings.cpp)
 # the controls' checks (no game data, no devices: tests/host/controls_tests.cpp)
 add_executable(rac2-controls-tests tests/host/controls_tests.cpp src/host/controls.cpp)
 target_include_directories(rac2-controls-tests PRIVATE src)
-target_link_libraries(rac2-controls-tests PRIVATE rac2_platform SDL3::SDL3)
+target_link_libraries(rac2-controls-tests PRIVATE rac2_platform SDL3::SDL3 rac::control)
 # the debug tools (src/_devtools/README.md: openly invented, ImGui; RAC2_DEVTOOLS=OFF leaves them out)
 if(RAC2_DEVTOOLS)
-    target_sources(rac2-native PRIVATE src/_devtools/dev_menu.cpp src/_devtools/dev_profiler.cpp)
+    target_sources(rac2-native PRIVATE src/_devtools/dev_menu.cpp)
+    target_link_libraries(rac2-native PRIVATE rac::profiler_view)
     target_compile_definitions(rac2-native PRIVATE RAC2_DEVTOOLS=1)
 endif()
 if(WIN32)
@@ -249,6 +320,23 @@ if(WIN32)
 endif()
 
 # ==== The static recompiler's run time (ADR 1) and the generated code ====
+# Ship the actual font in both executables. No runtime files or Python required.
+set(OOZLA_TTF "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Oozla-Regular.ttf")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OOZLA_TTF}")
+file(READ "${OOZLA_TTF}" OOZLA_BYTES HEX)
+string(REGEX REPLACE "(..)" "0x\\1," OOZLA_BYTES "${OOZLA_BYTES}")
+configure_file(fonts/oozla_data.h.in oozla_data.h @ONLY)
+unset(OOZLA_BYTES)
+set(BUTTON_STRIP "${CMAKE_CURRENT_SOURCE_DIR}/icons/playstation.abgr")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BUTTON_STRIP}")
+file(READ "${BUTTON_STRIP}" BUTTON_BYTES HEX)
+string(REGEX REPLACE "(........)" "0x\\1," BUTTON_BYTES "${BUTTON_BYTES}")
+configure_file(icons/playstation_data.h.in playstation_data.h @ONLY)
+unset(BUTTON_BYTES)
+add_library(rac2_font STATIC runtime/recomp/rc_font.cpp runtime/recomp/rc_icons.cpp)
+target_include_directories(rac2_font PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(rac2_font SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+target_link_libraries(rac2_font PRIVATE rac::gs)
 add_library(rac2_recomp STATIC
     runtime/recomp/rc_runtime.cpp
     runtime/recomp/rc_kernel.cpp
@@ -258,6 +346,12 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_mc.cpp
     runtime/recomp/rc_game.cpp
     runtime/recomp/rc_menu.cpp
+    runtime/recomp/rc_menu_list.cpp
+    runtime/recomp/rc_menu_screen.cpp
+    runtime/recomp/rc_menu_content.cpp
+    runtime/recomp/rc_menu_pointer.cpp
+    runtime/recomp/rc_vendor.cpp
+    runtime/recomp/rc_rings.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
@@ -265,7 +359,10 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_oracle.cpp
     runtime/recomp/rc_port_check.cpp
 )
-target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats)
+target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui rac2_font)
+add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
+target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
+
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
 target_compile_options(rac2-mmi-tests PRIVATE -O1)  # (the generated code's)
@@ -274,6 +371,39 @@ target_compile_options(rac2-mmi-tests PRIVATE -O1)  # (the generated code's)
 #   python3 tools/recomp/recomp.py <iso> ${CMAKE_BINARY_DIR}/gen [images...]   then re-run cmake
 set(RAC2_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH "the recompiler's output")
 if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
+    # (made from these tools? recomp.py's sources_hash. Code from older ones builds too, but without the hooks added since)
+    option(RAC2_GEN_ANY "accept generated code made from other tools/recomp sources" OFF)
+    # (sources.txt: "<sha1> <path>" a line, each file the translation was made from; recomp.py's sources_list)
+    set(RAC2_GEN_STALE "")
+    if(EXISTS "${RAC2_GEN_DIR}/sources.txt")
+        file(STRINGS "${RAC2_GEN_DIR}/sources.txt" RAC2_GEN_LINES)
+    else()
+        set(RAC2_GEN_LINES "")
+        set(RAC2_GEN_STALE "no sources.txt")
+    endif()
+    foreach(line IN LISTS RAC2_GEN_LINES)
+        if(NOT line MATCHES "^([0-9a-f]+) (.+)$")
+            set(RAC2_GEN_STALE "sources.txt of an older recomp.py")
+            break()
+        endif()
+        set(sum "${CMAKE_MATCH_1}")
+        set(path "${CMAKE_MATCH_2}")
+        if(NOT EXISTS "${CMAKE_SOURCE_DIR}/${path}")
+            set(RAC2_GEN_STALE "${path} is gone")
+            break()
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${path}")
+        file(SHA1 "${CMAKE_SOURCE_DIR}/${path}" now)
+        if(NOT now STREQUAL sum)
+            set(RAC2_GEN_STALE "${path} changed")
+            break()
+        endif()
+    endforeach()
+    if(RAC2_GEN_STALE AND NOT RAC2_GEN_ANY)
+        message(FATAL_ERROR "The generated code in ${RAC2_GEN_DIR} was made from other recompiler sources (${RAC2_GEN_STALE}): "
+                            "some options would do nothing. Make it again (python3 tools/setup.py, or tools/recomp/recomp.py), "
+                            "or pass -DRAC2_GEN_ANY=ON.")
+    endif()
     file(GLOB_RECURSE RAC2_GEN_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/*.cpp")
     add_library(rac2_gen STATIC ${RAC2_GEN_SOURCES})
     target_link_libraries(rac2_gen PUBLIC rac2_recomp)
@@ -285,9 +415,28 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/libc.cpp src/game/vec_math.cpp src/game/vu1_tie.cpp src/game/vu1_shrub.cpp src/game/vu1_particles.cpp src/game/vu1_mrp.cpp src/game/vu1_moby.cpp src/game/vu1_tfrag.cpp src/game/moby_skin.cpp src/game/dma_send.cpp src/game/image_table.cpp src/game/render_frame.cpp src/game/render_view.cpp src/game/moby_pass.cpp src/game/moby_draw.cpp src/game/moby_lod.cpp src/game/world_lod.cpp src/game/moby_scene.cpp src/game/moby_joints.cpp src/game/moby_native.cpp src/game/world_shrub.cpp src/game/world_tfrag.cpp src/game/world_tie.cpp src/game/collision.cpp src/game/update_vu0.cpp src/game/update_mobys.cpp src/game/update_pose.cpp src/game/update_joints.cpp src/game/collision_native.cpp src/game/vu0_helpers.cpp src/game/world_tie_light.cpp src/game/draw_vu0.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp)
     target_include_directories(rac2_game PUBLIC src)
-    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats)
+    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control PRIVATE rac::math rac::collision rac::moby rac::anim)
+    if(EXISTS "${RAC2_GEN_DIR}/fold/select.cpp")  # (the levels' functions folded: engine/tools/codegen/fold_images.py)
+        target_compile_definitions(rac2_game PRIVATE RAC2_FOLDED=1)
+    endif()
+    if(TARGET rac::scene)  # (the world handed to the engine's native renderer: src/native/world_adapter.h)
+        target_sources(rac2_game PRIVATE src/native/world_adapter.cpp)
+        target_compile_definitions(rac2_game PRIVATE RAC2_HAS_NATIVE_WORLD=1)
+        target_link_libraries(rac2_game PRIVATE rac::scene)
+        # (drawn by it too, inside the GS's picture: with the engine's module of the games' levels)
+        if(RAC2_VULKAN AND TARGET rac::level)
+            find_program(RAC2_GLSLC glslc REQUIRED)
+            rac_engine_scene_shaders(${RAC2_GLSLC})
+            add_library(rac2_native_world STATIC src/native/world_draw.cpp)
+            target_include_directories(rac2_native_world PUBLIC src)
+            target_compile_definitions(rac2_native_world PUBLIC RAC2_HAS_NATIVE_DRAW=1)
+            target_link_libraries(rac2_native_world PUBLIC rac::level rac::gs_gpu PRIVATE rac::scene_shaders)
+            target_sources(rac2_game PRIVATE src/native/level_adapter.cpp)
+            target_link_libraries(rac2_game PRIVATE rac2_native_world)
+        endif()
+    endif()
     add_executable(rac2-boot src/host/boot_main.cpp)
     target_link_libraries(rac2-boot PRIVATE rac2_game)
     # (Options > PC Controls, RAC2_GRAPHICS_PAGE: the page with no devices)
@@ -295,12 +444,25 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     target_link_libraries(rac2-boot PRIVATE SDL3::SDL3)
     # the windowed game
     # the GS on the GPU (src/render/gs_renderer.h)
-    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp src/render/gs/gs_core.cpp)
+    add_library(rac2_render_gs STATIC src/render/gs_factory.cpp)
     target_include_directories(rac2_render_gs PUBLIC src)
-    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler)
+    target_link_libraries(rac2_render_gs PUBLIC rac2_runtime rac2_profiler rac::gs_gpu)  # (the GS core: the engine's)
+    if(TARGET rac2_native_world)  # (its scenes: src/native/world_draw.h)
+        target_link_libraries(rac2_render_gs PRIVATE rac2_native_world)
+    endif()
     if(RAC2_VULKAN)  # (the GS's Vulkan device)
         target_sources(rac2_render_gs PRIVATE src/render/vk/vk_gs_device.cpp src/render/vk/vk_tfrag.cpp src/render/vk/vk_headless.cpp)
         target_link_libraries(rac2_render_gs PRIVATE Vulkan::Vulkan rac2_render_shaders)
+        # (the facade device, RAC2_GS_DEVICE=facade: its shaders built from rac2's GS shaders, rac-engine's FacadeShaders.cmake)
+        # (vk_gs_facade.cpp a library of its own: the facade's shader files have the names of rac2's)
+        rac_gs_gpu_facade_shaders(rac2_gs_facade_shaders SHADERS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/render/vk/shaders)
+        add_library(rac2_gs_facade STATIC src/render/vk/vk_gs_facade.cpp)
+        target_include_directories(rac2_gs_facade PRIVATE src)
+        if(TARGET rac2_native_world)
+            target_link_libraries(rac2_gs_facade PRIVATE rac2_native_world)
+        endif()
+        target_link_libraries(rac2_gs_facade PRIVATE rac::gs_gpu rac::vk_gpu_device rac2_gs_facade_shaders Vulkan::Vulkan)
+        target_link_libraries(rac2_render_gs PRIVATE rac2_gs_facade)
     endif()
     target_link_libraries(rac2-native PRIVATE rac2_game rac2_render_gs)
     target_sources(rac2-native PRIVATE src/host/controls_menu.cpp)  # (Options > PC Controls)

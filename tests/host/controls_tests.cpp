@@ -1,6 +1,7 @@
 // Checks of the PC controls (src/host/controls.{h,cpp}) with no devices: Key sensitivity's stick maths (100 % the bytes
 // of the controls before the setting), its file lines, and which gamepad is the one used (follow_pad).
 #include "host/controls.h"
+#include <rac/control/remap.h>
 
 #include <SDL3/SDL_scancode.h>
 
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cfenv>
 #include <random>
+#include <tuple>
 
 using namespace rac2::host::controls;
 
@@ -52,6 +54,25 @@ HostState keys(std::initializer_list<int> codes) {
 int main() {
     Bindings b = default_bindings();
     CHECK(b.key_sensitivity[kStickLeft] == 1.0f && b.key_sensitivity[kStickRight] == 1.0f);
+
+    // Default navigation must reach the same PS2 button from either device.
+    for (auto [key, pad, button] : {
+             std::tuple{SDL_SCANCODE_UP, kPadDpadUp, PadControl::kUp},
+             std::tuple{SDL_SCANCODE_DOWN, kPadDpadDown, PadControl::kDown},
+             std::tuple{SDL_SCANCODE_LEFT, kPadDpadLeft, PadControl::kLeft},
+             std::tuple{SDL_SCANCODE_RIGHT, kPadDpadRight, PadControl::kRight},
+             std::tuple{SDL_SCANCODE_SPACE, kPadSouth, PadControl::kCross},
+             std::tuple{SDL_SCANCODE_E, kPadNorth, PadControl::kTriangle},
+             std::tuple{SDL_SCANCODE_Q, kPadLeftShoulder, PadControl::kL1},
+             std::tuple{SDL_SCANCODE_LSHIFT, kPadRightShoulder, PadControl::kR1},
+             std::tuple{SDL_SCANCODE_ESCAPE, kPadStart, PadControl::kStart}}) {
+        HostState keyboard{}, controller{};
+        keyboard.keys[key] = true;
+        controller.pad_present = true;
+        controller.pad_buttons[pad] = true;
+        CHECK(compute(b, keyboard).held == control_info(button).bit);
+        CHECK(compute(b, controller).held == control_info(button).bit);
+    }
 
     // --- 100 %: the bytes of before, over random keys, pad sticks, mouse and settings ---
     {
@@ -153,6 +174,116 @@ int main() {
         CHECK(t.find("key_sensitivity_right_stick = 1.10\n") != std::string::npos);
     }
 
+    // --- the mouse wheel: a notch is a press, held long enough for the game's reads whatever the host's frame ---
+    {
+        HostInput in;
+        CHECK(input_from_string("mouse:wheelup", in) && in.kind == InputKind::kMouseWheel && in.sign == 1 && input_to_string(in) == "mouse:wheelup");
+        CHECK(input_from_string("mouse:wheeldown", in) && in.sign == -1 && input_to_string(in) == "mouse:wheeldown");
+        CHECK(!input_from_string("mouse:+wheelup", in));
+        const double frames[] = {1000.0 / 240.0, 1000.0 / 60.0, 1000.0 / 30.0, 100.0};
+        for (const double dt : frames) {
+            WheelPulse w;
+            w.scroll(10.0);  // (a fast scroll: kMaxQueued presses)
+            int presses = 0;
+            double held = 0.0, gap = 0.0, shortest = 1e9;
+            bool was = false;
+            for (int i = 0; i < 400; ++i) {
+                HostState s;
+                w.frame(s, dt);
+                CHECK(!s.wheel_down);
+                if (s.wheel_up && !was) {
+                    ++presses;
+                    if (presses > 1) shortest = std::min(shortest, gap);
+                    held = 0.0;
+                }
+                if (!s.wheel_up && was) {
+                    shortest = std::min(shortest, held);
+                    gap = 0.0;
+                }
+                (s.wheel_up ? held : gap) += dt;
+                was = s.wheel_up;
+            }
+            CHECK(presses == WheelPulse::kMaxQueued && !was);
+            CHECK(shortest >= 1000.0 / 30.0);  // (a game frame at 30 a second)
+        }
+        WheelPulse w;
+        HostState s;
+        w.scroll(0.5);
+        w.frame(s, 16.0);
+        CHECK(!s.wheel_up);
+        w.scroll(0.5);  // (two halves: a notch)
+        w.frame(s, 16.0);
+        CHECK(s.wheel_up && any_held(s));
+        w.scroll(3.0);
+        w.scroll(-1.0);  // (turned back: those waiting dropped)
+        int up = 0, down = 0;
+        bool u = true, d = false;
+        for (int i = 0; i < 50; ++i) {
+            w.frame(s, 16.0);
+            up += s.wheel_up && !u;
+            down += s.wheel_down && !d;
+            u = s.wheel_up;
+            d = s.wheel_down;
+        }
+        CHECK(up == 0 && down == 1);
+        // the page: a notch bound to a button, then pressing it
+        Bindings c = default_bindings();
+        Remapper r;
+        HostState none, notch;
+        notch.wheel_down = true;
+        r.begin(7, Device::kKeyboardMouse);  // R2
+        r.frame(c, none, 16.0);
+        r.frame(c, notch, 16.0);
+        CHECK(r.take_result(nullptr) == Remapper::Result::kDone);
+        CHECK((compute(c, notch).held & control_info(PadControl::kR2).bit) != 0);
+        CHECK((compute(c, none).held & control_info(PadControl::kR2).bit) == 0);
+        CHECK(row_label(c, 7, Device::kKeyboardMouse, PadStyle::kGeneric) == "Wheel Down");
+        CHECK((compute(bindings_from_text(bindings_to_text(c)), notch).held & control_info(PadControl::kR2).bit) != 0);
+    }
+
+    // --- the PC's actions: the wheel's by default, also with a file from before them, unless it had given the wheel to something ---
+    {
+        HostState down, up;
+        down.wheel_down = true, up.wheel_up = true;
+        const Bindings d = default_bindings();
+        CHECK(compute(d, down).next_weapon && !compute(d, down).prev_weapon && compute(d, down).held == 0);
+        CHECK(compute(d, up).prev_weapon && !compute(d, up).next_weapon);
+        const Bindings old = bindings_from_text("cross = key:space, pad:a\nr2 = mouse:wheeldown\n");
+        CHECK(!compute(old, down).next_weapon && (compute(old, down).held & control_info(PadControl::kR2).bit) != 0);
+        CHECK(compute(old, up).prev_weapon);
+        const Bindings none = bindings_from_text("next_weapon =\nprevious_weapon =\n");
+        CHECK(!compute(none, down).next_weapon && !compute(none, up).prev_weapon);
+        CHECK(compute(bindings_from_text(bindings_to_text(d)), down).next_weapon);
+        CHECK(std::string(remap_row(15).name) == "Next Weapon" && row_label(d, 16, Device::kKeyboardMouse, PadStyle::kGeneric) == "Wheel Up");
+        // the Lock-On key: L2 and R2 at once (#30); an older file keeps it, less an input the player gave to something else
+        HostState g;
+        g.keys[SDL_SCANCODE_G] = true;
+        const auto both = control_info(PadControl::kL2).bit | control_info(PadControl::kR2).bit;
+        CHECK((compute(d, g).held & both) == both && std::string(remap_row(17).name) == "Lock-On (L2 + R2)");
+        CHECK((compute(bindings_from_text("cross = key:space\n"), g).held & both) == both);
+        CHECK((compute(bindings_from_text("cross = key:g\n"), g).held & both) == 0);
+
+        // A dormant shortcut must never become an aim + fire macro.
+        namespace rc = rac::control;
+        HostState thumb;
+        thumb.mouse_buttons[kMouseX2] = true;
+        for (const auto& shortcut : {g, thumb}) {
+            CHECK((compute(d, shortcut, false, rc::Style::kThirdPerson).held & both) == both);
+            CHECK((compute(d, shortcut, true, rc::Style::kModern).held & both) == 0);
+        }
+        const auto triggers = compute(d, keys({SDL_SCANCODE_Z, SDL_SCANCODE_C}), false, rc::Style::kModern).held;
+        CHECK((triggers & both) == both);
+        rc::Settings settings;
+        settings.style = rc::Style::kModern;
+        for (bool fire : {false, true}) {
+            settings.trigger_fire = fire;
+            const auto mapped = rc::remap(triggers, true, settings);
+            CHECK(mapped.aim && (mapped.held & both) == 0);
+            CHECK(((mapped.held & rc::ps2::kCircle) != 0) == fire);
+        }
+        CHECK(rc::remap(triggers, false, settings).held == triggers);
+    }
+
     // --- the gamepad used: the last that started being held ---
     CHECK(follow_pad(-1, {}, {}) == -1);
     CHECK(follow_pad(-1, {}, {false}) == 0);                       // (one pad: it)
@@ -164,6 +295,32 @@ int main() {
     CHECK(follow_pad(0, {false, false, false}, {false, true, true}) == 2);  // two at once: the last
     CHECK(follow_pad(2, {true}, {true, false, false}) == 2);        // (indices past the old frame's: not held before)
 
+    // the Direct mouse: the movement bound to the right stick as angles, the stick left to the others
+    {
+        Bindings b = default_bindings();
+        HostState s;
+        s.mouse_dx = s.mouse_px = 10.0f;
+        s.mouse_dy = s.mouse_py = -4.0f;
+        const PadOutput d = compute(b, s, true), k = compute(b, s, false);
+        CHECK(near(d.look_x, 0.025f) && near(d.look_y, -0.01f) && d.rx == 0.0f && d.ry == 0.0f);
+        CHECK(k.look_x == 0.0f && k.look_y == 0.0f && k.rx > 0.0f && k.ry < 0.0f);
+        b.invert_look_y = true;
+        b.mouse_sensitivity = 2.0f;
+        CHECK(near(compute(b, s, true).look_y, 0.02f) && near(compute(b, s, true).look_x, 0.05f));
+        s.keys[SDL_SCANCODE_L] = true;
+        CHECK(compute(b, s, true).rx > 0.9f);
+        b.mouse_direct = false;
+        CHECK(!bindings_from_text(bindings_to_text(b)).mouse_direct && bindings_from_text("").mouse_direct);
+    }
+    // Mouse in Menus: On unless the file says, kept, On again with the keyboard and mouse's defaults
+    {
+        Bindings b = bindings_from_text("menu_mouse = 0\n");
+        CHECK(bindings_from_text("").menu_mouse && !b.menu_mouse && !bindings_from_text(bindings_to_text(b)).menu_mouse);
+        reset_device(b, Device::kPad);
+        CHECK(!b.menu_mouse);
+        reset_device(b, Device::kKeyboardMouse);
+        CHECK(b.menu_mouse);
+    }
     std::printf(g_fail == 0 ? "controls tests: ok\n" : "controls tests: %d failed\n", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

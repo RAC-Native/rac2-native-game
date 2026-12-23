@@ -109,37 +109,35 @@ uint ftoi(uint u, float scale) {
     if ((r & 0x7f800000u) >= 0x4f000000u) return (r & 0x80000000u) != 0u ? 0x80000000u : 0x7fffffffu;
     return uint(int(f));
 }
-// 1 / w and a / b correctly rounded (operands, b not 0): the estimate and its neighbours, the least residual
-float recip(float w) {
-    precise float r = 1.0 / w;
-    precise float best = r;
-    precise float e0 = abs(fma(-w, r, 1.0));
-    uint rb = floatBitsToUint(r);
-    for (int k = -1; k <= 1; k += 2) {
-        precise float c = uintBitsToFloat(uint(int(rb) + k));
-        precise float e = abs(fma(-w, c, 1.0));
-        if (e < e0) {
-            e0 = e;
-            best = c;
-        }
-    }
-    return best;
+// Quotients and products exactly rounded, from integers (the same in mrp_tfrag.comp and tie_main.glsl). Not from the FMA's residual: GLSL's fma need
+// not be fused, and on RADV (Mesa 26.2, the Radeon 890M) the tfrags' Q came out a unit off the reference's; the mantissas' exact
+// product is the same on every device. The operands normal or zero.
+
+// the magnitudes' mantissa product against n's: q d <= n (q within a few units of n / d; `half_up`: q half a unit up)
+bool prod_le(uint q, uint d, uint n, bool half_up) {
+    uint hi, lo, mq = ((q & 0x7fffffu) | 0x800000u) << 1 | (half_up ? 1u : 0u);
+    umulExtended(mq, (d & 0x7fffffu) | 0x800000u, hi, lo);
+    int k = int((n >> 23) & 0xffu) - int((q >> 23) & 0xffu) - int((d >> 23) & 0xffu) + 151;  // (n's mantissa x 2^k: 23 .. 26)
+    uint mn = (n & 0x7fffffu) | 0x800000u;
+    uint nhi = mn >> (32 - k), nlo = mn << k;
+    return hi < nhi || (hi == nhi && lo <= nlo);
 }
+// |a| / |b| toward zero, from the device's quotient; `near`: to nearest (a result out of the normal range: the device's)
+uint quot_bits(float a, float b, bool near) {
+    uint ua = floatBitsToUint(a) & 0x7fffffffu, ub = floatBitsToUint(b) & 0x7fffffffu;
+    precise float r = uintBitsToFloat(ua) / uintBitsToFloat(ub);
+    uint q = floatBitsToUint(r);
+    if (ua == 0u || q < 0x01000000u || q >= 0x7f000000u) return q;
+    for (int i = 0; i < 4 && !prod_le(q, ub, ua, false); ++i) --q;
+    for (int i = 0; i < 4 && prod_le(q + 1u, ub, ua, false); ++i) ++q;
+    if (near && prod_le(q, ub, ua, true)) ++q;
+    return q;
+}
+// a / b to nearest (b not 0)
 float quot(float a, float b) {
-    precise float r = a * recip(b);
-    precise float best = r;
-    precise float e0 = abs(fma(-b, r, a));
-    uint rb = floatBitsToUint(r);
-    for (int k = -1; k <= 1; k += 2) {
-        precise float c = uintBitsToFloat(uint(int(rb) + k));
-        precise float e = abs(fma(-b, c, a));
-        if (e < e0) {
-            e0 = e;
-            best = c;
-        }
-    }
-    return best;
+    return uintBitsToFloat(quot_bits(a, b, true) | ((floatBitsToUint(a) ^ floatBitsToUint(b)) & 0x80000000u));
 }
+float recip(float w) { return quot(1.0, w); }
 bool neg(uint u) { return (u & 0x80000000u) != 0u; }
 
 // MULAw T, vf0w; MADDAx R0, p.x; MADDAy R1, p.y; MADDz R2, p.z (rows at r0)

@@ -2,6 +2,7 @@
 
 * `core`: the boot ELF's resident code (`core.text`) with its data (`core.*`), always in memory.
 * `front`: the boot ELF's own overlay (the front end), loaded at boot.
+* `front2`: the front end again, linked at other addresses: loaded from G/MISC.WAD when a level quits to the menu.
 * `levelNN`: each level WAD's code overlay, loaded over the front end's place.
 
 An overlay image is analysed together with `core` (its code calls the resident code and the data
@@ -81,6 +82,12 @@ def load(iso_path, names):
             segs.sort(key=lambda s: s.addr)
             out.append(Image("front", 0x26EDE8, segs, core))
             fixes.apply(out[-1])
+        elif name == "front2":
+            ent, osecs = rac2disc.ratchet_exe(rac2disc.menu_overlay(iso))
+            segs = [Segment(rac2disc.SECTION_NAMES.get(k, str(k)), dest, data, k == OVERLAY_TEXT_SECTION)
+                    for k, (dest, typ, data) in enumerate(osecs) if typ != 8]
+            out.append(Image("front2", ent, segs, core))
+            fixes.apply(out[-1])
         elif name.startswith("level"):
             i = int(name[5:])
             _, ovl = rac2disc.level_overlay(iso, i)
@@ -95,4 +102,4 @@ def load(iso_path, names):
 
 
 def all_names():
-    return ["core", "front"] + ["level%02d" % i for i in range(27)]
+    return ["core", "front"] + ["level%02d" % i for i in range(27)] + ["front2"]

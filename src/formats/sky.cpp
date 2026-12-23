@@ -47,10 +47,7 @@ bool decode_sky(const LevelCore& core, Sky& out, std::string& error) {
         Texture t;
         t.width = static_cast<std::uint16_t>(w);
         t.height = static_cast<std::uint16_t>(h);
-        for (std::uint32_t i = 0; i < 256; ++i) {
-            const std::uint32_t j = (i & 0xe7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1);
-            std::memcpy(&t.palette[i], b.data() + pal + 4 * j, 4);
-        }
+        std::memcpy(t.palette.data(), b.data() + pal, 1024);
         t.mips.emplace_back(b.begin() + static_cast<std::ptrdiff_t>(tx), b.begin() + static_cast<std::ptrdiff_t>(tx + w * h));
         out.textures.push_back(std::move(t));
     }
@@ -120,7 +117,7 @@ bool write_sky(const std::string& path, const Sky& sky, std::string& error) {
     for (const Texture& t : sky.textures) {
         put(&t.width, 2);
         put(&t.height, 2);
-        put(t.palette.data(), 1024);
+        put(palette_reordered(t.palette).data(), 1024);
         put(t.mips[0].data(), t.mips[0].size());
     }
     u32(static_cast<std::uint32_t>(sky.shells.size()));
@@ -191,6 +188,7 @@ bool read_sky(const std::string& path, Sky& sky, std::string& error) {
         get(&t.width, 2);
         get(&t.height, 2);
         get(t.palette.data(), 1024);
+        t.palette = palette_reordered(t.palette);
         std::vector<std::uint8_t> px(static_cast<std::size_t>(t.width) * t.height);
         get(px.data(), px.size());
         t.mips.push_back(std::move(px));

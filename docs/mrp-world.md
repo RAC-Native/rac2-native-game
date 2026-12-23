@@ -69,7 +69,14 @@ frame is drawn), and the depth already 1 / w (docs/mrp-frame.md).
   (`vu1::Vu1`, `vif1_command`) that only the world's programs run on, its records drawn with the class's state. What must be
   shown first: that VU1's and the GS's state after the world (micro memory, the program word gp+0x30ac, the GS's registers) is
   not read by what follows.
-- **The groups made on the CPU** (a texture copied from a target, AFAIL with coverage, no room): still the GS's positions.
+- **The groups made on the CPU** (a texture copied from a target, AFAIL with coverage, no room): still the GS's positions, but
+  clipped as the GPU clips the others (`tie_triangles`, `runtime/mrp/tie_mrp.cpp`: at w = 0.125 and at the GS window's sides).
+  Before 13 December they were divided as they were: a vertex behind the camera landed anywhere and the 16 bits wrapped, a
+  triangle across the whole screen. "No room" is not rare: the templates' buffer (64 MB, every template drawn since it was last
+  emptied) fills once in level 4's tour. The records of the game's clipping chain also get the GS's Z, which their rows do not
+  have (z = w - 2): with it the drawing took them for another projection's and put them at the far plane. Forced with
+  `RAC2_MRP_TIE_TPL_MB=1` on levels 1, 4 and 7 (Radeon 890M), pixels more than 32 / 255 off the normal run's: 736,593 to 22,
+  1,386,301 to 519 and 991,184 to 4,371 in the worst picture of each.
 - **The moby chunks** keep their own path (docs/mrp-frame.md, "The mobys drawn natively").
 
 ## How it was checked
@@ -450,7 +457,7 @@ group's vertex references for each instance in turn -- its record in `tie_inst`,
 and takes a batch apart into its instances wherever one instance's own path is needed (drawn on the CPU, a texture inside its
 target, the coverage checks, the vertex check). So the order changes within a batch only: a template's groups each for every
 instance, where the PS2 drew every group of one instance, then the next. `RAC2_MRP_TIE_BATCH=0` draws each record as before; the
-world's state check and `RAC2_DUAL` turn it off (they read each primitive).
+world's state check turns it off (it reads each primitive; `RAC2_DUAL` did too, until the engine's GS).
 
 A first try took the batch's mip levels together (one primitive per group): the uploaded levels' base moved, the texels 1 .. 2 off on
 every tie (21 % of the pixels on level 1). A second reused the primitive the sink had taken: blurred textures, foliage missing.
@@ -519,7 +526,7 @@ places of the data; the game's thread copies a tag's packed data (V4-16 / V3-16 
 
 `RAC2_MRP_WALK_FAST=1`: bit 1 only; `0`: as before.
 
-### The lighting's VU0 program native (`src/game/world_tie_light.cpp`)
+### The lighting's VU0 program native (`src/game/ovl/world_tie_light.cpp`)
 
 `world_tie_lighting` (the ties' lighting lists) calls VU0's micro 0x058 and 0x084 for four instances each, in a software-pipelined
 loop, and 0x0b0 for the last one. 0x058 and 0x084 ran on the generated program's fast form with its cycle-by-cycle pipeline; 0x0b0 has no fast entry and its
@@ -682,7 +689,7 @@ VU1 stage from its own class part:
   program's REF (V4-8 at 0x01e), as its key is made (`Stage::kTieLearn`, a few tries a key);
 - the VU1 stage replays it on a copy of that copy: the unpacks, start 0x004 (an E-bit NOP behind a jump out of the port's range: its
   VIF part only -- the generated port's resolver would look in VU1's own micro memory, which holds another program then), the class
-  start 0x006 / 0x008 (chain a's program's generated port); then the instance draw's first steps (`vu1_tie_learn`, src/game/vu1_tie.cpp:
+  start 0x006 / 0x008 (chain a's program's generated port); then the instance draw's first steps (`vu1_tie_learn`, src/game/render/vu1_tie.cpp:
   the output buffers swapped, the end markers moved, the lists walked, the template built and interned as `vu1_tie_instance` does),
   nothing drawn. The template is known under the walk's key from then on (`world_direct_learn`), and the next frames take the block
   whole as any chain b block of a known class: its rows turned to the GS's by chain b's viewport, the GPU clipping it.
@@ -729,6 +736,22 @@ to the plain program instead of the clipping one, and the ties' also when list b
 (5d7149b, "32:9 tie/tfrag culling": at 32:9 list b filled and ties at the sides vanished). The GPU clips them at the view's sides
 and the MRP's near plane, so they are drawn whole. `RAC2_MRP_WORLD_SIDES=0` (testing) puts the original's choice back; the
 checker then matches.
+
+**The engine-drawn ties sway as the original's** (2026-12-18): the ties' cull copies the wind to the scratchpad (0x3e00 the lean,
+the flutter, where the gusts lean; 0x3e10 how much of it comes and goes, the reach squared and its inverse, what the stiff take;
+0x3e20 the clock) and sways the classes whose flags ask (0x3618b0); `native::wind_seen` reads the same words as rac::scene::Wind
+for the frame (`src/native/world_draw.cpp`). The cull's sine table (0x3d00) is the negative one, so the flutter goes in turned;
+every instance's phase is 0 (the cull's a3 >> 9). Level 7 at 1280x720, the ties alone against the reference: at vsync 3600 31,244
+pixels differed (Grelbin's trees a few pixels apart), 12,340 now; levels 1 and 4 the same as before. Left: a strip of 3 columns
+at the left edge, in every level and frame, only while the engine draws the ties (not with RAC2_NATIVE_WORLD_KINDS=0).
+
+**Since 2026-12-17 the ties take the original's choice** (Anya's 2055218, rac2 #26): a tie whose box crosses any side goes
+to list b and its clipping program again; only list b full (64) still sends it to the plain program. The side-only shortcut below
+was the "world tearing" near the camera of #26 (on Anya's RTX 3060 at 4:3; not reproduced here). Checked: levels 1, 2 and 3 at
+1280x960, 175 pictures each, with and without the shortcut (`RAC2_MRP_WORLD_SIDES=0`, the same choice): at most 81 pixels of
+1,228,800 differ, no part missing; the cost at 5120x1440 on the 890M (levels 1, 4, 7, twice each): the GS's GPU time and the
+game thread's within the runs' own spread (10.3 .. 10.4, 10.8 .. 10.9, 8.9 .. 9.0 ms a frame either way). The tfrag cull keeps
+its own change (below).
 
 **Which is right, from the code.** The generated code (the original's instructions, `world_tie.cpp` at L1 0x00361c44 .. 0x00361c4c):
 `or v1,v1,a0` gathers the clip flags of the instance's bounding box tests, `slti t6,v1,0x1` sets t6 -- the plain program, list a --

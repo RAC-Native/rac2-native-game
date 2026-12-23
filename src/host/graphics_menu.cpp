@@ -1,5 +1,10 @@
 // See graphics_menu.h.
 #include "host/graphics_menu.h"
+#include <runtime/recomp/rc_menu_screen.h>
+#include <runtime/recomp/rc_font.h>
+#include <runtime/recomp/rc_icons.h>
+
+#include <runtime/kernel/languages.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -15,13 +20,17 @@ namespace {
 // game's font: ASCII.
 const char* const kAa[] = {"Off", "FXAA"};
 const char* const kOnOff[] = {"Off", "On"};
+const char* const kVibrations[] = {"Off", "Low", "High"};
 const char* const kAspects[] = {"4:3 Original", "16:9", "Fill Screen"};
 const char* const kFits[] = {"Black Bars", "Stretch"};
 const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
 const char* const kDisplays[] = {"Window", "Fullscreen"};
+#ifdef __linux__
+const char* const kVideoDriverNames[] = {"Automatic", "Wayland", "X11"};
+#endif
 const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
 const char* const kTextures[] = {"Full", "Original (PS2)"};
-const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2"};
+const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2", "HBAO"};
 const char* const kAoIntensities[] = {"x0.25", "x0.50", "x0.75", "x1.00", "x1.25"};  // (the game's font has no '%')
 const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"};
 const char* const kGraphicsModes[] = {"Original", "Enhanced"};
@@ -69,8 +78,11 @@ std::string gpu_text(int v, const Lists& l) {
     return s;
 }
 
+const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
+const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
+
 const char* const kHelpDisplay = "Window and picture of the PC version.";
-const char* const kHelpGpu = "The GPU changes at the next start.";
+const char* const kHelpGpu = "The GPU or video driver changes at the next start.";
 
 struct Option {
     const char* label;
@@ -82,6 +94,9 @@ struct Option {
 // Options > Display: the window and the picture (rac1-native's Display page). No Renderer row: the players' renderer is the MRP's;
 // the GS replica is ours, from the debug tools' Rendering tab (R3) or RAC2_RENDERER=replica
 const Option kDisplay[] = {
+    {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
+    {"HD Fonts", &Settings::hd_fonts, 0, 1, kOnOff, nullptr},
+    {"HD Icons", &Settings::hd_icons, 0, 1, kOnOff, nullptr},
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
     {"Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text},
@@ -90,14 +105,17 @@ const Option kDisplay[] = {
     {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
-    {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
-    {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
-    {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+    {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
-    {"Vibration", &Settings::vibration, 0, 1, kOnOff, nullptr},
+    {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+    {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
+    {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
+#ifdef __linux__
+    {"Video Driver", &Settings::video_driver, 0, 2, kVideoDriverNames, nullptr},
+#endif
 };
 constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay[0]);
 // Options > Graphics: the switch, the preset (kPresetRow, not a field: Settings::preset), then the additions' rows, shown
@@ -105,11 +123,34 @@ constexpr int kDisplayCount = static_cast<int>(sizeof kDisplay / sizeof kDisplay
 const Option kGraphics[] = {
     {"Graphics", &Settings::graphics, 0, 1, kGraphicsModes, nullptr},
     {"Preset", nullptr, 0, Settings::kPresetCount, kPresetNames, nullptr},
-    {"Ambient Occlusion", &Settings::ao, 0, 2, kAos, nullptr},
+    {"Ambient Occlusion", &Settings::ao, 0, 3, kAos, nullptr},
     {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
+// Audio and Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
+// disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
+const Option kLanguage[] = {
+    {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},
+    {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
+};
+constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
+// Gameplay: how the game plays (rac1-native's Advanced page)
+const char* const kSkips[] = {"Original", "Always"};
+const char* const kFades[] = {"Original", "Fast"};
+const char* const kRings[] = {"1", "3"};
+const Option kAdvanced[] = {
+    {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
+    {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
+    {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
+    {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
+    {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
+};
+constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
+// (a row after them, not selected: the voice changes at once, the text as a level or a save loads)
+constexpr const char* kLanguageNote = "Note";  // (drawn "Note: <value>")
+constexpr const char* kLanguageNoteText = "Text changes when a level or save loads";
+bool voice_offered(int v) { return v == 0 || voice_available(Settings::kVoiceLanguages[v]); }
 
 int option_hi(const Option& o, const Lists& l) {
     if (o.field == &Settings::monitor) return o.lo + std::max(static_cast<int>(l.monitors.size()), 1) - 1;
@@ -118,9 +159,13 @@ int option_hi(const Option& o, const Lists& l) {
 }
 
 // a page's rows: Graphics's only its switch when Original
-int page_rows(const Settings& s, int page) { return page == 0 ? kDisplayCount : s.graphics != 0 ? kGraphicsCount : 1; }
+int page_rows(const Settings& s, int page) {
+    return page == 3 ? kAdvancedCount : page == 0 ? kDisplayCount : page == 2 ? kLanguageCount + 1 : s.graphics != 0 ? kGraphicsCount : 1;
+}
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
+    if (page == 2) return i >= 0 && i < kLanguageCount ? &kLanguage[i] : nullptr;
+    if (page == 3) return i >= 0 && i < kAdvancedCount ? &kAdvanced[i] : nullptr;
     return i >= 0 && i < kGraphicsCount ? &kGraphics[i] : nullptr;
 }
 int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
@@ -139,7 +184,16 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
     }
     int& v = s.*o->field;
     const int hi = option_hi(*o, lists);
-    const int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
+    int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
+    if (o->field == &Settings::voice_language)  // (past the voices without their disc; none left that way: as it was)
+        while (!voice_offered(n)) {
+            const int m = dir == 0 ? (n >= hi ? o->lo : n + 1) : std::clamp(n + dir, o->lo, hi);
+            if (m == n) {
+                n = v;
+                break;
+            }
+            n = m;
+        }
     const bool changed = n != v;
     v = n;
     if (changed && o->field == &Settings::gpu) {  // (the device kept by its name and UUID; Automatic: both empty)
@@ -153,22 +207,57 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
 }  // namespace
 
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
+    lists_.video_driver_start = settings.video_driver;
     pages_[0].entry = "Display";
+    for (int i = 0; i < kDisplayCount; ++i) {
+        if (kDisplay[i].field == &Settings::vibration) pages_[0].vibration_row = i;
+        if (kDisplay[i].field == &Settings::game_speed) pages_[0].game_speed_row = i;
+    }
+    pages_[0].step_vibration = [](void* self, int i, int dir, bool enabled) {
+        auto& menu = *static_cast<GraphicsMenu*>(self);
+        std::lock_guard<std::mutex> lock(menu.m_);
+        // The game's Off switch overrides a stored host strength. Right
+        // from there always starts at Low, even on a save made on console.
+        if (!enabled && dir < 0) return false;
+        const int delta = enabled ? dir : 1 - menu.shown_.vibration;
+        if (delta && step(menu.shown_, menu.lists_, 0, i, delta)) menu.steps_.push_back({0, i, delta});
+        return menu.shown_.vibration != 0;
+    };
     pages_[0].help = kHelpDisplay;
     pages_[1].entry = "Graphics";
     pages_[1].help = "Original, or the PC version's additions.";
-    for (int p = 0; p < 2; ++p) {
+    pages_[2].entry = "Language";
+    pages_[2].help = "Text and voice languages.";
+    pages_[2].notes = 1;
+    pages_[0].row = &GraphicsMenu::row_fn<0>;
+    pages_[0].step = &GraphicsMenu::step_fn<0>;
+    pages_[0].count = &GraphicsMenu::count_fn<0>;
+    pages_[1].row = &GraphicsMenu::row_fn<1>;
+    pages_[1].step = &GraphicsMenu::step_fn<1>;
+    pages_[1].count = &GraphicsMenu::count_fn<1>;
+    pages_[2].row = &GraphicsMenu::row_fn<2>;
+    pages_[2].step = &GraphicsMenu::step_fn<2>;
+    pages_[2].count = &GraphicsMenu::count_fn<2>;
+    pages_[3].entry = "Advanced";
+    pages_[3].help = "Changes to how the game plays.";
+    pages_[3].row = &GraphicsMenu::row_fn<3>;
+    pages_[3].step = &GraphicsMenu::step_fn<3>;
+    pages_[3].count = &GraphicsMenu::count_fn<3>;
+    for (int p = 0; p < 4; ++p) {
         pages_[p].rows = page_rows(settings, p);
-        pages_[p].row = p == 0 ? &GraphicsMenu::row_fn<0> : &GraphicsMenu::row_fn<1>;
-        pages_[p].step = p == 0 ? &GraphicsMenu::step_fn<0> : &GraphicsMenu::step_fn<1>;
-        pages_[p].count = p == 0 ? &GraphicsMenu::count_fn<0> : &GraphicsMenu::count_fn<1>;
         pages_[p].user = this;
     }
 }
 
-void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more) {
+void GraphicsMenu::attach(std::initializer_list<const rc::MenuPage*> more, const rc::MenuPage* last) {
     std::vector<const rc::MenuPage*> pages = {&pages_[0], &pages_[1]};
     pages.insert(pages.end(), more.begin(), more.end());
+    pages.push_back(&pages_[2]);  // (Language)
+    pages.push_back(&pages_[3]);  // (Advanced)
+    if (last != nullptr) pages.push_back(last);
+    rc::menu_presentation(shown_.hd_menus);
+    rc::set_hd_fonts(shown_.hd_fonts);
+    rc::set_hd_icons(shown_.hd_icons);
     rc::menu_set_pages(pages.data(), static_cast<int>(pages.size()));
 }
 
@@ -177,15 +266,19 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
     const Option* o = i < page_rows(m->shown_, P) ? page_row(P, i) : nullptr;
-    if (o == nullptr) {  // (a row past the page's: drawn empty)
-        name.clear();
-        value.clear();
+    if (o == nullptr) {  // (a row past the page's: drawn empty; Language's note)
+        const bool note = P == 2 && i == kLanguageCount;
+        name = note ? kLanguageNote : "";
+        value = note ? kLanguageNoteText : "";
         return;
     }
     const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->lists_));
     name = o->label;
     // (the GPU is taken at the start only: a value other than the one the game started with says so)
     if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
+    if (o->field == &Settings::video_driver && v != m->lists_.video_driver_start) name = "Video Driver (next start)";
+    // (the texts are a level's, chosen as it loads: a language other than the loaded one's says so)
+    if (o->field == &Settings::text_language && Settings::kTextLanguages[v] != text_language_loaded()) name = "Text (next load)";
     value = o->text != nullptr ? o->text(v, m->lists_) : o->values[v - o->lo];
 }
 
@@ -199,7 +292,8 @@ void GraphicsMenu::step_fn(void* self, int i, int dir) {
     std::lock_guard<std::mutex> lock(m->m_);
     step(m->shown_, m->lists_, P, i, dir);  // (shown at once; the settings' own at sync)
     // (the Display entry's help, read as the page is left: a GPU other than the one the game started with says when it applies)
-    if (P == 0) m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start ? kHelpGpu : kHelpDisplay;
+    if (P == 0)
+        m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start || m->shown_.video_driver != m->lists_.video_driver_start ? kHelpGpu : kHelpDisplay;
     m->steps_.push_back({P, i, dir});
 }
 
@@ -216,6 +310,9 @@ bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();
     shown_ = settings_;
+    rc::menu_presentation(shown_.hd_menus);
+    rc::set_hd_fonts(shown_.hd_fonts);
+    rc::set_hd_icons(shown_.hd_icons);
     lists_.monitors = std::move(monitors);
     return changed;
 }

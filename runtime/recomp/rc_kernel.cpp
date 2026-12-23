@@ -4,7 +4,7 @@
 #include <runtime/recomp/rc_hw.h>
 
 #include <platform/platform.h>
-#include <profiler/stall_dump.h>
+#include <rac/profiler/stall_dump.h>
 #include <runtime/sif/sif_rpc.h>
 
 #include <algorithm>
@@ -664,7 +664,7 @@ void kernel_boot(uint32_t entry, const std::string& boot_path) {
     t->init_prio = 0;
     k.threads[1] = std::move(t);
     start_thread(k.threads[1].get(), 0);
-    rac2::stall::start(kernel_vsyncs);  // (testing, RAC2_STALL_DUMP)
+    rac::stall::start(kernel_vsyncs);  // (testing, RAC2_STALL_DUMP)
 }
 
 void interrupt(bool dmac, int cause);
@@ -674,7 +674,7 @@ bool kernel_frame() {
     const uint64_t t0 = k.vsyncs * 525;
     k.time = std::max(k.time, t0);
     ++k.vsyncs;
-    rac2::stall::test_point(k.vsyncs);  // (testing the dump, RAC2_STALL_TEST)
+    rac::stall::test_point(k.vsyncs);  // (testing the dump, RAC2_STALL_TEST)
     if (k.vsync_flag != 0) {
         w32(k.vsync_flag, 1);
         if (k.vsync_csr != 0) w64(k.vsync_csr, 0x1000);  // GS CSR: the field

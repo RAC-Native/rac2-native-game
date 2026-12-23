@@ -1,0 +1,264 @@
+// The level handed to the engine's native renderer by its `level` module (rac-engine docs/native-level.md): where this game's
+// variables are, which of the assets' textures its classes use, and a frame's view, colours and list (world_adapter.h).
+#include "native/world_adapter.h"
+#include "native/world_draw.h"
+
+#include "formats/mrp_textures.h"
+#include "formats/mrp_world.h"
+#include "game/image_table.h"
+#include "game/ovl/moby_draw.h"
+#include "game/ports.h"
+
+#include <rac/formats/level_core.h>
+#include <rac/level/gc_level.h>
+
+#include <runtime/gs/gs_emu.h>
+#include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/texture_assets.h>
+#include <runtime/mrp/world_chain.h>
+#include <runtime/recomp/rc_gpu.h>
+#include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_ops.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rac2::native {
+
+using rac::scene::WorldKind;
+using rc::rd;
+
+bool g_tie_draw = false;
+
+namespace {
+
+float f32(uint32_t at) { return std::bit_cast<float>(rd<uint32_t>(at)); }
+
+// The level as it is drawn, the game's thread's
+struct Drawn {
+    std::string image;
+    rac::level::GcTables tables;
+    rac::level::GcLevel level;
+    bool tried = false, good = false;  // (the level loaded; false: it is the game's to draw)
+    unsigned kinds = 0;                // this frame's (Kinds, world_adapter.h)
+    rac::level::WorldFrame frame;      // begun by the ties' pass, put when the lighting is over
+    bool begun = false;
+    uint32_t last = 0;                 // the scenes' numbers
+};
+Drawn& drawn() {
+    static Drawn d;
+    return d;
+}
+
+unsigned wanted() {
+    static const unsigned kinds = []() -> unsigned {
+        const char* w = std::getenv("RAC2_NATIVE_WORLD");
+        if (w == nullptr || std::string_view(w) != "draw") return 0;
+        const char* device = std::getenv("RAC2_GS_DEVICE");
+        if (device == nullptr || std::string_view(device) != "facade" || !mrp::world_native_on()) {
+            std::fprintf(stderr, "[native-world] RAC2_NATIVE_WORLD=draw needs RAC2_GS_DEVICE=facade and the native world: the game's world drawn\n");
+            return 0;
+        }
+        gs::set_scene_marker(rac::gs_gpu::kScene);
+        const char* k = std::getenv("RAC2_NATIVE_WORLD_KINDS");  // (testing: kTies, kShrubs, kGround added up)
+        return k != nullptr ? static_cast<unsigned>(std::atoi(k)) & kAllKinds : kAllKinds;
+    }();
+    return kinds;
+}
+
+// The EE's memory as the module reads it, from address 0 (which is a null pointer here)
+std::span<const uint8_t> memory() {
+    const auto* ram = static_cast<const uint8_t*>(ee_ram_ptr_read(0x100000));
+    if (ram == nullptr) return {};
+    return {ram - 0x100000, 0x2000000};
+}
+
+rac::level::GcTables tables_of(const game::ImageTable& t) {
+    const auto& g = t.g;
+    rac::level::GcTables k;
+    k.tie_count = g.tie_class_n, k.tie_classes = g.tie_end_queue, k.tie_places = g.tie_inst_data, k.tie_most = g.tie_word_c1c;
+    k.tie_instances = 0;  // (a class's +0x20 is its first instance's address)
+    k.tie_mirror = g.tie_vec_b, k.tie_matrices = g.tie_vec_a;
+    k.shrub_count = g.shrub_class_n, k.shrub_classes = g.shrub_classes, k.shrub_places = g.shrub_inst, k.shrub_colours = g.shrub_colours;
+    k.shrub_most = g.shrub_inst_end, k.shrub_corners = g.depth_range1 + 0xd0;
+    k.shrub_cutout = 0.25f;  // (the shrubs' pass: TEST 5320b, alpha >= 0x20 of 0x80)
+    k.tie_cutout = 1.0f;     // (the ties' pass: TEST 5180b, alpha >= 0x80 of 0x80; under it the colour alone is written)
+    k.terrain = g.tfrag_entries, k.terrain_count = g.tfrag_entry_n, k.terrain_lods = g.tfrag_qword, k.terrain_most = g.tfrag_word;
+    k.zones = g.zone_masks, k.camera = g.camera, k.projection = g.projection;
+    k.fog_colour = g.fog_params, k.fog_step = 1, k.fog_range = g.fog_params + 4, k.fog_clear = g.fog_params + 0xc;
+    return k;
+}
+
+// This game's texture file as the module takes it
+bool read_textures(const std::filesystem::path& path, std::vector<rac::formats::Texture>& out, std::string& error) {
+    if (!formats::read_textures(path.string(), out, error)) return false;
+    for (size_t i = 0; i < out.size(); ++i) out[i].index = static_cast<uint32_t>(i);
+    return true;
+}
+
+// The level's textures, and which ones its classes use, from the assets the setup made
+bool source_of(const std::filesystem::path& dir, rac::level::GcSource& out, std::string& error) {
+    formats::World world;
+    if (!formats::read_world((dir / "world.mrpw").string(), world, error)) return false;
+    out.textures = std::make_shared<rac::level::OwnTextures>();
+    auto& of = out.textures->of;
+    if (!read_textures(dir / "textures_tfrag.mrpt", of[rac::level::kTerrain], error) ||
+        !read_textures(dir / "textures_tie.mrpt", of[rac::level::kTies], error) ||
+        !read_textures(dir / "textures_shrub.mrpt", of[rac::level::kShrubs], error))
+        return false;
+    for (const formats::TieClass& c : world.ties) out.ties.push_back(c.textures);
+    for (const formats::ShrubClass& c : world.shrubs) {
+        out.shrubs.push_back(c.textures);
+        auto& names = out.shrub_names.emplace_back();
+        for (const auto& packet : c.tex0) {  // (on the disc a TEX0's place holds the class's local texture)
+            auto& own = names.emplace_back();
+            for (const uint64_t v : packet) own.push_back(static_cast<uint8_t>(v));
+        }
+    }
+    for (const formats::TfragEntry& e : world.tfrags) {
+        if (e.index >= out.chunk_names.size()) out.chunk_names.resize(size_t{e.index} + 1);
+        out.chunk_names[e.index] = e.textures;
+    }
+    return true;
+}
+
+bool load(const game::ImageTable& t, Drawn& d) {
+    std::string error;
+    rac::level::GcSource source;
+    int number = 0;
+    if (std::sscanf(t.image, "level%d", &number) != 1) return false;  // (a front: the game's, as ever)
+    const auto ram = memory();
+    bool good = !ram.empty();
+    if (!good) error = "no memory";
+    good = good && source_of(mrp::assets_dir() / ("level" + std::to_string(number)), source, error);
+    if (good) {  // the far shrubs' pictures: in the GS's memory since the level was loaded (all the game sent before this taken first)
+        rc::gpu_drain();
+        rac::level::far_pictures(ram, {gs::gs_global().vram(), size_t{4} << 20}, d.tables, source);
+    }
+    good = good && d.level.load(ram, d.tables, std::move(source), error);
+    if (!good) {
+        std::fprintf(stderr, "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
+        return false;
+    }
+    const auto& m = *d.level.model;
+    std::fprintf(stderr, "[native-world] %s: %zu classes, %zu instances, %zu + %zu vertices, %zu colours, %zu left out%s%s\n", t.image, d.level.classes.size(), d.level.instances.size(),
+                 m.mesh.vertices.size(), m.mesh.terrain.size(), m.colours.size(), d.level.left_out.size(), d.level.left_out.empty() ? "" : ", the first: ",
+                 d.level.left_out.empty() ? "" : d.level.left_out.front().c_str());
+    return true;
+}
+
+unsigned bit(WorldKind k) { return k == WorldKind::Tie ? kTies : k == WorldKind::Shrub ? kShrubs : kGround; }
+
+// The kinds the game draws, out of the list
+void keep(rac::scene::DrawList& list, const std::vector<rac::scene::WorldClass>& classes, unsigned kinds) {
+    if (kinds == kAllKinds) return;
+    std::erase_if(list.groups, [&](const rac::scene::Group& g) { return (kinds & bit(classes[g.cls].kind)) == 0; });
+}
+
+}  // namespace
+
+void world_begin(const game::ImageTable& t, unsigned passes) {
+    Drawn& d = drawn();
+    d.kinds = 0, d.begun = false, g_tie_draw = false;
+    const unsigned kinds = wanted() & passes;
+    if (kinds == 0 || (passes & kTies) == 0) return;  // (the scene is drawn in the ties' place)
+    const auto ram = memory();
+    if (ram.empty()) return;
+    const rac::level::GcTables tables = tables_of(t);
+    if (!d.tried || d.image != t.image || (d.good && d.level.is_other(ram, tables))) {
+        d.image = t.image, d.tables = tables, d.tried = true;
+        world_frames().clear();
+        d.good = load(t, d);
+    }
+    if (d.good) d.kinds = kinds;
+}
+
+bool world_engines(unsigned kind) { return (drawn().kinds & kind) != 0; }
+
+uint32_t tie_draw(const game::ImageTable& t) {
+    Drawn& d = drawn();
+    if (d.kinds == 0) return 0;
+    const auto ram = memory();
+    d.level.refresh(ram, d.tables);
+    d.frame = {};
+    d.frame.id = ++d.last != 0 ? d.last : ++d.last;
+    d.frame.model = d.level.model;
+    d.frame.view = rac::level::read_view(ram, d.tables, d.level);
+    const float s = game::lod_scale(game::lod());
+    d.frame.view.draw_distance = s;
+    d.frame.view.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
+    cull_world(d.level.world(), d.frame.view, d.frame.list);
+    keep(d.frame.list, d.level.classes, d.kinds);
+    // the GS's w of a point over its depth in the view: the w column of the ties' matrix (the camera's +0x80), which takes 1024ths
+    const uint32_t m = t.g.camera + 0x80;
+    const float w = std::sqrt(f32(m + 0x0c) * f32(m + 0x0c) + f32(m + 0x1c) * f32(m + 0x1c) + f32(m + 0x2c) * f32(m + 0x2c));
+    d.frame.view.near_z = w > 0.0f ? 1.0f / (1024.0f * w) : 1.0f;
+    d.begun = g_tie_draw = true;
+    return d.frame.id;
+}
+
+// The ties in the list the game has never lit, and what it says of each: its place among the lit colours (ffff: none), its detail
+static void tell_unlit(const Drawn& d) {
+    std::vector<uint32_t> records;  // in the instances' order
+    for (uint32_t c = 0; c < rd<uint32_t>(d.tables.tie_count); ++c) {
+        const uint32_t cls = rd<uint32_t>(d.tables.tie_classes + 4 * c);
+        for (uint32_t n = 0; n < rd<uint16_t>(cls + 0x3e); ++n) records.push_back(rd<uint32_t>(cls + 0x20) + 0x20 * n);
+    }
+    for (const rac::scene::Group& g : d.frame.list.groups) {
+        if (d.level.classes[g.cls].kind != WorldKind::Tie) continue;
+        for (uint32_t i = g.first; i < g.first + g.count; ++i) {
+            const uint32_t tie = d.frame.list.items[i].instance;
+            if (tie >= records.size() || d.level.colours.lit(tie, static_cast<uint32_t>(g.part))) continue;
+            const uint32_t r = records[tie];
+            std::fprintf(stderr, "[native-world]   never lit: tie %u (%d) class %u part %u: slot %04x flags %02x detail %02x class flags %04x colours %zu\n", tie, d.level.tie_at(r), g.cls,
+                         static_cast<unsigned>(g.part), rd<uint16_t>(r + 0x14), rd<uint8_t>(r + 0x1e), rd<uint8_t>(r + 0x1f),
+                         rd<uint16_t>(rd<uint32_t>(d.tables.tie_classes + 4 * g.cls) + 0x3c), static_cast<size_t>(d.level.tie_class(d.level.tie_class_of(tie)).colours));
+        }
+    }
+}
+
+void tie_lit_note(uint32_t record, uint32_t spr) {
+    Drawn& d = drawn();
+    const int32_t tie = d.level.tie_at(record);
+    if (tie < 0) return;
+    constexpr uint32_t kSpecial = rac::formats::kTieSpecialColour;
+    std::array<uint32_t, kSpecial + 1u> own;
+    const uint32_t count = std::min<uint32_t>(static_cast<uint32_t>(d.level.tie_class(d.level.tie_class_of(static_cast<uint32_t>(tie))).colours), kSpecial + 1u);  // (a class can have all 512 its own)
+    for (uint32_t i = 0; i < count; ++i) own[i] = rd<uint32_t>(spr + 0x2000 + 4 * i);
+    const uint32_t special = rd<uint32_t>(spr + 0x2000 + 4 * kSpecial);
+    const bool has = rd<uint32_t>(spr + 0xf90) != 0;  // (the class gives one: to all its instances, those with +0x1e's 2 their own)
+    d.level.colours.light(static_cast<uint32_t>(tie), {own.data(), count}, has ? &special : nullptr);
+}
+
+void tie_draw_end() {
+    if (!g_tie_draw) return;
+    g_tie_draw = false;
+    Drawn& d = drawn();
+    if (!d.begun) return;
+    d.begun = false;
+    d.level.colours.update(memory());
+    static uint64_t frames = 0;
+    const bool tell = frames++ % 600 == 0;
+    if (tell) tell_unlit(d);
+    const size_t left = d.level.leave_unlit(d.frame.list);
+    if (tell) {
+        std::array<uint32_t, 3> n{};
+        for (const rac::scene::Group& g : d.frame.list.groups) n[static_cast<size_t>(d.level.classes[g.cls].kind)] += g.count;
+        std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded\n",
+                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size());
+    }
+    wind_put(d.frame.id);
+    world_frames().put(std::move(d.frame), d.level);
+}
+
+}  // namespace rac2::native

@@ -44,7 +44,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
 1. **tfrag as records.** The terrain, the one world pass without a shortcut yet. Its VU1 program (micro image
    c7b7978a49046dbd) is Ratchet & Clank 1's tfrag program: `runtime/mrp/tfrag_mrp.{h,cpp}` is its reference, with
    rac2-native's VU arithmetic, from a record (the piece's input buffer and the pass's constants), and
-   `src/game/vu1_tfrag.cpp` makes the records (the generated port still runs, so VU1's state stays the original's).
+   `src/game/render/vu1_tfrag.cpp` makes the records (the generated port still runs, so VU1's state stays the original's).
    `RAC2_MRP_TFRAG=2` checks every start's packets against the program's: on every level (the 24 that have
    tfrags; a scripted run of 4,400 vsyncs each), 0 differing starts out of 854,738 (128 million quadwords). `RAC2_MRP_TFRAG=1` hands the records to the GS
    stage, which makes the packets there (the default in the MRP's frame, which works the records out on the GPU: phase 4 B,
@@ -81,7 +81,7 @@ Each phase is a branch and a pull request, checked against the GS replica before
    **B: the records drawn inside the GS replica's drawing (GsCore), as the ties are.**
    - *The moby skinning by the reference* (done): `RAC2_MRP_MOBY=1` replaces the game's skinning (rac1's 0x1ee858;
      every level's copy, listed in tools/recomp/overrides.txt: the copies differ in their globals) with
-     `runtime/mrp/moby_mrp`'s reference (`src/game/moby_skin.cpp`), which writes the same chain data (the positions,
+     `runtime/mrp/moby_mrp`'s reference (`src/game/ovl/moby_skin.cpp`), which writes the same chain data (the positions,
      the colours, the quadwords' padding the VIF reads as NOPs) and leaves VU0's matrices as the game's; the records
      with a shadow mesh (about 9 %) still go to the game's. `RAC2_MRP_MOBY=3` checks it: every level, about 470,000
      records, 0 differing in the chain data, VU0's matrices or the next record; the frames dumped with it on are the
@@ -110,6 +110,8 @@ Each phase is a branch and a pull request, checked against the GS replica before
    - *The tfrags on the GPU* (done): in the MRP's frame the records' vertices worked out by a compute shader on the GS core's Vulkan device
      (`src/render/vk/vk_tfrag.cpp`, `shaders/mrp_tfrag.comp`, rac1-native's mrp_tfrag_gpu), the GS replica's packets left out:
      bit for bit the reference's on levels 1, 4 and 9 (`RAC2_MRP_TFRAG_GPU_VERIFY`); docs/mrp-frame.md, "The tfrags on the GPU".
+     On the Radeon 890M (RADV) that held only from 13 December: the quotient's rounding came from GLSL's fma, which need not be
+     fused, and 123,905 of 1,558,704 vertices of level 1 were a unit off; now from the mantissas' exact product, 0.
 
    **A: the MRP's own frame** (agreed with Matteo; the design: docs/mrp-frame.md, steps A1..A5). A Vulkan scene renderer next to GsCore: the world (ties, shrubs, tfrags), the sky and the
    mobys from their records into one color and one depth target at the window's resolution, the GS's texture

@@ -16,7 +16,12 @@ The record of what was made with what is assets/setup-state.json; the disc image
 
 `tools/setup.py --update` fetches the new sources (git, or GitHub's source zip without git) and sets them up, putting
 the previous version back when that fails. `tools/setup.py --check` (for play.cmd) changes nothing: it prints what
-a setup would redo now, and exits with 10 when that is something (0 when the game is up to date).
+a setup would redo now, and exits with 10 when that is something (0 when the game is up to date); engine/ missing, not
+at the commit this checkout pins, or with local changes is one of those things.
+
+Each run first brings engine/ (the git submodule rac-engine, the engine the native ports share: docs/native.md) to the
+commit this checkout pins: git submodule update --init --recursive. A folder without git (GitHub's "Download ZIP", which
+never carries the submodule) gets the pinned engine from GitHub instead: the zip says its commit (engine_fetch_zip).
 """
 
 import argparse
@@ -40,11 +45,15 @@ GEN_DIR = BUILD_DIR / "gen"  # (CMakeLists.txt RAC2_GEN_DIR: the recompiler's ou
 ASSETS_DIR = ROOT / "assets"
 STATE_FILE = ASSETS_DIR / "setup-state.json"
 ISO_PATH_FILE = ASSETS_DIR / "iso-path.txt"  # (the disc image the game is started with: play.cmd reads it)
+DATA_DISCS_FILE = ASSETS_DIR / "data-discs.txt"  # (the data discs: Options > Language's other voices, docs/languages.md)
 RECOMP = ROOT / "tools/recomp/recomp.py"
 SECTOR = 2048
 
 # The recompiler's sources: a change to any of them (after a git pull) makes the code be translated again.
-RECOMP_SOURCES = ["tools/recomp/**/*", "tools/codegen/**/*", "tools/disc/**/*"]
+# the functions the levels repeat written once (the engine's; its docs/codegen.md)
+FOLD = ROOT / "engine/tools/codegen/fold_images.py"
+RECOMP_SOURCES = ["tools/recomp/**/*", "tools/codegen/**/*", "tools/disc/**/*", "engine/tools/codegen/fold_images.py",
+                  *(f"engine/tools/codegen/{n}.py" for n in ("vu2cpp", "vu2cpp_fast", "vu_timing", "r5900dis"))]
 
 
 def enable_windows_colors():
@@ -436,7 +445,8 @@ def check_disc(arg):
     serial, region, supported = KNOWN_DISCS[boot]
     if not supported:
         fail(f"This is Going Commando's {region} disc ({serial}). Only the North American disc, SCUS-97268, is "
-             "supported for now.")
+             f"supported for now. Your {region} disc can still give the game its voices: {SETUP_CMD} --iso <the North "
+             f"American disc> --data-disc {iso}")
     version = cnf.get("VER", "")
     if version not in SUPPORTED_VERSIONS:
         fail(f"This is version {version or '?'} of the North American disc; the supported one is v1.01.")
@@ -444,6 +454,45 @@ def check_disc(arg):
     ISO_PATH_FILE.parent.mkdir(parents=True, exist_ok=True)
     ISO_PATH_FILE.write_text(f"{iso}\n", encoding="utf-8")
     return iso
+
+
+# The data discs: their voices for Options > Language (runtime/kernel/languages.h): the European disc's French, German,
+# Spanish and Italian, the Japanese disc's Japanese
+DATA_DISCS = {"SCES_516.07": "French, German, Spanish and Italian voices", "SCPS_150.56": "Japanese voices"}
+
+
+def disc_boot(path):
+    cnf = system_cnf(path)
+    return None if cnf is None else re.sub(r"^cdrom0:\\?", "", cnf.get("BOOT2", "")).split(";")[0]
+
+
+def check_data_discs(given, iso):
+    """The data discs: the ones given (--data-disc, kept in assets/data-discs.txt), else the ones kept, and the images beside
+    the game's disc (the game finds those by itself)."""
+    kept = []
+    if given:
+        for g in given:
+            p = Path(g).expanduser().resolve()
+            if not p.is_file():
+                fail(f"File not found: {p}")
+            boot = disc_boot(p)
+            if boot not in DATA_DISCS:
+                fail(f"{p} is not a data disc of Going Commando (the European SCES-51607 or the Japanese SCPS-15056 disc).")
+            kept.append(p)
+        DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
+    else:
+        try:
+            kept = [Path(l.strip()) for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+        except OSError:
+            kept = []
+    seen = set()
+    for p in kept + sorted(set(iso.parent.glob("*.iso")) | set(iso.parent.glob("*.ISO"))):
+        boot = disc_boot(p) if p.is_file() else None
+        if boot in DATA_DISCS and boot not in seen:
+            seen.add(boot)
+            ok(f"Data disc {KNOWN_DISCS[boot][0]}: {DATA_DISCS[boot]} ({p})")
+    if not seen:
+        print("  No data disc: the voices in English (the European or Japanese disc adds theirs: --data-disc <image>)")
 
 
 def disc_fingerprint(iso):
@@ -513,6 +562,28 @@ def sync_tree(src, dst):
             p.rmdir()
 
 
+def fold_levels(gen):
+    """The levels' folders in gen replaced by the folded ones: the functions they share once, in gen/fold/ (the tool
+    writes every function again from them and fails if one differs from the translated one)."""
+    folded = BUILD_DIR / "gen.fold"
+    shutil.rmtree(folded, ignore_errors=True)
+    levels = sorted(p for p in gen.glob("level[0-9][0-9]") if p.is_dir())
+    cmd = [sys.executable, str(FOLD), "--out", str(folded), "--parts", "16"] + [str(p) for p in levels]
+    print("  Writing the code the levels share once...", flush=True)
+    with open(RECOMP_LOG, "a") as log:
+        log.write("$ " + " ".join(cmd) + "\n")
+        log.flush()
+        rc = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
+    if rc or not (folded / "fold/select.cpp").is_file():
+        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-10:]))
+        fail(f"Writing the levels' code once failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
+    for p in levels:
+        shutil.rmtree(p)
+    for p in sorted(folded.iterdir()):
+        shutil.move(str(p), str(gen / p.name))
+    shutil.rmtree(folded, ignore_errors=True)
+
+
 def recompile(iso, jobs):
     """tools/recomp/recomp.py into build/gen/ (through a fresh folder, then synced: see sync_tree)."""
     BUILD_DIR.mkdir(exist_ok=True)
@@ -528,6 +599,7 @@ def recompile(iso, jobs):
     if rc or not (fresh / "images.cpp").is_file():
         print("".join(open(RECOMP_LOG, errors="replace").readlines()[-30:]))
         fail(f"Translating the game's code failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
+    fold_levels(fresh)
     GEN_DIR.mkdir(exist_ok=True)
     sync_tree(fresh, GEN_DIR)
     shutil.rmtree(fresh, ignore_errors=True)
@@ -662,7 +734,184 @@ def build(jobs):
 
 # What the build compiles (CMake's inputs): a file newer than the program means a new version (a git pull) that was
 # not built yet.
-BUILD_INPUTS = ["CMakeLists.txt", "cmake", "src", "runtime", "third_party"]
+BUILD_INPUTS = ["CMakeLists.txt", "cmake", "src", "runtime", "third_party", "engine"]
+
+
+def engine_modules_missing():
+    """the engine modules this game's CMakeLists.txt takes (RAC_GAME_MODULES) that engine/ does not have: an older copy of
+    the engine put there by hand (without git there is no commit to compare)."""
+    def names(text, pattern):
+        out = set()
+        for m in re.finditer(pattern, text):
+            out.update(re.sub(r"#.*", "", m.group(1)).split())
+        return out
+    want = names((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"),
+                 r"(?m)^\s*(?:set\(|list\(APPEND )RAC_GAME_MODULES ([^)]*)\)")
+    text = re.sub(r"#.*", "", (ROOT / "engine" / "CMakeLists.txt").read_text(encoding="utf-8"))
+    have = names(text, r"set\(RAC_ENGINE_MODULES\s([^)]*)\)")
+    return sorted(want - have) if have else []
+
+
+def engine_check():
+    """engine/ (the submodule rac-engine, the engine the native ports share): (ok, a line saying its state)."""
+    if not (ROOT / "engine" / "CMakeLists.txt").is_file():
+        return False, f"engine/ (the shared engine) is missing or empty: run {SETUP_CMD} (git submodule update --init)"
+    if not engine_with_git():
+        missing = engine_modules_missing()
+        if missing:
+            return False, (f"engine/ (the shared engine) is older than this version of the game needs (no module {', '.join(missing)}): "
+                           "get both with git (git clone --recurse-submodules), not GitHub's source zip")
+        stamp = engine_stamp()
+        if stamp:
+            return True, f"engine/ at {stamp[:12]} (fetched by the setup: this folder is not a git clone)"
+        return True, "engine/ present (not a git checkout: as packaged)"
+    try:
+        st = subprocess.run(["git", "submodule", "status", "engine"], cwd=ROOT, capture_output=True, text=True,
+                            check=True).stdout
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT / "engine", capture_output=True, text=True,
+                               check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        return False, f"engine/: git failed ({e})"
+    if not st.strip():
+        return False, "engine/ is not a submodule of this checkout"
+    state, commit = st[0], st[1:].split()[0]
+    if state == "-":
+        return False, f"engine/ (the shared engine) is not initialised: run {SETUP_CMD} (git submodule update --init)"
+    if state == "+":
+        return False, f"engine/ is at {commit[:12]}, not the commit this checkout pins: run {SETUP_CMD} (git submodule update)"
+    if state == "U":
+        return False, "engine/ has merge conflicts"
+    if dirty.strip():
+        return False, f"engine/ at {commit[:12]} has local changes (engine work belongs in rac-engine: -DRAC_ENGINE_DIR)"
+    # (docs/branches.md: the pin is a release of rac-engine; a warning only, a player cannot change it)
+    pin = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "check_engine_pin.py")], cwd=ROOT,
+                         capture_output=True, text=True)
+    if pin.returncode == 1:
+        return True, f"engine/ at {commit[:12]}, unmodified; WARNING: {pin.stderr.strip()}"
+    return True, f"engine/ at {commit[:12]}, the commit this checkout pins, unmodified"
+
+
+# A folder without git (GitHub's "Download ZIP" of a branch, issue #33): the zip has an empty engine/, and an engine
+# copied there by hand may be another branch's (the configure then stops at "RAC_GAME_MODULES names 'gs'"): the setup asks GitHub which engine commit the branch pins and downloads it.
+ENGINE_REPO = "RAC-Native/rac-engine"
+ENGINE_STAMP = ROOT / "engine" / ".setup-engine-commit"  # (the commit the setup unpacked into engine/)
+
+
+def engine_stamp():
+    try:
+        return ENGINE_STAMP.read_text().strip() or None
+    except OSError:
+        return None
+
+
+def engine_with_git():
+    """Whether git keeps engine/: in a clone, except one updated from the source zip because git could not (update_zip)."""
+    return (ROOT / ".git").exists() and not load_state().get("zip_over_git")
+
+
+def source_ref():
+    """The commit, branch or tag this folder without git was downloaded from: RAC2_SOURCE_REF, else the commit the zip was
+    made from (tools/source-commit.txt, filled by git archive: .gitattributes), else (an older zip) the one the update's zip
+    took (setup-state.json), else the folder's name as GitHub's "Download ZIP" makes it ("rac2-native-game-native-1.0":
+    the repository's name, then the branch with "/" as "-") matched against the branches; None when unknown."""
+    if os.environ.get("RAC2_SOURCE_REF"):
+        return os.environ["RAC2_SOURCE_REF"]
+    try:
+        commit = (ROOT / "tools/source-commit.txt").read_text(encoding="ascii", errors="replace").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", commit):
+            return commit
+    except OSError:
+        pass
+    ref = load_state().get("source_ref")
+    if ref:
+        return ref
+    prefix = REPO.split("/")[1] + "-"
+    if not ROOT.name.startswith(prefix):
+        return None
+    wanted = ROOT.name[len(prefix):]
+    try:
+        names = [b.get("name", "") for b in github_get_json("/branches?per_page=100")]
+    except Exception:
+        return None
+    hits = [n for n in names if n.replace("/", "-") == wanted]
+    return hits[0] if len(hits) == 1 else None
+
+
+def engine_fetch_zip():
+    """In a folder without git: engine/ brought to the commit the branch pins, from GitHub (public: no login needed). Does nothing when the branch cannot be
+    told (a release package, a renamed folder: engine/ is then used as it is)."""
+    ref = source_ref()
+    if not ref:
+        if not (ROOT / "engine" / "CMakeLists.txt").is_file():
+            warn("This folder is not a git clone and the setup cannot tell its branch, so it cannot fetch engine/. "
+                 "Clone with git (docs/setup.md), or set RAC2_SOURCE_REF to the branch (e.g. native/1.0).")
+        return
+    import urllib.parse
+    try:
+        info = github_get_json(f"/contents/engine?ref={urllib.parse.quote(ref, safe='')}")
+    except Exception as e:
+        if getattr(e, "code", None) == 404:
+            return  # (a branch without the engine: main)
+        warn(f"Could not ask GitHub which engine {ref} pins ({e}); engine/ is used as it is.")
+        return
+    pinned = str(info.get("sha") or "") if isinstance(info, dict) and info.get("type") == "submodule" else ""
+    if not pinned:
+        return
+    engine = ROOT / "engine"
+    if engine_stamp() == pinned:
+        return
+    print(f"  engine/: {ref} pins rac-engine {pinned[:12]}; downloading it (this folder is not a git clone)...",
+          flush=True)
+    import zipfile
+    BUILD_DIR.mkdir(exist_ok=True)
+    archive = BUILD_DIR / "engine-download.zip"
+    unpack = BUILD_DIR / "engine-unpack.tmp"
+    shutil.rmtree(unpack, ignore_errors=True)
+    try:
+        with github_request(f"/zipball/{pinned}", 120, api=f"https://api.github.com/repos/{ENGINE_REPO}") as r, \
+                open(archive, "wb") as f:
+            shutil.copyfileobj(r, f)
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(unpack)
+    except Exception as e:
+        archive.unlink(missing_ok=True)
+        shutil.rmtree(unpack, ignore_errors=True)
+        fail(f"Could not download rac-engine {pinned[:12]} into engine/ ({e}): check your internet connection, then run "
+             "the setup again.")
+    archive.unlink(missing_ok=True)
+    tops = [p for p in unpack.iterdir() if p.is_dir()]
+    if len(tops) != 1 or not (tops[0] / "CMakeLists.txt").is_file():
+        shutil.rmtree(unpack, ignore_errors=True)
+        fail(f"The rac-engine {pinned[:12]} download does not look like the engine; engine/ was not changed.")
+    old = BUILD_DIR / "engine-previous"
+    shutil.rmtree(old, ignore_errors=True)
+    if engine.exists() and any(engine.iterdir()):
+        shutil.move(str(engine), str(old))  # (kept once, in case it was someone's own engine work)
+        ok(f"The previous engine/ was moved to {old.relative_to(ROOT)}")
+    shutil.rmtree(engine, ignore_errors=True)
+    shutil.move(str(tops[0]), str(engine))
+    shutil.rmtree(unpack, ignore_errors=True)
+    ENGINE_STAMP.write_text(pinned + "\n")
+    ok(f"engine/ is rac-engine {pinned[:12]}, the commit {ref} pins")
+
+
+def engine_update():
+    """engine/ brought to the commit this checkout pins (in a git checkout; a release package has it already); stops the
+    setup when it is not as pinned after that."""
+    if engine_with_git():
+        try:
+            r = subprocess.run(["git", "submodule", "update", "--init", "--recursive"], cwd=ROOT)
+        except OSError:
+            fail("git is needed to fetch engine/ (the submodule rac-engine, the shared engine): install git.")
+        if r.returncode != 0:
+            fail("git submodule update --init failed: engine/ (the submodule rac-engine, the shared engine) could not be "
+                 "fetched (check your internet connection).")
+    else:
+        engine_fetch_zip()
+    good, line = engine_check()
+    if not good:
+        fail(line)
+    ok(line)
 
 
 def newest_mtime(paths):
@@ -683,6 +932,9 @@ def newest_mtime(paths):
 def setup_due():
     """What a setup would redo now, without doing it ([] when the game is up to date): for play.cmd and
     ./setup.sh --check."""
+    good, line = engine_check()
+    if not good:
+        return [line]
     if not EXE.exists():
         return ["the game is not built yet"]
     iso = known_iso()
@@ -731,19 +983,21 @@ def github_token():
     return None
 
 
-def github_request(path, timeout):
+def github_request(path, timeout, api=None):
+    """A GitHub API request (`api`: another repository's API root; default this one's)."""
     import urllib.request
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "rac2-native-setup-update",
                "X-GitHub-Api-Version": "2022-11-28"}
     import urllib.error
+    base = api or GITHUB_API
     try:  # (anonymous first: the repository is public, and a stale token would be refused where no token is not)
-        return urllib.request.urlopen(urllib.request.Request(GITHUB_API + path, headers=headers), timeout=timeout)
+        return urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=timeout)
     except urllib.error.HTTPError as e:
         token = github_token()
         if e.code not in (401, 403, 404) or not token:
             raise
         headers["Authorization"] = f"Bearer {token}"
-        return urllib.request.urlopen(urllib.request.Request(GITHUB_API + path, headers=headers), timeout=timeout)
+        return urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=timeout)
 
 
 def github_get_json(path):
@@ -778,9 +1032,13 @@ def latest_release_tag():
     return None
 
 
+# The development channel's branch (docs/branches.md: main has the releases, dev the work in progress)
+DEV_BRANCH = "dev"
+
+
 def update_channel(override):
     """The update channel: --channel when given (and kept for the next updates), else the last one used; stable by
-    default. Stable without any release yet: main, with a note."""
+    default. Stable without any release yet: dev, with a note."""
     state = load_state()
     channel = override or state.get("update_channel") or "stable"
     if override and state.get("update_channel") != override:
@@ -790,7 +1048,7 @@ def update_channel(override):
     if channel == "stable":
         tag = latest_release_tag()
         if tag is None:
-            warn("There is no release yet: updating to the latest commits on main (the development channel).")
+            warn(f"There is no release yet: updating to the latest commits on {DEV_BRANCH} (the development channel).")
             channel = "development"
     return channel, tag
 
@@ -830,22 +1088,27 @@ def git_out(*cmd):
 
 
 def update_git(channel, tag):
-    """Updates a git clone (`git fetch`, then checks out the release tag or fast-forwards main). Returns a restore
-    callback, or None when nothing was changed (another branch)."""
-    if git_out("status", "--porcelain", "--untracked-files=no"):
+    """Updates a git clone (`git fetch`, then checks out the release tag or fast-forwards dev, the development channel's
+    branch). Returns a restore callback, or None when nothing was changed (another branch)."""
+    # (engine/ at another commit than the checkout's is not an edit: an update stopped half-way leaves it so, and the
+    # setup brings it along; files edited inside it are kept by git submodule update and told by engine_check)
+    if git_out("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
         fail("Your source files have local changes (git status). They are never overwritten: commit or stash them first.")
     branch = git_out("rev-parse", "--abbrev-ref", "HEAD")
     old_head = git_out("rev-parse", "HEAD")
-    if branch not in ("main", "HEAD"):
-        warn(f"This clone is on branch '{branch}' (not main): leaving the branch as it is.")
+    if branch not in ("main", DEV_BRANCH, "HEAD"):
+        warn(f"This clone is on branch '{branch}' (not main or {DEV_BRANCH}): leaving the branch as it is.")
         return None
-    restore_ref = branch if branch == "main" else old_head
+    restore_ref = branch if branch != "HEAD" else old_head
 
     def restore():
         subprocess.run(["git", "checkout", "-q", restore_ref], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if branch == "main" and old_head:
+        if branch != "HEAD" and old_head:
             subprocess.run(["git", "reset", "--hard", "-q", old_head], cwd=ROOT,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if (ROOT / ".gitmodules").is_file() and \
+                subprocess.run(["git", "submodule", "update", "--init", "--recursive"], cwd=ROOT).returncode != 0:
+            warn("engine/ could not be put back to the previous version's commit; the next setup does it.")
 
     if channel == "stable":
         print(f"  Fetching release {tag}...", flush=True)
@@ -863,24 +1126,30 @@ def update_git(channel, tag):
         ok(f"Checked out release {tag}.")
         return restore
 
-    print("  Fetching main from origin...", flush=True)
-    if subprocess.run(["git", "fetch", "origin", "main"], cwd=ROOT).returncode != 0:
-        fail("git fetch origin main failed (check your internet connection). Your current build was not changed.")
-    if subprocess.run(["git", "merge-base", "--is-ancestor", old_head, "origin/main"], cwd=ROOT).returncode != 0:
-        fail("This clone has local commits not on origin/main. They are never overwritten.")
-    new_head = git_out("rev-parse", "origin/main")
-    if branch != "main":
-        if subprocess.run(["git", "checkout", "-B", "main", "origin/main"], cwd=ROOT).returncode != 0:
+    dev, origin_dev = DEV_BRANCH, f"origin/{DEV_BRANCH}"
+    print(f"  Fetching {dev} from origin...", flush=True)
+    if subprocess.run(["git", "fetch", "origin", f"+refs/heads/{dev}:refs/remotes/{origin_dev}"], cwd=ROOT).returncode != 0:
+        fail(f"git fetch origin {dev} failed (check your internet connection). Your current build was not changed.")
+    new_head = git_out("rev-parse", origin_dev)
+    if branch == dev and subprocess.run(["git", "merge-base", "--is-ancestor", old_head, origin_dev], cwd=ROOT).returncode != 0:
+        fail(f"This clone has local commits not on {origin_dev}. They are never overwritten.")
+    if branch != dev:
+        # (from main or a release: main's commits are all on dev, so nothing of the clone's own is left behind there; a
+        # local dev branch with commits of its own is never reset)
+        if git_out("rev-parse", "--verify", "-q", f"refs/heads/{dev}") and subprocess.run(
+                ["git", "merge-base", "--is-ancestor", dev, origin_dev], cwd=ROOT).returncode != 0:
+            fail(f"This clone's {dev} branch has local commits not on {origin_dev}. They are never overwritten.")
+        if subprocess.run(["git", "checkout", "-B", dev, origin_dev], cwd=ROOT).returncode != 0:
             restore()
-            fail("Could not switch to main. Your current build was not changed.")
+            fail(f"Could not switch to {dev}. Your current build was not changed.")
     elif new_head != old_head:
-        if subprocess.run(["git", "merge", "--ff-only", "origin/main"], cwd=ROOT).returncode != 0:
+        if subprocess.run(["git", "merge", "--ff-only", origin_dev], cwd=ROOT).returncode != 0:
             restore()
-            fail("Could not fast-forward main. Your current build was not changed.")
-    if new_head == old_head and branch == "main":
-        ok(f"Already up to date on main ({new_head[:7]}).")
+            fail(f"Could not fast-forward {dev}. Your current build was not changed.")
+    if new_head == old_head and branch == dev:
+        ok(f"Already up to date on {dev} ({new_head[:7]}).")
     else:
-        ok(f"Updated to main ({new_head[:7]}).")
+        ok(f"Updated to {dev} ({new_head[:7]}).")
     return restore
 
 
@@ -973,10 +1242,10 @@ def update_zip(channel, tag, over_git=False):
         ref, label = tag, f"release {tag}"
     else:
         try:
-            sha = str(github_get_json("/commits/main").get("sha") or "").strip()
+            sha = str(github_get_json(f"/commits/{DEV_BRANCH}").get("sha") or "").strip()
         except Exception:
             sha = ""
-        ref, label = "main", f"main ({sha[:7]})" if sha else "main"
+        ref, label = DEV_BRANCH, f"{DEV_BRANCH} ({sha[:7]})" if sha else DEV_BRANCH
 
     BUILD_DIR.mkdir(exist_ok=True)
     archive = BUILD_DIR / "update-download.zip"
@@ -1059,6 +1328,7 @@ def update_zip(channel, tag, over_git=False):
     shutil.rmtree(unpack_dir, ignore_errors=True)
     state = load_state()
     state["source_hashes"] = {rel: file_sha256(ROOT / rel) for rel in new_files}
+    state["source_ref"] = ref  # (engine_fetch_zip: the engine this ref pins)
     if over_git:
         state["zip_over_git"] = True
     save_state(state)
@@ -1074,7 +1344,7 @@ def fetch_update(channel, tag):
     state = load_state()
     if problem is None and state.get("zip_over_git"):
         # (an earlier update unpacked the source zip over this clone: git sees those files as changes)
-        if git_out("status", "--porcelain", "--untracked-files=no"):
+        if git_out("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
             problem = "an earlier update replaced this clone's files from the source zip, so git sees them as changed"
         else:  # (the clone was put back in step with git: git updates it again)
             state.pop("zip_over_git", None)
@@ -1083,11 +1353,11 @@ def fetch_update(channel, tag):
     if problem is None:
         return update_git(channel, tag)
     warn(f"This folder is a git clone, but it cannot be updated with git: {problem}.")
-    print(f"      Downloading the {'release' if channel == 'stable' else 'main branch'}'s source zip from GitHub "
+    print(f"      Downloading the {'release' if channel == 'stable' else DEV_BRANCH + ' branch'}'s source zip from GitHub "
           "instead (no git needed): it replaces the source files,\n"
           "      and leaves assets/, build/, .git/ and any file of yours alone. "
           "(To update with git again later: install Git, then\n"
-          "      `git fetch` and `git reset --hard origin/main`, or the release's tag.)", flush=True)
+          "      `git fetch` and `git reset --hard origin/dev`, or the release's tag.)", flush=True)
     return update_zip(channel, tag, over_git=True)
 
 
@@ -1120,6 +1390,8 @@ def run_update(args):
     child = [sys.executable, str(ROOT / "tools/setup.py"), "--no-play"]
     if args.iso:
         child += ["--iso", args.iso]
+    for d in args.data_disc or []:
+        child += ["--data-disc", d]
     if args.jobs:
         child += ["-j", str(args.jobs)]
     if args.force:
@@ -1158,19 +1430,24 @@ def main():
     ap = argparse.ArgumentParser(description="Sets up rac2-native: checks the system and your disc image, translates "
                                              "the game's code from it, and builds the game.")
     ap.add_argument("--iso", help="your disc image (Ratchet & Clank: Going Commando, NTSC-U SCUS-97268 v1.01)")
+    ap.add_argument("--data-disc", action="append", metavar="IMAGE",
+                    help="the European (SCES-51607) or Japanese (SCPS-15056) disc image, for its voices (Options > Language); "
+                         "again for both")
     ap.add_argument("--force", action="store_true", help="translate the game's code again even if it is up to date")
     ap.add_argument("-j", "--jobs", type=int, default=None, help="parallel jobs (the recompiler and the build)")
     ap.add_argument("--no-build", action="store_true", help="skip the build")
     ap.add_argument("--play", action="store_true", help="start the game when the setup finishes without asking")
     ap.add_argument("--no-play", action="store_true", help="do not offer to start the game at the end")
     ap.add_argument("--update", action="store_true",
-                    help="update to the latest release (or main on the development channel), then rebuild what changed")
+                    help="update to the latest release (or dev on the development channel), then rebuild what changed")
     ap.add_argument("--channel", choices=("stable", "development"), default=None,
-                    help="with --update: the channel to update to, kept for the next updates (default: stable; main "
+                    help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
     args = ap.parse_args()
     if args.iso:
         args.iso = str(Path(args.iso).expanduser().resolve())  # (relative to where the user ran the setup)
+    if args.data_disc:
+        args.data_disc = [str(Path(d).expanduser().resolve()) for d in args.data_disc]
     os.chdir(ROOT)
     if args.update:
         run_update(args)
@@ -1180,8 +1457,10 @@ def main():
     print(color("1", "\nRatchet & Clank: Going Commando (rac2-native) setup"))
     step(1, 5, "Checking your system")
     check_system()
+    engine_update()
     step(2, 5, "Checking your disc image")
     iso = check_disc(args.iso)
+    check_data_discs(args.data_disc, iso)
     step(3, 5, "Translating the game's code from your disc")
     prepare_code(iso, args.force, jobs)
     step(4, 5, "Building the game")

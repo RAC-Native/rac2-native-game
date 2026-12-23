@@ -1,9 +1,10 @@
 // The Vulkan backend of the renderer: instance, device, swapchain, frames in flight, the test pipeline.
 #include "render/vk/vk_renderer.h"
+#include <rac/gs_gpu/gs_renderer.h>
 #include "render/gpu_select.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
-#include "profiler/stall_dump.h"
+#include <rac/profiler/stall_dump.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -145,6 +146,8 @@ private:
         // a cache by image view ran out of sets after a few dozen window sizes, and could meet a freed view's handle
         std::array<VkDescriptorSet, kGpuSetsPerFrame> gpu_sets{};
         int gpu_sets_used = 0;
+        // the GS's pictures its commands sample, in use until `done`: the GS thread destroys or draws into none of them
+        std::vector<std::shared_ptr<const void>> pictures;
     };
 
     bool create_instance(std::string& error);
@@ -823,7 +826,7 @@ bool VulkanRenderer::begin_frame() {
     }
     Frame& f = frames_[frame_index_];
     {
-        rac2::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
+        rac::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
                              stall_fence, device_);
         vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
     }
@@ -831,7 +834,7 @@ bool VulkanRenderer::begin_frame() {
 
     VkResult r;
     {
-        rac2::stall::Wait sw("the swapchain's next image (vkAcquireNextImageKHR)", reinterpret_cast<std::uint64_t>(swapchain_));
+        rac::stall::Wait sw("the swapchain's next image (vkAcquireNextImageKHR)", reinterpret_cast<std::uint64_t>(swapchain_));
         r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, f.image_acquired, VK_NULL_HANDLE, &image_index_);
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -846,6 +849,7 @@ bool VulkanRenderer::begin_frame() {
 
     vkResetFences(device_, 1, &f.done);  // only now: a skipped frame must leave the fence signalled
     f.gpu_sets_used = 0;
+    f.pictures.clear();
     vkResetCommandPool(device_, f.pool, 0);
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1125,6 +1129,7 @@ void VulkanRenderer::draw_gpu_picture(const GpuPicture& pic, float aspect) {
         }
     }
     ++f.gpu_sets_used;
+    f.pictures.push_back(pic.hold);
     {
         VkDescriptorImageInfo di{picture_sampler_, vp.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         auto wr = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
@@ -1193,10 +1198,10 @@ void VulkanRenderer::end_frame() {
     si.pCommandBuffers = &f.cmd;
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &render_finished_[image_index_];
-    rac2::stall::Wait sw("the Vulkan queue's lock, then the window's submit and present", reinterpret_cast<std::uint64_t>(&queue_mutex_),
+    rac::stall::Wait sw("the Vulkan queue's lock, then the window's submit and present", reinterpret_cast<std::uint64_t>(&queue_mutex_),
                          static_cast<std::uint64_t>(frame_index_));
     std::unique_lock<std::mutex> lock(queue_mutex_);
-    rac2::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
+    rac::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
                         static_cast<std::uint64_t>(frame_index_));
     if (VkResult r = vkQueueSubmit(queue_, 1, &si, f.done); r != VK_SUCCESS)
         std::fprintf(stderr, "[vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));

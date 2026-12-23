@@ -107,8 +107,8 @@ Not done yet:
   needs `VK_KHR_dynamic_rendering_local_read` (Mesa has it), or its `RAC2_NO_LOCAL_READ` fallback.
 * Windows: the runtime, the host and the tests build in CI (clang, MSYS2), with Win32 fibers; the game with its
   generated code has not been built or run on a Windows machine yet.
-* Hand ports have just started: `rand` (`src/game/libc.cpp`) and the engine's `vec3_set_length`
-  (`src/game/vec_math.cpp`, its copies in every level and the front end), proved by the oracle (`RAC2_ORACLE`,
+* Hand ports have just started: `rand` (`src/game/lib/libc.cpp`) and the engine's `vec3_set_length`
+  (`src/game/math/vecmath.cpp`, its copies in every level and the front end), proved by the oracle (`RAC2_ORACLE`,
   docs/oracle.md); and three VU1 draws (ties, shrubs, mobys without clipping: `src/game/vu1_*.cpp`), proved against
   the generated ports by `RAC2_VU1_HAND_VERIFY` (docs/mrp.md).
 * Headless runs are not deterministic past ~1400 vsync, because of the host clock. Long regressions therefore

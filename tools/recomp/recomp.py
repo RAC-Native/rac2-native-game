@@ -12,6 +12,7 @@ Discovery: the functions start at the image's entry, at every `jal` target, at e
 of every branch that leaves its function (splitting a function is always safe: the registers live in the context,
 a split is one more tail call). A function runs to the next one; falling off its end is a tail call to it.
 """
+import hashlib
 import io
 import os
 import struct
@@ -21,13 +22,15 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "codegen"))
+sys.path.append(os.path.join(HERE, "..", "..", "engine", "tools", "codegen"))  # (vu2cpp.py, vu2cpp_fast.py, r5900dis.py: the engine's)
 import images  # noqa: E402
 import mips  # noqa: E402
 
-try:
-    import r5900dis  # noqa: E402 (the comments: the instruction as the disassembler writes it)
-except ImportError:  # pragma: no cover
-    r5900dis = None
+import r5900dis  # noqa: E402 (the comments: the instruction as the disassembler writes it)
+import vu2cpp  # noqa: E402
+import vu2cpp_fast  # noqa: E402
+
+vu2cpp.CYCLES = True  # (RAC2's VUs count cycles: engine/docs/shared-code.md)
 
 FUNCS_PER_FILE = 400
 
@@ -370,8 +373,6 @@ COND = {
 
 
 def comment(i):
-    if r5900dis is None:
-        return ""
     try:
         mn, ops = r5900dis.text(i.w, i.pc)
     except Exception:  # noqa: BLE001
@@ -728,7 +729,7 @@ def write_image(out_dir, im, code, funcs, tables, core_funcs, own_overrides=()):
 
 def cop2_inline(w):
     """a macro-mode FMAC op (VADD ... VCLIP: the VU's upper instructions, which the interpreter runs alike in both modes) as C++
-    on VU0's registers (tools/codegen/vu2cpp.py's upper instruction, the code the VU ports are proved with); None: rc::cop2 runs it"""
+    on VU0's registers (engine/tools/codegen/vu2cpp.py's upper instruction, the code the VU ports are proved with); None: rc::cop2 runs it"""
     if os.environ.get("RAC2_RECOMP_COP2_CALLS"):  # testing: every COP2 op through rc::cop2 (the reference)
         return None
     rs, rt, rd = (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
@@ -775,8 +776,6 @@ def cop2_inline(w):
             return None  # which went through rc::cop2 too)
     elif fn >= 0x30:  # (VIADD ... : lower-type)
         return None
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "codegen"))
-    import vu2cpp
     fast = cop2_fast(u)
     if fast is not None:
         return fast
@@ -794,7 +793,7 @@ class _FastBlock:
 
 def cop2_fast(u):
     """an FMAC op (ADD / SUB / MUL / MADD / MSUB and their broadcast, Q, I and ACC forms) on its four lanes at once, as the fast VU ports
-    do it (tools/codegen/vu2cpp_fast.py, runtime/vu/vu_native_fast.h: the lanes through SSE2, the MAC and status flags from the lane
+    do it (engine/tools/codegen/vu2cpp_fast.py, runtime/vu/vu_native_fast.h: the lanes through SSE2, the MAC and status flags from the lane
     masks -- bit for bit the lane-by-lane code's, proved by tools/recomp/cop2_check.py); None: not such an op (the lane-by-lane code).
     The lane-by-lane form was about a tenth of the game's thread (level 4: macw, status). RAC2_RECOMP_COP2_LANES=1: that form (testing)"""
     if os.environ.get("RAC2_RECOMP_COP2_LANES"):
@@ -811,7 +810,6 @@ def cop2_fast(u):
         else:
             body = "const I4 a_ = %s; const I4 b_ = %s; const I4 r_ = fin_flags_keepw(s, vmul(a_, b_)); st4m<7>(s.acc, r_);" % (a, b)
         return "{ VUState& s = rc::vu0_sync(); using namespace vun; %s }" % body
-    import vu2cpp_fast
     out, _, _ = vu2cpp_fast.Gen.upper(None, u, set(), None, {}, 0, _FastBlock())
     if not out or out[0] != "{ // four lanes":
         return None
@@ -844,6 +842,27 @@ def _image_job(iso, n, out_dir, core_funcs, check, refs, im=None):
     code = Code(im if im is not None else images.load(iso, [n])[0])
     funcs, tables = discover(code, seeds_file(n))
     return _finish(n, code, funcs, tables, out_dir, core_funcs, check, refs)
+
+
+def sources_list():
+    """What the translation is made from, besides the disc: each Python module it loaded from the repository (the engine's
+    codegen too) and the recompiler's data (tools/recomp's .txt, its seeds, tools/codegen/vu's images lists), as "<sha1> <path>"
+    lines, the paths from the repository's root. CMakeLists.txt sums the same files again and refuses code made from others
+    (an option whose hooks are missing shows in the menus and does nothing); a tool the translation does not load is left out."""
+    root = os.path.dirname(os.path.dirname(HERE))
+    files = set()
+    for m in list(sys.modules.values()):
+        f = getattr(m, "__file__", None)
+        if f and os.path.abspath(f).startswith(root + os.sep) and f.endswith(".py"):
+            files.add(os.path.relpath(os.path.abspath(f), root))
+    for d in ("tools/recomp", "tools/recomp/seeds", "tools/codegen/vu"):
+        if os.path.isdir(os.path.join(root, d)):
+            files.update(d + "/" + n for n in os.listdir(os.path.join(root, d)) if n.endswith(".txt"))
+    out = ""
+    for n in sorted(f.replace(os.sep, "/") for f in files):
+        with open(os.path.join(root, n), "rb") as f:
+            out += "%s %s\n" % (hashlib.sha1(f.read()).hexdigest(), n)
+    return out
 
 
 def main(argv):
@@ -919,6 +938,8 @@ def main(argv):
                 img_dir = os.path.join(out_dir, "vu_images", "vu%d" % unit)
                 vu_manifest.build(iso, unit, os.path.join(root, "tools", "codegen", "vu", "vu%d.txt" % unit), img_dir)
             gen_vu.main(unit, img_dir, os.path.join(out_dir, "vu%d" % unit))
+        with open(os.path.join(out_dir, "sources.txt"), "w", newline="") as f:
+            f.write(sources_list())
     return 0
 
 

@@ -14,5 +14,7 @@ namespace rac2::formats {
 
 bool write_textures(const std::string& path, const std::vector<Texture>& textures, std::string& error);
 bool read_textures(const std::string& path, std::vector<Texture>& textures, std::string& error);
+// The same with the palettes in the indices' order, as the file has them: what the renderer (rac/gs_gpu's texture_asset) takes
+bool read_textures_by_index(const std::string& path, std::vector<Texture>& textures, std::string& error);
 
 }  // namespace rac2::formats

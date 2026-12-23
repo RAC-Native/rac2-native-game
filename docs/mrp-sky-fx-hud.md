@@ -136,7 +136,7 @@ smoke on Aranos at 6,150 and 6,450). Nothing moved; level 22's frames have no bi
 ## The particles from their records (2026-11-09)
 
 `RAC2_MRP_FX_PARTICLES=1` (the default with the MRP's 2D reader) / `0` (the particle program's generated port, as before) /
-`check` (testing). `runtime/mrp/fx_particles.h`, `src/game/vu1_particles.cpp`, the reader's side in `runtime/mrp/chain_2d.cpp`.
+`check` (testing). `runtime/mrp/fx_particles.h`, `src/game/render/vu1_particles.cpp`, the reader's side in `runtime/mrp/chain_2d.cpp`.
 
 ### The particle program
 
@@ -285,6 +285,8 @@ the GS state machine every primitive is kicked with. The world's state is the MR
   state is the MRP's, docs/mrp-world.md).
 
 ### The check
+
+(Both checks went with rac2's own replica when rac2 moved to the engine's GS, 2026-12-11, rac-engine docs/gs-g6.md; their results below stand for the reader as it is.)
 
 `RAC2_MRP_CHAIN_CHECK=1` (testing, rac1's `RAC1_MRP_CHAIN_CHECK`): the replica's primitives drawn, each kicked one compared with the
 reader's next, field by field (type, the drawing state, every vertex, the texture -- the same decode or the same texels --, the mip
@@ -498,6 +500,8 @@ class 11 is the Gadgetron vendor on every level that has one.
 
 ### Native 2D against `RAC2_MRP_2D=replica`
 
+The measurements below predate [display-resolution menu intermediates](native-menus.md#native-ui-resolution).
+
 The share of the pixels off by more than 8 of 255 (2560 x 720):
 
 | | |
@@ -576,7 +580,6 @@ With `RAC2_RENDERER=mrp` (the reader drawing the 2D, the world, the mobys, the s
   the game reads it back (the pause menu's picture, `store`).
 - **The register file the records are kicked with** (ties, shrubs, tfrags, moby chunks: `Gs::tie_draw` / `tfrag_draw`), written by
   the reader in the replica's place (`parsed_reg`).
-- **The GS's own targets**: a frame buffer the MRP neither shows nor draws 3D into -- the title's and Options' 0x1e80 (the game
-  uploads its background there, draws its menus, then copies it onto the screen), the save menu's panel -- is drawn by the Vulkan GS
-  at the window's height (`RAC2_MRP_RT_SCALE`'s rule), then copied: not an MRP target at the window's resolution.
+- **The GS's own targets** still handle auxiliary pictures at the replica scale. The full-screen menu at 0x1e80 now uses the
+  MRP's display resolution from the first darkening strip over the uploaded background until the next 3D draw.
 - **Nothing of the 2D's drawing**: the 2D's and the effects' primitives are the reader's (or a call's), drawn by VkGs's MRP paths.

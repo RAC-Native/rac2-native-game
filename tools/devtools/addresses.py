@@ -3,7 +3,7 @@
 
 Going Commando links its engine again into every level's code: the level's globals (the camera, the next level, the
 level exit) are at other addresses in each. They are found here by the code that uses them, in the generated C++'s
-assembly comments (build/gen/<image>/*.cpp, tools/recomp/recomp.py):
+assembly comments (<image>/*.cpp as tools/recomp/recomp.py writes it: the setup's build/gen has the levels folded, without them):
 
 - the camera: the projection (the one tools/recomp/fixes.py _wide_view hooks) takes it in v1, `addiu v1,v0,X` after
   `lui v0,HI`;
@@ -15,7 +15,7 @@ assembly comments (build/gen/<image>/*.cpp, tools/recomp/recomp.py):
   `lui v0,HI; lw v0,LO(v0); addiu sN,sN,0x100`; two words are read so, one after the other: the first moby's address
   is the word before them (rac1's 0x15ffd8, its end 0x15ffdc).
 
-usage: tools/devtools/addresses.py build/gen > src/_devtools/rc2_addresses.inc
+usage: tools/recomp/recomp.py <iso> <folder>; tools/devtools/addresses.py <folder> > src/_devtools/rc2_addresses.inc
 """
 import glob
 import os

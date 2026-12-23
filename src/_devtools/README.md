@@ -18,7 +18,8 @@ or the left stick, A / cross activates, B / circle back, L1 / R1 the tab before 
 the buttons held when it opens or closes (R3, the cross that closed it) reach the game only once all are let go. The Game tab's "Pad drives the window" box turns
 that off (the pad to the game, the mouse and the keyboard to the window). Its tabs:
 
-- **Profiler** (`dev_profiler.cpp`): what `src/profiler/host_profiler.h` measures (docs/profiler.md): the host frame's
+- **Profiler** (the engine's `rac::prof::view`, `engine/src/rac/profiler/view`; RAC2's options in `dev_menu.cpp`): what
+  the engine's profiler measures (docs/profiler.md): the host frame's
   time and the game's vsyncs a second over the last frames, each thread's stages (a stacked bar per thread, a sortable
   table), the GPU's time per command buffer, the bottleneck, every thread's CPU time, the process's and the GPU's memory;
   the CSV export and the Chrome trace. Its **Overlay** keeps a small view on screen with the window closed.

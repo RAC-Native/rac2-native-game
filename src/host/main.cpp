@@ -9,7 +9,7 @@
 //   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools), F11 full screen
 #include "host/debug_overlay.h"
 #include "host/settings.h"
-#include "profiler/host_profiler.h"
+#include "rac_game/prof.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_menu.h"
 #endif
@@ -17,17 +17,26 @@
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
 #ifdef RAC2_HAVE_GAME
-#include "game/moby_draw.h"
+#include "game/control_style.h"
+#include "game/mouse_look.h"
+#include "game/ovl/moby_draw.h"
 #include "host/game.h"
 #include "host/controls.h"
 #include "host/controls_menu.h"
+#include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include <runtime/recomp/rc_menu_screen.h>
+#include <runtime/recomp/rc_font.h>
 #include "host/progress.h"
+#include "host/menu_mouse.h"
 #include "render/gs_renderer.h"
 
-#include <runtime/iop/snd989_iop.h>
-#include <runtime/iop/snd989_stream.h>
-#include <runtime/ipu/movie_hw.h>
+#include <rac/pad/dualsense.h>
+#include <rac/ui/focus.h>
+#include <runtime/kernel/languages.h>
+#include <rac/ps2/snd989_iop.h>
+#include <rac/ps2/snd989_stream.h>
+#include <rac/ps2/movie_hw.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 
@@ -229,7 +238,7 @@ private:
             } else {
                 continue;
             }
-            RAC2_PROF_ZONE(kAudioMix);
+            RAC_PROF_ZONE(kAudioMix);
             if (started && queued == 0) ++st_empty_;
             // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
             // frames dropped, so the delay stays short
@@ -238,11 +247,7 @@ private:
                 std::fprintf(stderr, "[audio] 600 vsyncs played: %d alone, %d dropped, %d with the device empty\n", st_alone_, st_dropped_, st_empty_);
                 st_n_ = st_alone_ = st_dropped_ = st_empty_ = 0;
             }
-            {  // a movie's sound (none: nothing), at the volume the IRX gives its voices (group 5's master volume)
-                float gl = 1.0f, gr = 1.0f;
-                snd989_movie_gain(gl, gr);
-                movie_hw_audio_mix(buf, 800, gl, gr);
-            }
+            // (a movie's sound: in the mirror's vsync already, the engine's group iop)
             SDL_PutAudioStreamData(stream_, buf, kVsyncBytes);
             if (dump_ != nullptr) std::fwrite(buf, kVsyncBytes, 1, dump_);
         }
@@ -454,6 +459,7 @@ struct Input {
     bool captured = false;       // the cursor captured (Mouse Look): its movement is the mouse's stick bindings
     bool swallow_click = false;  // the click that captured it, not passed to the game until released
     float mouse_x = 0.0f, mouse_y = 0.0f;  // the captured cursor's movement since the last frame (pixels)
+    controls::WheelPulse wheel;  // the wheel's notches, as presses
 
     void open_all() {
         int n = 0;
@@ -536,8 +542,35 @@ struct Input {
     rc::PadMotors motors;
     std::uint64_t rumble_at = 0, small_at = 0, big_at = 0;
     std::uint8_t big_held = 0;
+    // The Modern style's adaptive triggers on a DualSense (rac/control/feel.h), by SDL's effects packet (DS5EffectsState_t: +0 the parts
+    // taken, 0x04 R2 and 0x08 L2; +10 R2's effect, +21 L2's, a mode and its parameters each); sent on a change, off given back once
+    bool dualsense() const { return pad != nullptr && SDL_GetGamepadType(pad) == SDL_GAMEPAD_TYPE_PS5; }
+    std::array<std::uint8_t, 47> effects{};
+    SDL_Gamepad* effects_pad = nullptr;
+    ~Input() { triggers({}); }
+    void triggers(const rac::control::TriggerFeel& f) {
+        if (!dualsense()) {
+            effects_pad = nullptr;
+            return;
+        }
+        if (effects_pad != pad && !f.on) return;  // (never taken: left as they are)
+        std::array<std::uint8_t, 47> e{};
+        e[0] = 0x04 | 0x08;
+        const auto put = [&e](std::size_t at, const rac::rumble::Trigger& t) {
+            const rac::dualsense::Trigger d = rac::dualsense::trigger(t.kind, t.a, t.b, t.c);
+            e[at] = d.mode;
+            std::copy(std::begin(d.p), std::end(d.p), e.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+        };
+        put(10, f.on ? f.r2 : rac::rumble::Trigger{});
+        put(21, f.on ? f.l2 : rac::rumble::Trigger{});
+        if (effects_pad == pad && e == effects) return;
+        effects = e;
+        effects_pad = f.on ? pad : nullptr;
+        SDL_SendGamepadEffect(pad, e.data(), static_cast<int>(e.size()));
+    }
+
     SDL_Gamepad* rumbled = nullptr;
-    void rumble(const rc::PadMotors& m, bool on) {
+    void rumble(const rc::PadMotors& m, int percent) {  // (percent: Options > Display > Vibration; 0 off)
         if (pad == nullptr) return;
         if (rumbled != nullptr && rumbled != pad) {  // (the pad changed: the old one stilled)
             for (SDL_Gamepad* g : pads)
@@ -552,7 +585,7 @@ struct Input {
             big_at = now;
         }
         rc::PadMotors want;
-        if (on) {
+        if (percent > 0) {
             want.small = m.small || (small_at != 0 && now < small_at + 100);
             want.big = m.big != 0 ? m.big : big_at != 0 && now < big_at + 100 ? big_held : 0;
         }
@@ -560,12 +593,13 @@ struct Input {
         if (same && (!(want.small || want.big != 0) || now < rumble_at + 100)) return;
         motors = want;
         rumble_at = now;
-        SDL_RumbleGamepad(pad, static_cast<Uint16>(want.big * 257), want.small ? 0xc000 : 0, want.small || want.big != 0 ? 250 : 0);
+        SDL_RumbleGamepad(pad, static_cast<Uint16>(want.big * 257 * percent / 100), static_cast<Uint16>(want.small ? 0xc000 * percent / 100 : 0), want.small || want.big != 0 ? 250 : 0);
     }
 
     // The devices now (dt_ms since the last frame: the mouse's movement taken to a game frame's, 1/60 s). keys_free /
-    // mouse_free: the debug tools' window does not have them.
-    controls::HostState sample(bool keys_free, bool mouse_free, double dt_ms) {
+    // mouse_free: the debug tools' window does not have them. `chooser` (the PC Controls page's Controller row, engine
+    // docs/pad-choose.md; 2026-12-15): which pads play and which leads; null, every pad merged and the last used leading.
+    controls::HostState sample(bool keys_free, bool mouse_free, double dt_ms, [[maybe_unused]] void* chooser = nullptr) {
         controls::HostState s;
         if (keys_free) {
             int n = 0;
@@ -580,8 +614,12 @@ struct Input {
             const float k = static_cast<float>((1000.0 / 60.0) / std::max(dt_ms, 1.0));
             s.mouse_dx = mouse_x * k;
             s.mouse_dy = mouse_y * k;
+            s.mouse_px = mouse_x;
+            s.mouse_py = mouse_y;
         }
         mouse_x = mouse_y = 0.0f;
+        if (mouse_free) wheel.frame(s, dt_ms);
+        else wheel.clear();
         static const SDL_GamepadButton kButtons[controls::kPadButtonCodes] = {
             SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
             SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_BACK,
@@ -594,6 +632,9 @@ struct Input {
             SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
         };
         std::vector<bool> now(pads.size(), false);
+#if RAC2_PAD_CHOOSE
+        std::vector<rac::pad::Present> present;
+#endif
         for (size_t p = 0; p < pads.size(); ++p) {
             SDL_Gamepad* g = pads[p];
             bool b[controls::kPadButtonCodes];
@@ -604,8 +645,36 @@ struct Input {
                 a[i] = i >= controls::kAxisLeftTrigger ? std::clamp(v, 0.0f, 1.0f) * 2.0f - 1.0f : std::clamp(v, -1.0f, 1.0f);
             }
             now[p] = controls::pad_held(b, a);
+#if RAC2_PAD_CHOOSE
+            if (chooser != nullptr) {  // (the chooser's layout is this one: GLFW's buttons and axes, triggers -1 .. 1)
+                rac::pad::Present pr;
+                pr.handle = static_cast<int>(SDL_GetGamepadID(g));
+                char guid[33];
+                SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(g)), guid, sizeof guid);
+                pr.guid = guid;
+                if (const char* nm = SDL_GetGamepadName(g)) pr.name = nm;
+                std::copy(std::begin(b), std::end(b), pr.buttons);
+                std::copy(std::begin(a), std::end(a), pr.axes);
+                present.push_back(std::move(pr));
+                continue;
+            }
+#endif
             controls::merge_pad(s, b, a);
         }
+#if RAC2_PAD_CHOOSE
+        if (chooser != nullptr) {
+            auto& ch = *static_cast<rac::pad::Chooser*>(chooser);
+            ch.update(present);
+            for (const int h : ch.pads(1))
+                for (const rac::pad::Present& pr : present)
+                    if (pr.handle == h) controls::merge_pad(s, pr.buttons, pr.axes);
+            pad = nullptr;
+            for (SDL_Gamepad* g : pads)
+                if (static_cast<int>(SDL_GetGamepadID(g)) == ch.lead(1)) pad = g;
+            held = std::move(now);
+            return s;
+        }
+#endif
         int current = -1;
         for (size_t p = 0; p < pads.size(); ++p)
             if (pads[p] == pad) current = static_cast<int>(p);
@@ -623,6 +692,8 @@ struct Input {
         p.ly = controls::axis_byte(o.ly);
         p.rx = controls::axis_byte(o.rx);
         p.ry = controls::axis_byte(o.ry);
+        p.next_weapon = o.next_weapon;
+        p.prev_weapon = o.prev_weapon;
         return p;
     }
 };
@@ -693,13 +764,18 @@ void window_size(const Settings& settings, SDL_DisplayID d, int& win_w, int& win
 }
 
 int run(const Options& opt) {
+    Settings settings;
+    settings.load();
+    // (Linux: Options > Display > Video Driver, before SDL starts; SDL_VIDEO_DRIVER wins)
+#ifdef __linux__
+    if (settings.video_driver != 0) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, Settings::kVideoDrivers[std::clamp(settings.video_driver, 0, 2)]);
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "rac2-native: SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
+    std::fprintf(stderr, "rac2-native: video driver %s\n", SDL_GetCurrentVideoDriver() != nullptr ? SDL_GetCurrentVideoDriver() : "?");
     // the window on its display (Options > Graphics: Monitor, Window Size), centred
-    Settings settings;
-    settings.load();
     if (std::getenv("RAC2_RENDERER") == nullptr) setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
     SDL_DisplayID display = 0;
     settings.monitor = monitor_index(settings, display);
@@ -714,6 +790,10 @@ int run(const Options& opt) {
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
     SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
                           static_cast<Sint64>(render::window_flags(api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+    // full screen from its creation, not made so after it: on GNOME's Wayland a window made full screen once the renderer
+    // has drawn into it commits a frame of its old size before the compositor's new configuration is acknowledged, and
+    // the compositor closes the connection ("Wayland display connection closed by server")
+    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, settings.fullscreen != 0);
     SDL_Window* window = SDL_CreateWindowWithProperties(wp);
     SDL_DestroyProperties(wp);
     if (!window) {
@@ -721,6 +801,9 @@ int run(const Options& opt) {
         SDL_Quit();
         return 1;
     }
+    // (X11 through XWayland may take the creation's full screen as a maximized window: asked again, before any drawing)
+    if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
+    SDL_SyncWindow(window);  // (its size and state as the compositor has them, before the renderer's swap chain)
 
     int status = 0;
     {
@@ -738,7 +821,6 @@ int run(const Options& opt) {
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
             renderer->set_antialias(settings.aa);
             renderer->set_vsync(settings.vsync != 0);
-            if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
             float view_aspect = window_aspect(window, settings);  // (the game's view)
             float aspect = picture_aspect(window, settings, view_aspect);  // (the picture's box)
             {
@@ -750,10 +832,13 @@ int run(const Options& opt) {
             }
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
+            rc::mc_use_player_card();
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
+            rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
             rc::set_hud_aspect(settings.hud_aspect());
+            languages_set(settings.text_language_value(), settings.voice_language_value());
 #endif
 
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
@@ -800,12 +885,15 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
+            ExitMenu exit_menu;  // (before the game: its thread reads the page)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
             ControlsMenu controls_menu;            // (Options > PC Controls: the same)
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
+            rc::MenuPicture menu_picture;
+            MenuMouse menu_mouse;  // (the mouse in the game's menus: docs/menu-mouse.md)
             std::vector<std::uint32_t> picture;
             int pw = 0, ph = 0;
             std::uint64_t serial = 0;
@@ -840,7 +928,7 @@ int run(const Options& opt) {
                 } else if (const std::filesystem::path d = platform::data_dir(); !d.empty()) {
                     progress_enable((d / "progress.json").string());
                 }
-                graphics_menu.attach({controls_menu.page()});  // (Options > Display, Graphics, PC Controls in the game's pause menu)
+                graphics_menu.attach({controls_menu.page()}, exit_menu.page());  // (Options > Display, Graphics, PC Controls, Language, Exit to Desktop in the game's pause menu)
                 if (!game->start(opt.iso, game_error)) {
                     std::fprintf(stderr, "rac2-native: %s\n", game_error.c_str());
                     status = 1;
@@ -892,7 +980,17 @@ int run(const Options& opt) {
             while (running && (opt.frames < 0 || counted() < opt.frames)) {
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
-                phase.to(prof::kFrameCap);
+#ifdef RAC2_HAVE_GAME
+                if (game) {  // Pause on Focus Loss (settings.h focus_pause; held only once the window has had the focus)
+                    static rac::ui::FocusHold focus_hold;
+                    const bool held = focus_hold.step(settings.focus_pause != 0, (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+                    if (focus_hold.changed())
+                        std::fprintf(stderr, held ? "rac2-native: the window lost the focus, the game held (Pause on Focus Loss)\n"
+                                                  : "rac2-native: the focus back, the game goes on\n");
+                    game->set_held(held);
+                }
+#endif
+                phase.to(prof::kPacing);
                 const int cap_fps = settings.fps_cap_applied();
 #ifdef RAC2_HAVE_GAME
                 // the frame's slot. The game on its own clock (V-Sync off; V-Sync on with a display it is not locked to, at
@@ -903,7 +1001,7 @@ int run(const Options& opt) {
                 // display paces the frames. No picture for 100 ms (a load): the frame anyway, the UI goes on; the game
                 // held (the debug tools): the cap. RAC2_WINDOW_PACE=0: the cap's timer, as before (for comparison).
                 static const bool follow = std::getenv("RAC2_WINDOW_PACE") == nullptr || std::atoi(std::getenv("RAC2_WINDOW_PACE")) != 0;
-                const bool follow_pictures = follow && game && !game->paused() && (settings.vsync == 0 || (cap_fps > 0 && cap_fps < 60) || !display_pace.free_run());
+                const bool follow_pictures = follow && game && !game->paused() && !game->held() && (settings.vsync == 0 || (cap_fps > 0 && cap_fps < 60) || !display_pace.free_run());
                 const int every = cap_fps > 0 && cap_fps < 60 ? (60 + cap_fps - 1) / cap_fps : 1;
                 bool fresh = false;
                 if (follow_pictures) {
@@ -948,13 +1046,18 @@ int run(const Options& opt) {
                             input.mouse_y += e.motion.yrel;
                         }
                         break;
+                    case SDL_EVENT_MOUSE_WHEEL:
+                        if (ImGui::GetIO().WantCaptureMouse) break;
+                        if (menu_mouse.takes()) menu_mouse.wheel(e.wheel.y);
+                        else input.wheel.scroll(e.wheel.y);
+                        break;
                     case SDL_EVENT_MOUSE_BUTTON_DOWN: {  // Mouse Look: a click in the window captures the cursor (that click not the game's)
                         const controls::Bindings& cb = controls_menu.bindings();
                         bool tools = false;
 #ifdef RAC2_DEVTOOLS
                         tools = devtools::open();
 #endif
-                        if (game && !input.captured && cb.mouse_look && controls::uses_mouse_axes(cb) && !tools && !ImGui::GetIO().WantCaptureMouse) {
+                        if (game && !input.captured && !menu_mouse.open() && cb.mouse_look && controls::uses_mouse_axes(cb) && !tools && !ImGui::GetIO().WantCaptureMouse) {
                             input.capture(window, true);
                             input.swallow_click = true;
                         }
@@ -1008,9 +1111,41 @@ int run(const Options& opt) {
                     tools = devtools::open();
 #endif
                     if (tools || !controls_menu.bindings().mouse_look) input.capture(window, false);  // (the debug tools take the cursor)
-                    const controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms);
+                    static bool rebinding = false;
+                    {  // (a menu of the game's open: the mouse is its pointer, not captured; docs/menu-mouse.md)
+                        const bool look = controls_menu.bindings().mouse_look && controls::uses_mouse_axes(controls_menu.bindings());
+                        const bool take = menu_mouse.frame(window, controls_menu.bindings().menu_mouse, !tools && !ImGui::GetIO().WantCaptureMouse, input.captured, look, rebinding, aspect, view_aspect);
+                        if (take && !input.captured) input.swallow_click = true;
+                        input.capture(window, take);
+                    }
+                    void* chooser = nullptr;  // (the Controller row's pads: controls_menu.h)
+#if RAC2_PAD_CHOOSE
+                    chooser = &controls_menu.chooser();
+#endif
+                    controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
+                    menu_mouse.take(hs);
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
-                    rc::PadState pad = Input::to_pad(remapping ? controls::PadOutput{} : controls::compute(controls_menu.bindings(), hs));
+                    rebinding = remapping;
+                    const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)
+                    const bool direct = controls_menu.bindings().mouse_direct && (aim || game::mouse_look_direct());
+                    const controls::PadOutput out = remapping ? controls::PadOutput{}
+                        : controls::compute(controls_menu.bindings(), hs, direct, controls_menu.control_style());
+                    menu_mouse.pad(out);
+                    if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
+                    rc::PadState pad = Input::to_pad(out);
+                    // Both keys normally open Pause. Only modal questions
+                    // distinguish accept from cancel.
+                    static bool captured = false;
+                    const bool asking = !remapping && rc::menu_asking();
+                    const bool cancel = hs.keys[SDL_SCANCODE_ESCAPE];
+                    const bool accept = hs.keys[SDL_SCANCODE_RETURN] || hs.keys[SDL_SCANCODE_KP_ENTER];
+                    captured = (asking || captured) && (cancel || accept);
+                    if (captured) pad.buttons &= ~0x800;
+                    if (asking) {
+                        if (cancel || accept) pad.buttons |= cancel ? 0x10 : 0x40;
+                        if (hs.keys[SDL_SCANCODE_LEFT] || hs.keys[SDL_SCANCODE_UP]) pad.buttons |= 0x8000;
+                        if (hs.keys[SDL_SCANCODE_RIGHT] || hs.keys[SDL_SCANCODE_DOWN]) pad.buttons |= 0x2000;
+                    }
 #ifdef RAC2_DEVTOOLS
                     if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};
@@ -1018,8 +1153,14 @@ int run(const Options& opt) {
                     }
 #endif
                     game->set_pad(pad);
-                    input.rumble(rc::pad_motors(0), settings.vibration != 0 && !game->exited());
+                    input.rumble(rc::pad_motors(0), game->exited() ? 0 : settings.vibration_percent());
+                    input.triggers(running && !game->exited() ? game::control_style_triggers() : rac::control::TriggerFeel{});
+                    controls_menu.set_dualsense(input.dualsense());
                     if (game->exited()) running = false;
+                    if (exit_menu.chosen()) {
+                        std::fprintf(stderr, "rac2-native: Exit to Desktop chosen in the game's menu\n");
+                        running = false;
+                    }
                 }
 #endif
                 view_aspect = window_aspect(window, settings);  // (resized, full screen: the picture follows)
@@ -1027,7 +1168,9 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
                 rc::set_view_aspect(view_aspect);
                 rc::set_view_fov(settings.fov_scale());
+                rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
+                languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)
                     static int applied = -1;
                     if (settings.lod_value() != applied && std::getenv("RAC2_LOD") == nullptr) game::set_lod(settings.lod_value());
@@ -1045,13 +1188,15 @@ int run(const Options& opt) {
                 phase.to(prof::kPicture);
 #ifdef RAC2_HAVE_GAME
                 if (game) {
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window, &ww, &wh);
                     if (gpu_gs) {  // (the window's picture box times the Render Resolution: the MRP's frame is drawn at its size)
-                        int ww = 0, wh = 0;
-                        if (SDL_GetWindowSizeInPixels(window, &ww, &wh) && ww > 0 && wh > 0) {
+                        if (ww > 0 && wh > 0) {
                             const bool wide = static_cast<float>(ww) / static_cast<float>(wh) > aspect;
                             const float bw = wide ? static_cast<float>(wh) * aspect : static_cast<float>(ww);
                             const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
                             const float pc = static_cast<float>(Settings::kRenderScales[std::clamp(settings.render_scale, 0, 6)]) / 100.0f;
+                            rc::font_output_height(static_cast<int>(bh + 0.5f));
                             gpu_gs->set_output_size(static_cast<int>(bw + 0.5f), static_cast<int>(bh + 0.5f));
                             gpu_gs->set_render_scale(pc);
                             // the replica's: the nearest whole multiple of the GS's 448 lines (with the MRP too: what it draws into
@@ -1070,6 +1215,7 @@ int run(const Options& opt) {
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
+                    else if (const auto* menu = menu_picture.get(ww, wh)) renderer->draw_picture(menu, ww, wh, float(ww) / wh);
                     else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
                     phase.to(prof::kPresent);

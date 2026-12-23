@@ -1,16 +1,3 @@
-// The IOP's 2 MB of RAM on the host: what the EE puts there by SIF DMA (sceSifSetDma) and the
-// host IOP modules (src: runtime/iop) read and answer from.
-#ifndef RAC2_RUNTIME_IOP_IOP_RAM_H
-#define RAC2_RUNTIME_IOP_IOP_RAM_H
-
-#include <cstdint>
-
-namespace rac2 {
-
-constexpr uint32_t kIopRamSize = 0x200000;
-uint8_t* iop_ram();  // kIopRamSize bytes, zeroed at start
-void iop_ram_reset();
-
-}  // namespace rac2
-
-#endif
+#pragma once
+// runtime/iop/iop_ram.h - forwarding header: the engine's (rac::ps2, engine/docs/shared-code.md), in RAC2's namespace.
+#include <rac/ps2/iop_ram.h>

@@ -24,7 +24,7 @@ void (*g_put)(const void* item, uint32_t qwc) = nullptr;
 
 const uint8_t* dma_ptr(uint32_t a) {
     if ((a & 0x80000000u) != 0) return ee_detail::g_spr + (a & 0x3ff0u);
-    return ee_detail::g_ram + (a & 0x01fffff0u);
+    return ee_detail::g_ram + (a & 0x03fffff0u);
 }
 
 // A tag as the DMAC reads it
@@ -235,6 +235,9 @@ const TieTemplate* MobyDirectTemplate::variant(const uint32_t* w) const {
     copy.plan = TiePlan{};
     copy.group_tex.clear();
     copy.group_tex_found.clear();
+    copy.geo = nullptr;
+    mt->skel_copy(copy.skel.data());  // (its packet whole: the copy's own)
+    copy.patch.clear();
     for (size_t i = 0; i < ad_at.size(); i += 2 + ad_at[i + 1]) {
         const uint32_t q = ad_at[i], c = ad_at[i + 2];
         if (q * 16 + 16 <= copy.skel.size()) std::memcpy(copy.skel.data() + q * 16, &w[4 * c], 8);

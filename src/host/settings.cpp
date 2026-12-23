@@ -1,6 +1,8 @@
 // See settings.h.
 #include "host/settings.h"
 
+#include <runtime/kernel/languages.h>
+
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 
@@ -44,7 +46,10 @@ void Settings::load() {
         char* value = eq + 1;
         value[std::strcspn(value, "\r\n")] = '\0';
         if (std::strcmp(line, "aa") == 0) aa = std::clamp(num(value), 0, 1);
-        else if (std::strcmp(line, "vibration") == 0) vibration = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "vibration") == 0) vibration = std::strcmp(value, "low") == 0 ? 1 : num(value) != 0 ? 2 : 0;
+        else if (std::strcmp(line, "hd_fonts") == 0) hd_fonts = num(value) != 0;
+        else if (std::strcmp(line, "hd_icons") == 0) hd_icons = num(value) != 0;
+        else if (std::strcmp(line, "hd_menus") == 0) hd_menus = num(value) != 0;
         else if (std::strcmp(line, "hud") == 0) hud = std::clamp(num(value), 0, 3);
         else if (std::strcmp(line, "screen") == 0) aspect = num(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
         else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(num(value), 0, 2);
@@ -65,10 +70,14 @@ void Settings::load() {
             for (int i = 0; i < kGameSpeedCount; ++i)
                 if (std::abs(kGameSpeeds[i] - pc) < std::abs(kGameSpeeds[game_speed] - pc)) game_speed = i;
         }
+        else if (std::strcmp(line, "skip_cutscenes") == 0) skip_cutscenes = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "fades") == 0) fades = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "vendor_buy_all") == 0) vendor_buy_all = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "quick_rings") == 0) quick_rings = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "ambient_occlusion") == 0) {
-            ao = std::clamp(num(value), 0, 2);
+            ao = std::clamp(num(value), 0, 3);
             has_ao = true;
         }
         else if (std::strcmp(line, "graphics") == 0) {
@@ -96,8 +105,22 @@ void Settings::load() {
         }
         else if (std::strcmp(line, "fullscreen") == 0) fullscreen = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "focus_pause") == 0) focus_pause = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(num(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
+        else if (std::strcmp(line, "text_language") == 0) {
+            const int l = language_from_code(value);
+            for (int i = 0; i < kTextLanguageCount; ++i)
+                if (kTextLanguages[i] == l) text_language = i;
+        } else if (std::strcmp(line, "voice_language") == 0) {
+            const int l = language_from_code(value);
+            for (int i = 0; i < kVoiceLanguageCount; ++i)
+                if (kVoiceLanguages[i] == l) voice_language = i;
+        }
+        else if (std::strcmp(line, "video_driver") == 0) {
+            for (int i = 0; i < 3; ++i)
+                if (std::strcmp(value, kVideoDrivers[i]) == 0) video_driver = i;
+        }
         else if (std::strcmp(line, "gpu_name") == 0) gpu_name = value;
         else if (std::strcmp(line, "gpu_uuid") == 0) gpu_uuid = value;
     }
@@ -118,15 +141,22 @@ bool Settings::save() const {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", p.empty() ? SDL_GetError() : p.c_str());
         return false;
     }
-    std::fprintf(f, "aa=%d\nvibration=%d\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
-                 vibration, aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
-    std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(), game_speed_value());
+    std::fprintf(f, "hd_fonts=%d\n", hd_fonts);
+    std::fprintf(f, "hd_icons=%d\n", hd_icons);
+    std::fprintf(f, "hd_menus=%d\n", hd_menus);
+    std::fprintf(f, "focus_pause=%d\n", focus_pause);
+    std::fprintf(f, "aa=%d\nvibration=%s\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
+                 vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
+    std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nfades=%d\nvendor_buy_all=%d\nquick_rings=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
+                 game_speed_value(), skip_cutscenes, fades, vendor_buy_all, quick_rings);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
+    if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);
+    std::fprintf(f, "text_language=%s\nvoice_language=%s\n", language_code(text_language_value()), language_code(voice_language_value()));
     const bool written = std::ferror(f) == 0;
     if (std::fclose(f) != 0 || !written) {
         std::fprintf(stderr, "rac2-native: the settings could not be written (%s)\n", tmp.c_str());

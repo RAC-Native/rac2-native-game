@@ -1,19 +1,3 @@
-#ifndef RAC2_RUNTIME_EE_TYPES_H
-#define RAC2_RUNTIME_EE_TYPES_H
-
-#include <cstdint>
-
-namespace rac2 {
-
-using s8 = std::int8_t;
-using u8 = std::uint8_t;
-using s16 = std::int16_t;
-using u16 = std::uint16_t;
-using s32 = std::int32_t;
-using u32 = std::uint32_t;
-using s64 = std::int64_t;
-using u64 = std::uint64_t;
-
-} // namespace rac2
-
-#endif // RAC2_RUNTIME_EE_TYPES_H
+#pragma once
+// runtime/kernel/ee_types.h - forwarding header: the engine's (rac::ps2, engine/docs/a5.md), in RAC2's namespace.
+#include <rac/ps2/ee_types.h>

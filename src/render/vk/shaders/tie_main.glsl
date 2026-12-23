@@ -58,21 +58,48 @@ precise vec4 faddv(vec4 a, vec4 b) { precise vec4 r = a + b; return r; }
 vec4 f4(uvec4 u) { return uintBitsToFloat(u); }
 uvec4 u4(vec4 f) { return floatBitsToUint(f); }
 
-// 1 / w, correctly rounded (w an operand, not 0): the estimate and its neighbours, the one whose residual is the least
-float recip(float w) {
-    precise float r = 1.0 / w;
-    precise float best = r;
-    precise float e0 = abs(fma(-w, r, 1.0));
-    uint rb = floatBitsToUint(r);
-    for (int k = -1; k <= 1; k += 2) {
-        precise float c = uintBitsToFloat(uint(int(rb) + k));
-        precise float e = abs(fma(-w, c, 1.0));
-        if (e < e0) {
-            e0 = e;
-            best = c;
-        }
-    }
-    return best;
+// Quotients and products exactly rounded, from integers (the same in mrp_tfrag.comp and tie_main.glsl). Not from the FMA's residual: GLSL's fma need
+// not be fused, and on RADV (Mesa 26.2, the Radeon 890M) the tfrags' Q came out a unit off the reference's; the mantissas' exact
+// product is the same on every device. The operands normal or zero.
+
+// the magnitudes' mantissa product against n's: q d <= n (q within a few units of n / d; `half_up`: q half a unit up)
+bool prod_le(uint q, uint d, uint n, bool half_up) {
+    uint hi, lo, mq = ((q & 0x7fffffu) | 0x800000u) << 1 | (half_up ? 1u : 0u);
+    umulExtended(mq, (d & 0x7fffffu) | 0x800000u, hi, lo);
+    int k = int((n >> 23) & 0xffu) - int((q >> 23) & 0xffu) - int((d >> 23) & 0xffu) + 151;  // (n's mantissa x 2^k: 23 .. 26)
+    uint mn = (n & 0x7fffffu) | 0x800000u;
+    uint nhi = mn >> (32 - k), nlo = mn << k;
+    return hi < nhi || (hi == nhi && lo <= nlo);
+}
+// |a| / |b| toward zero, from the device's quotient; `near`: to nearest (a result out of the normal range: the device's)
+uint quot_bits(float a, float b, bool near) {
+    uint ua = floatBitsToUint(a) & 0x7fffffffu, ub = floatBitsToUint(b) & 0x7fffffffu;
+    precise float r = uintBitsToFloat(ua) / uintBitsToFloat(ub);
+    uint q = floatBitsToUint(r);
+    if (ua == 0u || q < 0x01000000u || q >= 0x7f000000u) return q;
+    for (int i = 0; i < 4 && !prod_le(q, ub, ua, false); ++i) --q;
+    for (int i = 0; i < 4 && prod_le(q + 1u, ub, ua, false); ++i) ++q;
+    if (near && prod_le(q, ub, ua, true)) ++q;
+    return q;
+}
+// a / b to nearest (b not 0)
+float quot(float a, float b) {
+    return uintBitsToFloat(quot_bits(a, b, true) | ((floatBitsToUint(a) ^ floatBitsToUint(b)) & 0x80000000u));
+}
+float recip(float w) { return quot(1.0, w); }
+// the product toward zero (an overflow the largest float, a denormal zero)
+float prod_z(float a, float b) {
+    uint ua = floatBitsToUint(a), ub = floatBitsToUint(b), sg = (ua ^ ub) & 0x80000000u;
+    int ea = int((ua >> 23) & 0xffu), eb = int((ub >> 23) & 0xffu), e = ea + eb - 127;
+    if (ea == 0 || eb == 0) return uintBitsToFloat(sg);
+    uint hi, lo;
+    umulExtended((ua & 0x7fffffu) | 0x800000u, (ub & 0x7fffffu) | 0x800000u, hi, lo);
+    bool two = (hi & 0x8000u) != 0u;  // (the mantissas' product in [2, 4))
+    uint m = two ? (hi << 8) | (lo >> 24) : (hi << 9) | (lo >> 23);
+    if (two) ++e;
+    if (e >= 255) return uintBitsToFloat(sg | 0x7f7fffffu);
+    if (e <= 0) return uintBitsToFloat(sg);
+    return uintBitsToFloat(sg | uint(e) << 23 | (m & 0x7fffffu));
 }
 
 // FTOI4 (x 16, truncated, saturated)
@@ -83,29 +110,12 @@ uint ftoi4(uint u) {
     return uint(int(f));
 }
 
-// a / b, correctly rounded (b an operand, not 0): the estimate (a times 1 / b, within an ulp) and its neighbours, the one whose
-// residual is the least
-float quot(float a, float b) {
-    precise float r = a * recip(b);
-    precise float best = r;
-    precise float e0 = abs(fma(-b, r, a));
-    uint rb = floatBitsToUint(r);
-    for (int k = -1; k <= 1; k += 2) {
-        precise float c = uintBitsToFloat(uint(int(rb) + k));
-        precise float e = abs(fma(-b, c, a));
-        if (e < e0) {
-            e0 = e;
-            best = c;
-        }
-    }
-    return best;
-}
 // an operand (no denormals, no infinities)
 uvec4 cop4(uvec4 v) { return clampv(v); }
 
 // ---- the MRP's native mobys (runtime/mrp/moby_native.h): the skinning as the CPU reference does it on the game's thread, whose
 // rounding is the EE's -- toward zero, denormals flushed (operands and results) -- from IEEE operations rounded to nearest and their
-// exact errors (fma for a product, the two-sum for a sum)
+// exact errors (a product's from integers, prod_z; the two-sum for a sum)
 float daz(float x) {
     uint u = floatBitsToUint(x);
     return (u & 0x7f800000u) == 0u ? uintBitsToFloat(u & 0x80000000u) : x;
@@ -116,12 +126,7 @@ float toward0(float r, float e) {
     if (r != 0.0 && e != 0.0 && ((e < 0.0) != (r < 0.0))) r = uintBitsToFloat(floatBitsToUint(r) - 1u);
     return daz(r);
 }
-float mulz(float a, float b) {
-    precise float r = a * b;
-    if (isinf(r)) return big(r);
-    precise float e = fma(a, b, -r);
-    return toward0(r, e);
-}
+float mulz(float a, float b) { return prod_z(a, b); }
 float addz(float a, float b) {
     precise float s = a + b;
     if (isinf(s)) return big(s);
@@ -131,27 +136,15 @@ float addz(float a, float b) {
 }
 // a / b (b not 0), sqrt(x) (x > 0), toward zero: the largest magnitude whose product does not pass the operand
 float divz(float a, float b) {
-    float A = abs(a), B = abs(b);
-    precise float c = A / B;
-    if (isinf(c)) c = uintBitsToFloat(0x7f7fffffu);
-    for (int k = 0; k < 3 && fma(-B, c, A) < 0.0; ++k) c = uintBitsToFloat(floatBitsToUint(c) - 1u);
-    for (int k = 0; k < 3; ++k) {
-        float n = uintBitsToFloat(floatBitsToUint(c) + 1u);
-        if (isinf(n) || fma(-B, n, A) < 0.0) break;
-        c = n;
-    }
-    c = daz(c);
+    float c = daz(uintBitsToFloat(min(quot_bits(a, b, false), 0x7f7fffffu)));
     return ((a < 0.0) != (b < 0.0)) ? -c : c;
 }
 float sqrtz(float x) {
-    precise float c = sqrt(x);
-    for (int k = 0; k < 3 && fma(c, c, -x) > 0.0; ++k) c = uintBitsToFloat(floatBitsToUint(c) - 1u);
-    for (int k = 0; k < 3; ++k) {
-        float n = uintBitsToFloat(floatBitsToUint(c) + 1u);
-        if (fma(n, n, -x) > 0.0) break;
-        c = n;
-    }
-    return daz(c);
+    precise float r = sqrt(x);
+    uint c = floatBitsToUint(r), ux = floatBitsToUint(x);
+    for (int k = 0; k < 3 && !prod_le(c, c, ux, false); ++k) --c;
+    for (int k = 0; k < 3 && prod_le(c + 1u, c + 1u, ux, false); ++k) ++c;
+    return daz(uintBitsToFloat(c));
 }
 // the moby's pose at sb (moby_native.h, vk_gs.cpp tie_record): 8 light rows, (flat colour, joints, the normal table's place), the
 // joints' rows
@@ -380,6 +373,13 @@ void main() {
         // in gs_vert.glsl; a clipping chunk's times its w', so that it is the same after the division)
         float dz = clamp((float(z) - pc.target.z) * pc.target.w, 0.0, 1.0);
         gl_Position.z = dz * gl_Position.w;
+        if (nclip) {
+            // (a vertex behind the camera, or nearer than the depth's near plane: its GS Z is no depth, and clamped it bends the
+            // triangle's -- a window's pane with a corner behind the camera fell to the far end, behind the sky. The same
+            // depth as a homogeneous one, linear over the triangle: (Z - a) w' with Z = clip.z / w' + the offset's)
+            float lz = (nclipv.z + (uintBitsToFloat(inst[ib + 5u].z) - pc.target.z) * gl_Position.w) * pc.target.w;
+            if (!(gl_Position.w > 0.0) || lz > gl_Position.w) gl_Position.z = lz;
+        }
     }
     if (world && (pc.flags & (1u << 28)) != 0u) {
         // (the world drawn natively, docs/mrp-world.md: the clip vector as it is, homogeneous -- the GPU clips it at the MRP's near

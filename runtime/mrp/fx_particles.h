@@ -1,5 +1,5 @@
 // The particles drawn from their records (docs/mrp-sky-fx-hud.md, "The particles from their records"): the particle VU1 program
-// (fe3067f86e1fab03, start 0x15: particles_draw's batches, level 1's 0x325b58) stood in for by a hand port (src/game/vu1_particles.cpp)
+// (fe3067f86e1fab03, start 0x15: particles_draw's batches, level 1's 0x325b58) stood in for by a hand port (src/game/render/vu1_particles.cpp)
 // that reads the batch's records in VU memory, works out each particle's vertices as the program does (the VU's arithmetic) and
 // hands them on as primitives instead of building their GIF packet and kicking it. The GS stage's 2D reader (chain_2d.cpp) draws
 // them as it draws the kick's: the same register writes, the same vertex queue, the same marks.

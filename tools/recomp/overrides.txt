@@ -15,6 +15,7 @@ core 0x00126108  # gif_send, libgraph's GIF packet send by DMA: src/game/dma_sen
 level01 0x003712d8  # vif0_send, the frame's VIF0 chain (its copies differ in their calls): src/game/dma_send.cpp
 same level22 0x002f3d60  # vec3_set_length, in every level and the front end: src/game/vec_math.cpp
 front 0x00274d90  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
+front2 0x002709d0  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level00 0x002dd048  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level01 0x002d2818  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level02 0x002e0560  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
@@ -43,6 +44,7 @@ level24 0x002dc068  # the moby skinning (rac1 0x1ee858; its copies differ in the
 level25 0x002f0168  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 level26 0x002dd6e8  # the moby skinning (rac1 0x1ee858; its copies differ in their globals): src/game/moby_skin.cpp (the MRP)
 front 0x0027bd70  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
+front2 0x00277610  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level00 0x002e5c40  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level01 0x002db388  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level02 0x002e90d0  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
@@ -71,6 +73,7 @@ level24 0x002e4bd8  # the frame's drawing (rac1 0x1f85b8; its copies differ in t
 level25 0x002f8d60  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 level26 0x002e6258  # the frame's drawing (rac1 0x1f85b8; its copies differ in their globals): src/game/render_frame.cpp
 front 0x00279d18  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
+front2 0x00275958  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level00 0x002e3f00  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level01 0x002d96d0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level02 0x002e7418  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
@@ -99,6 +102,7 @@ level24 0x002e2f20  # the view's set-up (rac1 0x1f6e48; its copies differ in the
 level25 0x002f7020  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 level26 0x002e45a0  # the view's set-up (rac1 0x1f6e48; its copies differ in their globals): src/game/render_view.cpp
 front 0x0027ab40  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
+front2 0x00276780  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level00 0x002e4d28  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level01 0x002da4f8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level02 0x002e8240  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
@@ -127,6 +131,7 @@ level24 0x002e3d48  # the projection (rac1 0x1f7980; its copies differ in their 
 level25 0x002f7e48  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 level26 0x002e53c8  # the projection (rac1 0x1f7980; its copies differ in their globals): src/game/render_view.cpp
 front 0x002a03c0  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b520  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311d50  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x00307b60  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315de8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
@@ -155,6 +160,7 @@ level24 0x00310058  # the moby pass (rac1 0x250038; its copies differ in their g
 level25 0x00324488  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311ed8  # the moby pass (rac1 0x250038; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a0250  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b3b0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311be0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x003079f0  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315c78  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
@@ -183,6 +189,7 @@ level24 0x0030fee8  # the moby pass's start (rac1 0x24fe50; its copies differ in
 level25 0x00324318  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311d68  # the moby pass's start (rac1 0x24fe50; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a0380  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b4e0  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311d10  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x00307b20  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315da8  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
@@ -211,6 +218,7 @@ level24 0x00310018  # the moby pass's end (rac1 0x24ff88; its copies differ in t
 level25 0x00324448  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311e98  # the moby pass's end (rac1 0x24ff88; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a0300  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
+front2 0x0029b460  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level00 0x00311c90  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level01 0x00307aa0  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level02 0x00315d28  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
@@ -239,6 +247,7 @@ level24 0x0030ff98  # a moby list drawn (rac1 0x24ff08; its copies differ in the
 level25 0x003243c8  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 level26 0x00311e18  # a moby list drawn (rac1 0x24ff08; its copies differ in their globals): src/game/moby_pass.cpp
 front 0x002a4e68  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
+front2 0x0029ffc8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level00 0x00317d70  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level01 0x0030db30  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level02 0x0031bdb8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
@@ -267,6 +276,7 @@ level24 0x00315ff0  # the moby draw loop (rac1 0x2559c0; its copies differ in th
 level25 0x0032a420  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 level26 0x00317ea8  # the moby draw loop (rac1 0x2559c0; its copies differ in their globals): src/game/moby_draw.cpp
 front 0x002a0180  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
+front2 0x0029b2e0  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level00 0x00311b10  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level01 0x00307920  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level02 0x00315ba8  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
@@ -295,6 +305,7 @@ level24 0x0030fe18  # the moby pass's joints (rac1 0x24fd80; its copies differ i
 level25 0x00324248  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 level26 0x00311c98  # the moby pass's joints (rac1 0x24fd80; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x002a4d88  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
+front2 0x0029fee8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level00 0x00317c90  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level01 0x0030da50  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level02 0x0031bcd8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
@@ -323,6 +334,7 @@ level24 0x00315f10  # the skinning loop (rac1 0x2558e0; its copies differ in the
 level25 0x0032a340  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 level26 0x00317dc8  # the skinning loop (rac1 0x2558e0; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x002a1738  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
+front2 0x0029c898  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level00 0x00313368  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level01 0x00309128  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level02 0x003173b0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
@@ -351,6 +363,7 @@ level24 0x003115e8  # a record's pose (rac1 0x250fe0; its copies differ in their
 level25 0x00325a18  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 level26 0x003134a0  # a record's pose (rac1 0x250fe0; its copies differ in their globals): src/game/moby_joints.cpp
 front 0x0034ef58  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
+front2 0x00349c60  # the movie player (libmpeg on the IPU): played by the host, runtime/ipu/movie_hw (rc_game)
 level00 0x00444898  # its copy in the level's code (the movies a level plays)
 level01 0x004478a0  # its copy in the level's code (the movies a level plays)
 level02 0x0046fcd0  # its copy in the level's code (the movies a level plays)
@@ -385,6 +398,7 @@ core 0x00128f50  # scePad2GetActProfile
 core 0x00128a50  # scePad2Read: the host's buttons and sticks
 core 0x00128fd0  # scePad2SetAct: the motors, rumbled on the host's gamepad
 front 0x002e11c0  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dc188  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035a9f0  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350dc8  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00361968  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
@@ -413,6 +427,7 @@ level24 0x00352058  # the shrub pass (rac1 0x286e60; its copies differ in their 
 level25 0x00366f88  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a3e0  # the shrub pass (rac1 0x286e60; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e1228  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dc1f0  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035aa58  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350e30  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x003619d0  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
@@ -441,6 +456,7 @@ level24 0x003520c0  # the shrub cull (rac1 0x286f10; its copies differ in their 
 level25 0x00366ff0  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a448  # the shrub cull (rac1 0x286f10; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e0f98  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dbf60  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035a7c8  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350ba0  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00361740  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
@@ -469,6 +485,7 @@ level24 0x00351e30  # the shrub pass's packet part (rac1 0x286c18; its copies di
 level25 0x00366d60  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a1b8  # the shrub pass's packet part (rac1 0x286c18; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e2988  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dd950  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035c1b8  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00352590  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00363130  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
@@ -497,6 +514,7 @@ level24 0x00353820  # the shrub textures' packets (rac1 0x288658; its copies dif
 level25 0x00368750  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035bba8  # the shrub textures' packets (rac1 0x288658; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e2c38  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002ddc00  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035c468  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00352840  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x003633e0  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
@@ -525,6 +543,7 @@ level24 0x00353ad0  # the shrub lighting (rac1 0x288908; its copies differ in th
 level25 0x00368a00  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035be58  # the shrub lighting (rac1 0x288908; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002e10b8  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
+front2 0x002dc080  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level00 0x0035a8e8  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level01 0x00350cc0  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level02 0x00361860  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
@@ -553,6 +572,7 @@ level24 0x00351f50  # the shrub pass's end (rac1 0x286d58; its copies differ in 
 level25 0x00366e80  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 level26 0x0035a2d8  # the shrub pass's end (rac1 0x286d58; its copies differ in their globals): src/game/world_shrub.cpp
 front 0x002ef3b0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002ea0b8  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x003691d0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f550  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x003708e0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -581,6 +601,7 @@ level24 0x00360720  # the tfrag pass (rac1 0x294240; its copies differ in their 
 level25 0x003783d0  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368b48  # the tfrag pass (rac1 0x294240; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002ef480  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002ea188  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x003692a0  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f620  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x003709b0  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -609,6 +630,7 @@ level24 0x003607f0  # the tfrag cull (rac1 0x294368; its copies differ in their 
 level25 0x003784a0  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368c18  # the tfrag cull (rac1 0x294368; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002ef1e8  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002e9ef0  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x00369008  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f388  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00370718  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -637,6 +659,7 @@ level24 0x00360558  # the tfrag pass's packet part (rac1 0x294058; its copies di
 level25 0x00378208  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368980  # the tfrag pass's packet part (rac1 0x294058; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f00a8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002eadb0  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x00369ec8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x00360248  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x003715d8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -665,6 +688,7 @@ level24 0x00361418  # the visible tfrags' textures (rac1 0x294f90; its copies di
 level25 0x003790c8  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00369840  # the visible tfrags' textures (rac1 0x294f90; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f0218  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002eaf20  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x0036a038  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x003603b8  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00371748  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -693,6 +717,7 @@ level24 0x00361588  # the tfrag textures' packets (rac1 0x295100; its copies dif
 level25 0x00379238  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x003699b0  # the tfrag textures' packets (rac1 0x295100; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f0468  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002eb170  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x0036a288  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x00360608  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00371998  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -721,6 +746,7 @@ level24 0x003617d8  # the tfrag lighting (rac1 0x295350; its copies differ in th
 level25 0x00379488  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00369c00  # the tfrag lighting (rac1 0x295350; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002ef310  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
+front2 0x002ea018  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level00 0x00369130  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level01 0x0035f4b0  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level02 0x00370840  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
@@ -749,6 +775,7 @@ level24 0x00360680  # the tfrag pass's end (rac1 0x2941a0; its copies differ in 
 level25 0x00378330  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 level26 0x00368aa8  # the tfrag pass's end (rac1 0x2941a0; its copies differ in their globals): src/game/world_tfrag.cpp
 front 0x002f0ef8  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebc00  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ad18  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00361098  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00372428  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
@@ -777,6 +804,7 @@ level24 0x00362268  # the tie pass (rac1 0x295c80; its copies differ in their gl
 level25 0x00379f18  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a690  # the tie pass (rac1 0x295c80; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f1010  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebd18  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036afd8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x003611f8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x003726e8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
@@ -805,6 +833,7 @@ level24 0x003623c8  # the tie cull (rac1 0x295fa0; its copies differ in their gl
 level25 0x0037a1d8  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a7f0  # the tie cull (rac1 0x295fa0; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f0e08  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebb10  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ac28  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00360fa8  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00372338  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
@@ -833,6 +862,7 @@ level24 0x00362178  # the tie pass's packet part (rac1 0x2959f8; its copies diff
 level25 0x00379e28  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a5a0  # the tie pass's packet part (rac1 0x2959f8; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f3300  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ee008  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036d2c8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x003634e8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x003749d8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
@@ -861,6 +891,7 @@ level24 0x003646b8  # the tie textures' packets (rac1 0x297478; its copies diffe
 level25 0x0037c4c8  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036cae0  # the tie textures' packets (rac1 0x297478; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f35b0  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ee2b8  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036d578  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00363798  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00374c88  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -889,6 +920,7 @@ level24 0x00364968  # the tie pass's first stage (RC2 only; its copies differ in
 level25 0x0037c778  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036cd90  # the tie pass's first stage (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f1e88  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ecb90  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036be50  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362070  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00373560  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -917,6 +949,7 @@ level24 0x00363240  # the tie pass's chain of list a (RC2 only; its copies diffe
 level25 0x0037b050  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036b668  # the tie pass's chain of list a (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2a38  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed740  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ca00  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362c20  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00374110  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -945,6 +978,7 @@ level24 0x00363df0  # the tie pass's chain of list b (RC2 only; its copies diffe
 level25 0x0037bc00  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036c218  # the tie pass's chain of list b (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2610  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed318  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036c5d8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x003627f8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00373ce8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -973,6 +1007,7 @@ level24 0x003639c8  # world_tie_chain_a's subroutine (RC2 only; its copies diffe
 level25 0x0037b7d8  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036bdf0  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2758  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed460  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036c720  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362940  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00373e30  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -1001,6 +1036,7 @@ level24 0x00363b10  # world_tie_chain_a's subroutine (RC2 only; its copies diffe
 level25 0x0037b920  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036bf38  # world_tie_chain_a's subroutine (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f2a0c  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ed714  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036c9d4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00362bf4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x003740e4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
@@ -1029,6 +1065,7 @@ level24 0x00363dc4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ 
 level25 0x0037bbd4  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036c1ec  # world_tie_chain_a's DMA wait (RC2 only; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f3e78  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002eeb80  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036de40  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00364060  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00375550  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
@@ -1057,6 +1094,7 @@ level24 0x00365230  # the tie lighting (rac1 0x297728; its copies differ in thei
 level25 0x0037d040  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036d658  # the tie lighting (rac1 0x297728; its copies differ in their globals): src/game/world_tie.cpp
 front 0x002f0e38  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
+front2 0x002ebb40  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level00 0x0036ac58  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level01 0x00360fd8  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level02 0x00372368  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
@@ -1084,90 +1122,64 @@ level23 0x00372be8  # the tie pass's end (rac1 0x295b38; its copies differ in th
 level24 0x003621a8  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level25 0x00379e58  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
 level26 0x0036a5d0  # the tie pass's end (rac1 0x295b38; its copies differ in their globals): src/game/world_tie.cpp
-front 0x00276158  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level00 0x002de410  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level01 0x002d3be0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level02 0x002e1928  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level03 0x002def98  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level04 0x002fec70  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level05 0x002f6bb0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level06 0x0031daf8  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level07 0x002d4470  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level08 0x002ea260  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level09 0x002da520  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level10 0x002f90b0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level11 0x002f0278  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level12 0x002e1b28  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level13 0x002e8f00  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level14 0x002e5d10  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level15 0x002f71b0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level16 0x002d76f0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level17 0x002df4d0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level18 0x002f8cc0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level19 0x002dbeb8  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level20 0x002f2418  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level21 0x002e52c8  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level22 0x002e4668  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level23 0x002e8d48  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level24 0x002dd430  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level25 0x002f1530  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-level26 0x002deab0  # the collision grid walk (rac1 0x1efbd0; its copies differ in their globals): src/game/collision.cpp
-front 0x002761f8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level00 0x002de4b0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level01 0x002d3c80  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level02 0x002e19c8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level03 0x002df038  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level04 0x002fed10  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level05 0x002f6c50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level06 0x0031db98  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level07 0x002d4510  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level08 0x002ea300  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level09 0x002da5c0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level10 0x002f9150  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level11 0x002f0318  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level12 0x002e1bc8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level13 0x002e8fa0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level14 0x002e5db0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level15 0x002f7250  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level16 0x002d7790  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level17 0x002df570  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level18 0x002f8d60  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level19 0x002dbf58  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level20 0x002f24b8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level21 0x002e5368  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level22 0x002e4708  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level23 0x002e8de8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level24 0x002dd4d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level25 0x002f15d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-level26 0x002deb50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision.cpp
-front 0x00277258  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level00 0x002df510  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level01 0x002d4ce0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level02 0x002e2a28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level03 0x002e0098  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level04 0x002ffd70  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level05 0x002f7cb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level06 0x0031ebf8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level07 0x002d5570  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level08 0x002eb360  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level09 0x002db620  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level10 0x002fa1b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level11 0x002f1378  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level12 0x002e2c28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level13 0x002ea000  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level14 0x002e6e10  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level15 0x002f82b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level16 0x002d87f0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level17 0x002e05d0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level18 0x002f9dc0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level19 0x002dcfb8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level20 0x002f3518  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level21 0x002e63c8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level22 0x002e5768  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level23 0x002e9e48  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level24 0x002de530  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level25 0x002f2630  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
-level26 0x002dfbb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision.cpp
+front 0x002761f8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+front2 0x00271e38  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level00 0x002de4b0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level01 0x002d3c80  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level02 0x002e19c8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level03 0x002df038  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level04 0x002fed10  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level05 0x002f6c50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level06 0x0031db98  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level07 0x002d4510  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level08 0x002ea300  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level09 0x002da5c0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level10 0x002f9150  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level11 0x002f0318  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level12 0x002e1bc8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level13 0x002e8fa0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level14 0x002e5db0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level15 0x002f7250  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level16 0x002d7790  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level17 0x002df570  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level18 0x002f8d60  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level19 0x002dbf58  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level20 0x002f24b8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level21 0x002e5368  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level22 0x002e4708  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level23 0x002e8de8  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level24 0x002dd4d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level25 0x002f15d0  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+level26 0x002deb50  # the collision segment test (rac1 0x1efc70; its copies differ in their globals): src/game/collision/collision.cpp
+front 0x00277258  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+front2 0x00272e98  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level00 0x002df510  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level01 0x002d4ce0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level02 0x002e2a28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level03 0x002e0098  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level04 0x002ffd70  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level05 0x002f7cb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level06 0x0031ebf8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level07 0x002d5570  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level08 0x002eb360  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level09 0x002db620  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level10 0x002fa1b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level11 0x002f1378  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level12 0x002e2c28  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level13 0x002ea000  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level14 0x002e6e10  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level15 0x002f82b0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level16 0x002d87f0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level17 0x002e05d0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level18 0x002f9dc0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level19 0x002dcfb8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level20 0x002f3518  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level21 0x002e63c8  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level22 0x002e5768  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level23 0x002e9e48  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level24 0x002de530  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level25 0x002f2630  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
+level26 0x002dfbb0  # the collision sphere test (rac1 0x1f0d60; its copies differ in their globals): src/game/collision/collision.cpp
 # the game update's hand ports (docs/native-update.md; their copies differ in their globals; not the front end's)
 level00 0x0032d068  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
 level01 0x00322828  # the visible mobys' update (rac1 0x2648e0): src/game/update_mobys.cpp
@@ -1439,91 +1451,91 @@ level23 0x00320bd8  # a moby's local joint pose (rac1 0x254b58): src/game/update
 level24 0x003151e0  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
 level25 0x00329610  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
 level26 0x00317098  # a moby's local joint pose (rac1 0x254b58): src/game/update_pose.cpp
-level00 0x002e10e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level01 0x002d68b8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level02 0x002e4600  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level03 0x002e1c70  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level04 0x00301948  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level05 0x002f9888  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level06 0x003207d0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level07 0x002d7148  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level08 0x002ecf38  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level09 0x002dd1f8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level10 0x002fbd88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level11 0x002f2f50  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level12 0x002e4800  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level13 0x002ebbd8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level14 0x002e89e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level15 0x002f9e88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level16 0x002da3c8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level17 0x002e21a8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level18 0x002fb998  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level19 0x002deb90  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level20 0x002f50f0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level21 0x002e7fa0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level22 0x002e7340  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level23 0x002eba20  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level24 0x002e0108  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level25 0x002f4208  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
-level26 0x002e1788  # the mobys a sphere reaches (rac1 0x1f2868): src/game/update_pose.cpp
+level00 0x002e10e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level01 0x002d68b8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level02 0x002e4600  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level03 0x002e1c70  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level04 0x00301948  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level05 0x002f9888  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level06 0x003207d0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level07 0x002d7148  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level08 0x002ecf38  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level09 0x002dd1f8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level10 0x002fbd88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level11 0x002f2f50  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level12 0x002e4800  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level13 0x002ebbd8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level14 0x002e89e8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level15 0x002f9e88  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level16 0x002da3c8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level17 0x002e21a8  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level18 0x002fb998  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level19 0x002deb90  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level20 0x002f50f0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level21 0x002e7fa0  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level22 0x002e7340  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level23 0x002eba20  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level24 0x002e0108  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level25 0x002f4208  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
+level26 0x002e1788  # the mobys a sphere reaches (rac1 0x1f2868): src/game/collision/collision.cpp
 same level01 0x002e3a48  # libvu0-like cos (VU0 micro 0x190), in every level and the front end: src/game/update_vu0.cpp
 same level01 0x002e3a60  # libvu0-like sin (VU0 micro 0x192): src/game/update_vu0.cpp
 same level01 0x002e3cb8  # the rotation rows from Euler angles (VU0 micro 0x1a3): src/game/update_vu0.cpp
 same level01 0x002e3cd8  # the same, with the fourth row: src/game/update_vu0.cpp
-level00 0x002e0200  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level01 0x002d59d0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level02 0x002e3718  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level03 0x002e0d88  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level04 0x00300a60  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level05 0x002f89a0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level06 0x0031f8e8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level07 0x002d6260  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level08 0x002ec050  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level09 0x002dc310  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level10 0x002faea0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level11 0x002f2068  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level12 0x002e3918  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level13 0x002eacf0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level14 0x002e7b00  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level15 0x002f8fa0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level16 0x002d94e0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level17 0x002e12c0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level18 0x002faab0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level19 0x002ddca8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level20 0x002f4208  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level21 0x002e70b8  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level22 0x002e6458  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level23 0x002eab38  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level24 0x002df220  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level25 0x002f3320  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level26 0x002e08a0  # the collision capsule test (rac1 0x1f19a0): src/game/update_pose.cpp
-level00 0x002e1a10  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level01 0x002d71e0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level02 0x002e4f28  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level03 0x002e2598  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level04 0x00302270  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level05 0x002fa1b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level06 0x003210f8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level07 0x002d7a70  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level08 0x002ed860  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level09 0x002ddb20  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level10 0x002fc6b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level11 0x002f3878  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level12 0x002e5128  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level13 0x002ec500  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level14 0x002e9310  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level15 0x002fa7b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level16 0x002dacf0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level17 0x002e2ad0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level18 0x002fc2c0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level19 0x002df4b8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level20 0x002f5a18  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level21 0x002e88c8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level22 0x002e7c68  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level23 0x002ec348  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level24 0x002e0a30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level25 0x002f4b30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
-level26 0x002e20b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/update_pose.cpp
+level00 0x002e0200  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level01 0x002d59d0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level02 0x002e3718  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level03 0x002e0d88  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level04 0x00300a60  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level05 0x002f89a0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level06 0x0031f8e8  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level07 0x002d6260  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level08 0x002ec050  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level09 0x002dc310  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level10 0x002faea0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level11 0x002f2068  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level12 0x002e3918  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level13 0x002eacf0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level14 0x002e7b00  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level15 0x002f8fa0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level16 0x002d94e0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level17 0x002e12c0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level18 0x002faab0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level19 0x002ddca8  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level20 0x002f4208  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level21 0x002e70b8  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level22 0x002e6458  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level23 0x002eab38  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level24 0x002df220  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level25 0x002f3320  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level26 0x002e08a0  # the collision capsule test (rac1 0x1f19a0): src/game/collision/collision.cpp
+level00 0x002e1a10  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level01 0x002d71e0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level02 0x002e4f28  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level03 0x002e2598  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level04 0x00302270  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level05 0x002fa1b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level06 0x003210f8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level07 0x002d7a70  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level08 0x002ed860  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level09 0x002ddb20  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level10 0x002fc6b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level11 0x002f3878  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level12 0x002e5128  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level13 0x002ec500  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level14 0x002e9310  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level15 0x002fa7b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level16 0x002dacf0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level17 0x002e2ad0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level18 0x002fc2c0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level19 0x002df4b8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level20 0x002f5a18  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level21 0x002e88c8  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level22 0x002e7c68  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level23 0x002ec348  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level24 0x002e0a30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level25 0x002f4b30  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
+level26 0x002e20b0  # the sphere against the collision mesh (rac1 0x1f3170): src/game/collision/collision.cpp
 same level01 0x002e3470  # vec3_add, in every level and the front end: src/game/vu0_helpers.cpp
 same level01 0x002e3488  # vec3_add into a1: src/game/vu0_helpers.cpp
 same level01 0x002e34a0  # vec3_sub: src/game/vu0_helpers.cpp
@@ -1543,6 +1555,7 @@ same level01 0x002e3650  # vec2_dist: src/game/vu0_helpers.cpp
 same level01 0x002e3918  # mat4_apply: src/game/vu0_helpers.cpp
 same level01 0x002e3940  # mat4_apply4: src/game/vu0_helpers.cpp
 front 0x00283248  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
+front2 0x0027eae8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
 level00 0x002ee7a8  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
 level01 0x002e3b10  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
 level02 0x002f2648  # vu0_atan2 (its copies read their own tables): src/game/vu0_helpers.cpp
@@ -1573,6 +1586,7 @@ level26 0x002ee9c8  # vu0_atan2 (its copies read their own tables): src/game/vu0
 same level01 0x002e4000  # mat3_mul: src/game/vu0_helpers.cpp
 same level01 0x002e4050  # mat4_mul: src/game/vu0_helpers.cpp
 front 0x002e3e54  # sky_project: src/game/draw_vu0.cpp
+front2 0x002dee1c  # sky_project: src/game/draw_vu0.cpp
 level00 0x0035d684  # sky_project: src/game/draw_vu0.cpp
 level01 0x00353a5c  # sky_project: src/game/draw_vu0.cpp
 level02 0x00364e0c  # sky_project: src/game/draw_vu0.cpp
@@ -1601,6 +1615,7 @@ level24 0x00354cec  # sky_project: src/game/draw_vu0.cpp
 level25 0x00369c1c  # sky_project: src/game/draw_vu0.cpp
 level26 0x0035d074  # sky_project: src/game/draw_vu0.cpp
 front 0x002e4388  # sky_cull: src/game/draw_vu0.cpp
+front2 0x002df350  # sky_cull: src/game/draw_vu0.cpp
 level00 0x0035dbb8  # sky_cull: src/game/draw_vu0.cpp
 level01 0x00353f90  # sky_cull: src/game/draw_vu0.cpp
 level02 0x00365340  # sky_cull: src/game/draw_vu0.cpp
@@ -1629,6 +1644,7 @@ level24 0x00355220  # sky_cull: src/game/draw_vu0.cpp
 level25 0x0036a150  # sky_cull: src/game/draw_vu0.cpp
 level26 0x0035d5a8  # sky_cull: src/game/draw_vu0.cpp
 front 0x002e0088  # shadow_project: src/game/draw_vu0.cpp
+front2 0x002db050  # shadow_project: src/game/draw_vu0.cpp
 level00 0x003598b8  # shadow_project: src/game/draw_vu0.cpp
 level01 0x0034fc90  # shadow_project: src/game/draw_vu0.cpp
 level02 0x00360830  # shadow_project: src/game/draw_vu0.cpp
@@ -1657,6 +1673,7 @@ level24 0x00350f20  # shadow_project: src/game/draw_vu0.cpp
 level25 0x00365e50  # shadow_project: src/game/draw_vu0.cpp
 level26 0x003592a8  # shadow_project: src/game/draw_vu0.cpp
 front 0x002e0ba8  # shadow_clip: src/game/draw_vu0.cpp
+front2 0x002dbb70  # shadow_clip: src/game/draw_vu0.cpp
 level00 0x0035a3d8  # shadow_clip: src/game/draw_vu0.cpp
 level01 0x003507b0  # shadow_clip: src/game/draw_vu0.cpp
 level02 0x00361350  # shadow_clip: src/game/draw_vu0.cpp
@@ -1685,6 +1702,7 @@ level24 0x00351a40  # shadow_clip: src/game/draw_vu0.cpp
 level25 0x00366970  # shadow_clip: src/game/draw_vu0.cpp
 level26 0x00359dc8  # shadow_clip: src/game/draw_vu0.cpp
 front 0x00280b90  # effect_quad: src/game/draw_vu0.cpp
+front2 0x0027c430  # effect_quad: src/game/draw_vu0.cpp
 level00 0x002eac30  # effect_quad: src/game/draw_vu0.cpp
 level01 0x002e02d8  # effect_quad: src/game/draw_vu0.cpp
 level02 0x002ee138  # effect_quad: src/game/draw_vu0.cpp
@@ -1713,6 +1731,7 @@ level24 0x002e9b28  # effect_quad: src/game/draw_vu0.cpp
 level25 0x002fdee0  # effect_quad: src/game/draw_vu0.cpp
 level26 0x002eb1a8  # effect_quad: src/game/draw_vu0.cpp
 front 0x002e0558  # shadow_strip: src/game/draw_vu0.cpp
+front2 0x002db520  # shadow_strip: src/game/draw_vu0.cpp
 level00 0x00359d88  # shadow_strip: src/game/draw_vu0.cpp
 level01 0x00350160  # shadow_strip: src/game/draw_vu0.cpp
 level02 0x00360d00  # shadow_strip: src/game/draw_vu0.cpp
@@ -1741,6 +1760,7 @@ level24 0x003513f0  # shadow_strip: src/game/draw_vu0.cpp
 level25 0x00366320  # shadow_strip: src/game/draw_vu0.cpp
 level26 0x00359778  # shadow_strip: src/game/draw_vu0.cpp
 front 0x0029d4d0  # wad_unpack: src/game/draw_vu0.cpp
+front2 0x00298630  # wad_unpack: src/game/draw_vu0.cpp
 level00 0x0030e550  # wad_unpack: src/game/draw_vu0.cpp
 level01 0x00303f80  # wad_unpack: src/game/draw_vu0.cpp
 level02 0x003125b0  # wad_unpack: src/game/draw_vu0.cpp
@@ -1768,3 +1788,1311 @@ level23 0x00318218  # wad_unpack: src/game/draw_vu0.cpp
 level24 0x0030c8a8  # wad_unpack: src/game/draw_vu0.cpp
 level25 0x00320cd8  # wad_unpack: src/game/draw_vu0.cpp
 level26 0x0030e6d8  # wad_unpack: src/game/draw_vu0.cpp
+# the camera's hand ports (docs/native.md stage C: rac1's camera.cpp; every image's copy, image_table.h)
+front 0x00270210  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+front2 0x0026be50  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level00 0x002d7a18  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level01 0x002cd1e8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level02 0x002daee8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level03 0x002d8558  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level04 0x002f8270  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level05 0x002f01b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level06 0x00317100  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level07 0x002cda30  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level08 0x002e3868  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level09 0x002d3b28  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level10 0x002f26b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level11 0x002e9878  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level12 0x002db130  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level13 0x002e2508  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level14 0x002df318  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level15 0x002f07b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level16 0x002d0ca0  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level17 0x002d8ad8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level18 0x002f22c8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level19 0x002d54c0  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level20 0x002eba20  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level21 0x002de8d0  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level22 0x002ddc70  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level23 0x002e2350  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level24 0x002d6a38  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level25 0x002eab38  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+level26 0x002d80b8  # the camera's end-of-update callbacks (rac1 0x1eb188): src/game/ovl/camera.cpp
+front 0x002702c8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+front2 0x0026bf08  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level00 0x002d7ad0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level01 0x002cd2a0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level02 0x002dafa0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level03 0x002d8610  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level04 0x002f8328  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level05 0x002f0270  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level06 0x003171b8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level07 0x002cdae8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level08 0x002e3920  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level09 0x002d3be0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level10 0x002f2770  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level11 0x002e9930  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level12 0x002db1e8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level13 0x002e25c0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level14 0x002df3d0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level15 0x002f0870  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level16 0x002d0d58  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level17 0x002d8b90  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level18 0x002f2380  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level19 0x002d5578  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level20 0x002ebad8  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level21 0x002de988  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level22 0x002ddd28  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level23 0x002e2408  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level24 0x002d6af0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level25 0x002eabf0  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+level26 0x002d8170  # the camera's spring (rac1 0x1eb240): src/game/ovl/camera.cpp
+front 0x002704f0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+front2 0x0026c130  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level00 0x002d7cf8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level01 0x002cd4c8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level02 0x002db1c8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level03 0x002d8838  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level04 0x002f8550  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level05 0x002f0498  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level06 0x003173e0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level07 0x002cdd10  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level08 0x002e3b48  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level09 0x002d3e08  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level10 0x002f2998  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level11 0x002e9b58  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level12 0x002db410  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level13 0x002e27e8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level14 0x002df5f8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level15 0x002f0a98  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level16 0x002d0f80  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level17 0x002d8db8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level18 0x002f25a8  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level19 0x002d57a0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level20 0x002ebd00  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level21 0x002debb0  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level22 0x002ddf50  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level23 0x002e2630  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level24 0x002d6d18  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level25 0x002eae18  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+level26 0x002d8398  # the camera marker moby (rac1 0x1eb468): src/game/ovl/camera.cpp
+front 0x00270550  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+front2 0x0026c190  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level00 0x002d7d58  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level01 0x002cd528  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level02 0x002db228  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level03 0x002d8898  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level04 0x002f85b0  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level05 0x002f04f8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level06 0x00317440  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level07 0x002cdd70  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level08 0x002e3ba8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level09 0x002d3e68  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level10 0x002f29f8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level11 0x002e9bb8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level12 0x002db470  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level13 0x002e2848  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level14 0x002df658  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level15 0x002f0af8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level16 0x002d0fe0  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level17 0x002d8e18  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level18 0x002f2608  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level19 0x002d5800  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level20 0x002ebd60  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level21 0x002dec10  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level22 0x002ddfb0  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level23 0x002e2690  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level24 0x002d6d78  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level25 0x002eae78  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+level26 0x002d83f8  # the camera type's init (rac1 0x1eb4c8): src/game/ovl/camera.cpp
+front 0x00270598  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+front2 0x0026c1d8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level00 0x002d7da0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level01 0x002cd570  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level02 0x002db270  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level03 0x002d88e0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level04 0x002f85f8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level05 0x002f0540  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level06 0x00317488  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level07 0x002cddb8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level08 0x002e3bf0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level09 0x002d3eb0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level10 0x002f2a40  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level11 0x002e9c00  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level12 0x002db4b8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level13 0x002e2890  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level14 0x002df6a0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level15 0x002f0b40  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level16 0x002d1028  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level17 0x002d8e60  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level18 0x002f2650  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level19 0x002d5848  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level20 0x002ebda8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level21 0x002dec58  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level22 0x002ddff8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level23 0x002e26d8  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level24 0x002d6dc0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level25 0x002eaec0  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+level26 0x002d8440  # the camera switch (rac1 0x1eb510): src/game/ovl/camera.cpp
+front 0x00270838  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+front2 0x0026c478  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level00 0x002d8040  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level01 0x002cd810  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level02 0x002db510  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level03 0x002d8b80  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level04 0x002f8898  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level05 0x002f07e0  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level06 0x00317728  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level07 0x002ce058  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level08 0x002e3e90  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level09 0x002d4150  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level10 0x002f2ce0  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level11 0x002e9ea0  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level12 0x002db758  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level13 0x002e2b30  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level14 0x002df940  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level15 0x002f0de0  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level16 0x002d12c8  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level17 0x002d9100  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level18 0x002f28f0  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level19 0x002d5ae8  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level20 0x002ec048  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level21 0x002deef8  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level22 0x002de298  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level23 0x002e2978  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level24 0x002d7060  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level25 0x002eb160  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+level26 0x002d86e0  # a camera taking over (rac1 0x1eb810): src/game/ovl/camera.cpp
+front 0x00270a00  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+front2 0x0026c640  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level00 0x002d8208  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level01 0x002cd9d8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level02 0x002db6d8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level03 0x002d8d48  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level04 0x002f8a60  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level05 0x002f09a8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level06 0x003178f0  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level07 0x002ce220  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level08 0x002e4058  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level09 0x002d4318  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level10 0x002f2ea8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level11 0x002ea068  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level12 0x002db920  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level13 0x002e2cf8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level14 0x002dfb08  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level15 0x002f0fa8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level16 0x002d1490  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level17 0x002d92c8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level18 0x002f2ab8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level19 0x002d5cb0  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level20 0x002ec210  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level21 0x002df0c0  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level22 0x002de460  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level23 0x002e2b40  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level24 0x002d7228  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level25 0x002eb328  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+level26 0x002d88a8  # the camera type's exit (rac1 0x1eb9d8): src/game/ovl/camera.cpp
+front 0x00270a48  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+front2 0x0026c688  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level00 0x002d8250  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level01 0x002cda20  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level02 0x002db720  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level03 0x002d8d90  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level04 0x002f8aa8  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level05 0x002f09f0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level06 0x00317938  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level07 0x002ce268  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level08 0x002e40a0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level09 0x002d4360  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level10 0x002f2ef0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level11 0x002ea0b0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level12 0x002db968  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level13 0x002e2d40  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level14 0x002dfb50  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level15 0x002f0ff0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level16 0x002d14d8  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level17 0x002d9310  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level18 0x002f2b00  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level19 0x002d5cf8  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level20 0x002ec258  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level21 0x002df108  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level22 0x002de4a8  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level23 0x002e2b88  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level24 0x002d7270  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level25 0x002eb370  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+level26 0x002d88f0  # the frame's camera picked (rac1 0x1eba20): src/game/ovl/camera.cpp
+front 0x00270b58  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+front2 0x0026c798  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level00 0x002d8360  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level01 0x002cdb30  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level02 0x002db830  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level03 0x002d8ea0  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level04 0x002f8bb8  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level05 0x002f0b00  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level06 0x00317a48  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level07 0x002ce378  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level08 0x002e41b0  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level09 0x002d4470  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level10 0x002f3000  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level11 0x002ea1c0  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level12 0x002dba78  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level13 0x002e2e50  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level14 0x002dfc60  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level15 0x002f1100  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level16 0x002d15e8  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level17 0x002d9420  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level18 0x002f2c10  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level19 0x002d5e08  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level20 0x002ec368  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level21 0x002df218  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level22 0x002de5b8  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level23 0x002e2c98  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level24 0x002d7380  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level25 0x002eb480  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+level26 0x002d8a00  # the angles and distance in a frame (rac1 0x1ebb30): src/game/ovl/camera.cpp
+front 0x00270d50  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+front2 0x0026c990  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level00 0x002d8558  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level01 0x002cdd28  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level02 0x002dba28  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level03 0x002d9098  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level04 0x002f8db0  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level05 0x002f0cf8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level06 0x00317c40  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level07 0x002ce570  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level08 0x002e43a8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level09 0x002d4668  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level10 0x002f31f8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level11 0x002ea3b8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level12 0x002dbc70  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level13 0x002e3048  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level14 0x002dfe58  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level15 0x002f12f8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level16 0x002d17e0  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level17 0x002d9618  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level18 0x002f2e08  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level19 0x002d6000  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level20 0x002ec560  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level21 0x002df410  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level22 0x002de7b0  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level23 0x002e2e90  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level24 0x002d7578  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level25 0x002eb678  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+level26 0x002d8bf8  # the transition end's hero-relative angles (rac1 0x1ebd10): src/game/ovl/camera.cpp
+front 0x00270e30  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+front2 0x0026ca70  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level00 0x002d8638  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level01 0x002cde08  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level02 0x002dbb08  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level03 0x002d9178  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level04 0x002f8e90  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level05 0x002f0dd8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level06 0x00317d20  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level07 0x002ce650  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level08 0x002e4488  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level09 0x002d4748  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level10 0x002f32d8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level11 0x002ea498  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level12 0x002dbd50  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level13 0x002e3128  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level14 0x002dff38  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level15 0x002f13d8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level16 0x002d18c0  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level17 0x002d96f8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level18 0x002f2ee8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level19 0x002d60e0  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level20 0x002ec640  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level21 0x002df4f0  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level22 0x002de890  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level23 0x002e2f70  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level24 0x002d7658  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level25 0x002eb758  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+level26 0x002d8cd8  # the camera transition's end (rac1 0x1ebdf0): src/game/ovl/camera.cpp
+front 0x00270ea8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+front2 0x0026cae8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level00 0x002d86b0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level01 0x002cde80  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level02 0x002dbb80  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level03 0x002d91f0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level04 0x002f8f08  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level05 0x002f0e50  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level06 0x00317d98  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level07 0x002ce6c8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level08 0x002e4500  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level09 0x002d47c0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level10 0x002f3350  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level11 0x002ea510  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level12 0x002dbdc8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level13 0x002e31a0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level14 0x002dffb0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level15 0x002f1450  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level16 0x002d1938  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level17 0x002d9770  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level18 0x002f2f60  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level19 0x002d6158  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level20 0x002ec6b8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level21 0x002df568  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level22 0x002de908  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level23 0x002e2fe8  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level24 0x002d76d0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level25 0x002eb7d0  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+level26 0x002d8d50  # the camera transition's blend start (rac1 0x1ebe68): src/game/ovl/camera.cpp
+front 0x00270ee0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+front2 0x0026cb20  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level00 0x002d86e8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level01 0x002cdeb8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level02 0x002dbbb8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level03 0x002d9228  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level04 0x002f8f40  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level05 0x002f0e88  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level06 0x00317dd0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level07 0x002ce700  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level08 0x002e4538  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level09 0x002d47f8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level10 0x002f3388  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level11 0x002ea548  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level12 0x002dbe00  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level13 0x002e31d8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level14 0x002dffe8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level15 0x002f1488  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level16 0x002d1970  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level17 0x002d97a8  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level18 0x002f2f98  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level19 0x002d6190  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level20 0x002ec6f0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level21 0x002df5a0  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level22 0x002de940  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level23 0x002e3020  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level24 0x002d7708  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level25 0x002eb808  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+level26 0x002d8d88  # a camera transition started (rac1 0x1ebea0): src/game/ovl/camera.cpp
+front 0x00271130  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+front2 0x0026cd70  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level00 0x002d8938  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level01 0x002ce108  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level02 0x002dbe08  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level03 0x002d9478  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level04 0x002f9190  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level05 0x002f10d8  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level06 0x00318020  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level07 0x002ce950  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level08 0x002e4788  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level09 0x002d4a48  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level10 0x002f35d8  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level11 0x002ea798  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level12 0x002dc050  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level13 0x002e3428  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level14 0x002e0238  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level15 0x002f16d8  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level16 0x002d1bc0  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level17 0x002d99f8  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level18 0x002f31e8  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level19 0x002d63e0  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level20 0x002ec940  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level21 0x002df7f0  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level22 0x002deb90  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level23 0x002e3270  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level24 0x002d7958  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level25 0x002eba58  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+level26 0x002d8fd8  # the transition's blend (rac1 0x1ec0f8): src/game/ovl/camera.cpp
+front 0x002712d8  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+front2 0x0026cf18  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level00 0x002d8ae0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level01 0x002ce2b0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level02 0x002dbfb0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level03 0x002d9620  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level04 0x002f9338  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level05 0x002f1280  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level06 0x003181c8  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level07 0x002ceaf8  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level08 0x002e4930  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level09 0x002d4bf0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level10 0x002f3780  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level11 0x002ea940  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level12 0x002dc1f8  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level13 0x002e35d0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level14 0x002e03e0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level15 0x002f1880  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level16 0x002d1d68  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level17 0x002d9ba0  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level18 0x002f3390  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level19 0x002d6588  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level20 0x002ecae8  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level21 0x002df998  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level22 0x002ded38  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level23 0x002e3418  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level24 0x002d7b00  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level25 0x002ebc00  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+level26 0x002d9180  # the transition's orbit (rac1 0x1ec2d8): src/game/ovl/camera.cpp
+front 0x002718b8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+front2 0x0026d4f8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level00 0x002d90c0  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level01 0x002ce890  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level02 0x002dc590  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level03 0x002d9c00  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level04 0x002f9918  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level05 0x002f1860  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level06 0x003187a8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level07 0x002cf0d8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level08 0x002e4f10  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level09 0x002d51d0  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level10 0x002f3d60  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level11 0x002eaf20  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level12 0x002dc7d8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level13 0x002e3bb0  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level14 0x002e09c0  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level15 0x002f1e60  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level16 0x002d2348  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level17 0x002da180  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level18 0x002f3970  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level19 0x002d6b68  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level20 0x002ed0c8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level21 0x002dff78  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level22 0x002df318  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level23 0x002e39f8  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level24 0x002d80e0  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level25 0x002ec1e0  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level26 0x002d9760  # the transition's frame (rac1 0x1ec8b0): src/game/ovl/camera.cpp
+level00 0x002d9d48  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level01 0x002cf518  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level02 0x002dd260  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level03 0x002da8d0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level04 0x002fa5a0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level05 0x002f24e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level06 0x00319430  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level07 0x002cfda8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level08 0x002e5b98  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level09 0x002d5e58  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level10 0x002f49e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level11 0x002ebba8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level12 0x002dd460  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level13 0x002e4838  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level14 0x002e1648  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level15 0x002f2ae8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level16 0x002d3028  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level17 0x002dae08  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level18 0x002f45f8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level19 0x002d77f0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level20 0x002edd50  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level21 0x002e0c00  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level22 0x002dffa0  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level23 0x002e4680  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level24 0x002d8d68  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level25 0x002ece68  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+level26 0x002da3e8  # the camera type table's row (rac1 0x1ed230): src/game/ovl/camera.cpp
+front 0x00271b90  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+front2 0x0026d7d0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level00 0x002d9398  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level01 0x002ceb68  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level02 0x002dc868  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level03 0x002d9ed8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level04 0x002f9bf0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level05 0x002f1b38  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level06 0x00318a80  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level07 0x002cf3b0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level08 0x002e51e8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level09 0x002d54a8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level10 0x002f4038  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level11 0x002eb1f8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level12 0x002dcab0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level13 0x002e3e88  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level14 0x002e0c98  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level15 0x002f2138  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level16 0x002d2620  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level17 0x002da458  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level18 0x002f3c48  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level19 0x002d6e40  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level20 0x002ed3a0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level21 0x002e0250  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level22 0x002df5f0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level23 0x002e3cd0  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level24 0x002d83b8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level25 0x002ec4b8  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level26 0x002d9a38  # the hero followed (rac1 0x1eca70): src/game/ovl/camera.cpp
+level00 0x002d9d98  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level01 0x002cf568  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level02 0x002dd2b0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level03 0x002da920  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level04 0x002fa5f0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level05 0x002f2538  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level06 0x00319480  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level07 0x002cfdf8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level08 0x002e5be8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level09 0x002d5ea8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level10 0x002f4a38  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level11 0x002ebbf8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level12 0x002dd4b0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level13 0x002e4888  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level14 0x002e1698  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level15 0x002f2b38  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level16 0x002d3078  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level17 0x002dae58  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level18 0x002f4648  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level19 0x002d7840  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level20 0x002edda0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level21 0x002e0c50  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level22 0x002dfff0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level23 0x002e46d0  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level24 0x002d8db8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level25 0x002eceb8  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level26 0x002da438  # the level's first camera (rac1 0x1ed280): src/game/ovl/camera.cpp
+level00 0x002d9e80  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level01 0x002cf650  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level02 0x002dd398  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level03 0x002daa08  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level04 0x002fa6d8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level05 0x002f2620  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level06 0x00319568  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level07 0x002cfee0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level08 0x002e5cd0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level09 0x002d5f90  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level10 0x002f4b20  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level11 0x002ebce0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level12 0x002dd598  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level13 0x002e4970  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level14 0x002e1780  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level15 0x002f2c20  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level16 0x002d3160  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level17 0x002daf40  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level18 0x002f4730  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level19 0x002d7928  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level20 0x002ede88  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level21 0x002e0d38  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level22 0x002e00d8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level23 0x002e47b8  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level24 0x002d8ea0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level25 0x002ecfa0  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level26 0x002da520  # the level's cameras set up (rac1 0x1ed358): src/game/ovl/camera.cpp
+level00 0x002d9690  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level01 0x002cee60  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level02 0x002dcb60  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level03 0x002da1d0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level04 0x002f9ee8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level05 0x002f1e30  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level06 0x00318d78  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level07 0x002cf6a8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level08 0x002e54e0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level09 0x002d57a0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level10 0x002f4330  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level11 0x002eb4f0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level12 0x002dcda8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level13 0x002e4180  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level14 0x002e0f90  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level15 0x002f2430  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level16 0x002d2918  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level17 0x002da750  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level18 0x002f3f40  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level19 0x002d7138  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level20 0x002ed698  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level21 0x002e0548  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level22 0x002df8e8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level23 0x002e3fc8  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level24 0x002d86b0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level25 0x002ec7b0  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level26 0x002d9d30  # is the view under water (rac1 0x1ecdf0): src/game/ovl/camera.cpp
+level00 0x002d97e0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level01 0x002cefb0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level02 0x002dccb0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level03 0x002da320  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level04 0x002fa038  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level05 0x002f1f80  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level06 0x00318ec8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level07 0x002cf7f8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level08 0x002e5630  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level09 0x002d58f0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level10 0x002f4480  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level11 0x002eb640  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level12 0x002dcef8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level13 0x002e42d0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level14 0x002e10e0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level15 0x002f2580  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level16 0x002d2a68  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level17 0x002da8a0  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level18 0x002f4090  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level19 0x002d7288  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level20 0x002ed7e8  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level21 0x002e0698  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level22 0x002dfa38  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level23 0x002e4118  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level24 0x002d8800  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level25 0x002ec900  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level26 0x002d9e80  # the view's collision masks (rac1 0x1ecf40): src/game/ovl/camera.cpp
+level00 0x002d9160  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level01 0x002ce930  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level02 0x002dc630  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level03 0x002d9ca0  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level04 0x002f99b8  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level05 0x002f1900  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level06 0x00318848  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level07 0x002cf178  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level08 0x002e4fb0  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level09 0x002d5270  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level10 0x002f3e00  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level11 0x002eafc0  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level12 0x002dc878  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level13 0x002e3c50  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level14 0x002e0a60  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level15 0x002f1f00  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level16 0x002d23e8  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level17 0x002da220  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level18 0x002f3a10  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level19 0x002d6c08  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level20 0x002ed168  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level21 0x002e0018  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level22 0x002df3b8  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level23 0x002e3a98  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level24 0x002d8180  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level25 0x002ec280  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level26 0x002d9800  # one camera shake (rac1 0x1ec960): src/game/ovl/camera.cpp
+level00 0x002d99d0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level01 0x002cf1a0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level02 0x002dcee8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level03 0x002da558  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level04 0x002fa228  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level05 0x002f2170  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level06 0x003190b8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level07 0x002cfa30  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level08 0x002e5820  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level09 0x002d5ae0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level10 0x002f4670  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level11 0x002eb830  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level12 0x002dd0e8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level13 0x002e44c0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level14 0x002e12d0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level15 0x002f2770  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level16 0x002d2c58  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level17 0x002daa90  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level18 0x002f4280  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level19 0x002d7478  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level20 0x002ed9d8  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level21 0x002e0888  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level22 0x002dfc28  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level23 0x002e4308  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level24 0x002d89f0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level25 0x002ecaf0  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level26 0x002da070  # the black fade (RAC2's own): src/game/ovl/camera.cpp
+level00 0x002d9a88  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level01 0x002cf258  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level02 0x002dcfa0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level03 0x002da610  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level04 0x002fa2e0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level05 0x002f2228  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level06 0x00319170  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level07 0x002cfae8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level08 0x002e58d8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level09 0x002d5b98  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level10 0x002f4728  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level11 0x002eb8e8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level12 0x002dd1a0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level13 0x002e4578  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level14 0x002e1388  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level15 0x002f2828  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level16 0x002d2d68  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level17 0x002dab48  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level18 0x002f4338  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level19 0x002d7530  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level20 0x002eda90  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level21 0x002e0940  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level22 0x002dfce0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level23 0x002e43c0  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level24 0x002d8aa8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level25 0x002ecba8  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level26 0x002da128  # the white fade (RAC2's own): src/game/ovl/camera.cpp
+level00 0x002db858  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level01 0x002d1028  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level02 0x002ded70  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level03 0x002dc3e0  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level04 0x002fc0b8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level05 0x002f3ff8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level06 0x0031af40  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level07 0x002d18b8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level08 0x002e76a8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level09 0x002d7968  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level10 0x002f64f8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level11 0x002ed6c0  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level12 0x002def70  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level13 0x002e6348  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level14 0x002e3158  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level15 0x002f45f8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level16 0x002d4b38  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level17 0x002dc918  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level18 0x002f6108  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level19 0x002d9300  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level20 0x002ef860  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level21 0x002e2710  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level22 0x002e1ab0  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level23 0x002e6190  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level24 0x002da878  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level25 0x002ee978  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level26 0x002dbef8  # the fog region's fog (rac1 0x1ee6b8): src/game/ovl/camera.cpp
+level00 0x002d9b70  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level01 0x002cf340  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level02 0x002dd088  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level03 0x002da6f8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level04 0x002fa3c8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level05 0x002f2310  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level06 0x00319258  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level07 0x002cfbd0  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level08 0x002e59c0  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level09 0x002d5c80  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level10 0x002f4810  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level11 0x002eb9d0  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level12 0x002dd288  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level13 0x002e4660  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level14 0x002e1470  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level15 0x002f2910  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level16 0x002d2e50  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level17 0x002dac30  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level18 0x002f4420  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level19 0x002d7618  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level20 0x002edb78  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level21 0x002e0a28  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level22 0x002dfdc8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level23 0x002e44a8  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level24 0x002d8b90  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level25 0x002ecc90  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level26 0x002da210  # the camera update of a gameplay frame (rac1 0x1ed0a8): src/game/ovl/camera.cpp
+level00 0x002d7958  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level01 0x002cd128  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level02 0x002dae28  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level03 0x002d8430  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level04 0x002f8148  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level05 0x002f00f8  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level06 0x00317040  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level07 0x002cd908  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level08 0x002e3740  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level09 0x002d3a00  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level10 0x002f25f8  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level11 0x002e9750  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level12 0x002db070  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level13 0x002e23e0  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level14 0x002df258  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level15 0x002f06f8  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level16 0x002d0b78  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level17 0x002d89b0  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level18 0x002f21a0  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level19 0x002d5400  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level20 0x002eb8f8  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level21 0x002de7a8  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level22 0x002ddbb0  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level23 0x002e2290  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level24 0x002d6978  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level25 0x002eaa78  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+level26 0x002d7ff8  # cam_angles_copy_turned: five angles copied, the first turned (rac1 0x1eb0c8): src/game/ovl/camera_types.cpp
+front 0x002703b0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+front2 0x0026bff0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level00 0x002d7bb8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level01 0x002cd388  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level02 0x002db088  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level03 0x002d86f8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level04 0x002f8410  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level05 0x002f0358  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level06 0x003172a0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level07 0x002cdbd0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level08 0x002e3a08  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level09 0x002d3cc8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level10 0x002f2858  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level11 0x002e9a18  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level12 0x002db2d0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level13 0x002e26a8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level14 0x002df4b8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level15 0x002f0958  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level16 0x002d0e40  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level17 0x002d8c78  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level18 0x002f2468  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level19 0x002d5660  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level20 0x002ebbc0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level21 0x002dea70  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level22 0x002dde10  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level23 0x002e24f0  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level24 0x002d6bd8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level25 0x002eacd8  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level26 0x002d8258  # camera_angle_spring: a spring for an angle (rac1 0x1eb328): src/game/ovl/camera_types.cpp
+level00 0x002da0b8  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level01 0x002cf888  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level02 0x002dd5d0  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level03 0x002dac40  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level04 0x002fa910  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level05 0x002f2858  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level06 0x003197a0  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level07 0x002d0118  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level08 0x002e5f08  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level09 0x002d61c8  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level10 0x002f4d58  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level11 0x002ebf18  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level12 0x002dd7d0  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level13 0x002e4ba8  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level14 0x002e19b8  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level15 0x002f2e58  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level16 0x002d3398  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level17 0x002db178  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level18 0x002f4968  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level19 0x002d7b60  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level20 0x002ee0c0  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level21 0x002e0f70  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level22 0x002e0310  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level23 0x002e49f0  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level24 0x002d90d8  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level25 0x002ed1d8  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level26 0x002da758  # camera_polar_point: the point at a yaw / pitch / distance (rac1 0x1ed580): src/game/ovl/camera_types.cpp
+level00 0x002da1e0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level01 0x002cf9b0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level02 0x002dd6f8  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level03 0x002dad68  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level04 0x002faa38  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level05 0x002f2980  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level06 0x003198c8  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level07 0x002d0240  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level08 0x002e6030  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level09 0x002d62f0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level10 0x002f4e80  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level11 0x002ec040  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level12 0x002dd8f8  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level13 0x002e4cd0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level14 0x002e1ae0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level15 0x002f2f80  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level16 0x002d34c0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level17 0x002db2a0  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level18 0x002f4a90  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level19 0x002d7c88  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level20 0x002ee1e8  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level21 0x002e1098  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level22 0x002e0438  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level23 0x002e4b18  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level24 0x002d9200  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level25 0x002ed300  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+level26 0x002da880  # camera_collide_sweep: the view moved against the collision (rac1 0x1ed6a8): src/game/ovl/camera_types.cpp
+front 0x002a7aa8  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+front2 0x002a2c08  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level00 0x0031a9f0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level01 0x003107b0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level02 0x0031eb00  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level03 0x0031bcb8  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level04 0x0033be10  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level05 0x00332d80  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level06 0x0035a9b0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level07 0x00310e28  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level08 0x00327be8  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level09 0x00316cf0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level10 0x00335488  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level11 0x0032ce40  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level12 0x0031e630  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level13 0x00324c78  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level14 0x003222f0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level15 0x003335a8  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level16 0x00314168  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level17 0x0031b4f0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level18 0x00335a00  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level19 0x00318608  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level20 0x0032f948  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level21 0x00321398  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level22 0x0031ff50  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level23 0x00324668  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level24 0x00318c70  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level25 0x0032d0a0  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level26 0x0031ab28  # cubic_interp: a cubic through four values (rac1 0x257e20): src/game/ovl/camera_types.cpp
+level00 0x0031abe0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level01 0x003109a0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level02 0x0031ecf0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level03 0x0031bea8  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level04 0x0033c000  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level05 0x00332f70  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level06 0x0035aba0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level07 0x00311018  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level08 0x00327dd8  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level09 0x00316ee0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level10 0x00335678  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level11 0x0032d030  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level12 0x0031e820  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level13 0x00324e68  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level14 0x003224e0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level15 0x00333798  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level16 0x00314358  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level17 0x0031b6e0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level18 0x00335bf0  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level19 0x003187f8  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level20 0x0032fb38  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level21 0x00321588  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level22 0x00320140  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level23 0x00324858  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level24 0x00318e60  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level25 0x0032d290  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level26 0x0031ad18  # angle_cos_ease: (rac1 0x257ef0): src/game/ovl/camera_types.cpp
+level00 0x0031ac60  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level01 0x00310a20  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level02 0x0031ed70  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level03 0x0031bf28  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level04 0x0033c080  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level05 0x00332ff0  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level06 0x0035ac20  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level07 0x00311098  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level08 0x00327e58  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level09 0x00316f60  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level10 0x003356f8  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level11 0x0032d0b0  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level12 0x0031e8a0  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level13 0x00324ee8  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level14 0x00322560  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level15 0x00333818  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level16 0x003143d8  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level17 0x0031b760  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level18 0x00335c70  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level19 0x00318878  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level20 0x0032fbb8  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level21 0x00321608  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level22 0x003201c0  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level23 0x003248d8  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level24 0x00318ee0  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level25 0x0032d310  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level26 0x0031ad98  # vec3_cos_ease: (rac1 0x257f70): src/game/ovl/camera_types.cpp
+level00 0x0031ad40  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level01 0x00310b00  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level02 0x0031ee50  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level03 0x0031c008  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level04 0x0033c160  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level05 0x003330d0  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level06 0x0035ad00  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level07 0x00311178  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level08 0x00327f38  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level09 0x00317040  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level10 0x003357d8  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level11 0x0032d190  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level12 0x0031e980  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level13 0x00324fc8  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level14 0x00322640  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level15 0x003338f8  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level16 0x003144b8  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level17 0x0031b840  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level18 0x00335d50  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level19 0x00318958  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level20 0x0032fc98  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level21 0x003216e8  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level22 0x003202a0  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level23 0x003249b8  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level24 0x00318fc0  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level25 0x0032d3f0  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level26 0x0031ae78  # angles_cos_ease: (rac1 0x258050): src/game/ovl/camera_types.cpp
+level00 0x00427628  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level01 0x0042aa30  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level02 0x00452dd8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level03 0x00439388  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level04 0x00469b98  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level05 0x0043fb30  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level06 0x00478870  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level07 0x00423ea8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level08 0x004441e8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level09 0x00436650  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level10 0x00441960  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level11 0x004885b8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level12 0x0043d768  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level13 0x0043ac88  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level14 0x00445b10  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level15 0x0044c4c8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level16 0x004337e0  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level17 0x00434018  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level18 0x00455d60  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level19 0x00439478  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level20 0x0045e818  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level21 0x0042c170  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level22 0x00428a70  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level23 0x0043e0a8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level24 0x00407778  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level25 0x00430cd8  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level26 0x0041a368  # cam5_init: the scripted camera (rac1 0x2ead60): src/game/ovl/camera_types.cpp
+level00 0x004276e8  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level01 0x0042aaf0  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level02 0x00452e98  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level03 0x00439448  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level04 0x00469c58  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level05 0x0043fbf0  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level06 0x00478930  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level07 0x00423f68  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level08 0x004442a8  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level09 0x00436710  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level10 0x00441a20  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level11 0x00488678  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level12 0x0043d828  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level13 0x0043ad48  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level14 0x00445bd0  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level15 0x0044c588  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level16 0x004338a0  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level17 0x004340d8  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level18 0x00455e20  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level19 0x00439538  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level20 0x0045e8d8  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level21 0x0042c230  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level22 0x00428b30  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level23 0x0043e168  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level24 0x00407838  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level25 0x00430d98  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level26 0x0041a428  # cam5_step: (rac1 0x2eae20): src/game/ovl/camera_types.cpp
+level00 0x00427ae0  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level01 0x0042aee8  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level02 0x00453290  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level03 0x00439840  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level04 0x0046a050  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level05 0x0043ffe8  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level06 0x00478d28  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level07 0x00424360  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level08 0x004446a0  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level09 0x00436b08  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level10 0x00441e18  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level11 0x00488a70  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level12 0x0043dc20  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level13 0x0043b140  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level14 0x00445fc8  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level15 0x0044c980  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level16 0x00433c98  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level17 0x004344d0  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level18 0x00456218  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level19 0x00439930  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level20 0x0045ecd0  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level21 0x0042c628  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level22 0x00428f28  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level23 0x0043e560  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level24 0x00407c30  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level25 0x00431190  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level26 0x0041a820  # cam5_update: (rac1 0x2eb218): src/game/ovl/camera_types.cpp
+level00 0x00427b40  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level01 0x0042af48  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level02 0x004532f0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level03 0x004398a0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level04 0x0046a0b0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level05 0x00440048  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level06 0x00478d88  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level07 0x004243c0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level08 0x00444700  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level09 0x00436b68  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level10 0x00441e78  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level11 0x00488ad0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level12 0x0043dc80  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level13 0x0043b1a0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level14 0x00446028  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level15 0x0044c9e0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level16 0x00433cf8  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level17 0x00434530  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level18 0x00456278  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level19 0x00439990  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level20 0x0045ed30  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level21 0x0042c688  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level22 0x00428f88  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level23 0x0043e5c0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level24 0x00407c90  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level25 0x004311f0  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level26 0x0041a880  # cam6_place: the orbit camera (rac1 0x2eb278): src/game/ovl/camera_types.cpp
+level00 0x00427c78  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level01 0x0042b080  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level02 0x00453428  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level03 0x004399d8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level04 0x0046a1e8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level05 0x00440180  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level06 0x00478ec0  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level07 0x004244f8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level08 0x00444838  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level09 0x00436ca0  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level10 0x00441fb0  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level11 0x00488c08  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level12 0x0043ddb8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level13 0x0043b2d8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level14 0x00446160  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level15 0x0044cb18  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level16 0x00433e30  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level17 0x00434668  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level18 0x004563b0  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level19 0x00439ac8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level20 0x0045ee68  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level21 0x0042c7c0  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level22 0x004290c0  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level23 0x0043e6f8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level24 0x00407dc8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level25 0x00431328  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level26 0x0041a9b8  # cam6_reset: (rac1 0x2eb3b0): src/game/ovl/camera_types.cpp
+level00 0x00427d50  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level01 0x0042b158  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level02 0x00453500  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level03 0x00439ab0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level04 0x0046a2c0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level05 0x00440258  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level06 0x00478f98  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level07 0x004245d0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level08 0x00444910  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level09 0x00436d78  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level10 0x00442088  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level11 0x00488ce0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level12 0x0043de90  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level13 0x0043b3b0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level14 0x00446238  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level15 0x0044cbf0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level16 0x00433f08  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level17 0x00434740  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level18 0x00456488  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level19 0x00439ba0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level20 0x0045ef40  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level21 0x0042c898  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level22 0x00429198  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level23 0x0043e7d0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level24 0x00407ea0  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level25 0x00431400  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level26 0x0041aa90  # cam6_step: (rac1 0x2eb480): src/game/ovl/camera_types.cpp
+level00 0x004284b0  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level01 0x0042b8b8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level02 0x00453c60  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level03 0x0043a210  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level04 0x0046aa20  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level05 0x004409b8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level06 0x004796f8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level07 0x00424d30  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level08 0x00445070  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level09 0x004374d8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level10 0x004427e8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level11 0x00489440  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level12 0x0043e5f0  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level13 0x0043bb10  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level14 0x00446998  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level15 0x0044d350  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level16 0x00434668  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level17 0x00434ea0  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level18 0x00456be8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level19 0x0043a300  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level20 0x0045f6a0  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level21 0x0042cff8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level22 0x004298f8  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level23 0x0043ef30  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level24 0x00408600  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level25 0x00431b60  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level26 0x0041b1f0  # cam6_init: (rac1 0x2ebb00): src/game/ovl/camera_types.cpp
+level00 0x00428588  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level01 0x0042b990  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level02 0x00453d38  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level03 0x0043a2e8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level04 0x0046aaf8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level05 0x00440a90  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level06 0x004797d0  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level07 0x00424e08  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level08 0x00445148  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level09 0x004375b0  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level10 0x004428c0  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level11 0x00489518  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level12 0x0043e6c8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level13 0x0043bbe8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level14 0x00446a70  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level15 0x0044d428  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level16 0x00434740  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level17 0x00434f78  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level18 0x00456cc0  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level19 0x0043a3d8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level20 0x0045f778  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level21 0x0042d0d0  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level22 0x004299d0  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level23 0x0043f008  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level24 0x004086d8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level25 0x00431c38  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level26 0x0041b2c8  # cam7_init: the swing / ride camera (rac1 0x2ebbd8): src/game/ovl/camera_types.cpp
+level00 0x004287e8  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level01 0x0042bbf0  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level02 0x00453f98  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level03 0x0043a548  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level04 0x0046ad58  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level05 0x00440cf0  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level06 0x00479a30  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level07 0x00425068  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level08 0x004453a8  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level09 0x00437810  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level10 0x00442b20  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level11 0x00489778  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level12 0x0043e928  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level13 0x0043be48  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level14 0x00446cd0  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level15 0x0044d688  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level16 0x004349a0  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level17 0x004351d8  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level18 0x00456f20  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level19 0x0043a638  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level20 0x0045f9d8  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level21 0x0042d330  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level22 0x00429c30  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level23 0x0043f268  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level24 0x00408938  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level25 0x00431e98  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level26 0x0041b528  # cam7_track: (rac1 0x2ebe70): src/game/ovl/camera_types.cpp
+level00 0x00428ce0  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level01 0x0042c0e8  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level02 0x00454490  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level03 0x0043aa40  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level04 0x0046b250  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level05 0x004411e8  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level06 0x00479f28  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level07 0x00425560  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level08 0x004458a0  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level09 0x00437d08  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level10 0x00443018  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level11 0x00489c70  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level12 0x0043ee20  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level13 0x0043c340  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level14 0x004471c8  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level15 0x0044db80  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level16 0x00434e98  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level17 0x004356d0  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level18 0x00457418  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level19 0x0043ab30  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level20 0x0045fed0  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level21 0x0042d828  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level22 0x0042a128  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level23 0x0043f760  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level24 0x00408e30  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level25 0x00432390  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level26 0x0041ba20  # cam7_aim: (rac1 0x2ec4a8): src/game/ovl/camera_types.cpp
+level00 0x00428f00  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level01 0x0042c308  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level02 0x004546b0  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level03 0x0043af38  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level04 0x0046b748  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level05 0x00441408  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level06 0x0047a148  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level07 0x00425a58  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level08 0x00445d98  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level09 0x00438200  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level10 0x00443238  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level11 0x0048a168  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level12 0x0043f040  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level13 0x0043c838  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level14 0x004473e8  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level15 0x0044dda0  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level16 0x00435390  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level17 0x00435bc8  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level18 0x00457910  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level19 0x0043ad50  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level20 0x004603c8  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level21 0x0042dd20  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level22 0x0042a348  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level23 0x0043f980  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level24 0x00409050  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level25 0x004325b0  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level26 0x0041bc40  # cam7_update: (rac1 0x2ec6c0): src/game/ovl/camera_types.cpp
+level00 0x00428fe8  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level01 0x0042c3f0  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level02 0x00454798  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level03 0x0043b020  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level04 0x0046b830  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level05 0x004414f0  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level06 0x0047a230  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level07 0x00425b40  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level08 0x00445e80  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level09 0x004382e8  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level10 0x00443320  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level11 0x0048a250  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level12 0x0043f128  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level13 0x0043c920  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level14 0x004474d0  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level15 0x0044de88  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level16 0x00435478  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level17 0x00435cb0  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level18 0x004579f8  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level19 0x0043ae38  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level20 0x004604b0  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level21 0x0042de08  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level22 0x0042a430  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level23 0x0043fa68  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level24 0x00409138  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level25 0x00432698  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+level26 0x0041bd28  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp

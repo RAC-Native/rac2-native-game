@@ -50,6 +50,29 @@ GLOBALS = {
     0x001A8C58: "debug_fmt2",
     0x001A7344: "screen_h",        # the print's line (its -0x36, -0x28)
     0x001B9380: "camera",          # the camera block (rac1 0x166c80): +0x140 its position
+    0x001BBB30: "camera_work_copy",  # the previous camera's copy of the active camera's work block (rac1 0x169390); the work block 0x280 below it (rac1 0x169110)
+    0x001B98D0: "camera_records",  # the 48 camera records, 0xa0 each (rac1's camera_view().cameras: 0x167150)
+    0x001BC030: "camera_live",     # their live words, one each (camera_select)
+    0x001AC6C0: "asin_coeffs",     # (gp-0x2930, asin_f) its four polynomial coefficients (rac1 0x160760)
+    0x001B1D90: "level_rails",     # (gp+0x2da0) the grind rails, 0x20 each: the table's pointer (rac1 0x15f70c; lvd::rail)
+    0x001B1F08: "level_camera_count",  # their number (rac1 0x15ef54; lvd::camera_count)
+    0x001A8900: "camera_word_15ef40",  # (gp-0x66f0) camera_init's 0.85 (rac1's 0x15ef40, 0.75 there; role unknown)
+    0x001B1F10: "camera_word_15ef5c",  # camera_masks' mask (gp+0x2f20; rac1 0x15ef5c)
+    0x001BF930: "coll_hit_pushed",  # the collision's sphere pushed out (camera_collide_sweep)
+    0x001A9030: "camera_ride_on",   # (cam6_step) the orbit camera may ride a moby (its w+0xf4)
+    0x001B1D44: "camera_ride_up",   # (gp+0x2d54 .. +0x2d5c) its lengths along the moby's rows 2 and 0, its tilt in degrees
+    0x001B1D48: "camera_ride_ahead",
+    0x001B1D4C: "camera_ride_tilt",
+    0x001B1F14: "camera_word_15ef60",  # its copy before | 0x80 (rac1 0x15ef60)
+    0x001B1F0C: "camera_word_15ef58",  # camera_masks' second word (gp+0x2f1c; rac1 0x15ef58)
+    0x0018B2F0: "camera_override_view",  # camera_update's override: the view's position, +0x10 its forward row
+    0x001A7A44: "camera_flag_15edb4",    # (rac1 0x15edb4) set: camera_update crosses the rows again
+    0x001C6240: "fog_regions",     # the fog regions, 0x80 each (rac1 0x17eec0)
+    0x001B2040: "fog_params",      # the fog's colour (3 bytes) and near / far values (+4 .. +0x10; rac1 0x15f444)
+    0x001A8908: "shake_roll_rate",  # (gp-0x66e8) camera_shake's roll: its rate, degrees a frame
+    0x001A79F0: "level_id",        # the level's number (camera_masks compares it with 6)
+    0x001BF920: "coll_hit_point",  # the collision's hit point (rac1's g_coll_state.hit.point; camera_ground_check)
+    0x001B1F04: "level_cameras",   # the level cameras, 0x20 each: the table's pointer (rac1 0x15ef50; lvd::camera)
     0x001B9780: "tint_on",         # the colour tint: on, its colour (bytes) and alpha (gp-0x1770, gp-0x176d)
     0x001AD880: "tint_r",
     0x001AD883: "tint_a",
@@ -214,6 +237,12 @@ GLOBALS = {
     0x001DA1C0: "joint_tags",       # (moby_pose_masked) the toSPR chain's tags (rac1 0x196f00)
     0x001C3980: "grid_query_out",   # (mobys_in_sphere) the mobys found
     0x001B2180: "coll_mesh",        # (gp+0x3190, sphere_mesh_collide) the collision mesh it tests (rac1's *(gp-0x75e8))
+    # (the camera, docs/native.md stage C: rac1's camera.cpp, its functions found by their code, BY_CODE)
+    0x002A5E00: "camera_types",     # (camera_type_row) the type table, 0x14 a row: id, accept, init, update, exit (rac1 0x1ea880)
+    0x001B1EC0: "camera_callbacks", # (camera_callbacks_run) the end-of-update callbacks queued (rac1 0x168ff0)
+    0x001B1F00: "camera_callback_n",  # (camera_callbacks_run) their count (rac1 0x15ef4c)
+    0x001B9610: "camera_transition",  # (camera_trans_start_from_end) the transition: mode, +2 state (rac1 0x166ef0)
+    0x00232160: "flight_frames",    # (flight_frame_add) 128 of 0x20 bytes, a flying shot's: its last up, +0x10 its bend on a planet, +0x1c its moby
 }
 
 # a `lui` + `ori` that builds a constant below 0x2000000 rather than an address (port_body.py keeps it as it is): the same
@@ -223,8 +252,9 @@ CONSTANTS = {0x003FF000, 0x00010101, 0x000FFC00, 0x00020202, 0x00808080}
 # the blocks a port reads at offsets from a named global (port_body.py writes `G.<name> + offset`): level01's address and
 # size. Every address the table finds inside one must be at the same offset from the block's start in every image.
 BLOCKS = {
-    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x180, 0x001ACC80: 0x40,
+    0x001ACE00: 0xa0, 0x001AC880: 0x80, 0x001ACA10: 0x50, 0x0028D2D0: 0x100, 0x001B9380: 0x480, 0x001BBB30: 0x280, 0x001ACC80: 0x40,
     0x001AC840: 0x40, 0x001ACCD0: 0x120,
+    0x00189E20: 0x2400,  # (the player block, `debug_pos`: rac1's hero block 0x13f350 (hero.h); the camera's reads of it)
 }
 
 # level01's callee -> its name (by position in render_frame's calls; docs/port-render-inventory.md)
@@ -289,8 +319,67 @@ FUNCTIONS = {
     0x0030C2C0: "moby_pose_masked", 0x0030CD20: "moby_pose_local",
     0x002D68B8: "mobys_in_sphere", 0x00306368: "moby_sound_update", 0x00355780: "sound_event_start",
     0x002D59D0: "capsule_collide_v", 0x002D71E0: "sphere_mesh_collide",
+    # (the camera's, rac1's camera.cpp names (docs/native.md stage C); found by their code, BY_CODE; abs_f its callee)
+    0x002CD1E8: "camera_callbacks_run", 0x002CD2A0: "camera_spring", 0x002CD528: "camera_type_init",
+    0x002CD9D8: "camera_type_exit", 0x002CDE80: "camera_trans_start_from_end", 0x002CF518: "camera_type_row",
+    0x002E33E0: "abs_f", 0x002CD4C8: "camera_marker_update", 0x002CDE08: "camera_trans_end_from_start",
+    0x00378820: "camera_marker_spawn", 0x00306250: "moby_retire", 0x002CD570: "camera_switch",
+    0x002CD188: "sub_001eb128",  # (rac1's name: the work block and the active camera's record saved, rac1 0x1eb128)
+    0x002CD810: "camera_accept", 0x002CDA20: "camera_select",
+    0x003163C8: "point_in_box",  # (rac1's point_in_box, 0x25f960: the point inside the level's box idx)
+    0x002CDB30: "camera_angles", 0x002CDD28: "camera_trans_hero_angles", 0x002CDEB8: "camera_trans_begin",
+    0x002CE108: "camera_blend", 0x002CE2B0: "camera_orbit", 0x002CE890: "camera_trans_step",
+    0x002CEB68: "camera_track", 0x002CF568: "camera_select_first",
+    0x002CD258: "moby_table_find_by_uid",  # (rac1's name, 0x1eb1f8: the camera record of a type)
+    0x002E3A60: "vu0_sin",  # (VU0 microprogram 0x192 on $f12, vu0_tan's neighbour (0x190): camera_fov_reset's f / vu0_tan)
+    0x002CC838: "sub_002cc838",  # (RAC2's only: camera_init's, 32 bytes cleared 0x40 apart and gp+0x2f54 = -1)
+    0x002E3438: "vec_clear", 0x002CF650: "camera_init",
+    0x002CCDC0: "camera_fov_reset",
+    # (the camera types 5 / 6 and their helpers: rac1's camera_types.cpp names)
+    0x002CD128: "cam_angles_copy_turned",
+    0x002CD388: "camera_angle_spring",
+    0x002CF888: "camera_polar_point",
+    0x002CF9B0: "camera_collide_sweep",
+    0x003107B0: "cubic_interp",
+    0x003109A0: "angle_cos_ease",
+    0x00310A20: "vec3_cos_ease",
+    0x00310B00: "angles_cos_ease",
+    0x0042AA30: "cam5_init",
+    0x0042AAF0: "cam5_step",
+    0x0042AEE8: "cam5_update",
+    0x0042AF48: "cam6_place",
+    0x0042B080: "cam6_reset",
+    0x0042B158: "cam6_step",
+    0x0042B8B8: "cam6_init",
+    0x0042B990: "cam7_init",
+    0x0042BBF0: "cam7_track",
+    0x0042C0E8: "cam7_aim",
+    0x0042C2B8: "cam7_step",  # (found by cam7_update's call: its code alone is another's too)
+    0x0042C308: "cam7_update",
+    0x0042C3F0: "cam7_exit",
+    0x002CD110: "cam_springs_clear",
+    0x002E3428: "vec3_clear_xyz",
+    0x002CF938: "sub_001ed630",
+    0x002E3540: "vec3_div",
+    0x002E3CD8: "euler_matrix",
+    0x002CF340: "camera_update", 0x002CBBE8: "camera_override_on", 0x00314E80: "mat_to_euler_r",
+    0x002CCF78: "sub_002ccf78",  # (RAC2's own: camera_update's last call, the block's +0x3d0 .. +0x3ea)
+    0x002D1028: "camera_fog", 0x0030F308: "fog_region_at",  # (rac1 0x1ee6b8, and its sub_00256de0)
+    0x002CF1A0: "camera_fade_black", 0x002CF258: "camera_fade_white", 0x00313998: "approach",
+    0x002CE930: "camera_shake", 0x002E44F0: "angle_wrap", 0x003167D8: "quat_from_axis_sin", 0x002E4000: "mat3_mul",
+    0x002CEFB0: "camera_masks", 0x002CEE60: "camera_ground_check",
+    0x002D77E8: "sub_001f35d8",  # (rac1's name, 0x1f35d8: the hit's surface kind tested, 0 for water)
+    0x00312608: "surface_height_at",  # (rac1's name: the water surface's height at a point)  # (RAC2's only: the view's projection words reset, camera_select_first's last call)
+    0x0031A588: "planet_up",  # (the up at a place: away from the small planet's centre, z elsewhere)
+    0x003743B8: "flight_frame_add",  # (RAC2's: a shot's velocity goes round a small planet with the up where it is, 0x374498)
+    0x002E3A78: "asin_f",  # (rac::math's asin_f, math/vecmath.h: its coefficients, gp-0x2930 in L1, checked the same in every image)
     # (their libvu0-like callees: the same code in every image)
     0x002E3470: "vec3_add", 0x002E3F20: "mat4_from_rows3", 0x002E3918: "mat4_apply",
+    0x002E34A0: "vec3_sub", 0x002E3560: "vec3_dot", 0x002E35A0: "vec3_length", 0x002E3738: "vec3_set_length",
+    0x00316820: "vec_rotate_axis", 0x00314CB0: "mat_to_quat_at",
+    0x00310908: "cos_ease", 0x002E40D8: "quat_nlerp", 0x002E4298: "quat_to_mat4", 0x002E4220: "quat_to_mat3",
+    0x002E44A8: "angle_sub", 0x002E4460: "angle_add", 0x002E3588: "vec3_cross_ba", 0x002E30E0: "timer_tick_i32", 0x002E3110: "timer_tick_i16",
+    0x002E34E0: "vec3_scale", 0x002E3F40: "mat3_copy", 0x00314D18: "quat_axis_angle", 0x00316748: "quat_rotate",
 }
 # the callees compared too (their globals in GLOBALS)
 CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", "moby_pass", "moby_pass_start", "moby_pass_end",
@@ -304,7 +393,15 @@ CALLEES = ("fog_setup", "packet_mark", "render_view_setup", "projection_setup", 
            "moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_transform", "moby_transform_kept", "moby_grid_move",
            "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
            "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere",
-           "capsule_collide_v", "sphere_mesh_collide")
+           "capsule_collide_v", "sphere_mesh_collide",
+           "camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "flight_frame_add", "camera_blend", "camera_orbit",
+           "camera_trans_step", "camera_track", "camera_select_first",
+           "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
+           "camera_masks", "camera_ground_check", "camera_shake",
+           "camera_fade_black", "camera_fade_white", "camera_fog", "camera_update",
+           "cam_angles_copy_turned", "camera_angle_spring", "camera_polar_point", "camera_collide_sweep", "cubic_interp", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit")
 
 # callees an image has in another form or not at all (the front end's sky): not compared there, their functions and the globals
 # only they use 0 in its row (a port reading them looks for 0 first)
@@ -313,12 +410,13 @@ UPDATE = ("moby_visible_queue", "moby_updates", "moby_anim_advance", "moby_trans
           "grid_bits_free", "grid_bits_alloc", "moby_chain_world", "moby_chain_local", "moby_chain_points", "moby_chains_world",
           "moby_chain_points_pose", "moby_chain_pose", "moby_pose_masked", "moby_pose_local", "mobys_in_sphere", "capsule_collide_v",
           "sphere_mesh_collide")
-NOT_IN = {"front": ("sky_shell_rotate",) + UPDATE}
-NOT_IN_GLOBALS = ("sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
+NOT_IN = {"front": ("sky_shell_rotate", "flight_frame_add", "camera_type_row", "camera_select_first", "camera_fov_reset", "camera_init", "sub_002cc838", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE}  # (the front end's camera: no copy of camera_type_row's code; its camera_select_first and the projection reset it calls are its own)
+NOT_IN["front2"] = NOT_IN["front"]  # (the same front end, linked again: G/MISC.WAD)
+NOT_IN_GLOBALS = ("flight_frames", "camera_ride_on", "camera_ride_up", "camera_ride_ahead", "camera_ride_tilt", "camera_override_view", "camera_flag_15edb4", "fog_regions", "fog_params", "shake_roll_rate", "camera_word_15ef5c", "camera_word_15ef60", "camera_word_15ef58", "level_id", "coll_hit_point", "level_camera_count", "camera_word_15ef40", "sky_angles", "sky_matrix", "sky_speeds", "moby_first", "moby_groups_n", "moby_group_lists", "moby_queued_ids",
                   "anim_sound_frame", "anim_slot_roots", "grid_bits", "joint_mask", "joint_tags", "grid_query_out",
                   "coll_mesh")
-NOT_IN_FUNCTIONS = ("sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
-                    "sound_event_start") + UPDATE
+NOT_IN_FUNCTIONS = ("flight_frame_add", "planet_up", "cam7_step", "timer_tick_i16", "cam_springs_clear", "vec3_clear_xyz", "sub_001ed630", "vec3_div", "euler_matrix", "sky_shell_rotate", "angle_add", "mat4_rotate_xyz", "vec3_add", "mat4_from_rows3", "mat4_apply", "moby_sound_update",
+                    "sound_event_start", "camera_type_row", "camera_select_first", "camera_fov_reset", "vu0_sin", "camera_init", "sub_002cc838", "vec_clear", "camera_ground_check", "camera_masks", "sub_001f35d8", "surface_height_at", "camera_shake", "angle_wrap", "quat_from_axis_sin", "mat3_mul", "camera_fade_black", "camera_fade_white", "approach", "camera_fog", "fog_region_at", "camera_update", "camera_override_on", "mat_to_euler_r", "sub_002ccf78", "cam_angles_copy_turned", "camera_polar_point", "camera_collide_sweep", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit") + UPDATE
 
 _WORDS = {}
 
@@ -346,7 +444,7 @@ EXTENT = {"moby_draw_loop": 0x30F308 - 0x30DB30, "moby_pose": 0x309E40 - 0x30912
           # (the tie pass's: hand-written stages with their own subroutines after their returns)
           "world_tie_cull": 0x362070 - 0x3611F8, "world_tie_chain_a": 0x362C20 - 0x362070, "world_tie_chain_b": 0x3634E8 - 0x362C20,
           "world_tie_stage_spr": 0x364060 - 0x363798, "world_tie_lighting": 0x365188 - 0x364060,
-          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0,
+          "coll_tree_walk": 0x2D3C80 - 0x2D3BE0, "segment_collide_v": 0x2D4CE0 - 0x2D3C80, "sphere_collide_v": 0x2D59D0 - 0x2D4CE0, "flight_frame_add": 0x374478 - 0x3743B8,
           # (the game update's: hand-written, their out-of-line blocks after their first returns)
           "moby_anim_advance": 0x308290 - 0x307F98, "moby_transform": 0x308AD8 - 0x308938, "moby_grid_move": 0x308938 - 0x308658,
           "grid_bits_free": 0x3085D8 - 0x308578, "mobys_in_sphere": 0x2D71E0 - 0x2D68B8}
@@ -368,6 +466,48 @@ for _n, _a, _anchor, _la in (
         ("moby_chain_points", 0x307418, "moby_anim_lerp_slots", 0x3071F0),
         ("moby_chains_world", 0x3074B8, "moby_anim_lerp_slots", 0x3071F0)):
     AT_OFFSET[_n] = (_anchor, _a - _la)  # (the levels' moby code: laid out alike around these, checked; not the front end's)
+
+# functions found by their code: the one place in each image whose words are level01's copy's with the addresses masked (as
+# the callees are compared), found by its words that use no address first (docs/native.md stage C: the camera's)
+BY_CODE = ("camera_callbacks_run", "camera_spring", "camera_type_init", "camera_type_exit", "camera_trans_start_from_end",
+           "camera_type_row", "camera_marker_update", "camera_trans_end_from_start", "camera_switch", "camera_accept", "camera_select",
+           "camera_angles", "camera_trans_hero_angles", "camera_trans_begin", "asin_f", "flight_frame_add", "camera_blend", "camera_orbit",
+           "camera_trans_step", "camera_track", "camera_select_first",
+           "moby_table_find_by_uid", "camera_fov_reset", "camera_init",
+           "camera_masks", "camera_ground_check", "camera_shake",
+           "camera_fade_black", "camera_fade_white", "camera_fog", "camera_update",
+           "cam_angles_copy_turned", "camera_angle_spring", "camera_polar_point", "camera_collide_sweep", "cubic_interp", "angle_cos_ease", "vec3_cos_ease", "angles_cos_ease", "cam5_init", "cam5_step", "cam5_update", "cam6_place", "cam6_reset", "cam6_step", "cam6_init", "cam7_init", "cam7_track", "cam7_aim", "cam7_update", "cam7_exit")
+
+
+def find_by_code(im, name, ref):
+    """the starts in `im` of the functions whose code is ref's (compare's masking)"""
+    _KEEP[0] = KEEP_SAVED.get(name, ())
+    try:
+        ra, ua = refs(ref)
+    finally:
+        _KEEP[0] = ()
+    kinds = {k for k, kind, _ in ra if kind != "der"}
+    fixed = [(k, i.w) for k, i in enumerate(ref) if masked(i, k in kinds, k in ua) == i.w and i.w != 0]
+    k0, w0 = fixed[0]
+    pat = struct.pack("<I", w0)
+    found = []
+    for seg in im.code_segments():
+        w = words_of(seg)
+        data = getattr(seg, "orig", seg.data)
+        pos = data.find(pat)
+        while pos >= 0:
+            if pos % 4 == 0:
+                j = pos // 4 - k0
+                if j >= 0 and j + len(ref) <= len(w) and all(w[j + k] == x for k, x in fixed):
+                    cand = seg.addr + 4 * j
+                    try:
+                        compare(name, ref, function(im, cand, EXTENT.get(name)), REF, im.name)
+                        found.append(cand)
+                    except SystemExit:
+                        pass
+            pos = data.find(pat, pos + 1)
+    return found
+
 
 # functions found by a call they make: the one whose instruction at the offset calls the named function (level01's
 # layout; its code compared as the others', exactly one such call site in each image matching)
@@ -418,6 +558,7 @@ def refs(ins, lui_of=None):
     pending = {}  # index -> the states branched there
     reachable = True
     start = ins[0].pc
+    last_known = {}
 
     def merge(a, b):
         return {r: (a[r][0] | b[r][0], a[r][1], a[r][2]) for r in a if r in b and a[r][1:] == b[r][1:]}
@@ -425,7 +566,7 @@ def refs(ins, lui_of=None):
     for k, i in enumerate(ins):
         ins_states = pending.pop(k, [])
         states = ([known] if reachable else []) + ins_states
-        known = states[0] if states else {}
+        known = states[0] if states else {r: v for r, v in last_known.items() if r in _KEEP[0]}
         for st in states[1:]:
             known = merge(known, st)
         reachable = True
@@ -451,6 +592,8 @@ def refs(ins, lui_of=None):
                     val = a
         elif i.name in ("DADDU", "ADDU", "OR") and i.rt == 0 and i.rs in known:  # (move: a lui's high half moves as one)
             val = known[i.rs]
+        if states:
+            last_known = known
         r = writes(i)
         known = dict(known)
         if i.name == "LUI":
@@ -488,15 +631,22 @@ def masked(i, ref_kinds, used):
 # functions whose jumps out of their extent are tail calls (their targets named as the callees'), not jumps at a fixed offset
 TAIL_CALLS = {"moby_anim_advance"}
 _TAIL = [False]
+# functions whose loop heads are reached only by a backward branch (refs() follows the forward ones), with the saved
+# registers they set once before the loop and use in it: at such a head those keep what they held before the jump into
+# the loop (camera_ground_check: s2, the camera block's lui)
+KEEP_SAVED = {"camera_ground_check": (18,)}
+_KEEP = [()]
 
 
 def compare(name, a, b, a_im, b_im):
     """b's copy of a: the same words with the addresses masked, its refs at the same places. -> b's refs."""
     _TAIL[0] = name in TAIL_CALLS
+    _KEEP[0] = KEEP_SAVED.get(name, ())
     try:
         return _compare(name, a, b, a_im, b_im)
     finally:
         _TAIL[0] = False
+        _KEEP[0] = ()
 
 
 def _compare(name, a, b, a_im, b_im):
@@ -583,6 +733,12 @@ def derive(iso):
                         found.append(cand)
                 if len(found) != 1:
                     raise SystemExit("image_table: %s: %s found %d times by its call" % (n, cname, len(found)))
+                fns[la_] = found[0]
+            if cname in BY_CODE:
+                la_ = next(a for a, nm in FUNCTIONS.items() if nm == cname)
+                found = find_by_code(ims[n], cname, function(ims[REF], la_, EXTENT.get(cname)))
+                if len(found) != 1:
+                    raise SystemExit("image_table: %s: %s found %d times by its code" % (n, cname, len(found)))
                 fns[la_] = found[0]
             la = next(a for a, nm in FUNCTIONS.items() if nm == cname)
             size = EXTENT.get(cname)

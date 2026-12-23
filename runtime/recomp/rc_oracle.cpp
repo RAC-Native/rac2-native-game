@@ -6,6 +6,7 @@
 #include "rc_port_check.h"
 
 #include <runtime/ee/ee_interpreter.h>
+#include <runtime/vu/vu0.h>
 
 #include <algorithm>
 #include <array>
@@ -51,6 +52,7 @@ uint64_t env_u64(const char* name, uint64_t dflt) {
 }
 const uint64_t g_every = std::max<uint64_t>(1, env_u64("RAC2_ORACLE_EVERY", 97));
 const uint64_t g_max_cases = env_u64("RAC2_ORACLE_CASES", 1000);
+const uint64_t g_show = env_u64("RAC2_ORACLE_SHOW", 3);  // (the cases that differ printed per port)
 
 bool wanted(const char* name) {
     const char* v = std::getenv("RAC2_ORACLE");
@@ -82,6 +84,11 @@ void check(const Port& port, Ctx& c) {
     // the original, on the interpreter: its memory kept, then put back
     ee->cpu() = in;
     ee->vu0() = vu0_sync();
+    {  // (the game's micro memory: its programs as they are now)
+        auto& mm = ee_interp_vu0_micromem();
+        const auto& gm = vu0::global().micro;
+        mm.assign(gm.begin(), gm.end());
+    }
     undo.clear();
     ee->set_undo_log(&undo);
     const bool ran = ee->run(port.addr, 200'000'000);
@@ -145,7 +152,7 @@ void check(const Port& port, Ctx& c) {
     mem(ee_detail::g_ram, want.data(), 0, kRam);
     mem(ee_detail::g_spr, want.data() + kRam, SPR_BASE, SPR_SIZE);
     if (shown > 8) diffs += "  ... " + std::to_string(shown - 8) + " more words\n";
-    if (!diffs.empty() && ++p.bad <= 3) {
+    if (!diffs.empty() && ++p.bad <= g_show) {
         std::fprintf(stderr, "[oracle] %s: case %" PRIu64 " (at 0x%08x) differs (a0 %08x a1 %08x a2 %08x a3 %08x, f12 %g, ra %08x):\n%s",
                      p.name, p.cases, port.addr, in.r32(4), in.r32(5), in.r32(6), in.r32(7), static_cast<double>(in.fpr[12]), in.r32(31),
                      diffs.c_str());
