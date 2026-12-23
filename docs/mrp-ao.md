@@ -1,13 +1,15 @@
 # The MRP's ambient occlusion (MXAO)
 
 Options > Graphics (Graphics: Enhanced, docs/graphics.md) > **Ambient Occlusion**: Off, **MXAO** (the preset High's),
-**MXAO 1/2** (Medium's); **AO Intensity** 25 .. 125 % (75 % by default). With Graphics: Original none is drawn, whatever the
+**MXAO 1/2** (Medium's), **HBAO** (the engine's, below: chosen on 23/12 from the pictures of the four, beside MXAO); **AO Intensity** 25 .. 125 % (75 % by default). With Graphics: Original none is drawn, whatever the
 rows hold. Only on the MRP's frame (`RAC2_RENDERER=mrp`), on Vulkan. Metal's device keeps `GsDevice::ambient_occlusion`'s
 default and draws none.
 
-The occlusion is rac1-native's MXAO (its `src/game/render/mrp_lighting.cpp` and `tools/gen_vk_shaders.py`, branch
-`feature/ao-mxao`, the lighter version without a stored level 0). That code was written for that game from the published
-idea of MXAO. Its shaders are taken as they are, and what differs here is where the depth and the view come from.
+The occlusion is rac1-native's MXAO, the lighter version without a stored level 0, written for that game from the published idea
+of MXAO. Its shader bodies now live in the shared engine (`rac/look/glsl.h` `kMxaoCommon`, `kMxaoPyrBody`, `kMxaoBody`, written to
+`<build>/rac_look_glsl/rac_look/*.glsl` by `rac_engine_look_glsl`) and are included here, not copied. What differs from rac1 --
+where the depth and the view come from -- is given through the engine's hooks (`RAC_LOOK_*`, rac-engine docs/graphics.md G1b) in
+`shaders/mrp_look_hooks.glsl`. The pictures were byte for byte those of the copy before (levels 1, 4, 22, both MXAO modes).
 
 ## The passes (`src/render/vk/vk_gs_device.cpp` `ambient_occlusion`, `shaders/mrp_ao*.glsl`, `mrp_mxao*.frag`)
 
@@ -82,11 +84,30 @@ The pictures: the blur's reach down is now 4 of the occlusion's rows (8 of the t
 weights from the occlusion's distances at its texels, not the target's depth at each tap. See docs/mrp-performance.md, "The GPU's
 frame at 5120 x 1440", for the differences measured.
 
+## The other modes (`RAC2_AO=3..6`, testing)
+
+The engine's SSAO, SSAO+, HBAO and GTAO (`kAoBody`, `rac/look/params.h` for their reach, strength and bias), in
+`shaders/mrp_ao_modes.frag` with this game's hooks (the view-space point from the ray and its distance, the depth compared as a
+distance). They draw the occlusion at the region's size, then MXAO's blur at full size. Of the four only HBAO is in the menu (its
+setting 3, the GS core's mode 5: `Settings::ao_applied`); SSAO, SSAO+ and GTAO only through `RAC2_AO`.
+
+## The mobys' share (`RAC2_AO_MOBY=<percent>`, testing)
+
+Screen-space occlusion reads a character's own arms and body, overlapping, as creases. As in rac1 (`RAC1_AO_MOBY`, 40 there), a
+moby's pixels can keep only a share of it, the world's pixels around them all of it (the contact shadow on the ground stays).
+With `RAC2_AO_MOBY` below 100 the MRP's depth is made D32 + S8 (the device's `caps().ao_marks`), every moby's solid draw in the MRP's
+3D (`kGsPipeMoby`, engine `gs_core.cpp`: its records and its VU1 programs, those that test and write the depth -- not its effects)
+writes stencil bit 0 where it passes the depth test, and the blur's pass onto the target (`moby_share`) keeps `uBlur.z` of the
+occlusion where the bit is set. The stencil is cleared right after the occlusion (`ao_marks_clear`): the game clears its depth by
+drawing (the EE's Z clears), which leaves the stencil as it was, and the first try's marks spread over the whole picture. Unset or 100: the depth stays
+D32, nothing is marked and nothing changes.
+
 ## Testing
 
 | Variable | Effect |
 |---|---|
-| `RAC2_AO=<0..2>` | The mode for this run. Wins over the setting. |
+| `RAC2_AO=<0..6>` | The mode for this run. Wins over the setting. 3 to 6: SSAO, SSAO+, HBAO, GTAO (not in the menu). |
+| `RAC2_AO_MOBY=<percent>` | The share of the occlusion a moby's pixels keep (100, all, by default). Below 100 the depth gets a stencil. |
 | `RAC2_AO_INTENSITY=<percent>` | The intensity for this run. Wins over the setting. |
 | `RAC2_AO_SHOW=1` | Writes the occlusion itself over the target, in grey. |
 | `RAC2_AO_RADIUS=<hundredths of a unit>` | Sets the reach. |
@@ -94,6 +115,7 @@ frame at 5120 x 1440", for the differences measured.
 
 ## Not done
 
-- **Mobys:** the mobys' gentler share. rac1-native marks their pixels in the stencil; the MRP's depth here has no stencil.
+- **Mobys:** their share is 100 % until its pictures are approved (`RAC2_AO_MOBY`).
 - **Bounce:** the optional bounce (`GsAo::bounce`) is off, as in rac1-native.
-- **The other modes:** rac1-native's SSAO, SSAO+, HBAO and GTAO.
+- **The blur from the engine:** `mrp_ao_blur.frag` is still this game's own (MXAO 1/2's blur at the occlusion's size and its
+  upsample are not in the engine's `kAoBlurBody`).

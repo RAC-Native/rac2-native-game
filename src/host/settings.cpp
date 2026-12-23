@@ -77,7 +77,7 @@ void Settings::load() {
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "ambient_occlusion") == 0) {
-            ao = std::clamp(num(value), 0, 2);
+            ao = std::clamp(num(value), 0, 3);
             has_ao = true;
         }
         else if (std::strcmp(line, "graphics") == 0) {
