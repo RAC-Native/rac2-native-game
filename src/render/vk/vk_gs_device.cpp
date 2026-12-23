@@ -108,6 +108,9 @@ const std::uint32_t kTieCheckVert[] = {
 
 constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+// (caps().ao_marks, RAC2_AO_MOBY set: the MRP's depth with a stencil, the mobys' pixels marked in it -- docs/mrp-ao.md)
+constexpr VkFormat kDepthStencilFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
+constexpr std::uint32_t kPipeStencil = 1u << 31;  // (the device's own pipeline key bit: the depth attachment kDepthStencilFormat)
 
 template <class T>
 T vk_struct(VkStructureType type) {
@@ -125,6 +128,7 @@ struct VkImg final : GsImage {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     bool input_att = false;  // made an input attachment too: drawn in att_layout_ (RENDERING_LOCAL_READ with local read), else COLOR_ATTACHMENT_OPTIMAL
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    VkImageView depth_view = VK_NULL_HANDLE, stencil_view = VK_NULL_HANDLE;  // (a depth with a stencil: each aspect's own, sampled)
     VkPicture pic;  // (Present)
     std::uint32_t sub_key = 0;  // (a texture in a shared block, VkGsDevice::sub_alloc: its type and size class; 0 its own memory)
     VkDeviceMemory sub_mem = VK_NULL_HANDLE;  // (the block)
@@ -281,6 +285,9 @@ private:
     void ao_layout(AoImg& im, VkImageLayout to);
     void ao_pass(VkImageView view, VkFormat fmt, std::uint32_t w, std::uint32_t h, VkPipeline pipe, VkImageView src, const void* push);
     bool ao_ready_ = false, ao_failed_ = false;
+    bool ao_marks_ = false;           // (caps().ao_marks: RAC2_AO_MOBY set, the format supported) the MRP depth with a stencil
+    bool rendering_stencil_ = false;  // (the depth attachment being drawn into has one)
+    AoImg ao_nomarks_;                // (the blur's marks when the depth has none: an R8_UINT texel, 0)
     VkDescriptorSetLayout ao_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_layout_ = VK_NULL_HANDLE;
     VkShaderModule ao_mods_[5] = {};
@@ -307,6 +314,9 @@ private:
     };
     std::vector<AoDead> ao_dead_;
     VkImageView ao_depth_view_ = VK_NULL_HANDLE;  // (the pass's: the depth image's view)
+    VkImageView ao_marks_view_ = VK_NULL_HANDLE;  // (the pass's: the depth's stencil, the mobys' marks; else ao_nomarks_)
+    bool ao_marks_bind(VkImg& depth);
+    void ao_marks_clear(VkImg& depth);
     static constexpr int kAoSets = 32;  // (a slot's: 4 an application, MXAO 1/2's 5)
     std::array<std::array<VkDescriptorSet, kAoSets>, kGsSlots> ao_sets_{};
     std::array<int, kGsSlots> ao_next_{};
@@ -371,6 +381,7 @@ VkGsDevice::~VkGsDevice() {
     if (tfrag_on_) tfrag_.t.destroy();
     for (AoSet& st : ao_imgs_)
         for (AoImg* im : {&st.pyr, &st.occ, &st.tmp}) ao_free(*im);
+    ao_free(ao_nomarks_);
     for (AoDead& d : ao_dead_) ao_free(d.img);
     for (VkPipeline p : {ao_pyr_pipe_, ao_mx_pipe_, ao_blur_pipe_, ao_mx2_pipe_, ao_blur2_pipe_, ao_mul_pipe_, ao_show_pipe_, ao_modes_pipe_})
         if (p) vkDestroyPipeline(dev_, p, nullptr);
@@ -540,7 +551,7 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         break;
     case GsImageKind::MrpDepth:  // (sampled by the ambient occlusion's own descriptors: no set of its own)
-        fmt = kDepthFormat;
+        fmt = ao_marks_ ? kDepthStencilFormat : kDepthFormat;
         usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         break;
     case GsImageKind::MrpTarget:
@@ -554,7 +565,9 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
     im->input_att = (usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
     im->w = w;
     im->h = h;
-    im->aspect = fmt == kDepthFormat ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    im->aspect = fmt == kDepthFormat           ? VK_IMAGE_ASPECT_DEPTH_BIT
+                 : fmt == kDepthStencilFormat ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
+                                              : VK_IMAGE_ASPECT_COLOR_BIT;
     auto fail = [&]() -> GsImage* {
         destroy(im.release());
         return nullptr;
@@ -602,6 +615,18 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
     if (vkCreateImageView(dev_, &vci, nullptr, &im->view) != VK_SUCCESS) {
         im->view = VK_NULL_HANDLE;
         return fail();
+    }
+    if (fmt == kDepthStencilFormat) {  // (sampled: one aspect a view -- the occlusion's depth, the blur's marks)
+        vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        if (vkCreateImageView(dev_, &vci, nullptr, &im->depth_view) != VK_SUCCESS) {
+            im->depth_view = VK_NULL_HANDLE;
+            return fail();
+        }
+        vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+        if (vkCreateImageView(dev_, &vci, nullptr, &im->stencil_view) != VK_SUCCESS) {
+            im->stencil_view = VK_NULL_HANDLE;
+            return fail();
+        }
     }
     if (stats) img_part(2);
     if (!sampled && (usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0) {
@@ -674,6 +699,8 @@ void VkGsDevice::destroy(GsImage* gi) {
     if (im->set) vkFreeDescriptorSets(dev_, pool_, 1, &im->set);
     if (im->fbset) vkFreeDescriptorSets(dev_, pool_, 1, &im->fbset);
     if (im->view) vkDestroyImageView(dev_, im->view, nullptr);
+    if (im->depth_view) vkDestroyImageView(dev_, im->depth_view, nullptr);
+    if (im->stencil_view) vkDestroyImageView(dev_, im->stencil_view, nullptr);
     if (im->image) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
     if (im->sub_key != 0) sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});  // (kept for the next of its class)
@@ -717,6 +744,7 @@ void transfer_write_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFla
 }
 
 void VkGsDevice::to_layout(VkCommandBuffer cmd, VkImg& im, VkImageLayout to) {
+    if (to == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL && (im.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0) to = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     if (im.layout == to) {
         if (to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && transfer_barriers()) transfer_write_barrier(cmd, im.image, im.aspect);
         return;
@@ -907,6 +935,14 @@ bool VkGsDevice::init_mrp(bool tie_verify, std::string& error) {
     }
     caps_.mrp = true;
     caps_.ao = true;  // (its objects made at its first use: ao_init)
+    {  // the mobys' marks for the occlusion (RAC2_AO_MOBY=<percent>, the share of it they keep): only when asked, until chosen
+        const char* e = std::getenv("RAC2_AO_MOBY");
+        VkFormatProperties fp{};
+        vkGetPhysicalDeviceFormatProperties(c_.physical, kDepthStencilFormat, &fp);
+        const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        ao_marks_ = e != nullptr && std::atoi(e) < 100 && (fp.optimalTilingFeatures & need) == need;
+        caps_.ao_marks = ao_marks_;
+    }
     caps_.present_view = true;  // (vk_renderer.cpp's picture.vert / picture.frag: GpuPicture::v1)
     // (the MRP's tfrags: their records worked out by a compute shader, vk_tfrag.h; RAC2_MRP_TFRAG_GPU=0 their packets on the CPU)
     if (mrp::tfrag_mode() == 1 && (std::getenv("RAC2_MRP_TFRAG_GPU") == nullptr || std::atoi(std::getenv("RAC2_MRP_TFRAG_GPU")) != 0)) {
@@ -1050,7 +1086,7 @@ void VkGsDevice::clear_depth(GsImage* gd) {
     VkImg& d = *img(gd);
     to_layout(cmd_, d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearDepthStencilValue zero{0.0f, 0};
-    VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    VkImageSubresourceRange range{d.aspect, 0, 1, 0, 1};  // (and the mobys' marks, with a stencil)
     vkCmdClearDepthStencilImage(cmd_, d.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
     to_layout(cmd_, d, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 }
@@ -1230,10 +1266,11 @@ void VkGsDevice::present_begin(GsImage* gs, bool clear) {
 bool VkGsDevice::ao_init() {
     if (ao_ready_ || ao_failed_) return ao_ready_;
     ao_failed_ = true;
-    VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-                                         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+    VkDescriptorSetLayoutBinding b[3] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     auto dl = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-    dl.bindingCount = 2;
+    dl.bindingCount = 3;
     dl.pBindings = b;
     if (vkCreateDescriptorSetLayout(dev_, &dl, nullptr, &ao_set_layout_) != VK_SUCCESS) return false;
     VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96};
@@ -1398,10 +1435,11 @@ void VkGsDevice::ao_pass(VkImageView view, VkFormat, std::uint32_t w, std::uint3
     int& next = ao_next_[static_cast<std::size_t>(slot_i_)];
     if (next >= kAoSets) return;  // (more passes in a slot than its sets: not drawn)
     const VkDescriptorSet set = ao_sets_[static_cast<std::size_t>(slot_i_)][static_cast<std::size_t>(next++)];
-    const VkDescriptorImageInfo di[2] = {{ao_near_, ao_depth_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                         {ao_lin_, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-    VkWriteDescriptorSet wr[2];
-    for (std::uint32_t i = 0; i < 2; ++i) {
+    const VkDescriptorImageInfo di[3] = {{ao_near_, ao_depth_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                         {ao_lin_, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                         {ao_near_, ao_marks_view_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkWriteDescriptorSet wr[3];
+    for (std::uint32_t i = 0; i < 3; ++i) {
         wr[i] = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
         wr[i].dstSet = set;
         wr[i].dstBinding = i;
@@ -1409,7 +1447,7 @@ void VkGsDevice::ao_pass(VkImageView view, VkFormat, std::uint32_t w, std::uint3
         wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         wr[i].pImageInfo = &di[i];
     }
-    vkUpdateDescriptorSets(dev_, 2, wr, 0, nullptr);
+    vkUpdateDescriptorSets(dev_, 3, wr, 0, nullptr);
     auto ca = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     ca.imageView = view;
     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1458,6 +1496,37 @@ VkGsDevice::AoSet& VkGsDevice::ao_set(std::uint32_t aw, std::uint32_t ah, VkForm
     return *set;
 }
 
+// The passes' depth and marks: a depth with a stencil sampled through each aspect's own view; without one, the marks a texel of
+// ao_nomarks_ (0: no moby), so that binding 2 is always written
+bool VkGsDevice::ao_marks_bind(VkImg& depth) {
+    if (depth.stencil_view != VK_NULL_HANDLE) {
+        ao_depth_view_ = depth.depth_view;
+        ao_marks_view_ = depth.stencil_view;
+        return true;
+    }
+    ao_depth_view_ = depth.view;
+    if (ao_nomarks_.image == VK_NULL_HANDLE) {
+        if (!ao_image(ao_nomarks_, VK_FORMAT_R8_UINT, 1, 1, 1)) return false;
+        ao_layout(ao_nomarks_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkClearColorValue zero{};
+        VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(cmd_, ao_nomarks_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+    }
+    ao_layout(ao_nomarks_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao_marks_view_ = ao_nomarks_.view;
+    return true;
+}
+
+// The marks read, cleared for the next frame's 3D: the game clears its depth by drawing (the EE's Z clears), which leaves the stencil
+// as it was -- without this a frame's marks stayed, and the camera's turn spread them over the whole picture
+void VkGsDevice::ao_marks_clear(VkImg& depth) {
+    if (depth.stencil_view == VK_NULL_HANDLE) return;
+    to_layout(cmd_, depth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkClearDepthStencilValue zero{0.0f, 0};
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+    vkCmdClearDepthStencilImage(cmd_, depth.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+}
+
 // the engine's other modes (GsAo::shader 1 .. 4: SSAO, SSAO+, HBAO, GTAO -- rac/look/glsl.h kAoBody, mrp_ao_modes.frag): the occlusion
 // at the region's size from its depth, then MXAO's blur at the target's size, across into the copy and down multiplying the target
 bool VkGsDevice::ao_modes(VkImg& color, VkImg& depth, const GsAo& ao) {
@@ -1466,7 +1535,7 @@ bool VkGsDevice::ao_modes(VkImg& color, VkImg& depth, const GsAo& ao) {
     if (!ao_image(set.pyr, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 1) || !ao_image(set.occ, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1) ||
         !ao_image(set.tmp, VK_FORMAT_R8_UNORM, ao.w, ao.h, 1))
         return false;
-    ao_depth_view_ = depth.view;
+    if (!ao_marks_bind(depth)) return false;
     to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     ao_layout(set.tmp, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);  // (the occlusion's pass's second binding: unread)
     struct Push {
@@ -1479,6 +1548,7 @@ bool VkGsDevice::ao_modes(VkImg& color, VkImg& depth, const GsAo& ao) {
     pu.param[0] = ao.radius, pu.param[1] = ao.strength, pu.param[2] = ao.bias, pu.param[3] = static_cast<float>(ao.shader);
     pu.param2[1] = 30.0f;
     pu.lin[0] = ao.depth, pu.lin[2] = static_cast<float>(ao.w), pu.lin[3] = static_cast<float>(ao.h);
+    pu.blur[2] = ao.moby;
     ao_layout(set.occ, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     ao_pass(set.occ.view0, VK_FORMAT_R8_UNORM, ao.w, ao.h, ao_modes_pipe_, set.tmp.view, &pu);
     ao_layout(set.occ, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1490,6 +1560,7 @@ bool VkGsDevice::ao_modes(VkImg& color, VkImg& depth, const GsAo& ao) {
     pu.blur[1] = 1.0f / static_cast<float>(ao.h);
     to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, set.tmp.view, &pu);
+    ao_marks_clear(depth);
     return true;
 }
 
@@ -1519,7 +1590,7 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     if (!ao_image(ao_pyr_, VK_FORMAT_R16G16B16A16_SFLOAT, std::max(1u, aw / 2), std::max(1u, ah / 2), pmips) ||
         !ao_image(ao_occ_, ofmt, aw, ah, 1) || !ao_image(ao_tmp_, ofmt, tw, th, 1))
         return false;
-    ao_depth_view_ = depth.view;
+    if (!ao_marks_bind(depth)) return false;
     // (RAC2_GPU_PASSES: the passes apart -- the caller's segment, outside kind 3, is the pyramid's; 4 the occlusion, 5 and 6 the blur at the
     // target's size, 8 and 9 at the occlusion's, 7 the upsample)
     const std::uint64_t pass_base = passes_.key() & ~(15ull << 58);
@@ -1538,6 +1609,7 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     pu.param[0] = ao.radius, pu.param[1] = ao.strength, pu.param[2] = ao.bias, pu.param[3] = static_cast<float>(levels - 1);
     pu.param2[0] = ao.bounce, pu.param2[1] = 30.0f, pu.param2[2] = 1.0f / static_cast<float>(aw), pu.param2[3] = 1.0f / static_cast<float>(ah);
     pu.lin[0] = ao.depth, pu.lin[2] = static_cast<float>(aw), pu.lin[3] = static_cast<float>(ah);
+    pu.blur[2] = ao.moby;
     // the pyramid's level 1, then its levels below by linear blits
     ao_layout(ao_pyr_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     ao_pass(ao_pyr_.view0, VK_FORMAT_R16G16B16A16_SFLOAT, ao_pyr_.w, ao_pyr_.h, ao_pyr_pipe_, ao_occ_.view, &pu);
@@ -1596,6 +1668,7 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     }
     to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     ao_pass(color.view, kColorFormat, ao.w, ao.h, ao.show ? ao_show_pipe_ : ao_mul_pipe_, small ? ao_occ_.view : ao_tmp_.view, &pu);
+    ao_marks_clear(depth);
     return true;
 }
 
@@ -1671,6 +1744,11 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     auto ds = vk_struct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
     ds.depthTestEnable = VK_TRUE;  // (the test, the write and the compare are dynamic)
+    if ((key & kPipeStencil) != 0 && (key & kGsPipeMoby) != 0) {  // (a moby's pixels that pass the depth test: bit 0 set)
+        ds.stencilTestEnable = VK_TRUE;
+        ds.front = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS, 1u, 1u, 1u};
+        ds.back = ds.front;
+    }
     VkPipelineColorBlendAttachmentState ba{};
     ba.blendEnable = (key & 1u) != 0 ? VK_TRUE : VK_FALSE;
     ba.colorBlendOp = static_cast<VkBlendOp>((key >> 1) & 3u);  // (GsBlendOp, GsBlendFactor: Vulkan's numbers)
@@ -1692,7 +1770,8 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     auto ri = vk_struct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
     ri.colorAttachmentCount = 1;
     ri.pColorAttachmentFormats = &color;
-    ri.depthAttachmentFormat = kDepthFormat;
+    ri.depthAttachmentFormat = (key & kPipeStencil) != 0 ? kDepthStencilFormat : kDepthFormat;
+    if ((key & kPipeStencil) != 0) ri.stencilAttachmentFormat = kDepthStencilFormat;
     auto ci = vk_struct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
     ci.pNext = &ri;
     ci.stageCount = 2;
@@ -1749,8 +1828,11 @@ void VkGsDevice::warm_pipelines() {
     const auto t0 = std::chrono::steady_clock::now();
     warming_ = true;
     size_t made = 0;
-    for (const std::uint32_t k : keys)
+    for (const std::uint32_t k : keys) {
         if (pipes_.find(k) == pipes_.end()) made += pipeline(k) != VK_NULL_HANDLE;
+        // (with the mobys' marks the MRP's depth has a stencil: its pipelines' other format)
+        if (ao_marks_ && (k & kPipeStencil) == 0 && pipes_.find(k | kPipeStencil) == pipes_.end()) made += pipeline(k | kPipeStencil) != VK_NULL_HANDLE;
+    }
     warming_ = false;
     cache_dirty_ = cache_dirty_ || made != 0;  // (the cache's data saved at the end: those made from it or into it)
     if (made != 0)
@@ -1805,9 +1887,11 @@ void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
     ca.imageLayout = lay;
     ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    const bool stencil = (depth.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    rendering_stencil_ = stencil;
     auto da = vk_struct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     da.imageView = depth.view;
-    da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    da.imageLayout = stencil ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     auto ri = vk_struct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
@@ -1816,6 +1900,7 @@ void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
     ri.pDepthAttachment = &da;
+    if (stencil) ri.pStencilAttachment = &da;
     vkCmdBeginRendering(cmd_, &ri);
     VkViewport vp{0, 0, static_cast<float>(color.w), static_cast<float>(color.h), 0, 1};
     vkCmdSetViewport(cmd_, 0, 1, &vp);
@@ -1871,7 +1956,7 @@ bool VkGsDevice::draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const 
 }
 
 bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal) {
-    const VkPipeline pipe = pipeline(k.pipe);
+    const VkPipeline pipe = pipeline(rendering_stencil_ ? k.pipe | kPipeStencil : k.pipe);
     if (pipe == VK_NULL_HANDLE) return false;
     if (k.pad & 1u) {  // reads its target: after what was drawn before (by region: each pixel its own)
         auto mb = vk_struct<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);
