@@ -28,7 +28,7 @@ control styles are the engine's, and the game's code is translated from your dis
 - Vibration: Off, Low or High.
 
 ### Gameplay options
-- Options > Advanced: Skip Cutscenes (Original or Always), Fades (Original or Fast), Quick Select Pause, Buy All Ammo.
+- Options > Advanced: Skip Cutscenes (Original or Always), Fades (Original or Fast), Buy All Ammo.
 
 ### Saves
 - Saves on the engine's memory card, in the data folder's `memcard` (as RAC1, RAC3 and Deadlocked). The 0.1.0 saves
@@ -57,7 +57,14 @@ control styles are the engine's, and the game's code is translated from your dis
 - The setup refuses code generated from another version of its tools.
 
 ### Known issues
-- See the [issues](https://github.com/RAC-Native/rac2-native-game/issues). macOS is not retested for this release.
+- After an Insomniac Museum message, the sound effects can stop and the music stays quieter (#42).
+- Armour can seem to let several hits through in a row; the invulnerability after a hit matches the PS2's, and a case
+  that shows it is still wanted (#29).
+- Some mobys can be drawn with wrong colours ("Rainbow Horror", #28).
+- Modern: RAC1's weapon fixes (the Walloper's and others) are not in Going Commando yet (#40).
+- Open areas run slower than in rac1-native and rac3-native (#47).
+- Windows and macOS are built for every change but not retested for this release.
+- The rest is in the [issues](https://github.com/RAC-Native/rac2-native-game/issues).
 
 ## 0.1.0
 

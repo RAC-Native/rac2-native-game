@@ -13,8 +13,8 @@ the original code in an R5900 interpreter (the oracle), can replace generated fu
 
 **Status (0.2.0):** the game is playable from start to end, with audio and the FMV movies, on the shared engine of
 the native ports, [rac-engine](https://github.com/RAC-Native/rac-engine) (the submodule `engine/`, pinned to an engine
-release), with HD menus, the Modern control style and saves on the engine's memory card. It has been playtested on
-Windows (Clang) and Linux (x86-64); macOS (arm64) ran the earlier builds and is not retested for this release. What
+release), with HD menus, the Modern control style and saves on the engine's memory card. It is tested on
+Linux (x86-64); Windows (Clang) and macOS (arm64) are built for every change, and 0.1.0 was playtested on Windows. What
 changed is in the [Changelog](CHANGELOG.md); the known issues are in the
 [issues](https://github.com/RAC-Native/rac2-native-game/issues). See [Plan](docs/plan.md).
 
