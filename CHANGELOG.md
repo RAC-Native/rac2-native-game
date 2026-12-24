@@ -4,7 +4,19 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
-## 0.2.0 (not released yet)
+## 0.2.1
+
+A Windows fix.
+
+- **Windows: the game no longer closes at its start when its DLLs are missing.** The game needs about 80 DLLs beside its
+  program, copied there after the build. When that copy failed once (an antivirus holding a file, for example), nothing copied
+  them again: the game closed at once with error 0xC0000135, without a log, and the setup still said everything was fine.
+  Every setup now copies them again and checks that none is missing, also when the game is built already; when one cannot
+  be put in place, the setup stops and says which file and why (rac1-native-game #251). An install with this problem is
+  fixed by updating to 0.2.1 from the launcher, or by running `setup.cmd` again; saves and settings are kept.
+- Nothing else changes: the same engine (v0.1.25) and the same game.
+
+## 0.2.0
 
 Going Commando now runs on the shared engine of the native ports, [rac-engine](https://github.com/RAC-Native/rac-engine),
 like rac1-native and rac3-native: the hardware layer, the GS, sound and movies, the memory card, the menus' mouse and the
