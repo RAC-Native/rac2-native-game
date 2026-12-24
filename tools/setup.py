@@ -738,9 +738,12 @@ def build(jobs):
         # clang where there is one (the compiler the game is checked with; on macOS Apple's is the default)
         if not MACOS and clang_ok():
             cmd += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]
-        if not movies_available():
-            warn("Building without the movies (FFmpeg's libavcodec is not installed).")
-            cmd += ["-DRAC2_MOVIES=OFF"]
+    # (said each time: FFmpeg installed after the first setup turns the movies on)
+    if movies_available():
+        cmd += ["-DRAC2_MOVIES=ON"]
+    else:
+        warn("Building without the movies (FFmpeg's libavcodec is not installed).")
+        cmd += ["-DRAC2_MOVIES=OFF"]
     # (configured again each time: the generated code's files are found at configure time)
     if not run_logged(cmd, BUILD_LOG):
         fail(f"CMake could not configure the build (see above). If a library is missing, install it and run "
