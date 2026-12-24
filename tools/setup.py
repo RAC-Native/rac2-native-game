@@ -570,12 +570,12 @@ def fold_levels(gen):
     levels = sorted(p for p in gen.glob("level[0-9][0-9]") if p.is_dir())
     cmd = [sys.executable, str(FOLD), "--out", str(folded), "--parts", "16"] + [str(p) for p in levels]
     print("  Writing the code the levels share once...", flush=True)
-    with open(RECOMP_LOG, "a") as log:
+    with open(RECOMP_LOG, "a", encoding="utf-8", errors="replace") as log:
         log.write("$ " + " ".join(cmd) + "\n")
         log.flush()
         rc = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
     if rc or not (folded / "fold/select.cpp").is_file():
-        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-10:]))
+        print("".join(open(RECOMP_LOG, encoding="utf-8", errors="replace").readlines()[-10:]))
         fail(f"Writing the levels' code once failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
     for p in levels:
         shutil.rmtree(p)
@@ -592,12 +592,12 @@ def recompile(iso, jobs):
     env = dict(os.environ, RAC2_RECOMP_JOBS=str(jobs))
     cmd = [sys.executable, str(RECOMP), str(iso), str(fresh)]
     print(f"  Translating the game's code ({jobs} processes)...", flush=True)
-    with open(RECOMP_LOG, "w") as log:
+    with open(RECOMP_LOG, "w", encoding="utf-8", errors="replace") as log:
         log.write("$ " + " ".join(cmd) + "\n")
         log.flush()
         rc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
     if rc or not (fresh / "images.cpp").is_file():
-        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-30:]))
+        print("".join(open(RECOMP_LOG, encoding="utf-8", errors="replace").readlines()[-30:]))
         fail(f"Translating the game's code failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
     fold_levels(fresh)
     GEN_DIR.mkdir(exist_ok=True)
@@ -660,7 +660,7 @@ BUILD_LOG = BUILD_DIR / "setup-build.log"
 
 def run_logged(cmd, log):
     """Runs a build command with its output in `log`, showing only its progress; on failure, the errors."""
-    with open(log, "a") as f:
+    with open(log, "a", encoding="utf-8", errors="replace") as f:  # (the paths in it, whatever their letters)
         f.write("$ " + " ".join(cmd) + "\n")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         shown = ""
@@ -676,7 +676,7 @@ def run_logged(cmd, log):
             print()
         if proc.wait() == 0:
             return True
-    errors = [l.rstrip() for l in open(log, errors="replace") if " error" in l or "Error" in l or "FAILED" in l]
+    errors = [l.rstrip() for l in open(log, encoding="utf-8", errors="replace") if " error" in l or "Error" in l or "FAILED" in l]
     print("\n".join("    " + l for l in errors[-25:]))
     print(f"  The full output is in {log.relative_to(ROOT)}.")
     return False
@@ -705,8 +705,31 @@ def export_assets(iso, force):
     ok(f"Written to {MRP_ASSETS.relative_to(ROOT)}")
 
 
+def forget_moved_build():
+    """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it ("The
+    current CMakeCache.txt directory is different"): the configurations deleted (the libraries' downloads have their own),
+    the next configure makes them again."""
+    try:
+        lines = (BUILD_DIR / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    home = next((l.split("=", 1)[1].strip() for l in lines if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    try:
+        if not home or os.path.samefile(home, ROOT):
+            return
+    except OSError:  # (the old place is gone)
+        pass
+    print(f"  The game's folder was moved (it was {home}): the build is configured again.")
+    (BUILD_DIR / "CMakeCache.txt").unlink()
+    shutil.rmtree(BUILD_DIR / "CMakeFiles", ignore_errors=True)
+    for pattern in ("*-subbuild", "*-build"):
+        for d in list((BUILD_DIR / "_deps").glob(pattern)):
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def build(jobs):
     BUILD_DIR.mkdir(exist_ok=True)
+    forget_moved_build()
     BUILD_LOG.write_text("")
     cmd = ["cmake", "-S", str(ROOT), "-B", str(BUILD_DIR)]
     if not (BUILD_DIR / "CMakeCache.txt").exists():
@@ -715,9 +738,12 @@ def build(jobs):
         # clang where there is one (the compiler the game is checked with; on macOS Apple's is the default)
         if not MACOS and clang_ok():
             cmd += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]
-        if not movies_available():
-            warn("Building without the movies (FFmpeg's libavcodec is not installed).")
-            cmd += ["-DRAC2_MOVIES=OFF"]
+    # (said each time: FFmpeg installed after the first setup turns the movies on)
+    if movies_available():
+        cmd += ["-DRAC2_MOVIES=ON"]
+    else:
+        warn("Building without the movies (FFmpeg's libavcodec is not installed).")
+        cmd += ["-DRAC2_MOVIES=OFF"]
     # (configured again each time: the generated code's files are found at configure time)
     if not run_logged(cmd, BUILD_LOG):
         fail(f"CMake could not configure the build (see above). If a library is missing, install it and run "
@@ -738,7 +764,7 @@ def cmake_error_detail(log):
     """The last CMake error of the log's last command as one line: its message is wrapped over several indented lines,
     and the one that names the file ("Failed to run objdump on: ...avcodec-63.dll") is not the first."""
     try:
-        lines = log.read_text(errors="replace").splitlines()
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ""
     start = max((i for i, l in enumerate(lines) if l.startswith("$ ")), default=0)

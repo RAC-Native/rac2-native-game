@@ -2,6 +2,7 @@
 #include "host/controls_menu.h"
 
 #include "game/control_style.h"
+#include "platform/platform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -319,9 +320,7 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     if (styles_.revision() != styles_saved_) {
         styles_saved_ = styles_.revision();
         game::control_style_set(styles_.get(1));
-        std::ofstream f(styles_path_);
-        f << styles_.save();
-        if (!f) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
+        if (!platform::write_file_replace(styles_path_, styles_.save())) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
     }
     const bool idle = remap_.frame(bindings_, hs, dt_ms);
     std::vector<int> swapped;
@@ -341,9 +340,7 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
 #if RAC2_PAD_CHOOSE
     if (chooser_.revision() != chooser_saved_) {
         chooser_saved_ = chooser_.revision();
-        std::ofstream f(pads_path_);
-        f << chooser_.save();
-        if (!f) std::fprintf(stderr, "rac2-native: the gamepad choice could not be written to %s\n", pads_path_.c_str());
+        if (!platform::write_file_replace(pads_path_, chooser_.save())) std::fprintf(stderr, "rac2-native: the gamepad choice could not be written to %s\n", pads_path_.c_str());
     }
     {  // the Controller row: Auto (the pad it reads now), the pad chosen (not connected: said), the wait for a press
         const rac::pad::Choice c = chooser_.choice(1);

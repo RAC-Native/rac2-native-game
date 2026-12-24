@@ -1153,7 +1153,7 @@ int run(const Options& opt) {
                     }
 #endif
                     game->set_pad(pad);
-                    input.rumble(rc::pad_motors(0), game->exited() ? 0 : settings.vibration_percent());
+                    input.rumble(rc::pad_motors(0), game->exited() || game->held() ? 0 : settings.vibration_percent());  // (held by Pause on Focus Loss: still)
                     input.triggers(running && !game->exited() ? game::control_style_triggers() : rac::control::TriggerFeel{});
                     controls_menu.set_dualsense(input.dualsense());
                     if (game->exited()) running = false;
