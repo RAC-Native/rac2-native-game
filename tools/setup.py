@@ -1483,6 +1483,30 @@ def run_update(args):
         sys.exit(play(iso))
 
 
+def windows_tools():
+    """Windows, with setup.cmd's own tools (.toolchain): the script that installs them run again when it is not the one that
+    installed these. That is an update's setup: the previous version's setup.cmd ran the previous version's script, and the
+    new one may need a package that is not there. Then this setup starts again, as the packages may have replaced Python."""
+    tools, script = ROOT / ".toolchain", ROOT / "tools/windows/toolchain.ps1"
+    checked = os.environ.pop("RAC2_TOOLS_CHECKED", None)  # (this run is the one started again, below)
+    if not WINDOWS or checked or tools.resolve() not in Path(sys.executable).resolve().parents:
+        return
+    try:
+        done = (tools / "toolchain-done.txt").read_text(encoding="ascii", errors="replace").strip().lower()
+    except OSError:
+        done = ""
+    if done == file_sha256(script):
+        return
+    print("  Checking the tools that build the game (this version may need new ones)...", flush=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], cwd=ROOT)
+    if r.returncode:
+        fail(f"The tools that build the game could not be brought up to date (see above). Run {SETUP_CMD} again.")
+    env = dict(os.environ, RAC2_TOOLS_CHECKED="1")
+    again = subprocess.run([sys.executable, str(ROOT / "tools/setup.py"), *sys.argv[1:]], env=env)
+    sys.stdout.flush()
+    os._exit(again.returncode)  # (at once: this Python's own files may be another version's by now)
+
+
 # --- main ---------------------------------------------------------------------------------------
 
 def main():
@@ -1507,6 +1531,8 @@ def main():
                     help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
     args = ap.parse_args()
+    if not args.update:
+        windows_tools()
     if args.iso:
         args.iso = str(Path(args.iso).expanduser().resolve())  # (relative to where the user ran the setup)
     if args.data_disc:
