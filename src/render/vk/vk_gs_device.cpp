@@ -334,10 +334,12 @@ private:
     // The textures' memory in shared blocks (RAC2_TEX_SUBALLOC, 1 by default; 0: an allocation each, as before). A level makes and
     // frees thousands of small textures; each vkAllocateMemory was a kernel buffer object, dearer as they piled up (0.45 ms on
     // average on level 4, 0.8 s of the drawing thread every 4 s). Power-of-two size classes from 4 KB to 4 MB, each aligned to
-    // its size, carved from 32 MB blocks; a freed one kept for the next of its class. The blocks freed with the device.
+    // its size, carved from 32 MB blocks; a freed one kept for the next of its class. The blocks freed with
+    // the device; those no texture is in also when an allocation fails (allocate), or nothing else could ever have their memory.
     struct SubBlock {
         VkDeviceMemory mem = VK_NULL_HANDLE;
         VkDeviceSize used = 0;
+        std::uint32_t live = 0;  // the textures in it
     };
     static constexpr VkDeviceSize kSubBlock = 32ull << 20, kSubMax = 4ull << 20;
     std::vector<SubBlock> sub_blocks_;
@@ -348,6 +350,11 @@ private:
         return e == nullptr || e[0] != '0';
     }();
     bool sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key);
+    SubBlock& block_of(VkDeviceMemory mem) {
+        return *std::find_if(sub_blocks_.begin(), sub_blocks_.end(), [mem](const SubBlock& b) { return b.mem == mem; });
+    }
+    bool drop_empty_blocks();
+    bool allocate(const VkMemoryAllocateInfo& mai, VkDeviceMemory& mem);
     std::unordered_map<std::uint32_t, VkPipeline> pipes_;
     // (the last pipelines looked up: the next draw's mostly; pipelines live as long as this)
     std::uint32_t pipe_key_[2] = {~0u, ~0u};
@@ -412,6 +419,35 @@ VkGsDevice::~VkGsDevice() {
     sub_blocks_.clear();
 }
 
+// The shared blocks no texture is in given back; false: none
+bool VkGsDevice::drop_empty_blocks() {
+    std::vector<SubBlock> left;
+    std::unordered_map<std::uint32_t, std::size_t> cur;
+    for (std::size_t i = 0; i < sub_blocks_.size(); ++i) {
+        const SubBlock& b = sub_blocks_[i];
+        if (b.live == 0) {
+            for (auto& [k, fl] : sub_free_) std::erase_if(fl, [&b](const auto& f) { return f.first == b.mem; });
+            vkFreeMemory(dev_, b.mem, nullptr);
+            continue;
+        }
+        for (const auto& [type, at] : sub_cur_)
+            if (at == i) cur[type] = left.size();
+        left.push_back(b);
+    }
+    if (left.size() == sub_blocks_.size()) return false;
+    sub_blocks_ = std::move(left);
+    sub_cur_ = std::move(cur);
+    return true;
+}
+
+// Device memory; when there is none, once more without the empty blocks
+bool VkGsDevice::allocate(const VkMemoryAllocateInfo& mai, VkDeviceMemory& mem) {
+    if (vkAllocateMemory(dev_, &mai, nullptr, &mem) == VK_SUCCESS) return true;
+    if (drop_empty_blocks() && vkAllocateMemory(dev_, &mai, nullptr, &mem) == VK_SUCCESS) return true;
+    mem = VK_NULL_HANDLE;
+    return false;
+}
+
 bool VkGsDevice::sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, VkDeviceMemory& mem, VkDeviceSize& off, std::uint32_t& key) {
     VkDeviceSize size = 4096;
     int cls = 12;
@@ -423,6 +459,7 @@ bool VkGsDevice::sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, 
         mem = fl.back().first;
         off = fl.back().second;
         fl.pop_back();
+        ++block_of(mem).live;
         return true;
     }
     auto cur = sub_cur_.find(type);
@@ -432,13 +469,14 @@ bool VkGsDevice::sub_alloc(const VkMemoryRequirements& req, std::uint32_t type, 
         mai.allocationSize = kSubBlock;
         mai.memoryTypeIndex = type;
         SubBlock nb;
-        if (vkAllocateMemory(dev_, &mai, nullptr, &nb.mem) != VK_SUCCESS) return false;
+        if (!allocate(mai, nb.mem)) return false;
         sub_blocks_.push_back(nb);
         sub_cur_[type] = sub_blocks_.size() - 1;
         b = &sub_blocks_.back();
     }
     off = (b->used + size - 1) & ~(size - 1);
     b->used = off + size;
+    ++b->live;
     mem = b->mem;
     return true;
 }
@@ -466,7 +504,7 @@ GsBuffer* VkGsDevice::make_buffer(GsBufferKind kind, std::uint64_t size) {
     auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &b->mem) != VK_SUCCESS) {
+    if (mai.memoryTypeIndex == UINT32_MAX || !allocate(mai, b->mem)) {
         b->mem = VK_NULL_HANDLE;
         destroy(b.release());
         return nullptr;
@@ -600,7 +638,7 @@ GsImage* VkGsDevice::make_image(GsImageKind kind, std::uint32_t w, std::uint32_t
         vkBindImageMemory(dev_, im->image, shared, im->sub_off);
     } else {
         im->sub_key = 0;
-        if (vkAllocateMemory(dev_, &mai, nullptr, &im->mem) != VK_SUCCESS) {
+        if (!allocate(mai, im->mem)) {
             im->mem = VK_NULL_HANDLE;
             return fail();
         }
@@ -703,7 +741,10 @@ void VkGsDevice::destroy(GsImage* gi) {
     if (im->stencil_view) vkDestroyImageView(dev_, im->stencil_view, nullptr);
     if (im->image) vkDestroyImage(dev_, im->image, nullptr);
     if (im->mem) vkFreeMemory(dev_, im->mem, nullptr);
-    if (im->sub_key != 0) sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});  // (kept for the next of its class)
+    if (im->sub_key != 0) {  // (kept for the next of its class)
+        sub_free_[im->sub_key].push_back({im->sub_mem, im->sub_off});
+        --block_of(im->sub_mem).live;
+    }
     delete im;
 }
 
@@ -1388,7 +1429,7 @@ bool VkGsDevice::ao_image(AoImg& im, VkFormat fmt, std::uint32_t w, std::uint32_
     auto mai = vk_struct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &im.mem) != VK_SUCCESS) return false;
+    if (mai.memoryTypeIndex == UINT32_MAX || !allocate(mai, im.mem)) return false;
     vkBindImageMemory(dev_, im.image, im.mem, 0);
     auto vci = vk_struct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
     vci.image = im.image;
