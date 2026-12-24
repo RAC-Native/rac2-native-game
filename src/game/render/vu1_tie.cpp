@@ -325,6 +325,10 @@ namespace {
 const bool g_tie_skip_set = [] {
     mrp::g_tie_skip = vu1_tie_skip;
     mrp::g_tie_learn = vu1_tie_learn;
+    mrp::g_tie_forget = [](const mrp::TieDead& dead) {  // (template_life.h: and what VU1's memory holds found anew)
+        g_classes.forget(dead);
+        g_cache = TemplateCache{};
+    };
     return true;
 }();
 }  // namespace

@@ -4,7 +4,9 @@
 #include <runtime/mrp/world_assets.h>
 
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
+#include <cstdio>
 
 #include <cstdlib>
 #include <cstring>
@@ -20,9 +22,37 @@ namespace rac2::mrp {
 namespace {
 
 std::mutex g_mu;
-std::unordered_map<uint64_t, std::vector<std::unique_ptr<TieTemplate>>> g_templates;
+// (never destroyed: what holds a template gives its pin back at the exit)
+auto& g_templates = *new std::unordered_map<uint64_t, std::vector<TieOwner>>;
 std::unordered_map<uint64_t, std::vector<const TieTemplate*>> g_geos;  // (the first template of each geometry, by geo_hash)
 uint32_t g_ids = 0;
+
+// ---- how long they are kept (template_life.h) ----
+std::vector<TieTemplate*> g_ring;  // (under g_mu) those that may be let go, looked at a few a frame, in turn
+size_t g_hand = 0;                 // (under g_mu)
+std::atomic<uint32_t> g_clock{0};  // (the frames with a record drawn, in kUnit's)
+std::atomic<bool> g_drew{false};   // (a record came since the last frame)
+struct Counts {
+    std::atomic<uint64_t> made{0}, retired{0}, restored{0}, freed{0}, held_bytes{0}, freed_bytes{0}, geometries{0}, geometry_bytes{0};
+} g_counts;
+uint32_t tpl_keep() {
+    static const uint32_t n = [] {
+        const char* e = std::getenv("RAC2_MRP_TPL_KEEP");
+        return e != nullptr ? static_cast<uint32_t>(std::clamp(std::atol(e), 0l, 100000000l)) : 3600u;
+    }();
+    return n;
+}
+// (the clock's step: a template's stamp is written once a step, not once a frame)
+uint32_t tpl_unit() { return tpl_keep() >= 640 ? 64 : 1; }
+// a template's own bytes, not its geometry's
+uint64_t own_bytes(const TieTemplate& t) {
+    return sizeof(TieTemplate) + t.patch.size() * sizeof t.patch[0] + t.plan.ad.size() * sizeof t.plan.ad[0] +
+           t.group_tex.size() * (sizeof t.group_tex[0] + sizeof t.group_tex_found[0]);
+}
+uint64_t geometry_bytes(const TieTemplate& t) {
+    return t.verts.size() * sizeof(TieVertex) + t.skel.size() + t.slot.size() * 4 + t.plan.strips.size() * sizeof(TieStrip) + t.plan.vidx.size() * 2 +
+           t.plan.groups.size() * sizeof(TieGroup) + t.gv.size() * 2 + t.packets.size() * 4;
+}
 
 uint64_t fnv(uint64_t h, const void* p, size_t n) {
     const auto* b = static_cast<const uint8_t*>(p);
@@ -344,12 +374,163 @@ void share_geometry(TieTemplate& tm) {
     list.push_back(&tm);
 }
 
-const TieTemplate* keep(std::vector<std::unique_ptr<TieTemplate>>& list, TieTemplate&& t) {
-    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
-    share_geometry(*list.back());
-    return list.back().get();
+const TieTemplate* keep(std::vector<TieOwner>& list, TieTemplate&& t) {
+    list.emplace_back(new TieTemplate(std::move(t)));
+    TieTemplate& k = *list.back();
+    share_geometry(k);
+    k.life.used.store(g_clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    if (k.geo != &k) {
+        g_ring.push_back(&k);
+    } else {
+        g_counts.geometries.fetch_add(1, std::memory_order_relaxed);
+        g_counts.geometry_bytes.fetch_add(geometry_bytes(k), std::memory_order_relaxed);
+    }
+    g_counts.made.fetch_add(1, std::memory_order_relaxed);
+    g_counts.held_bytes.fetch_add(own_bytes(k), std::memory_order_relaxed);
+    return &k;
+}
+// (under g_mu) the template of `list` with `t`'s contents, as if drawn now; null: none
+const TieTemplate* find_kept(const std::vector<TieOwner>& list, const TieTemplate& t) {
+    for (const auto& k : list)
+        if (same(*k, t)) {
+            k->life.used.store(g_clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return k.get();
+        }
+    return nullptr;
 }
 }  // namespace
+
+// ---- how long they are kept (template_life.h) ----
+
+void (*g_tie_forget)(const TieDead& dead) = nullptr;
+void (*g_shrub_forget)(const TieDead& dead) = nullptr;
+
+void TieDelete::operator()(TieTemplate* t) const { delete t; }
+
+TiePin::TiePin(const TieTemplate* t) : t_(t) {
+    if (t_ != nullptr) t_->life.pins.fetch_add(1, std::memory_order_relaxed);
+}
+TiePin::~TiePin() {
+    if (t_ != nullptr) t_->life.pins.fetch_sub(1, std::memory_order_relaxed);
+}
+
+void KnownTemplates::learn(uint64_t key, const TieTemplate* t, uint32_t start) {
+    std::lock_guard<std::mutex> lock(m_);
+    if (t->life.retired) return;
+    if (all_.emplace(key, Known{t, start}).second) t->life.keys.push_back(key);
+}
+KnownTemplates::Known KnownTemplates::at(uint64_t key) const {
+    std::lock_guard<std::mutex> lock(m_);
+    const auto it = all_.find(key);
+    return it != all_.end() ? it->second : Known{};
+}
+KnownTemplates::Known KnownTemplates::known(uint64_t key) {
+    const auto it = mine_.find(key);
+    if (it != mine_.end()) return it->second;
+    const Known k = at(key);
+    if (k.t != nullptr) mine_.emplace(key, k);
+    return k;
+}
+
+void TemplateGrave::reap(uint64_t done) {
+    while (!q_.empty() && q_.front().made <= done) {
+        tie_free(std::move(q_.front().dead));
+        q_.pop_front();
+    }
+}
+
+TieCounts tie_counts() {
+    const auto get = [](const std::atomic<uint64_t>& a) { return a.load(std::memory_order_relaxed); };
+    TieCounts c;
+    c.freed = get(g_counts.freed);
+    c.made = get(g_counts.made);
+    c.retired = get(g_counts.retired), c.restored = get(g_counts.restored);
+    c.held = c.made - c.freed;
+    c.held_bytes = get(g_counts.held_bytes), c.freed_bytes = get(g_counts.freed_bytes);
+    c.geometries = get(g_counts.geometries), c.geometry_bytes = get(g_counts.geometry_bytes);
+    return c;
+}
+
+void tie_used(const TieTemplate& t) {
+    const uint32_t now = g_clock.load(std::memory_order_relaxed);
+    if (t.life.used.load(std::memory_order_relaxed) != now) t.life.used.store(now, std::memory_order_relaxed);
+    if (!g_drew.load(std::memory_order_relaxed)) g_drew.store(true, std::memory_order_relaxed);
+}
+
+bool tie_old(const TieTemplate& t) {
+    if (tpl_keep() == 0) return false;
+    // (signed: a stamp may be of a step this thread has not seen yet)
+    const int32_t age = static_cast<int32_t>(g_clock.load(std::memory_order_relaxed) - t.life.used.load(std::memory_order_relaxed));
+    return age > static_cast<int32_t>(tpl_keep() / tpl_unit());
+}
+
+std::unique_ptr<TieDead> tie_retire() {
+    if (!g_drew.exchange(false, std::memory_order_relaxed)) return nullptr;
+    static uint64_t frames = 0;
+    ++frames;
+    g_clock.store(static_cast<uint32_t>(frames / tpl_unit()), std::memory_order_relaxed);
+    static const uint64_t stats = [] {
+        const char* e = std::getenv("RAC2_MRP_TPL_STATS");
+        return e != nullptr ? static_cast<uint64_t>(std::max(std::atol(e), 0l)) : uint64_t{0};
+    }();
+    if (stats != 0 && frames % stats == 0) {
+        const TieCounts c = tie_counts();
+        std::fprintf(stderr, "[mrp-templates] frame %" PRIu64 ": %" PRIu64 " held (%" PRIu64 " KB), %" PRIu64 " made, %" PRIu64 " freed (%" PRIu64
+                             " KB), %" PRIu64 " on their way out, %" PRIu64 " put back; %" PRIu64 " geometries (%" PRIu64 " KB)\n",
+                     frames, c.held, c.held_bytes >> 10, c.made, c.freed, c.freed_bytes >> 10, c.retired - c.restored - c.freed, c.restored, c.geometries,
+                     c.geometry_bytes >> 10);
+    }
+    if (tpl_keep() == 0) return nullptr;
+    std::unique_lock<std::mutex> lock(g_mu, std::try_to_lock);
+    if (!lock.owns_lock()) return nullptr;  // (the VU1 stage making one: the next frame)
+    std::unique_ptr<TieDead> dead;
+    for (size_t n = std::min<size_t>(g_ring.size(), 64); n != 0 && !g_ring.empty(); --n) {
+        if (g_hand >= g_ring.size()) g_hand = 0;
+        TieTemplate* t = g_ring[g_hand];
+        if (!tie_old(*t) || t->life.pins.load(std::memory_order_relaxed) != 0) {
+            ++g_hand;
+            continue;
+        }
+        g_ring[g_hand] = g_ring.back();
+        g_ring.pop_back();
+        const auto at = g_templates.find(t->hash);
+        auto& list = at->second;
+        const auto it = std::find_if(list.begin(), list.end(), [t](const auto& x) { return x.get() == t; });
+        if (dead == nullptr) dead = std::make_unique<TieDead>();
+        dead->push_back(std::move(*it));
+        list.erase(it);
+        if (list.empty()) g_templates.erase(at);
+    }
+    if (dead != nullptr) g_counts.retired.fetch_add(dead->size(), std::memory_order_relaxed);
+    return dead;
+}
+
+void tie_vu_forget(TieDead& dead) {
+    const auto pinned = std::partition(dead.begin(), dead.end(), [](const auto& t) { return t->life.pins.load(std::memory_order_relaxed) == 0; });
+    if (pinned != dead.end()) {
+        std::lock_guard<std::mutex> lock(g_mu);
+        for (auto it = pinned; it != dead.end(); ++it) {
+            g_ring.push_back(it->get());
+            (*it)->life.used.store(g_clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            g_templates[(*it)->hash].push_back(std::move(*it));
+            g_counts.restored.fetch_add(1, std::memory_order_relaxed);
+        }
+        dead.erase(pinned, dead.end());
+    }
+    if (g_tie_forget != nullptr) g_tie_forget(dead);
+    if (g_shrub_forget != nullptr) g_shrub_forget(dead);
+}
+
+void tie_free(std::unique_ptr<TieDead> dead) {
+    if (dead == nullptr) return;
+    uint64_t bytes = 0;
+    for (const auto& t : *dead) bytes += own_bytes(*t);
+    const size_t n = dead->size();
+    dead.reset();
+    g_counts.freed.fetch_add(n, std::memory_order_relaxed);
+    g_counts.held_bytes.fetch_sub(bytes, std::memory_order_relaxed);
+    g_counts.freed_bytes.fetch_add(bytes, std::memory_order_relaxed);
+}
 
 const TieTemplate* tie_intern(TieTemplate&& t) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -364,8 +545,7 @@ const TieTemplate* tie_intern(TieTemplate&& t) {
     t.hash = h;
     std::lock_guard<std::mutex> lock(g_mu);
     auto& list = g_templates[h];
-    for (const auto& k : list)
-        if (same(*k, t)) return k.get();
+    if (const TieTemplate* k = find_kept(list, t)) return k;
     t.id = ++g_ids;
     make_plan(t);
     if (world_native_on()) {  // (the world drawn natively: the geometry the class's exported packet's)
@@ -388,8 +568,7 @@ const TieTemplate* moby_intern(TieTemplate&& t) {
     t.hash = h;
     std::lock_guard<std::mutex> lock(g_mu);
     auto& list = g_templates[h];
-    for (const auto& k : list)
-        if (same(*k, t)) return k.get();
+    if (const TieTemplate* k = find_kept(list, t)) return k;
     t.id = ++g_ids;
     make_moby_plan(t);
     return keep(list, std::move(t));

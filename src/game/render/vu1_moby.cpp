@@ -180,7 +180,7 @@ struct Template {
     std::vector<Quad> rest;                            // the rest written (after the last kick)
     int16_t vi[16] = {};
     Word vf[32][4];  // the registers left (kKeep: as on entry)
-    const mrp::TieTemplate* mt = nullptr;  // (RAC2_MRP_MOBY_DRAW: its packets as the MRP draws them, mrp::moby_intern; null: none)
+    mrp::TiePin mt;  // (RAC2_MRP_MOBY_DRAW: its packets as the MRP draws them, mrp::moby_intern; null: none)
 };
 
 // ---- a vertex, as the program works it out ----
@@ -638,7 +638,7 @@ void check(const VUState& s, const Kicked& kd, const mrp::TieTemplate& mt, const
 enum NativeResult { kDrawn, kNotMoby, kNotDrawn };
 // (testing, RAC2_MRP_MOBYS_DIRECT_SHADOW=1) the records a moby straight from the chain would have, compared with VU1's as they come
 struct ShadowRec {
-    const mrp::TieTemplate* t;
+    mrp::TiePin t;
     uint32_t num, fog, fog_adc, part;
     uint32_t rows[16], off[4];
     std::vector<uint32_t> geom, stq;
@@ -674,7 +674,7 @@ void shadow_compare(const mrp::TieDraw& d) {
         std::fprintf(stderr, "[moby-direct] shadow: a record differs from the chain's (%s; part %u, template %u / %u occurrences; vsync %llu)\n", what,
                      r.part, d.t != nullptr ? d.t->nocc : 0, r.t != nullptr ? r.t->nocc : 0, static_cast<unsigned long long>(rc::kernel_vsyncs()));
         if (d.t != r.t && d.t != nullptr && r.t != nullptr)
-            for (const mrp::TieTemplate* x : {d.t, r.t}) {
+            for (const mrp::TieTemplate* x : {d.t, static_cast<const mrp::TieTemplate*>(r.t)}) {
                 std::fprintf(stderr, "    %s: packets %zu groups %zu strips %zu ad %zu gv %zu skel %zu:", x == d.t ? "VU1's " : "learnt", x->packets.size(), x->plan.groups.size(),
                              x->plan.strips.size(), x->plan.ad.size(), x->gv.size(), x->skel.size());
                 for (const auto& [reg, v] : x->plan.ad) std::fprintf(stderr, " %02x=%016llx", reg, static_cast<unsigned long long>(v));

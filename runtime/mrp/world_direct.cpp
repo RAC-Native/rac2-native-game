@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -172,12 +171,8 @@ struct Pattern {
 };
 
 // What the VU1 stage told: the template of each class key seen through it (key -> template, start)
-struct Known {
-    const TieTemplate* t;
-    uint32_t start;
-};
-std::mutex g_known_mu;
-std::unordered_map<uint64_t, Known> g_known;
+using Known = KnownTemplates::Known;
+KnownTemplates g_known;
 uint64_t g_pending = 0;  // (the VU1 stage's thread)
 
 struct Stats {
@@ -220,17 +215,6 @@ void note_program(int kind, uint32_t tadr) {
             return;
         }
 }
-Known known(uint64_t key) {
-    // (the game's thread's copy of what it has asked: a key once known stays known -- the lock only for the keys it has not seen)
-    static std::unordered_map<uint64_t, Known> mine;
-    const auto at = mine.find(key);
-    if (at != mine.end()) return at->second;
-    std::lock_guard<std::mutex> lock(g_known_mu);
-    const auto it = g_known.find(key);
-    if (it == g_known.end()) return Known{nullptr, 0};
-    mine.emplace(key, it->second);
-    return it->second;
-}
 // A block's class part as a key: its tags, and the data they send. The data are mostly the class's packet as it was the frame
 // before (the same LOD packet, its texture addresses the same): each tag sequence keeps the bytes it hashed last and its key, and a
 // comparison with them stands for the hash when nothing changed (the hash was a sixth of the DMA's time on level 1).
@@ -272,6 +256,7 @@ struct ClassSlot {
     uint32_t off = 0, bytes = 0;           // (the data last hashed, in g_class_data)
     Known k{nullptr, 0};
     uint32_t nv = 0, need = 1;  // (need: a shrub's colours its vertices name -- B's w -- , shrub_block's)
+    uint32_t gen = 0;           // (KnownTemplates::generation `k` is of: a template let go since makes it asked for again)
 };
 constexpr size_t kClassSlots = 1u << 15;
 std::vector<ClassSlot> g_class_slots;  // (the game's thread)
@@ -324,9 +309,10 @@ ClassSlot& class_slot(const Tag* t, size_t n) {
 }
 // the slot's kind's key, its template once the VU1 stage learnt it
 void class_known(ClassSlot& e, uint64_t kkey) {
-    if (e.kkey == kkey && e.k.t != nullptr) return;
+    if (e.kkey == kkey && e.k.t != nullptr && e.gen == g_known.generation()) return;
     e.kkey = kkey;
-    e.k = known(kkey);
+    e.gen = g_known.generation();
+    e.k = g_known.known(kkey);
     e.nv = e.k.t != nullptr ? static_cast<uint32_t>(e.k.t->verts.size()) : 0;
     e.need = 1;
     if (e.k.t != nullptr)
@@ -372,8 +358,7 @@ void world_direct_learn(const TieTemplate* t, uint32_t start) {
     const uint64_t key = g_pending;
     g_pending = 0;
     if (key == 0 || t == nullptr || (start & 0xfff) != ((key & 2) != 0 ? 0x063u : 0u)) return;
-    std::lock_guard<std::mutex> lock(g_known_mu);
-    g_known.emplace(key, Known{t, start});
+    g_known.learn(key, t, start);
 }
 
 bool world_direct_shadow() {
@@ -408,9 +393,7 @@ int world_tie_b_learn_mode() {
 }
 bool world_tie_b_learn() { return world_tie_b_learn_mode() != 0; }
 const TieTemplate* world_direct_known(uint64_t key) {
-    std::lock_guard<std::mutex> lock(g_known_mu);
-    const auto it = g_known.find(key);
-    return it != g_known.end() ? it->second.t : nullptr;
+    return g_known.at(key).t;
 }
 
 namespace {
@@ -601,7 +584,7 @@ bool tie_parse(uint32_t tadr, TieParse& p, bool keyed) {
     } else {
         p.key = kind_key(class_hash(p.cls.data(), p.cls.size()), kTie);
     }
-    p.k = known(p.key);
+    p.k = g_known.known(p.key);
     // the instances drawn here only when each is one the hand port draws as a record: its colours' count the template's, alpha 0x80
     p.native = p.k.t != nullptr && !p.inst.empty() && (world_direct_mode() & 1) != 0;
     p.nv = p.native ? static_cast<uint32_t>(p.k.t->verts.size()) : 0;
@@ -678,11 +661,11 @@ void tie_scan(uint32_t tadr) {
 // (world_tie_b_learn) a chain b block of a class not learnt: its class part in chain a's form -- without the clipping program's REF
 // (V4-8 at 0x01e), as its key -- handed to the VU1 stage to learn the class from (a few tries a key: a class it cannot learn stays
 // VU1's)
+std::unordered_map<uint64_t, uint32_t> g_b_tries;  // (the game's thread)
 void tie_b_learn(const TieParse& p) {
     if (!world_tie_b_learn() || g_link.tie_learn == nullptr || !p.keyed || p.irq || p.inst.empty()) return;
     if (p.k.t != nullptr && world_tie_b_learn_mode() != 2) return;
-    static std::unordered_map<uint64_t, uint32_t> tries;
-    if (++tries[p.key] > 4) return;
+    if (++g_b_tries[p.key] > 4) return;
     thread_local std::vector<uint8_t> vif;
     vif.clear();
     for (const Tag& t : p.cls) {
@@ -903,7 +886,7 @@ uint32_t shrub_block(uint32_t tadr, bool dump) {
     const uint64_t key = kind_key(h, kShrub);
     const uint64_t kk = second && whole ? kind_key_p(h, kShrub, g_prog_first) : key;
     if (fast) class_known(*slot, kk);
-    const Known k = fast ? slot->k : known(kk);
+    const Known k = fast ? slot->k : g_known.known(kk);
     bool native = k.t != nullptr && !batch.empty() && (world_direct_mode() & 2) != 0 && k.t->verts.size() > 6 && (!second || (near && whole && !irq && g_svp_ok));
     uint32_t need = 1;  // (the colours the vertices name: B's w)
     if (native && fast) need = slot->need;
@@ -968,15 +951,16 @@ uint32_t shrub_plan_run() {
     const uint16_t* cidx = nullptr;
     if (world_walk_fast()) {
         // (the game's thread) by the template's geometry, its first template: the vertices are that one's, held once for the many
-        // templates the ring of texture slots makes of it. Templates live as long as the GS
+        // templates the ring of texture slots makes of it. A geometry's first template is never let go (the others are: template_life.h)
         static std::unordered_map<const TieTemplate*, std::vector<uint16_t>> lists;
-        static const TieTemplate* last_t = nullptr;
+        static const TieTemplate* last_geo = nullptr;
         static const std::vector<uint16_t>* last = nullptr;
-        if (t != last_t) {
-            auto [it, fresh] = lists.try_emplace(t->geo != nullptr ? t->geo : t);
+        const TieTemplate* geo = t->geo != nullptr ? t->geo : t;
+        if (geo != last_geo) {
+            auto [it, fresh] = lists.try_emplace(geo);
             if (fresh)
                 for (const TieVertex& v : t->verts) it->second.push_back(static_cast<uint16_t>((v.stq[3] & 0x7fffu) * 4));
-            last_t = t, last = &it->second;
+            last_geo = geo, last = &it->second;
         }
         cidx = last->data();
     }
@@ -1037,6 +1021,11 @@ uint32_t shrub_plan_run() {
 }
 
 }  // namespace
+
+bool world_direct_between() { return g_plan.at == 0 && g_shrub_plan.at == 0; }
+void world_direct_forget(const TieDead& dead) {
+    g_known.forget(dead, [](uint64_t key) { g_b_tries.erase(key); });
+}
 
 uint32_t world_direct_chain(uint32_t tadr) {
     if (tadr == rc::kDmaChainEnd) {  // (the DMAC's chain stopped: a tfrag run's writes handed on before anything else reaches VU1)
