@@ -119,10 +119,14 @@ public:
         c.queue = queue_;
         c.queue_mutex = &queue_mutex_;
         c.local_read = local_read_;
+        c.failure = &failure_;
         return c;
     }
+    std::string failure() const override { return failure_.failed() ? failure_.text() : std::string(); }
 
 private:
+    GpuFailure failure_;
+    int fail_frames_ = 0;  // (testing, RAC2_VK_FAIL)
     void wait_idle() {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         vkDeviceWaitIdle(device_);
@@ -627,8 +631,8 @@ void VulkanRenderer::destroy_swapchain_images() {
 }
 
 bool VulkanRenderer::create_swapchain() {
-    VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps);
+    VkSurfaceCapabilitiesKHR caps{};
+    if (failure_.note(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps), "the window's surface")) return false;
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == 0xFFFFFFFFu) {  // the surface takes the swapchain's size: use the window's pixels
         int w = 0, h = 0;
@@ -821,6 +825,7 @@ static int stall_fence(const void* dev, std::uint64_t fence) {
 
 bool VulkanRenderer::begin_frame() {
     if (in_frame_) return true;
+    if (failure_.failed()) return false;  // (also: a frame whose submit was refused never signals its fence)
     if (swapchain_dirty_ || !swapchain_) {
         if (!create_swapchain()) return false;
     }
@@ -828,7 +833,7 @@ bool VulkanRenderer::begin_frame() {
     {
         rac::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
                              stall_fence, device_);
-        vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
+        if (failure_.note(vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX), "the window's frame fence")) return false;
     }
     timer_.collect(frame_index_);
 
@@ -841,10 +846,7 @@ bool VulkanRenderer::begin_frame() {
         swapchain_dirty_ = true;  // the semaphore was not signalled: the slot stays as it was
         return false;
     }
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
-        std::fprintf(stderr, "[vk] vkAcquireNextImageKHR failed (%d)\n", static_cast<int>(r));
-        return false;
-    }
+    if (failure_.note(r, "vkAcquireNextImageKHR") || (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)) return false;
     if (r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;  // draw this one, rebuild before the next
 
     vkResetFences(device_, 1, &f.done);  // only now: a skipped frame must leave the fence signalled
@@ -1203,8 +1205,13 @@ void VulkanRenderer::end_frame() {
     std::unique_lock<std::mutex> lock(queue_mutex_);
     rac::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
                         static_cast<std::uint64_t>(frame_index_));
-    if (VkResult r = vkQueueSubmit(queue_, 1, &si, f.done); r != VK_SUCCESS)
-        std::fprintf(stderr, "[vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
+    in_frame_ = false;
+    rendering_ = false;
+    frame_index_ = (frame_index_ + 1) % kFramesInFlight;
+    if (failure_.note(vkQueueSubmit(queue_, 1, &si, f.done), "the window's vkQueueSubmit")) return;  // (nothing to present)
+    // (testing) RAC2_VK_FAIL=lost: the device taken as lost at the 120th frame (rac-engine's RAC1_VK_FAIL / RAC3_VK_FAIL)
+    static const char* const fail = std::getenv("RAC2_VK_FAIL");
+    if (fail != nullptr && std::strcmp(fail, "lost") == 0 && ++fail_frames_ == 120) failure_.note(VK_ERROR_DEVICE_LOST, "RAC2_VK_FAIL=lost, a test");
 
     auto pi = vk_struct<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
     pi.waitSemaphoreCount = 1;
@@ -1215,11 +1222,7 @@ void VulkanRenderer::end_frame() {
     VkResult r = vkQueuePresentKHR(queue_, &pi);
     lock.unlock();
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;
-    else if (r != VK_SUCCESS) std::fprintf(stderr, "[vk] vkQueuePresentKHR failed (%d)\n", static_cast<int>(r));
-
-    in_frame_ = false;
-    rendering_ = false;
-    frame_index_ = (frame_index_ + 1) % kFramesInFlight;
+    else failure_.note(r, "vkQueuePresentKHR");
 }
 
 bool VulkanRenderer::imgui_init() {
