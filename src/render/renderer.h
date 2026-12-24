@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace rac::gs_gpu {
@@ -47,6 +48,10 @@ public:
     virtual void draw_test_triangle(Color c) = 0;
     // Draws the debug UI recorded this frame (if any), submits the frame and presents it.
     virtual void end_frame() = 0;
+
+    // Why nothing can be drawn any more (the driver stopped the GPU, the window's surface is gone), for the log and the
+    // player; empty while all is well. begin_frame() is false from then on: the host closes the game.
+    virtual std::string failure() const { return {}; }
 
     // The picture's anti-aliasing: 0 none, 1 FXAA. (A picture larger than its place on screen is always averaged
     // over each screen pixel: a resolution above the window's supersamples.)

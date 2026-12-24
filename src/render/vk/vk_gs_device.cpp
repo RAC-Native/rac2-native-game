@@ -993,7 +993,7 @@ void VkGsDevice::wait_slot(int slot) {
     if (!s.submitted) return;
     rac::stall::Wait sw("the GS device's slot fence (arg: the slot)", reinterpret_cast<std::uint64_t>(s.fence), static_cast<std::uint64_t>(slot),
                          stall_fence, dev_);
-    vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX);
+    if (const VkResult r = vkWaitForFences(dev_, 1, &s.fence, VK_TRUE, UINT64_MAX); c_.failure != nullptr) c_.failure->note(r, "the GS device's slot fence");
     vkResetFences(dev_, 1, &s.fence);
     s.submitted = false;
     timer_.collect(slot);
@@ -1058,17 +1058,19 @@ std::uint64_t VkGsDevice::submit_slot(int slot) {
         rac::stall::submit("the GS device's slot", reinterpret_cast<std::uint64_t>(c_.queue), reinterpret_cast<std::uint64_t>(s.fence),
                             static_cast<std::uint64_t>(slot));
         waited = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
-        if (VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence); r != VK_SUCCESS)
-            std::fprintf(stderr, "[gs-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
+        const VkResult r = vkQueueSubmit(c_.queue, 1, &si, s.fence);
+        if (c_.failure != nullptr) c_.failure->note(r, "the GS device's vkQueueSubmit");
+        else if (r != VK_SUCCESS) std::fprintf(stderr, "[gs-vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
+        s.submitted = r == VK_SUCCESS;  // (refused: its fence is never signalled, nothing to wait for)
     }
-    s.submitted = true;
     return waited;
 }
 
 void VkGsDevice::wait_idle() {
     rac::stall::Wait sw("the Vulkan queue's lock, then vkQueueWaitIdle (the GS device's wait_idle)", reinterpret_cast<std::uint64_t>(c_.queue));
     std::lock_guard<std::mutex> lock(*c_.queue_mutex);
-    vkQueueWaitIdle(c_.queue);
+    const VkResult r = vkQueueWaitIdle(c_.queue);
+    if (c_.failure != nullptr) c_.failure->note(r, "the GS device's vkQueueWaitIdle");
 }
 
 // ---- transfers ----

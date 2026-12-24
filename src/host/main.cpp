@@ -806,6 +806,7 @@ int run(const Options& opt) {
     SDL_SyncWindow(window);  // (its size and state as the compositor has them, before the renderer's swap chain)
 
     int status = 0;
+    std::string gpu_failure;  // why nothing can be drawn any more (Renderer::failure)
     {
         std::string error;
         render::set_gpu_choice(settings.gpu_name, settings.gpu_uuid);  // (Options > Display > GPU; RAC2_GPU wins)
@@ -978,6 +979,12 @@ int run(const Options& opt) {
                 return frames;
             };
             while (running && (opt.frames < 0 || counted() < opt.frames)) {
+                gpu_failure = renderer->failure();
+                if (!gpu_failure.empty()) {  // (nothing more can be drawn: closed as by the player, then said - never a frozen picture)
+                    std::fprintf(stderr, "rac2-native: the graphics driver stopped (%s): closing the game\n", gpu_failure.c_str());
+                    status = 1;
+                    break;
+                }
                 prof::frame_mark();
                 prof::Phases phase;  // (the frame's phases, in order)
 #ifdef RAC2_HAVE_GAME
@@ -1236,6 +1243,11 @@ int run(const Options& opt) {
     }  // the overlay and the renderer go before the window
     prof::shutdown();  // (a pending trace written, the CSV closed)
 
+    if (!gpu_failure.empty() && opt.frames < 0) {  // (not in a test's run: nobody there to close it)
+        const std::string text = "The graphics driver stopped working, so the game had to close. What you did after the last save is lost.\n\n"
+                                 "Start the game again. If it happens again, update the graphics driver or lower Options > Graphics.\n\n" + gpu_failure;
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "RAC2 Native", text.c_str(), window);
+    }
     SDL_DestroyWindow(window);
     SDL_Quit();
     return status;
