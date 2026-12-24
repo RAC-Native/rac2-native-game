@@ -967,11 +967,13 @@ uint32_t shrub_plan_run() {
     // (RAC2_MRP_WALK_FAST) the colour each vertex names, a template's list once (a vertex is 52 bytes: its B's w a stride apart)
     const uint16_t* cidx = nullptr;
     if (world_walk_fast()) {
-        static std::unordered_map<const TieTemplate*, std::vector<uint16_t>> lists;  // (the game's thread; templates live as long as the GS)
+        // (the game's thread) by the template's geometry, its first template: the vertices are that one's, held once for the many
+        // templates the ring of texture slots makes of it. Templates live as long as the GS
+        static std::unordered_map<const TieTemplate*, std::vector<uint16_t>> lists;
         static const TieTemplate* last_t = nullptr;
         static const std::vector<uint16_t>* last = nullptr;
         if (t != last_t) {
-            auto [it, fresh] = lists.try_emplace(t);
+            auto [it, fresh] = lists.try_emplace(t->geo != nullptr ? t->geo : t);
             if (fresh)
                 for (const TieVertex& v : t->verts) it->second.push_back(static_cast<uint16_t>((v.stq[3] & 0x7fffu) * 4));
             last_t = t, last = &it->second;

@@ -29,7 +29,7 @@ std::atomic<bool> g_ready{false};
 std::mutex g_mu;  // (the loaded levels; the counts)
 std::map<uint8_t, std::unique_ptr<formats::World>> g_loaded;
 std::atomic<uint64_t> g_found{0}, g_missed{0}, g_differ{0};
-std::map<uint16_t, std::unique_ptr<std::vector<formats::Texture>>> g_textures;  // (kind << 8 | level: the level's tie / shrub textures)
+std::map<uint16_t, formats::TextureFile> g_textures;  // (kind << 8 | level: the level's tie / shrub textures, those drawn)
 
 std::filesystem::path level_file(int l) { return g_dir / ("level" + std::to_string(l)) / "world.mrpw"; }
 
@@ -186,16 +186,17 @@ const formats::Texture* world_group_texture_find(const TieTemplate& t, uint32_t 
     const uint16_t file = static_cast<uint16_t>(k >> 16);  // (kind << 8 | level)
     const uint32_t index = k & 0xffff;
     std::lock_guard<std::mutex> lock(g_mu);
-    auto& tex = g_textures[file];
-    if (tex == nullptr) {
-        tex = std::make_unique<std::vector<formats::Texture>>();
-        std::string error;
+    auto tex = g_textures.find(file);
+    if (tex == g_textures.end()) {
         const auto path = g_dir / ("level" + std::to_string(file & 0xff)) / ((file >> 8) == 0 ? "textures_tie.mrpt" : "textures_shrub.mrpt");
-        if (!formats::read_textures_by_index(path.string(), *tex, error)) std::fprintf(stderr, "[mrp-world] %s\n", error.c_str());
+        tex = g_textures.try_emplace(file, path.string()).first;
     }
-    if (index >= tex->size()) return nullptr;
+    std::string error;
+    const formats::Texture* tx = tex->second.get(index, error);
+    if (!error.empty()) std::fprintf(stderr, "[mrp-world] %s\n", error.c_str());
+    if (tx == nullptr) return nullptr;
     id = 1ull << 40 | static_cast<uint64_t>(file) << 16 | index;  // (bit 40: apart from texture_assets.h's ids, file << 16 | index, in VkGs's keys)
-    return &(*tex)[index];
+    return tx;
 }
 
 void world_asset_counts(uint64_t& found, uint64_t& missed) {
