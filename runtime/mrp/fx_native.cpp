@@ -33,7 +33,7 @@ bool valid(const Note& n) { return n.vsync + 4 >= g_vsync && ee_read<uint64_t>(n
 // holds for and its note (mark_cache.h), e.gen ~0 when it is not to be kept
 uint8_t fx_scan(uint32_t addr, MarkCache::Entry& e) {
     e.gen = g_gen;
-    e.lo = 0, e.hi = 0x02000000u;
+    e.lo = 0, e.hi = 0x04000000u;  // (the 64 MB: the EE's 32 and the host's lists above them)
     e.check = 0;
     e.val = 0;
     int covering = 0;

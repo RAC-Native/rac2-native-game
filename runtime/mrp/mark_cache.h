@@ -42,7 +42,9 @@ private:
     Entry e_[2];  // (two: a transfer's data and the tag that pointed to it lie in two places)
 };
 
-// the bounds of the range around `a` that [first, end) does not cross: lo / hi narrowed to it
+// the bounds of the range around `a` that [first, end) does not cross: lo / hi narrowed to it. lo / hi start at 0 and 0x04000000,
+// above every address asked (the host's lists are above the EE's 32 MB, the vendor's HUD models among them: a bound of 0x02000000
+// below `a` made an entry whose lo passed its hi -- held for every address above lo, a stale answer for the next buffer, issue 62)
 inline void mark_bounds(uint32_t a, uint32_t first, uint32_t end, uint32_t& lo, uint32_t& hi) {
     for (const uint32_t b : {first, end}) {
         if (b <= a && b > lo) lo = b;

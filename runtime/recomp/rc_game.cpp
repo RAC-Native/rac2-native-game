@@ -845,7 +845,7 @@ namespace {
 uint32_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     e.gen = g_hud_gen;
     e.check = 0;
-    e.lo = 0, e.hi = 0x02000000u;
+    e.lo = 0, e.hi = 0x04000000u;  // (the 64 MB: the EE's 32 and the host's lists above them)
     uint32_t mark = 0;
     for (const HudNote& n : g_hud_notes) {
         mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);
