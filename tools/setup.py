@@ -570,12 +570,12 @@ def fold_levels(gen):
     levels = sorted(p for p in gen.glob("level[0-9][0-9]") if p.is_dir())
     cmd = [sys.executable, str(FOLD), "--out", str(folded), "--parts", "16"] + [str(p) for p in levels]
     print("  Writing the code the levels share once...", flush=True)
-    with open(RECOMP_LOG, "a") as log:
+    with open(RECOMP_LOG, "a", encoding="utf-8", errors="replace") as log:
         log.write("$ " + " ".join(cmd) + "\n")
         log.flush()
         rc = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
     if rc or not (folded / "fold/select.cpp").is_file():
-        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-10:]))
+        print("".join(open(RECOMP_LOG, encoding="utf-8", errors="replace").readlines()[-10:]))
         fail(f"Writing the levels' code once failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
     for p in levels:
         shutil.rmtree(p)
@@ -592,12 +592,12 @@ def recompile(iso, jobs):
     env = dict(os.environ, RAC2_RECOMP_JOBS=str(jobs))
     cmd = [sys.executable, str(RECOMP), str(iso), str(fresh)]
     print(f"  Translating the game's code ({jobs} processes)...", flush=True)
-    with open(RECOMP_LOG, "w") as log:
+    with open(RECOMP_LOG, "w", encoding="utf-8", errors="replace") as log:
         log.write("$ " + " ".join(cmd) + "\n")
         log.flush()
         rc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
     if rc or not (fresh / "images.cpp").is_file():
-        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-30:]))
+        print("".join(open(RECOMP_LOG, encoding="utf-8", errors="replace").readlines()[-30:]))
         fail(f"Translating the game's code failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
     fold_levels(fresh)
     GEN_DIR.mkdir(exist_ok=True)
@@ -660,7 +660,7 @@ BUILD_LOG = BUILD_DIR / "setup-build.log"
 
 def run_logged(cmd, log):
     """Runs a build command with its output in `log`, showing only its progress; on failure, the errors."""
-    with open(log, "a") as f:
+    with open(log, "a", encoding="utf-8", errors="replace") as f:  # (the paths in it, whatever their letters)
         f.write("$ " + " ".join(cmd) + "\n")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         shown = ""
@@ -676,7 +676,7 @@ def run_logged(cmd, log):
             print()
         if proc.wait() == 0:
             return True
-    errors = [l.rstrip() for l in open(log, errors="replace") if " error" in l or "Error" in l or "FAILED" in l]
+    errors = [l.rstrip() for l in open(log, encoding="utf-8", errors="replace") if " error" in l or "Error" in l or "FAILED" in l]
     print("\n".join("    " + l for l in errors[-25:]))
     print(f"  The full output is in {log.relative_to(ROOT)}.")
     return False
@@ -738,7 +738,7 @@ def cmake_error_detail(log):
     """The last CMake error of the log's last command as one line: its message is wrapped over several indented lines,
     and the one that names the file ("Failed to run objdump on: ...avcodec-63.dll") is not the first."""
     try:
-        lines = log.read_text(errors="replace").splitlines()
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ""
     start = max((i for i, l in enumerate(lines) if l.startswith("$ ")), default=0)
