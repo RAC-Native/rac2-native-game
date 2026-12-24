@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(rac2-native VERSION 0.2.0 LANGUAGES C CXX ASM)
+project(rac2-native VERSION 0.2.1 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -317,6 +317,14 @@ if(WIN32)
         COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rac2-native>" "-DSEARCH_DIR=${RAC2_COMPILER_BIN}"
                 "-DOBJDUMP=${CMAKE_OBJDUMP}" -P "${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake"
         VERBATIM)
+    # the same copy and check on its own, every time it is asked for (tools/setup.py, after the build): a POST_BUILD step
+    # that failed after the link (a DLL held by an antivirus) leaves a program the next build takes as up to date, and
+    # that closes at its start without its DLLs (rac1-native-game #251)
+    add_custom_target(rac2-runtime-dlls
+        COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rac2-native>" "-DSEARCH_DIR=${RAC2_COMPILER_BIN}"
+                "-DOBJDUMP=${CMAKE_OBJDUMP}" -P "${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake"
+        VERBATIM)
+    add_dependencies(rac2-runtime-dlls rac2-native)
 endif()
 
 # ==== The static recompiler's run time (ADR 1) and the generated code ====
