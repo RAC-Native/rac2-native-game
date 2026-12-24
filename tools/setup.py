@@ -264,6 +264,12 @@ def report(missing_req, missing_opt):
 
 
 def check_system_windows():
+    # (tools/windows/toolchain.ps1 says the same before it downloads the tools: this is for a shell with its own)
+    bad = re.search(r"[&^;]" if " " in str(ROOT) else r"[&^;(,=]", str(ROOT))
+    if bad:
+        fail(f"The game's folder has a character the build tools cannot handle: {bad.group()}\n"
+             f"    {ROOT}\n"
+             f"  Move the game to a folder without it in its path, for example C:\\Games\\rac2-native, then run {SETUP_CMD} again.")
     missing_req, missing_opt = [], []
     for dep in WINDOWS_DEPENDENCIES:
         if not dep[2]():
