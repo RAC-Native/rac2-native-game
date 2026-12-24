@@ -264,6 +264,12 @@ def report(missing_req, missing_opt):
 
 
 def check_system_windows():
+    # (tools/windows/toolchain.ps1 says the same before it downloads the tools: this is for a shell with its own)
+    bad = re.search(r"[&^;]" if " " in str(ROOT) else r"[&^;(,=]", str(ROOT))
+    if bad:
+        fail(f"The game's folder has a character the build tools cannot handle: {bad.group()}\n"
+             f"    {ROOT}\n"
+             f"  Move the game to a folder without it in its path, for example C:\\Games\\rac2-native, then run {SETUP_CMD} again.")
     missing_req, missing_opt = [], []
     for dep in WINDOWS_DEPENDENCIES:
         if not dep[2]():
@@ -1337,7 +1343,9 @@ def update_zip(channel, tag, over_git=False):
                     "CLI (gh auth login) or set GH_TOKEN, then run the update again.")
         fail(f"Could not download or unpack {label} ({e}). Your current build was not changed.{hint}")
     archive.unlink(missing_ok=True)
-    subdirs = [d for d in unpack_dir.iterdir() if d.is_dir()]
+    # (each by its name: MSYS2's Python writes paths with / when MSYSTEM is set, in an MSYS2 shell or in Git Bash, but iterdir()'s
+    # own hold a \, and relative_to() then finds none of the files inside)
+    subdirs = [unpack_dir / d.name for d in unpack_dir.iterdir() if d.is_dir()]
     src_root = subdirs[0] if len(subdirs) == 1 else unpack_dir
 
     # The source files about to be replaced or removed, backed up
@@ -1483,6 +1491,30 @@ def run_update(args):
         sys.exit(play(iso))
 
 
+def windows_tools():
+    """Windows, with setup.cmd's own tools (.toolchain): the script that installs them run again when it is not the one that
+    installed these. That is an update's setup: the previous version's setup.cmd ran the previous version's script, and the
+    new one may need a package that is not there. Then this setup starts again, as the packages may have replaced Python."""
+    tools, script = ROOT / ".toolchain", ROOT / "tools/windows/toolchain.ps1"
+    checked = os.environ.pop("RAC2_TOOLS_CHECKED", None)  # (this run is the one started again, below)
+    if not WINDOWS or checked or tools.resolve() not in Path(sys.executable).resolve().parents:
+        return
+    try:
+        done = (tools / "toolchain-done.txt").read_text(encoding="ascii", errors="replace").strip().lower()
+    except OSError:
+        done = ""
+    if done == file_sha256(script):
+        return
+    print("  Checking the tools that build the game (this version may need new ones)...", flush=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], cwd=ROOT)
+    if r.returncode:
+        fail(f"The tools that build the game could not be brought up to date (see above). Run {SETUP_CMD} again.")
+    env = dict(os.environ, RAC2_TOOLS_CHECKED="1")
+    again = subprocess.run([sys.executable, str(ROOT / "tools/setup.py"), *sys.argv[1:]], env=env)
+    sys.stdout.flush()
+    os._exit(again.returncode)  # (at once: this Python's own files may be another version's by now)
+
+
 # --- main ---------------------------------------------------------------------------------------
 
 def main():
@@ -1507,6 +1539,8 @@ def main():
                     help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
     args = ap.parse_args()
+    if not args.update:
+        windows_tools()
     if args.iso:
         args.iso = str(Path(args.iso).expanduser().resolve())  # (relative to where the user ran the setup)
     if args.data_disc:
