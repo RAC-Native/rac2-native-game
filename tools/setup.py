@@ -705,8 +705,31 @@ def export_assets(iso, force):
     ok(f"Written to {MRP_ASSETS.relative_to(ROOT)}")
 
 
+def forget_moved_build():
+    """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it ("The
+    current CMakeCache.txt directory is different"): the configurations deleted (the libraries' downloads have their own),
+    the next configure makes them again."""
+    try:
+        lines = (BUILD_DIR / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return
+    home = next((l.split("=", 1)[1].strip() for l in lines if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    try:
+        if not home or os.path.samefile(home, ROOT):
+            return
+    except OSError:  # (the old place is gone)
+        pass
+    print(f"  The game's folder was moved (it was {home}): the build is configured again.")
+    (BUILD_DIR / "CMakeCache.txt").unlink()
+    shutil.rmtree(BUILD_DIR / "CMakeFiles", ignore_errors=True)
+    for pattern in ("*-subbuild", "*-build"):
+        for d in list((BUILD_DIR / "_deps").glob(pattern)):
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def build(jobs):
     BUILD_DIR.mkdir(exist_ok=True)
+    forget_moved_build()
     BUILD_LOG.write_text("")
     cmd = ["cmake", "-S", str(ROOT), "-B", str(BUILD_DIR)]
     if not (BUILD_DIR / "CMakeCache.txt").exists():
