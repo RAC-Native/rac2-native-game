@@ -2,6 +2,7 @@
 // program would kick, with the frame's mark (gs_hooks.h's kLookMark) after them. The shadow has to be where the sun puts it, the rays round
 // the sun, and with both off the picture the same with and without the mark. sun_look_tests <a folder for the pictures>;
 // tests/render/run_sun_look.sh builds and runs it (a software Vulkan device does).
+#include "game/ovl/sun_zone.h"
 #include "render/gs/gs_core.h"
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
@@ -30,6 +31,29 @@ int g_bad = 0;
 void check(bool ok, const char* what) {
     std::printf("[sun_look] %s: %s\n", what, ok ? "ok" : "FAILED");
     g_bad += !ok;
+}
+
+// How strong the sun is by its zone's light (sun_zone.h): sets made up, one light each, coming down from ahead or from the right
+void zones() {
+    float sets[rac::look::kLightSets * rac::look::kLightSetFloats] = {};
+    const auto light = [&](int set, float bright, float x, float y, float z) {
+        float* s = sets + rac::look::kLightSetFloats * set;
+        s[0] = s[1] = s[2] = bright, s[4] = -x, s[5] = -y, s[6] = -z;
+    };
+    const auto weight = [&](unsigned a, unsigned b, float blend) { return rac2::game::zone_sun(sets, a, b, blend).weight; };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    light(0, 0.95f, 0, 1, 1), light(1, 0.3f, 1, 0, 1), light(2, 0.5f, 1, 0, 1), light(3, 0.9f, 1, 0, -1);
+    check(near(weight(0, 0, 0), 1), "a day's sun is whole");
+    check(near(weight(1, 1, 0), 0), "a dim room has none");
+    check(near(weight(2, 2, 0), 0.25f), "a dim zone has little");
+    check(near(weight(3, 3, 0), 0) && near(weight(9, 9, 0), 0), "nor a light from below, nor a set with none");
+    check(near(weight(0, 1, 0.5f), 0.5f), "half of it halfway into the room");
+    check(near(weight(255, 255, 0), 1) && near(weight(15, 1, 0.5f), 1), "no set: the level's own");
+    check(near(rac2::game::zone_sun(sets, 2, 2, 0).to.y, std::sqrt(0.5f)), "it stands where the first set has it");
+    light(0, 0.1f, 0, 1, 1), light(1, 0.9f, 1, 0, 1);
+    const rac::look::Sun own = rac2::game::zone_sun(sets, 1, 1, 0);
+    check(near(own.weight, 1) && near(own.to.x, std::sqrt(0.5f)) && near(own.key[0], 0.9f), "the first set dark: the zone's own sun");
+    check(near(weight(0, 0, 0), 0), "and none in the dark");
 }
 
 constexpr int kW = 512, kH = 448;
@@ -171,6 +195,7 @@ std::unique_ptr<GsRenderer> make_gs_core(std::unique_ptr<GsDevice> device, std::
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+    zones();
     setenv("RAC2_RENDERER", "mrp", 1), setenv("RAC2_DUMP_PICTURE", argv[1], 1), setenv("RAC2_DUMP_EVERY", "1", 1);
     std::string error;
     auto r = rac2::render::create_headless_vulkan_gs(error);

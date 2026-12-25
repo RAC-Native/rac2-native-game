@@ -1,10 +1,9 @@
 // The frame's view and sun, read from the game as it draws the frame (sun_look.h): the camera's block, the fog's, and the level's light
-// sets with the hero's own of them, turned into one sun by the engine (rac/look/sun.h: RAC1's, whose sets are laid out the same).
+// sets with the hero's own of them, turned into one sun (sun_zone.h, on the engine's rac/look/sun.h).
 #include "game/ovl/sun_look.h"
 
 #include "game/image_table.h"
-
-#include <rac/look/sun.h>
+#include "game/ovl/sun_zone.h"
 
 #include <runtime/mrp/sun_look.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -25,8 +24,8 @@ rac::look::Sun hero_sun(const ImageTable& t) {
     float sets[rac::look::kLightSets * rac::look::kLightSetFloats];
     for (uint32_t i = 0; i < std::size(sets); ++i) sets[i] = f32(t.g.light_block + 4 * i);
     const uint32_t hero = rd<uint32_t>(t.g.debug_pos + 0x2290);
-    if (hero < 0x100000 || hero >= 0x2000000 - 0x100) return rac::look::level_sun(sets, 0, 0, 0.0f);
-    return rac::look::level_sun(sets, rd<uint8_t>(hero + 0x38), rd<uint8_t>(hero + 0x39), static_cast<float>(rd<uint8_t>(hero + 0x3a)) / 256.0f);
+    if (hero < 0x100000 || hero >= 0x2000000 - 0x100) return zone_sun(sets, 0, 0, 0.0f);
+    return zone_sun(sets, rd<uint8_t>(hero + 0x38), rd<uint8_t>(hero + 0x39), static_cast<float>(rd<uint8_t>(hero + 0x3a)) / 256.0f);
 }
 }  // namespace
 

@@ -15,7 +15,10 @@ casters, the passes on its device.
    the game's, byte for byte.
 2. `sun_look_frame` (src/game/ovl/sun_look.cpp) keeps under that number the camera's axes and eye, the fog's distances, and the sun: the
    level's 16 light sets (`light_block`, laid out as RAC1's) and the hero's moby's two of them (+0x38, +0x39, the way between at +0x3a), through
-   `rac::look::level_sun` and `SunEase`. The sun is the brighter light of a set that comes from above. In a zone lit less by it (indoors) both fade out.
+   `zone_sun` (src/game/ovl/sun_zone.h, on the engine's `level_sun`) and `SunEase`. The sun is the brighter light of a set that comes from
+   above. Shadows and rays are as strong as it is bright: none up to 0.4 (a room, a cave), all from 0.8, so an evening such as Oozla's (0.47,
+   33 degrees up behind the trees, whose shade covers the whole clearing) keeps a sixth. It stands where the first set has it; where that
+   set is dark, where the hero's own have it.
 3. The core reaches the marker, asks for that number's view (`Rac2GsHooks::look_view`) and draws the shadows. The rays come when the 3D
    is over, after the ambient occlusion.
 
