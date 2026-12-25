@@ -4,6 +4,7 @@
 #include "rc_menu_content.h"
 #include "rc_menu_list.h"
 #include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -988,6 +989,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         menu_hide();
         if (phase < 1 || phase > 4) return;
     }
+    mc_menu_shown(overlay_name());
     const rac::ui::PointerFrame p = take_frame();
     Shown s;
     s.update = updates;

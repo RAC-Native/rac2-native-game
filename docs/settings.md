@@ -53,6 +53,7 @@ folder, one for each save (the form: rac-engine `docs/kept-settings.md`). The sa
 ours, so an older build and an emulator load it as before.
 
 - Loading a save puts its settings in force. A save without the file, and a new game, take the general ones.
+- Back at the title (Quit Game), the general ones are in force again, and the quick select rings of the save loaded are let go.
 - What you change becomes the general setting too, and goes with the next save written. `settings.ini` and
   `control_styles.txt` hold the general settings: loading a save never changes them.
 - Everything else is the computer's and not kept: picture, window, sound, languages, buttons, mouse sensitivity, vibration, adaptive

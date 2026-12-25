@@ -25,6 +25,7 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_libkernel.h>
 #include <runtime/recomp/rc_pad.h>
+#include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <algorithm>
@@ -189,6 +190,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
     RAC_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
     rc::intro_vsync();
+    rc::mc_image(rc::overlay_name());
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
