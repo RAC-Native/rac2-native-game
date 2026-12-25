@@ -22,6 +22,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
   and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those
   texts are read from your European disc ([Languages](docs/languages.md#corrected-texts)). As in rac1-native.
+- **The Save, Load and message pages keep the picture's shape.** With an Aspect Ratio narrower than the window (4:3 on a
+  16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
 
 ## 0.2.1
 
