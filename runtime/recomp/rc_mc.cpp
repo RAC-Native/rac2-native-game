@@ -23,9 +23,9 @@
 //   0x10 / 0x11      Format / Unformat: +4 port, +8 slot
 //
 // Ratchet & Clank 1's saves: the game looks on the card for RC1's save folder (BASCUS-97199RATCHET/save%d.bin; the
-// PAL and Japanese discs' too) and, with one, gives the Megacorp discount. rac1-native keeps its card as plain files
+// PAL and Japanese discs' too) when the special vendor's window opens (level 4), and gives the RC1 weapons they own at no cost. rac1-native keeps its card as plain files
 // too (its memcard folder: one folder per disc, save0.bin ..), so that folder is shown on this card as it is, never
-// written back, when the card has none of its own by that name (mc_set_rc1_saves; rc1_dir; mc_card_show_folder).
+// written back, when the card has none of its own by that name (show_rc1_saves; the engine's rac/games/earlier_saves.h).
 #include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
@@ -33,6 +33,8 @@
 #include <runtime/sif/sif_rpc.h>
 #include <platform/platform.h>
 
+#include <rac/games/earlier_saves.h>
+#include <rac/platform/platform.h>
 #include <rac/ps2/memcard.h>
 
 #include <cstdio>
@@ -68,24 +70,24 @@ std::string str(uint32_t a, uint32_t max) {
 constexpr int32_t kNoCard = -10, kBadFd = -5;
 constexpr const char* kFolder = "BASCUS-97268RATCHET";  // (Going Commando's NTSC save folder)
 
-std::string g_rc1_saves;  // (mc_set_rc1_saves)
+std::string g_rc1_saves;   // (mc_set_rc1_saves)
+bool g_rc1_wanted = true;  // (mc_want_rc1_saves)
 std::string g_card_dir;   // the card's host folder ("": in memory only)
 
-// Ratchet & Clank 1's saves: a folder holding one of its save folders
-fs::path rc1_dir() {
-    std::vector<fs::path> bases;
-    if (const char* e = std::getenv("RAC2_RC1_SAVES"); e != nullptr && *e != 0) bases.emplace_back(e);
-    else if (!g_rc1_saves.empty()) bases.emplace_back(g_rc1_saves);
-    if (const char* e = std::getenv("RAC1_MEMCARD_DIR"); e != nullptr && *e != 0) bases.emplace_back(e);
-    if (const char* e = std::getenv("XDG_DATA_HOME"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / "rac1-native" / "memcard");
-    if (const char* e = std::getenv("HOME"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / ".local" / "share" / "rac1-native" / "memcard");
-    if (const char* e = std::getenv("APPDATA"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / "rac1-native" / "memcard");
-    std::error_code ec;
-    for (const fs::path& b : bases)
-        for (const fs::path& d : {b, b / "memcard", b / "saves" / "mc0", b / "saves", b / "mc0"})
-            for (const char* f : {"BASCUS-97199RATCHET", "BESCES-50916RATCHET", "BISCPS-15037RATCHET"})
-                if (fs::is_directory(d / f, ec)) return d;
-    return fs::path();
+// Ratchet & Clank 1's saves shown on the card: where the variable or the setting says, else where the engine finds them (the player's
+// run only: a headless run has them when RAC2_RC1_SAVES names them)
+void show_rc1_saves() {
+    namespace games = rac::games;
+    const auto given = rac::platform::environment_path("RAC2_RC1_SAVES");
+    if (!given && (!g_player_card || !g_rc1_wanted)) return;
+    std::vector<games::SaveFolder> folders;
+    if (given) folders = games::save_folders_in(games::Game::kRac1, *given);
+    else if (!g_rc1_saves.empty()) folders = games::save_folders_in(games::Game::kRac1, fs::path(g_rc1_saves));
+    if (folders.empty() && !given) folders = games::save_folders(games::Game::kRac1);
+    for (const games::SaveFolder& s : folders)  // (its files whole or blank: games::card_files)
+        if (mc_card_show_files(s.name, games::card_files(s)))
+            std::fprintf(stderr, "[mc] Ratchet & Clank 1's saves (%s): %s (read only)\n", s.region.c_str(), s.path.string().c_str());
+    if (folders.empty()) std::fprintf(stderr, "[mc] no saves of Ratchet & Clank 1 found (rc1_saves=<folder> in settings.ini names them)\n");
 }
 
 // The player's card: its folder (above), the old default's saves copied in when it has none
@@ -225,6 +227,8 @@ void mc_trace(bool on) { g_trace = on; }
 
 void mc_set_rc1_saves(const std::string& dir) { g_rc1_saves = dir; }
 
+void mc_want_rc1_saves(bool on) { g_rc1_wanted = on; }
+
 void mc_use_player_card() { g_player_card = true; }
 
 void mc_start() {
@@ -232,10 +236,7 @@ void mc_start() {
     g_card_dir = card_dir();
     mc_card_insert(g_card_dir);
     std::fprintf(stderr, "[mc] the card: %s\n", g_card_dir.empty() ? "in memory" : g_card_dir.c_str());
-    if (const fs::path rc1 = rc1_dir(); !rc1.empty())
-        for (const char* f : {"BASCUS-97199RATCHET", "BESCES-50916RATCHET", "BISCPS-15037RATCHET"})
-            if (mc_card_show_folder((rc1 / f).string(), f))
-                std::fprintf(stderr, "[mc] Ratchet & Clank 1's saves: %s\n", (rc1 / f).string().c_str());
+    show_rc1_saves();
     sif_rpc_register(0x80000400u, [](uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
         for (uint32_t i = 0; i + 4 <= rsize; i += 4) w32(recv + i, 0);
         g_send = send;

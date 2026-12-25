@@ -40,6 +40,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
 
   linux:
@@ -69,6 +70,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
 
   linux-gcc:
@@ -91,6 +93,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
 
   linux-arm64:
@@ -113,6 +116,7 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
 
   windows:
@@ -153,4 +157,5 @@ jobs:
         run: |
           build/rac2-runtime-tests.exe
           build/rac2-mmi-tests.exe
+          build/rac2-rc1-saves-tests.exe build/rc1-saves-scratch
           build/rac2-controls-tests.exe

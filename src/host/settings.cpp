@@ -119,6 +119,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "audio_mix") == 0) audio_mix = num(value) == 1 ? 1 : 0;
         else if (std::strcmp(line, "audio_channels") == 0) audio_speakers = num(value) == 8 ? 2 : num(value) == 6 ? 1 : 0;
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
+        else if (std::strcmp(line, "earlier_saves") == 0) earlier_saves = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "text_language") == 0) {
             const int l = language_from_code(value);
             for (int i = 0; i < kTextLanguageCount; ++i)
@@ -184,6 +185,7 @@ bool Settings::save() const {
     std::fprintf(f, "dynamic_shadows=%d\nsun_rays=%d\n", sun_shadows, sun_rays);
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     std::fprintf(f, "audio_mix=%d\naudio_channels=%d\n", audio_mix, audio_channels());
+    std::fprintf(f, "earlier_saves=%d\n", earlier_saves);
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);
     std::fprintf(f, "corrected_texts=%d\n", corrected_texts);
