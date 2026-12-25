@@ -287,6 +287,8 @@ std::string bindings_to_text(const Bindings& b) {
     char buf[64];
     std::snprintf(buf, sizeof buf, "%g", static_cast<double>(b.mouse_sensitivity));
     o << "mouse_sensitivity = " << buf << "\n";
+    std::snprintf(buf, sizeof buf, "%g", static_cast<double>(b.aim_sensitivity));
+    o << "aim_sensitivity = " << buf << "\n";
     o << "mouse_look = " << (b.mouse_look ? 1 : 0) << "\n";
     o << "menu_mouse = " << (b.menu_mouse ? 1 : 0) << "\n";
     o << "mouse_mode = " << (b.mouse_direct ? "direct" : "stick") << "\n";
@@ -333,6 +335,12 @@ Bindings bindings_from_text(std::string_view text, std::vector<std::string>* war
             const float v = std::strtof(value.c_str(), nullptr);
             if (v > 0.0f && v <= 100.0f) b.mouse_sensitivity = v;
             else warn(at + "bad mouse_sensitivity");
+            continue;
+        }
+        if (name == "aim_sensitivity") {
+            const float v = std::strtof(value.c_str(), nullptr);
+            if (v > 0.0f && v <= 100.0f) b.aim_sensitivity = v;
+            else warn(at + "bad aim_sensitivity");
             continue;
         }
         if (name == "mouse_look") {
@@ -543,6 +551,8 @@ PadOutput compute(const Bindings& b, const HostState& s, bool direct, rac::contr
             }
     }
     if (b.invert_look_y) o.ry = -o.ry, o.look_y = -o.look_y;
+    o.aim_x = o.look_x * b.aim_sensitivity;
+    o.aim_y = o.look_y * b.aim_sensitivity;
     for (const HostInput& in : b.map[static_cast<int>(P::kNextWeapon)]) o.next_weapon |= input_pressed(in, s, b);
     for (const HostInput& in : b.map[static_cast<int>(P::kPrevWeapon)]) o.prev_weapon |= input_pressed(in, s, b);
     stick_to_square(o.lx, o.ly);
@@ -789,6 +799,7 @@ void reset_device(Bindings& b, Device d) {
     }
     if (d == Device::kKeyboardMouse) {
         b.mouse_sensitivity = def.mouse_sensitivity;
+        b.aim_sensitivity = def.aim_sensitivity;
         b.mouse_look = def.mouse_look;
         b.menu_mouse = def.menu_mouse;
         b.mouse_direct = def.mouse_direct;

@@ -64,6 +64,7 @@ bool input_from_string(std::string_view s, HostInput& out);
 struct Bindings {
     std::array<std::vector<HostInput>, kControlCount> map;
     float mouse_sensitivity = 1.0f;  // 1.0: 20 pixels in a game frame (1/60 s) tilt the stick fully
+    float aim_sensitivity = 1.0f;    // the Direct mouse in the Modern aim: a factor of mouse_sensitivity (rac1-native's)
     bool mouse_look = true;          // a click in the window captures the cursor for the mouse's stick bindings
     bool menu_mouse = true;          // the mouse's pointer in the menus (host/menu_mouse.h); false: the menus by pad and keyboard only
     bool mouse_direct = true;        // the mouse's movement on the right stick turns the follow camera by its angle (game/mouse_look.h); false: a stick
@@ -131,6 +132,7 @@ struct PadOutput {
     std::uint16_t held = 0;                  // the game's button bits
     float lx = 0, ly = 0, rx = 0, ry = 0;    // -1..1, up negative
     float look_x = 0, look_y = 0;            // the Direct mouse's angles (radians, right / down positive)
+    float aim_x = 0, aim_y = 0;              // the same at the aim sensitivity (the Modern aim's)
     bool next_weapon = false, prev_weapon = false;  // the PC's actions (src/game/hero/weapon_step.h)
 };
 float input_value(const HostInput& in, const HostState& s, const Bindings& b);  // 0..1
