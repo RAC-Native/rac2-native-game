@@ -2,8 +2,9 @@
 //  - shown smaller than it is (a resolution above the window's: supersampling), the screen pixel's footprint averaged
 //    (up to 4 x 4 bilinear taps), not one bilinear tap (which skips pixels and so aliases);
 //  - FXAA (the player's setting): the edges found on the picture's own pixel grid (where the game's stairs are) and
-//    smoothed along their direction (Timothy Lottes' FXAA, the compact form).
+//    smoothed along their direction (Timothy Lottes' FXAA, the compact form: the engine's, rac/look/glsl.h).
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 layout(set = 0, binding = 0) uniform sampler2D picture;
 
@@ -18,27 +19,8 @@ vec2 in_pic(vec2 p) { return vec2(p.x, min(p.y, pc.rows.y)); }
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 out_color;
 
-const vec3 kLuma = vec3(0.299, 0.587, 0.114);
-
-vec3 fxaa(vec2 p, vec2 texel) {
-    const float kSpanMax = 8.0, kReduceMul = 1.0 / 8.0, kReduceMin = 1.0 / 128.0;
-    vec3 nw = texture(picture, in_pic(p + vec2(-1.0, -1.0) * texel)).rgb;
-    vec3 ne = texture(picture, in_pic(p + vec2(1.0, -1.0) * texel)).rgb;
-    vec3 sw = texture(picture, in_pic(p + vec2(-1.0, 1.0) * texel)).rgb;
-    vec3 se = texture(picture, in_pic(p + vec2(1.0, 1.0) * texel)).rgb;
-    vec3 m = texture(picture, in_pic(p)).rgb;
-    float l_nw = dot(nw, kLuma), l_ne = dot(ne, kLuma), l_sw = dot(sw, kLuma), l_se = dot(se, kLuma), l_m = dot(m, kLuma);
-    float l_min = min(l_m, min(min(l_nw, l_ne), min(l_sw, l_se)));
-    float l_max = max(l_m, max(max(l_nw, l_ne), max(l_sw, l_se)));
-    vec2 dir = vec2(-((l_nw + l_ne) - (l_sw + l_se)), (l_nw + l_sw) - (l_ne + l_se));
-    float reduce = max((l_nw + l_ne + l_sw + l_se) * (0.25 * kReduceMul), kReduceMin);
-    float rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
-    dir = clamp(dir * rcp_min, vec2(-kSpanMax), vec2(kSpanMax)) * texel;
-    vec3 a = 0.5 * (texture(picture, in_pic(p + dir * (1.0 / 3.0 - 0.5))).rgb + texture(picture, in_pic(p + dir * (2.0 / 3.0 - 0.5))).rgb);
-    vec3 b = a * 0.5 + 0.25 * (texture(picture, in_pic(p + dir * -0.5)).rgb + texture(picture, in_pic(p + dir * 0.5)).rgb);
-    float l_b = dot(b, kLuma);
-    return (l_b < l_min || l_b > l_max) ? a : b;
-}
+#define RAC_LOOK_FXAA_TEX(p) texture(picture, in_pic(p)).rgb
+#include "rac_look/kFxaaBody.glsl"
 
 void main() {
     vec2 texel = pc.aa.zw;
@@ -55,7 +37,7 @@ void main() {
             }
         c /= float(n * n);
     } else if (pc.aa.x > 0.5) {
-        c = fxaa(uv, texel);
+        c = rac_look_fxaa(uv, texel);
     } else {
         c = texture(picture, in_pic(uv)).rgb;
     }
