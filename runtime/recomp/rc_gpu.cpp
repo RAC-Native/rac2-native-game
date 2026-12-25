@@ -391,6 +391,11 @@ public:
             p = gs::Primitive{};  // (its texture and record too)
             std::vector<uint8_t>().swap(bytes);
         }
+        void drop() {  // (its textures, its record)
+            p.tex.reset();
+            for (auto& t : p.mip_tex) t.reset();
+            p.record.reset();
+        }
     };
     using Batch = DrawBatches<Item>::Batch;
     void start() { t_ = std::thread([this] { run(); }); }
@@ -427,6 +432,7 @@ public:
         if (cur_ == nullptr || cur_->n == 0) return;
         Batch* b = cur_;
         cur_ = nullptr;
+        batches_.handed(*b);
         {
             std::unique_lock<std::mutex> lock(m_);
             if (queue_.size() >= 64) {
@@ -558,7 +564,7 @@ void DrawStage::run() {
                 }
                 // (nothing let go here: the instances' records are not freed on this thread from the GS stage's heap -- a quarter of
                 // this thread's samples on level 1, the heap's lock between the two --, a TieDraw given back by tie_keep, a TfragDraw
-                // where the GS stage fills this item again, it.p = ...; nor the textures' counts taken down here that the GS stage took
+                // where the GS stage fills this item again, it.p = ..., or hands its batch on without filling it (DrawBatches); nor the textures' counts taken down here that the GS stage took
                 // up -- the same count's cache line between the two threads, 16 % of this one on level 1 --: the GS stage's it.p = ...
                 // too)
                 break;
@@ -795,6 +801,7 @@ void upload_bytes_handed() {
     }
     DrawStage::Item& it = g_gs_thread.draw_.next_item();
     it.kind = DrawStage::kUpload;
+    it.drop();
     std::memcpy(it.a, u.a, sizeof u.a);
     it.bytes_lo = u.lo;
     const size_t before = it.storage();
@@ -1838,6 +1845,14 @@ void tie_keep(TieDrawPtr&& d) {
 // (RAC2_MEM_STATS, the GS stage's thread) the images the primitives sampled that something still holds: the replica's caches (32 M texels
 // by content, 32 M by TEX0, most of them the same images), the items above, the core
 std::unordered_map<const gs::TexImage*, std::weak_ptr<const gs::TexImage>> g_mem_images;
+// (RAC2_MEM_STATS) a tfrag's record as its primitives hold it, counted: 5.5 KB each
+std::atomic<size_t> g_tfrags_held{0};
+struct TfragDrawCounted : mrp::TfragDraw {
+    TfragDrawCounted() { g_tfrags_held.fetch_add(1, std::memory_order_relaxed); }
+    ~TfragDrawCounted() { g_tfrags_held.fetch_sub(1, std::memory_order_relaxed); }
+    TfragDrawCounted(const TfragDrawCounted&) = delete;
+    TfragDrawCounted& operator=(const TfragDrawCounted&) = delete;
+};
 void mem_note_images(const gs::Primitive& p) {
     const auto note = [](const std::shared_ptr<const gs::TexImage>& t) {
         if (t == nullptr) return;
@@ -1863,6 +1878,7 @@ void mem_tell_gs_stage() {
     size_t kept = 0;
     for (const TieKept& k : g_tie_kept) kept += sizeof(mrp::TieDraw) + mem_of(k.d->col) + mem_of(k.d->mv) + mem_of(k.d->batch) + mem_of(k.d->group_q);
     mem_stats_tell("the records waiting for the drawing", g_tie_kept.size(), kept);
+    mem_stats_tell("the tfrags' records, drawn or not, still held", g_tfrags_held.load(), g_tfrags_held.load() * sizeof(TfragDrawCounted));
 }
 
 // (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
@@ -1920,7 +1936,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kTfrag) {  // (its packets made from the record, then as the VU1's kicks)
         if (mrp::g_tfrag_gpu && gs.tie_ok()) {  // (the MRP's frame: its groups as primitives of type 10, their vertices the GPU's)
             static uint64_t serial = 0;
-            auto in = std::make_shared<mrp::TfragDraw>();
+            auto in = std::make_shared<TfragDrawCounted>();
             uint32_t head[4];
             std::memcpy(head, d, 16);
             in->r.start = head[0];
@@ -2117,6 +2133,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kVsync;
+            it.drop();
             it.a[0] = menu_scene_take();
             it.crtc = c;
             g_gs_thread.draw_.flush();
@@ -3134,6 +3151,7 @@ void gpu_install() {
             g_store_drawn.store(true, std::memory_order_release);
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kStore;
+            it.drop();
             it.a[0] = bp, it.a[1] = bw, it.a[2] = psm;
             g_gs_thread.draw_.flush();
             xfer_wait_idle();
