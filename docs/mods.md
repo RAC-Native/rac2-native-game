@@ -1,8 +1,8 @@
 # Mods (in preparation)
 
 A mod changes what the game reads from your disc, without changing the disc. Each mod is a folder in `mods/`; the setup prepares it
-(`./setup.sh --mods` does only that), and the main menu's **Options > Mods** turns it on or off from the next start. No real mod was tried with
-the game yet, and only two things can be changed ([What is left](#what-is-left)), so mods are not offered to players. **With no mod, or with `RAC2_MODS=0`, the game reads exactly what it read before.**
+(`./setup.sh --mods` does only that), and the main menu's **Options > Mods** turns it on or off from the next start. One mod was tried with
+the game (the example below), and only two things can be changed ([What is left](#what-is-left)), so mods are not offered to players. **With no mod, or with `RAC2_MODS=0`, the game reads exactly what it read before.**
 
 The list, the choices, the cooking and the rules are the engine's, the same in every game: `engine/docs/mods-menu.md`.
 
@@ -41,4 +41,5 @@ with `RAC2_HEADLESS` reads none, and `RAC2_MODS_FILE=<file>` gives it some. The 
 ## What is left
 
 - The levels as a source to edit: the engine's `rac3_gameplay.py` reads the third game's gameplay file, this game's needs its own.
-- A run with the game and a real mod: only the made-up tests ran, and nobody has looked at the page's picture.
+- A look at the page itself. The example, every tie picture of level 1 recoloured, was seen in the game on Windows: on, off, and with
+  `RAC2_MODS=0` (2026-12-25).
