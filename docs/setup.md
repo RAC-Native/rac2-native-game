@@ -8,7 +8,8 @@ From a fresh clone and your own disc image to the game, with one command: **`./s
 3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`), with the functions the
    levels repeat written once (`engine/tools/codegen/fold_images.py`: 52 MB of source for 719);
 4. builds the game (`build/rac2-native`);
-5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`);
+5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`), then prepares the
+   [mods](mods.md) in `mods/`, if there are any (one that fails does not stop the setup);
 6. offers to start the game.
 
 It can be run again at any time (after a `git pull`, say): the build only recompiles what changed, and the code is
@@ -67,6 +68,7 @@ job per core, but no more than one per GB of free memory (the generated code's l
 | `--force` | translate the game's code again, even if it is up to date |
 | `-j N` | parallel jobs (the recompiler and the build) |
 | `--no-build` | skip the build |
+| `--mods` | only prepare the mods in `mods/` for the game already built ([Mods](mods.md)) |
 | `--play` / `--no-play` | start the game at the end without asking / do not offer to |
 | `--check` | change nothing: print what a setup would redo now; exit status 10 when that is something |
 | `--update` | update to the latest version, then set it up (below) |

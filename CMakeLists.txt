@@ -70,7 +70,7 @@ set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_ENGINE_VERSION 0.1.28)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look games kept ps2_card progress crash)  # (progress: the launcher's progress.json, src/host/progress.cpp; ps2_card: the saves to and from PS2 memory cards, src/host/main.cpp; kept: the settings kept with each saved game, engine docs/kept-settings.md; games: where the other games' saves are, runtime/recomp/rc_mc.cpp; ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look games kept ps2_card progress crash content mods)  # (content, mods: the player's mods, runtime/kernel/mods.cpp, docs/mods.md) (progress: the launcher's progress.json, src/host/progress.cpp; ps2_card: the saves to and from PS2 memory cards, src/host/main.cpp; kept: the settings kept with each saved game, engine docs/kept-settings.md; games: where the other games' saves are, runtime/recomp/rc_mc.cpp; ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
 if(RAC2_DEVTOOLS)
     list(APPEND RAC_GAME_MODULES profiler_view)  # (the debug tools' Profiler tab: rac::prof::view, docs/profiler.md)
 endif()
@@ -166,6 +166,7 @@ target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
     runtime/mem_stats.cpp
     runtime/kernel/disc.cpp
+    runtime/kernel/mods.cpp
     runtime/kernel/languages.cpp
     runtime/kernel/corrected_texts.cpp
     runtime/kernel/bootstrap.cpp
@@ -193,6 +194,7 @@ add_library(rac2_runtime STATIC
 )
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(rac2_runtime PUBLIC rac2_platform rac::ps2 rac2_profiler rac2_formats glm_headers sse2neon_headers rac::sound)
+target_link_libraries(rac2_runtime PRIVATE rac::mods)  # (runtime/kernel/mods.cpp)
 
 # ---- the tools of the setup: identify and extract the disc ----
 add_executable(rac2-extract src/setup/extract_main.cpp)
@@ -215,6 +217,17 @@ target_link_libraries(rac2-corrected-texts-tests PRIVATE rac2_runtime)
 # (the player's discs: what Corrected Texts takes from them)
 add_executable(rac2-corrected-texts-check EXCLUDE_FROM_ALL tools/test/corrected_texts_check.cpp)
 target_link_libraries(rac2-corrected-texts-check PRIVATE rac2_runtime rac2_formats)
+
+add_executable(rac2-mods-test EXCLUDE_FROM_ALL tests/runtime/mods_test.cpp)  # (docs/mods.md)
+target_link_libraries(rac2-mods-test PRIVATE rac2_runtime rac::mods)
+
+# ---- the mods' cooker (docs/mods.md) ----
+add_executable(rac2-modcook src/setup/mod_cook.cpp)
+target_include_directories(rac2-modcook PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(rac2-modcook PRIVATE rac::mods)
+if(WIN32)  # (the UTF-8 manifest: a mods folder with any characters in its path opens)
+    target_sources(rac2-modcook PRIVATE src/platform/win32/rac2-native.rc)
+endif()
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
@@ -410,6 +423,8 @@ target_link_libraries(rac2-bug-fix-tests PRIVATE rac2_recomp)
 
 add_executable(rac2-rc1-saves-tests tests/runtime/rc1_saves_tests.cpp)  # (Ratchet & Clank 1's saves on the card)
 target_link_libraries(rac2-rc1-saves-tests PRIVATE rac2_recomp)
+add_executable(rac2-mods-menu-test EXCLUDE_FROM_ALL tests/runtime/mods_menu_test.cpp src/host/mods_menu.cpp)  # (docs/mods.md)
+target_link_libraries(rac2-mods-menu-test PRIVATE rac2_recomp rac2_runtime rac::mods)
 
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
@@ -463,9 +478,9 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/sun_look.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/sun_look.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp src/host/mods_menu.cpp)
     target_include_directories(rac2_game PUBLIC src)
-    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control PRIVATE rac::math rac::collision rac::moby rac::anim rac::progress rac::crash)
+    target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control PRIVATE rac::math rac::collision rac::moby rac::anim rac::progress rac::crash rac::mods)
     if(EXISTS "${RAC2_GEN_DIR}/fold/select.cpp")  # (the levels' functions folded: engine/tools/codegen/fold_images.py)
         target_compile_definitions(rac2_game PRIVATE RAC2_FOLDED=1)
     endif()

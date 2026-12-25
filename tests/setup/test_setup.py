@@ -75,6 +75,41 @@ class Logs(TempFolder):
             self.assertFalse(setup.run_logged([sys.executable, "-c", "raise SystemExit(1)", "日本"], log))
 
 
+class Mods(TempFolder):
+    """--mods and the setup's last step: a stand-in for rac2-modcook."""
+
+    def setUp(self):
+        super().setUp()
+        self.use(self.dir)
+        self.patch(WINDOWS=False)
+
+    def cook(self, code=0):
+        with quiet() as out, mock.patch.object(setup.subprocess, "run") as run:
+            run.return_value.returncode = code
+            done = setup.cook_mods()
+        return done, run.call_args, out.getvalue()
+
+    def test_no_mods(self):
+        self.assertEqual(self.cook(), (True, None, ""))
+        (self.dir / "mods").mkdir()
+        self.assertEqual(self.cook(), (True, None, ""))
+
+    def test_cooked(self):
+        (self.dir / "mods/one").mkdir(parents=True)
+        done, call, out = self.cook()
+        self.assertEqual((done, call), (False, None))  # (not built)
+        self.assertIn("rac2-modcook was not built", out)
+        (self.dir / "build").mkdir()
+        (self.dir / "build/rac2-modcook").touch()
+        done, call, _ = self.cook()
+        self.assertTrue(done)
+        self.assertEqual(call.args[0], [str(self.dir / p) for p in
+                                        ("build/rac2-modcook", "mods", "assets/generated/mods", "assets", "engine/tools")])
+        done, _, out = self.cook(1)
+        self.assertFalse(done)
+        self.assertIn("plays without those", out)
+
+
 class Build(TempFolder):
     """build(), on a small CMake project with a library fetched as the game's are."""
 
