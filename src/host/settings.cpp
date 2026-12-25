@@ -108,6 +108,7 @@ void Settings::load() {
         else if (std::strcmp(line, "focus_pause") == 0) focus_pause = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(num(value), 0, 5);
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
+        else if (std::strcmp(line, "earlier_saves") == 0) earlier_saves = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "text_language") == 0) {
             const int l = language_from_code(value);
             for (int i = 0; i < kTextLanguageCount; ++i)
@@ -154,6 +155,7 @@ bool Settings::save() const {
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
+    std::fprintf(f, "earlier_saves=%d\n", earlier_saves);
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);
     std::fprintf(f, "text_language=%s\nvoice_language=%s\n", language_code(text_language_value()), language_code(voice_language_value()));

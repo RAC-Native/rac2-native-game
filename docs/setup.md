@@ -173,6 +173,7 @@ rac1-native's saves by itself in rac1-native's own place (`~/.local/share/rac1-n
 rac1-native's `saves` folder, a copy of a PS2 card's `BASCUS-97199RATCHET` folder) are given with a line in
 `settings.ini`: `rc1_saves=<the folder>` (the folder holding `BASCUS-97199RATCHET`, or the game folder holding
 `saves`; `RAC2_RC1_SAVES` does the same for one run). They are only read, never written.
+`earlier_saves=0` in the same file turns the search off.
 
 ## By hand
 
