@@ -402,6 +402,28 @@ KNOWN_DISCS = {
 SUPPORTED_VERSIONS = {"1.01"}
 
 
+def build_home():
+    """The folder build/ was configured in, "" when it was not."""
+    try:
+        with open(BUILD_DIR / "CMakeCache.txt", encoding="utf-8", errors="replace") as f:
+            return next((l.split("=", 1)[1].strip() for l in f if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    except OSError:
+        return ""
+
+
+def moved_here(path):
+    """A path remembered from before the game's folder was moved or copied: where that file is now, when it was inside."""
+    home = build_home()
+    if not home:
+        return Path(path)
+    try:
+        inside = os.path.relpath(path, home)
+    except ValueError:  # (Windows: another drive)
+        return Path(path)
+    here = ROOT / inside
+    return here if inside.split(os.sep)[0] != os.pardir and here.is_file() else Path(path)
+
+
 def known_iso():
     """The disc image the game already uses (RAC2_ISO, or the path in assets/iso-path.txt), or None."""
     if os.environ.get("RAC2_ISO"):
@@ -410,9 +432,8 @@ def known_iso():
         lines = ISO_PATH_FILE.read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
-    if lines and Path(lines[0].strip()).is_file():
-        return Path(lines[0].strip())
-    return None
+    iso = moved_here(lines[0].strip()) if lines and lines[0].strip() else None
+    return iso if iso is not None and iso.is_file() else None
 
 
 def find_iso(arg):
@@ -488,9 +509,12 @@ def check_data_discs(given, iso):
         DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     else:
         try:
-            kept = [Path(l.strip()) for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+            listed = [l.strip() for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
         except OSError:
-            kept = []
+            listed = []
+        kept = [moved_here(l) for l in listed]
+        if [str(p) for p in kept] != listed:  # (the game reads that list)
+            DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     seen = set()
     for p in kept + sorted(set(iso.parent.glob("*.iso")) | set(iso.parent.glob("*.ISO"))):
         boot = disc_boot(p) if p.is_file() else None
@@ -715,11 +739,7 @@ def forget_moved_build():
     """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it ("The
     current CMakeCache.txt directory is different"): the configurations deleted (the libraries' downloads have their own),
     the next configure makes them again."""
-    try:
-        lines = (BUILD_DIR / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return
-    home = next((l.split("=", 1)[1].strip() for l in lines if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    home = build_home()
     try:
         if not home or os.path.samefile(home, ROOT):
             return
