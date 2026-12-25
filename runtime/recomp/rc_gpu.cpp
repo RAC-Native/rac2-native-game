@@ -2484,7 +2484,7 @@ void ref_init() {
     r.overlay = rc::overlay_name();
     struct sigaction sa {};
     sa.sa_sigaction = ref_fault;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;  // (a stack overflow comes here first, then to the crash report's)
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &r.old_segv);
     sigaction(SIGBUS, &sa, &r.old_bus);

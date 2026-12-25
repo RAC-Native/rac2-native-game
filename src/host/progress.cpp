@@ -3,6 +3,8 @@
 
 #include <runtime/recomp/rc_runtime.h>
 
+#include <rac/crash/crash.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -136,8 +138,14 @@ void progress_enable(const std::string& path) {
 }
 
 void progress_vsync() {
-    if (!g.on) return;
     const char* name = rc::overlay_name();
+    static const char* said = nullptr;
+    if (name != said) {  // (the crash report's level)
+        said = name;
+        rac::crash::set(rac::crash::Field::kState, name != nullptr ? name : "");
+        rac::crash::set_level(name != nullptr && std::strncmp(name, "level", 5) == 0 ? std::atoi(name + 5) : -1);
+    }
+    if (!g.on) return;
     const std::string now = name != nullptr ? name : "";
     if (now != g.overlay) {
         const bool from_front = g.overlay == "front" || g.overlay == "front2";
