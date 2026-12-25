@@ -89,7 +89,7 @@ No is the initial choice. Use the arrow keys or D-pad to select an answer, Enter
 Escape or Triangle to cancel, or click the answer. Single-action notices keep their original prompts.
 
 For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`, `RAC2_ASPECT=1.777778`,
-and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory for card and blocking question images.
+and `RAC2_HUD=0` through `4` (0 4:3, 1 16:9, 2 21:9, 3 Fit Screen, 4 32:9: the numbers of `hud=` in settings.ini). Set `RAC2_DUMP_MENU` to an existing directory for card and blocking question images.
 The cadence follows `RAC2_DUMP_FROM` and `RAC2_DUMP_EVERY`. `RAC2_DUMP_PICTURE` captures GS output, including the extended lists and classic pages. Set both variables to the same directory for the tests. Use `RAC2_POINTER_LOG=1` to trace selected rows and `RAC2_SIM_POINTER`
 for mouse tests. The default keyboard and pad bindings are checked in `rac2-controls-tests`.
 

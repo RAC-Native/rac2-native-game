@@ -23,7 +23,7 @@ const char* const kOnOff[] = {"Off", "On"};
 const char* const kVibrations[] = {"Off", "Low", "High"};
 const char* const kAspects[] = {"4:3 Original", "16:9", "Fill Screen"};
 const char* const kFits[] = {"Black Bars", "Stretch"};
-const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
+const char* const kHuds[] = {"4:3", "16:9", "21:9", "32:9", "Fit Screen"};
 const char* const kDisplays[] = {"Window", "Fullscreen"};
 #ifdef __linux__
 const char* const kVideoDriverNames[] = {"Automatic", "Wayland", "X11"};
@@ -105,7 +105,7 @@ const Option kDisplay[] = {
     {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
-    {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
+    {"HUD", &Settings::hud, 0, 4, kHuds, nullptr},
     {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
@@ -151,6 +151,12 @@ constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvan
 constexpr const char* kLanguageNote = "Note";  // (drawn "Note: <value>")
 constexpr const char* kLanguageNoteText = "Text changes when a level or save loads";
 bool voice_offered(int v) { return v == 0 || voice_available(Settings::kVoiceLanguages[v]); }
+// a value a row steps to: the voices with their disc, the HUD's widths narrower than the picture; the others all
+bool offered(const Lists& l, const Option& o, int v) {
+    if (o.field == &Settings::voice_language) return voice_offered(v);
+    if (o.field == &Settings::hud) return l.aspect <= 0.0f || Settings::hud_supported(v, l.aspect);
+    return true;
+}
 
 int option_hi(const Option& o, const Lists& l) {
     if (o.field == &Settings::monitor) return o.lo + std::max(static_cast<int>(l.monitors.size()), 1) - 1;
@@ -185,15 +191,15 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
     int& v = s.*o->field;
     const int hi = option_hi(*o, lists);
     int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
-    if (o->field == &Settings::voice_language)  // (past the voices without their disc; none left that way: as it was)
-        while (!voice_offered(n)) {
-            const int m = dir == 0 ? (n >= hi ? o->lo : n + 1) : std::clamp(n + dir, o->lo, hi);
-            if (m == n) {
-                n = v;
-                break;
-            }
-            n = m;
+    // (past the values not offered; none left that way: as it was)
+    while (!offered(lists, *o, n)) {
+        const int m = dir == 0 ? (n >= hi ? o->lo : n + 1) : std::clamp(n + dir, o->lo, hi);
+        if (m == n) {
+            n = v;
+            break;
         }
+        n = m;
+    }
     const bool changed = n != v;
     v = n;
     if (changed && o->field == &Settings::gpu) {  // (the device kept by its name and UUID; Automatic: both empty)
@@ -304,8 +310,9 @@ int GraphicsMenu::count_fn(void* self) {
     return page_rows(m->shown_, P);
 }
 
-bool GraphicsMenu::sync(std::vector<std::string> monitors) {
+bool GraphicsMenu::sync(std::vector<std::string> monitors, float picture_aspect) {
     std::lock_guard<std::mutex> lock(m_);
+    lists_.aspect = picture_aspect;
     bool changed = false;
     for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();
