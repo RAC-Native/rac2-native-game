@@ -15,6 +15,12 @@ The pause menu's Options list has a Language page after Graphics: **Text** and *
 Voice offers only the languages it has a disc for: English always, French .. Italian with the European disc, Japanese
 with the Japanese one (the setup's `--data-disc`, below). "Same as Text" with no disc for the text's language speaks English.
 
+**The first start of a new install** takes Text from the system's language when it is one of the five, else English (as rac1-native
+and rac3-native; `Settings::first_start`, `platform::system_language`: `LC_ALL`, `LC_MESSAGES` or `LANG` on Linux and macOS, the user's
+locale on Windows), and writes settings.ini at once. Voice stays "Same as Text". A new install has neither settings.ini nor
+controls.txt, so a player from before who never changed an option keeps English. A test's run (`--frames`, `rac2-boot`) never takes it.
+Checked by `rac2-settings-tests` (Linux).
+
 Kept in settings.ini as `text_language=en|fr|de|es|it` and `voice_language=same|en|fr|de|es|it|ja`. For one run (also
 `rac2-boot`): `RAC2_TEXT_LANGUAGE` and `RAC2_VOICE_LANGUAGE`, the same names; they win over the page.
 

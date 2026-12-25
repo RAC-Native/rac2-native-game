@@ -33,12 +33,13 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
 | Audio and Language | Music, effects, Mono/Stereo, text, voice, [corrected texts](languages.md#corrected-texts) (off; with the European disc), subtitles |
-| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
+| Gameplay | Cutscenes, intro movies, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
 strength control. A save with the motors disabled reads Off and the next increase starts at Low.
 Merely visiting the page never writes a setting. The two language choices retain their existing timing.
-Text applies on load. The audio levels and subtitle switch use the game's settings block.
+Text applies on load, and a new install starts it in the system's language ([Languages](languages.md)).
+The audio levels and subtitle switch use the game's settings block.
 
 Style tabs come from `src/host/controls_menu.cpp`. The current order is Modern, Third Person and
 Lock-Strafe. From the default Third Person use L1 for Modern or R1 for Lock-Strafe. Lock-On in Buttons

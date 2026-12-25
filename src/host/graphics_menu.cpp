@@ -140,10 +140,12 @@ const Option kLanguage[] = {
 int language_count() { return static_cast<int>(std::size(kLanguage)) - (corrected_texts_available() ? 0 : 1); }
 // Gameplay: how the game plays (rac1-native's Advanced page)
 const char* const kSkips[] = {"Original", "Always"};
+const char* const kIntros[] = {"Original", "Skip"};
 const char* const kFades[] = {"Original", "Fast"};
 const char* const kRings[] = {"1", "3"};
 const Option kAdvanced[] = {
     {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
+    {"Intro Movies", &Settings::skip_intro, 0, 1, kIntros, nullptr},
     {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},

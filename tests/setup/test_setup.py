@@ -114,5 +114,18 @@ class Build(TempFolder):
         self.assertEqual((new / "build/gen/images.cpp").read_text(), "kept")
 
 
+class DiscQuestion(unittest.TestCase):
+    def test_no_one_to_answer(self):
+        """Windows takes NUL for a terminal: the question is asked and ends at once."""
+        out = io.StringIO()
+        with mock.patch.object(setup, "known_iso", return_value=None), \
+                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)), \
+                mock.patch("builtins.input", side_effect=EOFError), contextlib.redirect_stdout(out), \
+                self.assertRaises(SystemExit) as e:
+            setup.find_iso(None)
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("--iso", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main(warnings="ignore")

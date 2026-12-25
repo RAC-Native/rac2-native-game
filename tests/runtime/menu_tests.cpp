@@ -4,6 +4,8 @@
 #include <runtime/recomp/rc_menu_content.h>
 #include <runtime/recomp/rc_menu_paint.h>
 #include <runtime/recomp/rc_font.h>
+#include <runtime/recomp/rc_intro.h>
+#include <runtime/recomp/rc_pad.h>
 
 #include <cstdio>
 
@@ -231,6 +233,21 @@ int main() {
     };
     check(top(*original.tex, 0) - top(*original.tex, 6) == 2 * 6, "Shaded g baseline drift");
     check(top(*heavy.tex, 0) - top(*heavy.tex, 6) == 3 * 6, "Heavy g baseline drift");
+    {  // Intro Movies: Skip: the front end's own movies only
+        IntroMovies m;
+        check(m.own("front") && !m.own("level00"), "The movies before the first vsync");
+        m.vsync(nullptr, kPadCross);
+        m.vsync("front", kPadCross);  // (held since before the front end)
+        m.vsync("front", kPadCross);
+        m.vsync("front", 0);
+        check(m.own("front"), "A button held as the front end loads took for a press");
+        m.vsync("front", kPadCross);
+        m.vsync("front", 0);
+        check(!m.own("front"), "New Game's movie skipped");
+        m.vsync("level01", 0);
+        m.vsync("front", 0);
+        check(m.own("front"), "Back to the title: its movies are its own again");
+    }
     if (!failed) std::puts("Menu packet tests passed");
     return failed != 0;
 }
