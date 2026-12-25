@@ -139,11 +139,13 @@ constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLangu
 const char* const kSkips[] = {"Original", "Always"};
 const char* const kFades[] = {"Original", "Fast"};
 const char* const kRings[] = {"1", "3"};
+const char* const kTaps[] = {"Off", "2", "3"};
 const Option kAdvanced[] = {
     {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
     {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
+    {"Tap Triangle", &Settings::quick_tap, 0, 2, kTaps, nullptr},
     {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);

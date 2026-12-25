@@ -5,6 +5,7 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "game/hero/weapon_step.h"
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
@@ -58,6 +59,7 @@ int main(int argc, char** argv) {
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
     if (const char* v = std::getenv("RAC2_VENDOR_BUY_ALL")) rac2::rc::set_vendor_buy_all(v[0] == '1');
     if (const char* v = std::getenv("RAC2_QUICK_RINGS")) rac2::rc::set_quick_rings(v[0] == '3');
+    if (const char* v = std::getenv("RAC2_QUICK_TAP")) rac2::game::quick_tap_set(std::atoi(v));  // (2, 3)
     if (const char* v = std::getenv("RAC2_FAST_FADES")) rac2::rc::set_fast_fades(v[0] == '1');
     if (const char* v = std::getenv("RAC2_SKIP_CUTSCENES")) rac2::rc::set_skip_scenes(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FOV")) rac2::rc::set_view_fov(static_cast<float>(std::atof(v)) / 100.0f);  // (percent)

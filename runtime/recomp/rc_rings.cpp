@@ -43,6 +43,7 @@ uint32_t g_ring = 0;        // the one the quick select last showed
 uint32_t g_table_ring = 0;  // the one the table holds
 uint32_t g_table = 0, g_versions = 0, g_rows = 0;
 uint64_t g_open = 0;        // the vsync the quick select was last open at
+uint32_t g_chosen = 0;      // its place chosen then, past the last one when none is
 bool g_was_open = false;
 uint16_t g_kept = 0, g_before = 0;  // the shoulder buttons kept from the game until let go; the pad a vsync before
 int g_step = 0;             // asked for by them
@@ -113,6 +114,11 @@ void set_quick_rings(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
 uint32_t quick_item(uint32_t place) { return item(shown(), place % kPlaces); }
 
+bool quick_open(bool& chosen) {
+    chosen = g_chosen < kPlaces;
+    return g_open != 0 && kernel_vsyncs() - g_open <= 4;  // (a slow frame's vsyncs)
+}
+
 // the table filled from ring 1 (t1 the items' versions, t2 their table, a1 past the table's last row)
 void rings_fill_out(Ctx& c) {
     g_table = W(c, 5) - kPlaces * kRow;
@@ -131,9 +137,10 @@ bool rings_commit_in(Ctx&) {
 
 // the quick select's update (a0 its element)
 void rings_update_in(Ctx& c, uint32_t sound_fn) {
+    g_open = kernel_vsyncs();
+    g_chosen = rd<uint32_t>(W(c, 4) + kPlace);
     if (!g_on.load(std::memory_order_relaxed)) return;
     g_was_open = (rd<uint32_t>(kPadHeld) & kPadTriangle) != 0;
-    g_open = kernel_vsyncs();
     const int step = g_step;
     g_step = 0;
     if (step == 0 || !g_was_open) return;

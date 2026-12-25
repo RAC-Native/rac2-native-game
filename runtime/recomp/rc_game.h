@@ -29,6 +29,7 @@ void set_vendor_buy_all(bool on);
 // save's file, as the game reads and writes it
 void set_quick_rings(bool on);
 uint32_t quick_item(uint32_t place);
+bool quick_open(bool& chosen);  // (the game's thread) the quick select is open, or was a few vsyncs ago; a place chosen on it
 void rings_load(const std::string& save);
 void rings_store(const std::string& save);
 // How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
