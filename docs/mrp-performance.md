@@ -2276,7 +2276,18 @@ driver's. Named: 160 MB of decoded textures, 22 of the rest. Not named: some 160
 | the replica's list of TEX0s | some 150 bytes each, without a limit; the ring of slots makes ever new ones | 65,536 with the next engine (rac-engine docs/gs.md 16) |
 | the replica's decodes, gs_core's tables by a decode's id | the same texture once for each slot it was loaded into: 128 MB and more; the tables some 20 MB | with a later engine one for each texture, wherever it is loaded |
 
-How much each of them held there is worked out from the code, not measured. `RAC2_MEM_STATS` now has a line for the tfrags' records.
+How much each of them held there was worked out from the code, not measured.
+
+**Measured again with the first and the third (2026-12-25, engine fa03400, the same route).** 909 MB at sixteen minutes instead of 1,005,
+less and less fast. The decoded textures fell from 164 to 91 MB, the tfrags' records are 0.3 MB. What has no name is the same as before,
+464 MB (246 at two minutes), so the slots were not what grew there, nor the tables by a decode's id: their numbers halved and it did not
+move. Two tools for the next run:
+
+- `RAC2_MEM_STATS` says of the decoded textures how many have the texels of another, how many its colours with another alpha, how many are
+  mip levels made up, and how many were not drawn since the line before.
+- `tools/profile/heap_sites.cpp`, preloaded, samples every malloc of the process, the driver's too, and writes what is held by call stack;
+  `heap_sites_report.py` sorts the call stacks by how much they grew between two snapshots. Its first lines say how to use it. Not in a run
+  that measures frame times.
 
 **Why the templates stay.** Raw pointers to them are in the walks' tables (the game's thread), in the VU1 stage's, in the records on
 their way to the drawing, and gs_core goes by their addresses (`tie_refs_`, `tie_bases_`): one freed and another made at its place

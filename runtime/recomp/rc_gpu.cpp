@@ -54,6 +54,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #if defined(__linux__) || defined(__APPLE__)
 #include <pthread.h>
@@ -1843,8 +1844,15 @@ void tie_keep(TieDrawPtr&& d) {
 }
 
 // (RAC2_MEM_STATS, the GS stage's thread) the images the primitives sampled that something still holds: the replica's caches (32 M texels
-// by content, 32 M by TEX0, most of them the same images), the items above, the core
-std::unordered_map<const gs::TexImage*, std::weak_ptr<const gs::TexImage>> g_mem_images;
+// by content, 32 M by TEX0, most of them the same images), the items above, the core. Which of them are the same picture again, and
+// which were drawn since the line before, say whether a cache holds copies or what is not needed any more
+struct MemImage {
+    std::weak_ptr<const gs::TexImage> img;
+    uint64_t texels = 0, colours = 0;  // hashes: of its size and texels, and of those without the alpha
+    uint32_t drawn = 0;                // (g_mem_round at its last use)
+};
+std::unordered_map<const gs::TexImage*, MemImage> g_mem_images;
+uint32_t g_mem_round = 1;
 // (RAC2_MEM_STATS) a tfrag's record as its primitives hold it, counted: 5.5 KB each
 std::atomic<size_t> g_tfrags_held{0};
 struct TfragDrawCounted : mrp::TfragDraw {
@@ -1856,23 +1864,46 @@ struct TfragDrawCounted : mrp::TfragDraw {
 void mem_note_images(const gs::Primitive& p) {
     const auto note = [](const std::shared_ptr<const gs::TexImage>& t) {
         if (t == nullptr) return;
-        std::weak_ptr<const gs::TexImage>& w = g_mem_images[t.get()];
-        if (w.expired()) w = t;
+        MemImage& m = g_mem_images[t.get()];
+        m.drawn = g_mem_round;
+        if (!m.img.expired()) return;
+        m.img = t;
+        m.texels = m.colours = static_cast<uint64_t>(t->w) << 32 | static_cast<uint32_t>(t->h);
+        for (const uint32_t c : t->px) {
+            m.texels = (m.texels ^ c) * 0x9e3779b97f4a7c15ull, m.texels ^= m.texels >> 29;
+            m.colours = (m.colours ^ (c & 0xffffff)) * 0x9e3779b97f4a7c15ull, m.colours ^= m.colours >> 29;
+        }
     };
     note(p.tex);
     for (const auto& t : p.mip_tex) note(t);
 }
 void mem_tell_gs_stage() {
-    size_t bytes = 0;
+    struct Sum {
+        size_t n = 0, bytes = 0;
+        void add(size_t b) { ++n, bytes += b; }
+    } all, copies, alphas, absent, idle;
+    std::unordered_set<uint64_t> texels, colours;
     for (auto i = g_mem_images.begin(); i != g_mem_images.end();) {
-        if (const auto t = i->second.lock()) {
-            bytes += sizeof(gs::TexImage) + mem_of(t->px);
-            ++i;
-        } else {
+        const auto t = i->second.img.lock();
+        if (t == nullptr) {
             i = g_mem_images.erase(i);
+            continue;
         }
+        const MemImage& m = i->second;
+        const size_t b = sizeof(gs::TexImage) + mem_of(t->px);
+        all.add(b);
+        if (!texels.insert(m.texels).second) copies.add(b);
+        else if (!colours.insert(m.colours).second) alphas.add(b);
+        if (t->absent) absent.add(b);
+        if (m.drawn != g_mem_round) idle.add(b);
+        ++i;
     }
-    mem_stats_tell("textures decoded by the replica, still held", g_mem_images.size(), bytes);
+    ++g_mem_round;
+    mem_stats_tell("textures decoded by the replica, still held", all.n, all.bytes);
+    mem_stats_part("textures decoded by the replica, still held: the same texels as another", copies.n, copies.bytes);
+    mem_stats_part("textures decoded by the replica, still held: the same colours as another, the alpha not", alphas.n, alphas.bytes);
+    mem_stats_part("textures decoded by the replica, still held: mip levels the game did not load, made up", absent.n, absent.bytes);
+    mem_stats_part("textures decoded by the replica, still held: not drawn since the line before", idle.n, idle.bytes);
     g_gs_thread.draw_.tell();
     tie_draw_pool().tell("the world's records to be used again");
     size_t kept = 0;
