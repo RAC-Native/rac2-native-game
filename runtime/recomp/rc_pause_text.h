@@ -116,6 +116,7 @@ constexpr Words labels[] = {
     {"Tap Triangle", "Appui Triangle", "Dreieck kurz", "Toque Triángulo", "Tocco Triangolo"},
     {"Fireboots", "Bottes de feu", "Feuerstiefel", "Botas de fuego", "Stivali di fuoco"},
     {"LaserMines", "Mines laser", "Laserminen", "Minas láser", "Mine laser"},
+    {"Recovered", "Récupérées", "Wiederentdeckt", "Recuperadas", "Recuperate"},
     {"Pause on Focus Loss", "Pause si inactif", "Pause ohne Fokus", "Pausa sin foco", "Pausa senza focus"},
     {"Fix: Museum Exit", "Correctif : sortie du musée", "Fix: Museumsausgang", "Arreglo: salida del museo", "Fix: uscita dal museo"},
     {"Fix: Sinking Objects", "Correctif : objets flottants", "Fix: sinkende Objekte", "Arreglo: objetos flotantes", "Fix: oggetti sospesi"},

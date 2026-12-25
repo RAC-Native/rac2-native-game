@@ -3,6 +3,7 @@
 // page show and choose from is the table the game fills from them, and here that table is filled with the ring shown. The hooks
 // are tools/recomp/fixes.py's `_rings`. Rings 2 and 3 are kept beside each save (rings_load / rings_store, rc_mc.cpp).
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_recovered.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_ops.h>
@@ -56,16 +57,16 @@ bool trace() {
 uint32_t shown() { return g_on.load(std::memory_order_relaxed) ? g_ring : 0; }
 uint32_t g_extra = 0;       // (set_quick_extra)
 uint32_t own_item(uint32_t ring, uint32_t place) { return ring == 0 ? rd<uint32_t>(kItems + place * 4) : g_more[ring - 1][place]; }
-// with the extra one, at the first empty place
+Placements g_places;
+uint32_t (*g_ammo)() = nullptr;
+void (*g_save_copy)(uint32_t, uint32_t, uint32_t) = nullptr;
+
 uint32_t item(uint32_t ring, uint32_t place) {
-    const uint32_t w = own_item(ring, place);
-    if (w != 0 || g_extra == 0) return w;
-    for (uint32_t i = 0; i < place; ++i)
-        if (own_item(ring, i) == 0) return 0;
-    return g_extra;
+    if (g_extra && g_places.visible(ring, [ring](unsigned i) { return own_item(ring, i); }) == place) return g_extra;
+    return own_item(ring, place);
 }
 void set_item(uint32_t ring, uint32_t place, uint32_t w) {
-    if (w == g_extra) w = 0;
+    if (g_extra && w == g_extra) return;
     if (ring == 0) wr<uint32_t>(kItems + place * 4, w);
     else g_more[ring - 1][place] = w < kMostItems ? w : 0;
 }
@@ -80,7 +81,12 @@ void fill() {
 }
 void commit() {
     if (g_table == 0) return;
-    for (uint32_t i = 0; i < kPlaces; ++i) set_item(g_table_ring, i, rd<uint32_t>(g_table + i * kRow + kRowItem));
+    for (uint32_t i = 0; i < kPlaces; ++i) {
+        const auto w = rd<uint32_t>(g_table + i * kRow + kRowItem);
+        if (g_extra && w == g_extra) continue;  // leave what is underneath alone
+        if (g_extra && g_places.place[g_table_ring] == i + 1) g_places.place[g_table_ring] = 0;
+        set_item(g_table_ring, i, w);
+    }
 }
 void turn(int step) {
     g_ring = (g_ring + kRings + static_cast<uint32_t>(step + static_cast<int>(kRings))) % kRings;
@@ -124,11 +130,53 @@ std::filesystem::path beside(const std::filesystem::path& save) {
 void set_quick_rings(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
 uint32_t quick_rows() { return g_rows; }
-void set_quick_extra(uint32_t w) {
+uint32_t recovered_item() { return g_extra; }
+uint32_t recovered_ammo() { return g_ammo ? g_ammo() : 0; }
+
+void set_quick_extra(uint32_t w, uint32_t (*ammo)(), void (*save_copy)(uint32_t, uint32_t, uint32_t)) {
+    g_ammo = ammo;
+    g_save_copy = save_copy;
     if (w == g_extra) return;
-    if (g_table) commit();
     g_extra = w;
+    // The HUD table can be stale during play. Never commit it on an option
+    // change or after switching levels.
     fill();
+}
+
+// After each save field has been copied, before the game's checksum. s0 is
+// the field descriptor and s1 is the copy. Never touch the live inventory.
+void rings_save_copy(Ctx& c) {
+    if (g_save_copy) g_save_copy(rd<uint32_t>(W(c, 16)), W(c, 17), rd<uint32_t>(W(c, 16) + 4));
+}
+
+bool quick_assign(uint32_t slot, uint32_t w) {
+    if (!g_table || slot >= kPlaces || !w || w >= kMostItems) return false;
+    const auto row = g_rows + kItemRow * rd<uint8_t>(g_versions + w);
+    if (w == g_extra) {
+        commit();
+        g_places.place[g_table_ring] = slot + 1;
+        fill();
+    } else {
+        if (!rd<uint8_t>(0x1a7af8 + w) || rd<uint16_t>(row + kItemIcon) == 60030) return false;
+        // Edit the temporary table, just as on the classic page. A duplicate
+        // underneath the extra must also disappear on an ordinary assignment.
+        for (uint32_t i = 0; i < kPlaces; ++i) {
+            const auto at = g_table + i * kRow;
+            const auto current = rd<uint32_t>(at + kRowItem);
+            if (g_extra && current == g_extra && own_item(g_table_ring, i) == w)
+                set_item(g_table_ring, i, 0);
+            if (current != w) continue;
+            wr<uint32_t>(at + kRowItem, 0);
+            wr<uint32_t>(at, rd<uint16_t>(g_rows + kItemRow * rd<uint8_t>(g_versions) + kItemIcon));
+            break;
+        }
+        const auto at = g_table + slot * kRow;
+        wr<uint32_t>(at + kRowItem, w);
+        wr<uint32_t>(at, rd<uint16_t>(row + kItemIcon));
+    }
+    wr<uint32_t>(g_table + slot * kRow + 4, 0);
+    if (trace()) std::fprintf(stderr, "[rings] ring %u, slot %u, item %u\n", g_table_ring + 1, slot, w);
+    return true;
 }
 
 uint32_t quick_item(uint32_t place) { return item(shown(), place % kPlaces); }
@@ -213,6 +261,7 @@ void rings_add_in(Ctx& c) {
 
 void rings_new_game() {
     mc_new_game();
+    g_places = {};
     g_more = {};
     g_ring = 0;
     if (trace()) std::fprintf(stderr, "[rings] a new game's\n");
@@ -258,7 +307,12 @@ PadState rings_pad(const PadState& in) {
     return out;
 }
 
+void recovered_delete(const std::string& save) {
+    Placements{}.store(beside(save).replace_extension(".recovered"));
+}
+
 void rings_load(const std::string& save) {
+    g_places.load(beside(save).replace_extension(".recovered"));
     g_more = {};
     g_ring = 0;
     std::ifstream f(beside(save));
@@ -272,6 +326,7 @@ void rings_load(const std::string& save) {
 }
 
 void rings_store(const std::string& save) {
+    g_places.store(beside(save).replace_extension(".recovered"));
     const std::filesystem::path p = beside(save);
     std::error_code ec;
     if (g_more == decltype(g_more){} && g_ring == 0) {

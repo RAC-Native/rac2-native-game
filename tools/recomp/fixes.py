@@ -898,6 +898,79 @@ def _rings(image, seg_words, log):
         # (the sides' hooks may be there already: the quick select is one of the HUD's elements)
         image.hooks[a] = image.hooks[a] + " " + text if a in image.hooks else text
     log("rings: %s" % ", ".join("%08x" % a for a in at.values()))
+    # Both front ends have a separate, unused copy of the inventory UI.
+    if image.name.startswith("level"):
+        _save_fields(image, seg_words)
+        _weapon_pages(image, words_at["the page"], at["the page"], fns)
+
+
+def _save_fields(image, seg_words):
+    # The field serializer copies the body (s1), advances the descriptor
+    # (s0) by 16, rounds both lengths up to words and checks for a sentinel.
+    # Hook the return from memcpy, before the checksum is computed.
+    sites = []
+    for seg, words in seg_words:
+        for i in range(2, len(words) - 9):
+            if words[i] >> 16 != (35 << 10 | 16 << 5 | 2):  # lw v0, size(s0)
+                continue
+            if (words[i] & 65535 == 4 and words[i - 2] >> 26 == 3 and
+                    words[i + 1] == (9 << 26 | 16 << 21 | 16 << 16 | 16) and
+                    words[i + 4] & 65535 == words[i + 5] & 65535 == 3 and
+                    words[i + 8] >> 26 == 5):
+                sites.append(seg.addr + i * 4)
+    if len(sites) != 1:
+        raise SystemExit("save fields: expected one copy in " + image.name)
+    image.hooks[sites[0]] = "rc::rings_save_copy(c);"
+
+
+def _weapon_pages(image, anchor, page, fns):
+    # The two widgets and the grid painter live in one menu module. Check
+    # their call sites before using offsets from the Quick Select update.
+    words, k = anchor
+
+    def word(pc):
+        return words[k + (pc - 0x4384d0) // 4]
+
+    def relocated(pc):
+        return page + pc - 0x4384d0
+
+    def pair(hi, lo):
+        a, b = word(hi), word(lo)
+        if a >> 26 != 15 or b >> 26 not in (9, 35) or (a >> 16 & 31) != (b >> 21 & 31):
+            raise SystemExit("weapon pages: missing list in " + image.name)
+        return ((a & 65535) << 16) + ((b & 65535) ^ 32768) - 32768
+
+    def hook(pc, call):
+        site = relocated(pc)
+        image.hooks[site] = (image.hooks.get(site, "") + " " + call).strip()
+
+    for site, dest in ((0x438ac4, 0x439300), (0x438ad8, 0x4394a8), (0x438c8c, 0x438dd0),
+                       (0x438c84, 0x438f70), (0x438f40, 0x42fb40), (0x43f55c, 0x43f598),
+                       (0x440784, 0x43fbf0), (0x44078c, 0x43fda0)):
+        if word(site) != (3 << 26 | relocated(dest) >> 2):
+            raise SystemExit("weapon pages: unexpected call in " + image.name)
+
+    if word(0x440684) >> 26 != 3:
+        raise SystemExit("weapon pages: missing held item accessor in " + image.name)
+    data = "{0x%08xu, 0x%08xu, 0x%08xu, %s, %s, 0x%08xu, 0x%08xu, 0x%08xu}" % (
+        page, pair(0x438e94, 0x438eb0), pair(0x439068, 0x439078), fns["sound"], fns["text"],
+        pair(0x438e98, 0x438e9c), pair(0x440680, 0x440688), (word(0x440684) & 0x3ffffff) * 4)
+    # The shell still runs (wheel, animated widgets, streaming). Only one
+    # implementation handles each update and each draw.
+    for pc in (0x439300, 0x4394a8):
+        hook(pc, "if (rc::quick_input(c, %s)) return;" % data)
+    for pc, gadget in ((0x438dd0, "false"), (0x438f70, "true")):
+        hook(pc, "if (rc::quick_grid(c, %s, %s)) return;" % (gadget, data))
+    hook(0x42fdbc, "rc::quick_owned(c);")
+    hook(0x438c94, "rc::quick_cursor(c, true);")
+    hook(0x438c9c, "rc::quick_cursor(c, false);")
+    hook(0x43f5e8, "rc::weapons_input(c, %s);" % data)
+    hook(0x43f970, "rc::weapons_selected(c);")
+    hook(0x43f984, "rc::weapons_owned(c, false);")
+    hook(0x43f9ac, "rc::weapons_owned(c, true);")
+    hook(0x43fa08, "rc::weapons_ammo(c);")
+    hook(0x440228, "if (rc::weapons_grid(c, %s)) return;" % data)
+
 
 
 # --- the bug fixes (docs/bug-fixes.md) ----------------------------------------------------------------------------

@@ -15,6 +15,7 @@ namespace rac2::vu0 {
 void register_generated_programs() {}
 }
 
+int weapon_menu_tests();
 int main() {
     using namespace rac2::rc;
     int failed = 0;
@@ -311,6 +312,7 @@ int main() {
         menu_hide();
         check(!picture.get(1600, 900, 16.f / 9), "The menu's picture outlived it");
     }
+    failed += weapon_menu_tests();
     if (!failed) std::puts("Menu packet tests passed");
     return failed != 0;
 }

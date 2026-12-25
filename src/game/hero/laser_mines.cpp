@@ -10,8 +10,7 @@
 //  - the mine's volumes. The finished game has 1, 2, 3 and 4 % of full: placeholders, nearly mute. The first demo and the beta have
 //    full, which is what is used.
 //
-// A save made with the option on is one made without it. What a save holds of the weapon (the game's list of a save's parts, 0x256148
-// in the resident code) is the item in hand, its ammo and its experience: while the game stands still, but for the quick select,
+// A save made with the option on is one made without it. What a save holds of the weapon (the level's list of save fields) is the item in hand, its ammo and its experience: while the game stands still, but for the quick select,
 // they are what they were without it (the pause menu is where it is saved). The quick select's place is not the ring's own (rc_rings.cpp).
 #include "game/hero/laser_mines.h"
 
@@ -19,6 +18,7 @@
 
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_menu.h>
+#include <runtime/recomp/rc_menu_content.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <atomic>
@@ -107,19 +107,33 @@ void in() {
     if (g_hand && rd<uint32_t>(kSaved) == g_saved) wr<uint32_t>(kSaved, kItem);
 }
 
+// A save can also be assembled outside the pause page. Restore only the
+// bytes belonging to this item in the game's copy, before its checksum.
+void save_copy(uint32_t source, uint32_t dest, uint32_t size) {
+    auto field = [&](uint32_t at, uint32_t value) {
+        if (at >= source && size >= 4 && at - source <= size - 4)
+            wr<uint32_t>(dest + (at - source), value);
+    };
+    field(kAmmo, g_ammo_saved);
+    field(kExperience, g_experience_saved);
+    if (rd<uint32_t>(kSaved) == kItem) field(kSaved, g_saved);
+}
+
+uint32_t ammo() { return g_out ? g_ammo : rd<uint32_t>(kAmmo); }
+
 void start(const ImageTable& t, uint32_t row) {
     g_level = t.image;
     g_out = false;
     g_ammo_saved = rd<uint32_t>(kAmmo);
     g_experience_saved = rd<uint32_t>(kExperience);
     if (rd<uint32_t>(kSaved) == kItem) wr<uint32_t>(kSaved, kWrench);  // (a save from elsewhere)
+    g_saved = rd<uint32_t>(kSaved);
     wr<uint16_t>(row + kActive, 1);
     wr<uint32_t>(row + kName, rc::kTextLaserMines);
     wr<uint16_t>(row + kName2, static_cast<uint16_t>(rc::kTextLaserMines));
     wr<uint16_t>(row + kIcon, static_cast<uint16_t>(kQuestionMark));
     wr<uint32_t>(kAmmo, rd<uint16_t>(row + kMostAmmo));
     volumes(t, true);
-    rc::set_quick_extra(kItem);
     if (trace()) std::fprintf(stderr, "[weapon] mines: in %s, row %08x, ammo %u (%u in the save), volumes %u %u %u %u\n", t.image, row,
                               rd<uint32_t>(kAmmo), g_ammo_saved, g_volumes[0], g_volumes[1], g_volumes[2], g_volumes[3]);
 }
@@ -141,7 +155,7 @@ void stop(const ImageTable& t, uint32_t row) {
 
 void laser_mines_set(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
-bool laser_mines_here() { return g_level != nullptr; }
+bool laser_mines_here() { return g_level != nullptr && g_on.load(std::memory_order_relaxed); }
 
 void laser_mines_frame(bool runs, bool can_change) {
     const ImageTable* t = image_table();
@@ -154,11 +168,17 @@ void laser_mines_frame(bool runs, bool can_change) {
         g_level = nullptr;
     }
     if (row == 0) return;
-    if (on && g_level == nullptr && runs) start(*t, row);
+    const bool paused = rc::menu_active.load(std::memory_order_relaxed);
+    if (on && g_level == nullptr && (runs || paused) && class_model(*t, kWeapon) && class_model(*t, kMine))
+        start(*t, row);
     if (g_level == nullptr) return;
+    // A settings change is visible on the next page even if Ratchet has to
+    // finish putting the weapon away after the menu closes.
+    rc::set_quick_extra(on ? kItem : 0, ammo, save_copy);
     if (!runs) {
         bool chosen = false;
-        if (!rc::quick_open(chosen)) out();
+        if (rc::quick_open(chosen)) in();  // the HUD shows live ammo
+        else out();
         return;
     }
     in();

@@ -32,7 +32,9 @@ void set_vendor_buy_all(bool on);
 // Options > Advanced > Quick Select Rings: 1, or 3 (rc_rings.cpp). The item at a place of the ring shown; rings 2 and 3 beside a
 // save's file, as the game reads and writes it
 void set_quick_rings(bool on);
-void set_quick_extra(uint32_t item);
+// Game thread only. Keep the save guard until the item is safely put away.
+void set_quick_extra(uint32_t item, uint32_t (*ammo)() = nullptr,
+                     void (*save_copy)(uint32_t, uint32_t, uint32_t) = nullptr);
 uint32_t quick_rows();
 uint32_t quick_item(uint32_t place);
 bool quick_open(bool& chosen);  // (the game's thread) the quick select is open, or was a few vsyncs ago; a place chosen on it
