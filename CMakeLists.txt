@@ -433,6 +433,10 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_oracle.cpp
     runtime/recomp/rc_port_check.cpp
 )
+# (engine headers a release of it does not have yet: goes away with the first pin that has them)
+if(NOT EXISTS ${_rac2_engine}/src/rac/ui/sections.h)
+    target_include_directories(rac2_recomp PRIVATE src/engine_ahead)
+endif()
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats rac::kept PRIVATE rac::ui rac::games rac2_font rac::crash)  # (games: Ratchet & Clank 1's saves, rc_mc.cpp)
 add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp tests/runtime/weapon_menu_tests.cpp)
 target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac::ui rac2_runtime rac::gs rac::ps2 rac2_runtime)  # (the runtime again: the movies in rac::ps2 read its disc)

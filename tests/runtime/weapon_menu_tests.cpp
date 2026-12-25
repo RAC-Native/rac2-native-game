@@ -22,7 +22,7 @@ void check(bool ok, const char* message) {
     }
 }
 constexpr uint32_t ring = 0x1a73b8, table = 0x300000, rows = 0x310000, widget = 0x320000;
-constexpr WeaponBindings game{0x400000, 0x350000, 0x360000, 0x100000, 0, 0, 0, 0};
+constexpr WeaponBindings game{0x400000, 0x350000, 0x360000, 0x100000, 0, 0, 0, 0, 0};
 
 void target(uint32_t, int i, rac::ui::Rect box) {
     ++targets;
@@ -59,7 +59,6 @@ int weapon_menu_tests() {
     menu_presentation(false);
     check(!press(kPadDown), "classic page intercepted");
     menu_presentation(true);
-#if __has_include(<rac/ui/sections.h>)
     if (menu_hd()) {
         auto focus = [] { return weapon_focus(widget, -1); };
         wr<uint8_t>(0x139568 + 17, 118);
@@ -102,7 +101,6 @@ int weapon_menu_tests() {
         wr<uint16_t>(game.weapons + 246, 0);
         check(!press(0), "invalid list accepted");
     }
-#endif
     const auto path = fs::temp_directory_path() / ("rac2-weapons-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!fs::create_directory(path)) return 1;
     auto save = (path / "card" / "folder" / "save1").string();
@@ -125,6 +123,13 @@ int weapon_menu_tests() {
     check(quick_item(0) == 1, "placement leaked to another save");
     rings_load(save);
     check(quick_item(0) == 34, "lost saved placement");
+    // the original page: it moves an item in the table alone, and the copy underneath goes as the ring is kept
+    wr<uint32_t>(table + 5 * 0x1c + 0x18, 1);
+    rings_commit_in(c);
+    check(quick_item(0) == 34 && rd<uint32_t>(ring) == 0 && rd<uint32_t>(ring + 5 * 4) == 1, "a copy left underneath");
+    wr<uint32_t>(ring, 1);
+    wr<uint32_t>(ring + 5 * 4, 6);
+    setup(c);
     set_quick_extra(0);
     check(quick_item(0) == 1, "disable did not uncover slot");
     set_quick_extra(34);

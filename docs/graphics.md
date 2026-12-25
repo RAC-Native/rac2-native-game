@@ -30,7 +30,8 @@ frames, and a press that opens none (a vendor's) takes nothing (`src/game/hero/w
 takes). Fireboots (off): boots the
 game was finished without, worn over his own pair (`src/game/hero/fireboots.cpp`; `fireboots` in settings.ini, RAC2_FIREBOOTS=1 for
 rac2-boot). While the fire button is held they leave a trail of flames; a trail that closes a circle sets off a blast in its middle. They
-are not kept in the save. LaserMines (off): the weapon the game was finished without, at the quick select's first empty place
+are not kept in the save. LaserMines (off): the weapon the game was finished without, in the Weapons and Quick Select pages' Recovered row
+(HD Menus; docs/native-menus.md) and at the quick select's first empty place until another is chosen there
 (`src/game/hero/laser_mines.cpp`; `laser_mines` in settings.ini, RAC2_LASER_MINES=1 for rac2-boot). Its textures are the disc's
 unfinished grey ones, its icon the game's question mark, its ammo full at the start of each level, and it is not kept in the save.
 Quick Select pause uses the original

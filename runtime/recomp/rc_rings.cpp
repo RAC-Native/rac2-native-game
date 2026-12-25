@@ -83,7 +83,12 @@ void commit() {
     if (g_table == 0) return;
     for (uint32_t i = 0; i < kPlaces; ++i) {
         const auto w = rd<uint32_t>(g_table + i * kRow + kRowItem);
-        if (g_extra && w == g_extra) continue;  // leave what is underneath alone
+        if (g_extra && w == g_extra) {  // what is underneath stays, unless it was put elsewhere on this ring
+            for (uint32_t k = 0; k < kPlaces; ++k)
+                if (const uint32_t under = own_item(g_table_ring, i); under && rd<uint32_t>(g_table + k * kRow + kRowItem) == under)
+                    set_item(g_table_ring, i, 0);
+            continue;
+        }
         if (g_extra && g_places.place[g_table_ring] == i + 1) g_places.place[g_table_ring] = 0;
         set_item(g_table_ring, i, w);
     }

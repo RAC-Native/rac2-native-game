@@ -952,9 +952,11 @@ def _weapon_pages(image, anchor, page, fns):
 
     if word(0x440684) >> 26 != 3:
         raise SystemExit("weapon pages: missing held item accessor in " + image.name)
-    data = "{0x%08xu, 0x%08xu, 0x%08xu, %s, %s, 0x%08xu, 0x%08xu, 0x%08xu}" % (
+    # (the last: where the grid's painter keeps its bar's place under an icon, two integers)
+    data = "{0x%08xu, 0x%08xu, 0x%08xu, %s, %s, 0x%08xu, 0x%08xu, 0x%08xu, 0x%08xu}" % (
         page, pair(0x438e94, 0x438eb0), pair(0x439068, 0x439078), fns["sound"], fns["text"],
-        pair(0x438e98, 0x438e9c), pair(0x440680, 0x440688), (word(0x440684) & 0x3ffffff) * 4)
+        pair(0x438e98, 0x438e9c), pair(0x440680, 0x440688), (word(0x440684) & 0x3ffffff) * 4,
+        pair(0x430204, 0x43021c))
     # The shell still runs (wheel, animated widgets, streaming). Only one
     # implementation handles each update and each draw.
     for pc in (0x439300, 0x4394a8):

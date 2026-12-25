@@ -195,7 +195,7 @@ void rings_new_game();
 void rings_page_in(Ctx& c, uint32_t sound_fn);
 void rings_save_copy(Ctx& c);
 struct WeaponBindings {
-    uint32_t page, weapons, gadgets, sound, text, objects, held, base_item;
+    uint32_t page, weapons, gadgets, sound, text, objects, held, base_item, bar;
     uint32_t fn(uint32_t reference) const { return page + reference - 0x4384d0; }
     bool valid() const;
 };

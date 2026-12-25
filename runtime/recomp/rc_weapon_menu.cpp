@@ -7,14 +7,12 @@
 #include <runtime/recomp/rc_recovered.h>
 #include <runtime/recomp/rc_runtime.h>
 
-// Until the engine release pin includes sections, the pinned build keeps
-// the original pages. Local engine builds use the shared layout.
-#if __has_include(<rac/ui/sections.h>)
 #include <rac/ui/sections.h>
 #include <bit>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -318,6 +316,24 @@ struct Scale {
     }
     ~Scale() { reset(); }
 };
+// The bar's place under an icon is a constant of the grid's painter, shared too.
+struct BarPlace {
+    U at = 0;
+    int32_t x{}, y{};
+    BarPlace(U place, float factor) {
+        if (factor == 1 || place == 0) return;
+        at = place;
+        x = rd<int32_t>(at);
+        y = rd<int32_t>(at + 4);
+        wr<int32_t>(at, static_cast<int32_t>(std::lround(x * factor)));
+        wr<int32_t>(at + 4, static_cast<int32_t>(std::lround(y * factor)));
+    }
+    ~BarPlace() {
+        if (at == 0) return;
+        wr<int32_t>(at, x);
+        wr<int32_t>(at + 4, y);
+    }
+};
 Scale cursor_scale;
 const Section* painting_extension = nullptr;
 
@@ -379,6 +395,7 @@ void paint_grid(Painter& paint, const Section& s) {
     back.apply(w + 0x98, s.scale);
     icon.apply(w + 0x7d0, s.scale);
     bar.apply(w + 0x260, s.scale);
+    const BarPlace under(p.game.bar, s.scale);
     painting_extension = s.id >= kRecovered ? &s : nullptr;
     paint.invoke(p.game.fn(0x42fb40), g);
     painting_extension = nullptr;
@@ -510,22 +527,3 @@ bool weapons_grid(Ctx& c, WeaponBindings game) {
 }
 
 }  // namespace rac2::rc
-
-#else
-namespace rac2::rc {
-bool quick_input(Ctx&, WeaponBindings) { return false; }
-bool quick_grid(Ctx&, bool, WeaponBindings) { return false; }
-void quick_owned(Ctx&) {}
-void quick_cursor(Ctx&, bool) {}
-void weapons_input(Ctx&, WeaponBindings) {}
-void weapons_selected(Ctx&) {}
-void weapons_owned(Ctx&, bool) {}
-void weapons_ammo(Ctx&) {}
-bool weapons_grid(Ctx&, WeaponBindings) { return false; }
-bool weapon_targets(uint32_t, uint32_t, WeaponTarget) { return false; }
-int weapon_focus(uint32_t, int classic) { return classic; }
-bool weapon_choose(uint32_t, int) { return false; }
-uint32_t weapon_destination(uint32_t, uint32_t button) { return button; }
-void weapon_leave() {}
-}  // namespace rac2::rc
-#endif

@@ -14,7 +14,7 @@ The GS drains queued packets before the consumer changes. An opening captures th
 
 ## Weapon grids
 
-For local development set `RAC_ENGINE_DIR` to the matching engine checkout with `rac/ui/sections.h`. Regenerate the translations after changing the bindings in `tools/recomp/fixes.py`. Builds with the older release pin keep the original grids. In HD Menus the two pages in `rc_weapon_menu.cpp` own the sections, navigation, cell geometry and mouse targets. They call the game's widgets for the art, text, animations, wheel and preview. Classic mode, `RAC2_PAUSE_SECTIONS=0` or an invalid source list leaves the original implementation in charge.
+Regenerate the translations after changing the bindings in `tools/recomp/fixes.py`. The sections are the engine's `rac/ui/sections.h`; until a pinned release has it, `src/engine_ahead` holds the same file. In HD Menus the two pages in `rc_weapon_menu.cpp` own the sections, navigation, cell geometry and mouse targets. They call the game's widgets for the art, text, animations, wheel and preview. Classic mode, `RAC2_PAUSE_SECTIONS=0` or an invalid source list leaves the original implementation in charge.
 
 The level supplies both read-only lists. Standard cells can take focus even when unowned. The gap in the hand tools and unused extension cells take no focus. Each enabled extension supplies its own cells and a translated title. With LaserMines available the weapons shrink to 78% and Recovered appears underneath. Down from the last row enters it. Up returns to the previous column. In Quick Select choose a destination with L1/R1, the wheel buttons or scrolling, then use Cross or click the source.
 
