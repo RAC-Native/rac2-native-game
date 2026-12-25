@@ -135,6 +135,18 @@ int main() {
         fix_sinking(c, 0x00500124);
         check(rdf(0x00500018) == 80.0f, "a moved object was put back");
     }
+
+    const auto message = [](int owned) {
+        Ctx c{};
+        c.set32(2, owned);
+        fix_outfit_message(c);
+        return static_cast<int>(W(c, 2));
+    };
+    set_bug_fix(kFixOutfitMessage, false);
+    check(message(1) == 1 && message(1) == 1 && rd<uint8_t>(0x139663) == 0, "off: the outfit's message changed");
+    set_bug_fix(kFixOutfitMessage, true);
+    check(message(0) == 0 && rd<uint8_t>(0x139663) == 0, "the outfit's message without the skill point");
+    check(message(1) == 1 && message(1) == 0 && message(1) == 0, "the outfit's message is not shown just once");
     if (!failed) std::puts("Bug fix tests passed");
     return failed != 0;
 }

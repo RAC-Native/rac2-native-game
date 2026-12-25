@@ -8,6 +8,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | --- | --- | --- | --- |
 | 1 | Fix: Museum Exit | The shortcuts' menu opens the Insomniac Museum from any planet, but its exit always leads to Boldan: from an early planet that skips much of the game. | The exit brings you back to the planet you came from. As on the later discs, the shortcut is there from Oozla on, not on Aranos. |
 | 2 | Fix: Sinking Objects | Some things that float up and down (on Maktar, Siberius, Tabora, Gorn, Damosel and Grelbin) sink a little with every update: by the numbers, up to 6 units in half an hour on one planet. | They keep the height they started at. |
+| 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -28,6 +29,12 @@ the PS2 does, so it has this too. The European and Japanese discs keep the start
 it on the host's side (`fix_sinking`) and gives the height back without the loss before the game's own sum; an object that is moved
 by something else keeps its new place.
 
+## 3. Outfit Message
+
+After each skill point the game tests whether the first of them is owned and shows the message. The European and Japanese discs
+also note that it was shown, in the save. The fix (`fix_outfit_message`) uses the Japanese disc's byte, 0x139663: it is inside the
+part of memory the American game saves too, and nothing there uses it. In a save from before the fix the message comes once more.
+
 ## Left alone
 
 Differences between the discs that are not here on purpose:
@@ -36,7 +43,12 @@ Differences between the discs that are not here on purpose:
 - Tabora and Smolg, class 3098: an action tied to one exact frame of an animation. At 60 Hz that frame is always reached; only the
   European disc's 50 Hz steps over it.
 - Oozla, class 2849: the things around a dead creature come back up at once instead of after about 10 seconds.
+- Grelbin, the mystic: the later discs take the moonstones after the exchange's scene, the first one before it. It matters only if
+  the exchange is cut short, and no way to do that is known.
 - Maktar and Joba, class 3276: a counter kept per enemy is cleared when its target is gone. No effect found that a player sees.
+
+Reported by players, and the same on every disc compared, so that a fix would have no original to follow: Ratchet invisible or
+unhurt on Grelbin, and skill points that are not given.
 
 ## Adding one
 

@@ -6,7 +6,7 @@
 namespace rac2::rc {
 
 // (their numbers are for good: never renumbered, never used again)
-enum BugFixNumber : int { kFixMuseumExit = 1, kFixSinking = 2 };
+enum BugFixNumber : int { kFixMuseumExit = 1, kFixSinking = 2, kFixOutfitMessage = 3 };
 
 // a row's choice (any thread; read by the game's thread). A player's run only: rac2-boot has them off unless RAC2_BUG_FIXES asks
 void set_bug_fix(int number, bool on);

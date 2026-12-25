@@ -17,6 +17,8 @@ constexpr rac::settings::BugFix kFixes[] = {
      "Leaving the Insomniac Museum takes you back to the planet you came from (the original always goes to Boldan)."},
     {kFixSinking, "bugfix_sinking", "Sinking Objects",
      "Things that float up and down keep their height (in the original they sink, slowly, for as long as you stay)."},
+    {kFixOutfitMessage, "bugfix_outfit_message", "Outfit Message",
+     "The message that you unlocked a new outfit is shown once (the original shows it again with every skill point)."},
 };
 rac::settings::BugFixes g_fixes(kFixes, "RAC2_BUG_FIXES");
 
@@ -86,6 +88,19 @@ void fix_sinking(Ctx& c, uint32_t offset_at) {
     const auto [it, added] = base.try_emplace(W(c, 4), now);
     if (!added && std::fabs(it->second - now) > 0.01f) it->second = now;
     if (const float kept = it->second + offset; kept != z) wrf(at, kept);
+}
+
+// ---- 3: the new outfit's message ----
+// After any skill point the game tests whether the first one is owned and, if it is, says that a new outfit is unlocked: so it says
+// it again with every later skill point. The later discs note in the save that it was said; this is the Japanese disc's byte, in the
+// part of the save the American one has too and never uses. A save made with it loads on any disc.
+
+// the test (v0: the first skill point is owned) before the message
+void fix_outfit_message(Ctx& c) {
+    constexpr uint32_t kSaid = 0x00139663;
+    if (!g_fixes.on(kFixOutfitMessage) || W(c, 2) == 0) return;
+    if (rd<uint8_t>(kSaid) != 0) c.set32(2, 0);
+    else wr<uint8_t>(kSaid, 1);
 }
 
 }  // namespace rac2::rc

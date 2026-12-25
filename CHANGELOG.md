@@ -12,6 +12,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   the game's code again.
 - **Bug fixes: Sinking Objects** (Options > Gameplay, Off by default). Things that float up and down on six planets no longer
   sink slowly while you stay there, as on the later discs.
+- **Bug fixes: Outfit Message** (Options > Gameplay, Off by default). "You unlocked a new outfit" is shown once, not again with
+  every skill point, as on the later discs.
 
 ## 0.2.1
 

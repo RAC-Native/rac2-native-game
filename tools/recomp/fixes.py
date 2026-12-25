@@ -919,6 +919,10 @@ _TELEPORT_READY = (0x460F03C2, 0x10000004, 0xDFB00010, 0x24020001, 0xA2620020, 0
 # offset (s1 + 0x24) off the object's height and adds the new one: a call before that `jal`, once or twice in some levels.
 _FLOAT = (0xC62C0030, 0x26250020, 0x460D0342, 0x3C01BF80, 0x44817000, -1, 0x26260024)  # lwc1 f12,0x30(s1); ...; jal; a2 = s1+0x24
 
+# The new outfit's message (kFixOutfitMessage): every level's test of the first skill point after one is earned: a call before its
+# branch on v0.
+_OUTFIT = (0x90427A60, 0x10400003, 0x24041B8F, -1, 0x2405FFFF, 0x2402012C)  # lbu v0,0x7a60(v0); beqz v0; li a0,7055; jal; ...
+
 
 def _bug_fixes(image, seg_words, log):
     def find(pat, call_at=None):
@@ -937,6 +941,12 @@ def _bug_fixes(image, seg_words, log):
         hook(entry[0] + 5 * 4, "rc::fix_museum_shortcut(c);")
         hook(unlock[0] + 1 * 4, "rc::fix_museum_unlock(c);")
         log("bug fixes: the Museum's shortcut at %08x, its test at %08x" % (entry[0], unlock[0]))
+    outfit = find(_OUTFIT, 3)
+    if len(outfit) > 1:
+        raise SystemExit("fixes: the outfit's message: %d places in %s" % (len(outfit), image.name))
+    for a in outfit:
+        hook(a + 1 * 4, "rc::fix_outfit_message(c);")
+        log("bug fixes: the outfit's message at %08x" % a)
     floats = find(_FLOAT, 5)
     for a in floats:
         hook(a + 5 * 4, "rc::fix_sinking(c, rc::W(c, 17) + 0x24);")
