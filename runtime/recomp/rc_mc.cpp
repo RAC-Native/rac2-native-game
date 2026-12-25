@@ -242,7 +242,8 @@ void mc_start() {
     if (g_kept != nullptr)
         mc_card_on_save([](SaveEvent what, const std::string& path, const fs::path& save) {
             if (fs::path(path).parent_path() != kFolder) return;  // (another game's, on a card the player put it on)
-            const bool there = fs::exists(rac::kept::beside(save));
+            std::error_code ec;
+            const bool there = fs::exists(rac::kept::beside(save), ec);
             if (what == SaveEvent::kLoaded) g_kept->loaded(save);
             else if (what == SaveEvent::kDeleted) g_kept->deleted(save);
             else if (!g_kept->written(save)) return;
