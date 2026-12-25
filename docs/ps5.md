@@ -26,7 +26,7 @@ and 14.42. `build-ps5/` holds what is built from your disc: do not share it.
 
 ## Trying it
 
-With the console's ELF loader running (port 9021), one at a time, each before the next:
+With the console's ELF loader running (port 9021) and `socat` on the computer (`brew install socat`), one at a time, each before the next:
 
 ```sh
 export PS5_HOST=<the console's address>
