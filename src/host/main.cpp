@@ -19,6 +19,7 @@
 #ifdef RAC2_HAVE_GAME
 #include "game/control_style.h"
 #include "game/hero/fireboots.h"
+#include "game/hero/laser_mines.h"
 #include "game/mouse_look.h"
 #include "game/ovl/moby_draw.h"
 #include "host/game.h"
@@ -914,7 +915,7 @@ int run(const Options& opt) {
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_intro(settings.skip_intro != 0);
             rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
-            game::fireboots_set(settings.fireboots != 0);
+            game::fireboots_set(settings.fireboots != 0); game::laser_mines_set(settings.laser_mines != 0);
             rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
             rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
             rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
@@ -1269,7 +1270,7 @@ int run(const Options& opt) {
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_skip_intro(settings.skip_intro != 0);
                 rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
-                game::fireboots_set(settings.fireboots != 0);
+                game::fireboots_set(settings.fireboots != 0); game::laser_mines_set(settings.laser_mines != 0);
                 rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
                 rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
                 rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);

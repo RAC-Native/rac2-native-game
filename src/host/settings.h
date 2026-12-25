@@ -122,6 +122,8 @@ struct Settings {
     int quick_rings = 0;
     // Options > Gameplay > Fireboots (game/hero/fireboots.h): 1 worn
     int fireboots = 0;
+    // Options > Gameplay > LaserMines (game/hero/laser_mines.h): 1 in the quick select
+    int laser_mines = 0;
     // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
     // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
     // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win

@@ -25,7 +25,10 @@ previous weapon step through the ring last shown; a new item goes to ring 2, the
 game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Fireboots (off): boots the
 game was finished without, worn over his own pair (`src/game/hero/fireboots.cpp`; `fireboots` in settings.ini, RAC2_FIREBOOTS=1 for
 rac2-boot). While the fire button is held they leave a trail of flames; a trail that closes a circle sets off a blast in its middle. They
-are not kept in the save. Quick Select pause uses the original
+are not kept in the save. LaserMines (off): the weapon the game was finished without, at the quick select's first empty place
+(`src/game/hero/laser_mines.cpp`; `laser_mines` in settings.ini, RAC2_LASER_MINES=1 for rac2-boot). Its textures are the disc's
+unfinished grey ones, its icon the game's question mark, its ammo full at the start of each level, and it is not kept in the save.
+Quick Select pause uses the original
 game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
 
 Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).

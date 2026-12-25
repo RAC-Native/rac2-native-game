@@ -155,6 +155,7 @@ const Option kAdvanced[] = {
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
     {"Fireboots", &Settings::fireboots, 0, 1, kOnOff, nullptr},
+    {"LaserMines", &Settings::laser_mines, 0, 1, kOnOff, nullptr},
     {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
     {"Fix: Museum Exit", &Settings::bugfix_museum_exit, 0, 1, kOnOff, nullptr},
     {"Fix: Sinking Objects", &Settings::bugfix_sinking, 0, 1, kOnOff, nullptr},
