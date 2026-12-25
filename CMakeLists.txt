@@ -223,6 +223,9 @@ target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
 add_executable(rac2-draw-batches-tests tests/runtime/draw_batches_tests.cpp)
 target_include_directories(rac2-draw-batches-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
+add_executable(rac2-template-cache-tests tests/runtime/template_cache_tests.cpp)
+target_include_directories(rac2-template-cache-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 add_executable(rac2-corrected-texts-tests tests/runtime/corrected_texts_tests.cpp)
