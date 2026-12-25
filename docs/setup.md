@@ -165,6 +165,21 @@ Releases before the engine's memory card kept the saves in the game folder's `sa
 to the card (when the card has no `BASCUS-97268RATCHET` yet) and leaves the old folder as it was. `RAC2_SAVE_DIR`
 (the card is then `$RAC2_SAVE_DIR/mc0`) or `RAC2_MEMCARD_DIR` (the card itself) choose another place.
 
+## Your PS2 saves
+
+The saves of the PS2 game go to and from the port with three commands. `<card>` is a memory card image (`.ps2`), one of PCSX2's
+folder memory cards, or a plain folder with the `BASCUS-97268RATCHET` folder in it. Close the game and the emulator first.
+
+```bash
+./build/rac2-native --save-list <card>      # what is on it
+./build/rac2-native --save-import <card>    # its saves to the port
+./build/rac2-native --save-export <card>    # the port's saves to it (a .ps2 file that does not exist is made)
+```
+
+The game's save folder moves whole, with every slot in it. One already there is replaced only with `--force`, and the old one
+is kept (`memcard-backup` beside the port's `memcard`). Only the North American disc's saves are imported; the other
+regions' are listed. The commands are the engine's ([engine/docs/ps2-card.md](../engine/docs/ps2-card.md)).
+
 ## Ratchet & Clank 1's saves
 
 Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds

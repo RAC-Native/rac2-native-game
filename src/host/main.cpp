@@ -39,6 +39,7 @@
 #include <rac/ps2/movie_hw.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
+#include <rac/ps2_card/transfer.h>
 
 #include <atomic>
 #include <thread>
@@ -53,6 +54,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <iostream>
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
@@ -1257,6 +1259,21 @@ int run(const Options& opt) {
 }  // namespace rac2::host
 
 int main(int argc, char** argv) {
+#ifdef RAC2_HAVE_GAME
+    // the player's saves to and from a PS2 memory card (--save-list, --save-import, --save-export: docs/setup.md): no disc, no
+    // window. (SDL's main gives the arguments in UTF-8 on Windows)
+    if (argc > 1 && rac::ps2_card::is_transfer_command(argv[1])) {
+        const rac::ps2_card::TransferGame saves{"rac2-native",
+                                                {{"BASCUS-97268", "SCUS-97268", "ntsc-u", true},
+                                                 {"BESCES-51607", "SCES-51607", "pal", false},
+                                                 {"BISCPS-15056", "SCPS-15056", "ntsc-j", false},
+                                                 {"BASCKA-20011", "SCKA-20011", "ntsc-k", false}},
+                                                rac2::rc::mc_player_card_dir(),
+                                                {},
+                                                {".pc", ".rings"}};  // (kept beside the card for each save: an import puts them away)
+        return rac::ps2_card::transfer_run(saves, {argv + 1, argv + argc}, std::cout, std::cerr);
+    }
+#endif
     rac2::host::Options opt;
     if (!rac2::host::parse_args(argc, argv, opt)) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
