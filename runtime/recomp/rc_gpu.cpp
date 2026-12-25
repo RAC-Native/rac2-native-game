@@ -7,6 +7,7 @@
 #include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mem_stats.h>
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/d2_native.h>
 #include <runtime/mrp/fx_native.h>
@@ -27,6 +28,7 @@
 #include "rac_game/prof.h"
 #include <rac/profiler/stall_dump.h>
 
+#include "draw_batches.h"
 #include "rc_menu_content.h"
 #include "rc_font.h"
 #include "rc_menu_list.h"
@@ -51,6 +53,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #if defined(__linux__) || defined(__APPLE__)
 #include <pthread.h>
@@ -71,6 +74,8 @@ namespace {
 
 uint64_t g_prims = 0;
 gs::Backend* g_backend = nullptr;
+void mem_note_images(const gs::Primitive& p);
+void mem_tell_gs_stage();
 
 void draw_vsync(gs::Gs& gs, const gs::Pcrtc& crtc, uint32_t capture) {
     if (!capture || menu_scene_request.load(std::memory_order_relaxed) != capture) {
@@ -379,7 +384,15 @@ public:
         uint32_t bytes_lo = 0;
         gs::Pcrtc crtc;       // (kVsync)
         gs::Primitive p;      // (kPrim)
+        // (DrawBatches) what the slot keeps for the next item; an upload's big buffer is not kept (run())
+        static constexpr size_t kKeepBytes = 256u << 10;
+        size_t storage() const { return p.v.capacity() * sizeof(gs::Vertex) + (bytes.capacity() <= kKeepBytes ? bytes.capacity() : 0); }
+        void let_go() {
+            p = gs::Primitive{};  // (its texture and record too)
+            std::vector<uint8_t>().swap(bytes);
+        }
     };
+    using Batch = DrawBatches<Item>::Batch;
     void start() { t_ = std::thread([this] { run(); }); }
     void stop() {
         {
@@ -392,14 +405,22 @@ public:
     // (the GS stage's thread) the next item to fill, then commit()
     Item& next_item() {
         ++made_;
-        if (cur_ == nullptr) cur_ = take_batch();
-        if (cur_->n == cur_->items.size()) cur_->items.emplace_back();
-        Item& it = cur_->items[cur_->n++];
+        if (cur_ == nullptr) cur_ = batches_.take();
+        Item& it = batches_.next(*cur_);
         it.seq = g_xfer_seq.load(std::memory_order_relaxed);
         return it;
     }
     void commit() {
         if (cur_->n >= 256) flush();
+    }
+    // (the GS stage's thread) the item being filled held `before` bytes (Item::storage), now `after`
+    void count(size_t before, size_t after) { batches_.count(*cur_, before, after); }
+    // (the GS stage's thread, a vsync) past the limit, what the batches longest unused hold let go
+    void trim() { batches_.trim(); }
+    // (RAC2_MEM_STATS, the GS stage's thread)
+    void tell() const {
+        mem_stats_tell("the drawing's batches: the items themselves", batches_.batches(), batches_.batches() * 256 * sizeof(Item));
+        mem_stats_tell("the drawing's batches: the items' vertices and uploads (RAC2_DRAW_KEEP_MB)", batches_.batches() * 256, batches_.held());
     }
     // (the GS stage's thread) the batch handed on (waits while too many are queued)
     void flush() {
@@ -446,28 +467,16 @@ public:
     std::atomic<uint64_t> busy_ns{0};
 
 private:
-    struct Batch {
-        std::vector<Item> items;
-        size_t n = 0;
-    };
-    Batch* take_batch() {
-        {
-            std::lock_guard<std::mutex> lock(m_);
-            if (!free_.empty()) {
-                Batch* b = free_.back();
-                free_.pop_back();
-                return b;
-            }
-        }
-        all_.push_back(std::make_unique<Batch>());
-        return all_.back().get();
-    }
     void run();
+    // RAC2_DRAW_KEEP_MB: the storage the items keep for the next ones (0: all of it, as before)
+    static size_t keep_limit() {
+        const char* e = std::getenv("RAC2_DRAW_KEEP_MB");
+        return static_cast<size_t>(e != nullptr ? std::max(0, std::atoi(e)) : 48) << 20;
+    }
+    DrawBatches<Item> batches_{keep_limit()};
     std::mutex m_;
     std::condition_variable work_cv_, done_cv_;
     std::deque<Batch*> queue_;
-    std::vector<Batch*> free_;
-    std::vector<std::unique_ptr<Batch>> all_;  // (the GS stage's thread's)
     Batch* cur_ = nullptr;
     uint64_t done_vsyncs_ = 0;
     bool busy_ = false, stop_ = false;
@@ -558,7 +567,7 @@ void DrawStage::run() {
                 RAC_PROF_ZONE(kDrawXfers);
                 g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]);
                 g_backend->upload_bytes(gs, it.bytes_lo, it.bytes.data(), static_cast<uint32_t>(it.bytes.size()));
-                if (it.bytes.capacity() > (256u << 10)) std::vector<uint8_t>().swap(it.bytes);  // (an item slot keeps no big buffer)
+                if (it.bytes.capacity() > Item::kKeepBytes) std::vector<uint8_t>().swap(it.bytes);  // (an item slot keeps no big buffer)
                 break;
             }
             case kStore: {
@@ -584,14 +593,13 @@ void DrawStage::run() {
                 done_cv_.notify_all();
             }
         }
-        b->n = 0;
         busy_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
                           std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lock(m_);
             busy_ = false;
             done_vsyncs_ += vsyncs;
-            free_.push_back(b);
+            batches_.give(b);
         }
         done_cv_.notify_all();
         if (vsyncs != 0) drawn_notify(vsyncs);
@@ -789,7 +797,9 @@ void upload_bytes_handed() {
     it.kind = DrawStage::kUpload;
     std::memcpy(it.a, u.a, sizeof u.a);
     it.bytes_lo = u.lo;
+    const size_t before = it.storage();
     it.bytes.assign(mem + u.lo, mem + u.hi);
+    g_gs_thread.draw_.count(before, it.storage());
     g_gs_thread.draw_.commit();
 }
 
@@ -1228,6 +1238,19 @@ public:
         std::lock_guard<std::mutex> lock(m_);
         if (shared_.size() < 65536) shared_.push_back(p);
         else delete p;
+    }
+    // (RAC2_MEM_STATS, the thread that takes the records) those waiting to be used again, and what they hold
+    void tell(const char* what) {
+        size_t n = 0, bytes = 0;
+        const auto add = [&](const std::vector<mrp::TieDraw*>& v, size_t from) {
+            for (size_t i = from; i < v.size(); ++i)
+                bytes += sizeof(mrp::TieDraw) + mem_of(v[i]->col) + mem_of(v[i]->mv) + mem_of(v[i]->batch) + mem_of(v[i]->group_q);
+            n += v.size() - from;
+        };
+        add(local_, head_);
+        std::lock_guard<std::mutex> lock(m_);
+        add(shared_, 0);
+        mem_stats_tell(what, n, bytes);
     }
     std::atomic<std::thread::id> owner_{};  // (the first to take one)
     std::vector<mrp::TieDraw*> local_;  // (the owner's thread only)
@@ -1828,6 +1851,36 @@ std::unique_ptr<mrp::TieDead> tpl_dead(const uint8_t* d) {
     return std::unique_ptr<mrp::TieDead>(reinterpret_cast<mrp::TieDead*>(static_cast<uintptr_t>(p)));
 }
 
+// (RAC2_MEM_STATS, the GS stage's thread) the images the primitives sampled that something still holds: the replica's caches (32 M texels
+// by content, 32 M by TEX0, most of them the same images), the items above, the core
+std::unordered_map<const gs::TexImage*, std::weak_ptr<const gs::TexImage>> g_mem_images;
+void mem_note_images(const gs::Primitive& p) {
+    const auto note = [](const std::shared_ptr<const gs::TexImage>& t) {
+        if (t == nullptr) return;
+        std::weak_ptr<const gs::TexImage>& w = g_mem_images[t.get()];
+        if (w.expired()) w = t;
+    };
+    note(p.tex);
+    for (const auto& t : p.mip_tex) note(t);
+}
+void mem_tell_gs_stage() {
+    size_t bytes = 0;
+    for (auto i = g_mem_images.begin(); i != g_mem_images.end();) {
+        if (const auto t = i->second.lock()) {
+            bytes += sizeof(gs::TexImage) + mem_of(t->px);
+            ++i;
+        } else {
+            i = g_mem_images.erase(i);
+        }
+    }
+    mem_stats_tell("textures decoded by the replica, still held", g_mem_images.size(), bytes);
+    g_gs_thread.draw_.tell();
+    tie_draw_pool().tell("the world's records to be used again");
+    size_t kept = 0;
+    for (const TieKept& k : g_tie_kept) kept += sizeof(mrp::TieDraw) + mem_of(k.d->col) + mem_of(k.d->mv) + mem_of(k.d->batch) + mem_of(k.d->group_q);
+    mem_stats_tell("the records waiting for the drawing", g_tie_kept.size(), kept);
+}
+
 // (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
 // batch -- gs::Gs::tie_draw_batch, a primitive per group for all of them --; 0 each as before. Not with the testing that reads each
 // primitive: the world's state check)
@@ -2055,6 +2108,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         k = Stage::kVuKick;
     }
     if (k == Stage::kVsync) {
+        if (static uint64_t calls = 0; mem_stats_due(calls)) mem_tell_gs_stage();
         if (mrp::world_state_check() != 0) {
             std::fprintf(stderr, "[world-check] vsync %llu: %llu primitives, hash %016llx (world runs %llu)\n", static_cast<unsigned long long>(++g_wcheck_vsync),
                          static_cast<unsigned long long>(g_wcheck_prims), static_cast<unsigned long long>(g_wcheck_hash),
@@ -2083,6 +2137,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             it.a[0] = menu_scene_take();
             it.crtc = c;
             g_gs_thread.draw_.flush();
+            g_gs_thread.draw_.trim();
         } else {
             draw_vsync(gs, c, menu_scene_take());
         }
@@ -2396,6 +2451,8 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         mrp::moby_native_mark(reinterpret_cast<mrp::MobyNativeMoby*>(static_cast<uintptr_t>(m)));
         return;
     }
+    if (k == Stage::kVsync)
+        if (static uint64_t calls = 0; mem_stats_due(calls)) moby_draw_pool().tell("the mobys' records to be used again");
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
     else if (k == Stage::kVif1Ref) ref_read(d);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
@@ -3014,6 +3071,9 @@ void xfer_wait_item(uint64_t n) {
 }
 
 void gpu_install() {
+    mem_stats_caches(mrp::moby_mrp_mem);
+    mem_stats_caches(mrp::moby_direct_mem);
+    mem_stats_caches(mrp::world_direct_mem);
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
     // (consecutive triangles of one state as one primitive: GsCore::draw takes them; RAC2_GS_RUNS=0 one at a time)
@@ -3031,9 +3091,12 @@ void gpu_install() {
             if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
             it.reread = !host_font && note_reread(p);
             // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
+            const size_t before = it.storage();
             std::vector<gs::Vertex> spare = std::move(it.p.v);
             it.p = std::move(p);
             p.v = std::move(spare);
+            g_gs_thread.draw_.count(before, it.storage());
+            if (mem_stats_on()) mem_note_images(it.p);
             g_gs_thread.draw_.commit();
         } else if (g_backend != nullptr) {
             g_backend->draw(gs, p);
@@ -3330,6 +3393,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::world_chain_vsync();
     mrp::fx_vsync();
     mrp::d2_vsync();
+    mem_stats_vsync(kernel_vsyncs());
     if (!g_gs_thread.on()) {
         gs::gs_global().squeeze_frame();
         list_end_frame();

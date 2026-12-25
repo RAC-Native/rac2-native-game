@@ -83,6 +83,9 @@ public:
     void learn(uint64_t key, const TieTemplate* t, uint32_t start);
     // (any thread)
     Known at(uint64_t key) const;
+    // (any thread) the keys learnt, and the bytes of both tables, about (RAC2_MEM_STATS)
+    size_t size() const;
+    size_t bytes() const;
     // (the game's thread) t null: not known. The lock only for a key not asked for before
     Known known(uint64_t key);
     // (the game's thread) the keys of `dead` forgotten; `each` told every one

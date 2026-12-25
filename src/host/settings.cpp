@@ -33,10 +33,10 @@ std::string Settings::path() {
     return p;
 }
 
-void Settings::load() {
+bool Settings::load() {
     const std::string p = path();
     std::FILE* f = p.empty() ? nullptr : std::fopen(p.c_str(), "r");
-    if (f == nullptr) return;
+    if (f == nullptr) return false;
     char line[1024];
     bool has_graphics = false, has_ao = false;
     while (std::fgets(line, sizeof line, f) != nullptr) {
@@ -50,7 +50,7 @@ void Settings::load() {
         else if (std::strcmp(line, "hd_fonts") == 0) hd_fonts = num(value) != 0;
         else if (std::strcmp(line, "hd_icons") == 0) hd_icons = num(value) != 0;
         else if (std::strcmp(line, "hd_menus") == 0) hd_menus = num(value) != 0;
-        else if (std::strcmp(line, "hud") == 0) hud = std::clamp(num(value), 0, 3);
+        else if (std::strcmp(line, "hud") == 0) hud = hud_number(num(value));
         else if (std::strcmp(line, "screen") == 0) aspect = num(value) == 1 ? 0 : 2;  // (the old Screen: Auto / 4:3)
         else if (std::strcmp(line, "aspect") == 0) aspect = std::clamp(num(value), 0, 2);
         else if (std::strcmp(line, "fit") == 0) fit = std::clamp(num(value), 0, 1);
@@ -71,9 +71,15 @@ void Settings::load() {
                 if (std::abs(kGameSpeeds[i] - pc) < std::abs(kGameSpeeds[game_speed] - pc)) game_speed = i;
         }
         else if (std::strcmp(line, "skip_cutscenes") == 0) skip_cutscenes = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "skip_intro") == 0) skip_intro = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fades") == 0) fades = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "vendor_buy_all") == 0) vendor_buy_all = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "quick_rings") == 0) quick_rings = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "bugfix_museum_exit") == 0) bugfix_museum_exit = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "bugfix_sinking") == 0) bugfix_sinking = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "bugfix_outfit_message") == 0) bugfix_outfit_message = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "bugfix_camera_shots") == 0) bugfix_camera_shots = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "bugfix_aranos_wrench") == 0) bugfix_aranos_wrench = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "ambient_occlusion") == 0) {
@@ -107,11 +113,15 @@ void Settings::load() {
         else if (std::strcmp(line, "vsync") == 0) vsync = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "focus_pause") == 0) focus_pause = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fps_cap") == 0) fps_cap = std::clamp(num(value), 0, 5);
+        else if (std::strcmp(line, "audio_mix") == 0) audio_mix = num(value) == 1 ? 1 : 0;
+        else if (std::strcmp(line, "audio_channels") == 0) audio_speakers = num(value) == 8 ? 2 : num(value) == 6 ? 1 : 0;
         else if (std::strcmp(line, "rc1_saves") == 0) rc1_saves = value;
         else if (std::strcmp(line, "text_language") == 0) {
             const int l = language_from_code(value);
             for (int i = 0; i < kTextLanguageCount; ++i)
                 if (kTextLanguages[i] == l) text_language = i;
+        } else if (std::strcmp(line, "corrected_texts") == 0) {
+            corrected_texts = std::clamp(num(value), 0, 1);
         } else if (std::strcmp(line, "voice_language") == 0) {
             const int l = language_from_code(value);
             for (int i = 0; i < kVoiceLanguageCount; ++i)
@@ -131,6 +141,17 @@ void Settings::load() {
         graphics = has_ao && ao != 0 ? 1 : 0;
         if (graphics == 0) set_preset(2);
     }
+    return true;
+}
+
+bool Settings::first_start(const std::string& controls_path, const std::string& system) {
+    std::error_code ec;
+    const std::string p = path();
+    // (there but unreadable, or not known: not new)
+    if (p.empty() || std::filesystem::exists(p, ec) || ec || std::filesystem::exists(controls_path, ec) || ec) return false;
+    for (int i = 0; i < kTextLanguageCount; ++i)
+        if (system == language_code(kTextLanguages[i])) text_language = i;
+    return true;
 }
 
 bool Settings::save() const {
@@ -146,16 +167,21 @@ bool Settings::save() const {
     std::fprintf(f, "hd_menus=%d\n", hd_menus);
     std::fprintf(f, "focus_pause=%d\n", focus_pause);
     std::fprintf(f, "aa=%d\nvibration=%s\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
-                 vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
+                 vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud_number(hud), fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
     std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nfades=%d\nvendor_buy_all=%d\nquick_rings=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
                  game_speed_value(), skip_cutscenes, fades, vendor_buy_all, quick_rings);
+    std::fprintf(f, "skip_intro=%d\n", skip_intro);
+    std::fprintf(f, "bugfix_museum_exit=%d\nbugfix_sinking=%d\nbugfix_outfit_message=%d\nbugfix_camera_shots=%d\nbugfix_aranos_wrench=%d\n",
+                 bugfix_museum_exit, bugfix_sinking, bugfix_outfit_message, bugfix_camera_shots, bugfix_aranos_wrench);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
+    std::fprintf(f, "audio_mix=%d\naudio_channels=%d\n", audio_mix, audio_channels());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);
+    std::fprintf(f, "corrected_texts=%d\n", corrected_texts);
     std::fprintf(f, "text_language=%s\nvoice_language=%s\n", language_code(text_language_value()), language_code(voice_language_value()));
     const bool written = std::ferror(f) == 0;
     if (std::fclose(f) != 0 || !written) {

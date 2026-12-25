@@ -1,6 +1,7 @@
 #include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/gs/gs_emu.h>
+#include <runtime/mem_stats.h>
 #include <runtime/mrp/world_assets.h>
 
 #include <algorithm>
@@ -423,6 +424,14 @@ KnownTemplates::Known KnownTemplates::at(uint64_t key) const {
     std::lock_guard<std::mutex> lock(m_);
     const auto it = all_.find(key);
     return it != all_.end() ? it->second : Known{};
+}
+size_t KnownTemplates::size() const {
+    std::lock_guard<std::mutex> lock(m_);
+    return all_.size();
+}
+size_t KnownTemplates::bytes() const {
+    std::lock_guard<std::mutex> lock(m_);
+    return 2 * mem_of_nodes(all_);  // (mine_ is the game's thread's: taken as large as all_)
 }
 KnownTemplates::Known KnownTemplates::known(uint64_t key) {
     const auto it = mine_.find(key);

@@ -99,7 +99,7 @@ The game is playable from the boot to every level on macOS arm64.
 * The setup is one command (docs/setup.md): `./setup.sh` on macOS and Linux, `setup.cmd` on Windows (its own MSYS2
   in `.toolchain\`). It checks the system and the disc, translates the code and builds; run again, it redoes only
   what changed. CI (`.github/workflows/build.yml`) builds everything that needs no disc, and runs its tests, on macOS
-  arm64, Linux x86-64 (clang, GCC), Linux arm64 and Windows (MSYS2 CLANG64).
+  arm64, Linux x86-64 (clang, GCC), Linux arm64 and Windows (MSYS2 CLANG64), on a release's tag or when started by hand.
 
 Not done yet:
 

@@ -108,6 +108,8 @@ const TieTemplate* world_direct_known(uint64_t key);
 // order.
 int world_walk_fast_mode();
 bool world_walk_fast();
+// (RAC2_MEM_STATS, the game's thread) the walk's tables told (runtime/mem_stats.h)
+void world_direct_mem();
 
 }  // namespace rac2::mrp
 

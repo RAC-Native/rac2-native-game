@@ -2,6 +2,7 @@
 #include "host/controls_menu.h"
 
 #include "game/control_style.h"
+#include "platform/platform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,8 @@ constexpr int kInvertRow = kFirstRemap + controls::kRemapRowCount;
 constexpr int kMouseLookRow = kInvertRow + 1;
 constexpr int kMouseModeRow = kMouseLookRow + 1;   // Direct, Stick (game/mouse_look.h)
 constexpr int kSensitivityRow = kMouseModeRow + 1;
-constexpr int kKeyMoveRow = kSensitivityRow + 1;    // Key sensitivity: the left stick's keys (movement)
+constexpr int kAimSensitivityRow = kSensitivityRow + 1;  // the Direct mouse in the Modern aim, a factor of the row above
+constexpr int kKeyMoveRow = kAimSensitivityRow + 1;    // Key sensitivity: the left stick's keys (movement)
 constexpr int kKeyCameraRow = kKeyMoveRow + 1;     // the right stick's (the camera)
 constexpr int kMenuMouseRow = kKeyCameraRow + 1;  // the mouse's pointer in the menus (host/menu_mouse.h)
 constexpr int kResetRow = kMenuMouseRow + 1;
@@ -68,6 +70,12 @@ int sensitivity_index(float v) {
         if (std::fabs(kSensitivities[i] - v) < std::fabs(kSensitivities[best] - v)) best = i;
     return best;
 }
+
+void step_sensitivity(float& v, int dir) {
+    const int k = sensitivity_index(v);
+    v = kSensitivities[dir == 0 ? (k + 1) % kSensitivityCount : std::clamp(k + dir, 0, kSensitivityCount - 1)];
+}
+float& sensitivity(controls::Bindings& b, int row) { return row == kSensitivityRow ? b.mouse_sensitivity : b.aim_sensitivity; }
 
 // Key sensitivity's steps: 0 .. 1.5 by 0.1 (shown x0.00 .. x1.50, as Mouse Sensitivity: the game's font has no '%')
 constexpr int kKeySteps = 16;
@@ -134,8 +142,8 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
             }
             out.push_back(std::move(line));
         }
-        // Match RAC3's Look, Mode, Speed, Invert, then the PC key speeds.
-        if (section == Section::Mouse && out.size() >= 4) std::rotate(out.begin(), out.begin() + 1, out.begin() + 4);
+        // Match RAC3's Look, Mode, Speed (and the aim's), Invert, then the PC key speeds.
+        if (section == Section::Mouse && out.size() >= 5) std::rotate(out.begin(), out.begin() + 1, out.begin() + 5);
     };
     styles_path_ = (std::filesystem::path(path_).parent_path() / "control_styles.txt").string();
     {
@@ -220,10 +228,11 @@ void ControlsMenu::row(int i, std::string& name, std::string& value) const {
     } else if (i == kMouseModeRow) {
         name = "Mouse Mode";
         value = s.bindings.mouse_direct ? "Direct" : "Stick";
-    } else if (i == kSensitivityRow) {
-        name = "Mouse Sensitivity";
+    } else if (i == kSensitivityRow || i == kAimSensitivityRow) {
+        name = i == kSensitivityRow ? "Mouse Sensitivity" : "Aim Sensitivity";
         char b[16];
-        std::snprintf(b, sizeof b, "x%.2f", static_cast<double>(kSensitivities[sensitivity_index(s.bindings.mouse_sensitivity)]));
+        const float v = i == kSensitivityRow ? s.bindings.mouse_sensitivity : s.bindings.aim_sensitivity;
+        std::snprintf(b, sizeof b, "x%.2f", static_cast<double>(kSensitivities[sensitivity_index(v)]));
         value = b;
     } else if (i == kKeyMoveRow || i == kKeyCameraRow) {
         name = i == kKeyMoveRow ? "Key Movement" : "Key Camera";
@@ -256,10 +265,8 @@ void ControlsMenu::step_fn(void* self, int i, int dir) {
     else if (i == kMouseLookRow) s.bindings.mouse_look = !s.bindings.mouse_look;
     else if (i == kMenuMouseRow) s.bindings.menu_mouse = !s.bindings.menu_mouse;
     else if (i == kMouseModeRow) s.bindings.mouse_direct = !s.bindings.mouse_direct;
-    else if (i == kSensitivityRow) {
-        const int k = sensitivity_index(s.bindings.mouse_sensitivity);
-        const int n = dir == 0 ? (k + 1) % kSensitivityCount : std::clamp(k + dir, 0, kSensitivityCount - 1);
-        s.bindings.mouse_sensitivity = kSensitivities[n];
+    else if (i == kSensitivityRow || i == kAimSensitivityRow) {
+        step_sensitivity(sensitivity(s.bindings, i), dir);
     } else if (i == kKeyMoveRow || i == kKeyCameraRow) {
         step_key(s.bindings.key_sensitivity[key_stick(i)], dir);
     } else if (i >= kFirstRemap && i < kInvertRow && dir == 0) {
@@ -300,10 +307,8 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
         } else if (st.row == kMouseModeRow) {
             bindings_.mouse_direct = !bindings_.mouse_direct;
             changed = true;
-        } else if (st.row == kSensitivityRow) {
-            const int k = sensitivity_index(bindings_.mouse_sensitivity);
-            const int n = st.dir == 0 ? (k + 1) % kSensitivityCount : std::clamp(k + st.dir, 0, kSensitivityCount - 1);
-            bindings_.mouse_sensitivity = kSensitivities[n];
+        } else if (st.row == kSensitivityRow || st.row == kAimSensitivityRow) {
+            step_sensitivity(sensitivity(bindings_, st.row), st.dir);
             changed = true;
         } else if (st.row == kKeyMoveRow || st.row == kKeyCameraRow) {
             step_key(bindings_.key_sensitivity[key_stick(st.row)], st.dir);
@@ -319,9 +324,7 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     if (styles_.revision() != styles_saved_) {
         styles_saved_ = styles_.revision();
         game::control_style_set(styles_.get(1));
-        std::ofstream f(styles_path_);
-        f << styles_.save();
-        if (!f) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
+        if (!platform::write_file_replace(styles_path_, styles_.save())) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
     }
     const bool idle = remap_.frame(bindings_, hs, dt_ms);
     std::vector<int> swapped;
@@ -341,9 +344,7 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
 #if RAC2_PAD_CHOOSE
     if (chooser_.revision() != chooser_saved_) {
         chooser_saved_ = chooser_.revision();
-        std::ofstream f(pads_path_);
-        f << chooser_.save();
-        if (!f) std::fprintf(stderr, "rac2-native: the gamepad choice could not be written to %s\n", pads_path_.c_str());
+        if (!platform::write_file_replace(pads_path_, chooser_.save())) std::fprintf(stderr, "rac2-native: the gamepad choice could not be written to %s\n", pads_path_.c_str());
     }
     {  // the Controller row: Auto (the pad it reads now), the pad chosen (not connected: said), the wait for a press
         const rac::pad::Choice c = chooser_.choice(1);

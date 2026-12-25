@@ -264,6 +264,12 @@ def report(missing_req, missing_opt):
 
 
 def check_system_windows():
+    # (tools/windows/toolchain.ps1 says the same before it downloads the tools: this is for a shell with its own)
+    bad = re.search(r"[&^;]" if " " in str(ROOT) else r"[&^;(,=]", str(ROOT))
+    if bad:
+        fail(f"The game's folder has a character the build tools cannot handle: {bad.group()}\n"
+             f"    {ROOT}\n"
+             f"  Move the game to a folder without it in its path, for example C:\\Games\\rac2-native, then run {SETUP_CMD} again.")
     missing_req, missing_opt = [], []
     for dep in WINDOWS_DEPENDENCIES:
         if not dep[2]():
@@ -396,6 +402,28 @@ KNOWN_DISCS = {
 SUPPORTED_VERSIONS = {"1.01"}
 
 
+def build_home():
+    """The folder build/ was configured in, "" when it was not."""
+    try:
+        with open(BUILD_DIR / "CMakeCache.txt", encoding="utf-8", errors="replace") as f:
+            return next((l.split("=", 1)[1].strip() for l in f if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    except OSError:
+        return ""
+
+
+def moved_here(path):
+    """A path remembered from before the game's folder was moved or copied: where that file is now, when it was inside."""
+    home = build_home()
+    if not home:
+        return Path(path)
+    try:
+        inside = os.path.relpath(path, home)
+    except ValueError:  # (Windows: another drive)
+        return Path(path)
+    here = ROOT / inside
+    return here if inside.split(os.sep)[0] != os.pardir and here.is_file() else Path(path)
+
+
 def known_iso():
     """The disc image the game already uses (RAC2_ISO, or the path in assets/iso-path.txt), or None."""
     if os.environ.get("RAC2_ISO"):
@@ -404,9 +432,8 @@ def known_iso():
         lines = ISO_PATH_FILE.read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
-    if lines and Path(lines[0].strip()).is_file():
-        return Path(lines[0].strip())
-    return None
+    iso = moved_here(lines[0].strip()) if lines and lines[0].strip() else None
+    return iso if iso is not None and iso.is_file() else None
 
 
 def find_iso(arg):
@@ -421,9 +448,9 @@ def find_iso(arg):
     while True:
         try:
             val = input("  Path to the .iso file: ").strip().strip("'\"")
-        except (EOFError, KeyboardInterrupt):
+        except (EOFError, KeyboardInterrupt):  # (no one there after all: Windows takes NUL for a terminal)
             print()
-            sys.exit(1)
+            fail(f"No disc image given. Run {SETUP_CMD} --iso <path-to-your-iso>")
         if val:
             p = Path(val).expanduser().resolve()
             if p.is_file():
@@ -482,9 +509,12 @@ def check_data_discs(given, iso):
         DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     else:
         try:
-            kept = [Path(l.strip()) for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+            listed = [l.strip() for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
         except OSError:
-            kept = []
+            listed = []
+        kept = [moved_here(l) for l in listed]
+        if [str(p) for p in kept] != listed:  # (the game reads that list)
+            DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     seen = set()
     for p in kept + sorted(set(iso.parent.glob("*.iso")) | set(iso.parent.glob("*.ISO"))):
         boot = disc_boot(p) if p.is_file() else None
@@ -570,12 +600,12 @@ def fold_levels(gen):
     levels = sorted(p for p in gen.glob("level[0-9][0-9]") if p.is_dir())
     cmd = [sys.executable, str(FOLD), "--out", str(folded), "--parts", "16"] + [str(p) for p in levels]
     print("  Writing the code the levels share once...", flush=True)
-    with open(RECOMP_LOG, "a") as log:
+    with open(RECOMP_LOG, "a", encoding="utf-8", errors="replace") as log:
         log.write("$ " + " ".join(cmd) + "\n")
         log.flush()
         rc = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT).returncode
     if rc or not (folded / "fold/select.cpp").is_file():
-        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-10:]))
+        print("".join(open(RECOMP_LOG, encoding="utf-8", errors="replace").readlines()[-10:]))
         fail(f"Writing the levels' code once failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
     for p in levels:
         shutil.rmtree(p)
@@ -592,12 +622,12 @@ def recompile(iso, jobs):
     env = dict(os.environ, RAC2_RECOMP_JOBS=str(jobs))
     cmd = [sys.executable, str(RECOMP), str(iso), str(fresh)]
     print(f"  Translating the game's code ({jobs} processes)...", flush=True)
-    with open(RECOMP_LOG, "w") as log:
+    with open(RECOMP_LOG, "w", encoding="utf-8", errors="replace") as log:
         log.write("$ " + " ".join(cmd) + "\n")
         log.flush()
         rc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
     if rc or not (fresh / "images.cpp").is_file():
-        print("".join(open(RECOMP_LOG, errors="replace").readlines()[-30:]))
+        print("".join(open(RECOMP_LOG, encoding="utf-8", errors="replace").readlines()[-30:]))
         fail(f"Translating the game's code failed (see above; the full output is in {RECOMP_LOG.relative_to(ROOT)}).")
     fold_levels(fresh)
     GEN_DIR.mkdir(exist_ok=True)
@@ -660,7 +690,7 @@ BUILD_LOG = BUILD_DIR / "setup-build.log"
 
 def run_logged(cmd, log):
     """Runs a build command with its output in `log`, showing only its progress; on failure, the errors."""
-    with open(log, "a") as f:
+    with open(log, "a", encoding="utf-8", errors="replace") as f:  # (the paths in it, whatever their letters)
         f.write("$ " + " ".join(cmd) + "\n")
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         shown = ""
@@ -676,7 +706,7 @@ def run_logged(cmd, log):
             print()
         if proc.wait() == 0:
             return True
-    errors = [l.rstrip() for l in open(log, errors="replace") if " error" in l or "Error" in l or "FAILED" in l]
+    errors = [l.rstrip() for l in open(log, encoding="utf-8", errors="replace") if " error" in l or "Error" in l or "FAILED" in l]
     print("\n".join("    " + l for l in errors[-25:]))
     print(f"  The full output is in {log.relative_to(ROOT)}.")
     return False
@@ -705,8 +735,27 @@ def export_assets(iso, force):
     ok(f"Written to {MRP_ASSETS.relative_to(ROOT)}")
 
 
+def forget_moved_build():
+    """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it ("The
+    current CMakeCache.txt directory is different"): the configurations deleted (the libraries' downloads have their own),
+    the next configure makes them again."""
+    home = build_home()
+    try:
+        if not home or os.path.samefile(home, ROOT):
+            return
+    except OSError:  # (the old place is gone)
+        pass
+    print(f"  The game's folder was moved (it was {home}): the build is configured again.")
+    (BUILD_DIR / "CMakeCache.txt").unlink()
+    shutil.rmtree(BUILD_DIR / "CMakeFiles", ignore_errors=True)
+    for pattern in ("*-subbuild", "*-build"):
+        for d in list((BUILD_DIR / "_deps").glob(pattern)):
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def build(jobs):
     BUILD_DIR.mkdir(exist_ok=True)
+    forget_moved_build()
     BUILD_LOG.write_text("")
     cmd = ["cmake", "-S", str(ROOT), "-B", str(BUILD_DIR)]
     if not (BUILD_DIR / "CMakeCache.txt").exists():
@@ -715,9 +764,12 @@ def build(jobs):
         # clang where there is one (the compiler the game is checked with; on macOS Apple's is the default)
         if not MACOS and clang_ok():
             cmd += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]
-        if not movies_available():
-            warn("Building without the movies (FFmpeg's libavcodec is not installed).")
-            cmd += ["-DRAC2_MOVIES=OFF"]
+    # (said each time: FFmpeg installed after the first setup turns the movies on)
+    if movies_available():
+        cmd += ["-DRAC2_MOVIES=ON"]
+    else:
+        warn("Building without the movies (FFmpeg's libavcodec is not installed).")
+        cmd += ["-DRAC2_MOVIES=OFF"]
     # (configured again each time: the generated code's files are found at configure time)
     if not run_logged(cmd, BUILD_LOG):
         fail(f"CMake could not configure the build (see above). If a library is missing, install it and run "
@@ -738,7 +790,7 @@ def cmake_error_detail(log):
     """The last CMake error of the log's last command as one line: its message is wrapped over several indented lines,
     and the one that names the file ("Failed to run objdump on: ...avcodec-63.dll") is not the first."""
     try:
-        lines = log.read_text(errors="replace").splitlines()
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ""
     start = max((i for i, l in enumerate(lines) if l.startswith("$ ")), default=0)
@@ -1311,7 +1363,9 @@ def update_zip(channel, tag, over_git=False):
                     "CLI (gh auth login) or set GH_TOKEN, then run the update again.")
         fail(f"Could not download or unpack {label} ({e}). Your current build was not changed.{hint}")
     archive.unlink(missing_ok=True)
-    subdirs = [d for d in unpack_dir.iterdir() if d.is_dir()]
+    # (each by its name: MSYS2's Python writes paths with / when MSYSTEM is set, in an MSYS2 shell or in Git Bash, but iterdir()'s
+    # own hold a \, and relative_to() then finds none of the files inside)
+    subdirs = [unpack_dir / d.name for d in unpack_dir.iterdir() if d.is_dir()]
     src_root = subdirs[0] if len(subdirs) == 1 else unpack_dir
 
     # The source files about to be replaced or removed, backed up
@@ -1457,6 +1511,30 @@ def run_update(args):
         sys.exit(play(iso))
 
 
+def windows_tools():
+    """Windows, with setup.cmd's own tools (.toolchain): the script that installs them run again when it is not the one that
+    installed these. That is an update's setup: the previous version's setup.cmd ran the previous version's script, and the
+    new one may need a package that is not there. Then this setup starts again, as the packages may have replaced Python."""
+    tools, script = ROOT / ".toolchain", ROOT / "tools/windows/toolchain.ps1"
+    checked = os.environ.pop("RAC2_TOOLS_CHECKED", None)  # (this run is the one started again, below)
+    if not WINDOWS or checked or tools.resolve() not in Path(sys.executable).resolve().parents:
+        return
+    try:
+        done = (tools / "toolchain-done.txt").read_text(encoding="ascii", errors="replace").strip().lower()
+    except OSError:
+        done = ""
+    if done == file_sha256(script):
+        return
+    print("  Checking the tools that build the game (this version may need new ones)...", flush=True)
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], cwd=ROOT)
+    if r.returncode:
+        fail(f"The tools that build the game could not be brought up to date (see above). Run {SETUP_CMD} again.")
+    env = dict(os.environ, RAC2_TOOLS_CHECKED="1")
+    again = subprocess.run([sys.executable, str(ROOT / "tools/setup.py"), *sys.argv[1:]], env=env)
+    sys.stdout.flush()
+    os._exit(again.returncode)  # (at once: this Python's own files may be another version's by now)
+
+
 # --- main ---------------------------------------------------------------------------------------
 
 def main():
@@ -1481,6 +1559,8 @@ def main():
                     help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
     args = ap.parse_args()
+    if not args.update:
+        windows_tools()
     if args.iso:
         args.iso = str(Path(args.iso).expanduser().resolve())  # (relative to where the user ran the setup)
     if args.data_disc:

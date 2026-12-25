@@ -69,6 +69,8 @@ void moby_direct_install_put(void (*put)(const void* item, uint32_t qwc));
 
 // (the VU1 stage's thread) a chunk of a moby that went through VU1 with its parts' keys: its template learnt for `key`
 void moby_direct_learn(uint64_t key, std::shared_ptr<const MobyDirectTemplate> t);
+// (RAC2_MEM_STATS, the game's thread) the classes and the templates learnt told (runtime/mem_stats.h)
+void moby_direct_mem();
 // (the VU1 stage's thread, src/game/render/vu1_moby.cpp sets it) an item of the walk's: its records made, VU1's state as its starts leave it
 extern void (*g_moby_direct_run)(vu1::Vu1& vu, const uint8_t* item, uint32_t qwc);
 

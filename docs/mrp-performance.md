@@ -2253,6 +2253,18 @@ levels visited. Sizes marked (e) are worked out from the code, not measured.
 | the templates' geometry (`g_geos`; gs_core's `tie_refs_`) | some 1,200 a level, 10 to 20 MB (e) | **none**: grows with the levels visited |
 | the blocks of the textures' GPU memory (`vk_gs_device.cpp` `sub_blocks_`) | 32 MB each, used again by size class | the most a level needed |
 
+**The drawing's items (2026-12-25).** On Endako, the camera turning for 30 minutes, the process went from 700 to 980 MB, less and less
+fast (48 MB a step at first, 7 at the end), and the templates held under 8 MB of it. The code has one store of that shape: the items the GS
+stage hands to the drawing (`rc_gpu.cpp`, `DrawStage`), up to some 64 batches of 256. A slot kept the vertices' storage of the largest run it
+ever carried (768 vertices of 40 bytes: 30 KB) and an upload's bytes (up to 256 KB), so each slot grew until it had met the largest. They now
+keep 48 MB in all (`RAC2_DRAW_KEEP_MB`, 0: as before): past it a few batches let theirs go at each vsync (`runtime/recomp/draw_batches.h`).
+Whether that is the growth measured is for the next run to say:
+
+- `RAC2_MEM_STATS=3600` prints every minute the resident memory (the process's own, files, shared), the C library's (in use, free in its
+  heaps, large blocks) and the size of each cache that could grow: the drawing's items, the records' pools, the decoded textures still held,
+  the mobys' tables, the walk's. What is in use and in none of them is somewhere else; free memory that grows is fragmentation.
+- `RAC2_MEM_TRIM=1` with it gives the free memory back to the system before each print: a resident size that falls was fragmentation.
+
 ### The templates let go (2026-12-24)
 
 The game's ring of texture slots brings a class back with other texture addresses, a template each time. One not drawn for 3,600 frames

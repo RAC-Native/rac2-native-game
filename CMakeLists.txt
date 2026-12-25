@@ -164,8 +164,10 @@ target_link_libraries(rac2_formats PUBLIC rac2_platform rac::formats)
 add_library(rac2_ee_hooks STATIC runtime/kernel/ee_hooks.cpp)
 target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
+    runtime/mem_stats.cpp
     runtime/kernel/disc.cpp
     runtime/kernel/languages.cpp
+    runtime/kernel/corrected_texts.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/gs/gs_emu.cpp
@@ -206,8 +208,16 @@ add_executable(rac2-mrp-template-life-tests tests/runtime/mrp_template_life_test
 target_include_directories(rac2-mrp-template-life-tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(rac2-mrp-template-life-tests PRIVATE rac2_platform rac::ps2 glm_headers sse2neon_headers)
 
+add_executable(rac2-draw-batches-tests tests/runtime/draw_batches_tests.cpp)
+target_include_directories(rac2-draw-batches-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
+add_executable(rac2-corrected-texts-tests tests/runtime/corrected_texts_tests.cpp)
+target_link_libraries(rac2-corrected-texts-tests PRIVATE rac2_runtime)
+# (the player's discs: what Corrected Texts takes from them)
+add_executable(rac2-corrected-texts-check EXCLUDE_FROM_ALL tools/test/corrected_texts_check.cpp)
+target_link_libraries(rac2-corrected-texts-check PRIVATE rac2_runtime rac2_formats)
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
@@ -309,6 +319,12 @@ target_link_libraries(rac2-native PRIVATE rac2_render rac2_runtime rac2_platform
 add_executable(rac2-controls-tests tests/host/controls_tests.cpp src/host/controls.cpp)
 target_include_directories(rac2-controls-tests PRIVATE src)
 target_link_libraries(rac2-controls-tests PRIVATE rac2_platform SDL3::SDL3 rac::control)
+# the settings' file, in a folder of its own (tests/host/settings_tests.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(rac2-settings-tests tests/host/settings_tests.cpp src/host/settings.cpp)
+    target_include_directories(rac2-settings-tests PRIVATE src)
+    target_link_libraries(rac2-settings-tests PRIVATE rac2_runtime rac2_platform SDL3::SDL3)
+endif()
 # the debug tools (src/_devtools/README.md: openly invented, ImGui; RAC2_DEVTOOLS=OFF leaves them out)
 if(RAC2_DEVTOOLS)
     target_sources(rac2-native PRIVATE src/_devtools/dev_menu.cpp)
@@ -367,6 +383,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_menu_pointer.cpp
     runtime/recomp/rc_vendor.cpp
     runtime/recomp/rc_rings.cpp
+    runtime/recomp/rc_bug_fixes.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
@@ -377,6 +394,8 @@ add_library(rac2_recomp STATIC
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui rac2_font)
 add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
 target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
+add_executable(rac2-bug-fix-tests tests/runtime/bug_fix_tests.cpp)
+target_link_libraries(rac2-bug-fix-tests PRIVATE rac2_recomp)
 
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
