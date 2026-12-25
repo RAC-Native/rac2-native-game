@@ -21,6 +21,10 @@ float view_aspect();
 void set_view_fov(float scale);
 // Options > Advanced > Skip Cutscenes: Start ends any scene or movie (the game's own skip). Off: the game's rule.
 void set_skip_scenes(bool always);
+// Options > Advanced > Intro Movies: Skip, the front end's movies that no press asked for (rc_intro.h) end before their first
+// picture, as START ends one. Off: the game's.
+void set_skip_intro(bool skip);
+void intro_vsync();  // (once a vsync on the game's thread, after pad_vsync)
 // Options > Advanced > Fades: Fast, the fades to black without their frames. Off: the game's.
 void set_fast_fades(bool fast);
 // Options > Advanced > Buy All Ammo: the vendor opens on an entry that buys all the ammo missing (rc_vendor.cpp)
