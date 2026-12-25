@@ -25,8 +25,8 @@ constexpr uint32_t kStrings = kPage + kMaxPages * kPageSize;
 constexpr uint32_t kStringSize = 0x40;
 constexpr uint32_t kTitlePageAt = 0x000f2000u;  // (past the strings and the title's list, which stay where they were)
 uint32_t page_at(int p) { return p == kTitlePage ? kTitlePageAt : kPage + static_cast<uint32_t>(p) * kPageSize; }
-enum Slot : uint32_t { kSlotEntry, kSlotHelp, kSlotName, kSlotValue, kSlotPage, kSlots };
-constexpr uint32_t kSlotItem = (kTitlePageAt + kPageSize - kStrings) / kStringSize;  // (past the title's page, for the same reason)
+enum Slot : uint32_t { kSlotEntry, kSlotHelp, kSlotName, kSlotValue, kSlotPage, kSlots,
+                       kSlotItem = (kTitlePageAt + kPageSize - kStrings) / kStringSize };  // (past the title's page, for the same reason)
 
 // our texts' ids (after every id of the game's table, which end at 0x32c8): page p's entry and help
 constexpr uint32_t kTextEntry = 0x7e00, kTextHelp = 0x7e01;
