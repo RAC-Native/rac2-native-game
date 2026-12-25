@@ -21,6 +21,12 @@ void mc_want_rc1_saves(bool on);  // settings.ini's earlier_saves (true): false,
 // game. It outlives the game. Null (the default, and headless runs): nobody told. Call before the game starts.
 void mc_keep_settings(rac::kept::Kept* kept);
 void mc_new_game();
+// Back at the title from a level (Quit Game, the ending), whatever starts next: what a save loaded had put in force is let go, the
+// settings kept with it and its quick select rings, as for a new game. The image running, every vsync (rc::overlay_name; null: none
+// yet), then a page of the menu shown, told by the image it is in. The menu and not the image alone: a load may go through the front
+// end's code, and what it has just read must stay.
+void mc_image(const char* image);
+void mc_menu_shown(const char* image);
 void mc_use_player_card();   // the window's run: the player's card (rc_mc.cpp), else (headless) one in memory unless RAC2_SAVE_DIR / RAC2_MEMCARD_DIR
 std::string mc_player_card_dir();  // the player's card's folder, with the old default's saves copied in as the window's run does; no game needed
 

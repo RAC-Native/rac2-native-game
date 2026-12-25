@@ -40,7 +40,7 @@
 #include <rac/ui/focus.h>
 #include <runtime/kernel/corrected_texts.h>
 #include <runtime/kernel/languages.h>
-#include <rac/audio/limiter.h>
+#include <rac/audio/vsync_mix.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
 #include <rac/ps2/movie_hw.h>
@@ -234,7 +234,6 @@ public:
     }
 
 private:
-    static constexpr int kFrames = 800, kMaxCh = 8;
     // SDL's orders for 6 and 8 channels are the engine's (WAVE's: FL FR FC LFE, then the surrounds; BL BR SL SR). A device with
     // fewer channels gets the game's stereo, not SDL's mix down of the speakers.
     bool device_open(int channels, bool hp) {
@@ -252,8 +251,8 @@ private:
             std::fprintf(stderr, "rac2-native: no audio device (%s): no sound\n", SDL_GetError());
             return false;
         }
-        vsync_bytes_ = kFrames * ch_ * (hp ? 4 : 2);
-        limiter_.reset(ch_);
+        mix_.set(ch_, hp);
+        vsync_bytes_ = static_cast<int>(mix_.bytes());
         if (const char* v = std::getenv("RAC2_VOLUME")) SDL_SetAudioStreamGain(stream_, std::strtof(v, nullptr));  // (the device's gain)
         if (ch_ > 2 || hp) std::fprintf(stderr, "[audio] %d channels, %s\n", ch_, hp ? "the high-precision mix" : "the original mix");
         return true;
@@ -269,14 +268,7 @@ private:
     }
     void run() {
         prof::thread_name("sound");
-        std::int16_t buf[kFrames * 2];
-        const bool wide = ch_ > 2;
-        std::vector<std::int16_t> speakers(wide && !hp_ ? static_cast<std::size_t>(kFrames * ch_) : 0);
-        std::vector<float> mix(hp_ ? static_cast<std::size_t>(kFrames * ch_) : 0);
-        std::int16_t* const multi = speakers.empty() ? nullptr : speakers.data();
-        float* const hp = hp_ && !wide ? mix.data() : nullptr;
-        float* const hp_multi = hp_ && wide ? mix.data() : nullptr;
-        auto next = [&] { return snd989_mirror_next(buf, multi, ch_, hp, hp_multi); };
+        auto next = [&] { return mix_.next(snd989_mirror_next); };
         while (!stop_) {
             if (stream_ == nullptr) {  // (the device did not open again: the game's vsyncs taken as they come, unheard)
                 if (!next()) snd989_mirror_wait(8.0);
@@ -292,7 +284,7 @@ private:
             } else if (snd989_mirror_wait(queued >= vsync_bytes_ ? 8.0 : 2.0)) {
                 continue;
             } else if (started_ && SDL_GetAudioStreamQueued(stream_) < (slowed_.load(std::memory_order_relaxed) ? 2 : 1) * vsync_bytes_) {
-                snd989_mirror_alone(buf, multi, ch_, hp, hp_multi);  // the game's thread stalled: the IOP goes on
+                mix_.alone(snd989_mirror_alone);  // the game's thread stalled: the IOP goes on
                 ++st_alone_;
             } else {
                 continue;
@@ -307,12 +299,7 @@ private:
                 st_n_ = st_alone_ = st_dropped_ = st_empty_ = 0;
             }
             // (a movie's sound: in the mirror's vsync already, the engine's group iop)
-            const void* out = wide ? static_cast<const void*>(speakers.data()) : buf;
-            if (hp_) {
-                limiter_.process(mix.data(), kFrames, ch_);
-                for (float& x : mix) x *= 1.0f / 32768.0f;  // (the mix is on the s16 scale, SDL's float at 1)
-                out = mix.data();
-            }
+            const void* const out = mix_.device();
             SDL_PutAudioStreamData(stream_, out, vsync_bytes_);
             if (dump_ != nullptr) std::fwrite(out, static_cast<std::size_t>(vsync_bytes_), 1, dump_);
         }
@@ -320,11 +307,11 @@ private:
     SDL_AudioStream* stream_ = nullptr;
     std::thread thread_;
     std::atomic<bool> stop_{false}, slowed_{false};
-    int asked_ = 2, ch_ = 2, vsync_bytes_ = kFrames * 4;  // (the channels asked for, and the device's; changed with the thread stopped)
+    int asked_ = 2, ch_ = 2, vsync_bytes_ = 0;  // (the channels asked for, and the device's; changed with the thread stopped)
     bool hp_ = false;
     bool playing_ = false;  // (open() found a device: the mirror records)
     bool started_ = false;  // (nothing played alone before the game's first vsync)
-    ::rac::audio::AudioLimiter limiter_;
+    ::rac::audio::VsyncMix mix_;  // (one vsync in the device's form, limited)
     std::FILE* dump_ = nullptr;
     const bool stats_ = std::getenv("RAC2_AUDIO_STATS") != nullptr;
     int st_n_ = 0, st_alone_ = 0, st_dropped_ = 0, st_empty_ = 0;

@@ -30,6 +30,7 @@
 //
 // The VU's arithmetic exactly (vu_native_fast.h): operands clamped, IEEE single rounding, no fused multiply-add, results clamped.
 #include "game/render/vu1_moby.h"
+#include "game/render/template_cache.h"
 #include "game/ovl/moby_draw.h"
 
 #include <runtime/gs/gs_emu.h>
@@ -175,6 +176,7 @@ struct Occ {
 };
 struct Template {
     bool ok = false;
+    bool whole = true;  // (false: the kicks' quadwords let go, `slim`)
     std::vector<Occ> occ;
     std::vector<std::pair<uint16_t, uint8_t>> entry;  // the words read on entry: (address, lane)
     std::vector<Kicked> kicks;
@@ -182,6 +184,23 @@ struct Template {
     int16_t vi[16] = {};
     Word vf[32][4];  // the registers left (kKeep: as on entry)
     const mrp::TieTemplate* mt = nullptr;  // (RAC2_MRP_MOBY_DRAW: its packets as the MRP draws them, mrp::moby_intern; null: none)
+
+    // A chunk handed on as its record leaves its buffers unwritten, so nothing reads the kicks' quadwords again, nine tenths of the
+    // template (36 bytes each, 24 KB a template on Endako); what is left takes no more than it needs. A chunk that has them written has its
+    // template made anew (chunk_template)
+    void slim() {
+        whole = false;
+        kicks.clear();
+        kicks.shrink_to_fit();
+        occ.shrink_to_fit();
+        entry.shrink_to_fit();
+        rest.shrink_to_fit();
+    }
+    size_t bytes() const {
+        size_t n = mem_of(occ) + mem_of(entry) + mem_of(kicks) + mem_of(rest);
+        for (const Kicked& k : kicks) n += mem_of(k.quads);
+        return n;
+    }
 };
 
 // ---- a vertex, as the program works it out ----
@@ -523,11 +542,6 @@ bool build(const VUState& s, uint32_t b, const Walk& w, const Original& original
 
 // ---- the cache ----
 
-using Cache = std::unordered_map<Key, std::unique_ptr<Template>, KeyHash>;
-Cache& cache() {
-    thread_local Cache c;  // (the VU1 stage's thread)
-    return c;
-}
 std::atomic<uint64_t> g_built{0}, g_drawn{0}, g_refused{0};
 std::atomic<uint64_t> g_records{0}, g_checked{0}, g_bad{0}, g_planned{0};
 // (RAC2_MRP_MOBYS_CLIP_STATE=original, testing: a drawn clipping chunk of a skipped moby leaves VU1's state as the generated
@@ -537,6 +551,27 @@ const bool g_clip_original = [] {
     const char* e = std::getenv("RAC2_MRP_MOBYS_CLIP_STATE");
     return e != nullptr && std::string(e) == "original";
 }();
+
+// (a chunk with template `t`) its record is handed on, its packets not written
+bool as_record(const Template& t) {
+    return t.mt != nullptr && (mrp::moby_draw_mode() == 1 || mrp::moby_draw_mode() == 3) && mrp::g_moby_sink != nullptr;
+}
+// The template of the chunk at `b`, made at its first sight (`original`: start 0x00e). The game loads its textures into a ring of slots,
+// and their addresses are in the A+D list: the same chunk comes back with another key, for as long as the game goes on (on Endako 239 MB
+// of templates after 15 minutes). So the templates keep only what is read again, and past kTemplates those drawn the longest ago go
+Template& chunk_template(const VUState& s, uint32_t b, const Walk& w, const Original& original) {
+    constexpr size_t kTemplates = 16384;
+    thread_local TemplateCache<Key, Template, KeyHash> c(kTemplates);  // (the VU1 stage's thread)
+    const Key k = key_of(s, b, w);
+    if (Template* t = c.find(k); t != nullptr && (!t->ok || t->whole || (as_record(*t) && !g_write_buffers))) return *t;
+    auto t = std::make_unique<Template>();
+    if (!build(s, b, w, original, *t)) t->ok = false;
+    ++(t->ok ? g_built : g_refused);
+    if (!t->ok || (as_record(*t) && !g_write_buffers)) t->slim();
+    Template& kept = c.put(k, std::move(t));
+    if (mem_stats_on()) mem_stats_tell("mobys: the chunks' templates by VU1's memory", c.size(), c.bytes() + c.size() * 64);
+    return kept;
+}
 
 // a chunk as its record (mrp::g_moby_sink): the template's, the constants, per occurrence its integers and its colour
 thread_local uint64_t g_record_serial = 0;  // (the records' serials: the chunks' and the mobys' straight from the chain)
@@ -1359,17 +1394,7 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
         return false;
     }
     if (mrp::g_moby_chunk_hook != nullptr) mrp::g_moby_chunk_hook(s.mem.data(), b);
-    const Key k = key_of(s, b, w);
-    Cache& c = cache();
-    auto it = c.find(k);
-    if (it == c.end()) {
-        if (c.size() > 16384) c.clear();
-        auto t = std::make_unique<Template>();
-        if (!build(s, b, w, original, *t)) t->ok = false;
-        ++(t->ok ? g_built : g_refused);
-        it = c.emplace(k, std::move(t)).first;
-    }
-    const Template& t = *it->second;
+    const Template& t = chunk_template(s, b, w, original);
     if (!t.ok) {
         if (lit) resolve_lit(s, b);
         return false;
@@ -1388,7 +1413,7 @@ bool draw_e(VUState& s, const Kick& kick, const Original& original) {
                          static_cast<unsigned long long>(g_planned.load()), static_cast<unsigned long long>(g_built.load()),
                          static_cast<unsigned long long>(g_refused.load()));
     }
-    const bool sink = (mrp_mode == 1 || mrp_mode == 3) && mrp::g_moby_sink != nullptr;
+    const bool sink = as_record(t);
     if (lit && !sink) resolve_lit(s, b);
     if (sink) {
         mrp::TieDraw& d = const_cast<mrp::TieDraw&>(record(s, b, t, cs));
@@ -1489,18 +1514,8 @@ bool draw_a(VUState& s, const Kick& kick, const Original& original, const Origin
         ++n.no_template;
         return false;
     }
-    const Key k = key_of(s, b, w);
-    Cache& c = cache();
-    auto it = c.find(k);
-    if (it == c.end()) {
-        if (c.size() > 16384) c.clear();
-        auto t = std::make_unique<Template>();
-        const Original e = [&](VUState& st, const Kick& kk) { original_at(st, 0x00e, kk); };
-        if (!build(s, b, w, e, *t)) t->ok = false;
-        ++(t->ok ? g_built : g_refused);
-        it = c.emplace(k, std::move(t)).first;
-    }
-    const Template& t = *it->second;
+    const Original e = [&](VUState& st, const Kick& kk) { original_at(st, 0x00e, kk); };
+    const Template& t = chunk_template(s, b, w, e);
     if (!t.ok || t.mt == nullptr) {
         ++n.no_template;
         return false;

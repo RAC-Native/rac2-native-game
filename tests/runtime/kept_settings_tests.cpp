@@ -165,6 +165,37 @@ int main(int argc, char** argv) {
     rc::mc_new_game();
     check(kept.take(v) && v == values(changed, modern), "a new game: the general settings");
     kept.settle(v);
+
+    // back at the title from a level: the general settings and no rings of the save loaded, once and only at its menu
+    const fs::path rings0 = top / (folder + "-save0.rings"), rings2 = top / (folder + "-save2.rings"), rings3 = top / (folder + "-save3.rings");
+    std::ofstream(rings0) << "rings 1\n1 2 3 4 5 6 7 8\n0 0 0 0 0 0 0 0\n";
+    rc::mc_menu_shown("front");
+    check(!kept.take(v), "the title at the start: nothing changes");
+    read_save("/" + folder + "/save0.bin", kSize);  // (loaded at the title)
+    rc::mc_menu_shown("front");
+    check(kept.take(v) && v == values(general, style), "a save loaded at the title, its menu still shown: its settings stay");
+    kept.settle(v);
+    rc::mc_image("level01");
+    rc::mc_menu_shown("level01");
+    check(!kept.take(v), "a level's pause menu: nothing changes");
+    read_save("/" + folder + "/save0.bin", kSize);  // (loaded from the pause menu, through the front end's code)
+    kept.take(v);
+    kept.settle(v);
+    rc::mc_image("front2");
+    rc::mc_image("level02");
+    check(!kept.take(v), "a load that goes through the front end's code: its settings stay");
+    write_save("/" + folder + "/save2.bin", one);
+    check(fs::exists(rings2), "a save written in the level: the loaded one's rings with it");
+    rc::mc_image("front2");
+    rc::mc_menu_shown("front2");
+    write_save("/" + folder + "/save3.bin", one);  // (New Game's slot, before the window has taken the change)
+    check(kept.take(v) && v == values(changed, modern), "back at the title: the general settings");
+    kept.settle(v);
+    check(read(top / (folder + "-save3.pc")) == rac::kept::to_bytes(values(changed, modern), host::kKeptMagic), "the new game's save: the general settings");
+    check(!fs::exists(rings3), "and no rings of the save loaded before");
+    rc::mc_menu_shown("front2");
+    check(!kept.take(v), "the title's menu again: nothing changes");
+
     fs::remove(at0);
     read_save("/" + folder + "/save0.bin", kSize);
     kept.take(v);

@@ -39,6 +39,7 @@
 #include <rac/ps2/memcard.h>
 
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -74,6 +75,7 @@ constexpr const char* kFolder = "BASCUS-97268RATCHET";  // (Going Commando's NTS
 std::string g_rc1_saves;   // (mc_set_rc1_saves)
 bool g_rc1_wanted = true;  // (mc_want_rc1_saves)
 rac::kept::Kept* g_kept = nullptr;  // (mc_keep_settings)
+bool g_played = false;  // a level ran since the title's menu was last shown (mc_image)
 std::string g_card_dir;   // the card's host folder ("": in memory only)
 
 // Ratchet & Clank 1's saves shown on the card: where the variable or the setting says, else where the engine finds them (the player's
@@ -234,6 +236,17 @@ void mc_keep_settings(rac::kept::Kept* kept) { g_kept = kept; }
 
 void mc_new_game() {
     if (g_kept != nullptr) g_kept->fresh();
+}
+
+void mc_image(const char* image) {
+    if (image != nullptr && std::strncmp(image, "level", 5) == 0) g_played = true;
+}
+
+void mc_menu_shown(const char* image) {
+    if (!g_played || image == nullptr || std::strncmp(image, "front", 5) != 0) return;  // ("front" at the start, "front2" after a level)
+    g_played = false;
+    rings_new_game();
+    if (g_kept != nullptr) std::fprintf(stderr, "[mc] back at the title: the general settings\n");
 }
 
 void mc_use_player_card() { g_player_card = true; }
