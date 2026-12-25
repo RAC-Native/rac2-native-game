@@ -402,6 +402,28 @@ KNOWN_DISCS = {
 SUPPORTED_VERSIONS = {"1.01"}
 
 
+def build_home():
+    """The folder build/ was configured in, "" when it was not."""
+    try:
+        with open(BUILD_DIR / "CMakeCache.txt", encoding="utf-8", errors="replace") as f:
+            return next((l.split("=", 1)[1].strip() for l in f if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    except OSError:
+        return ""
+
+
+def moved_here(path):
+    """A path remembered from before the game's folder was moved or copied: where that file is now, when it was inside."""
+    home = build_home()
+    if not home:
+        return Path(path)
+    try:
+        inside = os.path.relpath(path, home)
+    except ValueError:  # (Windows: another drive)
+        return Path(path)
+    here = ROOT / inside
+    return here if inside.split(os.sep)[0] != os.pardir and here.is_file() else Path(path)
+
+
 def known_iso():
     """The disc image the game already uses (RAC2_ISO, or the path in assets/iso-path.txt), or None."""
     if os.environ.get("RAC2_ISO"):
@@ -410,9 +432,8 @@ def known_iso():
         lines = ISO_PATH_FILE.read_text(encoding="utf-8").splitlines()
     except OSError:
         return None
-    if lines and Path(lines[0].strip()).is_file():
-        return Path(lines[0].strip())
-    return None
+    iso = moved_here(lines[0].strip()) if lines and lines[0].strip() else None
+    return iso if iso is not None and iso.is_file() else None
 
 
 def find_iso(arg):
@@ -427,9 +448,9 @@ def find_iso(arg):
     while True:
         try:
             val = input("  Path to the .iso file: ").strip().strip("'\"")
-        except (EOFError, KeyboardInterrupt):
+        except (EOFError, KeyboardInterrupt):  # (no one there after all: Windows takes NUL for a terminal)
             print()
-            sys.exit(1)
+            fail(f"No disc image given. Run {SETUP_CMD} --iso <path-to-your-iso>")
         if val:
             p = Path(val).expanduser().resolve()
             if p.is_file():
@@ -488,9 +509,12 @@ def check_data_discs(given, iso):
         DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     else:
         try:
-            kept = [Path(l.strip()) for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+            listed = [l.strip() for l in DATA_DISCS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
         except OSError:
-            kept = []
+            listed = []
+        kept = [moved_here(l) for l in listed]
+        if [str(p) for p in kept] != listed:  # (the game reads that list)
+            DATA_DISCS_FILE.write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     seen = set()
     for p in kept + sorted(set(iso.parent.glob("*.iso")) | set(iso.parent.glob("*.ISO"))):
         boot = disc_boot(p) if p.is_file() else None
@@ -711,15 +735,31 @@ def export_assets(iso, force):
     ok(f"Written to {MRP_ASSETS.relative_to(ROOT)}")
 
 
+def cook_mods():
+    """The mods (docs/mods.md): each folder of mods/ cooked into assets/generated/mods/<mod>/, which the game reads; one whose build is
+    up to date is not cooked again. False when a mod failed: the game plays without it, and its Mods page says why."""
+    mods = ROOT / "mods"
+    if not mods.is_dir() or not any(d.is_dir() for d in mods.iterdir()):
+        return True  # (none: nothing to say)
+    cook = BUILD_DIR / ("rac2-modcook.exe" if WINDOWS else "rac2-modcook")
+    print("  The mods:", flush=True)
+    if not cook.exists():
+        warn(f"{cook.relative_to(ROOT)} was not built: the mods were not prepared.")
+        return False
+    assets = ROOT / "assets"
+    if subprocess.run([str(cook), str(mods), str(assets / "generated" / "mods"), str(assets), str(ROOT / "engine" / "tools")],
+                      cwd=ROOT).returncode:
+        warn("Not every mod could be prepared (see above): the game plays without those.")
+        return False
+    ok("Prepared")
+    return True
+
+
 def forget_moved_build():
     """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it ("The
     current CMakeCache.txt directory is different"): the configurations deleted (the libraries' downloads have their own),
     the next configure makes them again."""
-    try:
-        lines = (BUILD_DIR / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return
-    home = next((l.split("=", 1)[1].strip() for l in lines if l.startswith("CMAKE_HOME_DIRECTORY:")), "")
+    home = build_home()
     try:
         if not home or os.path.samefile(home, ROOT):
             return
@@ -1538,6 +1578,8 @@ def main():
     ap.add_argument("--channel", choices=("stable", "development"), default=None,
                     help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
+    ap.add_argument("--mods", action="store_true",
+                    help="only prepare the mods in mods/ (docs/mods.md) for the game already built")
     args = ap.parse_args()
     if not args.update:
         windows_tools()
@@ -1549,6 +1591,8 @@ def main():
     if args.update:
         run_update(args)
         return
+    if args.mods:
+        sys.exit(0 if cook_mods() else 1)
     jobs = args.jobs or default_jobs()
 
     print(color("1", "\nRatchet & Clank: Going Commando (rac2-native) setup"))
@@ -1571,6 +1615,7 @@ def main():
         build(jobs)
     step(5, 5, "Writing the new renderer's assets from your disc")
     export_assets(iso, args.force)
+    cook_mods()  # (after the assets, which the textures' cooker reads)
 
     print(color("1;32", "\nAll done: Ratchet & Clank: Going Commando is ready."))
     if WINDOWS:

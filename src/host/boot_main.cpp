@@ -5,6 +5,7 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "game/hero/weapon_step.h"
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
@@ -12,6 +13,7 @@
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
 #include "host/progress.h"
+#include "game/hero/fireboots.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
 #endif
@@ -27,6 +29,7 @@
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
+#include <rac/crash/crash.h>
 #include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -48,6 +51,11 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    rac::crash::Options crash;  // (a crash: the report alone, engine docs/crash-reports.md)
+    crash.title = "rac2-boot";
+    crash.version = "(test program)";
+    crash.message = false;
+    if (rac::crash::start(crash)) return 0;
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
@@ -58,12 +66,15 @@ int main(int argc, char** argv) {
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
     if (const char* v = std::getenv("RAC2_VENDOR_BUY_ALL")) rac2::rc::set_vendor_buy_all(v[0] == '1');
     if (const char* v = std::getenv("RAC2_QUICK_RINGS")) rac2::rc::set_quick_rings(v[0] == '3');
+    if (const char* v = std::getenv("RAC2_QUICK_TAP")) rac2::game::quick_tap_set(std::atoi(v));  // (2, 3)
+    if (const char* v = std::getenv("RAC2_FIREBOOTS")) rac2::game::fireboots_set(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FAST_FADES")) rac2::rc::set_fast_fades(v[0] == '1');
     if (const char* v = std::getenv("RAC2_SKIP_CUTSCENES")) rac2::rc::set_skip_scenes(v[0] == '1');
+    if (const char* v = std::getenv("RAC2_SKIP_INTRO")) rac2::rc::set_skip_intro(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FOV")) rac2::rc::set_view_fov(static_cast<float>(std::atof(v)) / 100.0f);  // (percent)
-    if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width)
+    if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width, 4 32:9)
         const int i = std::atoi(h);
-        rac2::rc::set_hud_aspect(i == 1 ? 16.0f / 9.0f : i == 2 ? 64.0f / 27.0f : i == 3 ? 1.0e6f : 0.0f);
+        rac2::rc::set_hud_aspect(i == 1 ? 16.0f / 9.0f : i == 2 ? 64.0f / 27.0f : i == 3 ? 1.0e6f : i == 4 ? 32.0f / 9.0f : 0.0f);
     }
     int frames = 60;
     for (int i = 2; i < argc; ++i) {
@@ -106,7 +117,7 @@ int main(int argc, char** argv) {
 #endif
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
-    if (const char* h = std::getenv("RAC2_HUD")) graphics_settings.hud = std::clamp(std::atoi(h), 0, 3);
+    if (const char* h = std::getenv("RAC2_HUD")) graphics_settings.hud = rac2::host::Settings::hud_number(std::atoi(h));
     if (const char* h = std::getenv("RAC2_HD_MENUS")) graphics_settings.hd_menus = std::atoi(h) != 0;
     rac2::rc::MenuPicture menu_picture;
     int menu_w = 1280, menu_h = 720;
@@ -253,7 +264,7 @@ int main(int argc, char** argv) {
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
         if (menu_dir && menu_w > 0 && menu_w <= 16384 && menu_h > 0 && menu_h <= 8192) {
-            const auto* rgba = menu_picture.get(menu_w, menu_h);
+            const auto* rgba = menu_picture.get(menu_w, menu_h, float(menu_w) / menu_h);
             if (rgba && f+1 >= menu_from && (f+1) % menu_every == 0) {
                 const auto file = std::string(menu_dir) + "/menu_" + std::to_string(f+1) + ".ppm";
                 if (auto* fp = std::fopen(file.c_str(), "wb")) {

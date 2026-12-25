@@ -19,6 +19,7 @@ namespace rac2 {
 
 namespace {
 std::FILE* g_iso = nullptr;
+DiscSectorsHook g_sectors_hook = nullptr;
 
 struct DiscLevel {
     int state = 0;  // 0: unknown, 1: valid, -1: missing
@@ -185,10 +186,8 @@ void disc_log_read(uint32_t lba, uint32_t sectors) {
 
 // a positional read (pread; ReadFile at an offset on Windows), no shared position: the game's thread and the host's
 // audio thread (the IOP mirror's stream reader, ADR 0013) read at the same time
-bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
+bool disc_read_image(uint32_t lba, uint32_t sectors, void* dst) {
     if (g_iso == nullptr && !disc_open()) return false;
-    disc_log_read(lba, sectors);
-    if (data_disc_sector(lba)) return data_disc_read(lba, sectors, dst);
     const size_t n = static_cast<size_t>(sectors) * 2048;
     size_t got = 0;
     while (got < n) {
@@ -196,6 +195,29 @@ bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
         if (r <= 0) return false;
         got += static_cast<size_t>(r);
     }
+    return true;
+}
+
+void disc_set_sectors_hook(DiscSectorsHook hook) { g_sectors_hook = hook; }
+
+void disc_mods_after_read(uint32_t lba, uint64_t bytes, uint8_t* dst) {
+    if (g_sectors_hook == nullptr) return;
+    const uint32_t whole = static_cast<uint32_t>(bytes / 2048), rest = static_cast<uint32_t>(bytes % 2048);
+    if (whole != 0) g_sectors_hook(lba, whole, dst);
+    if (rest == 0) return;
+    uint8_t last[2048] = {};
+    std::memcpy(last, dst + static_cast<size_t>(whole) * 2048, rest);
+    g_sectors_hook(lba + whole, 1, last);
+    std::memcpy(dst + static_cast<size_t>(whole) * 2048, last, rest);
+}
+
+bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
+    if (g_iso == nullptr && !disc_open()) return false;
+    disc_log_read(lba, sectors);
+    if (data_disc_sector(lba)) return data_disc_read(lba, sectors, dst);
+    if (!disc_read_image(lba, sectors, dst)) return false;
+    const uint64_t n = static_cast<uint64_t>(sectors) * 2048;
+    disc_mods_after_read(lba, n, static_cast<uint8_t*>(dst));
     languages_after_read(lba, n, static_cast<uint8_t*>(dst));
     return true;
 }

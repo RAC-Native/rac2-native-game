@@ -1,5 +1,6 @@
 #include <runtime/mrp/world_direct.h>
 
+#include <runtime/mem_stats.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_chain.h>
@@ -1097,6 +1098,12 @@ uint32_t world_direct_shrub_fog(const VUState& s, uint32_t r3w) {
     f = cop(fin1(f + f_of(tie_lane(c30, 3))));
     f = std::min(std::max(f, lo), hi);
     return ftoi(u_of(f), 16.0f);
+}
+
+void world_direct_mem() {
+    mem_stats_tell("the world: the class packets seen", g_class_used, mem_of(g_class_slots) + mem_of(g_class_data));
+    std::lock_guard<std::mutex> lock(g_known_mu);
+    mem_stats_tell("the world: the templates' keys", g_known.size(), 2 * mem_of_nodes(g_known));  // (and the game's thread's copy)
 }
 
 }  // namespace rac2::mrp

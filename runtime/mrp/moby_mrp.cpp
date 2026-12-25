@@ -1,6 +1,7 @@
 // See moby_mrp.h. skin_packet is rac1-native's (src/formats/moby_mrp.cpp), its arithmetic plain floats: it runs on the
 // game's thread, whose rounding is the EE's (toward zero), as the VU0 program's port does there.
 #include <runtime/mrp/moby_mrp.h>
+#include <runtime/mem_stats.h>
 #include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/ee/ps2_fpu.h>
@@ -621,6 +622,17 @@ const SkinPacket* decode_part(uint32_t vd, uint32_t qwc, SkinPacket& own) {
     e.ok = skin_decode(b, qwc, e.pk);
     return e.ok ? &e.pk : nullptr;
 }
+
+}  // namespace
+
+std::size_t skin_packet_bytes(const SkinPacket& p) { return sizeof p + mem_of(p.matrix_transfers) + mem_of(p.vertices) + mem_of(p.duplicates); }
+void moby_mrp_mem() {
+    std::size_t bytes = mem_of_nodes(g_decoded);
+    for (const auto& [vd, e] : g_decoded) bytes += mem_of(e.raw) + skin_packet_bytes(e.pk) - sizeof(SkinPacket);
+    mem_stats_tell("mobys: parts decoded for the skinning, by address", g_decoded.size(), bytes);
+}
+
+namespace {
 
 bool skin_record(uint32_t rec, RecordResult& out) {
     const uint8_t* r = ram(rec);

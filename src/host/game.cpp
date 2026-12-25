@@ -2,12 +2,15 @@
 #include "game/control_style.h"
 #include "host/behav_trace.h"
 #include "host/game.h"
+#include "host/mods_menu.h"
 #include "host/progress.h"
 
 #include <formats/iso9660.h>
+#include <runtime/kernel/mods.h>
 #include <game/image_table.h>
 #include <game/ports.h>
 #include "rac_game/prof.h"
+#include <rac/crash/crash.h>
 #include <runtime/ee/ps2_fpu.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
@@ -70,12 +73,15 @@ bool boot_elf(const formats::Iso& iso, std::string& name, std::vector<std::uint8
 }  // namespace
 
 bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& error) {
+    mods_install(iso_path);  // (the mods' sectors over the disc's, docs/mods.md: before the game's first read; no mod, or RAC2_MODS=0: the disc as it is)
+    mods_menu_attach();  // (Options > Mods in the title's menu, when there are mods)
     std::string name;
     std::vector<std::uint8_t> elf;
     if (!boot_elf(iso, name, elf)) {
         error = "no boot ELF on the disc";
         return false;
     }
+    rac::crash::set(rac::crash::Field::kDisc, name.c_str());
     // The ELF's header and segments checked against the file and the EE's RAM first (a damaged or wrong image is an
     // error, not a write outside RAM).
     if (elf.size() < 0x34 || std::memcmp(elf.data(), "\x7f" "ELF", 4) != 0 || elf[4] != 1 /*ELFCLASS32*/) {
@@ -182,6 +188,7 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
 #endif
     RAC_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
+    rc::intro_vsync();
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
@@ -295,6 +302,7 @@ void GameThread::set_pad(const rc::PadState& s) {
 
 void GameThread::run() {
     prof::thread_name("game");
+    rac::crash::thread_start();
 #ifdef __APPLE__
     // the pacer's sleeps on time: at the default QoS macOS coalesces a thread's timers, and the vsyncs started up to 8 ms late
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);

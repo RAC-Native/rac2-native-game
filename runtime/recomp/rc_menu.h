@@ -76,12 +76,20 @@ struct MenuPage {
     bool (*step_vibration)(void* user, int i, int dir, bool enabled) = nullptr;
     // The Controls page can also supply one section at a time for the pause widget.
     void (*section)(const MenuPage&, Section, int language, std::vector<PauseRow>&) = nullptr;
+    // The title's page (menu_set_title_page) has words of its own: they are not in rc_pause_text.h.
+    enum class Text { Entry, Help, Note };  // (Note: the HD index's, beside the entry)
+    std::string (*text)(void* user, Text what, int language) = nullptr;
+    void (*moved)(void* user) = nullptr;  // (the game thread; optional) another row selected
 };
 
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
 void menu_set_page(const MenuPage* page);
 // Our pages, in this order after Camera in the Options list (six at most: Display, Graphics, PC Controls, Language, Advanced, Exit to Desktop). Before the game runs.
 void menu_set_pages(const MenuPage* const* pages, int n);
+// One more page in the title menu's Options alone, before Exit to Desktop (Mods: src/host/mods_menu.h). After menu_set_pages with the six
+// sections (else ignored), before the game runs. Its rows come from `section` (each with its help; every one takes left, right and
+// cross), its words from `text`. Without the call the menus, and the EE RAM they use, are what they were.
+void menu_set_title_page(const MenuPage* page);
 
 }  // namespace rac2::rc
 

@@ -2,6 +2,7 @@
 From the repository's root: python3 tests/setup/test_setup.py (needs CMake and a C++ compiler)."""
 import contextlib
 import io
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,41 @@ class Logs(TempFolder):
             self.assertFalse(setup.run_logged([sys.executable, "-c", "raise SystemExit(1)", "日本"], log))
 
 
+class Mods(TempFolder):
+    """--mods and the setup's last step: a stand-in for rac2-modcook."""
+
+    def setUp(self):
+        super().setUp()
+        self.use(self.dir)
+        self.patch(WINDOWS=False)
+
+    def cook(self, code=0):
+        with quiet() as out, mock.patch.object(setup.subprocess, "run") as run:
+            run.return_value.returncode = code
+            done = setup.cook_mods()
+        return done, run.call_args, out.getvalue()
+
+    def test_no_mods(self):
+        self.assertEqual(self.cook(), (True, None, ""))
+        (self.dir / "mods").mkdir()
+        self.assertEqual(self.cook(), (True, None, ""))
+
+    def test_cooked(self):
+        (self.dir / "mods/one").mkdir(parents=True)
+        done, call, out = self.cook()
+        self.assertEqual((done, call), (False, None))  # (not built)
+        self.assertIn("rac2-modcook was not built", out)
+        (self.dir / "build").mkdir()
+        (self.dir / "build/rac2-modcook").touch()
+        done, call, _ = self.cook()
+        self.assertTrue(done)
+        self.assertEqual(call.args[0], [str(self.dir / p) for p in
+                                        ("build/rac2-modcook", "mods", "assets/generated/mods", "assets", "engine/tools")])
+        done, _, out = self.cook(1)
+        self.assertFalse(done)
+        self.assertIn("plays without those", out)
+
+
 class Build(TempFolder):
     """build(), on a small CMake project with a library fetched as the game's are."""
 
@@ -112,6 +148,57 @@ class Build(TempFolder):
         (new / "build/gen/images.cpp").write_text("kept")
         self.build(new)
         self.assertEqual((new / "build/gen/images.cpp").read_text(), "kept")
+
+
+class DiscInTheFolder(TempFolder):
+    """The disc images kept in the game's folder, after it was moved or copied."""
+
+    def folder(self, home):
+        self.patch(ROOT=self.dir / "new", BUILD_DIR=self.dir / "new/build", ISO_PATH_FILE=self.dir / "new/assets/iso-path.txt",
+                   DATA_DISCS_FILE=self.dir / "new/assets/data-discs.txt")
+        for name in ("new/build", "new/assets", "new/discs", "old/discs"):
+            (self.dir / name).mkdir(parents=True)
+        for name in ("new/discs/a.iso", "new/discs/eu.iso", "old/discs/a.iso", "old/b.iso", "elsewhere.iso"):
+            (self.dir / name).write_bytes(b"iso")
+        (self.dir / "new/build/CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={home.as_posix()}\n")
+
+    def remember(self, path):
+        setup.ISO_PATH_FILE.write_text(f"{path}\n", encoding="utf-8")
+        return setup.known_iso()
+
+    def test_the_game_s_disc(self):
+        old, new = self.dir / "old", self.dir / "new"
+        self.folder(old)
+        self.assertEqual(self.remember(old / "discs/a.iso"), new / "discs/a.iso")  # (a copy: not the first folder's)
+        self.assertEqual(self.remember(old / "b.iso"), old / "b.iso")  # (not in the copy)
+        self.assertEqual(self.remember(self.dir / "elsewhere.iso"), self.dir / "elsewhere.iso")
+        shutil.rmtree(old)
+        self.assertEqual(self.remember(old / "discs/a.iso"), new / "discs/a.iso")
+        self.assertIsNone(self.remember(old / "b.iso"))
+        self.assertIsNone(self.remember(""))
+
+    def test_the_data_discs(self):
+        old, new = self.dir / "old", self.dir / "new"
+        self.folder(old)
+        setup.DATA_DISCS_FILE.write_text(f"{old / 'discs/eu.iso'}\n", encoding="utf-8")
+        with mock.patch.object(setup, "disc_boot", lambda p: "SCES_516.07" if p.name == "eu.iso" else None), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            setup.check_data_discs([], new / "discs/a.iso")
+        self.assertIn(str(new / "discs/eu.iso"), out.getvalue())
+        self.assertEqual(setup.DATA_DISCS_FILE.read_text(encoding="utf-8"), f"{new / 'discs/eu.iso'}\n")
+
+
+class DiscQuestion(unittest.TestCase):
+    def test_no_one_to_answer(self):
+        """Windows takes NUL for a terminal: the question is asked and ends at once."""
+        out = io.StringIO()
+        with mock.patch.object(setup, "known_iso", return_value=None), \
+                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)), \
+                mock.patch("builtins.input", side_effect=EOFError), contextlib.redirect_stdout(out), \
+                self.assertRaises(SystemExit) as e:
+            setup.find_iso(None)
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("--iso", out.getvalue())
 
 
 if __name__ == "__main__":

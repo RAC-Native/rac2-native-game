@@ -72,6 +72,8 @@ public:
 
     // The GPU's name, for the debug overlay and logs.
     virtual std::string_view device_name() const = 0;
+    // Its driver's name and version, and the API's: for the logs.
+    virtual std::string driver_text() const { return {}; }
     // The graphics API it draws with.
     virtual Api api() const = 0;
 };

@@ -86,11 +86,11 @@ void DebugOverlay::build_frame() {
                 settings_->fit = ft;
                 if (on_change_) on_change_();
             }
-            static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
-            const int hd = std::clamp(settings_->hud, 0, 3);
+            static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "32:9", "Fit Screen"};
+            const int hd = std::clamp(settings_->hud, 0, 4);
             ImGui::SetNextItemWidth(200.0f);
             if (ImGui::BeginCombo("HUD", kHuds[hd])) {
-                for (int k = 0; k < 4; ++k) {
+                for (int k = 0; k < 5; ++k) {
                     // (the values this picture shows as Fit Screen's left out, but the one chosen)
                     if (k != hd && aspect_ != nullptr && !Settings::hud_supported(k, *aspect_)) continue;
                     if (ImGui::Selectable(kHuds[k], k == hd) && k != hd) {

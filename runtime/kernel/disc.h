@@ -29,6 +29,14 @@ bool disc_is_open();
 void disc_log_read(uint32_t lba, uint32_t sectors);
 // Reads `sectors` sectors from `lba` to the host buffer `dst`. False past the end of the image.
 bool disc_read(uint32_t lba, uint32_t sectors, void* dst);
+// The mods' sectors over what a read of the image gave (mods.h sets it; null: nothing is done). 
+using DiscSectorsHook = void (*)(uint32_t lba, uint32_t sectors, void* dst);
+void disc_set_sectors_hook(DiscSectorsHook hook);
+// Reads from the image itself, never through the mods.
+bool disc_read_image(uint32_t lba, uint32_t sectors, void* dst);
+// The hook called on `bytes` read from sector `lba`, for the reads that do not go through disc_read (rc_iop.cpp); a last sector read in
+// part keeps its part. Before languages_after_read, whose table of contents wins.
+void disc_mods_after_read(uint32_t lba, uint64_t bytes, uint8_t* dst);
 // Reads to EE memory at `ee_dst`.
 bool disc_read_ee(uint32_t ee_dst, uint32_t lba, uint32_t sectors);
 // (testing) called after each disc_read_ee with its sectors and destination, when set (rc_iop: RAC2_WARP)

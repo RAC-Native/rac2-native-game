@@ -9,3 +9,5 @@
 # setup.cmd's private MSYS2 (tools/windows/toolchain.ps1)
 /.toolchain/
 __pycache__/
+# the player's mods (docs/mods.md)
+/mods/

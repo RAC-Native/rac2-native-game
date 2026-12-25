@@ -900,6 +900,107 @@ def _rings(image, seg_words, log):
     log("rings: %s" % ", ".join("%08x" % a for a in at.values()))
 
 
+# --- the bug fixes (docs/bug-fixes.md) ----------------------------------------------------------------------------
+# Bugs of the original that a later disc fixed, each a row of Options > Gameplay, off by default (runtime/recomp/rc_bug_fixes.cpp).
+# Host calls only, which do nothing while the fix is off: the game's code is not changed.
+#
+# The Museum's exit (kFixMuseumExit), four places:
+#  - the shortcuts' menu (every level and front): its last entry, `li a0,21` and the call that goes to a level, before which the
+#    other entries note how the level is arrived at and this one does not: a call before that `jal`;
+#  - the test that gives that entry (every level and front): a call before its branch on v0;
+#  - the teleporter (levels 13 and 21): a call before the `jal` that goes to Boldan or to the Museum, and one where its state
+#    becomes 1, which its first update and the end of an arrival by another teleporter share (the host tells them by the state).
+_MUSEUM_ENTRY = (0x24020001, 0x24040017, 0x10000002, ~0xAF82, 0x24040015, -1, 0x24050001)  # ...; li a0,21; jal; li a1,1
+_MUSEUM_UNLOCK = (~0x8F82, 0x10400003, 0x24020001, ~0x3C01, ~0xA022, 0x03E00008, 0x0000102D)  # lw v0,X(gp); beqz v0; ...; jr ra
+_TELEPORT_GO = (0x14400002, 0x2404000D, 0x24040015, -1, 0x24050001)  # bnez v0; li a0,13; li a0,21; jal; li a1,1
+_TELEPORT_READY = (0x460F03C2, 0x10000004, 0xDFB00010, 0x24020001, 0xA2620020, 0xDFB00010, 0xDFB10018)  # ...; li v0,1; sb v0,0x20(s3)
+
+# The floating things that sink (kFixSinking): classes 2503 and 3174, their update's call of the function that takes the last
+# offset (s1 + 0x24) off the object's height and adds the new one: a call before that `jal`, once or twice in some levels.
+_FLOAT = (0xC62C0030, 0x26250020, 0x460D0342, 0x3C01BF80, 0x44817000, -1, 0x26260024)  # lwc1 f12,0x30(s1); ...; jal; a2 = s1+0x24
+
+# The new outfit's message (kFixOutfitMessage): every level's test of the first skill point after one is earned: a call before its
+# branch on v0.
+_OUTFIT = (0x90427A60, 0x10400003, 0x24041B8F, -1, 0x2405FFFF, 0x2402012C)  # lbu v0,0x7a60(v0); beqz v0; li a0,7055; jal; ...
+
+# The hero during a camera shot (kFixCameraShots): class 737's update, levels 1, 18, 19 and 20, a call before its frame's `jal`, given
+# the function that sets the hero's state: the `jal` of a call every level has once.
+_SHOT = (0xA22000BC, 0x10400003, 0x00000000, 0x3C01001B, ~0xAC23, -1, 0x0200202D, -1, 0x26040010, 0x10000017)  # ...; jal; move a0,s0
+_HERO_STATE = (0x2402FFFF, 0x12620003, 0x0260202D, -1, 0x24050002, 0x8E422290, 0x90450041)  # ...; move a0,s3; jal; li a1,2; ...
+
+# The OmniWrench on Aranos (kFixAranosWrench): level 14's object that gives it asks twice whether the wrench is below level 2, as it is
+# made and as the hero comes near: a call before each `slti`.
+_WRENCH = (0x90820004, 0x28420002, 0x38420001)  # lbu v0,4(a0); slti v0,v0,2; xori v0,v0,1
+
+
+def _bug_fixes(image, seg_words, log):
+    def find(pat, call_at=None):
+        return [seg.addr + k * 4 for seg, words in seg_words for k in range(len(words) - len(pat))
+                if _match(words, k, pat) and (call_at is None or words[k + call_at] >> 26 == 0x03)]
+
+    def hook(addr, call):
+        image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+
+    entry, unlock = find(_MUSEUM_ENTRY, 5), find(_MUSEUM_UNLOCK)
+    go, ready = find(_TELEPORT_GO, 3), find(_TELEPORT_READY)
+    if len(entry) > 1 or len(entry) != len(unlock) or len(go) > 1 or len(go) != len(ready):
+        raise SystemExit("fixes: the Museum's exit: %d entries, %d unlocks, %d exits, %d starts in %s" % (
+            len(entry), len(unlock), len(go), len(ready), image.name))
+    if entry:
+        hook(entry[0] + 5 * 4, "rc::fix_museum_shortcut(c);")
+        hook(unlock[0] + 1 * 4, "rc::fix_museum_unlock(c);")
+        log("bug fixes: the Museum's shortcut at %08x, its test at %08x" % (entry[0], unlock[0]))
+    outfit = find(_OUTFIT, 3)
+    if len(outfit) > 1:
+        raise SystemExit("fixes: the outfit's message: %d places in %s" % (len(outfit), image.name))
+    for a in outfit:
+        hook(a + 1 * 4, "rc::fix_outfit_message(c);")
+        log("bug fixes: the outfit's message at %08x" % a)
+    shot, state = find(_SHOT, 5), find(_HERO_STATE, 3)
+    if len(shot) > 1 or shot and len(state) != 1:
+        raise SystemExit("fixes: the camera shots: %d places, %d of the hero's state in %s" % (len(shot), len(state), image.name))
+    if shot:
+        word = next(words[(state[0] - seg.addr) // 4 + 3] for seg, words in seg_words if 0 <= state[0] - seg.addr < len(words) * 4)
+        function = (state[0] & 0xF0000000) | (word & 0x03FFFFFF) << 2
+        hook(shot[0] + 5 * 4, "rc::fix_camera_shot(c, 0x%08xu);" % function)
+        log("bug fixes: the camera shots at %08x, the hero's state %08x" % (shot[0], function))
+    floats = find(_FLOAT, 5)
+    for a in floats:
+        hook(a + 5 * 4, "rc::fix_sinking(c, rc::W(c, 17) + 0x24);")
+    if floats:
+        log("bug fixes: the floating things' height at %s" % " ".join("%08x" % a for a in floats))
+    wrench = find(_WRENCH)
+    if len(wrench) not in (0, 2):
+        raise SystemExit("fixes: the wrench on Aranos: %d places in %s" % (len(wrench), image.name))
+    for a in wrench:
+        hook(a + 1 * 4, "rc::fix_aranos_wrench(c);")
+    if wrench:
+        log("bug fixes: the wrench on Aranos at %s" % " ".join("%08x" % a for a in wrench))
+    if go:
+        hook(go[0] + 3 * 4, "rc::fix_museum_exit(c);")
+        hook(ready[0] + 3 * 4, "rc::fix_museum_arrival(rc::W(c, 19));")
+        log("bug fixes: the Museum's exit at %08x, its start at %08x" % (go[0], ready[0]))
+
+
+# Options > Audio and Language > Corrected Texts (runtime/kernel/corrected_texts.h): the text lookup asks the host already
+# (_options_menu), but the hints in play read the table themselves, once to measure their box and once to draw it: a call after each
+# `lw s?,0(v0)`, v0 the text's entry {string, id}. Host calls that change nothing while the row is off.
+_HINT_MEASURE = (0x00431021, 0x240601E0, 0x8C510000, 0x2407002C, 0xAFA80000)  # addu v0,v0,v1; li a2,480; lw s1,0(v0); li a3,44; sw t0,0(sp)
+_HINT_DRAW = (0x00451021, 0x2407002C, 0x8C500000, 0x24C500F0, 0x01465021)  # addu v0,v0,a1; li a3,44; lw s0,0(v0); addiu a1,a2,240; addu
+
+
+def _corrected_texts(image, seg_words, log):
+    sites = [[seg.addr + k * 4 for seg, words in seg_words for k in range(len(words) - len(pat)) if _match(words, k, pat)]
+             for pat in (_HINT_MEASURE, _HINT_DRAW)]
+    if [len(s) for s in sites] not in ([0, 0], [1, 1]):  # (one alone would draw a text in another's box)
+        raise SystemExit("fixes: the hints' texts: %d, %d places in %s" % (len(sites[0]), len(sites[1]), image.name))
+    for found, register in zip(sites, (17, 16)):
+        for a in found:
+            image.hooks[a + 3 * 4] = "rc::text_read(c, %d);" % register
+    if sites[0]:
+        log("the hints' texts read at %08x and %08x" % (sites[0][0] + 8, sites[1][0] + 8))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -923,6 +1024,10 @@ def apply(image, log=print):
     _vendor(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _rings(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _bug_fixes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+
+
+    _corrected_texts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)
         image.hooks[0x2D3870] = "rc::shadow_probe(c);"
