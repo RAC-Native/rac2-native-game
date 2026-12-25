@@ -38,6 +38,7 @@
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
 #include <rac/ps2/movie_hw.h>
+#include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 
@@ -911,6 +912,11 @@ int run(const Options& opt) {
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_intro(settings.skip_intro != 0);
             rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
+            rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
+            rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
+            rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+            rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
+            rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value());
 #endif
@@ -1260,6 +1266,11 @@ int run(const Options& opt) {
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_skip_intro(settings.skip_intro != 0);
                 rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
+                rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
+                rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
+                rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+                rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
+                rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 audio.set(audio_channels(), audio_hp());  // (Options > Audio and Language > Speakers, Audio Mix)
                 languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)

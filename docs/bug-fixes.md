@@ -1,0 +1,79 @@
+# Bug fixes: the original game's own bugs
+
+Options > Gameplay has a row for each, named "Fix: ...": **Off** (the default) or **On**. With every one off the game runs as the
+original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`); `RAC2_BUG_FIXES=1`, a list of the numbers below,
+`all` or `none`, decides for one run, over the rows and in `rac2-boot` too.
+
+| Number | Row | What the original does | With the fix |
+| --- | --- | --- | --- |
+| 1 | Fix: Museum Exit | The shortcuts' menu opens the Insomniac Museum from any planet, but its exit always leads to Boldan: from an early planet that skips much of the game. | The exit brings you back to the planet you came from. As on the later discs, the shortcut is there from Oozla on, not on Aranos. |
+| 2 | Fix: Sinking Objects | Some things that float up and down (on Maktar, Siberius, Tabora, Gorn, Damosel and Grelbin) sink a little with every update: by the numbers, up to 6 units in half an hour on one planet. | They keep the height they started at. |
+| 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
+| 4 | Fix: Camera Shots | While the camera shows another place for a time (on Oozla, Damosel, Grelbin and Yeedil), a hit or a fall can move Ratchet out of sight. | He stays still until the shot ends. |
+| 5 | Fix: Aranos Wrench | In Challenge Mode Aranos never gives the last OmniWrench. | It is there and Ratchet gets it. |
+
+What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
+Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
+
+## 1. Museum Exit
+
+The American disc this port uses (SCUS-97268, v1.01) has the bug; the European (SCES-51607) and Japanese (SCPS-15056) ones do not.
+There the shortcut also says that it was used and keeps the level it was used in, and the Museum's teleporter goes back to it. The
+fix does the same: the four hooks of `tools/recomp/fixes.py` `_bug_fixes` and `runtime/recomp/rc_bug_fixes.cpp`, which keeps on
+the host's side the two values the American disc has no words for. As on those discs, dying or loading a save in the Museum
+loses the way back: the exit then leads to Boldan. So does entering it from Boldan, where its real entrance is.
+
+## 2. Sinking Objects
+
+Classes 2503 and 3174 float by a sine: each update takes the last offset off the height and adds the new one. The PS2 rounds its
+floats towards zero, so what is taken off and what is added are not quite the same and the object goes down. The port rounds as
+the PS2 does, so it has this too. The European and Japanese discs keep the starting height and add the offset to it. The fix keeps
+it on the host's side (`fix_sinking`) and gives the height back without the loss before the game's own sum; an object that is moved
+by something else keeps its new place.
+
+## 3. Outfit Message
+
+After each skill point the game tests whether the first of them is owned and shows the message. The European and Japanese discs
+also note that it was shown, in the save. The fix (`fix_outfit_message`) uses the Japanese disc's byte, 0x139663: it is inside the
+part of memory the American game saves too, and nothing there uses it. In a save from before the fix the message comes once more.
+
+## 4. Camera Shots
+
+An object (class 737: 3 on level 1, 3 on 18, 6 on 19, 2 on 20) shows another place for a time. The first disc stops Ratchet once, as
+the shot starts; the later ones at every frame of it. The fix (`fix_camera_shot`) calls the level's own function for his state, as they
+do, with two differences: only when he is not stopped already, because the call starts his idle animation again, and never when he has
+no nanotech left, so that it cannot undo a death.
+
+## 5. Aranos Wrench
+
+The wrench has five levels. Tabora gives the second OmniWrench and Aranos the third (levels 1 and 2); Challenge Mode starts from level
+3, and there they are to give levels 4 and 5. Aranos's object (class 0xc30, level 14) hands over the right one, but shows itself and
+gives it only when the wrench is below level 2, which in Challenge Mode it never is. The European and Japanese discs compare with
+the level it gives, and so does Tabora's object on every disc. The fix (`fix_aranos_wrench`, before the two comparisons) does the same.
+Level 5 is complete on the American disc: its damage (18 and 24, against 12 and 20 for level 4), its look (the 12000's) and its
+message are there. A save with it loads on any disc. Switched on while you are on Aranos, the wrench can be
+taken but is seen only once the planet is loaded again.
+
+## Left alone
+
+Differences between the discs that are not here on purpose:
+
+- The later discs lock Start, the map and the quick select during the Charge Boots' dash. Players use what the first disc allows.
+- Tabora and Smolg, class 3098: an action tied to one exact frame of an animation. At 60 Hz that frame is always reached; only the
+  European disc's 50 Hz steps over it.
+- Oozla, class 2849: the things around a dead creature come back up at once instead of after about 10 seconds.
+- Grelbin, the mystic: the later discs take the moonstones after the exchange's scene, the first one before it. It matters only if
+  the exchange is cut short, and no way to do that is known.
+- Maktar and Joba, class 3276: a counter kept per enemy is cleared when its target is gone. No effect found that a player sees.
+
+Reported by players, and the same on every disc compared, so that a fix would have no original to follow: Ratchet invisible or
+unhurt on Grelbin, and skill points that are not given.
+
+## Adding one
+
+A number is for good, never used again. A hook in `_bug_fixes` that calls a function of `rc_bug_fixes.cpp`, which returns at once
+while its fix is off; a line in `kFixes` there; a field in `src/host/settings.h`, read and written in `settings.cpp`; a row in
+`src/host/graphics_menu.cpp` `kAdvanced`, its texts in `runtime/recomp/rc_pause_text.h`; a line in the table above. The rules
+all the games share are in rac-engine's `docs/bug-fixes.md`. `rac2-bug-fix-tests`
+(`tests/runtime/bug_fix_tests.cpp`) checks what the calls do without game data. A new hook means that the game's code is generated
+again.

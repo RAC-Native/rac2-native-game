@@ -152,6 +152,11 @@ const Option kAdvanced[] = {
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
     {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
+    {"Fix: Museum Exit", &Settings::bugfix_museum_exit, 0, 1, kOnOff, nullptr},
+    {"Fix: Sinking Objects", &Settings::bugfix_sinking, 0, 1, kOnOff, nullptr},
+    {"Fix: Outfit Message", &Settings::bugfix_outfit_message, 0, 1, kOnOff, nullptr},
+    {"Fix: Camera Shots", &Settings::bugfix_camera_shots, 0, 1, kOnOff, nullptr},
+    {"Fix: Aranos Wrench", &Settings::bugfix_aranos_wrench, 0, 1, kOnOff, nullptr},
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
 // (a row after them, not selected: the voice changes at once, the text as a level or a save loads)

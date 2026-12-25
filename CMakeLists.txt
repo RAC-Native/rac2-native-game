@@ -369,6 +369,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_menu_pointer.cpp
     runtime/recomp/rc_vendor.cpp
     runtime/recomp/rc_rings.cpp
+    runtime/recomp/rc_bug_fixes.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
@@ -379,6 +380,8 @@ add_library(rac2_recomp STATIC
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui rac2_font)
 add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
 target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
+add_executable(rac2-bug-fix-tests tests/runtime/bug_fix_tests.cpp)
+target_link_libraries(rac2-bug-fix-tests PRIVATE rac2_recomp)
 
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)

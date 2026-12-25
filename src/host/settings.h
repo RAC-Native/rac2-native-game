@@ -127,6 +127,12 @@ struct Settings {
     int audio_speakers = 0;
     static constexpr int kAudioChannels[] = {2, 6, 8};
     int audio_channels() const { return kAudioChannels[audio_speakers < 0 || audio_speakers > 2 ? 0 : audio_speakers]; }
+    // Options > Gameplay, the bug fixes (docs/bug-fixes.md): 0 the original's behaviour, 1 fixed
+    int bugfix_museum_exit = 0;
+    int bugfix_sinking = 0;
+    int bugfix_outfit_message = 0;
+    int bugfix_camera_shots = 0;
+    int bugfix_aranos_wrench = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
