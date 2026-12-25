@@ -14,7 +14,7 @@ A port in progress, for a console that already runs homebrew. It uses the public
 
 ## Building
 
-On macOS: `brew install cmake ninja llvm@18 lld@18`. The game's code must have been translated from your disc already
+On macOS: `brew install cmake ninja llvm@18` (it has lld too). The game's code must have been translated from your disc already
 (`./setup.sh`). Then:
 
 ```sh
