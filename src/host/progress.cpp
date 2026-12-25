@@ -4,6 +4,8 @@
 #include <rac/progress/progress.h>
 #include <runtime/recomp/rc_runtime.h>
 
+#include <rac/crash/crash.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -44,9 +46,15 @@ void progress_enable(const std::string& path) {
 }
 
 void progress_vsync() {
+    const char* name = rc::overlay_name();
+    static const char* said = nullptr;
+    if (name != said) {  // (the crash report's level)
+        said = name;
+        rac::crash::set(rac::crash::Field::kState, name != nullptr ? name : "");
+        rac::crash::set_level(name != nullptr && std::strncmp(name, "level", 5) == 0 ? std::atoi(name + 5) : -1);
+    }
     if (g_progress == nullptr) return;
-    const char* const overlay = rc::overlay_name();
-    const char* const name = overlay != nullptr ? overlay : "";
+    if (name == nullptr) name = "";
     const bool front = std::strcmp(name, "front") == 0 || std::strcmp(name, "front2") == 0;
     if (!front && std::strlen(name) == 7 && std::strncmp(name, "level", 5) == 0) {
         if (const int level = std::atoi(name + 5); level >= 0 && level < static_cast<int>(std::size(kLevels))) {

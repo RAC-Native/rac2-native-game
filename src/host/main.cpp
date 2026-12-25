@@ -16,6 +16,7 @@
 #include "render/backend.h"
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
+#include <rac/crash/crash.h>
 #ifdef RAC2_HAVE_GAME
 #include "game/control_style.h"
 #include "game/hero/weapon_step.h"
@@ -886,6 +887,7 @@ int run(const Options& opt) {
 
     int status = 0;
     std::string gpu_failure;  // why nothing can be drawn any more (Renderer::failure)
+    std::filesystem::path gpu_report;  // (and the file that says so, for us)
     {
         std::string error;
         render::set_gpu_choice(settings.gpu_name, settings.gpu_uuid);  // (Options > Display > GPU; RAC2_GPU wins)
@@ -896,6 +898,9 @@ int run(const Options& opt) {
         } else {
             std::fprintf(stderr, "rac2-native: GPU %.*s (%s)\n", static_cast<int>(renderer->device_name().size()),
                          renderer->device_name().data(), render::api_name(api));
+            rac::crash::set(rac::crash::Field::kRenderer, render::api_name(api));
+            rac::crash::set(rac::crash::Field::kGpu, std::string(renderer->device_name()).c_str());
+            rac::crash::set(rac::crash::Field::kDriver, renderer->driver_text().c_str());
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
@@ -1101,6 +1106,7 @@ int run(const Options& opt) {
                 if (!gpu_failure.empty()) {  // (nothing more can be drawn: closed as by the player, then said - never a frozen picture)
                     std::fprintf(stderr, "rac2-native: the graphics driver stopped (%s): closing the game\n", gpu_failure.c_str());
                     status = 1;
+                    gpu_report = rac::crash::report(gpu_failure.c_str());
                     break;
                 }
                 prof::frame_mark();
@@ -1375,13 +1381,18 @@ int run(const Options& opt) {
                 renderer->end_frame();
                 ++frames;
             }
+            rac::crash::closing();
         }
     }  // the overlay and the renderer go before the window
     prof::shutdown();  // (a pending trace written, the CSV closed)
 
     if (!gpu_failure.empty() && opt.frames < 0) {  // (not in a test's run: nobody there to close it)
-        const std::string text = "The graphics driver stopped working, so the game had to close. What you did after the last save is lost.\n\n"
-                                 "Start the game again. If it happens again, update the graphics driver or lower Options > Graphics.\n\n" + gpu_failure;
+        std::string text = "The graphics driver stopped working, so the game had to close. What you did after the last save is lost.\n\n"
+                           "Start the game again. If it happens again, update the graphics driver or lower Options > Graphics.\n\n" + gpu_failure;
+        if (!gpu_report.empty()) {
+            const auto file = gpu_report.u8string();
+            text += "\n\nWhat happened is written in this file (nothing has been sent):\n" + std::string(file.begin(), file.end());
+        }
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "RAC2 Native", text.c_str(), window);
     }
     SDL_DestroyWindow(window);
@@ -1409,7 +1420,15 @@ int main(int argc, char** argv) {
     }
 #endif
     rac2::host::Options opt;
-    if (!rac2::host::parse_args(argc, argv, opt)) {
+    const bool args = rac2::host::parse_args(argc, argv, opt);
+    // (a crash: a report in a file and a message, engine docs/crash-reports.md)
+    rac::crash::Options crash;
+    crash.title = "Ratchet & Clank: Going Commando";
+    crash.version = RAC2_VERSION;
+    crash.report_url = "https://github.com/RAC-Native/rac2-native-game/issues";
+    crash.message = opt.frames < 0;  // (not in a test's run: nobody there to close it)
+    if (rac::crash::start(crash)) return 0;
+    if (!args) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
                              "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
                              "  --frames N  quit after N of the game's vsyncs (without a game: N frames of the window)\n"

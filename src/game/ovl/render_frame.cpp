@@ -24,6 +24,7 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_oracle.h>
+#include <runtime/recomp/rc_stop.h>
 
 #include <algorithm>
 #include <cmath>
@@ -209,8 +210,7 @@ void draw_list_block(const Frame& fr, uint32_t ret, uint32_t list) {
 void render_frame(Ctx& c) {
     const ImageTable* tp = image_table();
     if (tp == nullptr) {
-        std::fprintf(stderr, "[port] render_frame: no images' table row for the overlay %s\n", rc::overlay_name() ? rc::overlay_name() : "-");
-        std::abort();
+        rc::stop("[port] render_frame: no images' table row for the overlay %s", rc::overlay_name() ? rc::overlay_name() : "-");
     }
     const ImageTable& t = *tp;
     static const ImageTable* said = nullptr;

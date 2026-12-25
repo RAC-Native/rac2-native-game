@@ -28,6 +28,7 @@
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
+#include <rac/crash/crash.h>
 #include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -49,6 +50,11 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    rac::crash::Options crash;  // (a crash: the report alone, engine docs/crash-reports.md)
+    crash.title = "rac2-boot";
+    crash.version = "(test program)";
+    crash.message = false;
+    if (rac::crash::start(crash)) return 0;
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
