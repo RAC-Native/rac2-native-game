@@ -23,7 +23,7 @@
 //   0x10 / 0x11      Format / Unformat: +4 port, +8 slot
 //
 // Ratchet & Clank 1's saves: the game looks on the card for RC1's save folder (BASCUS-97199RATCHET/save%d.bin; the
-// PAL and Japanese discs' too) and, with one, gives the Megacorp discount. rac1-native keeps its card as plain files
+// PAL and Japanese discs' too) when the special vendor's window opens (level 4), and gives the RC1 weapons they own at no cost. rac1-native keeps its card as plain files
 // too (its memcard folder: one folder per disc, save0.bin ..), so that folder is shown on this card as it is, never
 // written back, when the card has none of its own by that name (show_rc1_saves; the engine's rac/games/earlier_saves.h).
 #include <runtime/kernel/languages.h>
@@ -84,8 +84,8 @@ void show_rc1_saves() {
     if (given) folders = games::save_folders_in(games::Game::kRac1, *given);
     else if (!g_rc1_saves.empty()) folders = games::save_folders_in(games::Game::kRac1, fs::path(g_rc1_saves));
     if (folders.empty() && !given) folders = games::save_folders(games::Game::kRac1);
-    for (const games::SaveFolder& s : folders)
-        if (mc_card_show_folder(s.path.string(), s.name))
+    for (const games::SaveFolder& s : folders)  // (its files whole or blank: games::card_files)
+        if (mc_card_show_files(s.name, games::card_files(s)))
             std::fprintf(stderr, "[mc] Ratchet & Clank 1's saves (%s): %s (read only)\n", s.region.c_str(), s.path.string().c_str());
     if (folders.empty()) std::fprintf(stderr, "[mc] no saves of Ratchet & Clank 1 found (rc1_saves=<folder> in settings.ini names them)\n");
 }

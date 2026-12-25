@@ -167,12 +167,14 @@ to the card (when the card has no `BASCUS-97268RATCHET` yet) and leaves the old 
 
 ## Ratchet & Clank 1's saves
 
-Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds
-rac1-native's saves by itself in rac1-native's own place (`~/.local/share/rac1-native/memcard`,
+Going Commando looks for Ratchet & Clank saves when the special vendor's window opens (the second vendor of level 4), and gives the
+Bomb Glove, the Walloper, the Decoy Glove, the Visibomb Gun and the Tesla Claw at no cost, each one that a save of it owns (any slot,
+American, European or Japanese disc); without one they are sold at their full price. It does not remember the saves: they must still be
+there when the weapon is taken. The game finds rac1-native's saves by itself in rac1-native's own place (`~/.local/share/rac1-native/memcard`,
 `%APPDATA%\rac1-native\memcard` on Windows, or `$RAC1_MEMCARD_DIR`). Saves kept elsewhere (an older
 rac1-native's `saves` folder, a copy of a PS2 card's `BASCUS-97199RATCHET` folder) are given with a line in
 `settings.ini`: `rc1_saves=<the folder>` (the folder holding `BASCUS-97199RATCHET`, or the game folder holding
-`saves`; `RAC2_RC1_SAVES` does the same for one run). They are only read, never written.
+`saves`; `RAC2_RC1_SAVES` does the same for one run). They are only read, never written; a damaged one is passed over.
 `earlier_saves=0` in the same file turns the search off.
 
 ## By hand
