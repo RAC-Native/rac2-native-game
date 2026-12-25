@@ -152,7 +152,7 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
   chosen. When the chosen device's `vkCreateDevice` fails, the game retries on Automatic's.
 - **`RAC2_GPU=<part of a name, or a UUID>`** forces a device for one run (any case: `RAC2_GPU=llvmpipe`, `RAC2_GPU=890m`,
   `RAC2_GPU=4070`); `RAC2_GPU=auto` forces Automatic. It wins over the row and is not saved. `rac2-boot` (headless, the
-  tests) takes it too: the first device with Vulkan 1.3 whose name or UUID holds it.
+  tests) takes it too: the first device with Vulkan 1.3 whose name or UUID holds it. Without it, a discrete GPU before an integrated one.
 - The log says what was chosen and why:
 
 ```
