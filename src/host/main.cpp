@@ -766,7 +766,18 @@ void window_size(const Settings& settings, SDL_DisplayID d, int& win_w, int& win
 
 int run(const Options& opt) {
     Settings settings;
+#ifdef RAC2_HAVE_GAME
+    // a new install starts in the system's language (Options > Audio and Language changes it); not in a test's run (--frames),
+    // which stays in English on any PC
+    if (!settings.load() && opt.frames < 0 && !opt.iso.empty() &&
+        settings.first_start(controls::controls_path(), rac2::platform::system_language())) {
+        std::fprintf(stderr, "rac2-native: first start: the texts in %s (the system's language: %s)\n",
+                     language_code(settings.text_language_value()), rac2::platform::system_language().c_str());
+        settings.save();
+    }
+#else
     settings.load();
+#endif
     // (Linux: Options > Display > Video Driver, before SDL starts; SDL_VIDEO_DRIVER wins)
 #ifdef __linux__
     if (settings.video_driver != 0) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, Settings::kVideoDrivers[std::clamp(settings.video_driver, 0, 2)]);
@@ -838,7 +849,13 @@ int run(const Options& opt) {
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
-            rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0); rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0); rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0); rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0); rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0); rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+            rc::set_skip_intro(settings.skip_intro != 0);
+            rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
+            rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
+            rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
+            rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+            rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
+            rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value());
 #endif
@@ -1176,7 +1193,13 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
                 rc::set_view_aspect(view_aspect);
                 rc::set_view_fov(settings.fov_scale());
-                rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0); rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0); rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0); rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0); rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0); rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+                rc::set_skip_intro(settings.skip_intro != 0);
+                rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
+                rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
+                rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
+                rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+                rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
+                rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)
