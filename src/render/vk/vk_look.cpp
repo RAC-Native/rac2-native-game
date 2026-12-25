@@ -2,6 +2,8 @@
 #include "render/vk/vk_look.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace rac2::render {
@@ -60,6 +62,20 @@ look::Mat4 cast_matrix(const GsLookView& v, const look::Cascade& c, float w, flo
             r.m[4 * k + j] = sum;
         }
     return r;
+}
+
+// Whether a map drawn a frame ago for `was` still serves `now`: the same size, the sun hardly moved, the middles nearer than what the
+// slice's sphere can lose at the box's side. (The next cascade covers what a corner lacks)
+bool still_holds(const look::Cascade& was, const look::Cascade& now) {
+    if (was.side != now.side || was.texels != now.texels) return false;
+    float off = 0.0f;
+    for (int r = 0; r < 3; ++r) {  // (both boxes' middles in the new one's clip space: x and y -1 .. 1 over the side)
+        for (int c = 0; c < 3; ++c)
+            if (std::fabs(was.clip.m[4 * c + r] - now.clip.m[4 * c + r]) * now.side > 0.02f) return false;
+        const float d = (r == 0 ? was.middle.x - now.middle.x : r == 1 ? was.middle.y - now.middle.y : was.middle.z - now.middle.z) / now.side;
+        off += d * d;
+    }
+    return off <= 0.05f * 0.05f;
 }
 
 }  // namespace
@@ -242,6 +258,7 @@ void VkLook::destroy() {
 void VkLook::begin(int slot) {
     next_set_[static_cast<std::size_t>(slot)] = 0;
     next_use_[static_cast<std::size_t>(slot)] = 0;
+    ++starts_;
     for (std::size_t i = 0; i < dead_.size();) {
         if (--dead_[i].starts > 0) {
             ++i;
@@ -367,12 +384,21 @@ bool VkLook::prepare(VkCommandBuffer cmd, int slot, const GsShadows& s, std::uin
     if (!ready_ || use >= kUses || !image(maps_, kMapFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, n, n, look::kCascades)) return false;
     offset_ = (static_cast<std::uint32_t>(slot) * kUses + use++) * kUse;
     const GsLookView& v = s.view;
+    static const bool every = std::getenv("RAC2_SUN_EVERY_MAP") != nullptr;  // (testing: no map left out)
+    const bool kept = held_ok_ && !every && starts_ - held_at_ <= 2 * kGsSlots;  // (not after a while without shadows)
+    turn_ = turn_ == 1 ? 2 : 1;
+    for (int k = 0; k < look::kCascades; ++k) {
+        due_[static_cast<std::size_t>(k)] = k == 0 || k == turn_ || !kept || !still_holds(held_[static_cast<std::size_t>(k)], s.at[k]);
+        if (due(k)) held_[static_cast<std::size_t>(k)] = s.at[k];
+    }
+    held_ok_ = true, held_at_ = starts_;
     SunView u{};
     for (int k = 0; k < look::kCascades; ++k) {
-        const look::Mat4 m = cast_matrix(v, s.at[k], static_cast<float>(target_w), static_cast<float>(target_h));
+        const look::Cascade& c = held_[static_cast<std::size_t>(k)];
+        const look::Mat4 m = cast_matrix(v, c, static_cast<float>(target_w), static_cast<float>(target_h));
         std::memcpy(ubo_ptr_ + cast_offset(k), &m, sizeof m);
-        u.casc[k] = s.at[k].to_map;
-        u.part[k] = s.at[k].part, u.texel[k] = s.at[k].texel;
+        u.casc[k] = c.to_map;
+        u.part[k] = c.part, u.texel[k] = c.texel;
     }
     const auto four = [](float* to, const float* xyz, float w) { std::copy(xyz, xyz + 3, to), to[3] = w; };
     u.region[0] = static_cast<float>(v.w), u.region[1] = static_cast<float>(v.h);

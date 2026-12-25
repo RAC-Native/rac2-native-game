@@ -11,6 +11,9 @@ namespace rac2::mrp {
 // (the bit that tells its number from a native scene's: the engine's rac::gs_gpu::kLookMark)
 inline constexpr uint32_t kSunMark = 0x80000000u;
 
+// Sent alone, before the mobys (native/world_cast.h): no sun has that number, so what was drawn so far no longer casts
+inline constexpr uint32_t kForgetWorld = kSunMark;
+
 struct SunFrame {
     uint32_t id = 0;
     float right[3], down[3], ahead[3], eye[3];            // the view's axes in the world and its eye
@@ -21,6 +24,13 @@ struct SunFrame {
 
 inline std::atomic<bool> g_sun_wanted{false};  // (Options > Graphics: its shadows or its rays on)
 bool sun_look_on();                            // that, or RAC2_SUN_SHADOWS / RAC2_SUN_RAYS
+
+// The GS's pixels are at their integers, the picture's at their halves: every vertex is drawn half a GS pixel right and down (gs_vert.glsl), and
+// what is read back from the depth lies as much off the world -- the frame's own draws with it, the level's geometry not. So `ahead` leans by
+// half a pixel of a picture of 512 x `rows` at these tangents, and both are where they are
+inline void half_pixel(float (&ahead)[3], const float (&right)[3], const float (&down)[3], float tan_x, float tan_y, float rows) {
+    for (int i = 0; i < 3; ++i) ahead[i] -= right[i] * (tan_x / 512.0f) + down[i] * (tan_y / rows);
+}
 
 void sun_frame_put(const SunFrame& f);
 bool sun_frame(uint32_t id, SunFrame& out);  // false: too old, or never made

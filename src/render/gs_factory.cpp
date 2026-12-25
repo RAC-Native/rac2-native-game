@@ -16,6 +16,8 @@
 #include "native/world_draw.h"
 #endif
 
+#include "native/world_cast.h"
+
 #include <rac/gs_gpu/gs_hooks.h>
 
 #include <algorithm>
@@ -38,8 +40,10 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
         static_assert(mrp::kSunMark == rac::gs_gpu::kLookMark);
         mrp::SunFrame f;
         if (!mrp::sun_frame(id, f)) return false;
+        native::world_cast_frame(id);
         const auto three = [](const float (&from)[3], float (&to)[3]) { std::copy(from, from + 3, to); };
         three(f.right, out.right), three(f.down, out.down), three(f.ahead, out.ahead), three(f.eye, out.eye), three(f.to, out.to), three(f.key, out.key);
+        mrp::half_pixel(out.ahead, out.right, out.down, view_tan_x(), view_tan_y(), 416.0f);
         out.fog_near = f.fog_near, out.fog_far = f.fog_far, out.clear_near = f.clear_near, out.clear_far = f.clear_far;
         out.weight = f.weight, out.away = f.away;
         return true;

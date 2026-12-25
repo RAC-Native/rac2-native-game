@@ -106,6 +106,7 @@ public:
         // (the same features as the window's renderer: vk_renderer.cpp)
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         f13.dynamicRendering = VK_TRUE;
+        f13.synchronization2 = VK_TRUE;  // (the engine's device on this one: vk_gs_facade.cpp)
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(c_.physical, &supported);
         VkPhysicalDeviceFeatures features{};

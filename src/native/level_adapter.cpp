@@ -1,6 +1,7 @@
 // The level handed to the engine's native renderer by its `level` module (rac-engine docs/native-level.md): where this game's
 // variables are, which of the assets' textures its classes use, and a frame's view, colours and list (world_adapter.h).
 #include "native/world_adapter.h"
+#include "native/world_cast.h"
 #include "native/world_draw.h"
 
 #include "formats/mrp_textures.h"
@@ -14,6 +15,7 @@
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_gpu.h>
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -132,7 +135,8 @@ bool source_of(const std::filesystem::path& dir, rac::level::GcSource& out, std:
     return true;
 }
 
-bool load(const game::ImageTable& t, Drawn& d) {
+// `cast`: for the sun's maps alone (world_cast_begin)
+bool load(const game::ImageTable& t, Drawn& d, bool cast = false) {
     std::string error;
     rac::level::GcSource source;
     int number = 0;
@@ -141,15 +145,16 @@ bool load(const game::ImageTable& t, Drawn& d) {
     bool good = !ram.empty();
     if (!good) error = "no memory";
     good = good && source_of(mrp::assets_dir() / ("level" + std::to_string(number)), source, error);
-    if (good) {  // the far shrubs' pictures: in the GS's memory since the level was loaded (all the game sent before this taken first)
+    if (good && !cast) {  // the far shrubs' pictures: in the GS's memory since the level was loaded (all the game sent before this taken first)
         rc::gpu_drain();
         rac::level::far_pictures(ram, {gs::gs_global().vram(), size_t{4} << 20}, d.tables, source);
     }
     good = good && d.level.load(ram, d.tables, std::move(source), error);
     if (!good) {
-        std::fprintf(stderr, "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
+        std::fprintf(stderr, cast ? "[sun] %s: only what the game draws casts: %s\n" : "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
         return false;
     }
+    if (cast) return true;
     const auto& m = *d.level.model;
     std::fprintf(stderr, "[native-world] %s: %zu classes, %zu instances, %zu + %zu vertices, %zu colours, %zu left out%s%s\n", t.image, d.level.classes.size(), d.level.instances.size(),
                  m.mesh.vertices.size(), m.mesh.terrain.size(), m.colours.size(), d.level.left_out.size(), d.level.left_out.empty() ? "" : ", the first: ",
@@ -159,13 +164,72 @@ bool load(const game::ImageTable& t, Drawn& d) {
 
 unsigned bit(WorldKind k) { return k == WorldKind::Tie ? kTies : k == WorldKind::Shrub ? kShrubs : kGround; }
 
+// How far things are drawn and in which detail: the option's
+void distances(rac::scene::View& v) {
+    const float s = game::lod_scale(game::lod());
+    v.draw_distance = s;
+    v.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
+}
+
 // The kinds the game draws, out of the list
 void keep(rac::scene::DrawList& list, const std::vector<rac::scene::WorldClass>& classes, unsigned kinds) {
     if (kinds == kAllKinds) return;
     std::erase_if(list.groups, [&](const rac::scene::Group& g) { return (kinds & bit(classes[g.cls].kind)) == 0; });
 }
 
+// The level that casts, the game's thread's: another than the drawn one, which the facade's device alone draws
+Drawn& casting() {
+    static Drawn d;
+    return d;
+}
+
+// The model as the maps want it: every colour's alpha whole and a little more, so that filtering does not eat the edges of what is cut
+// out (the game lights only what it sees: the others' colours would leave no leaves), and nothing that mirrors
+void for_maps(rac::level::GcLevel& level) {
+    auto m = std::make_shared<rac::level::LevelModel>(*level.model);
+    for (size_t i = m->mesh.moves ? size_t{16} * rac::level::MeshBuilder::kMatrices : 0; i < m->colours.size(); ++i) m->colours[i] |= 0xa0000000u;
+    m->shines.clear(), m->mesh.shine_vertices.clear(), m->mesh.shine_indices.clear(), m->mesh.shine_ranges.clear();
+    level.model = std::move(m);
+}
+
 }  // namespace
+
+bool world_cast_begin(const game::ImageTable& t) {
+    Drawn& d = casting();
+    d.begun = false;
+    if (!world_cast_wanted()) return false;
+    const auto ram = memory();
+    if (ram.empty()) return false;
+    const rac::level::GcTables tables = tables_of(t);
+    if (!d.tried || d.image != t.image || (d.good && d.level.is_other(ram, tables))) {
+        const auto from = std::chrono::steady_clock::now();
+        d.image = t.image, d.tables = tables, d.tried = true;
+        world_frames().clear();
+        d.good = load(t, d, true);
+        if (d.good) {
+            for_maps(d.level);
+            std::fprintf(stderr, "[sun] %s casts: %zu classes, %zu instances, %zu left out, read in %.0f ms\n", t.image, d.level.classes.size(), d.level.instances.size(),
+                         d.level.left_out.size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        }
+    }
+    if (!d.good) return false;
+    d.level.refresh(ram, d.tables);
+    d.begun = true;
+    return world_cast_ready(d.level.model.get());
+}
+
+void world_cast_put(uint32_t id) {
+    Drawn& d = casting();
+    if (!d.begun) return;
+    d.begun = false;
+    rac::level::WorldFrame f;
+    f.id = id;
+    f.model = d.level.model;
+    f.view = rac::level::read_view(memory(), d.tables, d.level);
+    distances(f.view);
+    cast_level_put({id, d.level.classes, d.level.instances, wind_now()});
+    world_frames().put(std::move(f), d.level);
+}
 
 void world_begin(const game::ImageTable& t, unsigned passes) {
     Drawn& d = drawn();
@@ -194,9 +258,7 @@ uint32_t tie_draw(const game::ImageTable& t) {
     d.frame.id = ++d.last != 0 ? d.last : ++d.last;
     d.frame.model = d.level.model;
     d.frame.view = rac::level::read_view(ram, d.tables, d.level);
-    const float s = game::lod_scale(game::lod());
-    d.frame.view.draw_distance = s;
-    d.frame.view.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
+    distances(d.frame.view);
     cull_world(d.level.world(), d.frame.view, d.frame.list);
     keep(d.frame.list, d.level.classes, d.kinds);
     // the GS's w of a point over its depth in the view: the w column of the ties' matrix (the camera's +0x80), which takes 1024ths

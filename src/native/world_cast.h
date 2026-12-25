@@ -1,0 +1,77 @@
+// The level's own geometry in the sun's maps (docs/mrp-sun.md): the ground, the ties and the shrubs cast from the engine's model of the
+// level (rac::level, rac::scene::cull_casters), whether the view sees them or not. Two sides, as world_draw.h's: the game's thread reads
+// the level and hands each frame over by the number of its sun (level_adapter.cpp); the drawing's, inside VkGsDevice::sun_shadows,
+// takes it and draws. Without a level (a front, assets not found, no memory) what casts is the frame's own draws, as before.
+#ifndef RAC2_NATIVE_WORLD_CAST_H
+#define RAC2_NATIVE_WORLD_CAST_H
+
+#include <cstdint>
+
+namespace rac2::game {
+struct ImageTable;
+}
+
+#if RAC2_HAS_NATIVE_DRAW
+#include <rac/facade/gpu_device.h>
+#include <rac/level/world_frames.h>
+#include <rac/look/cascades.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#endif
+
+namespace rac2::native {
+
+#if RAC2_HAS_NATIVE_DRAW
+// ---- the game's thread ----
+// Before the frame's sun (sun_look_frame) is made: the level loaded if it is another, read again. True: its geometry is on the GPU, so
+// the world the game draws need not cast (the mark kForgetWorld)
+bool world_cast_begin(const game::ImageTable& t);
+void world_cast_put(uint32_t id);  // the frame, by its sun's number (without mrp::kSunMark)
+
+// ---- the drawing's ----
+void world_cast_frame(uint32_t id);  // (the core asks for that sun: the shadows that follow are its frame's)
+
+// A cascade of the engine's fit as the box its casters are looked for in
+rac::scene::CastView cast_view(const rac::look::Cascade& c);
+
+class WorldCaster {
+public:
+    explicit WorldCaster(std::unique_ptr<rac::gpu::Device> device);  // (init not called yet; null: it never casts)
+    ~WorldCaster();
+    // Outside a rendering, in `cmd`, a slot's commands; `fresh`: its first time since the slot was begun. False: nothing of the level's
+    // to draw this frame
+    bool begin(const void* cmd, int slot, bool fresh);
+    // Inside a depth-only rendering of format `depth` the caller began, its viewport and scissor set: what falls in the cascade
+    void draw(const void* cmd, int slot, std::uint32_t depth, const rac::look::Cascade& c);
+    struct Stats {
+        std::uint32_t maps = 0, things = 0, draws = 0;
+    };
+    const Stats& stats() const;  // of the frame
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+
+// (what level_adapter.cpp fills, and the tests)
+struct CastLevel {
+    uint32_t id = 0;
+    std::vector<rac::scene::WorldClass> classes;      // as the game has them that frame: their distances, what is hidden
+    std::vector<rac::scene::WorldInstance> instances;
+    rac::scene::Wind wind;
+};
+void cast_level_put(CastLevel l);
+bool world_cast_wanted();                               // some shadows were drawn, by a device that can cast the level
+bool world_cast_ready(const rac::level::LevelModel* m);  // it is on the GPU
+#else
+inline bool world_cast_begin(const game::ImageTable&) { return false; }
+inline void world_cast_put(uint32_t) {}
+inline void world_cast_frame(uint32_t) {}
+#endif
+
+}  // namespace rac2::native
+
+#endif

@@ -10,6 +10,7 @@
 #include "rac_game/prof.h"
 #include <rac/profiler/stall_dump.h>
 #include "platform/platform.h"
+#include "native/world_cast.h"
 
 #include <runtime/mrp/tfrag_mrp.h>
 
@@ -29,6 +30,10 @@
 #include <vector>
 
 namespace rac2::render {
+
+#if RAC2_HAS_NATIVE_DRAW
+std::unique_ptr<rac::gpu::Device> create_engine_device(const VkContext& c);  // (vk_gs_facade.cpp)
+#endif
 namespace {
 
 const std::uint32_t kGsVert[] = {
@@ -359,6 +364,10 @@ private:
     bool look_init();
     bool cast_init();
     void cast(const GsDrawKey& k, Caster c);
+#if RAC2_HAS_NATIVE_DRAW
+    std::unique_ptr<native::WorldCaster> world_;  // (the level's own geometry in the maps: made with the first shadows)
+    bool world_fresh_ = true;                     // (not used in this slot yet)
+#endif
     void unbind();  // (after passes of other layouts: what the GS's draws had bound is bound again at their next)
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
@@ -438,6 +447,9 @@ VkGsDevice::~VkGsDevice() {
         if (sm) vkDestroySampler(dev_, sm, nullptr);
     if (ao_layout_) vkDestroyPipelineLayout(dev_, ao_layout_, nullptr);
     if (ao_set_layout_) vkDestroyDescriptorSetLayout(dev_, ao_set_layout_, nullptr);
+#if RAC2_HAS_NATIVE_DRAW
+    world_.reset();
+#endif
     look_.destroy();
     for (VkShaderModule m : cast_verts_)
         if (m) vkDestroyShaderModule(dev_, m, nullptr);
@@ -1102,6 +1114,9 @@ void VkGsDevice::begin_slot(int slot) {
     if (tfrag_on_) tfrag_.t.begin(slot);
     ao_next_[static_cast<std::size_t>(slot)] = 0;
     look_.begin(slot);
+#if RAC2_HAS_NATIVE_DRAW
+    world_fresh_ = true;
+#endif
     std::erase_if(casters_, [slot](const Caster& c) { return c.slot == slot; });  // (its buffers are written again)
     for (size_t i = 0; i < ao_dead_.size();) {  // (the AO's images put out of use: freed once no slot can still draw with them)
         if (--ao_dead_[i].starts > 0) {
@@ -1820,15 +1835,28 @@ void VkGsDevice::cast(const GsDrawKey& k, Caster c) {
     casters_.push_back(c);
 }
 
-bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& s) {
+bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& asked) {
+    GsShadows s = asked;
+    // (the core takes the picture's half height from the target's rows in use, as many as the 3D drew on: its projection's centre is the
+    // view's own. The level's geometry needs the exact one, the frame's draws go through the same number twice)
+    // (A hundredth and less is a frame moved by half a line, and stays)
+    if (const float k = 2.0f * s.view.cy / static_cast<float>(s.view.h); k > 0.0f && std::fabs(k - 1.0f) > 0.01f) s.view.fy *= k;
     VkImg &color = *img(gc), &depth = *img(gd);
     std::erase_if(casters_, [&](const Caster& c) { return c.target != &color; });  // (another picture's, of another view)
-    if (casters_.empty() || !cast_init() || !look_.prepare(cmd_, slot_i_, s, color.w, color.h)) return false;
+    if (!cast_init()) return false;
+    bool world = false;
+#if RAC2_HAS_NATIVE_DRAW
+    if (world_ == nullptr) world_ = std::make_unique<native::WorldCaster>(create_engine_device(c_));
+    world = world_->begin(cmd_, slot_i_, world_fresh_);
+    world_fresh_ = false;
+#endif
+    if ((casters_.empty() && !world) || !look_.prepare(cmd_, slot_i_, s, color.w, color.h)) return false;
     for (const Caster& c : casters_)  // (the slots since that one hold their buffers and what they threw away until this one is done)
         for (int i = c.slot; i != slot_i_; i = (i + 1) % kGsSlots) lent_[static_cast<std::size_t>(i)] = slot_i_;
     const VkDescriptorSet cast_set = look_.cast_set();
     constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     for (int k = 0; k < rac::look::kCascades; ++k) {
+        if (!look_.due(k)) continue;
         look_.begin_map(cmd_, k);
         const std::uint32_t at = look_.cast_offset(k);
         VkPipeline pipe = VK_NULL_HANDLE;
@@ -1856,6 +1884,9 @@ bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& s) {
             if (c.ib != ib) vkCmdBindIndexBuffer(cmd_, ib = c.ib, 0, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(cmd_, c.count, c.ninst, c.first, c.vbase, c.first_inst);
         }
+#if RAC2_HAS_NATIVE_DRAW
+        if (world) world_->draw(cmd_, slot_i_, VkLook::kMapFormat, look_.held(k));
+#endif
         look_.end_map(cmd_);
     }
     casters_.clear();

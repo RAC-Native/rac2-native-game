@@ -74,6 +74,12 @@ void wind_seen(uint32_t spr) {
     ws.seen = w;
 }
 
+rac::scene::Wind wind_now() {
+    Winds& w = winds();
+    std::scoped_lock lock(w.m);
+    return w.seen;
+}
+
 void wind_put(uint32_t id) {
     Winds& w = winds();
     std::scoped_lock lock(w.m);
@@ -86,6 +92,7 @@ rac::level::WorldFrames& world_frames() {
     return f;
 }
 
+rac::gpu::ShaderId scene_first() { return kFirst; }
 std::vector<rac::gpu::ShaderBlob> scene_shaders() { return rac::scene::scene_shaders(kFirst); }
 
 void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t) {
