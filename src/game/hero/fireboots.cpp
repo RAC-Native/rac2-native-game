@@ -8,7 +8,9 @@
 //    all. The word is then put back to what it held (the Charge Boots' dash reads it too). A game held in those two frames (the
 //    pause menu, where it is saved) has it put back until it goes on.
 //  - the pair a loaded save starts with: not written when the hero has a pair to go back to, as for the Grindboots.
-//  - the Fireboots' experience: held.
+//  - the experience of the enemies the trail kills. The game gives it to item 0x31, the Qwark Statuette, which it does nothing for
+//    (0x13992c), not to the Fireboots; both are held, from the boots put on to the end of the level: an enemy burnt gives it when it
+//    dies, by whatever kills it. Only what is added while the game runs is taken back: a loaded save's own is kept.
 //
 // The trail is the boots' own update function (level02 0x3bbf08): while the fire button of what he holds is down it lays points of fire
 // behind him, and a closed loop of them sets off a blast in its middle. The hero clears the update of every pair he puts on
@@ -40,14 +42,15 @@ constexpr uint32_t kBack = kHero + 0x2304;   // the item the game puts back ther
 constexpr uint32_t kFireboots = 0x23, kPlain = 0x34, kCharge = 0x36;
 constexpr uint32_t kSaved = 0x001a739c;                         // in the save: the pair chosen (the places' items from 0x1a7398)
 constexpr uint32_t kSavedStart = 0x001a7a24;                    // in the save: the pair a loaded save starts with, a halfword
-constexpr uint32_t kExperience = 0x00139868 + 4 * kFireboots;  // in the save: the item's experience
+constexpr uint32_t kExperience[] = {0x00139868 + 4 * kFireboots, 0x00139868 + 4 * 0x31};  // in the save: the items' experience
 constexpr uint32_t kClass = 2080;                               // the Fireboots' model
 constexpr uint32_t kMobyState = 0x20, kMobyUpdate = 0x64, kMobyClass = 0xaa;
 constexpr int kStuck = 30;  // frames: more than any change of boots takes
 
 std::atomic<bool> g_on{false};
 // (the game's thread) his own pair, under the Fireboots, and what the save's words held with it
-uint32_t g_own = kPlain, g_saved = kPlain, g_experience = 0;
+uint32_t g_own = kPlain, g_saved = kPlain, g_experience[2] = {};
+const char* g_burnt = nullptr;  // the level the boots were put on in, 0 none
 bool g_asked = false;   // asked for, not on yet
 bool g_hidden = false;  // the game is held in the middle of the change
 int g_waiting = 0;      // frames the word has named the Fireboots with his own pair on
@@ -74,6 +77,24 @@ void light(bool trace) {
     if (trace) std::fprintf(stderr, "[weapon] boots: the trail's update %08x\n", update);
 }
 
+// What the trail's kills add to the save, taken back
+void hold_experience(bool worn, bool runs, bool trace) {
+    const ImageTable* t = image_table();
+    const char* level = t != nullptr ? t->image : nullptr;
+    const bool held = g_burnt != nullptr && g_burnt == level;
+    if (!worn && !held) g_burnt = nullptr;
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t got = rd<uint32_t>(kExperience[i]);
+        if (g_burnt != nullptr && runs && got > g_experience[i]) {
+            wr<uint32_t>(kExperience[i], g_experience[i]);
+            if (trace) std::fprintf(stderr, "[weapon] boots: experience %u, back to %u\n", got, g_experience[i]);
+        } else {
+            g_experience[i] = got;
+        }
+    }
+    if (worn) g_burnt = level;
+}
+
 }  // namespace
 
 void fireboots_set(bool on) { g_on.store(on, std::memory_order_relaxed); }
@@ -85,13 +106,10 @@ void fireboots_frame(bool runs, bool can_change) {
     if (worn == kFireboots) {
         if (rd<uint32_t>(kSaved) == kFireboots) wr<uint32_t>(kSaved, g_saved);
         if (g_asked && rd<uint32_t>(kBack) == g_own) wr<uint32_t>(kBack, 0);
-        if (const uint32_t got = rd<uint32_t>(kExperience); got != g_experience) {
-            wr<uint32_t>(kExperience, g_experience);
-            if (trace) std::fprintf(stderr, "[weapon] boots: experience %u, back to %u\n", got, g_experience);
-        }
         g_asked = false;
         light(trace);
     }
+    hold_experience(worn == kFireboots, runs, trace);
     // (a save that starts with them, from elsewhere)
     if (rd<uint16_t>(kSavedStart) == kFireboots) wr<uint16_t>(kSavedStart, static_cast<uint16_t>(kPlain));
     if (!runs) {
@@ -110,7 +128,7 @@ void fireboots_frame(bool runs, bool can_change) {
     const bool on = g_on.load(std::memory_order_relaxed);
     if (on && own) {
         if (rd<uint32_t>(kBack) != 0 && !g_asked) return;  // (on for a dash: the game changes them back)
-        g_own = worn, g_saved = rd<uint32_t>(kSaved), g_experience = rd<uint32_t>(kExperience);
+        g_own = worn, g_saved = rd<uint32_t>(kSaved);
         g_asked = true;
         if (rd<uint32_t>(kChosen) == kFireboots) wr<uint32_t>(kChosen, g_own);  // (a change that was held did not end)
         wr<uint32_t>(kBack, g_own);
