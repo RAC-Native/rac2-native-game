@@ -59,7 +59,8 @@ constexpr uint32_t kItemCount = 0x38;
 std::atomic<int> g_tap_slots{0};
 rac::control::RingTap g_tap;  // (the game's thread)
 
-bool owned(uint32_t item) { return item != 0 && item < kItemCount && rd<uint8_t>(kOwned + item) != 0; }
+constexpr uint32_t kWrench = 10;         // (a swing puts it in hand: no choice of the player's)
+bool can_take(uint32_t item) { return item != 0 && item != kWrench && item < kItemCount && rd<uint8_t>(kOwned + item) != 0; }
 
 // Once a read of the pad, in a level. The game opens its quick select on the press, whichever way (over the running game, or its
 // world stopped), and takes nothing from a ring let go with no place chosen: the item before is then asked for, as it asks
@@ -71,13 +72,13 @@ void tap(bool runs) {
     const int slots = g_tap_slots.load(std::memory_order_relaxed);
     if (slots == 0) return g_tap.reset();
     const uint32_t hand = rd<uint32_t>(kHero + 0x1248);
-    if (runs && owned(hand) && can_change()) g_tap.items.observe(hand);
+    if (runs && can_take(hand) && can_change()) g_tap.items.observe(hand);
     const bool held = (rc::pad_seen(0).buttons & rc::kPadTriangle) != 0;
     bool chosen = false, tapped = false;
     const bool open = rc::quick_open(chosen);
     for (int i = 0; i < ticks; ++i) tapped |= g_tap.step(held, open, chosen, rd<uint32_t>(kHero + 0x22c8));
     if (!tapped) return;
-    const uint32_t item = g_tap.items.choose(slots, owned);
+    const uint32_t item = g_tap.items.choose(slots, can_take);
     static const bool trace = std::getenv("RAC2_WEAPON_TRACE") != nullptr;
     if (trace) std::fprintf(stderr, "[weapon] tap: item %u in hand, %u asked for\n", hand, item);
     if (item != 0 && item != hand) wr<uint32_t>(kHero + 0x22c8, item);
