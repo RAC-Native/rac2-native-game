@@ -3,10 +3,14 @@
 
 #include "game/image_table.h"
 
+#include <rac/control/quick_tap.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_runtime.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +53,37 @@ void step(int dir) {
     }
 }
 
+// Tap Triangle (weapon_step.h): how many of the last items a tap goes round, 0 off
+constexpr uint32_t kOwned = 0x001a7af8;  // a byte an item
+constexpr uint32_t kItemCount = 0x38;
+std::atomic<int> g_tap_slots{0};
+rac::control::RingTap g_tap;  // (the game's thread)
+
+constexpr uint32_t kWrench = 10;         // (a swing puts it in hand: no choice of the player's)
+bool can_take(uint32_t item) { return item != 0 && item != kWrench && item < kItemCount && rd<uint8_t>(kOwned + item) != 0; }
+
+// Once a read of the pad, in a level. The game opens its quick select on the press, whichever way (over the running game, or its
+// world stopped), and takes nothing from a ring let go with no place chosen: the item before is then asked for, as it asks
+void tap(bool runs) {
+    static uint64_t last_vsync = 0;
+    const uint64_t now = rc::kernel_vsyncs();
+    const int ticks = static_cast<int>(std::min<uint64_t>(now - last_vsync, 4));  // (a slow frame's; none twice)
+    last_vsync = now;
+    const int slots = g_tap_slots.load(std::memory_order_relaxed);
+    if (slots == 0) return g_tap.reset();
+    const uint32_t hand = rd<uint32_t>(kHero + 0x1248);
+    if (runs && can_take(hand) && can_change()) g_tap.items.observe(hand);
+    const bool held = (rc::pad_seen(0).buttons & rc::kPadTriangle) != 0;
+    bool chosen = false, tapped = false;
+    const bool open = rc::quick_open(chosen);
+    for (int i = 0; i < ticks; ++i) tapped |= g_tap.step(held, open, chosen, rd<uint32_t>(kHero + 0x22c8));
+    if (!tapped) return;
+    const uint32_t item = g_tap.items.choose(slots, can_take);
+    static const bool trace = std::getenv("RAC2_WEAPON_TRACE") != nullptr;
+    if (trace) std::fprintf(stderr, "[weapon] tap: item %u in hand, %u asked for\n", hand, item);
+    if (item != 0 && item != hand) wr<uint32_t>(kHero + 0x22c8, item);
+}
+
 // At the game's read of the first pad, on its thread
 void frame(EeCpu&) {
     static bool was_next = false, was_prev = false;
@@ -57,15 +92,19 @@ void frame(EeCpu&) {
     const bool next = pad.next_weapon && !was_next, prev = pad.prev_weapon && !was_prev;
     was_next = pad.next_weapon, was_prev = pad.prev_weapon;
     const ImageTable* t = image_table();
-    if (t == nullptr || t->image[0] != 'l') return;  // (a front: no hero)
+    if (t == nullptr) return;
+    if (t->image[0] != 'l') return g_tap.reset();  // (a front: no hero; the next game's items are its own)
     const uint32_t f = rd<uint32_t>(t->g.anim_sound_frame);  // the game's frames: still while it is paused
     const bool runs = f != last_frame;
     last_frame = f;
+    tap(runs);
     if (!runs || next == prev || (pad.buttons & rc::kPadTriangle) != 0 || !can_change()) return;  // (Triangle: the ring is open)
     step(next ? 1 : -1);
 }
 
 }  // namespace
+
+void quick_tap_set(int slots) { g_tap_slots.store(slots == 2 || slots == 3 ? slots : 0, std::memory_order_relaxed); }
 
 void weapon_step_register() { rc::pad_set_action_hook(&frame); }
 

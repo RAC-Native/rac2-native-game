@@ -6,6 +6,9 @@
 namespace rac2::game {
 
 void weapon_step_register();
+// Options > Gameplay > Tap Triangle (rac1-native's; rac/control/quick_tap.h): a short press of Triangle takes the item used before,
+// among the last `slots`, 2 or 3; 0 Off, the game's own. A longer press, or a place chosen, is the quick select's as always. Any thread
+void quick_tap_set(int slots);
 
 }  // namespace rac2::game
 

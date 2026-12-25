@@ -120,6 +120,9 @@ struct Settings {
     int vendor_buy_all = 0;
     // Options > Advanced > Quick Select Rings: 0 the game's one, 1 three
     int quick_rings = 0;
+    // Options > Advanced > Tap Triangle (rac1-native's quick_tap): 0 Off, 1 the last two items, 2 the last three
+    int quick_tap = 0;
+    int quick_tap_slots() const { return quick_tap <= 0 ? 0 : quick_tap + 1; }
     // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
     // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
     // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win

@@ -22,7 +22,12 @@ RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). Qui
 RAC2_RINGS_TRACE=1 says what turns). With the ring open L1 or L2 shows the one before and R1 or R2 the next, and the game never
 sees those presses; on the pause menu's Quick Select page L2 / R2 turn the ring edited (L1 / R1 stay the game's); the next and
 previous weapon step through the ring last shown; a new item goes to ring 2, then 3, when ring 1 is full. Ring 1 stays the
-game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Quick Select pause uses the original
+game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Tap Triangle: Off, 2 or 3
+(rac1-native's): a press of Triangle under 9 vsyncs takes the item used before, among the last two or three in hand; a hold, or a
+place chosen, is the quick select's as always. The game still opens its ring on the press, so the ring shows for those few
+frames, and a press that opens none (a vendor's) takes nothing (`src/game/hero/weapon_step.cpp` on the engine's
+`rac/control/quick_tap.h`; `quick_tap` 0, 1, 2 in settings.ini, RAC2_QUICK_TAP=2 or 3 for rac2-boot, RAC2_WEAPON_TRACE=1 says what it
+takes). Quick Select pause uses the original
 game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
 
 Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).

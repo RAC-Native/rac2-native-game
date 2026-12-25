@@ -75,6 +75,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "fades") == 0) fades = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "vendor_buy_all") == 0) vendor_buy_all = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "quick_rings") == 0) quick_rings = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "quick_tap") == 0) quick_tap = std::clamp(num(value), 0, 2);
         else if (std::strcmp(line, "bugfix_museum_exit") == 0) bugfix_museum_exit = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_sinking") == 0) bugfix_sinking = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_outfit_message") == 0) bugfix_outfit_message = std::clamp(num(value), 0, 1);
@@ -171,6 +172,7 @@ bool Settings::save() const {
     std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nfades=%d\nvendor_buy_all=%d\nquick_rings=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
                  game_speed_value(), skip_cutscenes, fades, vendor_buy_all, quick_rings);
     std::fprintf(f, "skip_intro=%d\n", skip_intro);
+    std::fprintf(f, "quick_tap=%d\n", quick_tap);
     std::fprintf(f, "bugfix_museum_exit=%d\nbugfix_sinking=%d\nbugfix_outfit_message=%d\nbugfix_camera_shots=%d\nbugfix_aranos_wrench=%d\n",
                  bugfix_museum_exit, bugfix_sinking, bugfix_outfit_message, bugfix_camera_shots, bugfix_aranos_wrench);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
