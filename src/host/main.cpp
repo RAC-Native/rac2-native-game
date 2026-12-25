@@ -25,6 +25,7 @@
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include <runtime/mrp/sun_look.h>
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include "host/progress.h"
@@ -846,9 +847,11 @@ int run(const Options& opt) {
             int shown_monitor = settings.monitor, shown_size = settings.window_size;
             std::function<void(bool)> full_textures;  // (the game's GPU GS's Texture Detail, once it is made)
             std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
-            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures, &ambient_occlusion] {
+            std::function<void(int, int)> sun_look;  // (and its Dynamic Shadows and Sun Rays)
+            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures, &ambient_occlusion, &sun_look] {
                 if (full_textures) full_textures(settings.texture_detail == 0);
                 if (ambient_occlusion) ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
+                if (sun_look) sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
                 const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -915,11 +918,16 @@ int run(const Options& opt) {
                     if (render::GsRenderer* const g = gpu_gs.get()) {
                         full_textures = [g](bool on) { g->set_full_textures(on); };
                         ambient_occlusion = [g](int mode, int intensity) { g->set_ambient_occlusion(mode, intensity); };
+                        sun_look = [g](int shadows, int rays) {
+                            g->set_sun_shadows(shadows), g->set_sun_rays(rays);
+                            mrp::g_sun_wanted.store(shadows != 0 || rays != 0, std::memory_order_relaxed);
+                        };
                     }
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
                         if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 5));
                         gpu_gs->set_full_textures(settings.texture_detail == 0);
                         gpu_gs->set_ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
+                        sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
                     }
                     game->set_backend(gpu_gs.get());
                 }

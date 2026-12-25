@@ -1,0 +1,51 @@
+# The MRP's sun shadows and sun rays
+
+Options > Graphics (Graphics: Enhanced, docs/graphics.md) > **Dynamic Shadows** and **Sun Rays**: Off (the default), Low, Medium, High. With
+Graphics: Original none is drawn, whatever the rows hold; no preset turns them on. Only on the MRP's frame (`RAC2_RENDERER=mrp`), on
+rac2's own Vulkan device: Metal's and the facade's (`RAC2_GS_DEVICE=facade`) draw none.
+
+They are rac1-native's, through the engine (`rac/look`, rac-engine docs/graphics.md G1b-2 and G4-1): the sun from the level's lights, the
+three cascades' boxes, a pixel's share of the sun, the rays' passes. Here is what is rac2's: where the view and the sun are read, the
+casters, the passes on its device.
+
+## Where the frame asks for them
+
+1. `render_frame` (src/game/ovl/render_frame.cpp), after the moby pass and before the effects, writes a marker in the frame's packets:
+   the register `gs::kSceneMarkerReg`, its value `mrp::kSunMark` and a number. Only while one of the two is on: off, the packets are
+   the game's, byte for byte.
+2. `sun_look_frame` (src/game/ovl/sun_look.cpp) keeps under that number the camera's axes and eye, the fog's distances, and the sun: the
+   level's 16 light sets (`light_block`, laid out as RAC1's) and the hero's moby's two of them (+0x38, +0x39, the way between at +0x3a), through
+   `rac::look::level_sun` and `SunEase`. The sun is the brighter light of a set that comes from above. In a zone lit less by it (indoors) both fade out.
+3. The core reaches the marker, asks for that number's view (`Rac2GsHooks::look_view`) and draws the shadows. The rays come when the 3D
+   is over, after the ambient occlusion.
+
+## The shadows (`src/render/vk/vk_look.cpp`, `VkGsDevice::sun_shadows`)
+
+- What casts: the frame's own solid draws (depth tested and written: the ground, ties, shrubs, mobys), kept as they were recorded, with
+  their buffers. The MRP's clip space holds the world (a point's depth is a scale over its distance), so the same vertex shaders run
+  as they are and one matrix takes their position to the sun's map (`shaders/mrp_cast.glsl`). A cutout texture casts its shape.
+- Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side, drawn every frame.
+- `shaders/mrp_sun_shade.frag` multiplies the target by what the sun's absence leaves of each pixel, less where the fog hides it.
+
+Known limits:
+- **Only what the game draws casts.** A thing the game culls because the view does not see it has no shadow, so a shadow can appear or
+  go at the picture's edge as the camera turns. The next step is casters from the level's own geometry (the engine's `rac::level`).
+- The game's own round shadows under the characters are still drawn, under the new ones.
+- The effects and what is mixed after the marker neither cast nor get a shadow.
+
+## The rays (`VkGsDevice::sun_rays`)
+
+The sky near the sun at half size (`mrp_rays_mask.frag`), pulled away from it (`mrp_rays_blur.frag`), what of it lands on the 3D
+(`mrp_rays_split.frag`), added as a screen (`mrp_rays_add.frag`). None when the sun is behind the view.
+
+## Variables and the test
+
+| Variable | |
+|---|---|
+| `RAC2_SUN_SHADOWS=0..3`, `RAC2_SUN_RAYS=0..3` | The level for this run. Wins over the settings, also with Graphics: Original. |
+
+In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
+
+`tests/render/run_sun_look.sh <rac-engine checkout> [<folder>]`: a plane, a box above it and a sky on a headless Vulkan device, no game
+needed. The shadow and its edges where the sun puts them, the rays round the sun, the same picture with both off with and without the
+marker, and with no sun.

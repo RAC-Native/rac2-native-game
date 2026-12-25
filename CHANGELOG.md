@@ -4,6 +4,12 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
+## Unreleased
+
+### Graphics
+- Dynamic Shadows and Sun Rays (Options > Graphics, with Graphics: Enhanced): the level's sun casts the shadows of the world and the
+  characters, and shines through the sky, as in rac1-native. Off by default, in no preset; Vulkan only for now.
+
 ## 0.2.1
 
 A Windows fix.

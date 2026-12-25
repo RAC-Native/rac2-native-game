@@ -31,7 +31,7 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | --- | --- |
 | Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
-| Graphics | Original or Enhanced, preset and ambient occlusion |
+| Graphics | Original or Enhanced, preset, ambient occlusion, dynamic shadows and sun rays (both off) |
 | Audio and Language | Music, effects, Mono/Stereo, text, voice, subtitles |
 | Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
 

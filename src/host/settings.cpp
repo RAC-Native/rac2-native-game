@@ -90,6 +90,8 @@ void Settings::load() {
             for (int i = 0; i < 5; ++i)
                 if (std::abs(kAoIntensities[i] - pc) < std::abs(kAoIntensities[ao_intensity] - pc)) ao_intensity = i;
         }
+        else if (std::strcmp(line, "dynamic_shadows") == 0) sun_shadows = std::clamp(num(value), 0, 3);
+        else if (std::strcmp(line, "sun_rays") == 0) sun_rays = std::clamp(num(value), 0, 3);
         else if (std::strcmp(line, "renderer") == 0) renderer = 1;  // (the MRP's: a file from when Options > Display offered the GS replica
                                                                      // starts on the MRP's -- the replica is the debug tools' now)
         else if (std::strcmp(line, "render_scale") == 0) {
@@ -153,6 +155,7 @@ bool Settings::save() const {
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
+    std::fprintf(f, "dynamic_shadows=%d\nsun_rays=%d\n", sun_shadows, sun_rays);
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
     if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);

@@ -12,11 +12,14 @@
 #include "game/fpu.h"
 #include "game/image_table.h"
 #include "game/ovl/moby_draw.h"
+#include "game/ovl/sun_look.h"
 #include "game/ports.h"
 #include "native/world_adapter.h"
 
 #include <runtime/mrp/fx_native.h>
+#include <runtime/gs/gs_emu.h>
 #include <runtime/mrp/sky_native.h>
+#include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
@@ -265,6 +268,8 @@ void render_frame(Ctx& c) {
         else fr.call(0x1c4, f.moby_pass);
     }
     fr.call(0x1cc, f.packet_mark, 0x02080000);
+    // (host: the solid 3D is all drawn, the sun's shadows and rays go here -- only with one of them on: docs/mrp-sun.md)
+    if (mrp::sun_look_on() && rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0) gs_write(fr, 0x1cc, gs::kSceneMarkerReg, sun_look_frame(t));
 
     // the effects and the 2D (rac1's render_frame_overlay); each effect producer's chain noted (runtime/mrp/fx_native.h)
     mrp::fx_frame();
