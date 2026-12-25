@@ -78,11 +78,20 @@ std::string gpu_text(int v, const Lists& l) {
     return s;
 }
 
+#if RAC2_HAVE_D3D12
+std::string api_text(int v, const Lists& l) {
+    static const char* const kApis[] = {"Vulkan", "DirectX 12"};
+    std::string s = kApis[v != 0 ? 1 : 0];
+    if (v == l.api_start && l.api_running != l.api_start) s += std::string(" (") + kApis[l.api_running != 0 ? 1 : 0] + ")";
+    return s;
+}
+#endif
+
 const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
 const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
 
 const char* const kHelpDisplay = "Window and picture of the PC version.";
-const char* const kHelpGpu = "The GPU or video driver changes at the next start.";
+const char* const kHelpGpu = "The renderer, GPU or video driver changes at the next start.";
 
 struct Option {
     const char* label;
@@ -91,8 +100,9 @@ struct Option {
     const char* const* values;  // values[v - lo]; or:
     std::string (*text)(int v, const Lists& lists);
 };
-// Options > Display: the window and the picture (rac1-native's Display page). No Renderer row: the players' renderer is the MRP's;
-// the GS replica is ours, from the debug tools' Rendering tab (R3) or RAC2_RENDERER=replica
+// Options > Display: the window and the picture (rac1-native's Display page). Its Renderer row is the graphics API
+// (Windows, a build with Direct3D 12); the frame is always the MRP's: the GS replica is ours, from the debug tools' Rendering tab (R3)
+// or RAC2_RENDERER=replica
 const Option kDisplay[] = {
     {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
     {"HD Fonts", &Settings::hd_fonts, 0, 1, kOnOff, nullptr},
@@ -112,6 +122,9 @@ const Option kDisplay[] = {
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
+#if RAC2_HAVE_D3D12
+    {"Renderer", &Settings::graphics_api, 0, 1, nullptr, api_text},
+#endif
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
 #ifdef __linux__
     {"Video Driver", &Settings::video_driver, 0, 2, kVideoDriverNames, nullptr},
@@ -208,6 +221,7 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
 
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
     lists_.video_driver_start = settings.video_driver;
+    lists_.api_start = lists_.api_running = settings.graphics_api;
     pages_[0].entry = "Display";
     for (int i = 0; i < kDisplayCount; ++i) {
         if (kDisplay[i].field == &Settings::vibration) pages_[0].vibration_row = i;
@@ -276,6 +290,7 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
     name = o->label;
     // (the GPU is taken at the start only: a value other than the one the game started with says so)
     if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
+    if (o->field == &Settings::graphics_api && v != m->lists_.api_start) name = "Renderer (next start)";
     if (o->field == &Settings::video_driver && v != m->lists_.video_driver_start) name = "Video Driver (next start)";
     // (the texts are a level's, chosen as it loads: a language other than the loaded one's says so)
     if (o->field == &Settings::text_language && Settings::kTextLanguages[v] != text_language_loaded()) name = "Text (next load)";
@@ -293,7 +308,10 @@ void GraphicsMenu::step_fn(void* self, int i, int dir) {
     step(m->shown_, m->lists_, P, i, dir);  // (shown at once; the settings' own at sync)
     // (the Display entry's help, read as the page is left: a GPU other than the one the game started with says when it applies)
     if (P == 0)
-        m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start || m->shown_.video_driver != m->lists_.video_driver_start ? kHelpGpu : kHelpDisplay;
+        m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start || m->shown_.video_driver != m->lists_.video_driver_start ||
+                                    m->shown_.graphics_api != m->lists_.api_start
+                                ? kHelpGpu
+                                : kHelpDisplay;
     m->steps_.push_back({P, i, dir});
 }
 
@@ -315,6 +333,11 @@ bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     rc::set_hd_icons(shown_.hd_icons);
     lists_.monitors = std::move(monitors);
     return changed;
+}
+
+void GraphicsMenu::set_running_api(int api) {
+    std::lock_guard<std::mutex> lock(m_);
+    lists_.api_running = api;
 }
 
 void GraphicsMenu::set_gpus(const std::vector<render::GpuDevice>& devices) {

@@ -28,7 +28,8 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 ## Display
 
 [HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
-Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
+Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, on Windows Renderer (Vulkan or DirectX 12: [DirectX 12](d3d12.md)),
+GPU and, on Linux, Video Driver.
 
 HD Menus enables the extended blue lists on the title screen and in pause. The setting is independent
 of display resolution. The panel stays within the centred 4∶3 game area for every HUD span. Wider windows

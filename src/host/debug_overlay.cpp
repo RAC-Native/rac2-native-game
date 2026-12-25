@@ -15,7 +15,9 @@ DebugOverlay::DebugOverlay(SDL_Window* window, render::Renderer& renderer) : ren
     io.IniFilename = nullptr;  // no imgui.ini written into the working directory
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
-    const bool platform = renderer_.api() == render::Api::Metal ? ImGui_ImplSDL3_InitForMetal(window) : ImGui_ImplSDL3_InitForVulkan(window);
+    const bool platform = renderer_.api() == render::Api::Metal   ? ImGui_ImplSDL3_InitForMetal(window)
+                          : renderer_.api() == render::Api::D3D12 ? ImGui_ImplSDL3_InitForD3D(window)
+                                                                  : ImGui_ImplSDL3_InitForVulkan(window);
     if (!platform) return;
     if (!renderer_.imgui_init()) {
         ImGui_ImplSDL3_Shutdown();

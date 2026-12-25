@@ -135,7 +135,8 @@ The game has been played on Windows by its playtesters (0.1.0); the setup's scri
 
    Nothing needs to be installed first. The first time, the setup downloads the tools that build the game (about
    1 GB, a few minutes): a private copy of [MSYS2](https://www.msys2.org) in the repository's `.toolchain\` folder,
-   with Python, clang, CMake, Ninja, SDL3, the Vulkan headers and loader, glslc and FFmpeg
+   with Python, clang, CMake, Ninja, SDL3, the Vulkan headers and loader, glslc, SPIRV-Cross, DXC (for
+   [DirectX 12](d3d12.md)) and FFmpeg
    (`tools\windows\toolchain.ps1`, the same as rac1-native's). Nothing is installed elsewhere: deleting
    `.toolchain\` removes it. Then `tools/setup.py` runs, with the same steps as on Linux, and the result is
    `build\rac2-native.exe`, with the DLLs it needs copied beside it.

@@ -79,14 +79,16 @@ int main(int argc, char** argv) {
     std::string error;
 #if RAC2_HAVE_GPU_GS
     // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one, on the window's API (Metal on macOS, else
-    // Vulkan); =metal / =vulkan: on that one (if the build has it)
+    // Vulkan); =metal / =vulkan / =d3d12: on that one (if the build has it)
     std::unique_ptr<rac2::render::GsRenderer> gpu_gs;
     const char* gpu_e = std::getenv("RAC2_GPU_GS");
     const bool gpu_metal = gpu_e != nullptr && std::strcmp(gpu_e, "metal") == 0;
     const bool gpu_vulkan = gpu_e != nullptr && std::strcmp(gpu_e, "vulkan") == 0;
-    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal || gpu_vulkan)) {
+    const bool gpu_d3d12 = gpu_e != nullptr && std::strcmp(gpu_e, "d3d12") == 0;
+    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal || gpu_vulkan || gpu_d3d12)) {
         const rac2::render::Api api = gpu_metal    ? rac2::render::Api::Metal
                                       : gpu_vulkan ? rac2::render::Api::Vulkan
+                                      : gpu_d3d12  ? rac2::render::Api::D3D12
                                                    : rac2::render::default_api();
         gpu_gs = rac2::render::create_headless_gs(api, error);
         if (gpu_gs == nullptr) {

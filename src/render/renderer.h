@@ -12,7 +12,7 @@ struct GpuPicture;
 namespace rac2::render {
 
 // The graphics API behind a renderer (src/render/backend.h chooses it).
-enum class Api { Vulkan, Metal };
+enum class Api { Vulkan, Metal, D3D12 };
 // The API a run draws with by default: Metal on macOS, Vulkan elsewhere (src/render/backend.cpp).
 Api default_api();
 

@@ -85,6 +85,10 @@ side in one process (fourteen runs, ten levels, scales 1 to 3, local read and th
 after every read-back the same byte for byte (2,792 comparisons); `RAC2_MRP_TIE_VERIFY=1`: 168 million vertices, 0
 different.
 
+*Update (Direct3D 12 on Windows):* `src/render/d3d12/` draws the window and gives the GS core rac-engine's `rac::gpu::Device` on
+Direct3D 12, beside Vulkan in the same program and off by default ([d3d12.md](d3d12.md)). rac1's and rac3's way, a layer under
+`rac::vk`, does not fit: rac2 has its own Vulkan device. The shaders are made from the Vulkan ones when the game builds.
+
 ## ADR 3: macOS arm64 is the first target
 
 The macOS arm64 build differs from rac1-native's x86-64 Linux build in these places:
