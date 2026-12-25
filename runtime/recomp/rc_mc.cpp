@@ -35,6 +35,7 @@
 
 #include <rac/games/earlier_saves.h>
 #include <rac/platform/platform.h>
+#include <rac/kept/kept.h>
 #include <rac/ps2/memcard.h>
 
 #include <cstdio>
@@ -72,6 +73,7 @@ constexpr const char* kFolder = "BASCUS-97268RATCHET";  // (Going Commando's NTS
 
 std::string g_rc1_saves;   // (mc_set_rc1_saves)
 bool g_rc1_wanted = true;  // (mc_want_rc1_saves)
+rac::kept::Kept* g_kept = nullptr;  // (mc_keep_settings)
 std::string g_card_dir;   // the card's host folder ("": in memory only)
 
 // Ratchet & Clank 1's saves shown on the card: where the variable or the setting says, else where the engine finds them (the player's
@@ -228,6 +230,11 @@ void mc_trace(bool on) { g_trace = on; }
 void mc_set_rc1_saves(const std::string& dir) { g_rc1_saves = dir; }
 
 void mc_want_rc1_saves(bool on) { g_rc1_wanted = on; }
+void mc_keep_settings(rac::kept::Kept* kept) { g_kept = kept; }
+
+void mc_new_game() {
+    if (g_kept != nullptr) g_kept->fresh();
+}
 
 void mc_use_player_card() { g_player_card = true; }
 
@@ -235,6 +242,18 @@ void mc_start() {
     if (const char* e = std::getenv("RAC2_TRACE_MC")) g_trace = g_trace || std::atoi(e) != 0;
     g_card_dir = card_dir();
     mc_card_insert(g_card_dir);
+    if (g_kept != nullptr)
+        mc_card_on_save([](SaveEvent what, const std::string& path, const fs::path& save) {
+            if (fs::path(path).parent_path() != kFolder) return;  // (another game's, on a card the player put it on)
+            std::error_code ec;
+            const bool there = fs::exists(rac::kept::beside(save), ec);
+            if (what == SaveEvent::kLoaded) g_kept->loaded(save);
+            else if (what == SaveEvent::kDeleted) g_kept->deleted(save);
+            else if (!g_kept->written(save)) return;
+            std::fprintf(stderr, "[mc] %s: %s\n", path.c_str(),
+                         what == SaveEvent::kWritten ? "written, its settings beside it" :
+                         what == SaveEvent::kDeleted ? "deleted" : there ? "loaded, its settings too" : "loaded, without settings of its own");
+        });
     std::fprintf(stderr, "[mc] the card: %s\n", g_card_dir.empty() ? "in memory" : g_card_dir.c_str());
     show_rc1_saves();
     sif_rpc_register(0x80000400u, [](uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {

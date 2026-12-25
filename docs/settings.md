@@ -45,6 +45,23 @@ Style tabs come from `src/host/controls_menu.cpp`. The current order is Modern, 
 Lock-Strafe. From the default Third Person use L1 for Modern or R1 for Lock-Strafe. Lock-On in Buttons
 uses both triggers and is available with Third Person.
 
+## Settings kept with each save
+
+As in rac1-native, a playthrough's settings go with its save: the control style (its aim view, distance, side, height and speeds),
+Skip Cutscenes, Fades, Buy All Ammo and Quick Select Rings. They are in `BASCUS-97268RATCHET-save<N>.pc` beside the `memcard`
+folder, one for each save (the form: rac-engine `docs/kept-settings.md`). The save itself is the game's own and holds nothing of
+ours, so an older build and an emulator load it as before.
+
+- Loading a save puts its settings in force. A save without the file, and a new game, take the general ones.
+- What you change becomes the general setting too, and goes with the next save written. `settings.ini` and
+  `control_styles.txt` hold the general settings: loading a save never changes them.
+- Everything else is the computer's and not kept: picture, window, sound, languages, buttons, mouse sensitivity, vibration, adaptive
+  triggers.
+- To bring a save to another computer with its settings, copy both files.
+
+The code: `src/host/kept_settings.h` (which settings, and their ids), `runtime/recomp/rc_mc.cpp` (the card's reports), and
+`rac2-kept-settings-tests`, which needs no disc.
+
 ## Input regression checklist
 
 Run with a disposable profile for the assignment and reset checks.

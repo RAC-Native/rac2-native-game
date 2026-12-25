@@ -2,6 +2,7 @@
 #include "host/controls_menu.h"
 
 #include "game/control_style.h"
+#include "host/kept_settings.h"
 #include "platform/platform.h"
 
 #include <algorithm>
@@ -165,6 +166,12 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
 #endif
 }
 
+void ControlsMenu::put_control(const rcl::Settings& s) {
+    styles_.set(1, s);
+    styles_saved_ = styles_.revision();
+    game::control_style_set(s);
+}
+
 void ControlsMenu::row_fn(void* self, int i, std::string& name, std::string& value) {
     auto* m = static_cast<ControlsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
@@ -324,7 +331,14 @@ bool ControlsMenu::frame(const controls::HostState& hs, double dt_ms, controls::
     if (styles_.revision() != styles_saved_) {
         styles_saved_ = styles_.revision();
         game::control_style_set(styles_.get(1));
-        if (!platform::write_file_replace(styles_path_, styles_.save())) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
+        rcl::Profiles file = styles_;
+        if (kept_ != nullptr) {
+            kept_->choose(kept_values(styles_.get(1)));
+            rcl::Settings general = styles_.get(1);
+            kept_apply(kept_->general(), general);
+            file.set(1, general);
+        }
+        if (!platform::write_file_replace(styles_path_, file.save())) std::fprintf(stderr, "rac2-native: the control style could not be written to %s\n", styles_path_.c_str());
     }
     const bool idle = remap_.frame(bindings_, hs, dt_ms);
     std::vector<int> swapped;
