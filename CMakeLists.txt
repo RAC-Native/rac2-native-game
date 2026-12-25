@@ -199,6 +199,9 @@ if(WIN32)  # (the UTF-8 manifest: a disc image or a folder with any characters i
 endif()
 
 # ---- tests (no game data) ----
+add_executable(rac2-mrp-textures-tests tests/runtime/mrp_textures_tests.cpp)
+target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
+
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 

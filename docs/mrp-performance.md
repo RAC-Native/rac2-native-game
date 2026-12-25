@@ -2234,3 +2234,26 @@ Not fixed: the game has no portable way to ask for a clock. The levers would be 
 supports it; it needs the window's swapchain, so it is untested headless, and it trades power for the clock all the time) or the
 player's own NVIDIA setting ("Prefer maximum performance"). Six frames right after a load, while the level appears, is the whole cost
 seen at 60.
+
+## What the game holds as it goes on (2026-12-24)
+
+A look at every cache and per-level table of the port and of its MRP, for what is never let go. In play the memory grows by the
+templates' own words, about 1 MB a 1,000 frames on level 3 (measured with the geometry shared, 2026-12-14); the rest grows with the
+levels visited. Sizes marked (e) are worked out from the code, not measured.
+
+| What | Held | Bound |
+|---|---|---|
+| the exported textures (`texture_assets.cpp`, `world_assets.cpp`) | the whole `.mrpt` file of each kind and level a texture was asked of: a few MB a level (e), a level's mobys taking those of others | now only the textures drawn, each once, read by themselves (`formats::TextureFile`); never freed: gs_core keeps their addresses |
+| the skies (`sky_native.cpp`) | each level's shells and its textures twice, indices and RGBA: 1 to 3 MB (e) | now the last two; a frame holds its own |
+| the shrubs' colour lists (`world_direct.cpp` `lists`) | one a template, 2 bytes a vertex and 60 of the map (e), so one more each time the ring of texture slots makes a template | now one a geometry |
+| the world's assets (`world_assets.cpp` `g_loaded`) | a level's classes | 4 levels |
+| the mobys' assets (`moby_native.cpp` `g_loaded`) | every file's, 32 MB | constant, on purpose (`RAC2_MRP_MOBYS_KEEP`) |
+| the records, class packets, decoded parts by address (`g_records`, `g_classes`, `g_by_addr`, `g_ram_decoded`, `g_class_data`) | | 8,192, 65,536, 65,536, 4,096 entries, 32 MB: emptied when full |
+| the templates (`tie_mrp.cpp` `g_templates`), their keys (`g_known` and the game thread's copy, `world_direct.cpp`, `moby_direct.cpp`) | the ring's: about 1 MB a 1,000 frames | **none** |
+| the templates' geometry (`g_geos`; gs_core's `tie_refs_`) | some 1,200 a level, 10 to 20 MB (e) | **none**: grows with the levels visited |
+| the blocks of the textures' GPU memory (`vk_gs_device.cpp` `sub_blocks_`) | 32 MB each, used again by size class | the most a level needed |
+
+**Why the templates stay.** Raw pointers to them are in the walks' tables (the game's thread), in the VU1 stage's, in the records on
+their way to the drawing, and gs_core goes by their addresses (`tie_refs_`, `tie_bases_`): one freed and another made at its place
+would be drawn with the first's triangles. Letting one go needs an owner in each of those, as rac3-native's batches have, and a word to
+gs_core. Not done here.
