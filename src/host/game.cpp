@@ -5,6 +5,7 @@
 #include "host/progress.h"
 
 #include <formats/iso9660.h>
+#include <runtime/kernel/mods.h>
 #include <game/image_table.h>
 #include <game/ports.h>
 #include "rac_game/prof.h"
@@ -70,6 +71,7 @@ bool boot_elf(const formats::Iso& iso, std::string& name, std::vector<std::uint8
 }  // namespace
 
 bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& error) {
+    mods_install(iso_path);  // (the mods' sectors over the disc's, docs/mods.md: before the game's first read; no mod, or RAC2_MODS=0: the disc as it is)
     std::string name;
     std::vector<std::uint8_t> elf;
     if (!boot_elf(iso, name, elf)) {

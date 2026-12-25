@@ -2,6 +2,7 @@
 
 #include <formats/mrp_textures.h>
 #include <formats/mrp_world.h>
+#include <runtime/kernel/mods.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tie_mrp.h>
 
@@ -188,8 +189,8 @@ const formats::Texture* world_group_texture_find(const TieTemplate& t, uint32_t 
     std::lock_guard<std::mutex> lock(g_mu);
     auto tex = g_textures.find(file);
     if (tex == g_textures.end()) {
-        const auto path = g_dir / ("level" + std::to_string(file & 0xff)) / ((file >> 8) == 0 ? "textures_tie.mrpt" : "textures_shrub.mrpt");
-        tex = g_textures.try_emplace(file, path.string()).first;
+        const std::string rel = "level" + std::to_string(file & 0xff) + ((file >> 8) == 0 ? "/textures_tie.mrpt" : "/textures_shrub.mrpt");
+        tex = g_textures.try_emplace(file, mods_file("textures", "mrp/" + rel, (g_dir / rel).string())).first;  // (a mod's in its place, docs/mods.md)
     }
     std::string error;
     const formats::Texture* tx = tex->second.get(index, error);

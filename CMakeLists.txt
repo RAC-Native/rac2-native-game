@@ -70,7 +70,7 @@ set(RAC_GAME_ENGINE_API 0)
 set(RAC_GAME_ENGINE_VERSION 0.1.25)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
+set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look content mods)  # (content, mods: the player's mods, runtime/kernel/mods.cpp, docs/mods.md) (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
 if(RAC2_DEVTOOLS)
     list(APPEND RAC_GAME_MODULES profiler_view)  # (the debug tools' Profiler tab: rac::prof::view, docs/profiler.md)
 endif()
@@ -165,6 +165,7 @@ add_library(rac2_ee_hooks STATIC runtime/kernel/ee_hooks.cpp)
 target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
     runtime/kernel/disc.cpp
+    runtime/kernel/mods.cpp
     runtime/kernel/languages.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
@@ -190,6 +191,7 @@ add_library(rac2_runtime STATIC
 )
 target_include_directories(rac2_runtime PUBLIC ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(rac2_runtime PUBLIC rac2_platform rac::ps2 rac2_profiler rac2_formats glm_headers sse2neon_headers rac::sound)
+target_link_libraries(rac2_runtime PRIVATE rac::mods)  # (runtime/kernel/mods.cpp)
 
 # ---- the tools of the setup: identify and extract the disc ----
 add_executable(rac2-extract src/setup/extract_main.cpp)
@@ -204,6 +206,14 @@ target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
 
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
+
+add_executable(rac2-mods-test EXCLUDE_FROM_ALL tests/runtime/mods_test.cpp)  # (docs/mods.md)
+target_link_libraries(rac2-mods-test PRIVATE rac2_runtime rac::mods)
+
+# ---- the mods' cooker (docs/mods.md) ----
+add_executable(rac2-modcook src/setup/mod_cook.cpp)
+target_include_directories(rac2-modcook PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(rac2-modcook PRIVATE rac::mods)
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
