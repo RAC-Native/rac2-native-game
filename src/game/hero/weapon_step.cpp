@@ -62,7 +62,7 @@ void frame(EeCpu&) {
     const uint32_t f = rd<uint32_t>(t->g.anim_sound_frame);  // the game's frames: still while it is paused
     const bool runs = f != last_frame;
     last_frame = f;
-    if (runs) fireboots_frame(can_change());
+    fireboots_frame(runs, can_change());
     if (!runs || next == prev || (pad.buttons & rc::kPadTriangle) != 0 || !can_change()) return;  // (Triangle: the ring is open)
     step(next ? 1 : -1);
 }

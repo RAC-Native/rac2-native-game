@@ -236,7 +236,7 @@ constexpr Hint details[] = {
     {"Fades", {"Adjust the speed of transitions.", "Vitesse des transitions.", "Tempo der Blenden.", "Velocidad de transición.", "Velocità delle transizioni."}},
     {"Buy All Ammo", {"Refill all ammo at the vendor.", "Plein de munitions au vendeur.", "Alle Munition beim Händler kaufen.", "Recarga todo en la tienda.", "Ricarica tutto dal venditore."}},
     {"Quick Select Rings", {"Choose one or three rings.", "Une ou trois roues.", "Ein oder drei Ringe.", "Uno o tres anillos.", "Uno o tre anelli."}},
-    {"Fireboots", {"Cut boots: hold fire to leave a trail, close a circle.", "Bottes coupées : tirer trace le feu, fermez un cercle.", "Entfernte Stiefel: Feuern zieht eine Spur, Kreis schließen.", "Botas descartadas: dispara y cierra un círculo de fuego.", "Stivali tagliati: spara per la scia e chiudi un cerchio."}},
+    {"Fireboots", {"Fire leaves a trail. Close a circle.", "Tirer trace le feu. Fermez le cercle.", "Feuern zieht eine Spur. Kreis schließen.", "Dispara y cierra un círculo de fuego.", "Spara per la scia e chiudi un cerchio."}},
     {"Pause on Focus Loss", {"Hold the game while its window is not in use.", "Jeu en pause si la fenêtre est inactive.", "Hält das Spiel an, wenn das Fenster inaktiv ist.", "Detiene el juego si la ventana no está activa.", "Ferma il gioco se la finestra non è attiva."}},
     {"Invert Look", {"Reverse vertical input.", "Inverse la vue verticale.", "Vertikale Eingabe umkehren.", "Invierte el eje vertical.", "Inverti il movimento verticale."}},
     {"Mouse Look", {"Move the camera with the mouse.", "Caméra à la souris.", "Kamera mit der Maus bewegen.", "Mueve la cámara con el ratón.", "Muovi la telecamera con il mouse."}},
