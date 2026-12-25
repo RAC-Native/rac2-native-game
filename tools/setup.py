@@ -711,6 +711,26 @@ def export_assets(iso, force):
     ok(f"Written to {MRP_ASSETS.relative_to(ROOT)}")
 
 
+def cook_mods():
+    """The mods (docs/mods.md): each folder of mods/ cooked into assets/generated/mods/<mod>/, which the game reads; one whose build is
+    up to date is not cooked again. False when a mod failed: the game plays without it, and its Mods page says why."""
+    mods = ROOT / "mods"
+    if not mods.is_dir() or not any(d.is_dir() for d in mods.iterdir()):
+        return True  # (none: nothing to say)
+    cook = BUILD_DIR / ("rac2-modcook.exe" if WINDOWS else "rac2-modcook")
+    print("  The mods:", flush=True)
+    if not cook.exists():
+        warn(f"{cook.relative_to(ROOT)} was not built: the mods were not prepared.")
+        return False
+    assets = ROOT / "assets"
+    if subprocess.run([str(cook), str(mods), str(assets / "generated" / "mods"), str(assets), str(ROOT / "engine" / "tools")],
+                      cwd=ROOT).returncode:
+        warn("Not every mod could be prepared (see above): the game plays without those.")
+        return False
+    ok("Prepared")
+    return True
+
+
 def forget_moved_build():
     """After the game's folder was moved, renamed or copied, build/ still names the old place and CMake refuses it ("The
     current CMakeCache.txt directory is different"): the configurations deleted (the libraries' downloads have their own),
@@ -1538,6 +1558,8 @@ def main():
     ap.add_argument("--channel", choices=("stable", "development"), default=None,
                     help="with --update: the channel to update to, kept for the next updates (default: stable; dev "
                          "while there is no release)")
+    ap.add_argument("--mods", action="store_true",
+                    help="only prepare the mods in mods/ (docs/mods.md) for the game already built")
     args = ap.parse_args()
     if not args.update:
         windows_tools()
@@ -1549,6 +1571,8 @@ def main():
     if args.update:
         run_update(args)
         return
+    if args.mods:
+        sys.exit(0 if cook_mods() else 1)
     jobs = args.jobs or default_jobs()
 
     print(color("1", "\nRatchet & Clank: Going Commando (rac2-native) setup"))
@@ -1571,6 +1595,7 @@ def main():
         build(jobs)
     step(5, 5, "Writing the new renderer's assets from your disc")
     export_assets(iso, args.force)
+    cook_mods()  # (after the assets, which the textures' cooker reads)
 
     print(color("1;32", "\nAll done: Ratchet & Clank: Going Commando is ready."))
     if WINDOWS:

@@ -25,7 +25,7 @@ Classic mode keeps the game's panels and draws the same sections with its labels
 
 The title and pause share **Controls, Display, Graphics, Audio and Language, Gameplay** as sibling
 categories, in that order. Pause starts with Save and Load and ends with Quit Game and Exit to Desktop.
-The title has Exit to Desktop. HD shows the entire index. The classic list scrolls over the same entries.
+The title has Exit to Desktop, and Mods before it when there are [mods](mods.md). HD shows the entire index. The classic list scrolls over the same entries.
 
 | Section | Contents |
 | --- | --- |
