@@ -765,7 +765,18 @@ void window_size(const Settings& settings, SDL_DisplayID d, int& win_w, int& win
 
 int run(const Options& opt) {
     Settings settings;
+#ifdef RAC2_HAVE_GAME
+    // a new install starts in the system's language (Options > Audio and Language changes it); not in a test's run (--frames),
+    // which stays in English on any PC
+    if (!settings.load() && opt.frames < 0 && !opt.iso.empty() &&
+        settings.first_start(controls::controls_path(), rac2::platform::system_language())) {
+        std::fprintf(stderr, "rac2-native: first start: the texts in %s (the system's language: %s)\n",
+                     language_code(settings.text_language_value()), rac2::platform::system_language().c_str());
+        settings.save();
+    }
+#else
     settings.load();
+#endif
     // (Linux: Options > Display > Video Driver, before SDL starts; SDL_VIDEO_DRIVER wins)
 #ifdef __linux__
     if (settings.video_driver != 0) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, Settings::kVideoDrivers[std::clamp(settings.video_driver, 0, 2)]);
