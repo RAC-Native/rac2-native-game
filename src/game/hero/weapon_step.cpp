@@ -1,6 +1,7 @@
 // See weapon_step.h. The addresses are level 1's copy of the code; the data is the resident one, the same in every image.
 #include "game/hero/weapon_step.h"
 
+#include "game/hero/fireboots.h"
 #include "game/image_table.h"
 
 #include <runtime/recomp/rc_game.h>
@@ -61,6 +62,7 @@ void frame(EeCpu&) {
     const uint32_t f = rd<uint32_t>(t->g.anim_sound_frame);  // the game's frames: still while it is paused
     const bool runs = f != last_frame;
     last_frame = f;
+    if (runs) fireboots_frame(can_change());
     if (!runs || next == prev || (pad.buttons & rc::kPadTriangle) != 0 || !can_change()) return;  // (Triangle: the ring is open)
     step(next ? 1 : -1);
 }

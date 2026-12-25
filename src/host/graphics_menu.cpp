@@ -146,6 +146,7 @@ const Option kAdvanced[] = {
     {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
+    {"Fireboots", &Settings::fireboots, 0, 1, kOnOff, nullptr},
     {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
