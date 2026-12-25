@@ -22,6 +22,7 @@ void mc_want_rc1_saves(bool on);  // settings.ini's earlier_saves (true): false,
 void mc_keep_settings(rac::kept::Kept* kept);
 void mc_new_game();
 void mc_use_player_card();   // the window's run: the player's card (rc_mc.cpp), else (headless) one in memory unless RAC2_SAVE_DIR / RAC2_MEMCARD_DIR
+std::string mc_player_card_dir();  // the player's card's folder, with the old default's saves copied in as the window's run does; no game needed
 
 }  // namespace rac2::rc
 

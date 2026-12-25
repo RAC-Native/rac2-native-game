@@ -238,6 +238,11 @@ void mc_new_game() {
 
 void mc_use_player_card() { g_player_card = true; }
 
+std::string mc_player_card_dir() {
+    mc_use_player_card();
+    return card_dir();
+}
+
 void mc_start() {
     if (const char* e = std::getenv("RAC2_TRACE_MC")) g_trace = g_trace || std::atoi(e) != 0;
     g_card_dir = card_dir();
