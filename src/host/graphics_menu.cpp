@@ -81,6 +81,9 @@ std::string gpu_text(int v, const Lists& l) {
 const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
 const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
 
+const char* const kMixes[] = {"Original", "High Precision"};
+const char* const kSpeakers[] = {"Stereo", "5.1", "7.1"};
+
 const char* const kHelpDisplay = "Window and picture of the PC version.";
 const char* const kHelpGpu = "The GPU or video driver changes at the next start.";
 
@@ -128,9 +131,11 @@ const Option kGraphics[] = {
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
-// Audio and Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
+// Audio and Language: the mix and the speakers (rac1-native's Sound page; main.cpp Audio), then the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
 // disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
 const Option kLanguage[] = {
+    {"Audio Mix", &Settings::audio_mix, 0, 1, kMixes, nullptr},
+    {"Speakers", &Settings::audio_speakers, 0, 2, kSpeakers, nullptr},
     {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},
     {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
 };

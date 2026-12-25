@@ -120,6 +120,13 @@ struct Settings {
     int vendor_buy_all = 0;
     // Options > Advanced > Quick Select Rings: 0 the game's one, 1 three
     int quick_rings = 0;
+    // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
+    // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
+    // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win
+    int audio_mix = 0;
+    int audio_speakers = 0;
+    static constexpr int kAudioChannels[] = {2, 6, 8};
+    int audio_channels() const { return kAudioChannels[audio_speakers < 0 || audio_speakers > 2 ? 0 : audio_speakers]; }
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
