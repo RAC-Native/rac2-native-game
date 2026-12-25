@@ -142,6 +142,7 @@ struct Settings {
     int bugfix_aranos_wrench = 0;
     // Options > Gameplay > Fireboots (game/hero/fireboots.h): 1 worn
     int fireboots = 0;
+    int laser_mines = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's free weapons for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;

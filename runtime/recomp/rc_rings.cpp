@@ -54,8 +54,18 @@ bool trace() {
     return on;
 }
 uint32_t shown() { return g_on.load(std::memory_order_relaxed) ? g_ring : 0; }
-uint32_t item(uint32_t ring, uint32_t place) { return ring == 0 ? rd<uint32_t>(kItems + place * 4) : g_more[ring - 1][place]; }
+uint32_t g_extra = 0;       // (set_quick_extra)
+uint32_t own_item(uint32_t ring, uint32_t place) { return ring == 0 ? rd<uint32_t>(kItems + place * 4) : g_more[ring - 1][place]; }
+// with the extra one, at the first empty place
+uint32_t item(uint32_t ring, uint32_t place) {
+    const uint32_t w = own_item(ring, place);
+    if (w != 0 || g_extra == 0) return w;
+    for (uint32_t i = 0; i < place; ++i)
+        if (own_item(ring, i) == 0) return 0;
+    return g_extra;
+}
 void set_item(uint32_t ring, uint32_t place, uint32_t w) {
+    if (w == g_extra) w = 0;
     if (ring == 0) wr<uint32_t>(kItems + place * 4, w);
     else g_more[ring - 1][place] = w < kMostItems ? w : 0;
 }
@@ -113,6 +123,14 @@ std::filesystem::path beside(const std::filesystem::path& save) {
 
 void set_quick_rings(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
+uint32_t quick_rows() { return g_rows; }
+void set_quick_extra(uint32_t w) {
+    if (w == g_extra) return;
+    if (g_table) commit();
+    g_extra = w;
+    fill();
+}
+
 uint32_t quick_item(uint32_t place) { return item(shown(), place % kPlaces); }
 
 bool quick_open(bool& chosen) {
@@ -125,13 +143,13 @@ void rings_fill_out(Ctx& c) {
     g_table = W(c, 5) - kPlaces * kRow;
     g_versions = W(c, 9);
     g_rows = W(c, 10);
-    if (shown() != 0) fill();
+    if (shown() != 0 || g_extra) fill();
     else g_table_ring = 0;
 }
 
 // the pause menu's page left: the table goes to the ring it holds. False: to ring 1, as the game does
 bool rings_commit_in(Ctx&) {
-    if (g_table_ring == 0) return false;
+    if (g_table_ring == 0 && !g_extra) return false;
     commit();
     return true;
 }
@@ -163,7 +181,7 @@ void rings_draw_in(Ctx& c, uint32_t text_fn) {
 // the item chosen, whose name and ammo the game takes from ring 1 (s5 the element)
 uint32_t rings_item(Ctx& c, uint32_t w) {
     const uint32_t place = rd<uint32_t>(W(c, 21) + kPlace);
-    return g_table_ring != 0 && place < kPlaces ? item(g_table_ring, place) : w;
+    return (g_table_ring != 0 || g_extra != 0) && place < kPlaces ? item(g_table_ring, place) : w;
 }
 
 // the place (s0) coloured: red without ammo, and the game leaves an empty place as it is, since its own ring's never empty while
@@ -179,13 +197,13 @@ void rings_add_in(Ctx& c) {
     const uint32_t w = W(c, 16);
     if (!g_on.load(std::memory_order_relaxed) || w == 0 || w >= kMostItems) return;
     for (uint32_t i = 0; i < kPlaces; ++i)
-        if (const uint32_t have = item(0, i); have == 0 || have == w) return;
+        if (const uint32_t have = own_item(0, i); have == 0 || have == w) return;
     for (uint32_t r = 1; r < kRings; ++r)
         for (uint32_t i = 0; i < kPlaces; ++i)
-            if (item(r, i) == w) return;
+            if (own_item(r, i) == w) return;
     for (uint32_t r = 1; r < kRings; ++r)
         for (uint32_t i = 0; i < kPlaces; ++i) {
-            if (item(r, i) != 0) continue;
+            if (own_item(r, i) != 0) continue;
             set_item(r, i, w);
             if (g_table_ring == r) fill();
             if (trace()) std::fprintf(stderr, "[rings] item %u to ring %u, place %u\n", w, r + 1, i);

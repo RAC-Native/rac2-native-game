@@ -82,6 +82,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "bugfix_camera_shots") == 0) bugfix_camera_shots = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_aranos_wrench") == 0) bugfix_aranos_wrench = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fireboots") == 0) fireboots = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "laser_mines") == 0) laser_mines = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "ambient_occlusion") == 0) {
@@ -180,6 +181,7 @@ bool Settings::save() const {
     std::fprintf(f, "bugfix_museum_exit=%d\nbugfix_sinking=%d\nbugfix_outfit_message=%d\nbugfix_camera_shots=%d\nbugfix_aranos_wrench=%d\n",
                  bugfix_museum_exit, bugfix_sinking, bugfix_outfit_message, bugfix_camera_shots, bugfix_aranos_wrench);
     std::fprintf(f, "fireboots=%d\n", fireboots);
+    std::fprintf(f, "laser_mines=%d\n", laser_mines);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");

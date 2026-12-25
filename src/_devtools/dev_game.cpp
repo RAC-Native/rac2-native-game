@@ -8,6 +8,7 @@
 #include "dev_game.h"
 
 #include "game/hero/fireboots.h"
+#include "game/hero/laser_mines.h"
 #include "host/game.h"
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
@@ -209,7 +210,7 @@ struct Holds {  // (set by the window, read on the game's thread)
 } g_holds;
 
 // (testing) RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,...": the tabs' actions at those vsyncs, each said on stderr: `warp <level>`,
-// `bolts <n>`, `fireboots <0|1>` (the option), `god <0|1>`, `health <n>`, `up <metres>` (a teleport that high above the hero), `boosts` (all ten),
+// `bolts <n>`, `fireboots <0|1>`, `mines <0|1>` (the options), `god <0|1>`, `health <n>`, `up <metres>` (a teleport that high above the hero), `boosts` (all ten),
 // `hide <0..4>` (the layers: none, the ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab), `say` (the level, the hero's position,
 // nanotech, bolts), `mobys <metres>` (the live mobys that near the hero: class, position, distance), `goto <x> <y> <z>` (a teleport there),
 // `near <class> <metres>` (a teleport that far short of the nearest live moby of that class, facing it), `pokeh <address> <value>` /
@@ -284,6 +285,7 @@ void run_script(std::uint64_t vs) {
         else if (st.cmd == "variant") wr<std::uint8_t>(kVariant + static_cast<std::uint32_t>(st.arg), static_cast<std::uint8_t>(st.arg2));
         else if (st.cmd == "ammo") wr<std::int32_t>(kAmmo + 4u * static_cast<std::uint32_t>(st.arg), static_cast<std::int32_t>(st.arg2));
         else if (st.cmd == "fireboots") rac2::game::fireboots_set(st.arg != 0.0);
+        else if (st.cmd == "mines") rac2::game::laser_mines_set(st.arg != 0.0);
         else if (st.cmd == "infammo") g_holds.ammo = st.arg != 0.0;
         else if (st.cmd == "mult") g_holds.bolt_mult = std::max(1, static_cast<int>(st.arg));
         else if (st.cmd == "boosts") for (int b = 0; b < kBoostCount; ++b) wr<std::uint8_t>(kBoosts + static_cast<std::uint32_t>(b), 1);
