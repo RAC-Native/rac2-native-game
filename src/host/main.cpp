@@ -198,27 +198,29 @@ public:
         if (const char* d = std::getenv("RAC2_MIRROR_DUMP")) dump_ = std::fopen(d, "wb");  // (testing) what the device gets, raw, in its form
         if (!device_open(channels, hp)) return false;
         snd989_mirror_enable();
+        playing_ = true;
         start();
         return true;
     }
-    // (the window's thread, each frame) the rows' values; nothing without a device
+    // (the window's thread, each frame) the rows' values; nothing when the game started without a device. A device that does not
+    // open again: no sound, the mirror still follows the game, and the rows' next change tries again.
     void set(int channels, bool hp) {
-        if (stream_ == nullptr || (channels == asked_ && hp == hp_)) return;
+        if (!playing_ || (channels == asked_ && hp == hp_)) return;
         stop();
         SDL_DestroyAudioStream(stream_);
         stream_ = nullptr;
-        if (device_open(channels, hp)) start();
-        else snd989_mirror_disable();
+        device_open(channels, hp);
+        start();
     }
     // (the window's thread) the game paced slower than its 59.94 vsyncs a second (GameThread::pace_speed below 1)
     void set_slowed(bool on) { slowed_.store(on, std::memory_order_relaxed); }
     ~Audio() {
         stop();
-        if (stream_ != nullptr) {
+        if (playing_) {
             snd989_mirror_report();
             snd989_mirror_disable();
-            SDL_DestroyAudioStream(stream_);
         }
+        if (stream_ != nullptr) SDL_DestroyAudioStream(stream_);
         if (dump_ != nullptr) std::fclose(dump_);
     }
 
@@ -249,7 +251,7 @@ private:
     }
     void start() {
         stop_ = false;
-        SDL_ResumeAudioStreamDevice(stream_);
+        if (stream_ != nullptr) SDL_ResumeAudioStreamDevice(stream_);
         thread_ = std::thread([this] { run(); });
     }
     void stop() {
@@ -267,6 +269,10 @@ private:
         float* const hp_multi = hp_ && wide ? mix.data() : nullptr;
         auto next = [&] { return snd989_mirror_next(buf, multi, ch_, hp, hp_multi); };
         while (!stop_) {
+            if (stream_ == nullptr) {  // (the device did not open again: the game's vsyncs taken as they come, unheard)
+                if (!next()) snd989_mirror_wait(8.0);
+                continue;
+            }
             const int queued = SDL_GetAudioStreamQueued(stream_);
             if (queued >= 3 * vsync_bytes_) {  // ~50 ms ahead: enough
                 SDL_Delay(2);
@@ -307,6 +313,7 @@ private:
     std::atomic<bool> stop_{false}, slowed_{false};
     int asked_ = 2, ch_ = 2, vsync_bytes_ = kFrames * 4;  // (the channels asked for, and the device's; changed with the thread stopped)
     bool hp_ = false;
+    bool playing_ = false;  // (open() found a device: the mirror records)
     bool started_ = false;  // (nothing played alone before the game's first vsync)
     ::rac::audio::AudioLimiter limiter_;
     std::FILE* dump_ = nullptr;
