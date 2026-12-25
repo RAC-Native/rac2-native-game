@@ -16,6 +16,7 @@ struct ImageTable;
 #include <rac/level/world_frames.h>
 #include <rac/look/cascades.h>
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
@@ -64,6 +65,14 @@ struct CastLevel {
     rac::scene::Wind wind;
 };
 void cast_level_put(CastLevel l);
+// Out of a model made for the maps alone, of what is cut out by its texture's alpha: what lets the light through or gives its own, and marks
+// lying flat. The solid, and what an alpha test cuts (leaves, grates), stay:
+// - what draws with a texture under a quarter solid of what can be seen of it: a window's glass, a beam of light;
+// - what glows: every vertex of a triangle has a colour the light does not change, as `glows` says of a class and a colour of its instances';
+// - a shrub with no thickness whose places all lie level: a mark over the floor.
+// How many triangles
+using Glows = std::function<bool(uint32_t cls, uint32_t colour)>;
+std::size_t leave_out_light(rac::level::LevelModel& m, const Glows& glows);
 bool world_cast_wanted();                               // some shadows were drawn, by a device that can cast the level
 bool world_cast_ready(const rac::level::LevelModel* m);  // it is on the GPU
 #else

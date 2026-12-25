@@ -162,6 +162,7 @@ struct Level {
         for (int i = 0; i < 8; ++i) {
             sc::Vertex v;
             v.pos = {i & 1 ? size.x : 0, i & 2 ? size.y : 0, i & 4 ? size.z : 0};
+            v.u = i & 1 ? 1.0f : 0.0f, v.v = i & 2 ? 1.0f : 0.0f, v.colours = sc::vertex_colour(0);
             m.mesh.vertices.push_back(v);
         }
         for (const std::uint32_t i : {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5}) m.mesh.indices.push_back(base + i);
@@ -196,6 +197,29 @@ struct Level {
         thing({-3, 28, 3}, {6, 6, 3}, rac::scene::Surface::Opaque);
         thing(kAway, {6, 8, 4}, rac::scene::Surface::Cutout);
         frame.classes = model->classes, frame.instances = model->instances;
+    }
+    // Instead of the unseen box a plane as a level has them, its left half drawn with `alpha` (0x80: solid), its right half empty; upright or
+    // level, in the same place over the ground's. What leave_out_light leaves of it. How many triangles it took
+    std::size_t plane(rac::scene::WorldKind kind, std::uint32_t alpha, bool upright, bool glows) {
+        auto& m = *model;
+        rac::formats::Texture t;
+        t.width = t.height = 8;
+        t.palette.fill(0x00808080u), t.palette[1] = alpha << 24 | 0x808080u;
+        auto& texels = t.mips.emplace_back(64, std::uint8_t{0});
+        for (std::size_t i = 0; i < 64; ++i) texels[i] = i % 8 < 4;
+        auto own = std::make_shared<rac::level::OwnTextures>();
+        own->of[rac::level::kTies].push_back(std::move(t));
+        m.textures = own;
+        m.mesh.textures.push_back({static_cast<std::uint32_t>(m.mesh.arrays.size()), 3});
+        m.mesh.arrays.push_back({8, 8, {{rac::level::kTies, 0}}});
+        m.classes.resize(kUnseen), m.meshes.resize(kUnseen), m.instances.resize(kUnseen), m.placements.resize(kUnseen);
+        if (upright) thing({kAway.x, kAway.y, 35}, {6, 0, 7.3f}, rac::scene::Surface::Cutout);
+        else thing({kAway.x, kAway.y, 42}, {6, 8, 0}, rac::scene::Surface::Cutout);
+        m.mesh.ranges.back().texture = static_cast<std::uint16_t>(m.mesh.textures.size() - 1);
+        m.classes[kUnseen].kind = kind, m.classes[kUnseen].cutout = 0.25f;  // (the shrubs')
+        const std::size_t out = rac2::native::leave_out_light(m, [&](std::uint32_t cls, std::uint32_t colour) { return glows && cls == kUnseen && colour == 0; });
+        frame.classes = m.classes, frame.instances = m.instances;
+        return out;
     }
     void move(std::uint32_t thing, V3 at, V3 size) {
         frame.instances[thing] = bounds(at, size);
@@ -365,6 +389,29 @@ int main(int argc, char** argv) {
         check(apart(t.run(above, 3, 0, true, "none_casts"), off) == 0, "no level that frame and no draws: no shadows");
         t.forget = false;
         check(t.run(above, 3, 0, true, "drawn_again").px == drawn.px, "without a level, the game's draws as before");
+    }
+    // what of the level casts, by how its texture and its colours are
+    {
+        using rac::scene::WorldKind;
+        struct Kind {
+            const char* name;
+            WorldKind kind;
+            std::uint32_t alpha;
+            bool upright, glows, casts;
+        };
+        const V3 under = above.at({-1.5f, 17.6f, 0}), beside = above.at({1.5f, 17.6f, 0});  // (its drawn half, its empty one)
+        for (const Kind& k : {Kind{"grate", WorldKind::Tie, 0x80, false, false, true}, Kind{"leaves", WorldKind::Shrub, 0x80, true, false, true}, Kind{"glass", WorldKind::Tie, 0x50, false, false, false},
+                              Kind{"beam", WorldKind::Shrub, 0x50, true, false, false}, Kind{"hologram", WorldKind::Tie, 0x80, false, true, false}, Kind{"mark", WorldKind::Shrub, 0x80, false, false, false}}) {
+            Level level;
+            const std::size_t out = level.plane(k.kind, k.alpha, k.upright, k.glows);
+            t.level = &level, t.forget = true;
+            const Picture p = t.run(above, 3, 0, true, k.name);
+            t.level = nullptr, t.forget = false;
+            const int s = p.at(under.x, under.y), o = off.at(under.x, under.y);
+            std::printf("[sun_look] %s: %zu triangles left out, under it %d of %d\n", k.name, out, s, o);
+            check(k.casts ? out == 0 && s < o * 3 / 4 : out == 12 && s == o, k.casts ? "what an alpha test cuts casts" : "what is light, or lets it through, does not cast");
+            check(p.at(beside.x, beside.y) == off.at(beside.x, beside.y), "nor do its holes");
+        }
     }
     v.weight = 0;
     check(t.run(above, 3, 3, true, "no_sun").px == off.px, "no sun: the picture as it was");

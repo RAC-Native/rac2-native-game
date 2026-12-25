@@ -5,10 +5,13 @@
 #include <rac/level/level_drawer.h>
 #include <rac/scene/shaders.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -31,7 +34,88 @@ std::atomic<bool> g_wanted{false};
 std::atomic<const rac::level::LevelModel*> g_ready{nullptr};
 uint32_t g_frame = 0;  // (the drawing's)
 
+// Mostly see-through: under a quarter of the texels that show are solid (a leaf's soft edges leave it well over that)
+bool see_through(const rac::formats::Texture& t) {
+    if (t.mips.empty()) return false;
+    std::array<bool, 256> shows{}, solid{};
+    for (uint32_t i = 0; i < 256; ++i) {
+        const uint32_t alpha = rac::formats::palette_colour(t, i) >> 24;  // (0x80: 1)
+        shows[i] = alpha >= 0x08, solid[i] = alpha >= 0x78;
+    }
+    std::size_t seen = 0, whole = 0;
+    for (const uint8_t i : t.mips[0]) seen += shows[i], whole += solid[i];
+    return whole * 4 < seen;
+}
+
+// A shrub's mesh is a plane, and every place of its class lays it level
+bool lies_flat(const rac::level::LevelModel& m, const rac::scene::WorldClass& c) {
+    if (c.kind != rac::scene::WorldKind::Shrub || c.instance_count == 0) return false;
+    std::array<float, 3> low, high;
+    low.fill(1e30f), high.fill(-1e30f);
+    const rac::scene::Mesh::Span& part = m.meshes[c.mesh].part[0];
+    for (uint32_t r = part.first; r < part.first + part.count; ++r) {
+        const rac::scene::Range& range = m.mesh.ranges[r];
+        for (uint32_t i = 0; i < range.index_count; ++i) {
+            const rac::scene::Vec3& p = m.mesh.vertices[m.mesh.indices[range.first_index + i] + static_cast<uint32_t>(range.vertex_base)].pos;
+            const std::array<float, 3> at{p.x, p.y, p.z};
+            for (std::size_t k = 0; k < 3; ++k) low[k] = std::min(low[k], at[k]), high[k] = std::max(high[k], at[k]);
+        }
+    }
+    std::array<float, 3> size;
+    for (std::size_t k = 0; k < 3; ++k) size[k] = high[k] - low[k];
+    const auto thin = static_cast<std::size_t>(std::min_element(size.begin(), size.end()) - size.begin());
+    if (!(size[thin] <= 0.02f * *std::max_element(size.begin(), size.end()))) return false;  // (an empty one too)
+    for (uint32_t i = c.first_instance; i < c.first_instance + c.instance_count; ++i) {
+        const rac::scene::Placement& p = m.placements[i];
+        const rac::scene::Vec3& n = thin == 0 ? p.ax : thin == 1 ? p.ay : p.az;
+        if (std::abs(n.z) < 0.9f * std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z)) return false;
+    }
+    return true;
+}
+
 }  // namespace
+
+std::size_t leave_out_light(rac::level::LevelModel& m, const Glows& glows) {
+    using rac::scene::WorldKind;
+    std::map<std::pair<uint32_t, uint32_t>, bool> known;  // (by the texture's kind and number)
+    const auto clear = [&](uint32_t array, uint32_t layer) {
+        if (array >= m.mesh.arrays.size() || layer >= m.mesh.arrays[array].layers.size() || m.textures == nullptr) return false;
+        const auto [kind, index] = m.mesh.arrays[array].layers[layer];
+        if (kind >= m.textures->of.size() || index >= m.textures->of[kind].size()) return false;
+        const auto [it, fresh] = known.insert({{kind, index}, false});
+        if (fresh) it->second = see_through(m.textures->of[kind][index]);
+        return it->second;
+    };
+    constexpr uint32_t kLayer = (1u << rac::scene::kLayerBits) - 1, kColour = 0x7fffffff;  // (scene::moved_layer, scene::vertex_colour)
+    std::size_t out = 0;
+    for (uint32_t k = 0; k < m.classes.size(); ++k) {
+        const rac::scene::WorldClass& c = m.classes[k];
+        const bool ground = c.kind == WorldKind::Terrain, flat = lies_flat(m, c);
+        for (uint32_t mesh = c.mesh; mesh < c.mesh + (ground ? c.instance_count : 1); ++mesh)
+            for (const rac::scene::Mesh::Span& part : m.meshes[mesh].part)
+                for (uint32_t r = part.first; r < part.first + part.count; ++r) {
+                    rac::scene::Range& range = m.mesh.ranges[r];
+                    if (range.surface != rac::scene::Surface::Cutout) continue;
+                    const uint32_t array = m.mesh.textures[range.texture].array;
+                    uint32_t* const from = m.mesh.indices.data() + range.first_index;
+                    uint32_t kept = 0;
+                    for (uint32_t i = 0; i + 2 < range.index_count; i += 3) {
+                        const auto vertex = [&](uint32_t j) { return from[i + j] + static_cast<uint32_t>(range.vertex_base); };
+                        bool light = flat;
+                        if (!light) light = clear(array, (ground ? m.mesh.terrain[vertex(0)].layer : m.mesh.vertices[vertex(0)].layer) & kLayer);
+                        if (!light && c.kind == WorldKind::Tie && glows) {
+                            light = true;
+                            for (uint32_t j = 0; j < 3 && light; ++j) light = glows(k, m.mesh.vertices[vertex(j)].colours & kColour);
+                        }
+                        if (light) ++out;
+                        else std::copy_n(from + i, 3, from + kept), kept += 3;
+                    }
+                    range.index_count = kept;
+                    if (kept == 0) range.surface = rac::scene::Surface::Blend;  // (the maps pass over it)
+                }
+    }
+    return out;
+}
 
 void cast_level_put(CastLevel l) {
     Levels& all = levels();

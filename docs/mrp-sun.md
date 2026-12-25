@@ -27,6 +27,10 @@ casters, the passes on its device.
 - What casts of the world: the level's own geometry, seen or not, whatever its distance (`src/native/world_cast.cpp`): the ground, ties and
   shrubs as the engine's `rac::level` reads them, on a `rac::gpu::Device` over rac2's own Vulkan device, recorded in the same commands. For
   each map only what falls in it (`rac::scene::cull_casters`). Where the game moves a tie, its shadow goes with it.
+- What of the world does not cast (`leave_out_light`), of what its texture's alpha cuts out: what glows (a tie's triangles in the one colour
+  its class gives, which no light changes: lamps, holograms, signs), what lets the light through (a texture under a quarter solid of what
+  shows of it: glass, beams) and marks lying flat (a shrub with no thickness, level everywhere: the emblems over Maktar's floors). Leaves
+  and grates cast their shape.
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
   level casting, `render_frame` sends the mark alone (`mrp::kForgetWorld`) after the world's passes: what was drawn until then is
   forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
@@ -62,4 +66,5 @@ In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
 `tests/render/run_sun_look.sh <rac-engine checkout> [<folder>]`: a plane, a box above it and a sky on a headless Vulkan device, no game
 needed. The shadow and its edges where the sun puts them, the rays round the sun, the same picture with both off with and without the
 marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart), what is out of the picture
-casts too, a shadow follows what moves, and a cut's first frame is whole.
+casts too, a shadow follows what moves, and a cut's first frame is whole. Of the things that do not cast, one of each kind, and beside them
+a grate that does.
