@@ -25,6 +25,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - **Widescreen: icons out of place** (#62). The bolt of the vendor's counter and the one beside the price were stretched and
   away from their box; other icons kept in the same part of the video memory too. In the space battles, the mines' box goes to
   the left side with the rest of the HUD: only its frame's top did.
+- **The Save, Load and message pages keep the picture's shape.** With an Aspect Ratio narrower than the window (4:3 on a
+  16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
 
 ## 0.2.1
 

@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
         if (menu_dir && menu_w > 0 && menu_w <= 16384 && menu_h > 0 && menu_h <= 8192) {
-            const auto* rgba = menu_picture.get(menu_w, menu_h);
+            const auto* rgba = menu_picture.get(menu_w, menu_h, float(menu_w) / menu_h);
             if (rgba && f+1 >= menu_from && (f+1) % menu_every == 0) {
                 const auto file = std::string(menu_dir) + "/menu_" + std::to_string(f+1) + ".ppm";
                 if (auto* fp = std::fopen(file.c_str(), "wb")) {

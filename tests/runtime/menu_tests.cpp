@@ -3,6 +3,7 @@
 #include <runtime/gs/menu_observer.h>
 #include <runtime/recomp/rc_menu_content.h>
 #include <runtime/recomp/rc_menu_paint.h>
+#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_intro.h>
 #include <runtime/recomp/rc_pad.h>
@@ -285,6 +286,30 @@ int main() {
         m.vsync("level01", 0);
         m.vsync("front", 0);
         check(m.own("front"), "Back to the title: its movies are its own again");
+    }
+    {  // Save, Load and the messages: the scene in the shape of the game's picture, black bars around it
+        MenuView page;
+        page.font = metrics;
+        page.lines.push_back({"", "", Action::Busy});
+        menu_publish(page);
+        rac::gs::TexImage plain;
+        plain.w = 512;
+        plain.h = 448;
+        plain.px.assign(512 * 448, 0x00345678);
+        menu_scene_publish(menu_scene_request, plain);
+        MenuPicture picture;
+        auto pixel = [&](int w, int h, float aspect, int x, int y) {
+            const auto* px = picture.get(w, h, aspect);
+            return px ? px[size_t(y) * w + x] : 0u;
+        };
+        constexpr uint32_t black = 0xff000000, lit = 0xff345678;
+        check(pixel(1600, 900, 16.f / 9, 1, 1) == lit && pixel(1600, 900, 16.f / 9, 1598, 898) == lit, "The scene does not fill its window");
+        check(pixel(1600, 900, 4.f / 3, 199, 1) == black && pixel(1600, 900, 4.f / 3, 201, 1) == lit && pixel(1600, 900, 4.f / 3, 1398, 1) == lit &&
+                  pixel(1600, 900, 4.f / 3, 1401, 1) == black, "A 4:3 scene was stretched to a wide window");
+        check(pixel(800, 700, 16.f / 9, 1, 100) == black && pixel(800, 700, 16.f / 9, 1, 128) == lit && pixel(800, 700, 16.f / 9, 1, 580) == black,
+              "A wide scene was stretched to a taller window");
+        menu_hide();
+        check(!picture.get(1600, 900, 16.f / 9), "The menu's picture outlived it");
     }
     if (!failed) std::puts("Menu packet tests passed");
     return failed != 0;
