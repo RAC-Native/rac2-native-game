@@ -4,6 +4,25 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
+## Unreleased
+
+- **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the
+  shortcuts' menu, takes you back to the planet you came from, as on the European and Japanese discs; the American one always
+  goes to Boldan. The first of the original game's own bugs with a switch ([Bug fixes](docs/bug-fixes.md)). The setup generates
+  the game's code again.
+- **Bug fixes: Sinking Objects** (Options > Gameplay, Off by default). Things that float up and down on six planets no longer
+  sink slowly while you stay there, as on the later discs.
+- **Bug fixes: Outfit Message** (Options > Gameplay, Off by default). "You unlocked a new outfit" is shown once, not again with
+  every skill point, as on the later discs.
+- **Bug fixes: Camera Shots** (Options > Gameplay, Off by default). While the camera shows another place, on four planets, a hit or
+  a fall no longer moves Ratchet meanwhile, as on the later discs.
+- **Bug fixes: Aranos Wrench** (Options > Gameplay, Off by default). In Challenge Mode Aranos gives the last OmniWrench, which the
+  American disc never hands over, as on the later discs.
+- **Corrected Texts** (Options > Audio and Language, Off by default, shown when the European disc SCES-51607 is there as a data disc,
+  as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
+  and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those
+  texts are read from your European disc ([Languages](docs/languages.md#corrected-texts)). As in rac1-native.
+
 ## 0.2.1
 
 A Windows fix.

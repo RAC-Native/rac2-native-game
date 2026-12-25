@@ -101,6 +101,7 @@ rac1-native's, so a file can be copied between the two:
 
 ```
 mouse_sensitivity = 1
+aim_sensitivity = 1
 mouse_look = 1
 menu_mouse = 1
 mouse_mode = direct
@@ -130,8 +131,8 @@ right_stick_left = pad:-rightx, mouse:-x, key:j
   Pressing both physical triggers in Modern keeps L2 aiming and R2 firing if Trigger Fire is enabled. Disabling Trigger Fire
   does not restore lock-on. A file without the line gets the default, less any input the file gives to another control.
 - `mouse_mode`: `direct` or `stick`.
-- rac1-native's next and previous weapon (`next_item`, `prev_item`) and its `aim_sensitivity` are not taken here: such
-  lines are reported and ignored.
+- `aim_sensitivity`: a factor of `mouse_sensitivity` for the Direct mouse in the Modern aim, as in rac1-native.
+- rac1-native's next and previous weapon (`next_item`, `prev_item`) are not taken here: such lines are reported and ignored.
 
 ## The page: Options > Controls (`src/host/controls_menu.*`)
 
@@ -151,6 +152,9 @@ Its rows, in the groups above ("The Options pages"):
 - **One row per button**: Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, then the D-pad, the Left
   Stick and the Right Stick. Next Weapon and Previous Weapon follow them. Third Person adds Lock-On.
 - **Invert Look**, **Mouse Look**, **Mouse Mode** (Direct, Stick), **Mouse Sensitivity** (x0.25 to x4).
+- **Aim Sensitivity** (x0.25 to x4): the Direct mouse while the Modern style aims, a factor of Mouse Sensitivity. x1.00, the
+  default, turns the aim as the camera. It does nothing in Stick mode (the mouse is then the right stick), and the Lock-Strafe
+  Mode's camera keeps Mouse Sensitivity.
 - **Key Movement**, **Key Camera**: Key sensitivity for the left and the right stick, shown x0.00 to x1.50 (0 % to 150 %;
   the game's font has no `%`).
 - **Reset to Defaults**: resets the shown device's bindings. On the keyboard and mouse it also resets the mouse's settings
@@ -256,7 +260,6 @@ Not aimed (the strafe as it was): tilted on neither kind of ground, and the stat
 
 ## Not done (rac1-native has them)
 
-- The aim sensitivity (the mouse's, while aiming).
 - A fallback for joysticks with no mapping (they are logged; a `gamecontrollerdb.txt` line makes them gamepads).
 - The vibration's own events and the DualSense's light bar (Advanced options). The game's own vibration
   (Controls > Feedback) goes to the pad last used.

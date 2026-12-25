@@ -10,8 +10,10 @@
 
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/kernel/ee_page_filter.h>
+#include <runtime/mem_stats.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/mrp/moby_direct.h>
+#include <runtime/mrp/moby_mrp.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/vu/vu0.h>
@@ -559,7 +561,30 @@ void direct_keys(uint32_t tadr, const std::vector<uint64_t>& keys) {
 
 }  // namespace
 
+namespace {
+// (RAC2_MEM_STATS, runtime/mem_stats.h)
+void mem_tell() {
+    std::size_t bytes = mem_of_nodes(g_by_addr);
+    for (const auto& [vd, e] : g_by_addr) bytes += mem_of(e.bytes);
+    mem_stats_tell("mobys: parts by address", g_by_addr.size(), bytes);
+    bytes = mem_of_nodes(g_decoded) + mem_of_nodes(g_index_head);
+    for (const auto& [h, pk] : g_decoded) bytes += mrp::skin_packet_bytes(*pk);
+    mem_stats_tell("mobys: parts decoded from the assets", g_decoded.size(), bytes);
+    bytes = mem_of_nodes(g_ram_decoded);
+    for (const auto& [h, pk] : g_ram_decoded) bytes += mrp::skin_packet_bytes(*pk);
+    mem_stats_tell("mobys: parts decoded from the game's memory", g_ram_decoded.size(), bytes);
+    bytes = mem_of_nodes(g_records);
+    for (const auto& [k, r] : g_records) {
+        bytes += mem_of(k.pks) + mem_of(r.pks) + sizeof(Parts) + mem_of(*r.parts);
+        for (const auto& p : *r.parts)
+            if (p != nullptr) bytes += sizeof *p + mem_of(p->slots);
+    }
+    mem_stats_tell("mobys: records' parts resolved", g_records.size(), bytes);
+}
+}  // namespace
+
 void moby_native_init() {
+    mem_stats_caches(mem_tell);
     if (!mrp::moby_native_on()) return;
     const std::filesystem::path dir = mrp::assets_dir();
     if (dir.empty()) {

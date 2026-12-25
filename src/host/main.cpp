@@ -34,10 +34,13 @@
 
 #include <rac/pad/dualsense.h>
 #include <rac/ui/focus.h>
+#include <runtime/kernel/corrected_texts.h>
 #include <runtime/kernel/languages.h>
+#include <rac/audio/limiter.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
 #include <rac/ps2/movie_hw.h>
+#include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 
@@ -181,81 +184,141 @@ private:
     int k_ = -1;
 };
 
-// The game's sound (ADR 0013): the IOP's mirror played on the default device, 48 kHz stereo, from a thread of its own.
+// The game's sound (ADR 0013): the IOP's mirror played on the default device, 48 kHz, from a thread of its own.
 // It takes the game's vsyncs as they come (800 frames each) and, when the game's thread stalls (a load) and the device
 // is about to run dry, lets the mirror play alone. The game slowed (Options > Display > Game Speed: fewer vsyncs a second than
 // the device plays) the mirror plays alone between them by design, kept 2 vsyncs ahead instead of 1 (at 1 the device ran dry
 // about once a second at x0.50: a click). RAC2_NO_AUDIO=1: no device (the mirror stays off); RAC2_VOLUME=<0..1>:
 // the output's gain.
+// The Speakers and Audio Mix rows (docs/graphics.md "Sound"): the mirror renders beside its stereo s16 the voices on 6 or 8
+// speakers and / or in float (the engine's Synth::Tick), and the device gets that form; the float mix through the engine's
+// limiter. A change opens the device again (a moment of silence). The game's own IOP is never asked for either.
 class Audio {
 public:
     // Before the game starts (the mirror records from the first command).
-    bool open() {
+    bool open(int channels, bool hp) {
         if (std::getenv("RAC2_NO_AUDIO") != nullptr) return false;
-        const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 48000};
+        if (const char* d = std::getenv("RAC2_MIRROR_DUMP")) dump_ = std::fopen(d, "wb");  // (testing) what the device gets, raw, in its form
+        if (!device_open(channels, hp)) return false;
+        snd989_mirror_enable();
+        playing_ = true;
+        start();
+        return true;
+    }
+    // (the window's thread, each frame) the rows' values; nothing when the game started without a device. A device that does not
+    // open again: no sound, the mirror still follows the game, and the rows' next change tries again.
+    void set(int channels, bool hp) {
+        if (!playing_ || (channels == asked_ && hp == hp_)) return;
+        stop();
+        SDL_DestroyAudioStream(stream_);
+        stream_ = nullptr;
+        device_open(channels, hp);
+        start();
+    }
+    // (the window's thread) the game paced slower than its 59.94 vsyncs a second (GameThread::pace_speed below 1)
+    void set_slowed(bool on) { slowed_.store(on, std::memory_order_relaxed); }
+    ~Audio() {
+        stop();
+        if (playing_) {
+            snd989_mirror_report();
+            snd989_mirror_disable();
+        }
+        if (stream_ != nullptr) SDL_DestroyAudioStream(stream_);
+        if (dump_ != nullptr) std::fclose(dump_);
+    }
+
+private:
+    static constexpr int kFrames = 800, kMaxCh = 8;
+    // SDL's orders for 6 and 8 channels are the engine's (WAVE's: FL FR FC LFE, then the surrounds; BL BR SL SR). A device with
+    // fewer channels gets the game's stereo, not SDL's mix down of the speakers.
+    bool device_open(int channels, bool hp) {
+        asked_ = channels;
+        hp_ = hp;
+        ch_ = channels;
+        SDL_AudioSpec have{};
+        if (channels > 2 && SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &have, nullptr) && have.channels < channels) {
+            std::fprintf(stderr, "[audio] the device has %d channels, not %d: stereo\n", have.channels, channels);
+            ch_ = 2;
+        }
+        const SDL_AudioSpec spec{hp ? SDL_AUDIO_F32 : SDL_AUDIO_S16, ch_, 48000};
         stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (stream_ == nullptr) {
             std::fprintf(stderr, "rac2-native: no audio device (%s): no sound\n", SDL_GetError());
             return false;
         }
+        vsync_bytes_ = kFrames * ch_ * (hp ? 4 : 2);
+        limiter_.reset(ch_);
         if (const char* v = std::getenv("RAC2_VOLUME")) SDL_SetAudioStreamGain(stream_, std::strtof(v, nullptr));  // (the device's gain)
-        if (const char* d = std::getenv("RAC2_MIRROR_DUMP")) dump_ = std::fopen(d, "wb");  // (testing) what the device gets, raw s16 stereo
-        snd989_mirror_enable();
-        SDL_ResumeAudioStreamDevice(stream_);
-        thread_ = std::thread([this] { run(); });
+        if (ch_ > 2 || hp) std::fprintf(stderr, "[audio] %d channels, %s\n", ch_, hp ? "the high-precision mix" : "the original mix");
         return true;
     }
-    // (the window's thread) the game paced slower than its 59.94 vsyncs a second (GameThread::pace_speed below 1)
-    void set_slowed(bool on) { slowed_.store(on, std::memory_order_relaxed); }
-    ~Audio() {
+    void start() {
+        stop_ = false;
+        if (stream_ != nullptr) SDL_ResumeAudioStreamDevice(stream_);
+        thread_ = std::thread([this] { run(); });
+    }
+    void stop() {
         stop_ = true;
         if (thread_.joinable()) thread_.join();
-        if (stream_ != nullptr) {
-            snd989_mirror_report();
-            snd989_mirror_disable();
-            SDL_DestroyAudioStream(stream_);
-        }
     }
-
-private:
-    static constexpr int kVsyncBytes = 800 * 4;
     void run() {
         prof::thread_name("sound");
-        std::int16_t buf[800 * 2];
-        bool started = false;  // (nothing played alone before the game's first vsync)
+        std::int16_t buf[kFrames * 2];
+        const bool wide = ch_ > 2;
+        std::vector<std::int16_t> speakers(wide && !hp_ ? static_cast<std::size_t>(kFrames * ch_) : 0);
+        std::vector<float> mix(hp_ ? static_cast<std::size_t>(kFrames * ch_) : 0);
+        std::int16_t* const multi = speakers.empty() ? nullptr : speakers.data();
+        float* const hp = hp_ && !wide ? mix.data() : nullptr;
+        float* const hp_multi = hp_ && wide ? mix.data() : nullptr;
+        auto next = [&] { return snd989_mirror_next(buf, multi, ch_, hp, hp_multi); };
         while (!stop_) {
+            if (stream_ == nullptr) {  // (the device did not open again: the game's vsyncs taken as they come, unheard)
+                if (!next()) snd989_mirror_wait(8.0);
+                continue;
+            }
             const int queued = SDL_GetAudioStreamQueued(stream_);
-            if (queued >= 3 * kVsyncBytes) {  // ~50 ms ahead: enough
+            if (queued >= 3 * vsync_bytes_) {  // ~50 ms ahead: enough
                 SDL_Delay(2);
                 continue;
             }
-            if (snd989_mirror_next(buf)) {
-                started = true;
-            } else if (snd989_mirror_wait(queued >= kVsyncBytes ? 8.0 : 2.0)) {
+            if (next()) {
+                started_ = true;
+            } else if (snd989_mirror_wait(queued >= vsync_bytes_ ? 8.0 : 2.0)) {
                 continue;
-            } else if (started && SDL_GetAudioStreamQueued(stream_) < (slowed_.load(std::memory_order_relaxed) ? 2 : 1) * kVsyncBytes) {
-                snd989_mirror_alone(buf);  // the game's thread stalled: the IOP goes on
+            } else if (started_ && SDL_GetAudioStreamQueued(stream_) < (slowed_.load(std::memory_order_relaxed) ? 2 : 1) * vsync_bytes_) {
+                snd989_mirror_alone(buf, multi, ch_, hp, hp_multi);  // the game's thread stalled: the IOP goes on
                 ++st_alone_;
             } else {
                 continue;
             }
             RAC_PROF_ZONE(kAudioMix);
-            if (started && queued == 0) ++st_empty_;
+            if (started_ && queued == 0) ++st_empty_;
             // the game ahead of the device (a host faster than 59.94 Hz): the extra vsyncs' commands applied, their
             // frames dropped, so the delay stays short
-            while (snd989_mirror_queued() > 6) snd989_mirror_next(buf), ++st_dropped_;
+            while (snd989_mirror_queued() > 6) next(), ++st_dropped_;
             if (stats_ && ++st_n_ == 600) {  // (RAC2_AUDIO_STATS=1) every 10 s
                 std::fprintf(stderr, "[audio] 600 vsyncs played: %d alone, %d dropped, %d with the device empty\n", st_alone_, st_dropped_, st_empty_);
                 st_n_ = st_alone_ = st_dropped_ = st_empty_ = 0;
             }
             // (a movie's sound: in the mirror's vsync already, the engine's group iop)
-            SDL_PutAudioStreamData(stream_, buf, kVsyncBytes);
-            if (dump_ != nullptr) std::fwrite(buf, kVsyncBytes, 1, dump_);
+            const void* out = wide ? static_cast<const void*>(speakers.data()) : buf;
+            if (hp_) {
+                limiter_.process(mix.data(), kFrames, ch_);
+                for (float& x : mix) x *= 1.0f / 32768.0f;  // (the mix is on the s16 scale, SDL's float at 1)
+                out = mix.data();
+            }
+            SDL_PutAudioStreamData(stream_, out, vsync_bytes_);
+            if (dump_ != nullptr) std::fwrite(out, static_cast<std::size_t>(vsync_bytes_), 1, dump_);
         }
     }
     SDL_AudioStream* stream_ = nullptr;
     std::thread thread_;
     std::atomic<bool> stop_{false}, slowed_{false};
+    int asked_ = 2, ch_ = 2, vsync_bytes_ = kFrames * 4;  // (the channels asked for, and the device's; changed with the thread stopped)
+    bool hp_ = false;
+    bool playing_ = false;  // (open() found a device: the mirror records)
+    bool started_ = false;  // (nothing played alone before the game's first vsync)
+    ::rac::audio::AudioLimiter limiter_;
     std::FILE* dump_ = nullptr;
     const bool stats_ = std::getenv("RAC2_AUDIO_STATS") != nullptr;
     int st_n_ = 0, st_alone_ = 0, st_dropped_ = 0, st_empty_ = 0;
@@ -846,14 +909,19 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
             rc::mc_use_player_card();
-            if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
+            if (const char* h = std::getenv("RAC2_HUD")) settings.hud = Settings::hud_number(std::atoi(h));  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_intro(settings.skip_intro != 0);
             rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
             game::fireboots_set(settings.fireboots != 0);
+            rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
+            rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
+            rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+            rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
+            rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
             rc::set_hud_aspect(settings.hud_aspect());
-            languages_set(settings.text_language_value(), settings.voice_language_value());
+            languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);
 #endif
 
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
@@ -900,6 +968,13 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             std::unique_ptr<render::GsRenderer> gpu_gs;  // (outlives the game's thread)
             Audio audio;  // (outlives the game's thread: declared before it)
+            const char* const env_mix = std::getenv("RAC2_AUDIO_MIX");
+            const char* const env_channels = std::getenv("RAC2_AUDIO_CHANNELS");
+            auto audio_hp = [&] { return env_mix != nullptr ? std::strcmp(env_mix, "hp") == 0 : settings.audio_mix != 0; };
+            auto audio_channels = [&] {
+                const int n = env_channels != nullptr ? std::atoi(env_channels) : settings.audio_channels();
+                return n == 6 || n == 8 ? n : 2;
+            };
             ExitMenu exit_menu;  // (before the game: its thread reads the page)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
@@ -918,7 +993,7 @@ int run(const Options& opt) {
             if (!opt.iso.empty()) {
                 // (testing) RAC2_MOVIES=0: the movies skipped, as rac2-boot does, so that the tests' pad scripts keep their timing
                 if (const char* m = std::getenv("RAC2_MOVIES"); m != nullptr && std::strcmp(m, "0") == 0) movie_hw_enable(false);
-                audio.open();
+                audio.open(audio_channels(), audio_hp());
                 game = std::make_unique<GameThread>();
                 std::string game_error;
                 // (Options > Graphics > Renderer, taken here: the runtime reads RAC2_RENDERER, which wins when set)
@@ -953,7 +1028,7 @@ int run(const Options& opt) {
                 input.open_all();
             }
             if (game) {  // the player's changes in the game's Options > Graphics, once a frame
-                overlay.add_draw_hook([&graphics_menu, apply_settings] {
+                overlay.add_draw_hook([&graphics_menu, &aspect, apply_settings] {
                     std::vector<std::string> monitors;  // (the Monitor row's values)
                     int n = 0;
                     SDL_DisplayID* ids = SDL_GetDisplays(&n);
@@ -962,7 +1037,7 @@ int run(const Options& opt) {
                         monitors.emplace_back(name != nullptr ? name : "?");
                     }
                     SDL_free(ids);
-                    if (graphics_menu.sync(std::move(monitors))) apply_settings();
+                    if (graphics_menu.sync(std::move(monitors), aspect)) apply_settings();
                 });
             }
 #else
@@ -1152,7 +1227,10 @@ int run(const Options& opt) {
                     const controls::PadOutput out = remapping ? controls::PadOutput{}
                         : controls::compute(controls_menu.bindings(), hs, direct, controls_menu.control_style());
                     menu_mouse.pad(out);
-                    if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
+                    // (the Modern aim at the Aim Sensitivity; the Lock-Strafe Mode's camera at the look's, as rac1-native's)
+                    const bool modern = aim && controls_menu.control_style() == rac::control::Style::kModern;
+                    const float look_x = modern ? out.aim_x : out.look_x, look_y = modern ? out.aim_y : out.look_y;
+                    if (look_x != 0.0f || look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(look_x, look_y);
                     rc::PadState pad = Input::to_pad(out);
                     // Both keys normally open Pause. Only modal questions
                     // distinguish accept from cancel.
@@ -1192,8 +1270,14 @@ int run(const Options& opt) {
                 rc::set_skip_intro(settings.skip_intro != 0);
                 rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
                 game::fireboots_set(settings.fireboots != 0);
+                rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
+                rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
+                rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+                rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
+                rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
-                languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
+                audio.set(audio_channels(), audio_hp());  // (Options > Audio and Language > Speakers, Audio Mix)
+                languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)
                     static int applied = -1;
                     if (settings.lod_value() != applied && std::getenv("RAC2_LOD") == nullptr) game::set_lod(settings.lod_value());
