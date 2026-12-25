@@ -112,6 +112,8 @@ struct Settings {
     int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
     // Options > Advanced > Skip Cutscenes (rac1-native's): 0 Original (the game's rule: from the second planet on, only when it allows it), 1 Always
     int skip_cutscenes = 0;
+    // Options > Advanced > Intro Movies (rac3-native's): 0 Original, 1 Skip the front end's movies that play by themselves
+    int skip_intro = 0;
     // Options > Advanced > Fades: 0 Original, 1 Fast (the fades to black without their frames)
     int fades = 0;
     // Options > Advanced > Buy All Ammo: the vendor's entry that buys all the ammo missing
@@ -152,12 +154,17 @@ struct Settings {
         return true;
     }
 
-    // From the file (missing or unreadable: the defaults).
-    void load();
+    // From the file (missing or unreadable: the defaults). False when there is no file.
+    bool load();
+    // A brand new install (no settings.ini, and `controls_path`, written at every first start, not there either: a player from
+    // before who never changed an option keeps English): the texts in the system's language `system` ("it", "fr" ..:
+    // platform::system_language) when the disc has it. Call it after a load() that found no file. True when it is new: save()
+    // then, or the next start would not know.
+    bool first_start(const std::string& controls_path, const std::string& system);
     // To the file; false (and a message) when it cannot be written.
     bool save() const;
 
-private:
+    // The file's path (empty: none).
     static std::string path();
 };
 

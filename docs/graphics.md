@@ -1,7 +1,7 @@
 # Options > Display and Options > Graphics
 
 How the pages look and are grouped: [controls.md](controls.md#the-options-pages). Vibration is under Controls > Feedback, Game Speed
-under **Gameplay** (below: "Advanced", the page's name with `RAC2_PAUSE_SECTIONS=0`) with Skip Cutscenes, Fades, Buy All Ammo and
+under **Gameplay** (below: "Advanced", the page's name with `RAC2_PAUSE_SECTIONS=0`) with Skip Cutscenes, Intro Movies, Fades, Buy All Ammo and
 Quick Select Rings. Graphics shows its other rows only when Enhanced. Exit to Desktop comes after the game's own entries and
 asks for confirmation.
 
@@ -9,7 +9,10 @@ See [Controls](controls.md) and [Languages](languages.md) for controller and lan
 Gameplay includes Skip Cutscenes. Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
 the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
 everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
-in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Fades: Original, the game's fades to black, 4 to 16
+in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Intro Movies: Original, or Skip, the front end's movies that no press of a button asked for (the
+logos and the intro at the start, the ones the title runs when nobody plays) end before their first picture, as START ends one; a
+movie after a press since the front end loaded, New Game's, and the levels' always play (`runtime/recomp/rc_intro.h`; `skip_intro` in
+settings.ini, RAC2_SKIP_INTRO=1 for rac2-boot, which needs RAC2_MOVIES=1 to have movies at all). Fades: Original, the game's fades to black, 4 to 16
 frames with the game held; Fast, the same without those frames (`_fades` in the same file, `fades` in settings.ini,
 RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). Buy All Ammo: Off, or On, an All Ammo entry in the vendor's list,
 the one it opens on: its price is all the ammo the listed weapons lack, and one press of Cross buys it, or as much as the bolts pay
