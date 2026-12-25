@@ -185,6 +185,7 @@ add_library(rac2_runtime STATIC
     runtime/mrp/world_tfrag_direct.cpp
     runtime/mrp/world_state.cpp
     runtime/mrp/sky_native.cpp
+    runtime/mrp/sun_look.cpp
     runtime/mrp/fx_native.cpp
     runtime/mrp/chain_2d.cpp
     runtime/mrp/d2_native.cpp
@@ -288,6 +289,15 @@ if(RAC2_VULKAN)
         src/render/vk/shaders/mrp_mxao_pyr.frag
         src/render/vk/shaders/mrp_mxao.frag
         src/render/vk/shaders/mrp_ao_blur.frag
+        src/render/vk/shaders/mrp_cast_gs.vert
+        src/render/vk/shaders/mrp_cast_gsz.vert
+        src/render/vk/shaders/mrp_cast_tie.vert
+        src/render/vk/shaders/mrp_cast_tie_inst.vert
+        src/render/vk/shaders/mrp_sun_shade.frag
+        src/render/vk/shaders/mrp_rays_mask.frag
+        src/render/vk/shaders/mrp_rays_blur.frag
+        src/render/vk/shaders/mrp_rays_split.frag
+        src/render/vk/shaders/mrp_rays_add.frag
         NOPAL_SOURCES
         src/render/vk/shaders/gs.frag
         src/render/vk/shaders/gs_early.frag
@@ -445,7 +455,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/sun_look.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/mouse_look.cpp src/game/control_style.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control PRIVATE rac::math rac::collision rac::moby rac::anim)
     if(EXISTS "${RAC2_GEN_DIR}/fold/select.cpp")  # (the levels' functions folded: engine/tools/codegen/fold_images.py)
@@ -481,7 +491,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
         target_link_libraries(rac2_render_gs PRIVATE rac2_native_world)
     endif()
     if(RAC2_VULKAN)  # (the GS's Vulkan device)
-        target_sources(rac2_render_gs PRIVATE src/render/vk/vk_gs_device.cpp src/render/vk/vk_tfrag.cpp src/render/vk/vk_headless.cpp)
+        target_sources(rac2_render_gs PRIVATE src/render/vk/vk_gs_device.cpp src/render/vk/vk_look.cpp src/render/vk/vk_tfrag.cpp src/render/vk/vk_headless.cpp)
         target_link_libraries(rac2_render_gs PRIVATE Vulkan::Vulkan rac2_render_shaders)
         # (the facade device, RAC2_GS_DEVICE=facade: its shaders built from rac2's GS shaders, rac-engine's FacadeShaders.cmake)
         # (vk_gs_facade.cpp a library of its own: the facade's shader files have the names of rac2's)

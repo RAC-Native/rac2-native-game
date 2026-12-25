@@ -6,6 +6,7 @@
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/mrp_view.h>
+#include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/tie_mrp.h>
 #include <runtime/mrp/world_assets.h>
@@ -16,6 +17,8 @@
 #endif
 
 #include <rac/gs_gpu/gs_hooks.h>
+
+#include <algorithm>
 
 namespace rac2::render {
 
@@ -31,6 +34,16 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
     void scene_prepare(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_prepare(id, t); }
     void scene_draw(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_draw(id, t); }
 #endif
+    bool look_view(std::uint32_t id, rac::gs_gpu::LookView& out) override {
+        static_assert(mrp::kSunMark == rac::gs_gpu::kLookMark);
+        mrp::SunFrame f;
+        if (!mrp::sun_frame(id, f)) return false;
+        const auto three = [](const float (&from)[3], float (&to)[3]) { std::copy(from, from + 3, to); };
+        three(f.right, out.right), three(f.down, out.down), three(f.ahead, out.ahead), three(f.eye, out.eye), three(f.to, out.to), three(f.key, out.key);
+        out.fog_near = f.fog_near, out.fog_far = f.fog_far, out.clear_near = f.clear_near, out.clear_far = f.clear_far;
+        out.weight = f.weight, out.away = f.away;
+        return true;
+    }
     std::uint64_t program_hash(std::uint32_t page) override { return vu1::program_hash(page); }
     bool starts_ui_pass(const rac::gs::Primitive& p) override { return (p.marks & gs::marks::kUiStart) != 0; }
     // The game freezes this back buffer for the pause menu.
@@ -71,6 +84,7 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
 std::unique_ptr<GsRenderer> make_gs_core(std::unique_ptr<GsDevice> device, std::string& error) {
     static Rac2GsHooks hooks;
     rac::gs_gpu::set_hooks(&hooks);
+    gs::set_scene_marker(rac::gs_gpu::kScene);  // (a write to its register, only the host's: a native scene's, the sun's mark)
     return rac::gs_gpu::create_gs_core(std::move(device), error);
 }
 

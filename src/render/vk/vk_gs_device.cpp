@@ -5,6 +5,7 @@
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
+#include "render/vk/vk_look.h"
 #include "render/vk/vk_tfrag.h"
 #include "rac_game/prof.h"
 #include <rac/profiler/stall_dump.h>
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace rac2::render {
@@ -86,6 +88,19 @@ const std::uint32_t kMrpAoBlurFrag[] = {
 };
 const std::uint32_t kMrpAoModesFrag[] = {
 #include "mrp_ao_modes.frag.spv.inc"
+};
+// (the sun's shadows, docs/mrp-sun.md: the 3D's vertices into its maps)
+const std::uint32_t kMrpCastGsVert[] = {
+#include "mrp_cast_gs.vert.spv.inc"
+};
+const std::uint32_t kMrpCastGszVert[] = {
+#include "mrp_cast_gsz.vert.spv.inc"
+};
+const std::uint32_t kMrpCastTieVert[] = {
+#include "mrp_cast_tie.vert.spv.inc"
+};
+const std::uint32_t kMrpCastTieInstVert[] = {
+#include "mrp_cast_tie_inst.vert.spv.inc"
 };
 const std::uint32_t kGsFetchFrag[] = {
 #include "gs_fetch.frag.spv.inc"
@@ -229,6 +244,9 @@ public:
     bool sampled(const GsImage* im) const override { return img(im)->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
     void present_begin(GsImage* shown, bool clear) override;
     bool ambient_occlusion(GsImage* color, GsImage* depth, const GsAo& ao) override;
+    bool sun_shadows(GsImage* color, GsImage* depth, const GsShadows& s) override;
+    void casters_forget() override { casters_.clear(); }
+    bool sun_rays(GsImage* color, GsImage* depth, const GsRays& r) override;
     void present_end(GsImage* shown) override { to_layout(cmd_, *img(shown), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); }
     bool passes_on() const override { return passes_.on(); }
     void pass_mark(std::uint64_t key, bool inside) override { passes_.mark(cmd_, slot_i_, key, inside); }
@@ -320,6 +338,28 @@ private:
     static constexpr int kAoSets = 32;  // (a slot's: 4 an application, MXAO 1/2's 5)
     std::array<std::array<VkDescriptorSet, kAoSets>, kGsSlots> ao_sets_{};
     std::array<int, kGsSlots> ao_next_{};
+    // (the sun's shadows and rays, docs/mrp-sun.md) their passes, and the frame's casters: the draws with kGsPipeCast, as they were recorded
+    VkLook look_;
+    struct Caster {
+        std::uint32_t pipe = 0;  // (cast_key's)
+        const VkImg* target = nullptr;
+        VkDescriptorSet tex = VK_NULL_HANDLE, tie = VK_NULL_HANDLE;
+        VkBuffer vb = VK_NULL_HANDLE, vb1 = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
+        std::uint32_t first = 0, count = 0, first_inst = 0, ninst = 1;
+        std::int32_t vbase = 0;
+        int slot = 0;
+        GsPush push{};
+    };
+    static constexpr std::size_t kMostCasters = 1 << 15;
+    std::vector<Caster> casters_;
+    std::array<int, kGsSlots> lent_{-1, -1, -1};  // (a slot's buffers drawn from by this later one: free once that is done too)
+    VkPipelineLayout cast_layout_ = VK_NULL_HANDLE;
+    std::array<VkShaderModule, 4> cast_verts_{};  // (gs, gsz, tie, tie_inst)
+    bool cast_failed_ = false;
+    bool look_init();
+    bool cast_init();
+    void cast(const GsDrawKey& k, Caster c);
+    void unbind();  // (after passes of other layouts: what the GS's draws had bound is bound again at their next)
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
     VkPipelineCache cache_ = VK_NULL_HANDLE;
     // (0.1: solid 60; RAC2_PIPE_WARM, 1 by default: the data folder's gpu-cache/; a path: that folder; 0: none, as before) A pipeline was
@@ -391,6 +431,10 @@ VkGsDevice::~VkGsDevice() {
         if (sm) vkDestroySampler(dev_, sm, nullptr);
     if (ao_layout_) vkDestroyPipelineLayout(dev_, ao_layout_, nullptr);
     if (ao_set_layout_) vkDestroyDescriptorSetLayout(dev_, ao_set_layout_, nullptr);
+    look_.destroy();
+    for (VkShaderModule m : cast_verts_)
+        if (m) vkDestroyShaderModule(dev_, m, nullptr);
+    if (cast_layout_) vkDestroyPipelineLayout(dev_, cast_layout_, nullptr);
     for (Slot& s : slots_) {
         if (s.fence) vkDestroyFence(dev_, s.fence, nullptr);
         if (s.pool) vkDestroyCommandPool(dev_, s.pool, nullptr);
@@ -935,6 +979,8 @@ bool VkGsDevice::init_mrp(bool tie_verify, std::string& error) {
     }
     caps_.mrp = true;
     caps_.ao = true;  // (its objects made at its first use: ao_init)
+    caps_.rays = true;  // (vk_look.h, made at their first use too)
+    caps_.shadows = !tie_verify;
     {  // the mobys' marks for the occlusion (RAC2_AO_MOBY=<percent>, the share of it they keep): only when asked, until chosen
         const char* e = std::getenv("RAC2_AO_MOBY");
         VkFormatProperties fp{};
@@ -990,6 +1036,7 @@ static int stall_fence(const void* dev, std::uint64_t fence) {
 
 void VkGsDevice::wait_slot(int slot) {
     Slot& s = slots_[static_cast<std::size_t>(slot)];
+    if (int& by = lent_[static_cast<std::size_t>(slot)]; by >= 0 && slots_[static_cast<std::size_t>(by)].submitted) wait_slot(std::exchange(by, -1));
     if (!s.submitted) return;
     rac::stall::Wait sw("the GS device's slot fence (arg: the slot)", reinterpret_cast<std::uint64_t>(s.fence), static_cast<std::uint64_t>(slot),
                          stall_fence, dev_);
@@ -1013,6 +1060,8 @@ void VkGsDevice::begin_slot(int slot) {
     passes_.begin(s.cmd, slot);
     if (tfrag_on_) tfrag_.t.begin(slot);
     ao_next_[static_cast<std::size_t>(slot)] = 0;
+    look_.begin(slot);
+    std::erase_if(casters_, [slot](const Caster& c) { return c.slot == slot; });  // (its buffers are written again)
     for (size_t i = 0; i < ao_dead_.size();) {  // (the AO's images put out of use: freed once no slot can still draw with them)
         if (--ao_dead_[i].starts > 0) {
             ++i;
@@ -1471,6 +1520,10 @@ void VkGsDevice::ao_pass(VkImageView view, VkFormat, std::uint32_t w, std::uint3
     vkCmdDraw(cmd_, 3, 1, 0, 0);
     passes_.draw(3);
     vkCmdEndRendering(cmd_);
+    unbind();
+}
+
+void VkGsDevice::unbind() {
     // (what the GS's draws had bound is no longer: bound again at their next draw)
     bound_pipe_ = VK_NULL_HANDLE;
     bound_set_ = bound_fbset_ = VK_NULL_HANDLE;
@@ -1674,6 +1727,120 @@ bool VkGsDevice::ambient_occlusion(GsImage* gc, GsImage* gd, const GsAo& ao) {
     return true;
 }
 
+// ---- the sun's shadows and rays (docs/mrp-sun.md) ----
+
+bool VkGsDevice::look_init() { return look_.init(c_.physical, dev_, cache_, kColorFormat); }
+
+// What the casters' pipelines are made of: the GS's layout with a fourth set (the cascade's matrix), so that a draw's own sets and
+// constants bind to it as they are
+bool VkGsDevice::cast_init() {
+    if (cast_layout_ != VK_NULL_HANDLE || cast_failed_) return !cast_failed_;
+    cast_failed_ = true;
+    if (!look_init()) return false;
+    const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                   static_cast<std::uint32_t>(caps_.palette ? kGsPalOffset + kGsPalBytes : sizeof(GsPush))};
+    const VkDescriptorSetLayout sets[4] = {set_layout_, fb_layout_, tie_layout_, look_.cast_layout()};
+    auto lci = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    lci.setLayoutCount = 4;
+    lci.pSetLayouts = sets;
+    lci.pushConstantRangeCount = 1;
+    lci.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(dev_, &lci, nullptr, &cast_layout_) != VK_SUCCESS) return cast_layout_ = VK_NULL_HANDLE, false;
+    const std::pair<const std::uint32_t*, std::size_t> code[4] = {{kMrpCastGsVert, sizeof kMrpCastGsVert}, {kMrpCastGszVert, sizeof kMrpCastGszVert},
+                                                                  {kMrpCastTieVert, sizeof kMrpCastTieVert}, {kMrpCastTieInstVert, sizeof kMrpCastTieInstVert}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        auto sm = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        sm.codeSize = code[i].second;
+        sm.pCode = code[i].first;
+        if (vkCreateShaderModule(dev_, &sm, nullptr, &cast_verts_[i]) != VK_SUCCESS) return cast_verts_[i] = VK_NULL_HANDLE, false;
+    }
+    cast_failed_ = false;
+    return true;
+}
+
+// A caster's pipeline: its vertices' kind, and its fragment shader where the alpha test may discard; nothing of its colours
+constexpr std::uint32_t cast_key(std::uint32_t pipe) {
+    pipe &= kGsPipeTie | kGsPipeMrp | kGsPipeMrpZ | kGsPipeInst | kGsPipeEarlyZ | kGsPipeSimple;
+    if ((pipe & kGsPipeEarlyZ) != 0) pipe &= ~kGsPipeSimple;
+    return pipe | kGsPipeCast;
+}
+
+void VkGsDevice::cast(const GsDrawKey& k, Caster c) {
+    if (casters_.size() >= kMostCasters) return;
+    // (its texture read again once the 3D is over: a frame's image or a copy of one is another by then)
+    if (k.tex != nullptr && k.tex->kind != GsImageKind::Texture && (k.pipe & kGsPipeEarlyZ) == 0) return;
+    const Slot& s = slots_[static_cast<std::size_t>(slot_i_)];
+    c.pipe = cast_key(k.pipe);
+    c.target = target_;
+    c.tex = img(k.tex)->set;
+    c.tie = tie_on_ ? s.tie_set : VK_NULL_HANDLE;
+    c.slot = slot_i_;
+    c.push = k.push;
+    casters_.push_back(c);
+}
+
+bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& s) {
+    VkImg &color = *img(gc), &depth = *img(gd);
+    std::erase_if(casters_, [&](const Caster& c) { return c.target != &color; });  // (another picture's, of another view)
+    if (casters_.empty() || !cast_init() || !look_.prepare(cmd_, slot_i_, s, color.w, color.h)) return false;
+    for (const Caster& c : casters_)  // (the slots since that one hold their buffers and what they threw away until this one is done)
+        for (int i = c.slot; i != slot_i_; i = (i + 1) % kGsSlots) lent_[static_cast<std::size_t>(i)] = slot_i_;
+    const VkDescriptorSet cast_set = look_.cast_set();
+    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    for (int k = 0; k < rac::look::kCascades; ++k) {
+        look_.begin_map(cmd_, k);
+        const std::uint32_t at = look_.cast_offset(k);
+        VkPipeline pipe = VK_NULL_HANDLE;
+        VkDescriptorSet tex = VK_NULL_HANDLE, tie = VK_NULL_HANDLE;
+        VkBuffer vb = VK_NULL_HANDLE, vb1 = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
+        const GsPush* push = nullptr;
+        vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, cast_layout_, 3, 1, &cast_set, 1, &at);
+        const VkDeviceSize zero = 0;
+        for (const Caster& c : casters_) {
+            const VkPipeline p = pipeline(c.pipe);
+            if (p == VK_NULL_HANDLE || ((c.pipe & kGsPipeTie) != 0 && c.tie == VK_NULL_HANDLE)) continue;
+            if (p != pipe) vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe = p);
+            if (c.tex != tex) vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, cast_layout_, 0, 1, &(tex = c.tex), 0, nullptr);
+            if ((c.pipe & kGsPipeTie) != 0 && c.tie != tie) {
+                vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, cast_layout_, 2, 1, &(tie = c.tie), 0, nullptr);
+                vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, cast_layout_, 3, 1, &cast_set, 1, &at);
+            }
+            if (push == nullptr || std::memcmp(push, &c.push, sizeof(GsPush)) != 0) vkCmdPushConstants(cmd_, cast_layout_, kStages, 0, sizeof(GsPush), push = &c.push);
+            if (c.vb != vb) vkCmdBindVertexBuffers(cmd_, 0, 1, &(vb = c.vb), &zero);
+            if (c.vb1 != VK_NULL_HANDLE && c.vb1 != vb1) vkCmdBindVertexBuffers(cmd_, 1, 1, &(vb1 = c.vb1), &zero);
+            if (c.ib == VK_NULL_HANDLE) {
+                vkCmdDraw(cmd_, c.count, 1, c.first, 0);
+                continue;
+            }
+            if (c.ib != ib) vkCmdBindIndexBuffer(cmd_, ib = c.ib, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cmd_, c.count, c.ninst, c.first, c.vbase, c.first_inst);
+        }
+        look_.end_map(cmd_);
+    }
+    casters_.clear();
+    to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    look_.shade(cmd_, depth.depth_view != VK_NULL_HANDLE ? depth.depth_view : depth.view, color.view, s);
+    bound_vbuf_ = bound_vbuf1_ = bound_ibuf_ = VK_NULL_HANDLE;
+    unbind();
+    return true;
+}
+
+bool VkGsDevice::sun_rays(GsImage* gc, GsImage* gd, const GsRays& r) {
+    if (!look_init()) return false;
+    VkImg &color = *img(gc), &depth = *img(gd);
+    const VkImageView dv = depth.depth_view != VK_NULL_HANDLE ? depth.depth_view : depth.view;
+    to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    to_layout(cmd_, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    const bool made = look_.rays_make(cmd_, slot_i_, r, dv, color.view, color.w, color.h);
+    if (made) {
+        to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        look_.rays_add(cmd_, r, dv, color.view);
+    }
+    unbind();
+    return made;
+}
+
 // ---- drawing ----
 
 VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
@@ -1687,9 +1854,12 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
         return it->second;
     }
     const bool tie = (key & kGsPipeTie) != 0;
+    const bool cast = (key & kGsPipeCast) != 0;  // (into the sun's maps: the depth alone, cast_key's)
+    if (cast && !cast_init()) return VK_NULL_HANDLE;
     VkPipelineShaderStageCreateInfo stages[2]{};
     const bool inst = tie && (key & kGsPipeMrp) != 0 && (key & kGsPipeInst) != 0;
-    const VkShaderModule vs = (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_
+    const VkShaderModule vs = cast                       ? cast_verts_[(key & kGsPipeMrpZ) != 0 ? 1 : !tie ? 0 : inst ? 3 : 2]
+                              : (key & kGsPipeMrpZ) != 0 ? mrp_gsz_vert_
                               : (key & kGsPipeMrp) != 0 ? (tie ? (inst ? mrp_tie_inst_vert_ : mrp_tie_vert_) : mrp_gs_vert_)
                               : tie                     ? tie_vert_
                                                         : vert_;
@@ -1742,6 +1912,11 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     rs.polygonMode = VK_POLYGON_MODE_FILL;
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.lineWidth = 1.0f;
+    if (cast) {  // (rac1-native's offset)
+        rs.depthBiasEnable = VK_TRUE;
+        rs.depthBiasSlopeFactor = 1.5f;
+        rs.depthBiasConstantFactor = 2.0f;
+    }
     auto ms = vk_struct<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     auto ds = vk_struct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
@@ -1761,22 +1936,22 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
     ba.colorWriteMask = (key >> 13) & 15u;
     auto cb = vk_struct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-    cb.attachmentCount = 1;
+    cb.attachmentCount = cast ? 0 : 1;
     cb.pAttachments = &ba;
     const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT,          VK_DYNAMIC_STATE_SCISSOR,           VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
                                   VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
     auto dy = vk_struct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
-    dy.dynamicStateCount = 6;
+    dy.dynamicStateCount = cast ? 5 : 6;
     dy.pDynamicStates = dyn;
     const VkFormat color = kColorFormat;
     auto ri = vk_struct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
-    ri.colorAttachmentCount = 1;
+    ri.colorAttachmentCount = cast ? 0 : 1;
     ri.pColorAttachmentFormats = &color;
     ri.depthAttachmentFormat = (key & kPipeStencil) != 0 ? kDepthStencilFormat : kDepthFormat;
     if ((key & kPipeStencil) != 0) ri.stencilAttachmentFormat = kDepthStencilFormat;
     auto ci = vk_struct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
     ci.pNext = &ri;
-    ci.stageCount = 2;
+    ci.stageCount = cast && (key & kGsPipeEarlyZ) != 0 ? 1 : 2;  // (no texel discarded: no shader for its pixels)
     ci.pStages = stages;
     ci.pVertexInputState = &vi;
     ci.pInputAssemblyState = &ia;
@@ -1786,7 +1961,7 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ci.pDepthStencilState = &ds;
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &dy;
-    ci.layout = layout_;
+    ci.layout = cast ? cast_layout_ : layout_;
     VkPipeline p = VK_NULL_HANDLE;
     const auto t0 = std::chrono::steady_clock::now();
     if (VkResult r = vkCreateGraphicsPipelines(dev_, cache_, 1, &ci, nullptr, &p); r != VK_SUCCESS) {
@@ -1833,7 +2008,7 @@ void VkGsDevice::warm_pipelines() {
     for (const std::uint32_t k : keys) {
         if (pipes_.find(k) == pipes_.end()) made += pipeline(k) != VK_NULL_HANDLE;
         // (with the mobys' marks the MRP's depth has a stencil: its pipelines' other format)
-        if (ao_marks_ && (k & kPipeStencil) == 0 && pipes_.find(k | kPipeStencil) == pipes_.end()) made += pipeline(k | kPipeStencil) != VK_NULL_HANDLE;
+        if (ao_marks_ && (k & (kPipeStencil | kGsPipeCast)) == 0 && pipes_.find(k | kPipeStencil) == pipes_.end()) made += pipeline(k | kPipeStencil) != VK_NULL_HANDLE;
     }
     warming_ = false;
     cache_dirty_ = cache_dirty_ || made != 0;  // (the cache's data saved at the end: those made from it or into it)
@@ -1911,6 +2086,11 @@ void VkGsDevice::begin_rendering(GsImage* gt, GsImage* gd) {
 bool VkGsDevice::draw(const GsDrawKey& k, const GsBuffer* vb, std::uint32_t first, std::uint32_t count, const std::uint32_t* pal) {
     if (!bind_draw(k, vb, pal)) return false;
     vkCmdDraw(cmd_, count, 1, first, 0);
+    if ((k.pipe & kGsPipeCast) != 0) {
+        Caster c;
+        c.vb = vbuf(vb), c.first = first, c.count = count;
+        cast(k, c);
+    }
     passes_.draw(count);
     return true;
 }
@@ -1935,6 +2115,11 @@ bool VkGsDevice::draw_indexed(const GsDrawKey& k, const GsBuffer* vb, const GsBu
         bound_ibuf_ = ibuf;
     }
     vkCmdDrawIndexed(cmd_, count, 1, first, 0, 0);
+    if ((k.pipe & kGsPipeCast) != 0) {
+        Caster c;
+        c.vb = vbuf(vb), c.ib = ibuf, c.first = first, c.count = count;
+        cast(k, c);
+    }
     passes_.draw(count);
     return true;
 }
@@ -1953,12 +2138,18 @@ bool VkGsDevice::draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const 
         bound_vbuf1_ = b1;
     }
     vkCmdDrawIndexed(cmd_, count, ninst, first, vbase, first_inst);
+    if ((k.pipe & kGsPipeCast) != 0) {
+        Caster c;
+        c.vb = vbuf(refs), c.vb1 = b1, c.ib = ibuf, c.first = first, c.count = count, c.vbase = vbase, c.first_inst = first_inst, c.ninst = ninst;
+        cast(k, c);
+    }
     passes_.draw(count * ninst);
     return true;
 }
 
 bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal) {
-    const VkPipeline pipe = pipeline(rendering_stencil_ ? k.pipe | kPipeStencil : k.pipe);
+    const std::uint32_t key = k.pipe & ~kGsPipeCast;
+    const VkPipeline pipe = pipeline(rendering_stencil_ ? key | kPipeStencil : key);
     if (pipe == VK_NULL_HANDLE) return false;
     if (k.pad & 1u) {  // reads its target: after what was drawn before (by region: each pixel its own)
         auto mb = vk_struct<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);

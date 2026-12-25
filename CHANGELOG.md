@@ -30,6 +30,10 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
   after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
 
+### Graphics
+- Dynamic Shadows and Sun Rays (Options > Graphics, with Graphics: Enhanced): the level's sun casts the shadows of the world and the
+  characters, and shines through the sky, as in rac1-native. Off by default, in no preset; Vulkan only for now.
+
 ## 0.2.1
 
 A Windows fix.

@@ -34,6 +34,7 @@ const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
 const char* const kTextures[] = {"Full", "Original (PS2)"};
 const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2", "HBAO"};
 const char* const kAoIntensities[] = {"x0.25", "x0.50", "x0.75", "x1.00", "x1.25"};  // (the game's font has no '%')
+const char* const kSteps[] = {"Off", "Low", "Medium", "High"};
 const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"};
 const char* const kGraphicsModes[] = {"Original", "Enhanced"};
 const char* const kPresetNames[] = {"Low", "Medium", "High", "Custom"};
@@ -130,6 +131,8 @@ const Option kGraphics[] = {
     {"Preset", nullptr, 0, Settings::kPresetCount, kPresetNames, nullptr},
     {"Ambient Occlusion", &Settings::ao, 0, 3, kAos, nullptr},
     {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
+    {"Dynamic Shadows", &Settings::sun_shadows, 0, 3, kSteps, nullptr},
+    {"Sun Rays", &Settings::sun_rays, 0, 3, kSteps, nullptr},
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;

@@ -163,7 +163,7 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
 
 - **Graphics: Original** (the default) is the original's picture whatever the rows under it hold: they are hidden and kept,
   not reset. **Enhanced** applies them. Every addition goes through it (`Settings::graphics`, the `*_applied` values: today
-  `ao_applied`), the way rac1-native's `additions_apply` gates them.
+  `ao_applied`, `sun_shadows_applied`, `sun_rays_applied`), the way rac1-native's `additions_apply` gates them.
 - **Preset**: Low, Medium, High set the rows at once (`Settings::kPresets`); Custom is shown when the rows match none.
   Stepped from Custom it goes to Medium's neighbours.
 - Only left and right change a row: cross changes nothing (a cross pressed to enter a page flipped Graphics to Enhanced
@@ -174,8 +174,8 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
 | Ambient Occlusion (docs/mrp-ao.md) | Off | MXAO 1/2 | MXAO |
 | AO Intensity | 75 % | 75 % | 75 % |
 
-- The rows: Ambient Occlusion, AO Intensity. rac1-native's other additions (its lighting, sun shadows, sun rays, surface
-  detail, grass, ambient particles, water reflections) come here as they are ported.
+- The rows: Ambient Occlusion, AO Intensity, Dynamic Shadows and Sun Rays (docs/mrp-sun.md: Off by default, in no preset). rac1-native's
+  other additions (its lighting, surface detail, grass, ambient particles, water reflections) come here as they are ported.
 
 In settings.ini: `graphics=0|1`, the rows' own keys. A file from before the switch: Enhanced when its ambient occlusion was
 on, else Original with the rows at High.
