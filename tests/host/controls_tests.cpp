@@ -312,6 +312,28 @@ int main() {
         b.mouse_direct = false;
         CHECK(!bindings_from_text(bindings_to_text(b)).mouse_direct && bindings_from_text("").mouse_direct);
     }
+    // Aim Sensitivity: a factor of the mouse's, on the aim's angles only; kept, x1 with the keyboard and mouse's defaults
+    {
+        Bindings b = bindings_from_text("mouse_sensitivity = 2\n");
+        CHECK(b.aim_sensitivity == 1.0f);
+        HostState s;
+        s.mouse_dx = s.mouse_px = 10.0f;
+        s.mouse_dy = s.mouse_py = -4.0f;
+        const PadOutput one = compute(b, s, true);
+        CHECK(one.aim_x == one.look_x && one.aim_y == one.look_y && one.look_x != 0.0f);
+        b.aim_sensitivity = 0.5f;
+        b.invert_look_y = true;
+        const PadOutput half = compute(b, s, true), stick = compute(b, s, false);
+        CHECK(half.look_x == one.look_x && near(half.aim_x, one.look_x * 0.5f) && near(half.aim_y, -one.look_y * 0.5f));
+        CHECK(stick.aim_x == 0.0f && stick.aim_y == 0.0f && same_bytes(stick, compute(bindings_from_text("mouse_sensitivity = 2\ninvert_look_y = 1\n"), s, false)));
+        CHECK(near(bindings_from_text(bindings_to_text(b)).aim_sensitivity, 0.5f));
+        std::vector<std::string> w;
+        CHECK(bindings_from_text("aim_sensitivity = 0\n", &w).aim_sensitivity == 1.0f && w.size() == 1);
+        reset_device(b, Device::kPad);
+        CHECK(near(b.aim_sensitivity, 0.5f));
+        reset_device(b, Device::kKeyboardMouse);
+        CHECK(b.aim_sensitivity == 1.0f);
+    }
     // Mouse in Menus: On unless the file says, kept, On again with the keyboard and mouse's defaults
     {
         Bindings b = bindings_from_text("menu_mouse = 0\n");

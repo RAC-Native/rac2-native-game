@@ -1138,7 +1138,10 @@ int run(const Options& opt) {
                     const controls::PadOutput out = remapping ? controls::PadOutput{}
                         : controls::compute(controls_menu.bindings(), hs, direct, controls_menu.control_style());
                     menu_mouse.pad(out);
-                    if (out.look_x != 0.0f || out.look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(out.look_x, out.look_y);
+                    // (the Modern aim at the Aim Sensitivity; the Lock-Strafe Mode's camera at the look's, as rac1-native's)
+                    const bool modern = aim && controls_menu.control_style() == rac::control::Style::kModern;
+                    const float look_x = modern ? out.aim_x : out.look_x, look_y = modern ? out.aim_y : out.look_y;
+                    if (look_x != 0.0f || look_y != 0.0f) (aim ? game::control_style_mouse_add : game::mouse_look_add)(look_x, look_y);
                     rc::PadState pad = Input::to_pad(out);
                     // Both keys normally open Pause. Only modal questions
                     // distinguish accept from cancel.
