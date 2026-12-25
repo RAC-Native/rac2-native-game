@@ -4,6 +4,13 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
+## Unreleased
+
+- **Corrected Texts** (Options > Audio and Language, Off by default, shown when the European disc SCES-51607 is there as a data disc,
+  as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
+  and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those
+  texts are read from your European disc ([Languages](docs/languages.md#corrected-texts)). As in rac1-native.
+
 ## 0.2.1
 
 A Windows fix.

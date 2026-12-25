@@ -4,12 +4,14 @@
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
 
+#include <runtime/kernel/corrected_texts.h>
 #include <runtime/kernel/languages.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 namespace rac2::host {
 
@@ -133,8 +135,9 @@ constexpr int kPresetRow = 1;
 const Option kLanguage[] = {
     {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},
     {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
+    {"Corrected Texts", &Settings::corrected_texts, 0, 1, kOnOff, nullptr},  // (the last: only with the European disc)
 };
-constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
+int language_count() { return static_cast<int>(std::size(kLanguage)) - (corrected_texts_available() ? 0 : 1); }
 // Gameplay: how the game plays (rac1-native's Advanced page)
 const char* const kSkips[] = {"Original", "Always"};
 const char* const kFades[] = {"Original", "Fast"};
@@ -160,11 +163,11 @@ int option_hi(const Option& o, const Lists& l) {
 
 // a page's rows: Graphics's only its switch when Original
 int page_rows(const Settings& s, int page) {
-    return page == 3 ? kAdvancedCount : page == 0 ? kDisplayCount : page == 2 ? kLanguageCount + 1 : s.graphics != 0 ? kGraphicsCount : 1;
+    return page == 3 ? kAdvancedCount : page == 0 ? kDisplayCount : page == 2 ? language_count() + 1 : s.graphics != 0 ? kGraphicsCount : 1;
 }
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
-    if (page == 2) return i >= 0 && i < kLanguageCount ? &kLanguage[i] : nullptr;
+    if (page == 2) return i >= 0 && i < language_count() ? &kLanguage[i] : nullptr;
     if (page == 3) return i >= 0 && i < kAdvancedCount ? &kAdvanced[i] : nullptr;
     return i >= 0 && i < kGraphicsCount ? &kGraphics[i] : nullptr;
 }
@@ -267,7 +270,7 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
     std::lock_guard<std::mutex> lock(m->m_);
     const Option* o = i < page_rows(m->shown_, P) ? page_row(P, i) : nullptr;
     if (o == nullptr) {  // (a row past the page's: drawn empty; Language's note)
-        const bool note = P == 2 && i == kLanguageCount;
+        const bool note = P == 2 && i == language_count();
         name = note ? kLanguageNote : "";
         value = note ? kLanguageNoteText : "";
         return;

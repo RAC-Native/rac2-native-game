@@ -36,6 +36,40 @@ The game has one language, a byte of the core: **0x1a7bb4** (0 US English, 1 UK 
   (SCPS-15056) the Japanese in the English places. With the byte at 5 and the North American data alone, Aranos's first
   scene stops at its first line (its Italian place empty).
 
+## Corrected texts
+
+**Corrected Texts: Off / On** (off by default; shown only with the European disc, SCES-51607, as a data disc). The American disc's
+European texts have mistakes that the European disc corrects; with the row on those texts are the European disc's, in the language
+the texts are in. They are read from the player's own disc when they are first needed. The repository holds the numbers of the texts,
+never a text. `corrected_texts=0|1` in settings.ini, `RAC2_CORRECTED_TEXTS=0|1` for one run. rac1-native has the same row.
+
+What is taken (`runtime/kernel/corrected_texts.cpp` `kTaken`), only plain corrections:
+
+- French, German, Spanish and Italian: planets named wrong in coordinates, numbers that are not the English text's, the last game's
+  villain named in place of this one's, a weapon's old name, a sentence missing, ordinals with a sign the font does not have.
+- Italian: texts in Spanish, placeholders, texts cut short or about something else, buttons in words, agreement.
+- Spanish: thirty texts in a row each in another's place, texts in Italian, cut texts, misspellings.
+- German: cut texts, buttons in words. French and English: a few single texts.
+- Six memory card messages in French, German and Italian ask for 350 KB where the game needs 475: the American text with its
+  number corrected.
+
+Not taken: the many shorter wordings and moved line breaks, the game's European title and its memory card messages, what the
+European version calls the console's parts, and the mistakes the European disc brings itself (a robot's description that is
+another's, two gadget names swapped, a French text in German). The Japanese disc has no European texts.
+
+How: the game asks its text lookup for a text by its number, where the port has its call for the Options pages' texts already
+(`rc_menu.cpp` `menu_text`); a corrected text is answered from a block of the EE's memory that nothing uses (0xf4000 .. 0x100000).
+The game's code is not generated again, and with the row off nothing is read or written. The European disc numbers part of its
+texts again: `kShifts` is the table between the two. A change shows as the game next asks for a text.
+
+The texts are in every level (`LEVELn.WAD`'s gameplay data, its offsets 0x10 .. 0x2c) and all of them in the front end's
+(`G/MISC.WAD`, its fifth part from +8, WAD LZ; the texts' offset at +0x48 of it): eight tables, `{count, size}` and 16 bytes a text
+`{string's offset in the table, id, -1, 0}`. Only the front end's are read here. The American levels do not all have the same text
+for one number (1, 2, 11 and 12 differ from the others), so a correction is by the number, whatever the level's text is.
+
+`rac2-corrected-texts-tests` checks this without game data; `rac2-corrected-texts-check <American disc> <European disc>` says what
+is taken from the real discs, by number, with no text in what it prints.
+
 ## Where the voices are read
 
 All in the table of contents, RC2.HDR (sector 1001, 0x63b7c bytes; kept in the EE at 0x14b540): the global WADs' headers

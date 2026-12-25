@@ -33,6 +33,7 @@
 
 #include <rac/pad/dualsense.h>
 #include <rac/ui/focus.h>
+#include <runtime/kernel/corrected_texts.h>
 #include <runtime/kernel/languages.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
@@ -839,7 +840,7 @@ int run(const Options& opt) {
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
             rc::set_hud_aspect(settings.hud_aspect());
-            languages_set(settings.text_language_value(), settings.voice_language_value());
+            languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);
 #endif
 
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
@@ -1177,7 +1178,7 @@ int run(const Options& opt) {
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
-                languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
+                languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)
                     static int applied = -1;
                     if (settings.lod_value() != applied && std::getenv("RAC2_LOD") == nullptr) game::set_lod(settings.lod_value());

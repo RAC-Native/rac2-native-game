@@ -126,6 +126,8 @@ struct Settings {
     // kVoiceLanguages[voice_language] (6 Japanese: ours). Kept as text_language=en .. / voice_language=same, en ..
     int text_language = 0;
     int voice_language = 0;
+    // Options > Audio and Language > Corrected Texts (runtime/kernel/corrected_texts.h): the European disc's corrections; off by default
+    int corrected_texts = 0;
     static constexpr int kTextLanguages[] = {0, 2, 3, 4, 5};
     static constexpr int kTextLanguageCount = 5;
     static constexpr int kVoiceLanguages[] = {-1, 0, 2, 3, 4, 5, 6};

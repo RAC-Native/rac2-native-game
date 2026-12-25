@@ -262,6 +262,8 @@ std::string env_or(const char* name) {
 
 }  // namespace
 
+const formats::Iso* language_disc(bool european) { return european ? g_pal.get() : g_game; }
+
 const char* language_code(int lang) {
     switch (lang) {
     case kVoiceSameAsText: return "same";

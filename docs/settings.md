@@ -32,7 +32,7 @@ The title has Exit to Desktop. HD shows the entire index. The classic list scrol
 | Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
-| Audio and Language | Music, effects, Mono/Stereo, text, voice, subtitles |
+| Audio and Language | Music, effects, Mono/Stereo, text, voice, [corrected texts](languages.md#corrected-texts) (off; with the European disc), subtitles |
 | Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
