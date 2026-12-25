@@ -437,7 +437,7 @@ void VkLook::begin_map(VkCommandBuffer cmd, int k) {
 }
 
 void VkLook::shade(VkCommandBuffer cmd, VkImageView depth, VkImageView color, const GsShadows& s) {
-    pass(cmd, kShade, color, s.view.w, s.view.h, depth, depth, nullptr);
+    pass(cmd, kShade, color, s.view.w, s.view.h, depth, maps_.view, nullptr);
 }
 
 // ---- the rays ----

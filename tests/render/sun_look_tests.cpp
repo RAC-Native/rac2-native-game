@@ -374,11 +374,12 @@ int main(int argc, char** argv) {
         level.frame.classes[kUnseen].hidden = false;
         const Picture all = t.run(above, 3, 0, true, "level_unseen");
         std::printf("[sun_look] under what the view does not see: %d of %d\n", all.at(unseen.x, unseen.y), off.at(unseen.x, unseen.y));
-        check(all.at(unseen.x, unseen.y) < off.at(unseen.x, unseen.y) * 3 / 4, "what the view does not see casts");
+        const auto light_shade = [](int s, int o) { return s < o * 95 / 100 && s > o * 4 / 5; };  // (from 60 units above: a quarter of the whole)
+        check(light_shade(all.at(unseen.x, unseen.y), off.at(unseen.x, unseen.y)), "what the view does not see casts, lightly from so far");
         level.move(kUnseen, {kAway.x + 14, kAway.y, kAway.z}, {6, 8, 4});
         const Picture gone = t.run(above, 3, 0, true, "level_moved");
         const V3 there = above.at({14, 17.6f, 0});
-        check(gone.at(unseen.x, unseen.y) == off.at(unseen.x, unseen.y) && gone.at(there.x, there.y) < off.at(there.x, there.y) * 3 / 4, "and its shadow goes with it");
+        check(gone.at(unseen.x, unseen.y) == off.at(unseen.x, unseen.y) && light_shade(gone.at(there.x, there.y), off.at(there.x, there.y)), "and its shadow goes with it");
         // (the far maps are drawn in turn: not after the view jumped)
         const Camera other({30, 10, 30}, 0.6f);
         t.run(other, 3, 0, true, "other");
@@ -389,6 +390,38 @@ int main(int argc, char** argv) {
         check(apart(t.run(above, 3, 0, true, "none_casts"), off) == 0, "no level that frame and no draws: no shadows");
         t.forget = false;
         check(t.run(above, 3, 0, true, "drawn_again").px == drawn.px, "without a level, the game's draws as before");
+    }
+    // what of a map's casters is left out before it is drawn: the eye at 0 looking along y, the sun high on the right
+    {
+        rac::scene::View v;
+        v.right = {1, 0, 0}, v.up = {0, 0, 1}, v.forward = {0, 1, 0}, v.tan_x = 1, v.tan_y = 0.75f;
+        rac::look::CascadeView cv;
+        cv.up = {0, 0, 1}, cv.ahead = {0, 1, 0};
+        rac::look::CascadeFit fit;
+        rac::look::CascadeOptions o;
+        o.keep = false;
+        fit.fit(cv, {0.6f, 0, 0.8f}, o);
+        struct Thing {
+            rac::scene::Sphere s;
+            bool left;
+            const char* what;
+        };
+        const Thing things[] = {{{{0, 100, 0}, 5}, true, "a thing in the view"},        {{{250, 100, 0}, 5}, true, "one on the sun's side of it"},
+                                {{{-250, 100, 0}, 5}, false, "one on the other side"},   {{{0, -100, 0}, 5}, false, "one behind the eye"},
+                                {{{0, 100, 200}, 5}, true, "one high above"},            {{{0, 100, -200}, 5}, false, "one under it"},
+                                {{{0, 100, 0}, 0.1f}, false, "one too small for the map"}, {{{0, 0, 0}, 600}, false, "a sky round it all"}};
+        std::vector<rac::scene::WorldInstance> all;
+        rac::scene::DrawList list;
+        for (const Thing& t : things) {
+            all.emplace_back().bounds = t.s;
+            list.items.push_back({static_cast<std::uint32_t>(all.size() - 1), 0.0f, 1.0f});
+        }
+        list.groups = {{0, rac::scene::Part::Detail0, false, 0, 4}, {1, rac::scene::Part::Detail0, false, 4, 2}, {2, rac::scene::Part::Detail0, false, 6, 2}};
+        rac2::native::keep_casters(list, all, v, fit.at[2]);
+        for (std::uint32_t i = 0; i < all.size(); ++i)
+            check(std::any_of(list.items.begin(), list.items.end(), [&](const rac::scene::Item& it) { return it.instance == i; }) == things[i].left,
+                  (std::string(things[i].what) + (things[i].left ? " is drawn in the far map" : " is not")).c_str());
+        check(list.groups.size() == 2 && list.groups[0].count == 2 && list.groups[1].first == 2 && list.groups[1].count == 1, "and the groups follow");
     }
     // what of the level casts, by how its texture and its colours are
     {
@@ -409,7 +442,7 @@ int main(int argc, char** argv) {
             t.level = nullptr, t.forget = false;
             const int s = p.at(under.x, under.y), o = off.at(under.x, under.y);
             std::printf("[sun_look] %s: %zu triangles left out, under it %d of %d\n", k.name, out, s, o);
-            check(k.casts ? out == 0 && s < o * 3 / 4 : out == 12 && s == o, k.casts ? "what an alpha test cuts casts" : "what is light, or lets it through, does not cast");
+            check(k.casts ? out == 0 && s < o * 95 / 100 : out == 12 && s == o, k.casts ? "what an alpha test cuts casts" : "what is light, or lets it through, does not cast");
             check(p.at(beside.x, beside.y) == off.at(beside.x, beside.y), "nor do its holes");
         }
     }

@@ -31,6 +31,8 @@ casters, the passes on its device.
   its class gives, which no light changes: lamps, holograms, signs), what lets the light through (a texture under a quarter solid of what
   shows of it: glass, beams) and marks lying flat (a shrub with no thickness, level everywhere: the emblems over Maktar's floors). Leaves
   and grates cast their shape.
+- What is left out before drawing a map (`keep_casters`): what has its shadow all outside the view, what is under four of the map's texels, and
+  a tie wider than all the shadows reach (level 5's sky is one, round everything).
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
   level casting, `render_frame` sends the mark alone (`mrp::kForgetWorld`) after the world's passes: what was drawn until then is
   forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
@@ -40,7 +42,10 @@ casters, the passes on its device.
   frame (`VkLook::due`): the one left out is read by the box it was drawn for, a frame old. All three after a cut, or when the view turns
   faster than a box allows (a twentieth of its side in a frame).
 - The level is read when the first shadows are drawn, then at each level's start: the log says how long it took (`[sun] level.. casts`).
-- `shaders/mrp_sun_shade.frag` multiplies the target by what the sun's absence leaves of each pixel, less where the fog hides it.
+- `shaders/mrp_sun_shade.frag` multiplies the target by what the sun's absence leaves of each pixel, less where the fog hides it, and
+  less where what hides the sun is far above: the whole shade up to 15 units, a quarter of it from 60. The game's colours were made for a
+  sun that nothing far away hides; at Endako's start the towers 40 to 120 units off really stand before it. Each point has one distance, that
+  of what is nearest the sun: in a tower's light shade a crate adds none of its own.
 
 Known limits:
 - **A moby casts only while the game draws it.** One the view does not see has no shadow; the world does.
@@ -67,4 +72,4 @@ In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
 needed. The shadow and its edges where the sun puts them, the rays round the sun, the same picture with both off with and without the
 marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart), what is out of the picture
 casts too, a shadow follows what moves, and a cut's first frame is whole. Of the things that do not cast, one of each kind, and beside them
-a grate that does.
+a grate that does. What is far casts lightly, and a map's list keeps only what tells.

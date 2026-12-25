@@ -38,6 +38,11 @@ void world_cast_frame(uint32_t id);  // (the core asks for that sun: the shadows
 // A cascade of the engine's fit as the box its casters are looked for in
 rac::scene::CastView cast_view(const rac::look::Cascade& c);
 
+// Out of cull_casters' list for that cascade, what cannot be told in the picture: a thing whose shadow falls all outside the view (a little
+// more than it: the far maps serve two frames), one of less than four of the map's texels, and one wider than all the shadows reach (a sky
+// built round the level, which would hide the sun from all of it)
+void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::WorldInstance>& instances, const rac::scene::View& v, const rac::look::Cascade& c);
+
 class WorldCaster {
 public:
     explicit WorldCaster(std::unique_ptr<rac::gpu::Device> device);  // (init not called yet; null: it never casts)

@@ -141,6 +141,40 @@ rac::scene::CastView cast_view(const rac::look::Cascade& c) {
     return v;
 }
 
+void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::WorldInstance>& instances, const rac::scene::View& v, const rac::look::Cascade& c) {
+    using rac::scene::Vec3;
+    const auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    const Vec3 to_sun = cast_view(c).to_sun;
+    struct Plane {
+        Vec3 in;       // toward the view's inside, unit; all go through the eye
+        bool follows;  // a shadow comes no nearer to the inside the farther it falls
+    };
+    std::array<Plane, 5> planes;
+    const auto plane = [&](const Vec3& side, float across, float ahead) {
+        Vec3 n{side.x * across + v.forward.x * ahead, side.y * across + v.forward.y * ahead, side.z * across + v.forward.z * ahead};
+        const float l = std::sqrt(dot(n, n));
+        n = {n.x / l, n.y / l, n.z / l};
+        return Plane{n, dot(n, to_sun) >= 0.0f};
+    };
+    planes = {plane(v.right, 1, v.tan_x), plane(v.right, -1, v.tan_x), plane(v.up, 1, v.tan_y), plane(v.up, -1, v.tan_y), plane(v.right, 0, 1)};
+    const float more = 0.1f * c.side, least = 4.0f * 2.0f * c.side / static_cast<float>(std::max(c.texels, 1)), most = rac::look::kCascadeSplits[rac::look::kCascades - 1];
+    const auto tells = [&](const rac::scene::Sphere& s) {
+        if (s.radius < 0.5f * least || s.radius > most) return false;
+        const Vec3 at{s.centre.x - v.eye.x, s.centre.y - v.eye.y, s.centre.z - v.eye.z};
+        return std::none_of(planes.begin(), planes.end(), [&](const Plane& p) { return p.follows && dot(p.in, at) < -s.radius - more; });
+    };
+    uint32_t kept = 0;
+    for (rac::scene::Group& g : list.groups) {
+        const uint32_t first = kept;
+        for (uint32_t i = g.first; i < g.first + g.count; ++i)
+            if (tells(instances[list.items[i].instance].bounds)) list.items[kept++] = list.items[i];
+        g.first = first, g.count = kept - first;
+    }
+    list.items.resize(kept);
+    std::erase_if(list.groups, [](const rac::scene::Group& g) { return g.count == 0; });
+    list.visible = kept;
+}
+
 struct WorldCaster::Impl {
     std::unique_ptr<rac::gpu::Device> device;
     std::unique_ptr<rac::level::LevelDrawer> drawer;  // (goes before the device)
@@ -221,6 +255,7 @@ void WorldCaster::draw(const void* cmd, int slot, std::uint32_t depth, const rac
     const rac::scene::CastView map = cast_view(c);
     const rac::scene::WorldLevel level{i.level.classes, i.level.instances, {}, i.loaded->boxes, 0};
     rac::scene::cull_casters(level, i.now->frame.view, map, i.list);
+    keep_casters(i.list, i.level.instances, i.now->frame.view, c);
     i.device->begin_external(cmd, slot, false);
     if (i.device->join_rendering(0, depth, 0)) {
         const auto before = i.drawer->stats().draws;
