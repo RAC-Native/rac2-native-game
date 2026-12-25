@@ -214,6 +214,9 @@ target_link_libraries(rac2-mods-test PRIVATE rac2_runtime rac::mods)
 add_executable(rac2-modcook src/setup/mod_cook.cpp)
 target_include_directories(rac2-modcook PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rac2-modcook PRIVATE rac::mods)
+if(WIN32)  # (the UTF-8 manifest: a mods folder with any characters in its path opens)
+    target_sources(rac2-modcook PRIVATE src/platform/win32/rac2-native.rc)
+endif()
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
