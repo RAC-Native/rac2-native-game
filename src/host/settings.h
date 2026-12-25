@@ -14,7 +14,7 @@ struct Settings {
     int hd_fonts = 1;   // scalable game text, independent of the menu layout
     int hd_icons = 1;   // remastered PlayStation prompts
     int hd_menus = 1;   // full-screen menu presentation, independent of render resolution
-    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
+    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 32:9, 4 the picture's width
     // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
     // 4:3 .. 32:9: main.cpp window_aspect); the game's view widens to it (Hor+)
     int aspect = 2;
@@ -143,14 +143,17 @@ struct Settings {
     int voice_language_value() const { return kVoiceLanguages[voice_language < 0 || voice_language >= kVoiceLanguageCount ? 0 : voice_language]; }
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
-    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }
-    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9 and 21:9
+    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 32.0f / 9.0f : hud == 4 ? 1.0e6f : 0.0f; }
+    // its number in settings.ini and RAC2_HUD, and back: 3 was the picture's width before 32:9 came, and stays it (32:9 is 4)
+    static int hud_number(int value) { return value == 3 ? 4 : value == 4 ? 3 : value < 0 || value > 4 ? 0 : value; }
+    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9, 21:9 and 32:9
     // only when narrower than the picture (else they are Fit Screen's). The menus list those only; a value chosen before
     // (another display) stays, shown as it is
     static bool hud_supported(int value, float picture_aspect) {
         constexpr float kSlack = 0.01f;
         if (value == 1) return 16.0f / 9.0f < picture_aspect - kSlack;
         if (value == 2) return 64.0f / 27.0f < picture_aspect - kSlack;
+        if (value == 3) return 32.0f / 9.0f < picture_aspect - kSlack;
         return true;
     }
 

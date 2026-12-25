@@ -906,7 +906,7 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
             rc::mc_use_player_card();
-            if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
+            if (const char* h = std::getenv("RAC2_HUD")) settings.hud = Settings::hud_number(std::atoi(h));  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_intro(settings.skip_intro != 0);
@@ -1019,7 +1019,7 @@ int run(const Options& opt) {
                 input.open_all();
             }
             if (game) {  // the player's changes in the game's Options > Graphics, once a frame
-                overlay.add_draw_hook([&graphics_menu, apply_settings] {
+                overlay.add_draw_hook([&graphics_menu, &aspect, apply_settings] {
                     std::vector<std::string> monitors;  // (the Monitor row's values)
                     int n = 0;
                     SDL_DisplayID* ids = SDL_GetDisplays(&n);
@@ -1028,7 +1028,7 @@ int run(const Options& opt) {
                         monitors.emplace_back(name != nullptr ? name : "?");
                     }
                     SDL_free(ids);
-                    if (graphics_menu.sync(std::move(monitors))) apply_settings();
+                    if (graphics_menu.sync(std::move(monitors), aspect)) apply_settings();
                 });
             }
 #else

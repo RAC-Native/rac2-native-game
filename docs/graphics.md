@@ -33,6 +33,9 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 [HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
 Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
 
+HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
+Fit Screen shows. One chosen on a wider screen stays until it is changed.
+
 HD Menus enables the extended blue lists on the title screen and in pause. The setting is independent
 of display resolution. The panel stays within the centred 4∶3 game area for every HUD span. Wider windows
 show the scene on both sides. Text, glyphs and hit testing use the same positions. Switch the setting off
