@@ -71,6 +71,7 @@ void Settings::load() {
                 if (std::abs(kGameSpeeds[i] - pc) < std::abs(kGameSpeeds[game_speed] - pc)) game_speed = i;
         }
         else if (std::strcmp(line, "skip_cutscenes") == 0) skip_cutscenes = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "skip_intro") == 0) skip_intro = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fades") == 0) fades = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "vendor_buy_all") == 0) vendor_buy_all = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "quick_rings") == 0) quick_rings = std::clamp(num(value), 0, 1);
@@ -149,6 +150,7 @@ bool Settings::save() const {
                  vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud, fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
     std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nfades=%d\nvendor_buy_all=%d\nquick_rings=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
                  game_speed_value(), skip_cutscenes, fades, vendor_buy_all, quick_rings);
+    std::fprintf(f, "skip_intro=%d\n", skip_intro);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());
     std::fprintf(f, "texture_detail=%d\nrenderer=%s\n", texture_detail, renderer != 0 ? "mrp" : "replica");

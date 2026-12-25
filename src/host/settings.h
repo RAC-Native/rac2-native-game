@@ -112,6 +112,8 @@ struct Settings {
     int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
     // Options > Advanced > Skip Cutscenes (rac1-native's): 0 Original (the game's rule: from the second planet on, only when it allows it), 1 Always
     int skip_cutscenes = 0;
+    // Options > Advanced > Intro Movies (rac3-native's): 0 Original, 1 Skip the front end's movies that play by themselves
+    int skip_intro = 0;
     // Options > Advanced > Fades: 0 Original, 1 Fast (the fades to black without their frames)
     int fades = 0;
     // Options > Advanced > Buy All Ammo: the vendor's entry that buys all the ammo missing
