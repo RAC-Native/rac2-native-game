@@ -33,10 +33,10 @@ std::string Settings::path() {
     return p;
 }
 
-void Settings::load() {
+bool Settings::load() {
     const std::string p = path();
     std::FILE* f = p.empty() ? nullptr : std::fopen(p.c_str(), "r");
-    if (f == nullptr) return;
+    if (f == nullptr) return false;
     char line[1024];
     bool has_graphics = false, has_ao = false;
     while (std::fgets(line, sizeof line, f) != nullptr) {
@@ -131,6 +131,17 @@ void Settings::load() {
         graphics = has_ao && ao != 0 ? 1 : 0;
         if (graphics == 0) set_preset(2);
     }
+    return true;
+}
+
+bool Settings::first_start(const std::string& controls_path, const std::string& system) {
+    std::error_code ec;
+    const std::string p = path();
+    // (there but unreadable, or not known: not new)
+    if (p.empty() || std::filesystem::exists(p, ec) || ec || std::filesystem::exists(controls_path, ec) || ec) return false;
+    for (int i = 0; i < kTextLanguageCount; ++i)
+        if (system == language_code(kTextLanguages[i])) text_language = i;
+    return true;
 }
 
 bool Settings::save() const {

@@ -145,12 +145,17 @@ struct Settings {
         return true;
     }
 
-    // From the file (missing or unreadable: the defaults).
-    void load();
+    // From the file (missing or unreadable: the defaults). False when there is no file.
+    bool load();
+    // A brand new install (no settings.ini, and `controls_path`, written at every first start, not there either: a player from
+    // before who never changed an option keeps English): the texts in the system's language `system` ("it", "fr" ..:
+    // platform::system_language) when the disc has it. Call it after a load() that found no file. True when it is new: save()
+    // then, or the next start would not know.
+    bool first_start(const std::string& controls_path, const std::string& system);
     // To the file; false (and a message) when it cannot be written.
     bool save() const;
 
-private:
+    // The file's path (empty: none).
     static std::string path();
 };
 
