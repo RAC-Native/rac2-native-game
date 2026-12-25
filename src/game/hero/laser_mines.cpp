@@ -169,7 +169,8 @@ void laser_mines_frame(bool runs, bool can_change) {
     if (on && g_level == nullptr && runs) start(*t, row);
     if (g_level == nullptr) return;
     if (!runs) {
-        rc::quick_open() ? in() : out();  // (the quick select shows the ammo)
+        bool chosen = false;
+        rc::quick_open(chosen) ? in() : out();  // (the quick select shows the ammo)
         return;
     }
     in();

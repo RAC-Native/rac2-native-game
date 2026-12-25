@@ -25,15 +25,15 @@ Classic mode keeps the game's panels and draws the same sections with its labels
 
 The title and pause share **Controls, Display, Graphics, Audio and Language, Gameplay** as sibling
 categories, in that order. Pause starts with Save and Load and ends with Quit Game and Exit to Desktop.
-The title has Exit to Desktop. HD shows the entire index. The classic list scrolls over the same entries.
+The title has Exit to Desktop, and Mods before it when there are [mods](mods.md). HD shows the entire index. The classic list scrolls over the same entries.
 
 | Section | Contents |
 | --- | --- |
 | Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
-| Graphics | Original or Enhanced, preset and ambient occlusion |
+| Graphics | Original or Enhanced, preset, ambient occlusion, dynamic shadows and sun rays (both off) |
 | Audio and Language | Music, effects, Mono/Stereo, audio mix, speakers, text, voice, [corrected texts](languages.md#corrected-texts) (off; with the European disc), subtitles |
-| Gameplay | Cutscenes, intro movies, fades, Buy All Ammo, ring count, Fireboots, LaserMines, Pause on Focus Loss (off), the [bug fixes](bug-fixes.md) (off), Quick Select pause, help text, spoken help, speed |
+| Gameplay | Cutscenes, intro movies, fades, Buy All Ammo, ring count, Tap Triangle, Fireboots, LaserMines, Pause on Focus Loss (off), the [bug fixes](bug-fixes.md) (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
 strength control. A save with the motors disabled reads Off and the next increase starts at Low.
@@ -44,6 +44,24 @@ The audio levels and subtitle switch use the game's settings block.
 Style tabs come from `src/host/controls_menu.cpp`. The current order is Modern, Third Person and
 Lock-Strafe. From the default Third Person use L1 for Modern or R1 for Lock-Strafe. Lock-On in Buttons
 uses both triggers and is available with Third Person.
+
+## Settings kept with each save
+
+As in rac1-native, a playthrough's settings go with its save: the control style (its aim view, distance, side, height and speeds),
+Skip Cutscenes, Fades, Buy All Ammo and Quick Select Rings. They are in `BASCUS-97268RATCHET-save<N>.pc` beside the `memcard`
+folder, one for each save (the form: rac-engine `docs/kept-settings.md`). The save itself is the game's own and holds nothing of
+ours, so an older build and an emulator load it as before.
+
+- Loading a save puts its settings in force. A save without the file, and a new game, take the general ones.
+- Back at the title (Quit Game), the general ones are in force again, and the quick select rings of the save loaded are let go.
+- What you change becomes the general setting too, and goes with the next save written. `settings.ini` and
+  `control_styles.txt` hold the general settings: loading a save never changes them.
+- Everything else is the computer's and not kept: picture, window, sound, languages, buttons, mouse sensitivity, vibration, adaptive
+  triggers.
+- To bring a save to another computer with its settings, copy both files.
+
+The code: `src/host/kept_settings.h` (which settings, and their ids), `runtime/recomp/rc_mc.cpp` (the card's reports), and
+`rac2-kept-settings-tests`, which needs no disc.
 
 ## Input regression checklist
 

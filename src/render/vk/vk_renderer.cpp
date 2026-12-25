@@ -108,6 +108,7 @@ public:
     void imgui_new_frame() override;
 
     std::string_view device_name() const override { return device_name_; }
+    std::string driver_text() const override;
     Api api() const override { return Api::Vulkan; }
 
     VkContext context() {
@@ -573,17 +574,21 @@ bool VulkanRenderer::create_device(std::string& error) {
     return true;
 }
 
+std::string VulkanRenderer::driver_text() const {
+    auto drv = vk_struct<VkPhysicalDeviceDriverProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES);
+    auto p2 = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+    p2.pNext = &drv;
+    vkGetPhysicalDeviceProperties2(physical_, &p2);
+    return std::string(drv.driverName) + " " + drv.driverInfo + ", Vulkan " + std::to_string(VK_API_VERSION_MAJOR(p2.properties.apiVersion)) + "." +
+           std::to_string(VK_API_VERSION_MINOR(p2.properties.apiVersion));
+}
+
 // (the window's thread, when the profiler samples its resources)
 void VulkanRenderer::gpu_info(prof::Resources* r, void* self) {
     auto* vk = static_cast<VulkanRenderer*>(self);
     if (r->gpu_name.empty()) {
-        auto drv = vk_struct<VkPhysicalDeviceDriverProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES);
-        auto p2 = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
-        p2.pNext = &drv;
-        vkGetPhysicalDeviceProperties2(vk->physical_, &p2);
-        r->gpu_name = p2.properties.deviceName;
-        r->gpu_driver = std::string(drv.driverName) + " " + drv.driverInfo + ", Vulkan " + std::to_string(VK_API_VERSION_MAJOR(p2.properties.apiVersion)) + "." +
-                        std::to_string(VK_API_VERSION_MINOR(p2.properties.apiVersion));
+        r->gpu_name = vk->device_name_;
+        r->gpu_driver = vk->driver_text();
     }
     if (!vk->memory_budget_) return;
     auto budget = vk_struct<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);

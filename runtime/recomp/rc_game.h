@@ -33,9 +33,9 @@ void set_vendor_buy_all(bool on);
 // save's file, as the game reads and writes it
 void set_quick_rings(bool on);
 uint32_t quick_item(uint32_t place);
+bool quick_open(bool& chosen);  // (the game's thread) the quick select is open, or was a few vsyncs ago; a place chosen on it
 // An item the ring shown has at its first empty place without it being the ring's, so not a save's (0 none). The game's thread
 void set_quick_extra(uint32_t item);
-bool quick_open();        // the quick select is on screen (the world may stand still under it)
 uint32_t quick_rows();    // the level's table of the items' versions, 0 before the quick select's first use of it
 void rings_load(const std::string& save);
 void rings_store(const std::string& save);

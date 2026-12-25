@@ -12,7 +12,7 @@ class IntroMovies {
 public:
     // Once a vsync: the image loaded (rc::overlay_name; null: none yet) and the pad's buttons as the game sees them.
     void vsync(const char* image, uint16_t buttons) {
-        const bool front = image != nullptr && std::strcmp(image, "front") == 0;
+        const bool front = front_end(image);
         // (a button held as the front end loads -- Quit's Cross -- is no press of its own)
         if (front && front_ && (buttons & ~held_) != 0) pressed_ = true;
         if (!front) pressed_ = false;
@@ -20,9 +20,13 @@ public:
         held_ = buttons;
     }
     // A movie of `image`'s starts now: nobody asked for it.
-    bool own(const char* image) const { return std::strcmp(image, "front") == 0 && !pressed_; }
+    bool own(const char* image) const { return front_end(image) && !pressed_; }
 
 private:
+    // ("front" from the start, "front2" once a level was left for the title: the same front end, linked again)
+    static bool front_end(const char* image) {
+        return image != nullptr && (std::strcmp(image, "front") == 0 || std::strcmp(image, "front2") == 0);
+    }
     bool front_ = false, pressed_ = false;
     uint16_t held_ = 0;
 };

@@ -5,6 +5,7 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "game/hero/weapon_step.h"
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
@@ -29,6 +30,7 @@
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
+#include <rac/crash/crash.h>
 #include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -50,6 +52,11 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    rac::crash::Options crash;  // (a crash: the report alone, engine docs/crash-reports.md)
+    crash.title = "rac2-boot";
+    crash.version = "(test program)";
+    crash.message = false;
+    if (rac::crash::start(crash)) return 0;
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
@@ -60,6 +67,7 @@ int main(int argc, char** argv) {
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
     if (const char* v = std::getenv("RAC2_VENDOR_BUY_ALL")) rac2::rc::set_vendor_buy_all(v[0] == '1');
     if (const char* v = std::getenv("RAC2_QUICK_RINGS")) rac2::rc::set_quick_rings(v[0] == '3');
+    if (const char* v = std::getenv("RAC2_QUICK_TAP")) rac2::game::quick_tap_set(std::atoi(v));  // (2, 3)
     if (const char* v = std::getenv("RAC2_FIREBOOTS")) rac2::game::fireboots_set(v[0] == '1');
     if (const char* v = std::getenv("RAC2_LASER_MINES")) rac2::game::laser_mines_set(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FAST_FADES")) rac2::rc::set_fast_fades(v[0] == '1');
