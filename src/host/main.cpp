@@ -793,9 +793,9 @@ int run(const Options& opt) {
     int win_w = 1280, win_h = 896;
     window_size(settings, display, win_w, win_h);
     render::Api api = render::choose_api(settings.graphics_api != 0);  // (RAC2_RENDERER, Options > Display > Renderer; else Metal on macOS, Vulkan)
-    // (d3d12 / dx12 name the API alone: the frame is the MRP's, which the engine's GS core reads in this variable)
-    if (const char* r = std::getenv("RAC2_RENDERER"); api == render::Api::D3D12 && std::strcmp(r, "mrp") != 0 && std::strcmp(r, "replica") != 0)
-        setenv_portable("RAC2_RENDERER", "mrp");
+    // (vulkan, d3d12, metal name the API alone: the frame, which the GS core and the game's draws read in this variable, is the settings')
+    if (const char* r = std::getenv("RAC2_RENDERER"); r == nullptr || (std::strcmp(r, "mrp") != 0 && std::strcmp(r, "replica") != 0))
+        setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
     // (the engine's device, Direct3D 12's, draws MXAO alone: HBAO's place is taken by it there; docs/d3d12.md)
     const auto ao_mode = [&] { return api == render::Api::D3D12 && settings.ao_applied() > 2 ? 1 : settings.ao_applied(); };
     const auto make_window = [&](render::Api for_api) -> SDL_Window* {
