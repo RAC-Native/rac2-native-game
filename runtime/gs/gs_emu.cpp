@@ -421,7 +421,11 @@ void Gs::squeeze_2d_(Primitive& p) {
     }
     if (bits(s.prim, 4, 1) != 0) {
         const uint32_t tbp = static_cast<uint32_t>(s.tex0 & 0x3fff);
-        if (!uploaded && hud_side_ == 0)  // (a texture uploaded into a screen's or zbuf's memory: narrowed as the 2D)
+        // the high byte of a 24-bit depth buffer holds textures too, loaded with the level (T8H, T4HL, T4HH: the vendor's bolts, issue
+        // 62): one of another width than the screen's is a texture, not a read of the screen (the frame's alpha, as wide as it)
+        const uint32_t psm = bits(s.tex0, 20, 6), tbw = bits(s.tex0, 14, 6);
+        const bool resident = (psm == 0x1b || psm == 0x24 || psm == 0x2c) && tbw != fbw;
+        if (!uploaded && !resident && hud_side_ == 0)  // (a texture uploaded into a screen's or zbuf's memory: narrowed as the 2D)
             for (const auto* list : {&sq_screens_, &sq_screens_last_})
                 for (const auto& [first, end] : *list)
                     if (tbp >= first && tbp < end) return;
@@ -442,6 +446,8 @@ void Gs::squeeze_2d_(Primitive& p) {
         // the top bar: its corners' boxes with their wings, cut where a wing meets the shield's frame (x 147, 365); the frame stays
         if (bottom <= 80.0f * fy)
             side = lo < 146.0f * fx && hi <= 170.0f * fx ? 1 : hi > 366.0f * fx && lo >= 342.0f * fx ? 2 : 0;
+        else if (bottom <= 100.0f * fy && hi <= 146.0f * fx)  // the second box at the left, under the ships' (the mines': x 12 .. 137, y 50 .. 97)
+            side = 1;
         else if (top >= 260.0f * fy)  // the bottom: the enemy and wave panels at the left, the radar at the right
             side = hi <= 256.0f * fx ? 1 : lo >= 256.0f * fx ? 2 : 0;
         else

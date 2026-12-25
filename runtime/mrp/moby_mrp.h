@@ -163,6 +163,9 @@ using MobyPartHook = void (*)(const uint8_t* vdata, uint32_t qwc);
 extern MobyPartHook g_moby_part_hook;
 // (testing) the checks' counts on stderr
 void moby_check_report();
+// (RAC2_MEM_STATS, the game's thread) the decoded parts told (runtime/mem_stats.h)
+std::size_t skin_packet_bytes(const SkinPacket& p);
+void moby_mrp_mem();
 
 }  // namespace rac2::mrp
 

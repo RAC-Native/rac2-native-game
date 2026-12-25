@@ -33,6 +33,7 @@
 #include "game/ovl/moby_draw.h"
 
 #include <runtime/gs/gs_emu.h>
+#include <runtime/mem_stats.h>
 #include <runtime/mrp/moby_direct.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/moby_mrp.h>
@@ -893,6 +894,12 @@ std::shared_ptr<const std::vector<uint32_t>> direct_geom(const mrp::MobyDirectTe
     list.erase(std::remove_if(list.begin(), list.end(), [](const Made& x) { return x.part.expired(); }), list.end());
     if (list.size() >= 16) list.erase(list.begin());
     list.push_back({part, g});
+    if (mem_stats_on()) {  // (testing: runtime/mem_stats.h)
+        size_t n = 0, bytes = mem_of_nodes(made);
+        for (const auto& [t, l] : made)
+            for (const Made& x : l) n += x.geom != nullptr, bytes += sizeof(Made) + sizeof *x.geom + mem_of(*x.geom);
+        mem_stats_tell("mobys: parts' vertices in a template's order", n, bytes);
+    }
     return g;
 }
 // (a clipping chunk drawn from its record's vertices) occurrence k's flags as 0x00a works it out: its first two vertices row 3 first, x y z

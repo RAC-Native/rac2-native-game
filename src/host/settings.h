@@ -14,7 +14,7 @@ struct Settings {
     int hd_fonts = 1;   // scalable game text, independent of the menu layout
     int hd_icons = 1;   // remastered PlayStation prompts
     int hd_menus = 1;   // full-screen menu presentation, independent of render resolution
-    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
+    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 32:9, 4 the picture's width
     // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
     // 4:3 .. 32:9: main.cpp window_aspect); the game's view widens to it (Hor+)
     int aspect = 2;
@@ -120,6 +120,19 @@ struct Settings {
     int vendor_buy_all = 0;
     // Options > Advanced > Quick Select Rings: 0 the game's one, 1 three
     int quick_rings = 0;
+    // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
+    // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
+    // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win
+    int audio_mix = 0;
+    int audio_speakers = 0;
+    static constexpr int kAudioChannels[] = {2, 6, 8};
+    int audio_channels() const { return kAudioChannels[audio_speakers < 0 || audio_speakers > 2 ? 0 : audio_speakers]; }
+    // Options > Gameplay, the bug fixes (docs/bug-fixes.md): 0 the original's behaviour, 1 fixed
+    int bugfix_museum_exit = 0;
+    int bugfix_sinking = 0;
+    int bugfix_outfit_message = 0;
+    int bugfix_camera_shots = 0;
+    int bugfix_aranos_wrench = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
@@ -128,6 +141,8 @@ struct Settings {
     // kVoiceLanguages[voice_language] (6 Japanese: ours). Kept as text_language=en .. / voice_language=same, en ..
     int text_language = 0;
     int voice_language = 0;
+    // Options > Audio and Language > Corrected Texts (runtime/kernel/corrected_texts.h): the European disc's corrections; off by default
+    int corrected_texts = 0;
     static constexpr int kTextLanguages[] = {0, 2, 3, 4, 5};
     static constexpr int kTextLanguageCount = 5;
     static constexpr int kVoiceLanguages[] = {-1, 0, 2, 3, 4, 5, 6};
@@ -136,14 +151,17 @@ struct Settings {
     int voice_language_value() const { return kVoiceLanguages[voice_language < 0 || voice_language >= kVoiceLanguageCount ? 0 : voice_language]; }
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
-    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }
-    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9 and 21:9
+    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 32.0f / 9.0f : hud == 4 ? 1.0e6f : 0.0f; }
+    // its number in settings.ini and RAC2_HUD, and back: 3 was the picture's width before 32:9 came, and stays it (32:9 is 4)
+    static int hud_number(int value) { return value == 3 ? 4 : value == 4 ? 3 : value < 0 || value > 4 ? 0 : value; }
+    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9, 21:9 and 32:9
     // only when narrower than the picture (else they are Fit Screen's). The menus list those only; a value chosen before
     // (another display) stays, shown as it is
     static bool hud_supported(int value, float picture_aspect) {
         constexpr float kSlack = 0.01f;
         if (value == 1) return 16.0f / 9.0f < picture_aspect - kSlack;
         if (value == 2) return 64.0f / 27.0f < picture_aspect - kSlack;
+        if (value == 3) return 32.0f / 9.0f < picture_aspect - kSlack;
         return true;
     }
 

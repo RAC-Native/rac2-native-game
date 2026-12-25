@@ -17,7 +17,7 @@ ambient occlusion, RAC1's saves found for the original's bonus.
 | 6 | Mouse: the wheel, next and previous weapon, the camera turned directly by the mouse, aim sensitivity | yes | Direct (the follow camera turned by the mouse) and Stick; the wheel (and X) next and previous weapon, bindable | the Modern style's Aim Speed is the stick's and the mouse's; a factor of the mouse's alone is missing |
 | 7 | Enhanced graphics: sun and shadows, secondary lights, surface detail, water reflections, sun rays, grass, particles | yes | ambient occlusion only | item 1, then the engine's lights and materials |
 | 8 | Pad: vibration Low / High, the DualSense's triggers and light bar | yes | vibration Off, Low, High; the Modern style's adaptive triggers; not the light bar | nothing |
-| 9 | Sound: 5.1, 7.1, the high-precision mix | yes | stereo | the engine's share of RAC1's sound code |
+| 9 | Sound: 5.1, 7.1, the high-precision mix | yes | yes (Options > Audio and Language: Audio Mix, Speakers) | nothing (done) |
 | 10 | Saves: conversion from and to memory card images, our settings kept beside each save | yes | the game's own saves; conversion not found | nothing; 5 for the settings |
 | 11 | Bug Fixes page, the game's later fixes as options | yes | none | a list of RAC2's own bugs first |
 | 12 | Movie subtitles in the PC's languages | yes | the game's own only | nothing |
