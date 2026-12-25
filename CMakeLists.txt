@@ -166,6 +166,7 @@ target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
     runtime/kernel/disc.cpp
     runtime/kernel/languages.cpp
+    runtime/kernel/corrected_texts.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/gs/gs_emu.cpp
@@ -204,6 +205,11 @@ target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
 
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
+add_executable(rac2-corrected-texts-tests tests/runtime/corrected_texts_tests.cpp)
+target_link_libraries(rac2-corrected-texts-tests PRIVATE rac2_runtime)
+# (the player's discs: what Corrected Texts takes from them)
+add_executable(rac2-corrected-texts-check EXCLUDE_FROM_ALL tools/test/corrected_texts_check.cpp)
+target_link_libraries(rac2-corrected-texts-check PRIVATE rac2_runtime rac2_formats)
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 

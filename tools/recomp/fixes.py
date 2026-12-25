@@ -982,6 +982,25 @@ def _bug_fixes(image, seg_words, log):
         log("bug fixes: the Museum's exit at %08x, its start at %08x" % (go[0], ready[0]))
 
 
+# Options > Audio and Language > Corrected Texts (runtime/kernel/corrected_texts.h): the text lookup asks the host already
+# (_options_menu), but the hints in play read the table themselves, once to measure their box and once to draw it: a call after each
+# `lw s?,0(v0)`, v0 the text's entry {string, id}. Host calls that change nothing while the row is off.
+_HINT_MEASURE = (0x00431021, 0x240601E0, 0x8C510000, 0x2407002C, 0xAFA80000)  # addu v0,v0,v1; li a2,480; lw s1,0(v0); li a3,44; sw t0,0(sp)
+_HINT_DRAW = (0x00451021, 0x2407002C, 0x8C500000, 0x24C500F0, 0x01465021)  # addu v0,v0,a1; li a3,44; lw s0,0(v0); addiu a1,a2,240; addu
+
+
+def _corrected_texts(image, seg_words, log):
+    sites = [[seg.addr + k * 4 for seg, words in seg_words for k in range(len(words) - len(pat)) if _match(words, k, pat)]
+             for pat in (_HINT_MEASURE, _HINT_DRAW)]
+    if [len(s) for s in sites] not in ([0, 0], [1, 1]):  # (one alone would draw a text in another's box)
+        raise SystemExit("fixes: the hints' texts: %d, %d places in %s" % (len(sites[0]), len(sites[1]), image.name))
+    for found, register in zip(sites, (17, 16)):
+        for a in found:
+            image.hooks[a + 3 * 4] = "rc::text_read(c, %d);" % register
+    if sites[0]:
+        log("the hints' texts read at %08x and %08x" % (sites[0][0] + 8, sites[1][0] + 8))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -1006,6 +1025,9 @@ def apply(image, log=print):
     _rings(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _bug_fixes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+
+
+    _corrected_texts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)
         image.hooks[0x2D3870] = "rc::shadow_probe(c);"
