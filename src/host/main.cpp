@@ -1322,7 +1322,7 @@ int run(const Options& opt) {
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
-                    else if (const auto* menu = menu_picture.get(ww, wh)) renderer->draw_picture(menu, ww, wh, float(ww) / wh);
+                    else if (const auto* menu = menu_picture.get(ww, wh, aspect)) renderer->draw_picture(menu, ww, wh, float(ww) / wh);
                     else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
                     phase.to(prof::kPresent);

@@ -164,7 +164,7 @@ Its rows, in the groups above ("The Options pages"):
 comes in 5 seconds, it gives up.
 - On a stick or D-pad row on the gamepad, move a stick or press the D-pad.
 - A notch of the mouse wheel counts as a key.
-- On the keyboard, press four keys in turn (up, down, left, right), or move the mouse to bind it as that stick.
+- On the keyboard, press four keys in turn (up, down, left, right; none changes until the fourth), or move the mouse to bind it as that stick.
 - If the new input was already used by another control, the two swap.
 - While a rebinding waits, the game is given an idle pad, until everything is let go after it.
 
