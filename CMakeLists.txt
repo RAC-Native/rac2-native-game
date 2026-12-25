@@ -164,6 +164,7 @@ target_link_libraries(rac2_formats PUBLIC rac2_platform rac::formats)
 add_library(rac2_ee_hooks STATIC runtime/kernel/ee_hooks.cpp)
 target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
+    runtime/mem_stats.cpp
     runtime/kernel/disc.cpp
     runtime/kernel/languages.cpp
     runtime/kernel/bootstrap.cpp
@@ -201,6 +202,9 @@ endif()
 # ---- tests (no game data) ----
 add_executable(rac2-mrp-textures-tests tests/runtime/mrp_textures_tests.cpp)
 target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
+
+add_executable(rac2-draw-batches-tests tests/runtime/draw_batches_tests.cpp)
+target_include_directories(rac2-draw-batches-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
