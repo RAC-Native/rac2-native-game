@@ -1,0 +1,16 @@
+// Options > Gameplay > the bug fixes (docs/bug-fixes.md): small fixes of the original game's own bugs, each a row of its own, off
+// by default: with every one off the game runs as the original, its memory the same. RAC2_BUG_FIXES=<n>,<n>|all|none for one run.
+#ifndef RAC2_RUNTIME_RECOMP_RC_BUG_FIXES_H
+#define RAC2_RUNTIME_RECOMP_RC_BUG_FIXES_H
+
+namespace rac2::rc {
+
+// (their numbers are for good: never renumbered, never used again)
+enum BugFixNumber : int { kFixMuseumExit = 1 };
+
+// a row's choice (any thread; read by the game's thread). A player's run only: rac2-boot has them off unless RAC2_BUG_FIXES asks
+void set_bug_fix(int number, bool on);
+
+}  // namespace rac2::rc
+
+#endif

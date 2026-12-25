@@ -4,6 +4,13 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
+## Unreleased
+
+- **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the
+  shortcuts' menu, takes you back to the planet you came from, as on the European and Japanese discs; the American one always
+  goes to Boldan. The first of the original game's own bugs with a switch ([Bug fixes](docs/bug-fixes.md)). The setup generates
+  the game's code again.
+
 ## 0.2.1
 
 A Windows fix.

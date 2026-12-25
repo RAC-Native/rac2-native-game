@@ -176,6 +176,10 @@ void vendor_keys_in(Ctx& c);
 void vendor_buy_in(Ctx& c);
 void vendor_name_in(Ctx& c);
 void vendor_price_in(Ctx& c);
+void fix_museum_shortcut(Ctx& c);  // (fixes.py _bug_fixes, rc_bug_fixes.cpp) Options > Gameplay, the original's own bugs
+void fix_museum_arrival(uint32_t moby);
+void fix_museum_exit(Ctx& c);
+void fix_museum_unlock(Ctx& c);
 void rings_fill_out(Ctx& c);  // (fixes.py _rings, rc_rings.cpp) the quick select's three rings
 bool rings_commit_in(Ctx& c);
 void rings_update_in(Ctx& c, uint32_t sound_fn);

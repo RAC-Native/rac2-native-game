@@ -900,6 +900,45 @@ def _rings(image, seg_words, log):
     log("rings: %s" % ", ".join("%08x" % a for a in at.values()))
 
 
+# --- the bug fixes (docs/bug-fixes.md) ----------------------------------------------------------------------------
+# Bugs of the original that a later disc fixed, each a row of Options > Gameplay, off by default (runtime/recomp/rc_bug_fixes.cpp).
+# Host calls only, which do nothing while the fix is off: the game's code is not changed.
+#
+# The Museum's exit (kFixMuseumExit), four places:
+#  - the shortcuts' menu (every level and front): its last entry, `li a0,21` and the call that goes to a level, before which the
+#    other entries note how the level is arrived at and this one does not: a call before that `jal`;
+#  - the test that gives that entry (every level and front): a call before its branch on v0;
+#  - the teleporter (levels 13 and 21): a call before the `jal` that goes to Boldan or to the Museum, and one where its state
+#    becomes 1, which its first update and the end of an arrival by another teleporter share (the host tells them by the state).
+_MUSEUM_ENTRY = (0x24020001, 0x24040017, 0x10000002, ~0xAF82, 0x24040015, -1, 0x24050001)  # ...; li a0,21; jal; li a1,1
+_MUSEUM_UNLOCK = (~0x8F82, 0x10400003, 0x24020001, ~0x3C01, ~0xA022, 0x03E00008, 0x0000102D)  # lw v0,X(gp); beqz v0; ...; jr ra
+_TELEPORT_GO = (0x14400002, 0x2404000D, 0x24040015, -1, 0x24050001)  # bnez v0; li a0,13; li a0,21; jal; li a1,1
+_TELEPORT_READY = (0x460F03C2, 0x10000004, 0xDFB00010, 0x24020001, 0xA2620020, 0xDFB00010, 0xDFB10018)  # ...; li v0,1; sb v0,0x20(s3)
+
+
+def _bug_fixes(image, seg_words, log):
+    def find(pat, call_at=None):
+        return [seg.addr + k * 4 for seg, words in seg_words for k in range(len(words) - len(pat))
+                if _match(words, k, pat) and (call_at is None or words[k + call_at] >> 26 == 0x03)]
+
+    def hook(addr, call):
+        image.hooks[addr] = image.hooks[addr] + " " + call if addr in image.hooks else call
+
+    entry, unlock = find(_MUSEUM_ENTRY, 5), find(_MUSEUM_UNLOCK)
+    go, ready = find(_TELEPORT_GO, 3), find(_TELEPORT_READY)
+    if len(entry) > 1 or len(entry) != len(unlock) or len(go) > 1 or len(go) != len(ready):
+        raise SystemExit("fixes: the Museum's exit: %d entries, %d unlocks, %d exits, %d starts in %s" % (
+            len(entry), len(unlock), len(go), len(ready), image.name))
+    if entry:
+        hook(entry[0] + 5 * 4, "rc::fix_museum_shortcut(c);")
+        hook(unlock[0] + 1 * 4, "rc::fix_museum_unlock(c);")
+        log("bug fixes: the Museum's shortcut at %08x, its test at %08x" % (entry[0], unlock[0]))
+    if go:
+        hook(go[0] + 3 * 4, "rc::fix_museum_exit(c);")
+        hook(ready[0] + 3 * 4, "rc::fix_museum_arrival(rc::W(c, 19));")
+        log("bug fixes: the Museum's exit at %08x, its start at %08x" % (go[0], ready[0]))
+
+
 def apply(image, log=print):
     seg_words = []
     for s in image.code_segments():
@@ -923,6 +962,7 @@ def apply(image, log=print):
     _vendor(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _rings(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _bug_fixes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _traces(image, lambda m: log("[%s] %s" % (image.name, m)))
     if image.name == "level01":  # (testing, RAC2_SHADOW_PROBE: the skinning's shadow mesh phase, docs/mrp-frame.md)
         image.hooks[0x2D3870] = "rc::shadow_probe(c);"
