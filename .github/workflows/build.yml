@@ -10,11 +10,14 @@
 # engine/ is the submodule rac-engine (public): the checkout brings it.
 #
 # Linux builds in Debian trixie (its SDL3: Ubuntu 24.04 has none), the system of tools/linux/Dockerfile.
+#
+# Runs on a release's tag, or by hand (Actions > build > Run workflow): not on every push or pull request, whose checks
+# are made on our own machines.
 name: build
 
 on:
   push:
-  pull_request:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
