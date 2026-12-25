@@ -15,6 +15,12 @@ The pause menu's Options list has a Language page after Graphics: **Text** and *
 Voice offers only the languages it has a disc for: English always, French .. Italian with the European disc, Japanese
 with the Japanese one (the setup's `--data-disc`, below). "Same as Text" with no disc for the text's language speaks English.
 
+**The first start of a new install** takes Text from the system's language when it is one of the five, else English (as rac1-native
+and rac3-native; `Settings::first_start`, `platform::system_language`: `LC_ALL`, `LC_MESSAGES` or `LANG` on Linux and macOS, the user's
+locale on Windows), and writes settings.ini at once. Voice stays "Same as Text". A new install has neither settings.ini nor
+controls.txt, so a player from before who never changed an option keeps English. A test's run (`--frames`, `rac2-boot`) never takes it.
+Checked by `rac2-settings-tests` (Linux).
+
 Kept in settings.ini as `text_language=en|fr|de|es|it` and `voice_language=same|en|fr|de|es|it|ja`. For one run (also
 `rac2-boot`): `RAC2_TEXT_LANGUAGE` and `RAC2_VOICE_LANGUAGE`, the same names; they win over the page.
 
@@ -35,6 +41,41 @@ The game has one language, a byte of the core: **0x1a7bb4** (0 US English, 1 UK 
 - **The voices**: the North American disc has the English only. The European disc (SCES-51607) has the five, the Japanese
   (SCPS-15056) the Japanese in the English places. With the byte at 5 and the North American data alone, Aranos's first
   scene stops at its first line (its Italian place empty).
+
+## Corrected texts
+
+**Corrected Texts: Off / On** (off by default; shown only with the European disc, SCES-51607, as a data disc). The American disc's
+European texts have mistakes that the European disc corrects; with the row on those texts are the European disc's, in the language
+the texts are in. They are read from the player's own disc when they are first needed. The repository holds the numbers of the texts,
+never a text. `corrected_texts=0|1` in settings.ini, `RAC2_CORRECTED_TEXTS=0|1` for one run. rac1-native has the same row.
+
+What is taken (`runtime/kernel/corrected_texts.cpp` `kTaken`), only plain corrections:
+
+- French, German, Spanish and Italian: planets named wrong in coordinates, numbers that are not the English text's, the last game's
+  villain named in place of this one's, a weapon's old name, a sentence missing, ordinals with a sign the font does not have.
+- Italian: texts in Spanish, placeholders, texts cut short or about something else, buttons in words, agreement.
+- Spanish: thirty texts in a row each in another's place, texts in Italian, cut texts, misspellings.
+- German: cut texts, buttons in words. French and English: a few single texts.
+- French: six memory card messages ask for 350 KB where the game needs 475: the American text with its number corrected.
+
+Not taken: the many shorter wordings and moved line breaks, the game's European title and its memory card messages, what the
+European version calls the console's parts, and the mistakes the European disc brings itself (a robot's description that is
+another's, two gadget names swapped, a French text in German). The Japanese disc has no European texts.
+
+How: the game asks its text lookup for a text by its number, where the port has its call for the Options pages' texts already
+(`rc_menu.cpp` `menu_text`); a corrected text is answered from a block of the EE's memory that nothing uses (0xf4000 .. 0x100000).
+The hints in play (the box that is also spoken) read the table themselves, once to measure the box and once to draw it: a call after
+each of the two reads (`tools/recomp/fixes.py` `_corrected_texts`, `rc_menu.cpp` `text_read`), so the game's code is generated
+again. With the row off nothing is read or written. The European disc numbers part of its
+texts again: `kShifts` is the table between the two. A change shows as the game next asks for a text.
+
+The texts are in every level (`LEVELn.WAD`'s gameplay data, its offsets 0x10 .. 0x2c) and all of them in the front end's
+(`G/MISC.WAD`, its fifth part from +8, WAD LZ; the texts' offset at +0x48 of it): eight tables, `{count, size}` and 16 bytes a text
+`{string's offset in the table, id, -1, 0}`. Only the front end's are read here. The American levels do not all have the same text
+for one number (1, 2, 11 and 12 differ from the others), so a correction is by the number, whatever the level's text is.
+
+`rac2-corrected-texts-tests` checks this without game data; `rac2-corrected-texts-check <American disc> <European disc>` says what
+is taken from the real discs, by number, with no text in what it prints.
 
 ## Where the voices are read
 

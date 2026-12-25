@@ -32,13 +32,14 @@ The title has Exit to Desktop, and Mods before it when there are [mods](mods.md)
 | Controls | Controller, Style, Camera, Buttons, Mouse, Feedback |
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset and ambient occlusion |
-| Audio and Language | Music, effects, Mono/Stereo, text, voice, subtitles |
-| Gameplay | Cutscenes, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), Quick Select pause, help text, spoken help, speed |
+| Audio and Language | Music, effects, Mono/Stereo, audio mix, speakers, text, voice, [corrected texts](languages.md#corrected-texts) (off; with the European disc), subtitles |
+| Gameplay | Cutscenes, intro movies, fades, Buy All Ammo, ring count, Pause on Focus Loss (off), the [bug fixes](bug-fixes.md) (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
 strength control. A save with the motors disabled reads Off and the next increase starts at Low.
 Merely visiting the page never writes a setting. The two language choices retain their existing timing.
-Text applies on load. The audio levels and subtitle switch use the game's settings block.
+Text applies on load, and a new install starts it in the system's language ([Languages](languages.md)).
+The audio levels and subtitle switch use the game's settings block.
 
 Style tabs come from `src/host/controls_menu.cpp`. The current order is Modern, Third Person and
 Lock-Strafe. From the default Third Person use L1 for Modern or R1 for Lock-Strafe. Lock-On in Buttons
@@ -89,7 +90,7 @@ No is the initial choice. Use the arrow keys or D-pad to select an answer, Enter
 Escape or Triangle to cancel, or click the answer. Single-action notices keep their original prompts.
 
 For headless tests set `RAC2_GRAPHICS_PAGE=1`, `RAC2_HD_MENUS=1` or `0`, `RAC2_MRP_OUTPUT=1920x1080`, `RAC2_ASPECT=1.777778`,
-and `RAC2_HUD=0` through `3`. Set `RAC2_DUMP_MENU` to an existing directory for card and blocking question images.
+and `RAC2_HUD=0` through `4` (0 4:3, 1 16:9, 2 21:9, 3 Fit Screen, 4 32:9: the numbers of `hud=` in settings.ini). Set `RAC2_DUMP_MENU` to an existing directory for card and blocking question images.
 The cadence follows `RAC2_DUMP_FROM` and `RAC2_DUMP_EVERY`. `RAC2_DUMP_PICTURE` captures GS output, including the extended lists and classic pages. Set both variables to the same directory for the tests. Use `RAC2_POINTER_LOG=1` to trace selected rows and `RAC2_SIM_POINTER`
 for mouse tests. The default keyboard and pad bindings are checked in `rac2-controls-tests`.
 
