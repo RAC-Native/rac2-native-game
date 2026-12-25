@@ -37,6 +37,7 @@
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
 #include <rac/ps2/movie_hw.h>
+#include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
 
