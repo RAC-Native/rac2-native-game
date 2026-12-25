@@ -22,6 +22,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
   and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those
   texts are read from your European disc ([Languages](docs/languages.md#corrected-texts)). As in rac1-native.
+- **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
+  after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
 
 ## 0.2.1
 
