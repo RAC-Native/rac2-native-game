@@ -423,6 +423,8 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_menu_pointer.cpp
     runtime/recomp/rc_vendor.cpp
     runtime/recomp/rc_rings.cpp
+    runtime/recomp/rc_recovered.cpp
+    runtime/recomp/rc_weapon_menu.cpp
     runtime/recomp/rc_bug_fixes.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
@@ -432,8 +434,8 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_port_check.cpp
 )
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats rac::kept PRIVATE rac::ui rac::games rac2_font rac::crash)  # (games: Ratchet & Clank 1's saves, rc_mc.cpp)
-add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
-target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs rac::ps2 rac2_runtime)  # (the runtime again: the movies in rac::ps2 read its disc)
+add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp tests/runtime/weapon_menu_tests.cpp)
+target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac::ui rac2_runtime rac::gs rac::ps2 rac2_runtime)  # (the runtime again: the movies in rac::ps2 read its disc)
 add_executable(rac2-bug-fix-tests tests/runtime/bug_fix_tests.cpp)
 target_link_libraries(rac2-bug-fix-tests PRIVATE rac2_recomp)
 

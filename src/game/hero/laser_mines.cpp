@@ -20,6 +20,7 @@
 
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_menu.h>
+#include <runtime/recomp/rc_menu_content.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <atomic>
@@ -43,7 +44,7 @@ constexpr uint32_t kSaved = 0x001a7398;                                         
 constexpr uint32_t kLast = 0x001a7a04;                                              // in the save: the item in hand before that one
 constexpr uint32_t kAmmo = 0x00139688 + 4 * kItem, kExperience = 0x00139868 + 4 * kItem;  // in the save
 // the item's row in the level's table: whether it is a weapon to be had, its class, the texts of its name, its icon, the most ammo
-constexpr uint32_t kRow = 0xe0, kActive = 0x00, kName = 0x08, kClass = 0x14, kName2 = 0x48, kIcon = 0x3c, kMostAmmo = 0x8e;
+constexpr uint32_t kRow = 0xe0, kActive = 0x00, kPreview = 0x06, kName = 0x08, kClass = 0x14, kName2 = 0x48, kIcon = 0x3c, kMostAmmo = 0x8e;
 constexpr uint32_t kQuestionMark = 60024;
 // a class's sounds: how many, where (from the class), a record each, its loudest volume in it (2048 full)
 constexpr uint32_t kSounds = 0x0d, kSoundsAt = 0x28, kSound = 0x20, kVolume = 0x0c, kFull = 2048, kMineSounds = 4;
@@ -51,6 +52,7 @@ constexpr uint32_t kSounds = 0x0d, kSoundsAt = 0x28, kSound = 0x20, kVolume = 0x
 std::atomic<bool> g_on{false};
 // (the game's thread)
 const char* g_level = nullptr;  // the level the weapon is in, 0 none
+uint16_t g_preview = 0;         // the stream index of the menu's preview, the disc's
 uint32_t g_before = kWrench;    // what he held before it
 uint32_t g_saved = kWrench, g_last_saved = 0, g_ammo_saved = 0, g_experience_saved = 0;  // what the save's words are without it
 bool g_out = false;             // the save's words are without it now
@@ -114,6 +116,21 @@ void in() {
     if (g_hand) wr<uint32_t>(kSaved, kItem);
 }
 
+// A save can also be assembled outside the pause page. Restore only the
+// bytes belonging to this item in the game's copy, before its checksum.
+void save_copy(uint32_t source, uint32_t dest, uint32_t size) {
+    auto field = [&](uint32_t at, uint32_t value) {
+        if (at >= source && size >= 4 && at - source <= size - 4)
+            wr<uint32_t>(dest + (at - source), value);
+    };
+    field(kAmmo, g_ammo_saved);
+    field(kExperience, g_experience_saved);
+    if (rd<uint32_t>(kSaved) == kItem || rd<uint32_t>(kLast) == kItem) field(kLast, g_last_saved);
+    if (rd<uint32_t>(kSaved) == kItem) field(kSaved, g_saved);
+}
+
+uint32_t ammo() { return g_out ? g_ammo : rd<uint32_t>(kAmmo); }
+
 void start(const ImageTable& t, uint32_t row) {
     g_level = t.image;
     g_out = false;
@@ -123,13 +140,16 @@ void start(const ImageTable& t, uint32_t row) {
     if (rd<uint32_t>(kLast) == kItem) wr<uint32_t>(kLast, 0);
     g_saved = rd<uint32_t>(kSaved);
     g_last_saved = rd<uint32_t>(kLast);
+    // No menu preview was authored. Use the same stream sentinel as
+    // an empty cell. Index zero would request an unrelated movie.
+    g_preview = rd<uint16_t>(row + kPreview);
+    wr<uint16_t>(row + kPreview, 0xffff);
     wr<uint16_t>(row + kActive, 1);
     wr<uint32_t>(row + kName, rc::kTextLaserMines);
     wr<uint16_t>(row + kName2, static_cast<uint16_t>(rc::kTextLaserMines));
     wr<uint16_t>(row + kIcon, static_cast<uint16_t>(kQuestionMark));
     wr<uint32_t>(kAmmo, rd<uint16_t>(row + kMostAmmo));
     volumes(t, true);
-    rc::set_quick_extra(kItem);
     if (trace()) std::fprintf(stderr, "[weapon] mines: in %s, row %08x, ammo %u (%u in the save), volumes %u %u %u %u\n", t.image, row,
                               rd<uint32_t>(kAmmo), g_ammo_saved, g_volumes[0], g_volumes[1], g_volumes[2], g_volumes[3]);
 }
@@ -138,6 +158,7 @@ void stop(const ImageTable& t, uint32_t row) {
     out();
     g_out = false;
     rc::set_quick_extra(0);
+    wr<uint16_t>(row + kPreview, g_preview);
     wr<uint16_t>(row + kActive, 0);
     wr<uint32_t>(row + kName, 0);
     wr<uint16_t>(row + kName2, 0);
@@ -151,7 +172,7 @@ void stop(const ImageTable& t, uint32_t row) {
 
 void laser_mines_set(bool on) { g_on.store(on, std::memory_order_relaxed); }
 
-bool laser_mines_here() { return g_level != nullptr; }
+bool laser_mines_here() { return g_level != nullptr && g_on.load(std::memory_order_relaxed); }
 
 void laser_mines_frame(bool runs, bool can_change) {
     const ImageTable* t = image_table();
@@ -166,11 +187,17 @@ void laser_mines_frame(bool runs, bool can_change) {
         g_level = nullptr;
     }
     if (row == 0) return;
-    if (on && g_level == nullptr && runs) start(*t, row);
+    const bool paused = rc::menu_active.load(std::memory_order_relaxed);
+    if (on && g_level == nullptr && (runs || paused))
+        start(*t, row);
     if (g_level == nullptr) return;
+    // A settings change is visible on the next page even if Ratchet has to
+    // finish putting the weapon away after the menu closes.
+    rc::set_quick_extra(on ? kItem : 0, ammo, save_copy);
     if (!runs) {
         bool chosen = false;
-        rc::quick_open(chosen) ? in() : out();  // (the quick select shows the ammo)
+        if (rc::quick_open(chosen)) in();  // the HUD shows live ammo
+        else out();
         return;
     }
     in();

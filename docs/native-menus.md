@@ -7,10 +7,18 @@
 The setting keeps the key `hd_menus`. With it enabled the menu dispatcher has three destinations.
 
 1. `present_list` publishes the main menu, grouped settings and list indexes. The GS consumes only the plate, related pictograms and text. It writes the extended rows, title, counters, scroll marks, help and prompts into that same target. `ListLayout` also supplies pointer targets. Reference pages use the same path and keep the Help cursor at the entry that opened them.
-2. Widgets with their own game layouts keep their packets and input. This includes the pause index, equipment grids, Quick Select, illustrated Help pages, maps, missions, unlockable readers and movies. The original widgets position their own pictures and handle animation, selection and navigation. The pointer uses the same widget coordinates as Classic.
+2. Widgets with their own game layouts keep their packets and input. This includes the pause index, Gadgets and Items, illustrated Help pages, maps, missions, unlockable readers and movies. The original widgets position their own pictures and handle animation, selection and navigation. The pointer uses the same widget coordinates as Classic.
 3. Save, Load, New Game and blocking questions use `CardScreen`. The card routines supply slots, summaries, thumbnails and I/O. Questions run their own loop without a parent update. The observer reads the prompt glyphs and identifies the affirmative button on binary questions. No is initially selected. `CardLayout` supplies the click targets and row geometry.
 
-The GS drains queued packets before the consumer changes. An opening captures the rendered scene once, after its tiled upload and the game's own dimming strips. Cards and blocking questions use that picture directly. Both rendering paths use `MenuPainter` for the panel, labels and button strip. Both use label metrics from slot 2, including horizontal offsets for accent marks. [HD Fonts](../fonts/README.md) supplies the corresponding masks when enabled. See [paused frames](../engine/docs/gs-paused-frames.md). A new opening gets its own generation. Classic and `RAC2_PAUSE_SECTIONS=0` bypass the extended presentation. This change uses the existing per-image hooks.
+The GS drains queued packets before the consumer changes. An opening captures the rendered scene once, after its tiled upload and the game's own dimming strips. Cards and blocking questions use that picture directly. Both rendering paths use `MenuPainter` for the panel, labels and button strip. Both use label metrics from slot 2, including horizontal offsets for accent marks. [HD Fonts](../fonts/README.md) supplies the corresponding masks when enabled. See [paused frames](../engine/docs/gs-paused-frames.md). A new opening gets its own generation. Classic and `RAC2_PAUSE_SECTIONS=0` bypass the extended presentation. The weapon grids have their own per-image bindings.
+
+## Weapon grids
+
+For local development set `RAC_ENGINE_DIR` to the matching engine checkout with `rac/ui/sections.h`. Regenerate the translations after changing the bindings in `tools/recomp/fixes.py`. Builds with the older release pin keep the original grids. In HD Menus the two pages in `rc_weapon_menu.cpp` own the sections, navigation, cell geometry and mouse targets. They call the game's widgets for the art, text, animations, wheel and preview. Classic mode, `RAC2_PAUSE_SECTIONS=0` or an invalid source list leaves the original implementation in charge.
+
+The level supplies both read-only lists. Standard cells can take focus even when unowned. The gap in the hand tools and unused extension cells take no focus. Each enabled extension supplies its own cells and a translated title. With LaserMines available the weapons shrink to 78% and Recovered appears underneath. Down from the last row enters it. Up returns to the previous column. In Quick Select choose a destination with L1/R1, the wheel buttons or scrolling, then use Cross or click the source.
+
+The recovered item covers a slot in the HUD table. Each ring keeps its own choice. Moving or disabling the item reveals the underlying slot. With no explicit placement it uses the first empty slot. On a full ring the next/previous bindings can still reach it. The original question mark also stands in for the missing weapon preview. A successful card write stores the three choices beside `.rings` in `.recovered`. The format is `recovered-v1` and three numbers, zero for automatic placement or 1 through 8 for an explicit slot. The serializer restores the ordinary values for the held weapon, ammo and experience in the copy before the game's checksum. No ownership bit is granted.
 
 ## Native UI resolution
 
@@ -37,7 +45,7 @@ Addresses below identify static page records in level 01 of SCUS-97268 v1.01. Ot
 | Route | Level 01 records in hexadecimal | Presentation and data |
 | --- | --- | --- |
 | Pause | 282f78 | Enabled categories from the pause object, including conditional entries |
-| Weapons | 283990 | Game grid with current upgrade, ammunition and streamed preview |
+| Weapons | 283990 | Section grid with current upgrade, ammunition and streamed preview |
 | Gadgets | 283798 | Hand tools, backpacks and boots, with the missing hand cell excluded |
 | Quick Select | 283ca8 | Weapons, hand tools and eight destinations. L1/R1 move between destinations. L2/R2 change rings when enabled |
 | Items | 287dd8 | Headgear, armour, inventory and four counters with separate symbols |
@@ -62,7 +70,7 @@ The vendor strip uses a separate in-world purchase loop outside this dispatcher.
 
 ## Verification
 
-Build and run `rac2-menu-tests` for synthetic MRP packets without game assets. It checks consumption before focus, classic pass-through, rejection of unrelated preview pixels, prompt glyph extraction, and stale page rejection. Run `rac2-controls-tests` for the controller settings.
+Build and run `rac2-menu-tests` for synthetic MRP packets, section navigation, ring edits and sidecar persistence without game assets. It checks consumption before focus, classic pass-through, rejection of unrelated preview pixels, prompt glyph extraction, and stale page rejection. Run `rac2-controls-tests` for the controller settings.
 
 Run the scripts in [settings](settings.md) with a disposable profile. Use [pad_hd_inventory.txt](../tools/test/pad_hd_inventory.txt) for 10,100 frames, starting at an empty title profile. Set `RAC2_DUMP_FROM=3500`, `RAC2_DUMP_EVERY=100` and direct both picture dumps to the same fresh directory. Then run `python3 tools/test/check_hd_menus.py LOG --inventory --pictures DIRECTORY`.
 
