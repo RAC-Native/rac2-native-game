@@ -94,6 +94,12 @@ export CC=clang CXX=clang++
 From the Game mode: add a non-Steam game whose command is `distrobox enter rac2 -- <path>/build/rac2-native <path>/<your
 image>.iso`.
 
+## If the game crashes
+
+A window says so and gives the path of a report: a text file in the `crash-reports` folder beside your saves. Attach it to an
+[issue](https://github.com/RAC-Native/rac2-native-game/issues) and say what you were doing. It holds the versions, your graphics
+card and driver, the level and where in the code the game stopped; your user name is taken out, and nothing is ever sent.
+
 ## How we use AI
 
 RAC Native is a fan project led by people and built with heavy use of AI coding tools, mainly Claude. AI writes much of the code. We decide what to build, set the direction and playtest the games. The code is public, so you can judge it for yourself.

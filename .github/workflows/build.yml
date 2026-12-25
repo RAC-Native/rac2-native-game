@@ -40,7 +40,9 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-kept-settings-tests build/scratch
 
   linux:
     name: Linux x86-64 (clang, Debian trixie)
@@ -69,7 +71,9 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-kept-settings-tests build/scratch
 
   linux-gcc:
     name: Linux x86-64 (GCC, Debian trixie)
@@ -91,7 +95,9 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-kept-settings-tests build/scratch
 
   linux-arm64:
     name: Linux arm64 (clang, Debian trixie)
@@ -113,7 +119,9 @@ jobs:
         run: |
           build/rac2-runtime-tests
           build/rac2-mmi-tests
+          build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-kept-settings-tests build/scratch
 
   windows:
     # (the build and the tests; the game itself is played on Windows by the playtesters, with the disc: docs/plan.md, M9)
@@ -153,4 +161,6 @@ jobs:
         run: |
           build/rac2-runtime-tests.exe
           build/rac2-mmi-tests.exe
+          build/rac2-rc1-saves-tests.exe build/rc1-saves-scratch
           build/rac2-controls-tests.exe
+          build/rac2-kept-settings-tests.exe build/scratch

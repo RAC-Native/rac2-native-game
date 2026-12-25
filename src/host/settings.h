@@ -52,6 +52,10 @@ struct Settings {
     // reset); 1 Enhanced, the additions as the rows have them. Every addition is applied through it (the *_applied values).
     int graphics = 0;
     int ao_applied() const { return graphics == 0 ? 0 : ao == 3 ? 5 : ao; }  // (the GS core's modes: 3..6 SSAO, SSAO+, HBAO, GTAO)
+    // the sun's shadows (Dynamic Shadows) and rays (Sun Rays), docs/mrp-sun.md: 0 Off, 1 Low, 2 Medium, 3 High. No preset turns them on
+    int sun_shadows = 0, sun_rays = 0;
+    int sun_shadows_applied() const { return graphics == 0 ? 0 : sun_shadows; }
+    int sun_rays_applied() const { return graphics == 0 ? 0 : sun_rays; }
     // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount
     // (Custom) for none
     struct Preset {
@@ -120,6 +124,9 @@ struct Settings {
     int vendor_buy_all = 0;
     // Options > Advanced > Quick Select Rings: 0 the game's one, 1 three
     int quick_rings = 0;
+    // Options > Advanced > Tap Triangle (rac1-native's quick_tap): 0 Off, 1 the last two items, 2 the last three
+    int quick_tap = 0;
+    int quick_tap_slots() const { return quick_tap <= 0 ? 0 : quick_tap + 1; }
     // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
     // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
     // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win
@@ -133,9 +140,13 @@ struct Settings {
     int bugfix_outfit_message = 0;
     int bugfix_camera_shots = 0;
     int bugfix_aranos_wrench = 0;
-    // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
+    // Options > Gameplay > Fireboots (game/hero/fireboots.h): 1 worn
+    int fireboots = 0;
+    // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's free weapons for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
+    // whether they are looked for at all (no row: settings.ini only)
+    int earlier_saves = 1;
     // Options > Language (runtime/kernel/languages.h): the texts' language, kTextLanguages[text_language] (the game's byte:
     // 0 English, 2 French, 3 German, 4 Spanish, 5 Italian), and the voices': 0 the same as the texts, else
     // kVoiceLanguages[voice_language] (6 Japanese: ours). Kept as text_language=en .. / voice_language=same, en ..

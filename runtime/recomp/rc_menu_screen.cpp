@@ -469,8 +469,8 @@ class CardScreen final : public MenuPainter {
 };
 } // namespace
 
-const uint32_t* MenuPicture::get(int w, int h) {
-    if (w <= 0 || h <= 0) return nullptr;
+const uint32_t* MenuPicture::get(int w, int h, float scene_aspect) {
+    if (w <= 0 || h <= 0 || !(scene_aspect > 0)) return nullptr;
     output_aspect.store(float(w) / h, std::memory_order_relaxed);
     std::shared_ptr<const MenuView> view;
     {
@@ -482,16 +482,18 @@ const uint32_t* MenuPicture::get(int w, int h) {
         return nullptr;
     }
     auto frame = view->content ? menu_content_get(view->content) : nullptr;
-    if (last_ != view || width_ != w || height_ != h || content_ != frame) {
+    if (last_ != view || width_ != w || height_ != h || aspect_ != scene_aspect || content_ != frame) {
         auto scene = menu_scene_get(view->scene);
         if (!scene) return nullptr;
-        pixels_.resize(size_t(w) * h);
-        for (int y = 0; y < h; ++y) {
-            const auto* row = scene->pixels.data() + (y * scene->height / h) * scene->width;
-            for (int x = 0; x < w; ++x) {
-                const auto rgb = row[x * scene->width / w];
-                pixels_[size_t(y) * w + x] = 0xff000000 | rgb;
-            }
+        pixels_.assign(size_t(w) * h, 0xff000000);
+        const bool wide = float(w) / h > scene_aspect;
+        const int bw = wide ? std::clamp(int(h * scene_aspect + .5f), 1, w) : w;
+        const int bh = wide ? h : std::clamp(int(w / scene_aspect + .5f), 1, h);
+        const int left = (w - bw) / 2, top = (h - bh) / 2;
+        for (int y = 0; y < bh; ++y) {
+            const auto* row = scene->pixels.data() + (y * scene->height / bh) * scene->width;
+            auto* out = pixels_.data() + size_t(y + top) * w + left;
+            for (int x = 0; x < bw; ++x) out[x] = 0xff000000 | row[x * scene->width / bw];
         }
         CardScreen screen(*view, pixels_.data(), w, h);
         screen.draw(frame.get());
@@ -499,6 +501,7 @@ const uint32_t* MenuPicture::get(int w, int h) {
         last_ = view;
         width_ = w;
         height_ = h;
+        aspect_ = scene_aspect;
     }
     return pixels_.data();
 }

@@ -8,7 +8,8 @@ From a fresh clone and your own disc image to the game, with one command: **`./s
 3. translates the game's code from your disc into C++ (`tools/recomp/recomp.py` into `build/gen/`), with the functions the
    levels repeat written once (`engine/tools/codegen/fold_images.py`: 52 MB of source for 719);
 4. builds the game (`build/rac2-native`);
-5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`);
+5. writes the new renderer's assets from your disc (`build/rac2-extract <image> export assets/generated/mrp`), then prepares the
+   [mods](mods.md) in `mods/`, if there are any (one that fails does not stop the setup);
 6. offers to start the game.
 
 It can be run again at any time (after a `git pull`, say): the build only recompiles what changed, and the code is
@@ -67,6 +68,7 @@ job per core, but no more than one per GB of free memory (the generated code's l
 | `--force` | translate the game's code again, even if it is up to date |
 | `-j N` | parallel jobs (the recompiler and the build) |
 | `--no-build` | skip the build |
+| `--mods` | only prepare the mods in `mods/` for the game already built ([Mods](mods.md)) |
 | `--play` / `--no-play` | start the game at the end without asking / do not offer to |
 | `--check` | change nothing: print what a setup would redo now; exit status 10 when that is something |
 | `--update` | update to the latest version, then set it up (below) |
@@ -165,14 +167,32 @@ Releases before the engine's memory card kept the saves in the game folder's `sa
 to the card (when the card has no `BASCUS-97268RATCHET` yet) and leaves the old folder as it was. `RAC2_SAVE_DIR`
 (the card is then `$RAC2_SAVE_DIR/mc0`) or `RAC2_MEMCARD_DIR` (the card itself) choose another place.
 
+## Your PS2 saves
+
+The saves of the PS2 game go to and from the port with three commands. `<card>` is a memory card image (`.ps2`), one of PCSX2's
+folder memory cards, or a plain folder with the `BASCUS-97268RATCHET` folder in it. Close the game and the emulator first.
+
+```bash
+./build/rac2-native --save-list <card>      # what is on it
+./build/rac2-native --save-import <card>    # its saves to the port
+./build/rac2-native --save-export <card>    # the port's saves to it (a .ps2 file that does not exist is made)
+```
+
+The game's save folder moves whole, with every slot in it. One already there is replaced only with `--force`, and the old one
+is kept (`memcard-backup` beside the port's `memcard`). Only the North American disc's saves are imported; the other
+regions' are listed. The commands are the engine's ([engine/docs/ps2-card.md](../engine/docs/ps2-card.md)).
+
 ## Ratchet & Clank 1's saves
 
-Going Commando rewards a Ratchet & Clank save on the memory card (the Megacorp discount). The game finds
-rac1-native's saves by itself in rac1-native's own place (`~/.local/share/rac1-native/memcard`,
+Going Commando looks for Ratchet & Clank saves when the special vendor's window opens (the second vendor of level 4), and gives the
+Bomb Glove, the Walloper, the Decoy Glove, the Visibomb Gun and the Tesla Claw at no cost, each one that a save of it owns (any slot,
+American, European or Japanese disc); without one they are sold at their full price. It does not remember the saves: they must still be
+there when the weapon is taken. The game finds rac1-native's saves by itself in rac1-native's own place (`~/.local/share/rac1-native/memcard`,
 `%APPDATA%\rac1-native\memcard` on Windows, or `$RAC1_MEMCARD_DIR`). Saves kept elsewhere (an older
 rac1-native's `saves` folder, a copy of a PS2 card's `BASCUS-97199RATCHET` folder) are given with a line in
 `settings.ini`: `rc1_saves=<the folder>` (the folder holding `BASCUS-97199RATCHET`, or the game folder holding
-`saves`; `RAC2_RC1_SAVES` does the same for one run). They are only read, never written.
+`saves`; `RAC2_RC1_SAVES` does the same for one run). They are only read, never written; a damaged one is passed over.
+`earlier_saves=0` in the same file turns the search off.
 
 ## By hand
 

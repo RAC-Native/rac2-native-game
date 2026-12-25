@@ -241,6 +241,31 @@ int main() {
         CHECK((compute(bindings_from_text(bindings_to_text(c)), notch).held & control_info(PadControl::kR2).bit) != 0);
     }
 
+    // --- a stick on the keyboard: its four directions bound together, or none of them when it is cancelled part way ---
+    {
+        int stick = 0;
+        while (remap_row(stick).count != 4) ++stick;
+        const int keys[] = {SDL_SCANCODE_Z, SDL_SCANCODE_Z, SDL_SCANCODE_SPACE, SDL_SCANCODE_X};  // (the same key twice: it changes place)
+        const HostState idle;
+        for (const int pressed : {0, 1, 3, 4}) {
+            Bindings b = default_bindings(), want = b;
+            for (int k = 0; k < 4 && pressed == 4; ++k)
+                rebind(want, remap_row(stick).controls[k], Device::kKeyboardMouse, {InputKind::kKey, keys[k], 1}, nullptr);
+            Remapper r;
+            r.begin(stick, Device::kKeyboardMouse);
+            r.frame(b, idle, 16.0);
+            for (int k = 0; k < pressed; ++k) {
+                HostState s;
+                s.keys[static_cast<size_t>(keys[k])] = true;
+                r.frame(b, s, 16.0);
+                r.frame(b, idle, 16.0);
+            }
+            if (pressed < 4) r.frame(b, idle, Remapper::kTimeoutMs + 1.0);
+            CHECK(r.take_result(nullptr) == (pressed < 4 ? Remapper::Result::kCancelled : Remapper::Result::kDone));
+            CHECK(bindings_to_text(b) == bindings_to_text(want));
+        }
+    }
+
     // --- the PC's actions: the wheel's by default, also with a file from before them, unless it had given the wheel to something ---
     {
         HostState down, up;

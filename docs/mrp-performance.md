@@ -2249,6 +2249,7 @@ levels visited. Sizes marked (e) are worked out from the code, not measured.
 | the world's assets (`world_assets.cpp` `g_loaded`) | a level's classes | 4 levels |
 | the mobys' assets (`moby_native.cpp` `g_loaded`) | every file's, 32 MB | constant, on purpose (`RAC2_MRP_MOBYS_KEEP`) |
 | the records, class packets, decoded parts by address (`g_records`, `g_classes`, `g_by_addr`, `g_ram_decoded`, `g_class_data`) | | 8,192, 65,536, 65,536, 4,096 entries, 32 MB: emptied when full |
+| the moby chunks' templates by VU1's memory (`vu1_moby.cpp` `chunk_template`) | one for each place a chunk's textures were loaded at, 24 KB each: 239 MB on Endako five minutes into a run, the camera turning (measured, 2026-12-25) | now without the packets nothing reads again, some 3 KB each (e); at 16,384 the half used the longest ago goes, where all of them did |
 | the templates (`tie_mrp.cpp` `g_templates`), their keys (`g_known` and the game thread's copy, `world_direct.cpp`, `moby_direct.cpp`) | the ring's: about 1 MB a 1,000 frames | now those drawn in the last 3,600 frames ("The templates let go", below) |
 | the templates' geometry (`g_geos`; gs_core's `tie_refs_`) | some 1,200 a level, 10 to 20 MB (e) | **none**: grows with the levels visited |
 | the blocks of the textures' GPU memory (`vk_gs_device.cpp` `sub_blocks_`) | 32 MB each, used again by size class | the most a level needed |

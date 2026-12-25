@@ -23,6 +23,7 @@
 
 #include <rac/control/menu.h>
 #include <rac/control/style.h>
+#include <rac/kept/kept.h>
 #include <runtime/recomp/rc_menu.h>
 
 #if __has_include(<rac/pad/choose.h>)  // (the engine's gamepad choice, engine docs/pad-choose.md; older engines: every pad)
@@ -45,6 +46,11 @@ public:
     // the file saved on a change. True while the game's pad is to be held idle (a rebinding).
     bool frame(const controls::HostState& s, double dt_ms, controls::PadStyle style);
     rac::control::Style control_style() const { return styles_.get(1).style; }
+    const rac::control::Settings& control_settings() const { return styles_.get(1); }
+    // (host thread) the settings kept with each save (host/kept_settings.h): told the player's changes of the style, and what is
+    // general is what the file holds; a save's style put in place (the file left)
+    void keep_with(rac::kept::Kept* kept) { kept_ = kept; }
+    void put_control(const rac::control::Settings& s);
     const controls::Bindings& bindings() const { return bindings_; }
     // (host thread) whether a DualSense plays (the Adaptive Triggers row)
     void set_dualsense(bool on) { dualsense_ = on; }
@@ -85,6 +91,7 @@ private:
     rac::control::Profiles styles_;  // (host thread)
     std::string styles_path_;
     uint64_t styles_saved_ = 0;
+    rac::kept::Kept* kept_ = nullptr;
     bool dualsense_ = false;  // (host thread)
 #if RAC2_PAD_CHOOSE
     rac::pad::Chooser chooser_;  // (host thread)
