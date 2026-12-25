@@ -9,6 +9,7 @@
 #include "render/gs/gs_core.h"
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
+#include "render/vk/vk_look.h"
 #include "render/vk/vk_renderer.h"
 
 #include <rac/gs_gpu/gs_hooks.h>
@@ -390,6 +391,17 @@ int main(int argc, char** argv) {
         check(apart(t.run(above, 3, 0, true, "none_casts"), off) == 0, "no level that frame and no draws: no shadows");
         t.forget = false;
         check(t.run(above, 3, 0, true, "drawn_again").px == drawn.px, "without a level, the game's draws as before");
+    }
+    // which maps a frame draws: the farthest one frame in four, never with the middle one
+    {
+        int drawn[3] = {}, most = 0;
+        for (std::uint32_t f = 0; f < 8; ++f) {
+            int n = 0;
+            for (int k = 0; k < 3; ++k)
+                if (rac2::render::VkLook::turn_of(k, f)) ++drawn[k], ++n;
+            most = std::max(most, n);
+        }
+        check(drawn[0] == 8 && drawn[1] == 4 && drawn[2] == 2 && most == 2, "the far maps' turns");
     }
     // what of a map's casters is left out before it is drawn: the eye at 0 looking along y, the sun high on the right
     {

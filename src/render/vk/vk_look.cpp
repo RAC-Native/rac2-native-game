@@ -386,9 +386,9 @@ bool VkLook::prepare(VkCommandBuffer cmd, int slot, const GsShadows& s, std::uin
     const GsLookView& v = s.view;
     static const bool every = std::getenv("RAC2_SUN_EVERY_MAP") != nullptr;  // (testing: no map left out)
     const bool kept = held_ok_ && !every && starts_ - held_at_ <= 2 * kGsSlots;  // (not after a while without shadows)
-    turn_ = turn_ == 1 ? 2 : 1;
+    ++turn_;
     for (int k = 0; k < look::kCascades; ++k) {
-        due_[static_cast<std::size_t>(k)] = k == 0 || k == turn_ || !kept || !still_holds(held_[static_cast<std::size_t>(k)], s.at[k]);
+        due_[static_cast<std::size_t>(k)] = turn_of(k, turn_) || !kept || !still_holds(held_[static_cast<std::size_t>(k)], s.at[k]);
         if (due(k)) held_[static_cast<std::size_t>(k)] = s.at[k];
     }
     held_ok_ = true, held_at_ = starts_;

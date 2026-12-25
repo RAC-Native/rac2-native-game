@@ -38,9 +38,10 @@ casters, the passes on its device.
   forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
   the frame's draws cast, as before. The MRP's clip space holds the world (a point's depth is a scale over its distance), so the same vertex shaders run
   as they are and one matrix takes their position to the sun's map (`shaders/mrp_cast.glsl`). A cutout texture casts its shape.
-- Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side. The near one is drawn every frame, the two others in turn, one a
-  frame (`VkLook::due`): the one left out is read by the box it was drawn for, a frame old. All three after a cut, or when the view turns
-  faster than a box allows (a twentieth of its side in a frame).
+- Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side. The near one is drawn every frame, the
+  middle one every second, the farthest every fourth (`VkLook::turn_of`): one left out is read by the box it was drawn for, up to three
+  frames old, so what moves far away has a shadow that follows in steps. All three after a cut; one alone, before its turn, when the view
+  has left its box by a twentieth of its side.
 - The level is read when the first shadows are drawn, then at each level's start: the log says how long it took (`[sun] level.. casts`).
 - `shaders/mrp_sun_shade.frag` multiplies the target by what the sun's absence leaves of each pixel, less where the fog hides it, and
   less where what hides the sun is far above: the whole shade up to 15 units, a quarter of it from 60. The game's colours were made for a
