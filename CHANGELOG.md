@@ -10,6 +10,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   shortcuts' menu, takes you back to the planet you came from, as on the European and Japanese discs; the American one always
   goes to Boldan. The first of the original game's own bugs with a switch ([Bug fixes](docs/bug-fixes.md)). The setup generates
   the game's code again.
+- **Bug fixes: Sinking Objects** (Options > Gameplay, Off by default). Things that float up and down on six planets no longer
+  sink slowly while you stay there, as on the later discs.
 
 ## 0.2.1
 

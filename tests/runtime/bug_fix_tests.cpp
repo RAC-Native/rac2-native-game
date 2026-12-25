@@ -4,6 +4,9 @@
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
 
+#include <bit>
+#include <cfenv>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -24,6 +27,8 @@ void check(bool ok, const char* what) {
         ++failed;
     }
 }
+float rdf(uint32_t a) { return std::bit_cast<float>(rd<uint32_t>(a)); }
+void wrf(uint32_t a, float v) { wr<uint32_t>(a, std::bit_cast<uint32_t>(v)); }
 // the shortcuts' menu goes to `to` from `from`
 void shortcut(int from, int to) {
     Ctx c{};
@@ -49,6 +54,26 @@ int unlock(int level, int owned) {
     c.set32(2, owned);
     fix_museum_unlock(c);
     return static_cast<int>(W(c, 2));
+}
+// a floating object's height after `n` updates of the game's sum (its floats rounded towards zero, as the PS2's)
+float floating(int n) {
+    constexpr uint32_t kObject = 0x00500000, kData = 0x00500100;
+    wrf(kObject + 0x18, 57.3f);
+    wrf(kData + 0x24, 0.0f);
+    Ctx c{};
+    c.set32(4, static_cast<int32_t>(kObject));
+    for (int i = 0; i < n; ++i) {
+        fix_sinking(c, kData + 0x24);
+        const float next = std::sin(static_cast<float>(i) * 0.03f) * 0.4f;
+        std::fesetround(FE_TOWARDZERO);
+        volatile float z = rdf(kObject + 0x18);
+        z = z - rdf(kData + 0x24);
+        z = z + next;
+        std::fesetround(FE_TONEAREST);
+        wrf(kObject + 0x18, z);
+        wrf(kData + 0x24, next);
+    }
+    return rdf(kObject + 0x18) - rdf(kData + 0x24);
 }
 }  // namespace
 
@@ -93,6 +118,23 @@ int main() {
     shortcut(9, 23);
     check(rd<uint32_t>(kArrival) == 7, "another shortcut's arrival changed");
     check(unlock(0, 1) == 0 && unlock(1, 1) == 1 && unlock(1, 0) == 0, "the shortcut's test");
+
+    constexpr int kTenMinutes = 60 * 600;
+    set_bug_fix(kFixSinking, false);
+    const float sunk = floating(kTenMinutes);
+    check(sunk < 57.3f - 0.05f, "the original's sum does not sink here: the test shows nothing");
+    set_bug_fix(kFixSinking, true);
+    const float kept = floating(kTenMinutes);
+    check(std::fabs(kept - 57.3f) < 0.001f, "a floating object still sinks");
+    std::printf("floating at 57.3, after 10 minutes: %.3f, fixed %.3f\n", sunk, kept);
+    {  // moved by something else: it stays where it was put
+        wrf(0x00500018, 80.0f);
+        Ctx c{};
+        c.set32(4, 0x00500000);
+        wrf(0x00500124, 0.25f);
+        fix_sinking(c, 0x00500124);
+        check(rdf(0x00500018) == 80.0f, "a moved object was put back");
+    }
     if (!failed) std::puts("Bug fix tests passed");
     return failed != 0;
 }

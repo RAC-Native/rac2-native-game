@@ -5,12 +5,18 @@
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
 
+#include <bit>
+#include <cmath>
+#include <unordered_map>
+
 namespace rac2::rc {
 
 namespace {
 constexpr rac::settings::BugFix kFixes[] = {
     {kFixMuseumExit, "bugfix_museum_exit", "Museum Exit",
      "Leaving the Insomniac Museum takes you back to the planet you came from (the original always goes to Boldan)."},
+    {kFixSinking, "bugfix_sinking", "Sinking Objects",
+     "Things that float up and down keep their height (in the original they sink, slowly, for as long as you stay)."},
 };
 rac::settings::BugFixes g_fixes(kFixes, "RAC2_BUG_FIXES");
 
@@ -19,6 +25,8 @@ constexpr uint32_t kArrival = 0x001a7904;  // how the level about to load is arr
 constexpr uint32_t kLevel = 0x001a79f0;
 constexpr int32_t kBoldan = 13, kMuseum = 21;
 
+float rdf(uint32_t a) { return std::bit_cast<float>(rd<uint32_t>(a)); }
+void wrf(uint32_t a, float v) { wr<uint32_t>(a, std::bit_cast<uint32_t>(v)); }
 int32_t get(uint32_t a) { return static_cast<int32_t>(rd<uint32_t>(a)); }
 
 // (the game's thread) the Museum's exit: the level the shortcut was taken from, and whether the Museum was entered by it
@@ -59,6 +67,25 @@ void fix_museum_exit(Ctx& c) {
 // the test that gives the shortcut (v0: every weapon and mod owned)
 void fix_museum_unlock(Ctx& c) {
     if (g_fixes.on(kFixMuseumExit) && get(kLevel) <= 0) c.set32(2, 0);
+}
+
+// ---- 2: the floating things that sink ----
+// Two classes (2503, 3174) float by a sine: each update takes the last offset off the height and adds the new one. The PS2's
+// floats round towards zero, so a little is lost each time and the object goes down: by the numbers up to 6 units in half an hour
+// (Grelbin). The later discs keep the height it started at. Here it is kept on the host's side, and the height given back to the
+// game without the loss before its own sum.
+
+// the sum is about to run on the object a0 (its height at +0x18; the last offset at `offset_at`)
+void fix_sinking(Ctx& c, uint32_t offset_at) {
+    if (!g_fixes.on(kFixSinking)) return;
+    static std::unordered_map<uint32_t, float> base;  // (the game's thread) an object's height without the offset
+    const uint32_t at = W(c, 4) + 0x18;
+    const float z = rdf(at), offset = rdf(offset_at), now = z - offset;
+    if (!std::isfinite(now)) return;
+    // (what is lost in one update is far smaller: more than this is another object there, or one that was moved)
+    const auto [it, added] = base.try_emplace(W(c, 4), now);
+    if (!added && std::fabs(it->second - now) > 0.01f) it->second = now;
+    if (const float kept = it->second + offset; kept != z) wrf(at, kept);
 }
 
 }  // namespace rac2::rc

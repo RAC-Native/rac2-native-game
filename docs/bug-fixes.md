@@ -7,6 +7,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | Number | Row | What the original does | With the fix |
 | --- | --- | --- | --- |
 | 1 | Fix: Museum Exit | The shortcuts' menu opens the Insomniac Museum from any planet, but its exit always leads to Boldan: from an early planet that skips much of the game. | The exit brings you back to the planet you came from. As on the later discs, the shortcut is there from Oozla on, not on Aranos. |
+| 2 | Fix: Sinking Objects | Some things that float up and down (on Maktar, Siberius, Tabora, Gorn, Damosel and Grelbin) sink a little with every update: by the numbers, up to 6 units in half an hour on one planet. | They keep the height they started at. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -18,6 +19,24 @@ There the shortcut also says that it was used and keeps the level it was used in
 fix does the same: the four hooks of `tools/recomp/fixes.py` `_bug_fixes` and `runtime/recomp/rc_bug_fixes.cpp`, which keeps on
 the host's side the two values the American disc has no words for. As on those discs, dying or loading a save in the Museum
 loses the way back: the exit then leads to Boldan. So does entering it from Boldan, where its real entrance is.
+
+## 2. Sinking Objects
+
+Classes 2503 and 3174 float by a sine: each update takes the last offset off the height and adds the new one. The PS2 rounds its
+floats towards zero, so what is taken off and what is added are not quite the same and the object goes down. The port rounds as
+the PS2 does, so it has this too. The European and Japanese discs keep the starting height and add the offset to it. The fix keeps
+it on the host's side (`fix_sinking`) and gives the height back without the loss before the game's own sum; an object that is moved
+by something else keeps its new place.
+
+## Left alone
+
+Differences between the discs that are not here on purpose:
+
+- The later discs lock Start, the map and the quick select during the Charge Boots' dash. Players use what the first disc allows.
+- Tabora and Smolg, class 3098: an action tied to one exact frame of an animation. At 60 Hz that frame is always reached; only the
+  European disc's 50 Hz steps over it.
+- Oozla, class 2849: the things around a dead creature come back up at once instead of after about 10 seconds.
+- Maktar and Joba, class 3276: a counter kept per enemy is cleared when its target is gone. No effect found that a player sees.
 
 ## Adding one
 

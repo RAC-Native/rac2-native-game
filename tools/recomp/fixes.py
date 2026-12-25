@@ -915,6 +915,10 @@ _MUSEUM_UNLOCK = (~0x8F82, 0x10400003, 0x24020001, ~0x3C01, ~0xA022, 0x03E00008,
 _TELEPORT_GO = (0x14400002, 0x2404000D, 0x24040015, -1, 0x24050001)  # bnez v0; li a0,13; li a0,21; jal; li a1,1
 _TELEPORT_READY = (0x460F03C2, 0x10000004, 0xDFB00010, 0x24020001, 0xA2620020, 0xDFB00010, 0xDFB10018)  # ...; li v0,1; sb v0,0x20(s3)
 
+# The floating things that sink (kFixSinking): classes 2503 and 3174, their update's call of the function that takes the last
+# offset (s1 + 0x24) off the object's height and adds the new one: a call before that `jal`, once or twice in some levels.
+_FLOAT = (0xC62C0030, 0x26250020, 0x460D0342, 0x3C01BF80, 0x44817000, -1, 0x26260024)  # lwc1 f12,0x30(s1); ...; jal; a2 = s1+0x24
+
 
 def _bug_fixes(image, seg_words, log):
     def find(pat, call_at=None):
@@ -933,6 +937,11 @@ def _bug_fixes(image, seg_words, log):
         hook(entry[0] + 5 * 4, "rc::fix_museum_shortcut(c);")
         hook(unlock[0] + 1 * 4, "rc::fix_museum_unlock(c);")
         log("bug fixes: the Museum's shortcut at %08x, its test at %08x" % (entry[0], unlock[0]))
+    floats = find(_FLOAT, 5)
+    for a in floats:
+        hook(a + 5 * 4, "rc::fix_sinking(c, rc::W(c, 17) + 0x24);")
+    if floats:
+        log("bug fixes: the floating things' height at %s" % " ".join("%08x" % a for a in floats))
     if go:
         hook(go[0] + 3 * 4, "rc::fix_museum_exit(c);")
         hook(ready[0] + 3 * 4, "rc::fix_museum_arrival(rc::W(c, 19));")
