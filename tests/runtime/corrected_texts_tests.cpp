@@ -75,8 +75,8 @@ int main() {
     }
     check(corrections(kLangEn, us, pal).size() == 7, "English takes seven");
     check(corrections(kLangEs, us, pal).count(12510) == 1 && corrections(kLangDe, us, pal).count(12510) == 0, "a language's own");
-    check(corrections(kLangEs, us, pal).count(11753) == 0, "Spanish's card message is right");
-    check(corrections(kLangIt, us, {}).size() == 1 && corrections(kLangIt, {}, pal).empty(), "a text one disc lacks");
+    check(corrections(kLangIt, us, pal).count(11753) == 0 && corrections(kLangFr, us, pal).count(11753) == 1, "the card's messages: French only");
+    check(corrections(kLangFr, us, {}).size() == 1 && corrections(kLangIt, {}, pal).empty(), "a text one disc lacks");
     check(corrections(kLangJa, us, pal).empty(), "no Japanese");
     check(!corrected_texts_available() && corrected_text(2475) == 0, "without the discs nothing is answered");
     if (!failed) std::printf("Corrected texts tests passed (%zu texts in five languages)\n", all);

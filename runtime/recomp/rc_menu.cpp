@@ -475,6 +475,10 @@ void menu_set_pages(const MenuPage* const* pages, int n) {
 
 uint32_t menu_string(const std::string& text) { return put(kSlotPage, text); }
 
+void text_read(Ctx& c, int to) {
+    if (const uint32_t corrected = corrected_text(r32(arg(c, 2) + 4)); corrected != 0) c.set32(to, static_cast<int32_t>(corrected));
+}
+
 bool menu_text(Ctx& c) {
     const uint32_t id = arg(c, 4);
     if (const uint32_t corrected = corrected_text(id); corrected != 0) {  // (Corrected Texts)

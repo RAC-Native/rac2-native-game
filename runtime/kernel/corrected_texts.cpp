@@ -58,9 +58,9 @@ constexpr Take kTaken[] = {
     // French
     {11810, 11810, F}, {11881, 11881, F}, {12401, 12401, F},
 };
-// The memory card's messages that ask for 350 KB where the game needs 475: the American string with its number corrected (the European
+// French: the memory card's messages that ask for 350 KB where the game needs 475: the American string with its number corrected (the European
 // ones name that game's title too)
-constexpr Take kCardSize[] = {{11753, 11754, F | G | I}, {11756, 11759, F | G | I}};
+constexpr Take kCardSize[] = {{11753, 11754, F}, {11756, 11759, F}};
 
 // ---- the European disc's numbers ----
 // It numbers part of its texts again: American ids `first` .. `last`, and what to add. A text alone (first) before the run it is in.

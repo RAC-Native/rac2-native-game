@@ -3,8 +3,8 @@
 // The strings are read from the player's own European disc (a data disc: languages.h); nothing of them is in this repository, which
 // only knows the numbers of the texts to take (corrected_texts.cpp's lists; docs/languages.md says what they correct).
 //
-// The game is not changed: its text lookup is asked first (rc_menu.cpp menu_text, a call that was there already), and for a
-// corrected text it answers with a string in a block of the EE's memory that nothing uses. With the row off, or without the disc,
+// The game's text lookup asks the host first (rc_menu.cpp menu_text), and for a corrected text the answer is a string in a block of
+// the EE's memory that nothing uses; the hints in play, which read the table themselves, ask too (text_read). With the row off, or without the disc,
 // nothing is read, written or answered.
 #pragma once
 

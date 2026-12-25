@@ -50,8 +50,7 @@ What is taken (`runtime/kernel/corrected_texts.cpp` `kTaken`), only plain correc
 - Italian: texts in Spanish, placeholders, texts cut short or about something else, buttons in words, agreement.
 - Spanish: thirty texts in a row each in another's place, texts in Italian, cut texts, misspellings.
 - German: cut texts, buttons in words. French and English: a few single texts.
-- Six memory card messages in French, German and Italian ask for 350 KB where the game needs 475: the American text with its
-  number corrected.
+- French: six memory card messages ask for 350 KB where the game needs 475: the American text with its number corrected.
 
 Not taken: the many shorter wordings and moved line breaks, the game's European title and its memory card messages, what the
 European version calls the console's parts, and the mistakes the European disc brings itself (a robot's description that is
@@ -59,7 +58,9 @@ another's, two gadget names swapped, a French text in German). The Japanese disc
 
 How: the game asks its text lookup for a text by its number, where the port has its call for the Options pages' texts already
 (`rc_menu.cpp` `menu_text`); a corrected text is answered from a block of the EE's memory that nothing uses (0xf4000 .. 0x100000).
-The game's code is not generated again, and with the row off nothing is read or written. The European disc numbers part of its
+The hints in play (the box that is also spoken) read the table themselves, once to measure the box and once to draw it: a call after
+each of the two reads (`tools/recomp/fixes.py` `_corrected_texts`, `rc_menu.cpp` `text_read`), so the game's code is generated
+again. With the row off nothing is read or written. The European disc numbers part of its
 texts again: `kShifts` is the table between the two. A change shows as the game next asks for a text.
 
 The texts are in every level (`LEVELn.WAD`'s gameplay data, its offsets 0x10 .. 0x2c) and all of them in the front end's

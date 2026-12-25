@@ -208,6 +208,7 @@ void d2_rect_in(Ctx& c, uint32_t cursor);
 void d2_rect_out(Ctx& c, uint32_t cursor);
 // (fixes.py _options_menu, rc_menu.cpp) Options > Graphics: the text lookup (true: answered, v0 set), the list widget's
 // set-lists and update, the Camera widget's update and draw (true: our page's, done)
+void text_read(Ctx& c, int to);  // (fixes.py _corrected_texts) a hint's string read from the table, its entry at v0, into register `to`
 bool menu_text(Ctx& c);
 void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables);
 void menu_list_update(Ctx& c);
