@@ -286,6 +286,13 @@ int main() {
         m.vsync("level01", 0);
         m.vsync("front", 0);
         check(m.own("front"), "Back to the title: its movies are its own again");
+        // (after Quit Game the front end is the other image, "front2")
+        m.vsync("level01", kPadCross);
+        m.vsync("front2", kPadCross);
+        m.vsync("front2", 0);
+        check(m.own("front2"), "Quit Game: the title's movies play");
+        m.vsync("front2", kPadCross);
+        check(!m.own("front2"), "New Game's movie skipped after Quit Game");
     }
     {  // Save, Load and the messages: the scene in the shape of the game's picture, black bars around it
         MenuView page;
