@@ -374,6 +374,9 @@ target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats
 add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
 target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
 
+add_executable(rac2-rc1-saves-tests tests/runtime/rc1_saves_tests.cpp)  # (Ratchet & Clank 1's saves on the card)
+target_link_libraries(rac2-rc1-saves-tests PRIVATE rac2_recomp)
+
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)
 target_compile_options(rac2-mmi-tests PRIVATE -O1)  # (the generated code's)
