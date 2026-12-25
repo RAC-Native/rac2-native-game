@@ -10,6 +10,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | 2 | Fix: Sinking Objects | Some things that float up and down (on Maktar, Siberius, Tabora, Gorn, Damosel and Grelbin) sink a little with every update: by the numbers, up to 6 units in half an hour on one planet. | They keep the height they started at. |
 | 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
 | 4 | Fix: Camera Shots | While the camera shows another place for a time (on Oozla, Damosel, Grelbin and Yeedil), a hit or a fall can move Ratchet out of sight. | He stays still until the shot ends. |
+| 5 | Fix: Aranos Wrench | In Challenge Mode Aranos never gives the last OmniWrench. | It is there and Ratchet gets it. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -42,6 +43,16 @@ An object (class 737: 3 on level 1, 3 on 18, 6 on 19, 2 on 20) shows another pla
 the shot starts; the later ones at every frame of it. The fix (`fix_camera_shot`) calls the level's own function for his state, as they
 do, with two differences: only when he is not stopped already, because the call starts his idle animation again, and never when he has
 no nanotech left, so that it cannot undo a death.
+
+## 5. Aranos Wrench
+
+The wrench has five levels. Tabora gives the second OmniWrench and Aranos the third (levels 1 and 2); Challenge Mode starts from level
+3, and there they are to give levels 4 and 5. Aranos's object (class 0xc30, level 14) hands over the right one, but shows itself and
+gives it only when the wrench is below level 2, which in Challenge Mode it never is. The European and Japanese discs compare with
+the level it gives, and so does Tabora's object on every disc. The fix (`fix_aranos_wrench`, before the two comparisons) does the same.
+Level 5 is complete on the American disc: its damage (18 and 24, against 12 and 20 for level 4), its look (the 12000's) and its
+message are there. A save with it loads on any disc. Switched on while you are on Aranos, the wrench can be
+taken but is seen only once the planet is loaded again.
 
 ## Left alone
 

@@ -172,6 +172,19 @@ int main() {
     check(shot(0x20, 4) == 0x6f && calls == 1, "a hero hit during the shot is not stopped again");
     check(shot(0x6f, 4) == 0x6f && calls == 1, "a stopped hero was stopped again");
     check(shot(0x20, 0) == 0x20 && calls == 1, "a death was undone");
+    // the wrench's test on Aranos: `slti v0,v0,2` after the call
+    const auto wrench = [](int level, uint8_t challenge) {
+        Ctx c{};
+        wr<uint8_t>(0x001a7a0a, challenge);
+        c.set32(2, level);
+        fix_aranos_wrench(c);
+        return static_cast<int32_t>(W(c, 2)) < 2;
+    };
+    set_bug_fix(kFixAranosWrench, false);
+    check(wrench(1, 0) && !wrench(2, 0) && !wrench(3, 1) && !wrench(4, 1), "off: the wrench's test changed");
+    set_bug_fix(kFixAranosWrench, true);
+    check(wrench(0, 0) && wrench(1, 0) && !wrench(2, 0) && !wrench(4, 0), "the first game's wrench changed");
+    check(wrench(3, 1) && wrench(4, 1) && !wrench(5, 1), "the wrench in Challenge Mode");
     if (!failed) std::puts("Bug fix tests passed");
     return failed != 0;
 }

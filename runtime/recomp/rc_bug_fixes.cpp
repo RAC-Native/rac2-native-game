@@ -21,6 +21,8 @@ constexpr rac::settings::BugFix kFixes[] = {
      "The message that you unlocked a new outfit is shown once (the original shows it again with every skill point)."},
     {kFixCameraShots, "bugfix_camera_shots", "Camera Shots",
      "Ratchet stays still while the camera shows another place (in the original a hit or a fall can move him meanwhile)."},
+    {kFixAranosWrench, "bugfix_aranos_wrench", "Aranos Wrench",
+     "In Challenge Mode Aranos gives the last OmniWrench (in the original it is never handed over)."},
 };
 rac::settings::BugFixes g_fixes(kFixes, "RAC2_BUG_FIXES");
 
@@ -120,6 +122,19 @@ void fix_camera_shot(Ctx& c, uint32_t set_state) {
     sub.set32(4, kStopped);
     sub.set32(5, 1);
     call(sub, set_state);
+}
+
+// ---- 5: the OmniWrench of Aranos in Challenge Mode ----
+// The wrench has five levels: Tabora gives the second OmniWrench and Aranos the third, and in Challenge Mode, which starts with
+// what one has, again a better one each. The object on Aranos asks whether the wrench is below the level it gives (1) and gives 2,
+// or 4 in Challenge Mode: but it always asks for the first game's level, so in Challenge Mode it never gives anything. The later
+// discs ask for the level it gives; Tabora's object does so on every disc.
+
+// the test, `slti v0,v0,2`, is about to run on the wrench's level (v0): in Challenge Mode a level below the one given passes it
+void fix_aranos_wrench(Ctx& c) {
+    constexpr uint32_t kChallenge = 0x001a7a0a;
+    if (!g_fixes.on(kFixAranosWrench) || rd<uint8_t>(kChallenge) == 0) return;
+    if (const int32_t level = static_cast<int32_t>(W(c, 2)); level >= 2 && level < 5) c.set32(2, 1);
 }
 
 }  // namespace rac2::rc

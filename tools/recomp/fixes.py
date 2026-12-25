@@ -928,6 +928,10 @@ _OUTFIT = (0x90427A60, 0x10400003, 0x24041B8F, -1, 0x2405FFFF, 0x2402012C)  # lb
 _SHOT = (0xA22000BC, 0x10400003, 0x00000000, 0x3C01001B, ~0xAC23, -1, 0x0200202D, -1, 0x26040010, 0x10000017)  # ...; jal; move a0,s0
 _HERO_STATE = (0x2402FFFF, 0x12620003, 0x0260202D, -1, 0x24050002, 0x8E422290, 0x90450041)  # ...; move a0,s3; jal; li a1,2; ...
 
+# The OmniWrench on Aranos (kFixAranosWrench): level 14's object that gives it asks twice whether the wrench is below level 2, as it is
+# made and as the hero comes near: a call before each `slti`.
+_WRENCH = (0x90820004, 0x28420002, 0x38420001)  # lbu v0,4(a0); slti v0,v0,2; xori v0,v0,1
+
 
 def _bug_fixes(image, seg_words, log):
     def find(pat, call_at=None):
@@ -965,6 +969,13 @@ def _bug_fixes(image, seg_words, log):
         hook(a + 5 * 4, "rc::fix_sinking(c, rc::W(c, 17) + 0x24);")
     if floats:
         log("bug fixes: the floating things' height at %s" % " ".join("%08x" % a for a in floats))
+    wrench = find(_WRENCH)
+    if len(wrench) not in (0, 2):
+        raise SystemExit("fixes: the wrench on Aranos: %d places in %s" % (len(wrench), image.name))
+    for a in wrench:
+        hook(a + 1 * 4, "rc::fix_aranos_wrench(c);")
+    if wrench:
+        log("bug fixes: the wrench on Aranos at %s" % " ".join("%08x" % a for a in wrench))
     if go:
         hook(go[0] + 3 * 4, "rc::fix_museum_exit(c);")
         hook(ready[0] + 3 * 4, "rc::fix_museum_arrival(rc::W(c, 19));")
