@@ -23,6 +23,7 @@
 #include "host/game.h"
 #include "host/controls.h"
 #include "host/controls_menu.h"
+#include "host/kept_settings.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
 #include <runtime/recomp/rc_menu_screen.h>
@@ -834,6 +835,8 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
             rc::mc_use_player_card();
+            rac::kept::Kept kept(kKeptMagic);  // (the settings kept with each save; outlives the game's thread)
+            rc::mc_keep_settings(&kept);
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
@@ -846,7 +849,7 @@ int run(const Options& opt) {
             int shown_monitor = settings.monitor, shown_size = settings.window_size;
             std::function<void(bool)> full_textures;  // (the game's GPU GS's Texture Detail, once it is made)
             std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
-            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures, &ambient_occlusion] {
+            auto apply_settings = [&] {
                 if (full_textures) full_textures(settings.texture_detail == 0);
                 if (ambient_occlusion) ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
                 renderer->set_antialias(settings.aa);
@@ -880,7 +883,15 @@ int run(const Options& opt) {
                     shown_size = settings.window_size;
                 }
                 if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
+#ifdef RAC2_HAVE_GAME
+                // (the file holds the player's general settings, not those of the save loaded: host/kept_settings.h)
+                kept.choose(kept_values(settings));
+                Settings file = settings;
+                kept_apply(kept.general(), file);
+                file.save();
+#else
                 settings.save();
+#endif
             };
             overlay.set_settings(&settings, apply_settings, &aspect);
 #ifdef RAC2_HAVE_GAME
@@ -890,6 +901,13 @@ int run(const Options& opt) {
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
             ControlsMenu controls_menu;            // (Options > PC Controls: the same)
+            const auto kept_now = [&settings, &controls_menu] {
+                rac::kept::Values v = kept_values(settings);
+                v.merge(kept_values(controls_menu.control_settings()));
+                return v;
+            };
+            kept.start(kept_now());
+            controls_menu.keep_with(&kept);
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
@@ -1131,6 +1149,13 @@ int run(const Options& opt) {
 #endif
                     controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
                     menu_mouse.take(hs);
+                    if (rac::kept::Values v; kept.take(v)) {  // (a save loaded, a new game)
+                        kept_apply(v, settings);
+                        rac::control::Settings style = controls_menu.control_settings();
+                        kept_apply(v, style);
+                        controls_menu.put_control(style);
+                        kept.settle(kept_now());
+                    }
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
                     rebinding = remapping;
                     const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)

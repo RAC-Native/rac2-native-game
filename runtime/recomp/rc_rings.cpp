@@ -4,6 +4,7 @@
 // are tools/recomp/fixes.py's `_rings`. Rings 2 and 3 are kept beside each save (rings_load / rings_store, rc_mc.cpp).
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_pad.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -186,6 +187,7 @@ void rings_add_in(Ctx& c) {
 }
 
 void rings_new_game() {
+    mc_new_game();
     g_more = {};
     g_ring = 0;
     if (trace()) std::fprintf(stderr, "[rings] a new game's\n");

@@ -4,6 +4,10 @@
 
 #include <string>
 
+namespace rac::kept {
+class Kept;
+}
+
 namespace rac2::rc {
 
 void mc_start();             // the server registered with the SIF RPC layer
@@ -12,6 +16,10 @@ void mc_trace(bool on);      // log every call (RAC2_TRACE_MC=1 does it too)
 // RAC2_RC1_SAVES wins), for the game's check of an RC1 save (the Megacorp discount). Empty: looked for in rac1-native's
 // default places. Call before the game starts.
 void mc_set_rc1_saves(const std::string& dir);
+// The settings kept with each saved game (rac-engine docs/kept-settings.md): told the saves loaded, written and deleted, and a new
+// game. It outlives the game. Null (the default, and headless runs): nobody told. Call before the game starts.
+void mc_keep_settings(rac::kept::Kept* kept);
+void mc_new_game();
 void mc_use_player_card();   // the window's run: the player's card (rc_mc.cpp), else (headless) one in memory unless RAC2_SAVE_DIR / RAC2_MEMCARD_DIR
 
 }  // namespace rac2::rc
