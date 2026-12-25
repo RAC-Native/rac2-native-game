@@ -27,7 +27,10 @@ game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save
 place chosen, is the quick select's as always. The game still opens its ring on the press, so the ring shows for those few
 frames, and a press that opens none (a vendor's) takes nothing (`src/game/hero/weapon_step.cpp` on the engine's
 `rac/control/quick_tap.h`; `quick_tap` 0, 1, 2 in settings.ini, RAC2_QUICK_TAP=2 or 3 for rac2-boot, RAC2_WEAPON_TRACE=1 says what it
-takes). Quick Select pause uses the original
+takes). Fireboots (off): boots the
+game was finished without, worn over his own pair (`src/game/hero/fireboots.cpp`; `fireboots` in settings.ini, RAC2_FIREBOOTS=1 for
+rac2-boot). While the fire button is held they leave a trail of flames; a trail that closes a circle sets off a blast in its middle. They
+are not kept in the save. Quick Select pause uses the original
 game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
 
 Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).

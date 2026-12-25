@@ -1,6 +1,7 @@
 // See weapon_step.h. The addresses are level 1's copy of the code; the data is the resident one, the same in every image.
 #include "game/hero/weapon_step.h"
 
+#include "game/hero/fireboots.h"
 #include "game/image_table.h"
 
 #include <rac/control/quick_tap.h>
@@ -98,6 +99,7 @@ void frame(EeCpu&) {
     const bool runs = f != last_frame;
     last_frame = f;
     tap(runs);
+    fireboots_frame(runs, rd<uint8_t>(kHero + 0x22b4) == 0 && can_change());  // (mode 3: the pairs on his feet are not changed)
     if (!runs || next == prev || (pad.buttons & rc::kPadTriangle) != 0 || !can_change()) return;  // (Triangle: the ring is open)
     step(next ? 1 : -1);
 }

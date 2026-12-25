@@ -13,6 +13,7 @@
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
 #include "host/progress.h"
+#include "game/hero/fireboots.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
 #endif
@@ -66,6 +67,7 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("RAC2_VENDOR_BUY_ALL")) rac2::rc::set_vendor_buy_all(v[0] == '1');
     if (const char* v = std::getenv("RAC2_QUICK_RINGS")) rac2::rc::set_quick_rings(v[0] == '3');
     if (const char* v = std::getenv("RAC2_QUICK_TAP")) rac2::game::quick_tap_set(std::atoi(v));  // (2, 3)
+    if (const char* v = std::getenv("RAC2_FIREBOOTS")) rac2::game::fireboots_set(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FAST_FADES")) rac2::rc::set_fast_fades(v[0] == '1');
     if (const char* v = std::getenv("RAC2_SKIP_CUTSCENES")) rac2::rc::set_skip_scenes(v[0] == '1');
     if (const char* v = std::getenv("RAC2_SKIP_INTRO")) rac2::rc::set_skip_intro(v[0] == '1');
