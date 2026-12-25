@@ -27,6 +27,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   the left side with the rest of the HUD: only its frame's top did.
 - **The Save, Load and message pages keep the picture's shape.** With an Aspect Ratio narrower than the window (4:3 on a
   16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
+- **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
+  after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
 
 ## 0.2.1
 

@@ -181,7 +181,7 @@ bool any_held(const HostState& s);
 // A rebinding in progress: the page asks for a row on a device, the host feeds it the devices once a frame (the game is
 // given an idle pad meanwhile, and until everything is let go after it ends). The new input is the first one pressed on
 // that device after everything was let go: a button or key; for a group row on the pad a stick or the D-pad (the whole
-// group), on the keyboard / mouse four keys in turn (up, down, left, right) or a mouse movement (the mouse as that
+// group), on the keyboard / mouse four keys in turn (up, down, left, right; bound together at the fourth) or a mouse movement (the mouse as that
 // stick). Nothing pressed for kTimeoutMs: cancelled.
 class Remapper {
 public:
@@ -200,6 +200,7 @@ public:
 
 private:
     int row_ = -1, step_ = 0;
+    HostInput group_[4];  // a group on the keyboard: the directions pressed so far, bound together at the last (cancelled: none is)
     double waited_ = 0.0;
     double release_waited_ = 0.0;  // (how long the end's wait for everything let go has lasted)
     Device device_ = Device::kPad;
