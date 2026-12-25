@@ -16,6 +16,13 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 option(RAC2_DEVTOOLS "Build the debug tools (src/_devtools)" ON)
+# The PS5 (homebrew: ps5-payload-sdk's CMake toolchain sets PROSPERO; docs/ps5.md): the programs without a picture so far
+# (rac2-boot and the tests, as payloads), so no Vulkan is asked for. RAC2_NO_VULKAN is that alone.
+if(PROSPERO)
+    option(RAC2_NO_VULKAN "Build without the Vulkan renderer (the headless programs)" ON)
+else()
+    option(RAC2_NO_VULKAN "Build without the Vulkan renderer (the headless programs)" OFF)
+endif()
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 # The game's code runs with the host FPU rounding toward zero (runtime/ee/ps2_fpu.h): no folding of
@@ -105,7 +112,7 @@ endif()
 set(RAC_KNOB_GS_GPU_PROFILER 1)    # (the core's kDrawFenceWait zone through rac::profiler: profiler_zones.def names it)
 # the GS core's second device, the engine's facade (rac::gpu::Device on rac2's own Vulkan device; RAC2_GS_DEVICE=facade,
 # rac-engine docs/gs-g6.md layer 2): the module vk_gpu_device on the loader's prototypes (rac2 has no volk)
-if(NOT APPLE)
+if(NOT APPLE AND NOT RAC2_NO_VULKAN)
     find_package(Vulkan REQUIRED)
     list(APPEND RAC_GAME_MODULES vk_gpu_device)
     set(RAC_KNOB_VK_GPU_DEVICE_LOADER 1)
@@ -117,7 +124,7 @@ set(_rac2_engine ${CMAKE_CURRENT_SOURCE_DIR}/engine)
 if(RAC_ENGINE_DIR)
     set(_rac2_engine ${RAC_ENGINE_DIR})
 endif()
-if(NOT APPLE AND EXISTS ${_rac2_engine}/src/rac/scene/CMakeLists.txt)
+if(NOT APPLE AND NOT RAC2_NO_VULKAN AND EXISTS ${_rac2_engine}/src/rac/scene/CMakeLists.txt)
     list(APPEND RAC_GAME_MODULES scene)
     if(EXISTS ${_rac2_engine}/src/rac/level/CMakeLists.txt)  # (the levels read from the game's memory, for it)
         list(APPEND RAC_GAME_MODULES level)
@@ -205,7 +212,7 @@ target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 # ==== M4: the host shell (src/render/, src/host/) ====
 
 # Vulkan: the renderer on Linux and Windows (RAC2_HAVE_VULKAN); on macOS Metal draws, natively (ADR 2), and no Vulkan is built.
-if(APPLE)
+if(APPLE OR RAC2_NO_VULKAN)
     set(RAC2_VULKAN OFF)
 else()
     find_package(Vulkan REQUIRED)

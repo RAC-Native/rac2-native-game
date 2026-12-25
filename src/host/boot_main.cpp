@@ -12,6 +12,7 @@
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
 #include "host/progress.h"
+#include "host/ps5_start.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
 #endif
@@ -47,7 +48,13 @@
 #include <string>
 #include <vector>
 
+#if defined(__PROSPERO__)
+static int boot_main(int argc, char** argv);
+int main(int argc, char** argv) { return rac2::ps5::start(boot_main, "rac2-boot", argc, argv); }
+static int boot_main(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
