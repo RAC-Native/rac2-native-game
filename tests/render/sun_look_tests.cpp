@@ -458,6 +458,41 @@ int main(int argc, char** argv) {
             check(p.at(beside.x, beside.y) == off.at(beside.x, beside.y), "nor do its holes");
         }
     }
+    // a thing's solid ranges made one, and only what is cut out keeps its texture: the same shadows
+    for (const std::uint32_t array : {1u, 2u}) {
+        Level level;
+        level.plane(rac::scene::WorldKind::Tie, 0x80, false, false);
+        auto& m = *level.model;
+        // (the plane's texture second in its array, or its vertices read by another array's name too; the box in two ranges; one that nothing reads)
+        m.mesh.arrays[1].layers.insert(m.mesh.arrays[1].layers.begin(), {rac::level::kKinds, 0});
+        for (std::size_t i = m.mesh.vertices.size() - 8; i < m.mesh.vertices.size(); ++i) m.mesh.vertices[i].layer = 1;
+        const auto halve = [&](std::uint32_t thing, std::uint16_t second) {
+            const std::uint32_t at = m.meshes[thing].part[0].first, first = static_cast<std::uint32_t>(m.mesh.ranges.size());
+            rac::scene::Range a = m.mesh.ranges[at], b = a;
+            a.index_count = 18, b.first_index += 18, b.index_count = 18, b.texture = second;
+            m.mesh.ranges.push_back(a), m.mesh.ranges.push_back(b);
+            for (int d = 0; d < 3; ++d) m.meshes[thing].part[d] = {first, 2};
+        };
+        halve(1, 1);
+        if (array == 2) {
+            m.mesh.arrays.push_back({8, 8, {{rac::level::kKinds, 0}, {rac::level::kKinds, 0}, {rac::level::kTies, 0}}});
+            m.mesh.arrays[2].layers[1] = {rac::level::kTies, 0};
+            m.mesh.textures.push_back({2, 3});
+            halve(kUnseen, 2);
+        }
+        t.level = &level, t.forget = true;
+        const Picture before = t.run(above, 3, 0, true, "ranges");
+        Level merged;
+        *merged.model = m, merged.frame = level.frame;
+        const std::size_t vertices = m.mesh.vertices.size();
+        const rac2::native::Merged n = rac2::native::merge_solid(*merged.model);
+        t.level = &merged;
+        const Picture after = t.run(above, 3, 0, true, "ranges_merged");
+        t.level = nullptr, t.forget = false;
+        std::printf("[sun_look] %zu ranges in %zu, %zu textures of %zu, %zu vertices of %zu\n", n.before, n.after, n.layers_after, n.layers_before, merged.model->mesh.vertices.size(), vertices);
+        check(n.before == (array == 1 ? 4u : 5u) && n.after == (array == 1 ? 3u : 4u) && n.layers_after == array, "a solid thing is one range, and what nothing reads is left out");
+        check(before.px == after.px && before.px != off.px, "and the shadows are the same");
+    }
     v.weight = 0;
     check(t.run(above, 3, 3, true, "no_sun").px == off.px, "no sun: the picture as it was");
     v.weight = 1;

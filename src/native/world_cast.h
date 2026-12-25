@@ -78,6 +78,12 @@ void cast_level_put(CastLevel l);
 // How many triangles
 using Glows = std::function<bool(uint32_t cls, uint32_t colour)>;
 std::size_t leave_out_light(rac::level::LevelModel& m, const Glows& glows);
+// Then, for a map's draws, which ask nothing of what is solid but its place: the solid ranges of each part of a mesh made one, whatever
+// their textures, and the textures nothing cut out reads left out of the arrays. How many ranges and layers there were and are
+struct Merged {
+    std::size_t before = 0, after = 0, layers_before = 0, layers_after = 0;
+};
+Merged merge_solid(rac::level::LevelModel& m);
 bool world_cast_wanted();                               // some shadows were drawn, by a device that can cast the level
 bool world_cast_ready(const rac::level::LevelModel* m);  // it is on the GPU
 #else

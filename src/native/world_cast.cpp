@@ -14,6 +14,8 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <span>
 #include <utility>
 
 namespace rac2::native {
@@ -115,6 +117,92 @@ std::size_t leave_out_light(rac::level::LevelModel& m, const Glows& glows) {
                 }
     }
     return out;
+}
+
+Merged merge_solid(rac::level::LevelModel& m) {
+    using rac::scene::Range;
+    using rac::scene::Surface;
+    constexpr uint32_t kLayer = (1u << rac::scene::kLayerBits) - 1;
+    auto& mesh = m.mesh;
+    Merged done;
+
+    // The ranges: a part's solid ones as one, then what is cut out, each as it was
+    std::vector<uint32_t> indices;
+    std::vector<Range> ranges;
+    indices.reserve(mesh.indices.size());
+    std::map<std::pair<uint32_t, uint32_t>, rac::scene::Mesh::Span> moved;  // (details may share theirs)
+    for (rac::scene::Mesh& one : m.meshes)
+        for (rac::scene::Mesh::Span& part : one.part) {
+            if (part.count == 0) continue;
+            const auto [it, fresh] = moved.insert({{part.first, part.count}, {}});
+            if (fresh) {
+                const auto put = [&](const Range& from) {
+                    for (uint32_t i = 0; i < from.index_count; ++i) indices.push_back(mesh.indices[from.first_index + i] + static_cast<uint32_t>(from.vertex_base));
+                };
+                const auto first = static_cast<uint32_t>(ranges.size());
+                const std::span<const Range> old{mesh.ranges.data() + part.first, part.count};
+                Range solid;
+                solid.first_index = static_cast<uint32_t>(indices.size());
+                for (const Range& r : old)
+                    if (r.surface == Surface::Opaque) put(r), solid.texture = r.texture, ++done.before;
+                solid.index_count = static_cast<uint32_t>(indices.size()) - solid.first_index;
+                if (solid.index_count != 0) ranges.push_back(solid);
+                for (const Range& r : old) {
+                    if (r.surface != Surface::Cutout) continue;
+                    Range cut = r;
+                    cut.first_index = static_cast<uint32_t>(indices.size()), cut.vertex_base = 0;
+                    put(r), ranges.push_back(cut), ++done.before;
+                }
+                it->second = {first, static_cast<uint32_t>(ranges.size()) - first};
+            }
+            part = it->second;
+        }
+    mesh.indices = std::move(indices), mesh.ranges = std::move(ranges);
+    done.after = mesh.ranges.size();
+
+    // The textures: the layers that something cut out reads. A vertex may be read with two arrays, by one number: then it is made twice
+    std::set<uint32_t> ground;
+    for (const rac::scene::WorldClass& c : m.classes)
+        if (c.kind == rac::scene::WorldKind::Terrain)
+            for (uint32_t k = c.mesh; k < c.mesh + c.instance_count; ++k)
+                for (const auto& part : m.meshes[k].part)
+                    for (uint32_t r = part.first; r < part.first + part.count; ++r) ground.insert(r);
+    std::vector<std::map<uint32_t, uint32_t>> layers(mesh.arrays.size());  // (by array: the old number, the new one)
+    const auto renumber = [&](auto& all, bool terrain) {
+        constexpr uint32_t kNone = ~0u;
+        const auto old = all;
+        std::vector<uint32_t> owner(all.size(), kNone);
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> again;  // (by the vertex and its second array)
+        for (uint32_t r = 0; r < mesh.ranges.size(); ++r) {
+            const Range& range = mesh.ranges[r];
+            if (range.surface != Surface::Cutout || ground.contains(r) != terrain) continue;
+            const uint32_t array = mesh.textures[range.texture].array;
+            for (uint32_t i = range.first_index; i < range.first_index + range.index_count; ++i) {
+                uint32_t& v = mesh.indices[i];
+                if (owner[v] == array) continue;
+                auto vertex = old[v];
+                vertex.layer = (vertex.layer & ~kLayer) | layers[array].insert({vertex.layer & kLayer, static_cast<uint32_t>(layers[array].size())}).first->second;
+                if (owner[v] == kNone) {
+                    owner[v] = array, all[v] = vertex;
+                    continue;
+                }
+                const auto [it, fresh] = again.insert({{v, array}, static_cast<uint32_t>(all.size())});
+                if (fresh) all.push_back(vertex);
+                v = it->second;
+            }
+        }
+    };
+    renumber(mesh.vertices, false), renumber(mesh.terrain, true);
+    for (std::size_t a = 0; a < mesh.arrays.size(); ++a) {
+        auto& array = mesh.arrays[a];
+        done.layers_before += array.layers.size();
+        std::vector<rac::level::MeshBuilder::Layer> left(layers[a].size());
+        for (const auto& [was, is] : layers[a]) left[is] = array.layers[was];
+        if (left.empty()) array.w = array.h = 8, left.push_back({rac::level::kKinds, 0});  // (an array is never empty)
+        else done.layers_after += left.size();
+        array.layers = std::move(left);
+    }
+    return done;
 }
 
 void cast_level_put(CastLevel l) {

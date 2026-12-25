@@ -31,6 +31,8 @@ casters, the passes on its device.
   its class gives, which no light changes: lamps, holograms, signs), what lets the light through (a texture under a quarter solid of what
   shows of it: glass, beams) and marks lying flat (a shrub with no thickness, level everywhere: the emblems over Maktar's floors). Leaves
   and grates cast their shape.
+- A map's solid draws read no texture: the solid ranges of each mesh are one (`merge_solid`), whatever their textures, and only the textures
+  of what is cut out go to the GPU a second time. The things of one class and detail are one draw with instances, the ground's chunks one each.
 - What is left out before drawing a map (`keep_casters`): what has its shadow all outside the view, what is under four of the map's texels, and
   a tie wider than all the shadows reach (level 5's sky is one, round everything).
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
@@ -50,7 +52,7 @@ casters, the passes on its device.
 
 Known limits:
 - **A moby casts only while the game draws it.** One the view does not see has no shadow; the world does.
-- A level's textures and vertices are on the GPU twice while the shadows are on.
+- A level's vertices, and the textures of what is cut out, are on the GPU twice while the shadows are on.
 - The game's own round shadows under the characters are still drawn, under the new ones.
 - The effects and what is mixed after the marker neither cast nor get a shadow.
 

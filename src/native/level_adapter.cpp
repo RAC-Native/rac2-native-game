@@ -185,8 +185,8 @@ Drawn& casting() {
 
 // The model as the maps want it: every colour's alpha whole and a little more, so that filtering does not eat the edges of what is cut
 // out (the game lights only what it sees: the others' colours would leave no leaves), nothing that mirrors, nothing that is light itself.
-// How many triangles are left out for that
-size_t for_maps(rac::level::GcLevel& level) {
+// How many triangles are left out for that; then its solid parts made one draw each
+size_t for_maps(rac::level::GcLevel& level, Merged& merged) {
     auto m = std::make_shared<rac::level::LevelModel>(*level.model);
     for (size_t i = m->mesh.moves ? size_t{16} * rac::level::MeshBuilder::kMatrices : 0; i < m->colours.size(); ++i) m->colours[i] |= 0xa0000000u;
     m->shines.clear(), m->mesh.shine_vertices.clear(), m->mesh.shine_indices.clear(), m->mesh.shine_ranges.clear();
@@ -200,6 +200,7 @@ size_t for_maps(rac::level::GcLevel& level) {
         const auto& of = tie.mixes[colour].of;
         return std::all_of(of.begin(), of.end(), [](uint16_t i) { return i == kSpecial; });
     });
+    merged = merge_solid(*m);
     level.model = std::move(m);
     return out;
 }
@@ -219,9 +220,10 @@ bool world_cast_begin(const game::ImageTable& t) {
         world_frames().clear();
         d.good = load(t, d, true);
         if (d.good) {
-            const size_t light = for_maps(d.level);
-            std::fprintf(stderr, "[sun] %s casts: %zu classes, %zu instances, %zu left out, %zu triangles that are light or let it through, read in %.0f ms\n", t.image, d.level.classes.size(), d.level.instances.size(),
-                         d.level.left_out.size(), light, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+            Merged merged;
+            const size_t light = for_maps(d.level, merged);
+            std::fprintf(stderr, "[sun] %s casts: %zu classes, %zu instances, %zu left out, %zu triangles that are light or let it through, %zu ranges in %zu, %zu textures of %zu, read in %.0f ms\n", t.image, d.level.classes.size(), d.level.instances.size(),
+                         d.level.left_out.size(), light, merged.before, merged.after, merged.layers_after, merged.layers_before, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
         }
     }
     if (!d.good) return false;
