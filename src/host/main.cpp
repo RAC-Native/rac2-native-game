@@ -838,7 +838,7 @@ int run(const Options& opt) {
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = std::clamp(std::atoi(h), 0, 3);  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
-            rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0); rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0); rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0); rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+            rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0); rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0); rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0); rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0); rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value());
 #endif
@@ -1176,7 +1176,7 @@ int run(const Options& opt) {
 #ifdef RAC2_HAVE_GAME
                 rc::set_view_aspect(view_aspect);
                 rc::set_view_fov(settings.fov_scale());
-                rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0); rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0); rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0); rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
+                rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0); rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0); rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0); rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0); rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 languages_set(settings.text_language_value(), settings.voice_language_value());  // (Options > Language)
                 {  // (Level of Detail: when the setting changes -- the debug tools' slider sets it between; RAC2_LOD wins)

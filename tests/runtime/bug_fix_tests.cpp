@@ -147,6 +147,31 @@ int main() {
     set_bug_fix(kFixOutfitMessage, true);
     check(message(0) == 0 && rd<uint8_t>(0x139663) == 0, "the outfit's message without the skill point");
     check(message(1) == 1 && message(1) == 0 && message(1) == 0, "the outfit's message is not shown just once");
+
+    // the hero's state set through the level's function: a made-up one in the resident code
+    static int calls = 0;
+    static const FnEntry fns[] = {{0x00120000, [](Ctx& c) {
+        ++calls;
+        if (static_cast<int32_t>(W(c, 5)) == 1) wr<uint32_t>(0x00189e20 + 0x2294, W(c, 4));
+        c.set32(16, 0);
+    }}};
+    static const ImageDesc image{"core", 0x00120000, 0x00120010, 0, fns, 1};
+    register_image(&image);
+    const auto shot = [](uint32_t state, uint32_t nanotech) {
+        Ctx c{};
+        c.set32(16, 77);
+        wr<uint32_t>(0x00189e20 + 0x2294, state);
+        wr<uint32_t>(0x00189e20 + 0x24cc, nanotech);
+        fix_camera_shot(c, 0x00120000);
+        check(W(c, 16) == 77 && W(c, 4) == 0, "the camera shot's call changed the caller's registers");
+        return rd<uint32_t>(0x00189e20 + 0x2294);
+    };
+    set_bug_fix(kFixCameraShots, false);
+    check(shot(0x20, 4) == 0x20 && calls == 0, "off: the hero was stopped");
+    set_bug_fix(kFixCameraShots, true);
+    check(shot(0x20, 4) == 0x6f && calls == 1, "a hero hit during the shot is not stopped again");
+    check(shot(0x6f, 4) == 0x6f && calls == 1, "a stopped hero was stopped again");
+    check(shot(0x20, 0) == 0x20 && calls == 1, "a death was undone");
     if (!failed) std::puts("Bug fix tests passed");
     return failed != 0;
 }

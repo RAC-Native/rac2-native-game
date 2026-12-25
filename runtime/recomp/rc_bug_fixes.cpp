@@ -19,6 +19,8 @@ constexpr rac::settings::BugFix kFixes[] = {
      "Things that float up and down keep their height (in the original they sink, slowly, for as long as you stay)."},
     {kFixOutfitMessage, "bugfix_outfit_message", "Outfit Message",
      "The message that you unlocked a new outfit is shown once (the original shows it again with every skill point)."},
+    {kFixCameraShots, "bugfix_camera_shots", "Camera Shots",
+     "Ratchet stays still while the camera shows another place (in the original a hit or a fall can move him meanwhile)."},
 };
 rac::settings::BugFixes g_fixes(kFixes, "RAC2_BUG_FIXES");
 
@@ -101,6 +103,23 @@ void fix_outfit_message(Ctx& c) {
     if (!g_fixes.on(kFixOutfitMessage) || W(c, 2) == 0) return;
     if (rd<uint8_t>(kSaid) != 0) c.set32(2, 0);
     else wr<uint8_t>(kSaid, 1);
+}
+
+// ---- 4: the hero during a camera shot ----
+// An object (class 737; levels 1, 18, 19, 20) shows another place for a time. It stops the hero once, as the shot starts: a hit or a
+// fall then takes him out of that state while the player sees something else and, in some shots, has no controls. The later discs
+// stop him again at every frame of the shot. Here only when he is not stopped (their way starts his idle animation again each
+// frame), and never without nanotech left: a death is not undone.
+
+// a frame of the shot; `set_state` the level's function (a0 the state, a1 1)
+void fix_camera_shot(Ctx& c, uint32_t set_state) {
+    constexpr uint32_t kHero = 0x00189e20, kState = kHero + 0x2294, kNanotech = kHero + 0x24cc;
+    constexpr int32_t kStopped = 0x6f;
+    if (!g_fixes.on(kFixCameraShots) || get(kState) == kStopped || get(kNanotech) <= 0) return;
+    Ctx sub = c;  // (the caller's registers stay)
+    sub.set32(4, kStopped);
+    sub.set32(5, 1);
+    call(sub, set_state);
 }
 
 }  // namespace rac2::rc

@@ -923,6 +923,11 @@ _FLOAT = (0xC62C0030, 0x26250020, 0x460D0342, 0x3C01BF80, 0x44817000, -1, 0x2626
 # branch on v0.
 _OUTFIT = (0x90427A60, 0x10400003, 0x24041B8F, -1, 0x2405FFFF, 0x2402012C)  # lbu v0,0x7a60(v0); beqz v0; li a0,7055; jal; ...
 
+# The hero during a camera shot (kFixCameraShots): class 737's update, levels 1, 18, 19 and 20, a call before its frame's `jal`, given
+# the function that sets the hero's state: the `jal` of a call every level has once.
+_SHOT = (0xA22000BC, 0x10400003, 0x00000000, 0x3C01001B, ~0xAC23, -1, 0x0200202D, -1, 0x26040010, 0x10000017)  # ...; jal; move a0,s0
+_HERO_STATE = (0x2402FFFF, 0x12620003, 0x0260202D, -1, 0x24050002, 0x8E422290, 0x90450041)  # ...; move a0,s3; jal; li a1,2; ...
+
 
 def _bug_fixes(image, seg_words, log):
     def find(pat, call_at=None):
@@ -947,6 +952,14 @@ def _bug_fixes(image, seg_words, log):
     for a in outfit:
         hook(a + 1 * 4, "rc::fix_outfit_message(c);")
         log("bug fixes: the outfit's message at %08x" % a)
+    shot, state = find(_SHOT, 5), find(_HERO_STATE, 3)
+    if len(shot) > 1 or shot and len(state) != 1:
+        raise SystemExit("fixes: the camera shots: %d places, %d of the hero's state in %s" % (len(shot), len(state), image.name))
+    if shot:
+        word = next(words[(state[0] - seg.addr) // 4 + 3] for seg, words in seg_words if 0 <= state[0] - seg.addr < len(words) * 4)
+        function = (state[0] & 0xF0000000) | (word & 0x03FFFFFF) << 2
+        hook(shot[0] + 5 * 4, "rc::fix_camera_shot(c, 0x%08xu);" % function)
+        log("bug fixes: the camera shots at %08x, the hero's state %08x" % (shot[0], function))
     floats = find(_FLOAT, 5)
     for a in floats:
         hook(a + 5 * 4, "rc::fix_sinking(c, rc::W(c, 17) + 0x24);")
