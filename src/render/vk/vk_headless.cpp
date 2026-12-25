@@ -161,6 +161,9 @@ public:
     void set_output_size(int w, int h) override { gs_->set_output_size(w, h); }
     void set_render_scale(float pc) override { gs_->set_render_scale(pc); }
     void set_full_textures(bool on) override { gs_->set_full_textures(on); }
+    void set_ambient_occlusion(int mode, int intensity) override { gs_->set_ambient_occlusion(mode, intensity); }
+    void set_sun_rays(int level) override { gs_->set_sun_rays(level); }
+    void set_sun_shadows(int level) override { gs_->set_sun_shadows(level); }
 
 private:
     VkContext c_;

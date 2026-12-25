@@ -22,6 +22,20 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
   and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those
   texts are read from your European disc ([Languages](docs/languages.md#corrected-texts)). As in rac1-native.
+- **Widescreen: icons out of place** (#62). The bolt of the vendor's counter and the one beside the price were stretched and
+  away from their box; other icons kept in the same part of the video memory too. In the space battles, the mines' box goes to
+  the left side with the rest of the HUD: only its frame's top did.
+- **The Save, Load and message pages keep the picture's shape.** With an Aspect Ratio narrower than the window (4:3 on a
+  16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
+- **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
+  after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
+- **When the game crashes, it says so.** A window tells you that the game had to close and where the report is: a text file in
+  the `crash-reports` folder beside your saves, with the game's version, your graphics card and driver and where in the game it
+  happened. Attach it to an issue to help us fix it. Your user name is taken out, and nothing is ever sent.
+
+### Graphics
+- Dynamic Shadows and Sun Rays (Options > Graphics, with Graphics: Enhanced): the level's sun casts the shadows of the world and the
+  characters, and shines through the sky, as in rac1-native. Off by default, in no preset; Vulkan only for now.
 
 ## 0.2.1
 

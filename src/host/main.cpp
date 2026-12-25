@@ -16,15 +16,20 @@
 #include "render/backend.h"
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
+#include <rac/crash/crash.h>
 #ifdef RAC2_HAVE_GAME
 #include "game/control_style.h"
+#include "game/hero/fireboots.h"
+#include "game/hero/weapon_step.h"
 #include "game/mouse_look.h"
 #include "game/ovl/moby_draw.h"
 #include "host/game.h"
 #include "host/controls.h"
 #include "host/controls_menu.h"
+#include "host/kept_settings.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include <runtime/mrp/sun_look.h>
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include "host/progress.h"
@@ -42,6 +47,7 @@
 #include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_game.h>
 #include <runtime/recomp/rc_mc.h>
+#include <rac/ps2_card/transfer.h>
 
 #include <atomic>
 #include <thread>
@@ -56,6 +62,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <iostream>
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
@@ -881,6 +888,7 @@ int run(const Options& opt) {
 
     int status = 0;
     std::string gpu_failure;  // why nothing can be drawn any more (Renderer::failure)
+    std::filesystem::path gpu_report;  // (and the file that says so, for us)
     {
         std::string error;
         render::set_gpu_choice(settings.gpu_name, settings.gpu_uuid);  // (Options > Display > GPU; RAC2_GPU wins)
@@ -891,6 +899,9 @@ int run(const Options& opt) {
         } else {
             std::fprintf(stderr, "rac2-native: GPU %.*s (%s)\n", static_cast<int>(renderer->device_name().size()),
                          renderer->device_name().data(), render::api_name(api));
+            rac::crash::set(rac::crash::Field::kRenderer, render::api_name(api));
+            rac::crash::set(rac::crash::Field::kGpu, std::string(renderer->device_name()).c_str());
+            rac::crash::set(rac::crash::Field::kDriver, renderer->driver_text().c_str());
             DebugOverlay overlay(window, *renderer);
             if (!overlay.ok()) std::fprintf(stderr, "rac2-native: the debug overlay failed to start\n");
             if (const char* a = std::getenv("RAC2_AA")) settings.aa = std::clamp(std::atoi(a), 0, 1);  // (wins for this run)
@@ -907,17 +918,22 @@ int run(const Options& opt) {
             }
 #ifdef RAC2_HAVE_GAME
             rc::mc_set_rc1_saves(settings.rc1_saves);
+            rc::mc_want_rc1_saves(settings.earlier_saves != 0);
             rc::mc_use_player_card();
+            rac::kept::Kept kept(kKeptMagic);  // (the settings kept with each save; outlives the game's thread)
+            rc::mc_keep_settings(&kept);
             if (const char* h = std::getenv("RAC2_HUD")) settings.hud = Settings::hud_number(std::atoi(h));  // (wins for this run)
             rc::set_view_aspect(view_aspect);
             rc::set_view_fov(settings.fov_scale());
             rc::set_skip_intro(settings.skip_intro != 0);
             rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
+            game::quick_tap_set(settings.quick_tap_slots());
             rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
             rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
             rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
             rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
             rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+            game::fireboots_set(settings.fireboots != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);
 #endif
@@ -926,9 +942,11 @@ int run(const Options& opt) {
             int shown_monitor = settings.monitor, shown_size = settings.window_size;
             std::function<void(bool)> full_textures;  // (the game's GPU GS's Texture Detail, once it is made)
             std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
-            auto apply_settings = [&settings, &renderer, window, &shown_monitor, &shown_size, &full_textures, &ambient_occlusion] {
+            std::function<void(int, int)> sun_look;  // (and its Dynamic Shadows and Sun Rays)
+            auto apply_settings = [&] {
                 if (full_textures) full_textures(settings.texture_detail == 0);
                 if (ambient_occlusion) ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
+                if (sun_look) sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
                 const bool full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -960,7 +978,15 @@ int run(const Options& opt) {
                     shown_size = settings.window_size;
                 }
                 if (full != (settings.fullscreen != 0)) SDL_SetWindowFullscreen(window, settings.fullscreen != 0);
+#ifdef RAC2_HAVE_GAME
+                // (the file holds the player's general settings, not those of the save loaded: host/kept_settings.h)
+                kept.choose(kept_values(settings));
+                Settings file = settings;
+                kept_apply(kept.general(), file);
+                file.save();
+#else
                 settings.save();
+#endif
             };
             overlay.set_settings(&settings, apply_settings, &aspect);
 #ifdef RAC2_HAVE_GAME
@@ -977,6 +1003,13 @@ int run(const Options& opt) {
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
             ControlsMenu controls_menu;            // (Options > PC Controls: the same)
+            const auto kept_now = [&settings, &controls_menu] {
+                rac::kept::Values v = kept_values(settings);
+                v.merge(kept_values(controls_menu.control_settings()));
+                return v;
+            };
+            kept.start(kept_now());
+            controls_menu.keep_with(&kept);
             DisplayPace display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
@@ -1002,11 +1035,16 @@ int run(const Options& opt) {
                     if (render::GsRenderer* const g = gpu_gs.get()) {
                         full_textures = [g](bool on) { g->set_full_textures(on); };
                         ambient_occlusion = [g](int mode, int intensity) { g->set_ambient_occlusion(mode, intensity); };
+                        sun_look = [g](int shadows, int rays) {
+                            g->set_sun_shadows(shadows), g->set_sun_rays(rays);
+                            mrp::g_sun_wanted.store(shadows != 0 || rays != 0, std::memory_order_relaxed);
+                        };
                     }
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
                         if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 5));
                         gpu_gs->set_full_textures(settings.texture_detail == 0);
                         gpu_gs->set_ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
+                        sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
                     }
                     game->set_backend(gpu_gs.get());
                 }
@@ -1070,6 +1108,7 @@ int run(const Options& opt) {
                 if (!gpu_failure.empty()) {  // (nothing more can be drawn: closed as by the player, then said - never a frozen picture)
                     std::fprintf(stderr, "rac2-native: the graphics driver stopped (%s): closing the game\n", gpu_failure.c_str());
                     status = 1;
+                    gpu_report = rac::crash::report(gpu_failure.c_str());
                     break;
                 }
                 prof::frame_mark();
@@ -1218,6 +1257,13 @@ int run(const Options& opt) {
 #endif
                     controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
                     menu_mouse.take(hs);
+                    if (rac::kept::Values v; kept.take(v)) {  // (a save loaded, a new game)
+                        kept_apply(v, settings);
+                        rac::control::Settings style = controls_menu.control_settings();
+                        kept_apply(v, style);
+                        controls_menu.put_control(style);
+                        kept.settle(kept_now());
+                    }
                     const bool remapping = controls_menu.frame(hs, dt_ms, input.style());
                     rebinding = remapping;
                     const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)
@@ -1267,11 +1313,13 @@ int run(const Options& opt) {
                 rc::set_view_fov(settings.fov_scale());
                 rc::set_skip_intro(settings.skip_intro != 0);
                 rc::set_skip_scenes(settings.skip_cutscenes != 0); rc::set_fast_fades(settings.fades != 0); rc::set_vendor_buy_all(settings.vendor_buy_all != 0); rc::set_quick_rings(settings.quick_rings != 0);
+                game::quick_tap_set(settings.quick_tap_slots());
                 rc::set_bug_fix(rc::kFixMuseumExit, settings.bugfix_museum_exit != 0);
                 rc::set_bug_fix(rc::kFixSinking, settings.bugfix_sinking != 0);
                 rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
                 rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
                 rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+                game::fireboots_set(settings.fireboots != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 audio.set(audio_channels(), audio_hp());  // (Options > Audio and Language > Speakers, Audio Mix)
                 languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);  // (Options > Language)
@@ -1319,7 +1367,7 @@ int run(const Options& opt) {
                     }
                     renderer->clear({0.0f, 0.0f, 0.0f, 1.0f});
                     if (movie_hw_shown(movie, mw, mh, movie_serial)) renderer->draw_picture(movie.data(), mw, mh, 4.0f / 3.0f);  // a movie
-                    else if (const auto* menu = menu_picture.get(ww, wh)) renderer->draw_picture(menu, ww, wh, float(ww) / wh);
+                    else if (const auto* menu = menu_picture.get(ww, wh, aspect)) renderer->draw_picture(menu, ww, wh, float(ww) / wh);
                     else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
                     phase.to(prof::kPresent);
@@ -1336,13 +1384,18 @@ int run(const Options& opt) {
                 renderer->end_frame();
                 ++frames;
             }
+            rac::crash::closing();
         }
     }  // the overlay and the renderer go before the window
     prof::shutdown();  // (a pending trace written, the CSV closed)
 
     if (!gpu_failure.empty() && opt.frames < 0) {  // (not in a test's run: nobody there to close it)
-        const std::string text = "The graphics driver stopped working, so the game had to close. What you did after the last save is lost.\n\n"
-                                 "Start the game again. If it happens again, update the graphics driver or lower Options > Graphics.\n\n" + gpu_failure;
+        std::string text = "The graphics driver stopped working, so the game had to close. What you did after the last save is lost.\n\n"
+                           "Start the game again. If it happens again, update the graphics driver or lower Options > Graphics.\n\n" + gpu_failure;
+        if (!gpu_report.empty()) {
+            const auto file = gpu_report.u8string();
+            text += "\n\nWhat happened is written in this file (nothing has been sent):\n" + std::string(file.begin(), file.end());
+        }
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "RAC2 Native", text.c_str(), window);
     }
     SDL_DestroyWindow(window);
@@ -1354,8 +1407,31 @@ int run(const Options& opt) {
 }  // namespace rac2::host
 
 int main(int argc, char** argv) {
+#ifdef RAC2_HAVE_GAME
+    // the player's saves to and from a PS2 memory card (--save-list, --save-import, --save-export: docs/setup.md): no disc, no
+    // window. (SDL's main gives the arguments in UTF-8 on Windows)
+    if (argc > 1 && rac::ps2_card::is_transfer_command(argv[1])) {
+        const rac::ps2_card::TransferGame saves{"rac2-native",
+                                                {{"BASCUS-97268", "SCUS-97268", "ntsc-u", true},
+                                                 {"BESCES-51607", "SCES-51607", "pal", false},
+                                                 {"BISCPS-15056", "SCPS-15056", "ntsc-j", false},
+                                                 {"BASCKA-20011", "SCKA-20011", "ntsc-k", false}},
+                                                rac2::rc::mc_player_card_dir(),
+                                                {},
+                                                {".pc", ".rings"}};  // (kept beside the card for each save: an import puts them away)
+        return rac::ps2_card::transfer_run(saves, {argv + 1, argv + argc}, std::cout, std::cerr);
+    }
+#endif
     rac2::host::Options opt;
-    if (!rac2::host::parse_args(argc, argv, opt)) {
+    const bool args = rac2::host::parse_args(argc, argv, opt);
+    // (a crash: a report in a file and a message, engine docs/crash-reports.md)
+    rac::crash::Options crash;
+    crash.title = "Ratchet & Clank: Going Commando";
+    crash.version = RAC2_VERSION;
+    crash.report_url = "https://github.com/RAC-Native/rac2-native-game/issues";
+    crash.message = opt.frames < 0;  // (not in a test's run: nobody there to close it)
+    if (rac::crash::start(crash)) return 0;
+    if (!args) {
         std::fprintf(stderr, "usage: rac2-native [--frames N] [--debug-tools[=<tab>]] [<iso>]\n"
                              "  <iso>  your disc image; without it, RAC2_ISO or the one the setup was given (assets/iso-path.txt)\n"
                              "  --frames N  quit after N of the game's vsyncs (without a game: N frames of the window)\n"

@@ -122,12 +122,18 @@ Found and fixed in the pictures:
   texts in the 4:3 box; tours 1, 2, 22 the same traces.
 - Feltzin's ship's shield (a fogged strip the EE draws in the world's projection) was narrowed with the 2D: a fogged
   primitive is the world's (the 2D has no fog), left as it is unless it is a HUD element's.
+- The vendor's bolts (the counter's and the one beside the price, issue 62) stayed stretched: their texture, loaded with the
+  level, is T8H in the high byte of the 24-bit depth buffer (block 0x17d0, the depth's at 0x1180 .. 0x1e80), and a texture read
+  from a screen's or its depth buffer's memory was taken as a frame copy. One of those formats (T8H, T4HL, T4HH) with another
+  width than the screen's is a texture now; the game reads the frame's own alpha as T8H as wide as the screen.
+- The space battles' mines' box (x 12 .. 137, y 50 .. 97, the same on levels 5, 10, 15 and 25; issue 62) was split with the
+  HUD at the sides: only what ends by y 80 was the top bar's. What lies wholly at the left down to y 100 goes left too.
 
 ## Limits
 
 - The weapon's icon in the HUD's top right (a 3D model, fogged and depth tested, in the 3D packets at 0x44c000 ..
   0x480000 on level 1, not from the HUD's model draw) is not narrowed: in a wide picture it sits at the right edge,
-  stretched. It was so before this work; its draw is not found yet.
+  stretched. It was so before this work; its draw is not found yet. (The vendor's bolts above may be what was seen: look again.)
 - The GS replica draws the frame at its own resolution, horizontally stretched to the view: at 32:9 a frame
   `RAC2_SCALE` times 512 pixels wide fills 3.6 times the 4:3 width. The MRP draws at the window's resolution (headless
   at 5120 x 1440 its picture was 4096 x 1440, x scale 8: the MRP's own limit, shown in the 32:9 box).

@@ -26,6 +26,7 @@
 
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_oracle.h>
+#include <runtime/recomp/rc_stop.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <array>
@@ -109,8 +110,7 @@ uint32_t site(int r) {
             if (ov != nullptr && std::strcmp(s.image, ov) == 0) row = &s;
     }
     if (row == nullptr) {
-        std::fprintf(stderr, "[port] %s: no copy in the overlay %s\n", kName[r], ov != nullptr ? ov : "-");
-        std::abort();
+        rc::stop("[port] %s: no copy in the overlay %s", kName[r], ov != nullptr ? ov : "-");
     }
     return row->at[static_cast<size_t>(r)];
 }

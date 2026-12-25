@@ -3,6 +3,7 @@
 #include <runtime/gs/menu_observer.h>
 #include <runtime/recomp/rc_menu_content.h>
 #include <runtime/recomp/rc_menu_paint.h>
+#include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_intro.h>
 #include <runtime/recomp/rc_pad.h>
@@ -114,6 +115,44 @@ int main() {
     check(submitted == 5, "Classic rendering did not resume");
     rac2::gs::set_menu_observer(nullptr);
     menu_content_stop();
+    {  // the 2D in a 16:9 picture (issue 62): what is narrowed, and the space battles' HUD
+        rac2::gs::set_hud_squeeze(4.f / 3);
+        rac2::gs::Gs wide;
+        float lo = 0, hi = 0;
+        wide.set_primitive_sink([&](rac::gs::Primitive& packet) { lo = packet.v[0].x, hi = packet.v[1].x; });
+        auto draw = [&](float x0, float y0, float x1, float y1, uint64_t tex0) {
+            rac::gs::Primitive sprite;
+            sprite.type = 6;
+            sprite.st.frame = 0x80000;                           // 512 wide, at block 0
+            sprite.st.zbuf = 0x0100008cull;                      // 24-bit depth at block 0x1180
+            sprite.st.scissor = 511ull << 16 | 415ull << 48;
+            sprite.st.prim = tex0 ? 0x116 : 0x106;
+            sprite.st.tex0 = tex0;
+            sprite.v = {{x0, y0}, {x1, y1}};
+            wide.emit_2d(sprite);
+        };
+        auto at = [&](float a, float b) { return std::abs(lo - a) < .01f && std::abs(hi - b) < .01f; };
+        auto tex0 = [](uint64_t block, uint64_t width, uint64_t format, uint64_t size) { return block | width << 14 | format << 20 | size << 26 | size << 30; };
+        const uint64_t bolt = tex0(0x17d0, 1, 0x1b, 5);
+        draw(441, 0, 473, 31, bolt);
+        check(at(394.75f, 418.75f), "A texture in the depth buffer's high byte was left stretched");
+        draw(441, 0, 473, 31, tex0(0x17d0, 1, 0x1, 5));
+        check(at(441, 473), "The depth buffer read as a texture was narrowed");
+        draw(100, 0, 200, 31, tex0(0, 8, 0x1b, 9));
+        check(at(100, 200), "The frame's alpha read as a texture was narrowed");
+        rac2::gs::set_hud_widen(4.f / 3);
+        wide.set_hud_side(4);
+        draw(12, 50, 137, 90, 0);
+        check(at(9, 102.75f), "The mines' box did not go to its side");
+        draw(12, 20, 137, 60, 0);
+        check(at(9, 102.75f), "The ships' box did not go to its side");
+        draw(200, 50, 312, 90, 0);
+        check(at(214, 298), "The middle of the space battles' HUD moved");
+        draw(12, 150, 137, 200, 0);
+        check(at(73, 166.75f), "The space battles' middle rows moved");
+        rac2::gs::set_hud_widen(1);
+        rac2::gs::set_hud_squeeze(1);
+    }
     // A combining mark's signed x offset must not move the base or the next letter.
     struct Probe final : MenuPainter {
         explicit Probe(const MenuView& view) : MenuPainter(view) {}
@@ -247,6 +286,30 @@ int main() {
         m.vsync("level01", 0);
         m.vsync("front", 0);
         check(m.own("front"), "Back to the title: its movies are its own again");
+    }
+    {  // Save, Load and the messages: the scene in the shape of the game's picture, black bars around it
+        MenuView page;
+        page.font = metrics;
+        page.lines.push_back({"", "", Action::Busy});
+        menu_publish(page);
+        rac::gs::TexImage plain;
+        plain.w = 512;
+        plain.h = 448;
+        plain.px.assign(512 * 448, 0x00345678);
+        menu_scene_publish(menu_scene_request, plain);
+        MenuPicture picture;
+        auto pixel = [&](int w, int h, float aspect, int x, int y) {
+            const auto* px = picture.get(w, h, aspect);
+            return px ? px[size_t(y) * w + x] : 0u;
+        };
+        constexpr uint32_t black = 0xff000000, lit = 0xff345678;
+        check(pixel(1600, 900, 16.f / 9, 1, 1) == lit && pixel(1600, 900, 16.f / 9, 1598, 898) == lit, "The scene does not fill its window");
+        check(pixel(1600, 900, 4.f / 3, 199, 1) == black && pixel(1600, 900, 4.f / 3, 201, 1) == lit && pixel(1600, 900, 4.f / 3, 1398, 1) == lit &&
+                  pixel(1600, 900, 4.f / 3, 1401, 1) == black, "A 4:3 scene was stretched to a wide window");
+        check(pixel(800, 700, 16.f / 9, 1, 100) == black && pixel(800, 700, 16.f / 9, 1, 128) == lit && pixel(800, 700, 16.f / 9, 1, 580) == black,
+              "A wide scene was stretched to a taller window");
+        menu_hide();
+        check(!picture.get(1600, 900, 16.f / 9), "The menu's picture outlived it");
     }
     if (!failed) std::puts("Menu packet tests passed");
     return failed != 0;
