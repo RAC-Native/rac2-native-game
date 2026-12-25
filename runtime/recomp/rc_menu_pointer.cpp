@@ -1100,7 +1100,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     if (step.confirm && step.item.kind != Item::Kind::kSlider) {
         if (on_map(s) && step.item.action == 0 && step.item.index != s32(s.focused + 0x40)) g_planet_to = step.item.index;
         else if (step.item.action == kStyleTab) menu_select_style(step.item.index);
-        else if ((step.item.action & kRing) != 0) w32(s.at + kRingPlace, step.item.action & 7);
+        else if ((step.item.action & kRing) != 0) w32(s.at + kRingPlace, weapon_destination(s.at, step.item.action & 7));
         else bits |= step.item.action != 0 ? step.item.action : kCross;
     }
     press(bits | map_moves(s));

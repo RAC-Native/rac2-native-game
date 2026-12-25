@@ -10,6 +10,7 @@ using WeaponTarget = void (*)(uint32_t owner, int index, rac::ui::Rect);
 bool weapon_targets(uint32_t widget, uint32_t owner, WeaponTarget add);
 int weapon_focus(uint32_t widget, int classic);
 bool weapon_choose(uint32_t widget, int index);
+uint32_t weapon_destination(uint32_t widget, uint32_t button);
 void weapon_leave();
 
 }  // namespace rac2::rc

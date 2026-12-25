@@ -28,6 +28,9 @@ using U = uint32_t;
 
 constexpr U kOwned = 0x1a7af8, kVersions = 0x139568, kAmmo = 0x139688, kExperience = 0x139868;
 constexpr U kRow = 0xe0, kCount = 0x38, kEntry = 10;
+// Only base IDs index ownership. Upgraded, Mega and Ultra versions
+// index the larger item table (see kVariantCount in the dev tools).
+constexpr U kVariantCount = 0x80;
 constexpr int kWeapons = 0, kGadgets = 1, kRecovered = 2;
 
 U word(U p) { return rd<U>(p); }
@@ -47,7 +50,7 @@ bool WeaponBindings::valid() const {
         if (p < 0x100000 || p > 0x1fff000 || rd<uint16_t>(p + kEntry * n + 6) != 0xffff) return false;
         for (U i = 0; i < n; ++i) {
             U id = rd<uint16_t>(p + i * kEntry + 6);
-            if (id >= kCount || rd<uint8_t>(kVersions + id) >= kCount) return false;
+            if (id >= kCount || rd<uint8_t>(kVersions + id) >= kVariantCount) return false;
         }
         return true;
     };
@@ -115,7 +118,7 @@ struct Page {
               53.5f * scale, pitch * scale, scale, {}}, game.weapons, 24);
         if (quick) list({kGadgets, {}, 3, 34, 78, 54, 46, 1, {}}, game.gadgets, 6);
         if (extra) {
-            Section s{kRecovered, "Recovered", 3, middle - 45, quick ? 131.f : 118.f, 45, 37, .78f, {}};
+            Section s{kRecovered, "Recovered", 3, middle - 45, quick ? 131.f : 106.f, 45, 37, .78f, {}};
             s.cells.push_back({extra, true, true});
             s.cells.resize(3);
             sections.push_back(std::move(s));
@@ -191,6 +194,12 @@ void sound(const Ctx& c, const Page& p, int id) {
 
 bool extended() { return current(inventory.widget) && inventory.extension.section; }
 }  // namespace
+
+uint32_t weapon_destination(U w, U button) {
+    // The animation stores the previous slot. With recovered items enabled
+    // the clicked button is the actual destination of the next assignment.
+    return current(w) == &editor && editor.extra ? (button + 7) % 8 : button;
+}
 
 void weapon_leave() {
     editor.widget = inventory.widget = 0;
@@ -287,7 +296,7 @@ struct Painter {
         if (name.size() >= 64) return;
         for (U i = 0; i <= name.size(); ++i) wr<uint8_t>(scratch + 0x240 + i, static_cast<uint8_t>(name[i]));
         cpu.set32(8, -1);
-        invoke(p.game.text, int(x + s.x + (s.columns - 1) * s.dx * .5f), int(y + s.y - 39),
+        invoke(p.game.text, int(x + s.x + (s.columns - 1) * s.dx * .5f), int(y + s.y - (p.quick ? 39 : 35)),
                0x80e0d9c6, scratch + 0x240);
     }
 };
@@ -310,7 +319,7 @@ struct Scale {
     ~Scale() { reset(); }
 };
 Scale cursor_scale;
-U painting_extra = 0;
+const Section* painting_extension = nullptr;
 
 // The generic game grid widget takes a list, dimensions, positions,
 // focus, and the widgets for a cell. It also draws the selected label.
@@ -370,9 +379,9 @@ void paint_grid(Painter& paint, const Section& s) {
     back.apply(w + 0x98, s.scale);
     icon.apply(w + 0x7d0, s.scale);
     bar.apply(w + 0x260, s.scale);
-    painting_extra = s.id >= kRecovered ? p.extra : 0;
+    painting_extension = s.id >= kRecovered ? &s : nullptr;
     paint.invoke(p.game.fn(0x42fb40), g);
-    painting_extra = 0;
+    painting_extension = nullptr;
     paint.title(s);
 }
 
@@ -449,7 +458,12 @@ bool quick_grid(Ctx& c, bool gadget, WeaponBindings game) {
     return true;
 }
 void quick_owned(Ctx& c) {
-    if (painting_extra && c.r32(4) == painting_extra) c.set32(3, 1);
+    if (!painting_extension) return;
+    for (const Cell& cell : painting_extension->cells)
+        if (cell.available && c.r32(4) == cell.item) {
+            c.set32(3, 1);
+            return;
+        }
 }
 void quick_cursor(Ctx& c, bool before) {
     if (!before) return cursor_scale.reset();
@@ -482,6 +496,15 @@ bool weapons_grid(Ctx& c, WeaponBindings game) {
     if (!extended()) {
         paint.draw(0x43fbf0, 0);
         paint.draw(0x43fda0, 0);
+    } else {
+        const U icon = w + 0x378;
+        Scale preview;
+        preview.apply(icon, 2.5f);
+        paint.invoke(inventory.game.fn(0x42f250), icon, rd<uint16_t>(version(inventory.selected()->item) + 0x3c));
+        position(icon, paint.x + 75, paint.y - 128);
+        colour(icon, 0x80808080);
+        visible(icon, true);
+        paint.draw(0x42f158, 0x378);
     }
     return true;
 }
@@ -502,6 +525,7 @@ bool weapons_grid(Ctx&, WeaponBindings) { return false; }
 bool weapon_targets(uint32_t, uint32_t, WeaponTarget) { return false; }
 int weapon_focus(uint32_t, int classic) { return classic; }
 bool weapon_choose(uint32_t, int) { return false; }
+uint32_t weapon_destination(uint32_t, uint32_t button) { return button; }
 void weapon_leave() {}
 }  // namespace rac2::rc
 #endif

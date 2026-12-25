@@ -127,7 +127,7 @@ int32_t finish(uint32_t, uint32_t, int32_t accepted) {
 // The open files: their names on the card, for the quick select rings kept beside a save
 struct Open {
     std::string name;
-    bool rings = false, written = false, failed = false;
+    bool rings = false, written = false, failed = false, empty = false;
 };
 std::map<int32_t, Open> g_open;
 constexpr int32_t kSaveHead = 8 + 7416;  // a save's head, what the list of saves shows
@@ -173,8 +173,11 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
     case 0x03: {
         const int32_t fd = static_cast<int32_t>(r32(s));
         const int32_t result = finish(recv, rsize, mc_close(fd));
-        if (auto file = g_open.extract(fd); file && result >= 0 && file.mapped().written && !file.mapped().failed)
-            rings_store(host_of(file.mapped().name));
+        if (auto file = g_open.extract(fd); file && result >= 0 && file.mapped().written && !file.mapped().failed) {
+            const auto path = host_of(file.mapped().name);
+            if (file.mapped().empty) recovered_delete(path);
+            else rings_store(path);
+        }
         return result;
     }
     case 0x04: return finish(recv, rsize, mc_seek(static_cast<int32_t>(r32(s)), static_cast<int32_t>(r32(s + 0x10)), static_cast<int32_t>(r32(s + 0x14))));
@@ -205,7 +208,15 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         const auto it = g_open.find(fd);
         if (it != g_open.end() && own_save(it->second.name) && !g_card_dir.empty()) {
             if (put < 0 || static_cast<uint32_t>(put) != n + head) it->second.failed = true;
-            else if (put > 0) it->second.written = true;
+            else if (put > 0) {
+                // Initialising a card writes every slot, including blanks.
+                // Field zero is the level number (-1 for an empty slot).
+                const auto data = buf - head;
+                if (!it->second.written && put >= kSaveHead && r32(data) == kSaveHead - 8 &&
+                    r32(data + 16) == 0 && r32(data + 20) == 4)
+                    it->second.empty = r32(data + 24) == ~0u;
+                it->second.written = true;
+            }
         }
         return put;
     }

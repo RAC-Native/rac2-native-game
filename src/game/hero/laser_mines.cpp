@@ -41,7 +41,7 @@ constexpr uint32_t kWeapon = 2078, kMine = 2079;  // the classes
 constexpr uint32_t kSaved = 0x001a7398;                                             // in the save: the item in hand
 constexpr uint32_t kAmmo = 0x00139688 + 4 * kItem, kExperience = 0x00139868 + 4 * kItem;  // in the save
 // the item's row in the level's table: whether it is a weapon to be had, its class, the texts of its name, its icon, the most ammo
-constexpr uint32_t kRow = 0xe0, kActive = 0x00, kName = 0x08, kClass = 0x14, kName2 = 0x48, kIcon = 0x3c, kMostAmmo = 0x8e;
+constexpr uint32_t kRow = 0xe0, kActive = 0x00, kPreview = 0x06, kName = 0x08, kClass = 0x14, kName2 = 0x48, kIcon = 0x3c, kMostAmmo = 0x8e;
 constexpr uint32_t kQuestionMark = 60024;
 // a class's sounds: how many, where (from the class), a record each, its loudest volume in it (2048 full)
 constexpr uint32_t kSounds = 0x0d, kSoundsAt = 0x28, kSound = 0x20, kVolume = 0x0c, kFull = 2048, kMineSounds = 4;
@@ -49,6 +49,7 @@ constexpr uint32_t kSounds = 0x0d, kSoundsAt = 0x28, kSound = 0x20, kVolume = 0x
 std::atomic<bool> g_on{false};
 // (the game's thread)
 const char* g_level = nullptr;  // the level the weapon is in, 0 none
+uint16_t g_preview = 0;          // original stream index of the unfinished weapon
 uint32_t g_before = kWrench;    // what he held before it
 uint32_t g_saved = kWrench, g_ammo_saved = 0, g_experience_saved = 0;  // what the save's words are without it
 bool g_out = false;             // the save's words are without it now
@@ -128,6 +129,10 @@ void start(const ImageTable& t, uint32_t row) {
     g_experience_saved = rd<uint32_t>(kExperience);
     if (rd<uint32_t>(kSaved) == kItem) wr<uint32_t>(kSaved, kWrench);  // (a save from elsewhere)
     g_saved = rd<uint32_t>(kSaved);
+    // No menu preview was authored. Use the same stream sentinel as
+    // an empty cell. Index zero would request an unrelated movie.
+    g_preview = rd<uint16_t>(row + kPreview);
+    wr<uint16_t>(row + kPreview, 0xffff);
     wr<uint16_t>(row + kActive, 1);
     wr<uint32_t>(row + kName, rc::kTextLaserMines);
     wr<uint16_t>(row + kName2, static_cast<uint16_t>(rc::kTextLaserMines));
@@ -142,6 +147,7 @@ void stop(const ImageTable& t, uint32_t row) {
     out();
     g_out = false;
     rc::set_quick_extra(0);
+    wr<uint16_t>(row + kPreview, g_preview);
     wr<uint16_t>(row + kActive, 0);
     wr<uint32_t>(row + kName, 0);
     wr<uint16_t>(row + kName2, 0);
@@ -169,7 +175,7 @@ void laser_mines_frame(bool runs, bool can_change) {
     }
     if (row == 0) return;
     const bool paused = rc::menu_active.load(std::memory_order_relaxed);
-    if (on && g_level == nullptr && (runs || paused) && class_model(*t, kWeapon) && class_model(*t, kMine))
+    if (on && g_level == nullptr && (runs || paused))
         start(*t, row);
     if (g_level == nullptr) return;
     // A settings change is visible on the next page even if Ratchet has to

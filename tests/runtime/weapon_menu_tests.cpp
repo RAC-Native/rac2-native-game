@@ -62,8 +62,14 @@ int weapon_menu_tests() {
 #if __has_include(<rac/ui/sections.h>)
     if (menu_hd()) {
         auto focus = [] { return weapon_focus(widget, -1); };
+        wr<uint8_t>(0x139568 + 17, 118);
+        check(game.valid(), "upgraded weapon rejected");
+        wr<uint8_t>(0x139568 + 17, 255);
+        check(!game.valid(), "invalid variant accepted");
+        wr<uint8_t>(0x139568 + 17, 17);
         check(press(kPadUp) && focus() == 0x50, "top did not wrap");
         check(weapon_targets(widget, 1, target) && targets == 29, "unexpected classic target count");
+        check(weapon_destination(widget, 4) == 4, "ordinary pointer destination changed");
         press(kPadLeft);
         check(focus() == 0x112, "gadget link");
         press(kPadLeft);
@@ -79,6 +85,8 @@ int weapon_menu_tests() {
         targets = 0;
         check(weapon_targets(widget, 1, target) && targets == 30, "empty targets registered");
         check(!weapon_choose(widget, 513) && weapon_choose(widget, 512), "pointer on extension");
+        for (unsigned i = 0; i < 8; ++i)
+            check((weapon_destination(widget, i) + 1) % 8 == i, "destination offset");
         press(kPadCross);
         check(sound == 4 && quick_item(2) == 34 && !rd<uint32_t>(ring + 8), "wrong destination");
         weapon_leave();
@@ -87,6 +95,9 @@ int weapon_menu_tests() {
         weapons_input(c, game);
         weapons_selected(c);
         check(focus() == 512 && c.r32(21) == 34 && !rd<uint8_t>(0x1a7af8 + 34), "Weapons granted the item");
+        set_quick_extra(34, []() -> uint32_t { return 49; });
+        weapons_ammo(c);
+        check(c.r32(19) == 49, "missing live ammo on the Weapons page");
         weapon_leave();
         wr<uint16_t>(game.weapons + 246, 0);
         check(!press(0), "invalid list accepted");
