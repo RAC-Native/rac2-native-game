@@ -1,5 +1,6 @@
 // Options > Graphics: see rc_menu.h.
 #include <runtime/recomp/rc_menu.h>
+#include <runtime/kernel/corrected_texts.h>
 #include <runtime/recomp/rc_menu_pointer.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -474,9 +475,17 @@ void menu_set_pages(const MenuPage* const* pages, int n) {
 
 uint32_t menu_string(const std::string& text) { return put(kSlotPage, text); }
 
+void text_read(Ctx& c, int to) {
+    if (const uint32_t corrected = corrected_text(r32(arg(c, 2) + 4)); corrected != 0) c.set32(to, static_cast<int32_t>(corrected));
+}
+
 bool menu_text(Ctx& c) {
-    if (g_count == 0) return false;
     const uint32_t id = arg(c, 4);
+    if (const uint32_t corrected = corrected_text(id); corrected != 0) {  // (Corrected Texts)
+        c.set32(2, static_cast<int32_t>(corrected));
+        return true;
+    }
+    if (g_count == 0) return false;
     uint32_t at = 0;
     if (g_in_draw && g_pause.draw) {
         // s5 is the local sprintf format. An empty format suppresses all four original lines,
@@ -808,6 +817,7 @@ std::string menu_label(uint32_t id) {
         int p = int(id - kTextEntry) / 2;
         return id & 1 ? glyphs(page_help(p)) : menu_translate(g_pages[p]->entry);
     }
+    if (const uint32_t corrected = corrected_text(id); corrected != 0) return menu_string_at(corrected);
     // Same 16-byte entries as the game's text lookup. The first
     // string follows the table and bounds the scan in every image.
     const auto table = r32(menu_tables.strings);

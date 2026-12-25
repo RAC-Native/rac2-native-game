@@ -164,8 +164,10 @@ target_link_libraries(rac2_formats PUBLIC rac2_platform rac::formats)
 add_library(rac2_ee_hooks STATIC runtime/kernel/ee_hooks.cpp)
 target_link_libraries(rac_ps2 INTERFACE rac2_ee_hooks)
 add_library(rac2_runtime STATIC
+    runtime/mem_stats.cpp
     runtime/kernel/disc.cpp
     runtime/kernel/languages.cpp
+    runtime/kernel/corrected_texts.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/gs/gs_emu.cpp
@@ -202,8 +204,16 @@ endif()
 add_executable(rac2-mrp-textures-tests tests/runtime/mrp_textures_tests.cpp)
 target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
 
+add_executable(rac2-draw-batches-tests tests/runtime/draw_batches_tests.cpp)
+target_include_directories(rac2-draw-batches-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
 add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
+add_executable(rac2-corrected-texts-tests tests/runtime/corrected_texts_tests.cpp)
+target_link_libraries(rac2-corrected-texts-tests PRIVATE rac2_runtime)
+# (the player's discs: what Corrected Texts takes from them)
+add_executable(rac2-corrected-texts-check EXCLUDE_FROM_ALL tools/test/corrected_texts_check.cpp)
+target_link_libraries(rac2-corrected-texts-check PRIVATE rac2_runtime rac2_formats)
 
 # ==== M4: the host shell (src/render/, src/host/) ====
 
@@ -369,6 +379,7 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_menu_pointer.cpp
     runtime/recomp/rc_vendor.cpp
     runtime/recomp/rc_rings.cpp
+    runtime/recomp/rc_bug_fixes.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
     runtime/recomp/rc_gpu.cpp
@@ -379,6 +390,8 @@ add_library(rac2_recomp STATIC
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats PRIVATE rac::ui rac2_font)
 add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
 target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs)
+add_executable(rac2-bug-fix-tests tests/runtime/bug_fix_tests.cpp)
+target_link_libraries(rac2-bug-fix-tests PRIVATE rac2_recomp)
 
 add_executable(rac2-mmi-tests tests/runtime/mmi_tests.cpp)
 target_link_libraries(rac2-mmi-tests PRIVATE rac2_recomp)

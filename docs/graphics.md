@@ -38,6 +38,9 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 [HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
 Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
 
+HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
+Fit Screen shows. One chosen on a wider screen stays until it is changed.
+
 HD Menus enables the extended blue lists on the title screen and in pause. The setting is independent
 of display resolution. The panel stays within the centred 4∶3 game area for every HUD span. Wider windows
 show the scene on both sides. Text, glyphs and hit testing use the same positions. Switch the setting off
@@ -176,6 +179,20 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
 
 In settings.ini: `graphics=0|1`, the rows' own keys. A file from before the switch: Enhanced when its ambient occlusion was
 on, else Original with the rows at High.
+
+## Sound: Audio Mix and Speakers
+
+Options > Audio and Language, as rac1-native's and rac3-native's. They change only what is heard: the game's own IOP, whose
+state the game reads, mixes nothing for them (`Audio`, src/host/main.cpp; the mixing is the engine's, `Synth::Tick`).
+
+- **Audio Mix**: Original (the default), the SPU2's sum with its 16-bit clamps; High Precision, the voices, volumes and reverb summed
+  in float, then the engine's look-ahead limiter (`rac/audio/limiter.h`), the device opened in 32-bit float.
+- **Speakers**: Stereo (the default), 5.1 or 7.1. A world sound goes to the speakers on either side of its direction, the
+  streams the engine takes for speech (groups 2 and 6) to the centre, music and movies to the front pair. A device with fewer
+  channels gets stereo, said in the log. The game's own Sound row (Mono / Stereo) still applies.
+- A change opens the device again: a moment of silence. In settings.ini `audio_mix=0|1` and `audio_channels=2|6|8`;
+  `RAC2_AUDIO_MIX=original|hp` and `RAC2_AUDIO_CHANNELS=2|6|8` win for one run. `RAC2_MIRROR_DUMP=<file>` writes what the device
+  gets in its own form: 48 kHz, that many channels, s16 or 32-bit float.
 
 ## The menu's rows past a page's
 
