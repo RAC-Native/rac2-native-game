@@ -16,12 +16,15 @@ namespace {
 
 // the EE RAM block (rc_menu.h): our pages, then our strings
 constexpr int kMaxPages = 6;
+constexpr int kTitlePage = kMaxPages;  // (the title's own page, menu_set_title_page: after the six)
 constexpr uint32_t kPage = 0x000f0000u;  // (page p at kPage + p * kPageSize)
 // (a page is more than its 0x100 bytes of boxes: the level's pages lie 0x138 .. 0x308 apart, and the menu reads past
 // 0x100 -- a second copy 0x100 after the first had the first's menu jump to nowhere. The Camera page's 0x200 copied)
 constexpr uint32_t kPageSize = 0x200;
 constexpr uint32_t kStrings = kPage + kMaxPages * kPageSize;
 constexpr uint32_t kStringSize = 0x40;
+constexpr uint32_t kTitlePageAt = 0x000f2000u;  // (past the strings and the title's list, which stay where they were)
+uint32_t page_at(int p) { return p == kTitlePage ? kTitlePageAt : kPage + static_cast<uint32_t>(p) * kPageSize; }
 enum Slot : uint32_t { kSlotEntry, kSlotHelp, kSlotName, kSlotValue, kSlotPage, kSlots };
 
 // our texts' ids (after every id of the game's table, which end at 0x32c8): page p's entry and help
@@ -48,8 +51,9 @@ constexpr int kDisplayDropped = 2;
 // the pad's new presses (the menu's word)
 constexpr uint32_t kUp = 0x1000, kRight = 0x2000, kDown = 0x4000, kLeft = 0x8000, kCross = 0x40;
 
-const MenuPage* g_pages[kMaxPages] = {};
-int g_count = 0;   // our pages
+const MenuPage* g_pages[kMaxPages + 1] = {};
+int g_count = 0;   // our pages (the title's own not counted)
+bool title_page() { return g_pages[kTitlePage] != nullptr; }
 int g_cur = 0;     // the one shown (ours)
 int g_open = -1;   // the one open since the Options list was last shown
 const MenuPage* g_page = nullptr;  // g_pages[g_cur]
@@ -70,8 +74,8 @@ constexpr int kTitleShown = 4;
 constexpr uint32_t kTitleItems = kStrings + kSlots * kStringSize;                 // the rows' entries and the end
 constexpr uint32_t kTitleIcons = kTitleItems + (kTitleShown + 1) * kEntrySize;  // the rows' icons
 struct Title {
-    uint32_t entry[kMaxPages + 4][5] = {};
-    uint32_t icon[kMaxPages + 4] = {};
+    uint32_t entry[kMaxPages + 5][5] = {};
+    uint32_t icon[kMaxPages + 5] = {};
     uint32_t icons[4] = {};  // the game's table's
     int count = 0, top = 0;
 } g_title;
@@ -79,7 +83,7 @@ bool g_sections = false;
 bool g_title_pages = false;  // our pages were made last for the title's (their parent)
 
 // our pages: the selected row and the first shown; the widget's hooks running the original
-int g_sels[kMaxPages] = {}, g_tops[kMaxPages] = {};
+int g_sels[kMaxPages + 1] = {}, g_tops[kMaxPages + 1] = {};
 bool g_in_update = false, g_in_draw = false;
 int g_draw_row = -1;  // (the draw) the row whose name was looked up last: the next lookup is its value
 
@@ -163,8 +167,9 @@ void title_write() {
 
 // our pages: the Camera page's copies (its frame, its handlers: its widget), with its parent or `parent`
 void pages_make(uint32_t camera, uint32_t parent) {
-    for (int p = 0; p < g_count; ++p) {
-        const uint32_t page = kPage + static_cast<uint32_t>(p) * kPageSize;
+    for (int p = 0; p <= kTitlePage; ++p) {
+        if (p == kTitlePage ? !title_page() || parent == 0 : p >= g_count) continue;
+        const uint32_t page = page_at(p);
         for (uint32_t i = 0; i < kPageSize; i += 4) w32(page + i, r32(camera + i));
         if (parent != 0) w32(page + 0xe0, parent);
     }
@@ -175,8 +180,8 @@ void pages_make(uint32_t camera, uint32_t parent) {
 bool ours(uint32_t state) {
     if (g_count == 0 || (g_list.items == 0 && !g_title_pages)) return false;
     const uint32_t at = r32(state + 0x14);
-    for (int p = 0; p < g_count; ++p)
-        if (at == kPage + static_cast<uint32_t>(p) * kPageSize) {
+    for (int p = 0; p <= kTitlePage; ++p)
+        if (g_pages[p] != nullptr && at == page_at(p)) {
             g_cur = p;
             g_page = g_pages[p];
             return true;
@@ -201,7 +206,14 @@ enum Page { Display, Graphics, Controls, Language, Gameplay, Exit, PageCount };
 constexpr int kVisible = 8;
 constexpr uint32_t kL1 = 4, kR1 = 8;
 
+static_assert(PageCount == kTitlePage);
+
 bool redesigned() { return g_sections; }
+// a page's name and its entry's help, in the game's language (UTF-8)
+std::string page_text(int p, MenuPage::Text what) {
+    if (p == kTitlePage) return g_pages[p]->text(g_pages[p]->user, what, language());
+    return what == MenuPage::Text::Help ? page_help(p) : tr(g_pages[p]->entry);
+}
 
 uint32_t jal(uint32_t pc);
 using Setting = GameSetting;
@@ -285,7 +297,9 @@ struct Pause {
         auto toggle = [&](Setting key, uint32_t at, const char* name, const char* hint) {
             native(key, name, rd<uint8_t>(at) ? "On" : "Off", hint);
         };
-        if (g_cur == Controls) {
+        if (g_cur == kTitlePage) {
+            g_page->section(*g_page, Section::Count, language(), lines);
+        } else if (g_cur == Controls) {
             if (section == Section::Camera) {
                 native(Setting::Vertical, "Vertical axis", r32(0x1a7ba4) ? "Normal" : "Inverted", "Axes and rotation speed");
                 native(Setting::Horizontal, "Horizontal axis", r32(0x1a7ba8) ? "Normal" : "Inverted", "Axes and rotation speed");
@@ -320,6 +334,7 @@ struct Pause {
             }
         }
         for (auto& line : lines) {
+            if (g_cur == kTitlePage) break;  // (its words are whole: a mod's name is not one of ours to translate)
             if (line.action == Action::Bind) line.button = binding_icon(line.name);
             localize(line);
         }
@@ -341,6 +356,7 @@ struct Pause {
         int n = static_cast<int>(lines.size());
         const int first = tabs() && n > 1 ? 1 : 0;
         if (pad & (kUp | kDown)) {
+            if (g_page->moved != nullptr) g_page->moved(g_page->user);
             if (n - first < 2) return;
             armed = false;
             sel += (pad & kUp) ? -1 : 1;
@@ -367,7 +383,7 @@ struct Pause {
             } else if (line.action == Action::Reset && !armed) {
                 armed = true;
             } else {
-                if (line.action == Action::Tab || line.action == Action::Change || line.action == Action::Volume) return;
+                if (line.action == Action::Tab || (line.action == Action::Change && g_cur != kTitlePage) || line.action == Action::Volume) return;
                 armed = false;
                 line.source->step(line.source->user, line.index, 0);
             }
@@ -465,12 +481,17 @@ void menu_set_page(const MenuPage* page) { menu_set_pages(&page, page != nullptr
 
 void menu_set_pages(const MenuPage* const* pages, int n) {
     g_count = std::clamp(n, 0, kMaxPages);
+    std::fill(std::begin(g_pages), std::end(g_pages), nullptr);
     for (int p = 0; p < g_count; ++p) g_pages[p] = pages[p];
     const char* enable = std::getenv("RAC2_PAUSE_SECTIONS");
     g_sections = (enable == nullptr || std::strcmp(enable, "0") != 0) && n == PageCount && g_pages[Controls]->section;
 
     g_cur = 0;
     g_page = g_count > 0 ? g_pages[0] : nullptr;
+}
+
+void menu_set_title_page(const MenuPage* page) {
+    if (g_sections) g_pages[kTitlePage] = page;
 }
 
 uint32_t menu_string(const std::string& text) { return put(kSlotPage, text); }
@@ -508,6 +529,10 @@ bool menu_text(Ctx& c) {
         if (id == text_entry(p)) at = put(kSlotEntry, redesigned() ? tr(g_pages[p]->entry) : g_pages[p]->entry);
         if (id == text_help(p)) at = put(kSlotHelp, redesigned() ? page_help(p) : g_pages[p]->help);
     }
+    if (title_page() && (id == text_entry(kTitlePage) || id == text_help(kTitlePage))) {
+        const bool help = id == text_help(kTitlePage);
+        at = put(help ? kSlotHelp : kSlotEntry, page_text(kTitlePage, help ? MenuPage::Text::Help : MenuPage::Text::Entry));
+    }
     if (at == 0) return false;
     c.set32(2, static_cast<int32_t>(at));
     return true;
@@ -537,7 +562,7 @@ void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables) {
             w.entry[e][0] = kOne;
             w.entry[e][1] = text_entry(p);
             w.entry[e][2] = w.entry[kCamera][2];
-            w.entry[e][3] = kPage + static_cast<uint32_t>(p) * kPageSize;
+            w.entry[e][3] = page_at(p);
             w.entry[e][4] = 0;
             w.entry_help[e] = text_help(p);
             w.entry_icon[e] = w.entry_icon[kCamera];
@@ -668,7 +693,7 @@ bool menu_page_draw(Ctx& c, uint32_t self, uint32_t state) {
     }
     std::string heading = g_page->entry;
     if (redesigned()) {
-        heading = g_pause.child() ? tr(section_name(g_pause.section)) : tr(heading);
+        heading = g_pause.child() ? tr(section_name(g_pause.section)) : page_text(g_cur, MenuPage::Text::Entry);
         const auto action = g_pause.lines[g_sels[g_cur]].action;
         if (action == Action::Change || action == Action::Volume || action == Action::Tab) {
             w32(widget + 0x270, put(kSlotValue, action == Action::Tab ? "L1 / R1" : "<  /  >"));
@@ -724,7 +749,7 @@ void menu_display_list(Ctx& c, uint32_t state, uint32_t enter, uint32_t camera) 
             for (uint32_t i = 0; i < 4; ++i) t.icons[i] = r32(r32(widget + 0x178) + i * 4);
         t.count = 0;
         const auto ours_entry = [&](int p) {
-            const uint32_t e[5] = {kOne, text_entry(p), r32(list + 8), kPage + static_cast<uint32_t>(p) * kPageSize, 0};
+            const uint32_t e[5] = {kOne, text_entry(p), r32(list + 8), page_at(p), 0};
             std::copy(std::begin(e), std::end(e), t.entry[t.count]);
             t.icon[t.count++] = t.icons[0];
         };
@@ -736,6 +761,7 @@ void menu_display_list(Ctx& c, uint32_t state, uint32_t enter, uint32_t camera) 
             for (uint32_t k = 0; k < 5; ++k) t.entry[t.count][k] = r32(list + static_cast<uint32_t>(i) * kEntrySize + k * 4);
             t.icon[t.count] = t.icons[i];
         }
+        if (title_page()) ours_entry(kTitlePage);
         if (g_sections) ours_entry(Exit);
         t.top = std::clamp(t.top, 0, std::max(t.count - kTitleShown, 0));
         if (t.count >= kTitleShown) {
@@ -813,9 +839,10 @@ std::string menu_string_at(uint32_t address) {
 }
 
 std::string menu_label(uint32_t id) {
-    if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
+    if (id >= kTextEntry && id <= text_help(kTitlePage)) {
         int p = int(id - kTextEntry) / 2;
-        return id & 1 ? glyphs(page_help(p)) : menu_translate(g_pages[p]->entry);
+        if (g_pages[p] == nullptr) return {};
+        return glyphs(page_text(p, id & 1 ? MenuPage::Text::Help : MenuPage::Text::Entry));
     }
     if (const uint32_t corrected = corrected_text(id); corrected != 0) return menu_string_at(corrected);
     // Same 16-byte entries as the game's text lookup. The first
@@ -848,7 +875,7 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
         g_pause.refresh();
         v.front = g_title_pages;
         v.path = menu_label(0x2d92) + " >";
-        v.title = menu_translate(g_page->entry);
+        v.title = glyphs(page_text(g_cur, MenuPage::Text::Entry));
         if (g_pause.child()) {
             v.path += " " + v.title + " >";
             v.title = menu_translate(section_name(g_pause.section));
@@ -898,7 +925,9 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
         const auto id = v.front ? g_title.entry[i][1] : g_list.entry[i][1];
         const auto name = menu_label(id);
         if (name.empty()) return false;
-        if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
+        if (id == text_entry(kTitlePage)) {
+            v.lines.push_back({name, glyphs(page_text(kTitlePage, MenuPage::Text::Note))});
+        } else if (id >= kTextEntry && id < kTextEntry + 2 * PageCount) {
             const int p = int(id - kTextEntry) / 2;
             v.lines.push_back({name, menu_translate(notes[p])});
         } else if (id == 0x2d94)
@@ -975,7 +1004,10 @@ void menu_volume_drag(int index, uint32_t value) {
 }
 
 void menu_rows_select(int index) {
-    if (g_sels[g_cur] != index) g_pause.armed = false;
+    if (g_sels[g_cur] != index) {
+        g_pause.armed = false;
+        if (g_page->moved != nullptr) g_page->moved(g_page->user);
+    }
     g_sels[g_cur] = index;
 }
 
