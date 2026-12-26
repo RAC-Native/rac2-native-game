@@ -943,6 +943,7 @@ int run(const Options& opt) {
             rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
             rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
             rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+            rc::set_bug_fix(rc::kFixJobaAnnouncer, settings.bugfix_joba_announcer != 0);
             game::fireboots_set(settings.fireboots != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);
@@ -1331,6 +1332,7 @@ int run(const Options& opt) {
                 rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
                 rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
                 rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+                rc::set_bug_fix(rc::kFixJobaAnnouncer, settings.bugfix_joba_announcer != 0);
                 game::fireboots_set(settings.fireboots != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 audio.set(audio_channels(), audio_hp());  // (Options > Audio and Language > Speakers, Audio Mix)

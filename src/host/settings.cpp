@@ -82,6 +82,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "bugfix_outfit_message") == 0) bugfix_outfit_message = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_camera_shots") == 0) bugfix_camera_shots = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_aranos_wrench") == 0) bugfix_aranos_wrench = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "bugfix_joba_announcer") == 0) bugfix_joba_announcer = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "fireboots") == 0) fireboots = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "monitor") == 0) monitor_name = value;
         else if (std::strcmp(line, "texture_detail") == 0) texture_detail = std::clamp(num(value), 0, 1);
@@ -180,8 +181,8 @@ bool Settings::save() const {
     std::fprintf(f, "skip_intro=%d\n", skip_intro);
     std::fprintf(f, "quick_tap=%d\n", quick_tap);
     std::fprintf(f, "laser_mines=%d\n", laser_mines);
-    std::fprintf(f, "bugfix_museum_exit=%d\nbugfix_sinking=%d\nbugfix_outfit_message=%d\nbugfix_camera_shots=%d\nbugfix_aranos_wrench=%d\n",
-                 bugfix_museum_exit, bugfix_sinking, bugfix_outfit_message, bugfix_camera_shots, bugfix_aranos_wrench);
+    std::fprintf(f, "bugfix_museum_exit=%d\nbugfix_sinking=%d\nbugfix_outfit_message=%d\nbugfix_camera_shots=%d\nbugfix_aranos_wrench=%d\nbugfix_joba_announcer=%d\n",
+                 bugfix_museum_exit, bugfix_sinking, bugfix_outfit_message, bugfix_camera_shots, bugfix_aranos_wrench, bugfix_joba_announcer);
     std::fprintf(f, "fireboots=%d\n", fireboots);
     if (window_size >= 0 && window_size < kSizeCount) std::fprintf(f, "window=%dx%d\n", kSizes[window_size].w, kSizes[window_size].h);
     if (!monitor_name.empty()) std::fprintf(f, "monitor=%s\n", monitor_name.c_str());

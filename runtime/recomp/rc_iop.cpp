@@ -1,5 +1,6 @@
 // The host IOP of the recompiled game: see rc_iop.h. The request layouts are those of the game's EE libraries
 // (libcdvd 0x124980.., the fileio client 0x11e0d8.., iopheap 0x11e7a0.., loadfile 0x11e938..; SCUS-97268 v1.01).
+#include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_iop.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_mc.h>
@@ -327,6 +328,7 @@ void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     // the engine's 989snd (group iop, rac3's form): the SPU2's 48 voices, then its servers
     snd989_set_voice_limit(48);
     movie_hw_set_end_silent(true);  // (a block flagged 7 is silence: RAC2's movies)
+    fix_joba_announcer_start();
     snd989_iop_start();
     sif_rpc_register(0x00123456u, traced<snd989_cmd_server>("989snd"));
     sif_rpc_register(0x00123457u, traced<snd989_loader_server>("989snd loader"));
