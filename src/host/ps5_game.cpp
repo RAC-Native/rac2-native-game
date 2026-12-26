@@ -1,7 +1,9 @@
 // host/ps5_game.cpp: rac2-native as a PS5 app (docs/ps5.md): the game's own main (host/main.cpp, renamed by CMakeLists.txt) with
-// what the other systems' folders and environment give it. The disc image is rac2.iso beside the program, the renderer's assets
-// in assets/mrp; the settings, the saves, the log (game.txt) and the shaders' cache in the first folder that can be written
-// (host/ps5_app.h). env.txt there, NAME=value a line: the game's variables, for a test without another build. Host code.
+// what the other systems' folders and environment give it. Two places: an app of its own (/app0/eboot.bin: rac2.iso and assets/mrp
+// beside it, its data in /app0/data), or a program of the launcher's app (rac-native-launcher's ps5/README.md: /app0/games/rac2/
+// rac2.bin, started with --launcher: its assets beside it, its data in /app0/data/rac2, the disc image named by launch.txt there),
+// which becomes the launcher again at its end. The data: the settings, the saves, the log (game.txt), the shaders' cache.
+// env.txt there, NAME=value a line: the game's variables, for a test without another build. Host code.
 #include "host/ps5_app.h"
 
 #include <pthread.h>
@@ -10,6 +12,7 @@
 
 int rac2_native_main(int argc, char** argv);
 extern "C" int sceSystemServiceHideSplashScreen(void);
+extern "C" int sceSystemServiceLoadExec(const char* path, const char* const* argv);
 
 namespace {
 using namespace rac2::ps5;
@@ -29,13 +32,19 @@ void read_env(const std::string& file) {
         const std::size_t eq = line.find('=');
         if (line.empty() || line[0] == '#' || eq == std::string::npos || eq == 0) continue;
         setenv(line.substr(0, eq).c_str(), line.c_str() + eq + 1, 1);
-        std::fprintf(stderr, "env.txt: %s\n", line.c_str());
+        std::fprintf(stderr, "%s: %s\n", file.c_str(), line.c_str());
     }
 }
 }  // namespace
 
-int main() {
-    const std::string dir = pick_folder();
+int main(int argc, char** argv) {
+    bool launcher = false;  // (the arguments are all of argv: no program's name first)
+    for (int i = 0; i < argc; ++i) launcher = launcher || (argv[i] != nullptr && std::strcmp(argv[i], "--launcher") == 0);
+    std::string dir = pick_folder();
+    if (launcher && !dir.empty()) {
+        dir += "/rac2";
+        mkdir(dir.c_str(), 0777);
+    }
     start_log(dir, "game");
     std::fprintf(stderr, "rac2-native on the PS5; folder: %s\n", dir.empty() ? "(none can be written)" : dir.c_str());
     if (!dir.empty()) {
@@ -48,7 +57,8 @@ int main() {
     }
     setenv("RAC2_SESSION_RAM_MB", "64", 0);  // (the EE's memory with no room for a mod's level: a title has 400 MB of this kind)
     setenv("RAC2_ISO", "/app0/rac2.iso", 0);
-    setenv("RAC2_MRP_ASSETS", "/app0/assets/mrp", 0);
+    setenv("RAC2_MRP_ASSETS", launcher ? "/app0/games/rac2/assets/mrp" : "/app0/assets/mrp", 0);
+    if (launcher && !dir.empty()) read_env(dir + "/launch.txt");
     if (!dir.empty()) read_env(dir + "/env.txt");
     struct stat st {};
     if (stat(std::getenv("RAC2_ISO"), &st) != 0) {
@@ -67,5 +77,12 @@ int main() {
     std::fprintf(stderr, "rac2-native: ended with %d\n", g_status);
     std::fflush(nullptr);
     fsync(g_log);
-    for (;;) sleep(1);  // (a title does not end by itself: closed from the home screen)
+    // An app does not end by itself: it becomes the launcher again, or asks to be closed. (Accepted, the call returns, and the
+    // process is replaced a moment later.)
+    g_step = "the return to the launcher";
+    const std::string status = "--status=" + std::to_string(g_status);
+    const char* const back[] = {"--from=rac2", status.c_str(), nullptr};
+    const int r = launcher ? sceSystemServiceLoadExec("/app0/eboot.bin", back) : sceSystemServiceLoadExec("exit", nullptr);
+    if (r < 0) std::fprintf(stderr, "LoadExec: 0x%08x\n", static_cast<unsigned>(r));
+    for (;;) sleep(1);
 }

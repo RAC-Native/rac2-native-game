@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Lays out the PS5 app: package.py <PS5_Vulkan> <the linked program> <out dir> [the renderer's assets]
+"""Lays out the PS5 app: package.py <PS5_Vulkan> <the linked program> <out dir> [the renderer's assets] [--launcher]
 
 <out dir>/<title id>/: eboot.bin (the program in the fake-signed container homebrew loaders start), sce_module/libc.prx
 (PS5_Vulkan's clean-room module), sce_sys/param.json and icon0.png (drawn here), assets/mrp (what the setup made from the player's
-disc, assets/generated/mrp, when it is there).
+disc, assets/generated/mrp, when it is there). With --launcher, <out dir> is rac-native-launcher's app: games/rac2/rac2.bin and
+games/rac2/assets/mrp in it.
 """
 import json
 import math
@@ -71,9 +72,24 @@ def param():
     }
 
 
+def install(tool, program, app, assets):
+    game = app / "games/rac2"
+    if not (app / "eboot.bin").is_file():
+        sys.exit(f"{app}: not the launcher's app (its ps5/build.sh makes it)")
+    game.mkdir(parents=True, exist_ok=True)
+    subprocess.run([tool, "self", "--sign", "--in", program, "--out", game / "rac2.bin", "--magic", "0x1D3D154F"],
+                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([tool, "self", "--inspect", "--file", game / "rac2.bin"], check=True, stdout=subprocess.DEVNULL)
+    if assets.is_dir() and not (game / "assets/mrp").is_dir():
+        shutil.copytree(assets, game / "assets/mrp")
+    print(f"built: {game}")
+
+
 def main():
     root, program, out = (pathlib.Path(a) for a in sys.argv[1:4])
     tool = root / "build/runtime-shim/ps5-native-tool"
+    if sys.argv[-1] == "--launcher":
+        return install(tool, program, out, pathlib.Path(sys.argv[4]))
     app = out / TITLE_ID
     # (the files made here only: a disc image or results copied beside them stay)
     (app / "sce_sys").mkdir(parents=True, exist_ok=True)

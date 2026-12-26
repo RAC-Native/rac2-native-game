@@ -63,6 +63,17 @@ test app's is `results.txt`). A log that ends with `STOPPED in ...` tells the si
 `NAME=value` each, sets the game's variables without another build (`RAC2_RENDERER=replica`, `RAC2_NO_AUDIO=1`).
 The app has the code and the assets made from your disc: do not share it.
 
+### In the launcher's app
+
+rac-native-launcher's `ps5/` (branch `port/ps5`) makes an app that holds the launcher and the games, one tile for all:
+
+```sh
+APP=<rac-native-launcher>/dist/ps5/PPSA99402 tools/ps5/title.sh     # the game in it: games/rac2/rac2.bin and its assets
+```
+
+The launcher starts the game with `--launcher`: its data is then in `data/rac2/`, and the disc image's path in `launch.txt` there.
+The touchpad and OPTIONS held for a second end the game, which becomes the launcher again (alone, the app closes).
+
 How it is made: PS5_Vulkan's recipe ([PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan), GPL-3.0-or-later, fetched, not copied
 here) makes the fake-signed program that homebrew loaders start, so it runs only on a console that already runs homebrew. The
 Vulkan driver is RADV, from the same author's Mesa, linked in: there is no loader, so `tools/ps5/title/vk_calls.py` makes the

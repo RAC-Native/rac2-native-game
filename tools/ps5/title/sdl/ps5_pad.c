@@ -1,4 +1,5 @@
 // tools/ps5/title/sdl/ps5_pad.c: the player's DualSense as an SDL virtual gamepad, read at every pump of the events.
+// The touchpad and OPTIONS held for a second end the program (SDL_EVENT_QUIT), as a window's close button does elsewhere.
 #include <SDL3/SDL.h>
 
 #include "ps5_sdl.h"
@@ -24,6 +25,21 @@ static void SDLCALL update(void *userdata)
     const bool read = scePadReadState(g_pad, data) >= 0 && data[kConnected] != 0;
     SDL_memcpy(&buttons, data + kButtons, sizeof(buttons));
     const bool ours = read && (buttons & (Uint32)kSystemHasIt) == 0;
+    static Uint64 since = 0;
+    const Uint32 leave = 0x100008;
+    if (!ours || (buttons & leave) != leave) {
+        since = 0;
+    } else {
+        const Uint64 now = SDL_GetTicks();
+        if (since == 0) {
+            since = now;
+        } else if (since != SDL_MAX_UINT64 && now - since >= 1000) {
+            SDL_Event quit = { .type = SDL_EVENT_QUIT };
+            SDL_PushEvent(&quit);
+            since = SDL_MAX_UINT64;  // (once)
+        }
+        buttons &= ~leave;  // (not the game's)
+    }
     for (int i = 0; i < 15; ++i) {
         SDL_SetJoystickVirtualButton(stick, i, ours && (buttons & kMasks[i]) != 0);
     }

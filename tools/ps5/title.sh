@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The game as a PS5 app, a folder for /data/homebrew (docs/ps5.md):
 #   tools/ps5/title.sh [the generated code's folder, build/gen unless given]
+# APP=<rac-native-launcher's app, its dist/ps5/PPSA99402>: the game put in it instead (games/rac2), started by the launcher.
 # TITLE=tests: the test app instead (src/host/ps5_title.cpp). Linux (or a Linux machine on a Mac), with clang, lld and
 # llvm-config of LLVM 18, cmake, ninja, glslc, git, curl, wget, unzip, make; the Vulkan driver's build, once, needs what Mesa's
 # does too (meson, bison, flex, glslang, rsync, Python's mako, yaml and packaging, the development files of LLVM 18, clang, libclc
@@ -55,11 +56,13 @@ if [ ! -f "$radv/lib/libvulkan_radeon.ps5.a" ]; then
     bash "$vulkan/tools/build-radv.sh" release
 fi
 [ -f "$radv/nothing.a" ] || "$sdk/bin/prospero-ar" rcs "$radv/nothing.a"
-[ -f "$tools/sdl3/lib/libps5sdl.a" ] || "$root/tools/ps5/title/sdl/build.sh" "$sdk" "$vulkan" "$tools/sdl3"
+drivers=$(cat "$root"/tools/ps5/title/sdl/* | cksum)
+[ "$(cat "$tools/sdl3/drivers" 2>/dev/null)" = "$drivers" ] || "$root/tools/ps5/title/sdl/build.sh" "$sdk" "$vulkan" "$tools/sdl3"
+echo "$drivers" >"$tools/sdl3/drivers"
 export RAC2_PS5_SDL=$tools/sdl3
 
 cmake -S "$root" -B "$root/build-ps5/title" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$root/tools/ps5/title/toolchain.cmake" -DRAC2_PS5_TITLE="$vulkan" -DRAC2_NO_VULKAN=OFF -DRAC2_MOVIES=OFF \
+    -DCMAKE_TOOLCHAIN_FILE="$root/tools/ps5/title/toolchain.cmake" -DRAC2_PS5_TITLE="$vulkan" -DRAC2_MOVIES=OFF \
     -DRAC2_DEVTOOLS=OFF -DRAC2_GEN_DIR="$gen" -DRAC_ENGINE_DIR="$engine" -DSDL3_DIR="$tools/sdl3/lib/cmake/SDL3"
 cmake --build "$root/build-ps5/title" ${JOBS:+-j "$JOBS"} --target "$target"
-python3 "$root/tools/ps5/title/package.py" "$vulkan" "$root/build-ps5/title/$target" "$root/build-ps5/app" "$root/assets/generated/mrp"
+python3 "$root/tools/ps5/title/package.py" "$vulkan" "$root/build-ps5/title/$target" "${APP:-$root/build-ps5/app}" "$root/assets/generated/mrp" ${APP:+--launcher}
