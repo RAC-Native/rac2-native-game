@@ -39,6 +39,7 @@ void set_quick_extra(uint32_t item, uint32_t (*ammo)() = nullptr,
 uint32_t quick_rows();  // the level's table of the items' versions, 0 before the quick select's first use of it
 uint32_t quick_item(uint32_t place);
 bool quick_open(bool& chosen);  // (the game's thread) the quick select is open, or was a few vsyncs ago; a place chosen on it
+bool quick_let_go();  // (the game's thread) once: Triangle was let go before the quick select it asked for had opened
 void rings_load(const std::string& save);
 void rings_store(const std::string& save);
 // How wide the HUD spreads in a picture wider than 4:3 (Options > Graphics > HUD): the shape of the box its side
