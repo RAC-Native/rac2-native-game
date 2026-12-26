@@ -36,7 +36,8 @@ casters, the passes on its device.
   and grates cast their shape.
 - A map's solid draws read no texture: the solid ranges of each mesh are one (`merge_solid`), whatever their textures, and only the textures
   of what is cut out go to the GPU a second time. The things of one class and detail are one draw with instances, the ground's chunks one each.
-- What is left out before drawing a map (`keep_casters`): what has its shadow all outside the view, what is under four of the map's texels, and
+- What is left out before drawing a map (`keep_casters`): what the game hides one by one (a tie's or a shrub's own flag, which the
+  level's scripts set: groups of Maktar's ties are switched that way, the arena's outer shell among them, all over its floor), what has its shadow all outside the view, what is under four of the map's texels, and
   a tie wider than all the shadows reach (level 5's sky is one, round everything).
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
   level casting, `render_frame` sends the mark alone (`mrp::kForgetWorld`) after the world's passes: what was drawn until then is

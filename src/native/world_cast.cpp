@@ -246,7 +246,9 @@ void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::Worl
     };
     planes = {plane(v.right, 1, v.tan_x), plane(v.right, -1, v.tan_x), plane(v.up, 1, v.tan_y), plane(v.up, -1, v.tan_y), plane(v.right, 0, 1)};
     const float more = 0.1f * c.side, least = 4.0f * 2.0f * c.side / static_cast<float>(std::max(c.texels, 1)), most = rac::look::kCascadeSplits[rac::look::kCascades - 1];
-    const auto tells = [&](const rac::scene::Sphere& s) {
+    const auto tells = [&](const rac::scene::WorldInstance& in) {
+        const rac::scene::Sphere& s = in.bounds;
+        if (in.zone_groups == 0) return false;  // (the game does not draw it, wherever the view is: cull_casters lets it cast)
         if (s.radius < 0.5f * least || s.radius > most) return false;
         const Vec3 at{s.centre.x - v.eye.x, s.centre.y - v.eye.y, s.centre.z - v.eye.z};
         return std::none_of(planes.begin(), planes.end(), [&](const Plane& p) { return p.follows && dot(p.in, at) < -s.radius - more; });
@@ -255,7 +257,7 @@ void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::Worl
     for (rac::scene::Group& g : list.groups) {
         const uint32_t first = kept;
         for (uint32_t i = g.first; i < g.first + g.count; ++i)
-            if (tells(instances[list.items[i].instance].bounds)) list.items[kept++] = list.items[i];
+            if (tells(instances[list.items[i].instance])) list.items[kept++] = list.items[i];
         g.first = first, g.count = kept - first;
     }
     list.items.resize(kept);
