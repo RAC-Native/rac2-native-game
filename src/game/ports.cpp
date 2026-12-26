@@ -1,4 +1,5 @@
 // See ports.h.
+#include "game/ovl/colour_bridge.h"
 #include "game/ovl/moby_draw.h"
 #include "game/ovl/moby_native.h"
 #include "game/ports.h"
@@ -43,6 +44,7 @@ void ports_register() {
     world_tie_register();
     collision_register();
     update_register();  // (the game update: docs/native-update.md)
+    colour_bridge::install();
     crate_register();
     camera_register();  // (the camera: docs/native.md stage C)
     camera_types_register();

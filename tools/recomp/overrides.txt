@@ -3096,3 +3096,6 @@ level23 0x0043fa68  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
 level24 0x00409138  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
 level25 0x00432698  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
 level26 0x0041bd28  # cam7_exit: (rac1 0x2ec7b0): src/game/ovl/camera_types.cpp
+same level01 0x00307ea8  # moby_set_color_packed
+same level01 0x00307ec8  # moby_set_color_hi
+same level01 0x00307ef8  # moby_get_color_hi
