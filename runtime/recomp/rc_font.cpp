@@ -14,6 +14,7 @@
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <imstb_truetype.h>
+#include "oozla_layout.h"
 
 namespace rac2::rc {
 namespace {
@@ -25,7 +26,7 @@ std::atomic<int> output_height{720};
 // label routine's .91 scale, so undo it before the game scales the quad.
 int density(int h) { return (std::clamp(h, 720, 4320) + 180) / 360; }
 
-enum class Face { Label, Shaded, Heavy, Unknown };
+using Face = oozla::Style;
 
 // The three game faces position the same letters differently. Compensate
 // inside the cell so that the original packets keep their geometry.
@@ -33,16 +34,10 @@ int extra_offset(Face face, int row, int col) {
     if (face == Face::Label) return 0;
     const bool heavy = face == Face::Heavy;
     switch (row * 16 + col) {
-        case 0x13: return 1;                 // Q
-        case 0x26: case 0x32: case 0x33: return heavy ? 3 : 2; // g p q
-        case 0x29: return heavy ? 1 : 2;     // j
-        case 0x3b: return 3;                 // y
         case 0x4b: case 0x54: case 0x55: return -1; // TM, apostrophe, hyphen
         case 0x50: return 1;                 // period
         case 0x5f: return heavy ? -2 : -1;   // quotation mark
         case 0x74: case 0x75: case 0x76: case 0x77: return heavy ? -2 : -1;
-        case 0x78: case 0x7e: return heavy ? 1 : 0;
-        case 0x7a: return heavy ? -1 : 0;
         case 0x7f: return heavy ? 2 : 1;
         default: return 0;
     }
@@ -68,6 +63,14 @@ std::shared_ptr<const FontAtlas> rasterize(int scale, Face face) {
         for (int col = 0; col < int(rows[row].size()); ++col) {
             const auto code = rows[row][col];
             if (code == ' ') continue;
+            if (oozla::letter(code)) {
+                if (!oozla::draw(info, face, code, row == 7 && col == 12, mask.data(), scale)) return {};
+                for (int y = 0; y < cell; ++y) {
+                    auto* dst = &out->alpha[(row * cell + y) * stride + col * cell];
+                    for (int i = 0; i < cell; ++i) dst[i] = (mask[y * cell + i] + 1) / 2;
+                }
+                continue;
+            }
             const int glyph = stbtt_FindGlyphIndex(&info, int(code));
             if (!glyph) return {};
             float x = 0, baseline = 13;
@@ -77,10 +80,7 @@ std::shared_ptr<const FontAtlas> rasterize(int scale, Face face) {
                 if (col < 8) {
                     x = 1;
                     baseline = col < 4 ? 12 : 10.5f;
-                } else {
-                    constexpr int offset[] = {-2, 0, 2, 3, 0, 0, -2, -2};
-                    baseline -= offset[col - 8];
-                }
+                } else if (col == 15) baseline += 2;
             }
             baseline -= extra_offset(face, row, col);
             const float sx = scale / 91.f, sy = scale / 100.f;

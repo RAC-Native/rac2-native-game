@@ -76,6 +76,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "vendor_buy_all") == 0) vendor_buy_all = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "quick_rings") == 0) quick_rings = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "quick_tap") == 0) quick_tap = std::clamp(num(value), 0, 2);
+        else if (std::strcmp(line, "laser_mines") == 0) laser_mines = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_museum_exit") == 0) bugfix_museum_exit = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_sinking") == 0) bugfix_sinking = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "bugfix_outfit_message") == 0) bugfix_outfit_message = std::clamp(num(value), 0, 1);
@@ -102,6 +103,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "sun_rays") == 0) sun_rays = std::clamp(num(value), 0, 3);
         else if (std::strcmp(line, "renderer") == 0) renderer = 1;  // (the MRP's: a file from when Options > Display offered the GS replica
                                                                      // starts on the MRP's -- the replica is the debug tools' now)
+        else if (std::strcmp(line, "graphics_api") == 0) graphics_api = std::strcmp(value, "d3d12") == 0 ? 1 : 0;
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = num(value);
             for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)
@@ -177,6 +179,7 @@ bool Settings::save() const {
                  game_speed_value(), skip_cutscenes, fades, vendor_buy_all, quick_rings);
     std::fprintf(f, "skip_intro=%d\n", skip_intro);
     std::fprintf(f, "quick_tap=%d\n", quick_tap);
+    std::fprintf(f, "laser_mines=%d\n", laser_mines);
     std::fprintf(f, "bugfix_museum_exit=%d\nbugfix_sinking=%d\nbugfix_outfit_message=%d\nbugfix_camera_shots=%d\nbugfix_aranos_wrench=%d\n",
                  bugfix_museum_exit, bugfix_sinking, bugfix_outfit_message, bugfix_camera_shots, bugfix_aranos_wrench);
     std::fprintf(f, "fireboots=%d\n", fireboots);
@@ -189,6 +192,7 @@ bool Settings::save() const {
     std::fprintf(f, "audio_mix=%d\naudio_channels=%d\n", audio_mix, audio_channels());
     std::fprintf(f, "earlier_saves=%d\n", earlier_saves);
     if (!rc1_saves.empty()) std::fprintf(f, "rc1_saves=%s\n", rc1_saves.c_str());
+    if (graphics_api != 0) std::fprintf(f, "graphics_api=d3d12\n");
     if (video_driver != 0) std::fprintf(f, "video_driver=%s\n", kVideoDrivers[std::clamp(video_driver, 0, 2)]);
     std::fprintf(f, "corrected_texts=%d\n", corrected_texts);
     std::fprintf(f, "text_language=%s\nvoice_language=%s\n", language_code(text_language_value()), language_code(voice_language_value()));

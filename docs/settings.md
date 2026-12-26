@@ -33,7 +33,7 @@ The title has Exit to Desktop, and Mods before it when there are [mods](mods.md)
 | Display | HD Menus, HD Fonts, HD Icons, window, presentation, HUD, field of view, detail and device options |
 | Graphics | Original or Enhanced, preset, ambient occlusion, dynamic shadows and sun rays (both off) |
 | Audio and Language | Music, effects, Mono/Stereo, audio mix, speakers, text, voice, [corrected texts](languages.md#corrected-texts) (off; with the European disc), subtitles |
-| Gameplay | Cutscenes, intro movies, fades, Buy All Ammo, ring count, Tap Triangle, Fireboots, Pause on Focus Loss (off), the [bug fixes](bug-fixes.md) (off), Quick Select pause, help text, spoken help, speed |
+| Gameplay | Cutscenes, intro movies, fades, Buy All Ammo, ring count, Tap Triangle, Fireboots, LaserMines, Pause on Focus Loss (off), the [bug fixes](bug-fixes.md) (off), Quick Select pause, help text, spoken help, speed |
 
 Camera edits the two original inversion words and the three rotation speeds. Feedback presents one
 strength control. A save with the motors disabled reads Off and the next increase starts at Low.
@@ -53,6 +53,7 @@ folder, one for each save (the form: rac-engine `docs/kept-settings.md`). The sa
 ours, so an older build and an emulator load it as before.
 
 - Loading a save puts its settings in force. A save without the file, and a new game, take the general ones.
+- Back at the title (Quit Game), the general ones are in force again, and the quick select rings of the save loaded are let go.
 - What you change becomes the general setting too, and goes with the next save written. `settings.ini` and
   `control_styles.txt` hold the general settings: loading a save never changes them.
 - Everything else is the computer's and not kept: picture, window, sound, languages, buttons, mouse sensitivity, vibration, adaptive

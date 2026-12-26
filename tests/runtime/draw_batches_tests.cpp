@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <memory>
 #include <random>
 #include <thread>
 
@@ -19,9 +20,11 @@ void check(bool ok, const char* what) {
 
 struct Item {
     std::vector<std::uint32_t> v;
+    std::shared_ptr<int> ref;  // (what it draws)
     std::uint32_t seed = 0;
     std::size_t storage() const { return v.capacity() * sizeof(std::uint32_t); }
-    void let_go() { std::vector<std::uint32_t>().swap(v); }
+    void let_go() { std::vector<std::uint32_t>().swap(v), ref.reset(); }
+    void drop() { ref.reset(); }
 };
 using Batches = rac2::rc::DrawBatches<Item>;
 
@@ -73,6 +76,7 @@ std::size_t play(std::size_t limit, int frames, std::size_t& at_half, std::size_
                 for (std::size_t j = 0; j < it.v.size(); ++j) it.v[j] = it.seed + static_cast<std::uint32_t>(j);
                 b.count(*x, before, it.storage());
             }
+            b.handed(*x);
             made.push_back(x);
         }
         {
@@ -125,6 +129,38 @@ int main() {
     b.trim(), b.trim(), b.trim();
     check(x[0]->held != 0 && x[5]->held != 0 && b.held() <= 1600 && b.held() == really_held(b), "the drawing's own never, no more than needed");
     check(b.take() == x[5], "the last given back taken first");
+
+    // what the items refer to: 30 batches in use at once, then a few a frame, most handed on with a few items, some full. Only what the
+    // last frames drew is still held, not what the slots seldom filled drew long ago
+    Batches as_was(0), c(0);
+    std::deque<std::pair<int, std::weak_ptr<int>>> drawn;
+    const auto frame = [&](Batches& c, int f, int batches, bool end) {
+        std::vector<Batches::Batch*> now;
+        for (int k = 0; k < batches; ++k) {
+            now.push_back(c.take());
+            const int n = (f * 31 + k * 17) % 8 == 0 ? 256 : 1 + (f * 7 + k * 13) % 40;
+            for (int i = 0; i < n; ++i) {
+                Item& it = Batches::next(*now.back());
+                it.ref = std::make_shared<int>(f);
+                drawn.emplace_back(f, it.ref);
+            }
+            if (end) c.handed(*now.back());
+        }
+        if (end) c.trim();
+        for (Batches::Batch* b2 : now) c.give(b2);
+    };
+    const auto old_held = [&](int before) {
+        std::size_t n = 0;
+        for (const auto& [f, w] : drawn) n += f < before && !w.expired();
+        return n;
+    };
+    for (int f = 0; f < 200; ++f) frame(as_was, f, f % 50 == 0 ? 30 : 5, false);
+    const std::size_t as_before = old_held(150);
+    drawn.clear();
+    for (int f = 0; f < 200; ++f) frame(c, f, f % 50 == 0 ? 30 : 5, true);
+    const std::size_t now_old = old_held(150);
+    std::printf("held of what was drawn over 50 frames ago: %zu before, %zu now\n", as_before, now_old);
+    check(as_before > 500 && now_old == 0, "what a slot drew is let go though the slot is not filled again");
     std::printf("%s\n", g_failed == 0 ? "passed" : "FAILED");
     return g_failed != 0;
 }
