@@ -316,22 +316,35 @@ struct Scale {
     }
     ~Scale() { reset(); }
 };
+// A bar's full width is an integer of the widget, its scale only the part of it filled.
+struct BarWidth {
+    U at = 0, was = 0;
+    BarWidth(U widget, float factor) {
+        if (factor == 1) return;
+        at = widget + 0x3c;
+        was = word(at);
+        put(at, static_cast<U>(std::lround(static_cast<float>(was) * factor)));
+    }
+    ~BarWidth() {
+        if (at) put(at, was);
+    }
+};
 // The bar's place under an icon is a constant of the grid's painter, shared too.
 struct BarPlace {
-    U at = 0;
-    int32_t x{}, y{};
+    U at = 0, x = 0, y = 0;
     BarPlace(U place, float factor) {
         if (factor == 1 || place == 0) return;
+        const auto scaled = [factor](U v) { return static_cast<U>(static_cast<int32_t>(std::lround(static_cast<int32_t>(v) * factor))); };
         at = place;
-        x = rd<int32_t>(at);
-        y = rd<int32_t>(at + 4);
-        wr<int32_t>(at, static_cast<int32_t>(std::lround(x * factor)));
-        wr<int32_t>(at + 4, static_cast<int32_t>(std::lround(y * factor)));
+        x = word(at);
+        y = word(at + 4);
+        put(at, scaled(x));
+        put(at + 4, scaled(y));
     }
     ~BarPlace() {
         if (at == 0) return;
-        wr<int32_t>(at, x);
-        wr<int32_t>(at + 4, y);
+        put(at, x);
+        put(at + 4, y);
     }
 };
 Scale cursor_scale;
@@ -395,6 +408,7 @@ void paint_grid(Painter& paint, const Section& s) {
     back.apply(w + 0x98, s.scale);
     icon.apply(w + 0x7d0, s.scale);
     bar.apply(w + 0x260, s.scale);
+    const BarWidth full(w + 0x260, s.scale);
     const BarPlace under(p.game.bar, s.scale);
     painting_extension = s.id >= kRecovered ? &s : nullptr;
     paint.invoke(p.game.fn(0x42fb40), g);
@@ -421,6 +435,7 @@ void weapon_cells(Painter& paint, const Section& s) {
     b.apply(back, s.scale);
     i.apply(icon, s.scale);
     progress.apply(bar, s.scale);
+    const BarWidth full(bar, s.scale);
     s.each([&](Cursor at, const Cell& cell, Rect box) {
         const float x = box.x + box.w * .5f, y = box.y + box.h * .5f;
         position(back, paint.x + x, paint.y + y);
