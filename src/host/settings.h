@@ -145,7 +145,7 @@ struct Settings {
     int bugfix_outfit_message = 0;
     int bugfix_camera_shots = 0;
     int bugfix_aranos_wrench = 0;
-    int bugfix_joba_announcer = 0;
+    int bugfix_silent_lines = 0;
     // Options > Gameplay > Fireboots (game/hero/fireboots.h): 1 worn
     int fireboots = 0;
     // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's free weapons for them

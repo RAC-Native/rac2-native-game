@@ -328,7 +328,7 @@ void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     // the engine's 989snd (group iop, rac3's form): the SPU2's 48 voices, then its servers
     snd989_set_voice_limit(48);
     movie_hw_set_end_silent(true);  // (a block flagged 7 is silence: RAC2's movies)
-    fix_joba_announcer_start();
+    fix_silent_lines_start();
     snd989_iop_start();
     sif_rpc_register(0x00123456u, traced<snd989_cmd_server>("989snd"));
     sif_rpc_register(0x00123457u, traced<snd989_loader_server>("989snd loader"));

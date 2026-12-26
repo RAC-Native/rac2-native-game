@@ -92,7 +92,7 @@ std::vector<uint8_t> make_line(uint32_t lba, uint32_t form) {
     disc_mods_after_read(lba, place.size(), place.data());
     std::vector<uint8_t> vag = aiff_to_vag(place.data(), place.size());
     if (vag.empty()) return {};
-    std::fprintf(stderr, "[disc] Joba's announcer: the line at sector 0x%x made from its AIFF file, %zu bytes\n", lba, vag.size());
+    std::fprintf(stderr, "[disc] a silent line: the one at sector 0x%x made from its AIFF file, %zu bytes\n", lba, vag.size());
     vag.resize((vag.size() + kSector - 1) / kSector * kSector);
     return vag;
 }

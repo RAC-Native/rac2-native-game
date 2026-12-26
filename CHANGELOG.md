@@ -20,9 +20,9 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   a fall no longer moves Ratchet meanwhile, as on the later discs.
 - **Bug fixes: Aranos Wrench** (Options > Gameplay, Off by default). In Challenge Mode Aranos gives the last OmniWrench, which the
   American disc never hands over, as on the later discs.
-- **Bug fixes: Joba Announcer** (Options > Gameplay, Off by default). Two lines of the announcer in Joba's arena are
-  heard. The American disc has them in a format the game cannot play, so they were silent on the PS2 too; they are converted from your
-  own disc as you play.
+- **Bug fixes: Silent Lines** (Options > Gameplay, Off by default). Two lines of the announcer in Joba's arena and a sound of the
+  Insomniac Museum are heard. The disc has them in a format the game cannot play, so they were silent on the PS2 too; they are
+  converted from your own disc as you play.
 - **Corrected Texts** (Options > Audio and Language, Off by default, shown when the European disc SCES-51607 is there as a data disc,
   as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
   and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those
