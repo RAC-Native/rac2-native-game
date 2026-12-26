@@ -214,6 +214,8 @@ bool world_cast_wanted() { return g_wanted.load(std::memory_order_relaxed); }
 bool world_cast_ready(const rac::level::LevelModel* m) { return m != nullptr && g_ready.load(std::memory_order_acquire) == m; }
 void world_cast_frame(uint32_t id) { g_frame = id; }
 
+// (called as native::cast_view: engines after 0.1.29 have the same function in rac/look/cascades.h, and a call without the namespace
+// finds both. This one goes away with the first pin that has the engine's)
 rac::scene::CastView cast_view(const rac::look::Cascade& c) {
     // (the rows of its matrix: the sun's axes over the half side, over the depth of the box; its third, toward the sun, goes down)
     const float* m = c.clip.m;
@@ -232,7 +234,7 @@ rac::scene::CastView cast_view(const rac::look::Cascade& c) {
 void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::WorldInstance>& instances, const rac::scene::View& v, const rac::look::Cascade& c) {
     using rac::scene::Vec3;
     const auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
-    const Vec3 to_sun = cast_view(c).to_sun;
+    const Vec3 to_sun = native::cast_view(c).to_sun;
     struct Plane {
         Vec3 in;       // toward the view's inside, unit; all go through the eye
         bool follows;  // a shadow comes no nearer to the inside the farther it falls
@@ -365,7 +367,7 @@ bool WorldCaster::begin(const void* cmd, int slot, bool fresh) {
 void WorldCaster::draw(const void* cmd, int slot, std::uint32_t depth, const rac::look::Cascade& c, int number) {
     Impl& i = *p_;
     if (!i.now) return;
-    const rac::scene::CastView map = cast_view(c);
+    const rac::scene::CastView map = native::cast_view(c);
     const rac::scene::WorldLevel level{i.level.classes, i.level.instances, {}, i.loaded->boxes, 0};
     rac::scene::cull_casters(level, i.now->frame.view, map, i.list);
     keep_casters(i.list, i.level.instances, i.now->frame.view, c);
