@@ -54,11 +54,9 @@ std::string window_text(int v, const Lists&) {
     std::snprintf(b, sizeof b, "%d x %d", Settings::kSizes[v].w, Settings::kSizes[v].h);
     return b;
 }
-std::string scale_text(int v, const Lists&) {
-    char b[16];  // (the game's font has no '%')
-    const int pc = Settings::kRenderScales[std::clamp(v, 0, 6)];
-    std::snprintf(b, sizeof b, "x%d.%02d", pc / 100, pc % 100);
-    return b;
+std::string scale_text(int v, const Lists& l) {  // ("x1.50 (2160x1620)": the pixels the 3D is drawn at)
+    const int pc = Settings::kRenderScales[std::clamp(v, 0, Settings::kRenderScaleCount - 1)];
+    return rac::settings::render_scale_text(pc, rac::settings::render_size(pc, l.picture));
 }
 std::string fov_text(int v, const Lists&) {
     char b[16];  // (the game's font has no '%')
@@ -116,11 +114,12 @@ const Option kDisplay[] = {
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
     {"Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text},
-    {"V-Sync", &Settings::vsync, 0, 1, kOnOff, nullptr},
-    {"Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps, nullptr},
-    {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
+    // (the resolution, how the picture fills it, the 3D's multiplier: in this order in every game, the engine's docs/options-menu.md)
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
+    {"Render Resolution", &Settings::render_scale, 0, Settings::kRenderScaleCount - 1, nullptr, scale_text},
+    {"V-Sync", &Settings::vsync, 0, 1, kOnOff, nullptr},
+    {"Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps, nullptr},
     {"HUD", &Settings::hud, 0, 4, kHuds, nullptr},
     {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
@@ -350,9 +349,10 @@ int GraphicsMenu::count_fn(void* self) {
     return page_rows(m->shown_, P);
 }
 
-bool GraphicsMenu::sync(std::vector<std::string> monitors, float picture_aspect) {
+bool GraphicsMenu::sync(std::vector<std::string> monitors, float picture_aspect, rac::settings::Size window) {
     std::lock_guard<std::mutex> lock(m_);
     lists_.aspect = picture_aspect;
+    lists_.picture = rac::settings::picture_size(window, picture_aspect, false);  // (stretched: the shape is the window's already)
     bool changed = false;
     for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();

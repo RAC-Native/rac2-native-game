@@ -798,27 +798,20 @@ int monitor_index(const Settings& settings, SDL_DisplayID& id) {
     return at;
 }
 
-// The window's size in a window (Options > Graphics > Window Size): the chosen one, else the display's shape at 85% of
-// its usable height (1280 x 896 when unknown).
+// The window's size in a window (Options > Graphics > Window Size): the chosen one, else the first window's of every game, in
+// the display's shape (rac/settings/graphics.h)
 void window_size(const Settings& settings, SDL_DisplayID d, int& win_w, int& win_h) {
     if (settings.window_size >= 0 && settings.window_size < Settings::kSizeCount) {
         win_w = Settings::kSizes[settings.window_size].w;
         win_h = Settings::kSizes[settings.window_size].h;
         return;
     }
-    win_w = 1280;
-    win_h = 896;
     const SDL_DisplayMode* mode = d != 0 ? SDL_GetDesktopDisplayMode(d) : nullptr;
     SDL_Rect usable{};
-    if (mode != nullptr && mode->w > 0 && mode->h > 0 && SDL_GetDisplayUsableBounds(d, &usable) && usable.h > 0) {
-        const float shape = static_cast<float>(mode->w) / static_cast<float>(mode->h);
-        win_h = static_cast<int>(static_cast<float>(usable.h) * 0.85f);
-        win_w = static_cast<int>(static_cast<float>(win_h) * shape);
-        if (win_w > usable.w * 95 / 100) {
-            win_w = usable.w * 95 / 100;
-            win_h = static_cast<int>(static_cast<float>(win_w) / shape);
-        }
-    }
+    const bool known = mode != nullptr && mode->w > 0 && mode->h > 0 && SDL_GetDisplayUsableBounds(d, &usable);
+    const float shape = known ? static_cast<float>(mode->w) / static_cast<float>(mode->h) : 4.0f / 3.0f;
+    const rac::settings::Size s = rac::settings::first_window(known ? rac::settings::Size{usable.w, usable.h} : rac::settings::Size{0, 0}, shape);
+    win_w = s.w, win_h = s.h;
 }
 
 int run(const Options& opt) {
@@ -1075,7 +1068,7 @@ int run(const Options& opt) {
                 input.open_all();
             }
             if (game) {  // the player's changes in the game's Options > Graphics, once a frame
-                overlay.add_draw_hook([&graphics_menu, &aspect, apply_settings] {
+                overlay.add_draw_hook([&graphics_menu, &aspect, window, apply_settings] {
                     std::vector<std::string> monitors;  // (the Monitor row's values)
                     int n = 0;
                     SDL_DisplayID* ids = SDL_GetDisplays(&n);
@@ -1084,7 +1077,9 @@ int run(const Options& opt) {
                         monitors.emplace_back(name != nullptr ? name : "?");
                     }
                     SDL_free(ids);
-                    if (graphics_menu.sync(std::move(monitors), aspect)) apply_settings();
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window, &ww, &wh);
+                    if (graphics_menu.sync(std::move(monitors), aspect, {ww, wh})) apply_settings();
                 });
             }
 #else
@@ -1359,7 +1354,7 @@ int run(const Options& opt) {
                             const bool wide = static_cast<float>(ww) / static_cast<float>(wh) > aspect;
                             const float bw = wide ? static_cast<float>(wh) * aspect : static_cast<float>(ww);
                             const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
-                            const float pc = static_cast<float>(Settings::kRenderScales[std::clamp(settings.render_scale, 0, 6)]) / 100.0f;
+                            const float pc = rac::settings::render_share(settings.render_scale_value(), static_cast<int>(bh + 0.5f));
                             rc::font_output_height(static_cast<int>(bh + 0.5f));
                             gpu_gs->set_output_size(static_cast<int>(bw + 0.5f), static_cast<int>(bh + 0.5f));
                             gpu_gs->set_render_scale(pc);

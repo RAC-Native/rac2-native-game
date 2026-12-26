@@ -4,6 +4,8 @@
 
 #include <string>
 
+#include <rac/settings/graphics.h>
+
 namespace rac2::host {
 
 struct Settings {
@@ -35,9 +37,11 @@ struct Settings {
                                       {1280, 720},  {1280, 960},  {1366, 768},  {1600, 900},  {1600, 1200}, {1920, 1080},
                                       {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}};
     static constexpr int kSizeCount = static_cast<int>(sizeof kSizes / sizeof kSizes[0]);
-    // the 3D's resolution, the window's picture times kRenderScales[render_scale] percent (the MRP's frame; the replica's
-    // the nearest whole multiple of the GS's)
-    int render_scale = 2;
+    // the 3D's resolution, the window's picture times kRenderScales[render_scale] percent, or 0 the PS2's 448 lines (the MRP's frame;
+    // the replica's the nearest whole multiple of the GS's). The engine's list and rule, the same in every game: its
+    // docs/options-menu.md, "The resolution". Kept as the percent
+    int render_scale = 3;
+    int render_scale_value() const { return kRenderScales[render_scale < 0 || render_scale >= kRenderScaleCount ? 3 : render_scale]; }
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
@@ -94,7 +98,9 @@ struct Settings {
     // another GPU than the monitor's and closes a full-screen Wayland game (tools/linux/61-mutter-primary-gpu.rules.example)
     int video_driver = 0;
     static constexpr const char* kVideoDrivers[] = {"auto", "wayland", "x11"};
-    static constexpr int kRenderScales[] = {50, 75, 100, 125, 150, 175, 200};
+    static constexpr const auto& kRenderScales = rac::settings::kRenderScales;
+    static constexpr int kRenderScaleCount = static_cast<int>(sizeof rac::settings::kRenderScales / sizeof rac::settings::kRenderScales[0]);
+    static_assert(rac::settings::kRenderScales[3] == 100, "render_scale's default is x1.00");
     // Pause on Focus Loss (rac::ui::FocusHold): the game held while the window does not have the focus, once it has had it. Off by
     // default (Daino, 2026-12-20)
     int focus_pause = 0;

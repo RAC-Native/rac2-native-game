@@ -193,7 +193,7 @@ agree (the geometry's coverage, the textures), and timed with the profiler.
   - On level 1 the fit is Z = -480 + 1.677·10⁷ q (b ≈ 2²⁴, the world's projection), the same every frame.
   - Any primitive that tests Z (GEQUAL / GREATER) or writes it goes this way.
 - **The 2D** (no Z) is drawn over the 3D, depth test off, in the frame's order.
-- **The resolution:** the window's, times Options > Graphics > Render Resolution (50% .. 200%, rac1-native's). The
+- **The resolution:** the window's, times Options > Graphics > Render Resolution (Original, the PS2's 448 lines, or 50% .. 200%, as in every game). The
   window gives VkGs its picture box in pixels times that (`set_output_size`, every frame); the replica draws at the
   whole multiple of the GS's 448 lines nearest the box;
   the MRP's targets take their own scale from it, the box over the display's size (x and y apart, not whole numbers:

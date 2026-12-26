@@ -479,9 +479,9 @@ void tab_display() {
         static const char* const kFits[] = {"black bars", "stretched"};
         static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
         static const char* const kLods[] = {"Original", "Low", "Medium", "High", "Maximum"};
-        const int rs = host::Settings::kRenderScales[std::clamp(s->render_scale, 0, 6)];
+        const int rs = s->render_scale_value();
         const int fv = host::Settings::kFovs[std::clamp(s->fov, 0, host::Settings::kFovCount - 1)];
-        ImGui::Text("%s   window size %s   render resolution %d%%", s->fullscreen != 0 ? "Full screen" : "A window",
+        ImGui::Text("%s   window size %s   render resolution %d%% (0: the PS2's)", s->fullscreen != 0 ? "Full screen" : "A window",
                     s->window_size < 0 || s->window_size >= host::Settings::kSizeCount
                         ? "the display's shape"
                         : (std::to_string(host::Settings::kSizes[s->window_size].w) + "x" + std::to_string(host::Settings::kSizes[s->window_size].h)).c_str(),

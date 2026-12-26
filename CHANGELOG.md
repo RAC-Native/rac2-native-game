@@ -6,6 +6,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 ## Unreleased
 
+- **Render Resolution, the same in every game** (Options > Display). A new value, Original, draws the 3D at the PS2's own 448 lines;
+  the row shows the pixels each value gives, and comes after Window Size, Aspect Ratio and Fit to Screen. What you had chosen stays.
 - **The setup asks for Vulkan's headers** (Linux). On systems that pack them apart from Vulkan's loader (Arch), a computer without
   them passed the setup's check and the build failed later. The setup stops now with the line that installs them.
 - **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the
