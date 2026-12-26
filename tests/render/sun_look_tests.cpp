@@ -246,7 +246,7 @@ struct Level {
         l.id = id;
         rac2::native::cast_level_put(std::move(l));
         f.moved = std::exchange(moved, {});
-        rac2::native::world_frames().put(std::move(f), none);
+        rac2::native::cast_frames().put(std::move(f), none);
     }
 };
 

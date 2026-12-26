@@ -327,7 +327,7 @@ bool WorldCaster::begin(const void* cmd, int slot, bool fresh) {
     i.now.reset();
     if (i.drawer == nullptr) return false;
     g_wanted.store(true, std::memory_order_relaxed);
-    i.now = world_frames().take(g_frame);
+    i.now = cast_frames().take(g_frame);
     {
         Levels& all = levels();
         const std::scoped_lock lock(all.m);

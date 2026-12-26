@@ -15,6 +15,8 @@ namespace rac2::native {
 // The game's frames for the scene's markers, by their numbers. A frame's view.near_z: 1 over the GS's w of a point at depth 1 (the
 // near plane is the target's: scene_draw)
 rac::level::WorldFrames& world_frames();
+// The same for the sun's maps (world_cast.h). Apart: what a frame changed goes to the one that takes it, and the two have each a level of its own
+rac::level::WorldFrames& cast_frames();
 // The engine's native renderers', at their ids after the GS's own
 std::vector<rac::gpu::ShaderBlob> scene_shaders();
 rac::gpu::ShaderId scene_first();  // (the first one's)
