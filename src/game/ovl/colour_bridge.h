@@ -20,14 +20,19 @@ inline void packed(rc::Ctx& c) {
     r[2].lo = parts.word();
 }
 
-// orig: L1:0x00307ec8
-inline void set_high(rc::Ctx& c) {
+inline void publish_high(rc::Ctx& c, rac2::moby::ColourParts parts) {
     auto* r = &c.gpr[0];
-    const auto parts = rac2::moby::moby_set_color_hi(field(c), r[5].lo, r[6].lo, r[7].lo);
     r[5].lo = parts.first;
     r[6].lo = parts.second;
     r[7].lo = parts.third;
     r[2].lo = parts.word();
+}
+
+// orig: L1:0x00307ec8
+inline void set_high(rc::Ctx& c) {
+    auto* r = &c.gpr[0];
+    const auto parts = rac2::moby::moby_set_color_hi(field(c), r[5].lo, r[6].lo, r[7].lo);
+    publish_high(c, parts);
 }
 
 // orig: L1:0x00307ef8

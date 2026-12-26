@@ -1,5 +1,6 @@
 #pragma once
 #include "crate_types.h"
+#include "colour_bridge.h"
 #include "translated_calls.h"
 #include "update.h"
 
@@ -175,7 +176,10 @@ struct Game::Calls : logic::CrateStack<Game>, TranslatedCalls {
         return call(t.f.float_to_int, state == 1 ? 0x1364 : 0x179c);
     }
     void beep(Box m) { call(t.f.sound_event_start, 0x17dc, {1, 32, m.address()}); }
-    void flash(Box m) { call(t.f.mode2_307ea8 + 0x20, 0x181c, {m.address(), 200, 64, 64}); }
+    void colour_written(Box m, moby::ColourParts parts) {
+        cpu.set32(4, m.address());
+        colour_bridge::publish_high(cpu, parts);
+    }
 };
 
 // orig: L1 0x00391080
