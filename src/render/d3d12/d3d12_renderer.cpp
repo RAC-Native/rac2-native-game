@@ -45,6 +45,7 @@ const std::uint32_t kPictureFrag[] = {
 
 constexpr int kFramesInFlight = 2;
 constexpr UINT kBuffers = 3;          // the swapchain's images
+constexpr UINT kMaxQueued = 3;        // the presents that may wait to be shown when nothing asks for fewer (DXGI's own default)
 constexpr UINT kPicturesPerFrame = 32;  // (vk_renderer.cpp's kGpuSetsPerFrame)
 constexpr UINT kImguiView = kFramesInFlight * kPicturesPerFrame;  // (the font's; the pictures' views before it)
 constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;  // the colours go out as written (see Color)
@@ -80,6 +81,8 @@ public:
 
     bool init(std::string& error);
 
+    void wait_frame(int max_queued) override;
+    bool limits_queue() const override { return queue_wait_ != nullptr; }
     bool begin_frame() override;
     void clear(Color c) override;
     void draw_picture(const std::uint32_t* rgba, int w, int h, float aspect) override;
@@ -116,6 +119,10 @@ private:
     bool create_swapchain(std::string& error);
     // The swapchain's size the window's again, the images' views made; false when the window has no pixels (minimised).
     bool size_swapchain();
+    // (the waitable object: the wait for the queue is ours, before the input is read, and never Present's under the queue's lock)
+    UINT swapchain_flags() const { return DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0); }
+    // Fewer than `max_queued` presents left to show; once for each present.
+    void wait_queue(UINT max_queued);
     void begin_rendering();
     void wait_for(std::uint64_t value);
     void wait_idle();
@@ -131,6 +138,9 @@ private:
     std::string device_name_, failure_;
 
     IDXGISwapChain3* swapchain_ = nullptr;
+    HANDLE queue_wait_ = nullptr;  // the swapchain's waitable object
+    UINT max_queued_ = 0;          // SetMaximumFrameLatency's
+    bool waited_ = false;          // (wait_queue: this frame's wait done)
     ID3D12Resource* images_[kBuffers] = {};
     ID3D12DescriptorHeap *rtvs_ = nullptr, *views_ = nullptr;
     UINT rtv_step_ = 0, view_step_ = 0;
@@ -163,6 +173,7 @@ D3d12Renderer::~D3d12Renderer() {
     }
     drop(list_), drop(triangle_), drop(picture_), drop(root_), drop(fence_), drop(views_), drop(rtvs_);
     for (ID3D12Resource*& i : images_) drop(i);
+    if (queue_wait_ != nullptr) CloseHandle(queue_wait_);
     drop(swapchain_), drop(c_.queue), drop(c_.device);
     if (event_ != nullptr) CloseHandle(event_);
 }
@@ -286,10 +297,11 @@ bool D3d12Renderer::create_swapchain(std::string& error) {
     d.Scaling = DXGI_SCALING_STRETCH;
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    d.Flags = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+    d.Flags = swapchain_flags();
     IDXGISwapChain1* sc = nullptr;
     hr = factory->CreateSwapChainForHwnd(c_.queue, hwnd, &d, nullptr, nullptr, &sc);
     if (SUCCEEDED(hr)) hr = sc->QueryInterface(IID_PPV_ARGS(&swapchain_));
+    if (SUCCEEDED(hr)) queue_wait_ = swapchain_->GetFrameLatencyWaitableObject();
     factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);  // (the host's full screen is the window's)
     drop(sc), drop(factory);
     if (FAILED(hr)) error = "the swapchain could not be made (" + hex(hr) + ")";
@@ -305,8 +317,7 @@ bool D3d12Renderer::size_swapchain() {
         wait_idle();
         for (ID3D12Resource*& i : images_) drop(i);
         width_ = height_ = 0;
-        const UINT flags = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-        if (failed(swapchain_->ResizeBuffers(kBuffers, static_cast<UINT>(w), static_cast<UINT>(h), kFormat, flags), "the swapchain's ResizeBuffers")) return false;
+        if (failed(swapchain_->ResizeBuffers(kBuffers, static_cast<UINT>(w), static_cast<UINT>(h), kFormat, swapchain_flags()), "the swapchain's ResizeBuffers")) return false;
         for (UINT i = 0; i < kBuffers; ++i) {
             if (failed(swapchain_->GetBuffer(i, IID_PPV_ARGS(&images_[i])), "the swapchain's images")) return false;
             c_.device->CreateRenderTargetView(images_[i], nullptr, rtv(i));
@@ -351,9 +362,24 @@ void barrier(ID3D12GraphicsCommandList* l, ID3D12Resource* r, D3D12_RESOURCE_STA
     l->ResourceBarrier(1, &b);
 }
 
+void D3d12Renderer::wait_queue(UINT max_queued) {
+    if (waited_ || queue_wait_ == nullptr) return;
+    max_queued = std::clamp(max_queued, 1u, kMaxQueued);
+    if (max_queued != max_queued_ && SUCCEEDED(swapchain_->SetMaximumFrameLatency(max_queued))) max_queued_ = max_queued;
+    WaitForSingleObjectEx(queue_wait_, 100, FALSE);  // (at most 100 ms: a window nobody sees may show none)
+    waited_ = true;
+}
+
+void D3d12Renderer::wait_frame(int max_queued) {
+    if (in_frame_ || !failure_.empty() || width_ == 0) return;
+    wait_queue(static_cast<UINT>(std::max(max_queued, 1)));
+    wait_for(frames_[frame_index_].done);
+}
+
 bool D3d12Renderer::begin_frame() {
     if (in_frame_) return true;
     if (!failure_.empty() || !size_swapchain()) return false;
+    wait_queue(kMaxQueued);
     Frame& f = frames_[frame_index_];
     wait_for(f.done);
     if (failed(c_.device->GetDeviceRemovedReason(), "the GPU stopped")) return false;
@@ -512,6 +538,7 @@ void D3d12Renderer::end_frame() {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         ID3D12CommandList* const l[] = {list_};
         c_.queue->ExecuteCommandLists(1, l);
+        waited_ = false;
         hr = swapchain_->Present(vsync_ ? 1 : 0, !vsync_ && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
         if (SUCCEEDED(hr)) hr = c_.queue->Signal(fence_, ++fence_value_);
         f.done = fence_value_;

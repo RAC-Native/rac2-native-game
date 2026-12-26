@@ -8,6 +8,7 @@
 //             F square, left click circle, E triangle: docs/controls.md)
 //   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools), F11 full screen
 #include "host/debug_overlay.h"
+#include "host/frame_queue.h"
 #include "host/settings.h"
 #include "rac_game/prof.h"
 #ifdef RAC2_DEVTOOLS
@@ -160,6 +161,12 @@ public:
         if (late < -refresh_ * 0.5) return;
         grid_ = late > slot ? now : grid_ + slot + late * 0.1;  // (far behind: from this frame)
         game.display_tick();
+    }
+    // Measured again at once (the frames came late for a reason that is gone: FrameQueue).
+    void measure_again() {
+        n_ = 0;
+        probe_at_ = 0.0;
+        if (k_ <= 0) probing_ = false;
     }
     // The window's frames as fast as the display takes them: locked (they pace the game's vsyncs), or measuring.
     bool free_run() const { return k_ > 0 || probing_; }
@@ -392,7 +399,7 @@ private:
 class PresentReport {
 public:
     void presented(std::chrono::steady_clock::time_point t0, std::uint64_t vsyncs, std::uint64_t pictures, bool vsync, int cap, bool locked,
-                   float speed = 1.0f) {
+                   float speed = 1.0f, int queued = 0, double wait_ms = 0.0) {
         using clock = std::chrono::steady_clock;
         const auto now = clock::now();
         if (vsync != vsync_ || cap != cap_ || speed != speed_) {
@@ -403,6 +410,7 @@ public:
             done_ = false;
             gaps_.clear();
             waits_.clear();
+            before_ = 0.0;
             held_.fill(0);
             run_ = 0;
         }
@@ -422,6 +430,7 @@ public:
                 ++run_;
             }
             waits_.push_back(std::chrono::duration<double, std::milli>(now - t0).count());
+            before_ += wait_ms;
             if (since >= 22.0 && !gaps_.empty()) {
                 done_ = true;
                 std::vector<double> g = gaps_;
@@ -435,6 +444,8 @@ public:
                              g[g.size() * 95 / 100], wsum / static_cast<double>(waits_.size()), wmax, static_cast<unsigned long long>(again_),
                              static_cast<unsigned long long>(skipped_),
                              static_cast<double>(vsyncs - vsyncs0_) / secs, locked ? "on the display's refresh" : "on its own clock");
+                std::fprintf(stderr, "[display] before the input was read the frame waited %.2f ms mean; %s\n", before_ / static_cast<double>(waits_.size()),
+                             queued > 0 ? ("at most " + std::to_string(queued) + " frames in the queue").c_str() : "no limit to the frames in the queue");
                 std::fprintf(stderr, "[display] each picture presented 1, 2, .. %d or more times:", kHeld);
                 for (const std::uint64_t n : held_) std::fprintf(stderr, " %llu", static_cast<unsigned long long>(n));
                 std::fprintf(stderr, "\n");
@@ -454,6 +465,7 @@ private:
     int run_ = 0;
     std::uint64_t vsyncs0_ = 0, pictures_ = 0, again_ = 0, skipped_ = 0;
     std::vector<double> gaps_, waits_;
+    double before_ = 0.0;  // (the waits before the input was read, summed: Renderer::wait_frame)
 };
 
 // The window's frames on the game's pictures (main's loop: V-Sync off, or a display the game is not locked to). At full
@@ -1102,6 +1114,9 @@ int run(const Options& opt) {
             long frames = 0;
             bool running = status == 0;
             FrameCap cap;
+            FrameQueue frame_queue;
+            int queued = 0;  // (its limit; 0: none)
+            double wait_ms = 0.0;  // (this frame's wait before the input was read)
 #ifdef RAC2_HAVE_GAME
             PresentReport presents;
             std::uint64_t shown_pic = 0;  // (the game's last picture shown: its serial)
@@ -1134,8 +1149,35 @@ int run(const Options& opt) {
                     game->set_held(held);
                 }
 #endif
-                phase.to(prof::kPacing);
                 const int cap_fps = settings.fps_cap_applied();
+                // V-Sync on: the wait for the display first, then the picture to show and the input, both as new as they can be
+                // (waited for after them, they were a refresh older when the frame went out and the game's vsync began), and no
+                // more frames in the queue than FrameQueue says. RAC2_FRAME_QUEUE=0: neither, as before; =<n>: that many frames
+                static const int ask_queue = std::getenv("RAC2_FRAME_QUEUE") != nullptr ? std::atoi(std::getenv("RAC2_FRAME_QUEUE")) : -1;
+                wait_ms = 0.0;
+                if (settings.vsync != 0 && ask_queue != 0) {
+                    phase.to(prof::kFrameWait);
+                    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+                    const auto ms = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+                    const double t0 = ms();
+                    double period = 0.0;
+#ifdef RAC2_HAVE_GAME
+                    if (game && !display_pace.free_run()) period = 1000.0 / (cap_fps > 0 && cap_fps < 60 ? cap_fps : 60);
+#endif
+                    const int was = queued;
+                    queued = ask_queue > 0 ? ask_queue : frame_queue.limit(t0, mode != nullptr ? mode->refresh_rate : 0.0f, period);
+                    if (queued != was && renderer->limits_queue()) {
+                        std::fprintf(stderr, "[pace] at most %d of the window's frames wait to be shown\n", queued);
+#ifdef RAC2_HAVE_GAME
+                        display_pace.measure_again();
+#endif
+                    }
+                    renderer->wait_frame(queued);
+                    wait_ms = ms() - t0;
+                } else {
+                    queued = 0;
+                }
+                phase.to(prof::kPacing);
 #ifdef RAC2_HAVE_GAME
                 // the frame's slot. The game on its own clock (V-Sync off; V-Sync on with a display it is not locked to, at
                 // the 30 FPS cap): each of its pictures as it comes (GameThread::wait_picture: at the next vsync's start,
@@ -1179,7 +1221,7 @@ int run(const Options& opt) {
                     switch (e.type) {
                     case SDL_EVENT_QUIT:
                     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
-                    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2); break;
+                    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2), frame_queue.reset(); break;
 #ifdef RAC2_HAVE_GAME
                     case SDL_EVENT_GAMEPAD_ADDED: input.added(e.gdevice.which); break;
                     case SDL_EVENT_JOYSTICK_ADDED: input.joystick_added(e.jdevice.which); break;
@@ -1385,7 +1427,8 @@ int run(const Options& opt) {
                     phase.to(prof::kPresent);
                     const auto t0 = std::chrono::steady_clock::now();
                     renderer->end_frame();
-                    presents.presented(t0, game->vsyncs(), pic_count, settings.vsync != 0, cap_fps, display_pace.locked(), game->pace_speed());
+                    presents.presented(t0, game->vsyncs(), pic_count, settings.vsync != 0, cap_fps, display_pace.locked(), game->pace_speed(),
+                                       renderer->limits_queue() ? queued : 0, wait_ms);
                     ++frames;
                     continue;
                 }

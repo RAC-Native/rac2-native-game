@@ -42,6 +42,7 @@ jobs:
           build/rac2-mmi-tests
           build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-frame-queue-tests
           build/rac2-kept-settings-tests build/scratch
 
   linux:
@@ -73,6 +74,7 @@ jobs:
           build/rac2-mmi-tests
           build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-frame-queue-tests
           build/rac2-kept-settings-tests build/scratch
 
   linux-gcc:
@@ -97,6 +99,7 @@ jobs:
           build/rac2-mmi-tests
           build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-frame-queue-tests
           build/rac2-kept-settings-tests build/scratch
 
   linux-arm64:
@@ -121,6 +124,7 @@ jobs:
           build/rac2-mmi-tests
           build/rac2-rc1-saves-tests build/rc1-saves-scratch
           build/rac2-controls-tests
+          build/rac2-frame-queue-tests
           build/rac2-kept-settings-tests build/scratch
 
   windows:
@@ -163,4 +167,5 @@ jobs:
           build/rac2-mmi-tests.exe
           build/rac2-rc1-saves-tests.exe build/rc1-saves-scratch
           build/rac2-controls-tests.exe
+          build/rac2-frame-queue-tests.exe
           build/rac2-kept-settings-tests.exe build/scratch

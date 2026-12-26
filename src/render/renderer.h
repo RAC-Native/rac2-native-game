@@ -33,6 +33,10 @@ class Renderer {
 public:
     virtual ~Renderer() = default;
 
+    // With V-Sync on, before the host reads the input and takes the picture to show (docs/pacing.md, "From the pad to the
+    // screen"): waits until fewer than `max_queued` presented frames are still to be shown (where the driver can tell) and
+    // the next frame has its image, so that begin_frame() then waits for nothing. Optional: without it begin_frame() waits.
+    virtual void wait_frame(int max_queued) { (void)max_queued; }
     // Waits for a free frame slot and acquires the next swapchain image. False when there is nothing to draw
     // into this time (window minimised, or the swapchain was just rebuilt): skip the frame, end_frame() included.
     virtual bool begin_frame() = 0;
@@ -72,6 +76,8 @@ public:
 
     // The GPU's name, for the debug overlay and logs.
     virtual std::string_view device_name() const = 0;
+    // wait_frame() can limit the frames that wait to be shown (else it only waits for the next frame's image).
+    virtual bool limits_queue() const { return false; }
     // Its driver's name and version, and the API's: for the logs.
     virtual std::string driver_text() const { return {}; }
     // The graphics API it draws with.

@@ -6,6 +6,9 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 ## Unreleased
 
+- **The controls answer sooner with V-Sync on**, most of all on a 60 Hz display (most laptops). Up to three finished pictures waited
+  in line to be shown, and the pad was read before that wait instead of after it: about 50 ms more on a 60 Hz screen, 8 on a
+  240 Hz one. ([Pacing](docs/pacing.md#from-the-pad-to-the-screen))
 - **The setup asks for Vulkan's headers** (Linux). On systems that pack them apart from Vulkan's loader (Arch), a computer without
   them passed the setup's check and the build failed later. The setup stops now with the line that installs them.
 - **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the

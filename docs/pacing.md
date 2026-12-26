@@ -81,12 +81,48 @@ pictures are still the same from run to run up to vsync 3000, not after: another
 `RAC2_WINDOW_PACE=0`: the cap's timer, as before (comparisons); `RAC2_WINDOW_SMOOTH=0`: the pictures shown as they come,
 not evened out; `RAC2_DISPLAY_PACE=0`: the game's own clock always.
 
+## From the pad to the screen
+
+With V-Sync on the window presents a frame a refresh, and nothing but the swapchain held it back: its queue was always full.
+The frame took the picture to show and read the input first, then waited in `begin_frame()` for an image of the queue. So at
+60 Hz the picture and the input were a refresh old when the frame went out and the game's vsync began, and the frame then
+waited two more refreshes behind the others. All of it is counted in refreshes: 4 ms each at 240 Hz, 16.7 at 60. The same
+program answers much later on a 60 Hz display.
+
+Now, with V-Sync on, the frame waits first (`Renderer::wait_frame`) and takes the picture and reads the input after:
+
+- **Vulkan**: for the present before to be shown (`VK_KHR_present_wait`, where the driver has it), then for the next image.
+  Without the extension only for the image: the picture and the input are new, the queue is as long as before.
+- **Direct3D 12**: for the swapchain's waitable object, with `SetMaximumFrameLatency`. Before, `Present` itself waited, with
+  the queue's lock held: the game's drawing could not submit meanwhile.
+- **Metal**: not changed.
+
+How many frames may be in the queue is `FrameQueue`'s (src/host/frame_queue.h): one of the game's vsyncs, so 1 at 60 Hz, 2 at
+120, 4 at 240 (no limit, in practice). When frames are often late with that (a busy GPU; a compositor that says a frame was
+shown too late for the next one to be in time) one more is allowed, and the lower limit is tried again after a minute. V-Sync
+off: not changed, the frame waits for the game's picture and nothing else.
+
+From a press to the first picture that has it, median. The renderer, `DisplayPace` and `FrameQueue` are the real ones; the game
+is a stand-in (its vsync reads the pad at its start, its picture is out 6 ms later) and the display is simulated, a FIFO of 3
+images. The game itself adds its own frames to each number, the same before and after:
+
+| display | before | after |
+|---|---|---|
+| 60 Hz | 90 ms | 41 ms |
+| 60 Hz, a compositor that adds a refresh | 107 ms | 58 ms |
+| 60 Hz, a driver without `VK_KHR_present_wait` | 90 ms | 58 ms |
+| 120 Hz | 50 ms | 32 ms |
+| 240 Hz | 32 ms | 24 ms |
+
+`RAC2_FRAME_QUEUE=0`: as before (comparisons); `=<n>`: always n frames.
+
 ## Measuring it
 
 - **The `[display]` line** (stderr, always): from 2 s to 22 s after the start and after each change of V-Sync or the
   cap - the presents a second, the time between them (median, 5th and 95th percentile), how long the present took, the
   game's pictures shown again and never shown (at the cap of 30 every 2nd is meant to be skipped), the game's vsyncs a
   second and whether they are on the display's refresh.
+  Then how long the frame waited before it read the input, and the limit of the queue.
 - `RAC2_PACE_STATS=1`: every 600 vsyncs, how many started on the refresh, late, restarted.
 - **The profiler** (docs/profiler.md): the window's "Wait: next picture, frame-rate cap"; the drawing's
   "Wait: queue (the window's present)", the time the drawing's submit waited for the queue it shares with the window
