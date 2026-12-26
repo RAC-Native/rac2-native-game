@@ -1,5 +1,8 @@
 #pragma once
+#include <game/image_table.h>
+#include <game/ovl/update.h>
 #include <rac/moby/colour.h>
+#include <rac/moby/palette.h>
 #include <runtime/recomp/rc_oracle.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -45,7 +48,24 @@ inline void get_high(rc::Ctx& c) {
     c.set32(3, hi.third());
 }
 
+// orig: L1:0x00307f28
+inline void palette(rc::Ctx& c) {
+    const uint32_t table = image_row("palette_blend").g.light_block;
+    const auto sample = rac2::moby::palette_blend(field(c), table, 16, rc::vu0_xfer(false),
+                                                  [] { rc::vu0_sync(); }, c.gpr[3].hi);
+    rc::wr128(c.r32(5) & ~15u, rc::sqc2(1));
+    c.set32(1, sample.first);
+    c.set32(2, sample.second);
+    c.set32(3, sample.weight);
+    c.gpr[4].lo = sample.colour;
+    c.set32(6, table);
+}
+
 inline void install() {
+    // All 29 images put this entry 0x80 bytes past the packed setter.
+    register_update_copies([](const ImageTable& t) -> uint32_t {
+        return t.f.mode2_307ea8 ? t.f.mode2_307ea8 + 0x80 : 0;
+    }, palette, "palette_blend");
     rc::register_port("level01", 0x307ea8, packed, "moby_set_color_packed", rc::Ret::Int);
     rc::register_port("level01", 0x307ec8, set_high, "moby_set_color_hi", rc::Ret::Int);
     rc::register_port("level01", 0x307ef8, get_high, "moby_get_color_hi", rc::Ret::Int);
