@@ -77,14 +77,16 @@ bool can_take(uint32_t item) {
     return item != 0 && item != kWrench && item < kItemCount && rd<uint8_t>(kOwned + item) != 0;
 }
 
-// Once a read of the pad, in a level. The game opens its quick select on the press, whichever way (over the running game, or its
-// world stopped), and takes nothing from a ring let go with no place chosen: the item before is then asked for, as it asks
+// Once a read of the pad, in a level. The game opens its quick select over the running game on the press, or with its world stopped
+// after a few frames' wait (a press let go meanwhile opens none: quick_let_go), and takes nothing from a ring let go with no place
+// chosen: the item before is then asked for, as it asks
 void tap(bool runs) {
     static uint64_t last_vsync = 0;
     const uint64_t now = rc::kernel_vsyncs();
     const int ticks = static_cast<int>(std::min<uint64_t>(now - last_vsync, 4));  // (a slow frame's; none twice)
     last_vsync = now;
     const int slots = g_tap_slots.load(std::memory_order_relaxed);
+    const bool let_go = rc::quick_let_go();
     if (slots == 0) return g_tap.reset();
     const uint32_t hand = rd<uint32_t>(kHero + 0x1248);
     if (runs && can_take(hand) && can_change()) g_tap.items.observe(hand);
@@ -92,6 +94,12 @@ void tap(bool runs) {
     bool chosen = false, tapped = false;
     const bool open = rc::quick_open(chosen);
     for (int i = 0; i < ticks; ++i) tapped |= g_tap.step(held, open, chosen, rd<uint32_t>(kHero + 0x22c8));
+    // the wait's own answer, once a press: the game still has the press for some frames after, and waits and drops it again
+    static bool was_held = false, answered = true;  // (this press's ring opened, or its tap counted)
+    if (held && !was_held) answered = false;
+    was_held = held;
+    if (let_go && !open && !answered) tapped = true;
+    answered |= tapped || open;
     if (!tapped) return;
     const uint32_t item = g_tap.items.choose(slots, can_take);
     static const bool trace = std::getenv("RAC2_WEAPON_TRACE") != nullptr;

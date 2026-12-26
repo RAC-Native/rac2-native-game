@@ -24,8 +24,9 @@ sees those presses; on the pause menu's Quick Select page L2 / R2 turn the ring 
 previous weapon step through the ring last shown; a new item goes to ring 2, then 3, when ring 1 is full. Ring 1 stays the
 game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Tap Triangle: Off, 2 or 3
 (rac1-native's): a press of Triangle under 9 vsyncs takes the item used before, among the last two or three in hand; a hold, or a
-place chosen, is the quick select's as always. The game still opens its ring on the press, so the ring shows for those few
-frames, and a press that opens none (a vendor's) takes nothing (`src/game/hero/weapon_step.cpp` on the engine's
+place chosen, is the quick select's as always. With Quick Select pause on, the game waits four of its frames before it opens the
+ring, and a press let go before (hooked by `_ring_wait`) is a tap without one; otherwise the ring shows for those few
+frames. A press the game does not take for the quick select (a vendor's) takes nothing (`src/game/hero/weapon_step.cpp` on the engine's
 `rac/control/quick_tap.h`; `quick_tap` 0, 1, 2 in settings.ini, RAC2_QUICK_TAP=2 or 3 for rac2-boot, RAC2_WEAPON_TRACE=1 says what it
 takes). Fireboots (off): boots the
 game was finished without, worn over his own pair (`src/game/hero/fireboots.cpp`; `fireboots` in settings.ini, RAC2_FIREBOOTS=1 for
