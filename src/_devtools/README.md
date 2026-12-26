@@ -28,7 +28,7 @@ that off (the pad to the game, the mouse and the keyboard to the window). Its ta
   held while the window is open; the stats overlay (fps, vsyncs a second, the level, the sounds).
 - **Player** (`dev_game.cpp`): the bolts (set, +1000 / +100000, held; the **bolt multiplier**: what the bolts picked up
   add, multiplied), the raritanium, the item in hand, the nanotech (set, refill; **God mode** holds it at its maximum; its
-  experience), the hero's position (edited: a teleport; nudges; the facing), 8 saved positions (`devtools_positions.txt` in the working directory, with their level).
+  experience), the hero's position (edited: a teleport; nudges; the facing), **Move Ratchet** (F6 / L3, below), 8 saved positions (`devtools_positions.txt` in the working directory, with their level).
 - **Mobys**: the level's mobys by class (alive / all, the update function) and the ones near the hero (class, state,
   distance; Go to: the hero teleported there).
 - **Levels**: every level of the disc; Go to takes the game's own way there (the ship's travel's and the levels' exits'),
@@ -54,6 +54,27 @@ that off (the pad to the game, the mouse and the keyboard to the window). Its ta
 - **Engine**: the kernel's vsyncs, the overlay, the current level (0x1a79f0), the primitives; the threads are the
   Profiler's.
 - **Environment**: the `RAC2_*` variables this run was started with.
+
+## Moving Ratchet by hand (F6, L3)
+
+rac1-native's debug move (there F2 / L3; F2 is this window here), with the same controls (`fly_move.h`; `dev_game.cpp`'s
+`fly_frame`). F6 or the controller's L3 turns it on and off, the Player tab's box too:
+
+| Pad | Keyboard | |
+|---|---|---|
+| left stick | W A S D | over the ground, forward away from the camera; he faces where he goes |
+| R1 / L1 | E / Q | up / down |
+| R2 | left Shift | four times as fast |
+
+- 10 metres a second (the Player tab's Move speed, 1 to 60), through walls and floors; he hangs where he is let go. Off, he falls.
+- The game gets no pad meanwhile, the right stick included, as in rac1-native: the camera follows him by itself. In a scene or a
+  menu the pad is the game's again, and he is moved on from where it leaves him.
+- F6 and L3 do nothing until the debug tools are in use: `--debug-tools`, or this window opened once in the run. A player's L3
+  stays the game's.
+- It ends by itself at another level, or when he dies.
+
+He is put in his place once a frame, at the game's pad poll, his velocities cleared, before his own update: gravity and the
+walls act on one frame at most. The camera is the active camera record's position (`src/game/camera/cameras.h`).
 
 ## Going Commando's memory (dev_game.cpp)
 
@@ -99,7 +120,8 @@ exit's flag), or at once while the game is held.
 `ammo <item> <n>`, `infammo <0|1>`, `mult <k>` (the bolt multiplier), `weapons` (what is owned, its ammo,
 experience and variant), `hide <0..4>` (the layers: none, the
 ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab, from 0), `say`, `mobys <metres>` (the live mobys
-within that distance: class, position, distance, nearest first), `goto <x> <y> <z>` (a teleport), `near <class> <metres>` (a teleport
+within that distance: class, position, distance, nearest first), `fly <0|1>` (Move Ratchet), `flygo <right> <forward> <up>` (what its
+stick and buttons ask for, -1 to 1, until the next one), `goto <x> <y> <z>` (a teleport), `near <class> <metres>` (a teleport
 that far short of the nearest live moby of that class, facing it: `near 11 2.5` puts the hero at a Gadgetron vendor, class 11 --
 docs/mrp-sky-fx-hud.md, "The screens in scripted runs"), `pokeh <address> <value>` / `pokew <address> <value>` (a halfword / a
 word of EE memory written; `0x..` for hex).
@@ -114,8 +136,8 @@ stderr at each vsync it changed: `[watch] vsync <n> <address>=<value>`. The hero
 
 ## What rac1-native's tools have that rac2-native's do not (yet)
 
-- **Not found in Going Commando's memory yet**: the game camera's position (the free camera, moving the hero with the
-  camera's heading: fly mode goes by his facing); the language; the platinum bolts, the weapon mods, the ship's upgrades,
+- **The free camera**: not ported (the game camera's position is known: `src/game/camera/cameras.h`).
+- **Not found in Going Commando's memory yet**: the language; the platinum bolts, the weapon mods, the ship's upgrades,
   the Challenge Mode's switch; the Platinum weapons' numbers. They come as the ports find them.
 - **Moving the hero by hand** (rac1-native's: held in the air, every frame): placed by these tools each frame while
   off the ground, the hero's update freezes the game within a few frames (level 0: its joints' copy to the scratchpad,
