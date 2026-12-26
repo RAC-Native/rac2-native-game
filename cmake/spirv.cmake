@@ -23,7 +23,7 @@ function(rac2_add_spirv target)
         set(out ${out_dir}/${name}.spv.inc)
         add_custom_command(
             OUTPUT  ${out}
-            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 $<$<BOOL:${ANDROID}>:-DRAC_MOBILE_GS> -O -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
             DEPENDS ${abs}
             DEPFILE ${out}.d
             COMMENT "glslc ${name}"
@@ -36,7 +36,7 @@ function(rac2_add_spirv target)
         set(out ${out_dir}/${name}.nopal.spv.inc)
         add_custom_command(
             OUTPUT  ${out}
-            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -DNO_PAL -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 $<$<BOOL:${ANDROID}>:-DRAC_MOBILE_GS> -O -DNO_PAL -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
             DEPENDS ${abs}
             DEPFILE ${out}.d
             COMMENT "glslc ${name} (NO_PAL)"

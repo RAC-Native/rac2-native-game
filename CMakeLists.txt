@@ -409,7 +409,12 @@ if(APPLE)
 endif()
 
 # ---- rac2-native: the game's executable (for now the host shell alone) ----
-add_executable(rac2-native src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp src/host/kept_settings.cpp src/host/controls.cpp)
+if(ANDROID)
+    add_library(rac2-native SHARED)
+else()
+    add_executable(rac2-native)
+endif()
+target_sources(rac2-native PRIVATE src/host/main.cpp src/host/debug_overlay.cpp src/host/settings.cpp src/host/kept_settings.cpp src/host/controls.cpp)
 target_link_libraries(rac2-native PRIVATE rac2_render rac2_runtime rac2_platform rac2_profiler imgui SDL3::SDL3 rac::pad rac::ui rac::control rac::kept rac::ps2_card rac::crash)  # (rac2_runtime: the languages, settings.cpp)
 target_compile_definitions(rac2-native PRIVATE RAC2_VERSION="${PROJECT_VERSION}")
 # the controls' checks (no game data, no devices: tests/host/controls_tests.cpp)

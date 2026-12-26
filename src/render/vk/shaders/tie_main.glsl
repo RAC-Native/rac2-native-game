@@ -39,7 +39,14 @@ layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
 layout(location = 3) flat out uint v_cell;  // (gs_main.glsl's: none here)
 #ifdef MRP
-out float gl_ClipDistance[6];  // (a native moby's clipping chunk: 0x00a's planes)
+#ifdef RAC_MOBILE_GS
+// Mali has no shaderClipDistance. Retain the standard Vulkan frustum.
+float mobileClip[6];
+#define RAC_CLIP mobileClip
+#else
+out float gl_ClipDistance[6];
+#define RAC_CLIP gl_ClipDistance
+#endif  // (a native moby's clipping chunk: 0x00a's planes)
 #endif
 
 // a result clamped
@@ -324,7 +331,7 @@ void main() {
             // the moby's paths not worked out, the outputs the same)
             vec2 xo = vec2(float(pc.xyoff & 0xffffu), float(pc.xyoff >> 16)) / 16.0;
             gl_Position = vec4((wclip.xy + (0.5 - xo) * wclip.w) * pc.target.xy - wclip.w, pc.target.w, wclip.w);
-            for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
+            for (int l = 0; l < 6; ++l) RAC_CLIP[l] = 1.0;
             v_color = unpackUnorm4x8(inst[(h.w + cid) >> 2][(h.w + cid) & 3u]) * 255.0;
             v_stq = uintBitsToFloat(st.xyz);
             v_fog = float(fog);
@@ -362,11 +369,11 @@ void main() {
         precise vec4 cv = nclipv * nclipk;
         float aw = (num * nclipk.w < 0.0 ? -1.0 : 1.0) * cv.w;
         for (int l = 0; l < 3; ++l) {
-            gl_ClipDistance[2 * l] = aw - cv[l];
-            gl_ClipDistance[2 * l + 1] = aw + cv[l];
+            RAC_CLIP[2 * l] = aw - cv[l];
+            RAC_CLIP[2 * l + 1] = aw + cv[l];
         }
     } else {
-        for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;
+        for (int l = 0; l < 6; ++l) RAC_CLIP[l] = 1.0;
     }
     if ((pc.flags & (1u << 31)) != 0u) {
         // (a moby's: the depth from its GS Z through the fit, (Z - a) * k / b -- target.z a, target.w k / b --, as the VU1 mobys'

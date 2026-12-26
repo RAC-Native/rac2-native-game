@@ -1361,6 +1361,21 @@ void moby_finish(mrp::TieDraw& r) {
     tie_col_alpha(r);
     if (mrp::moby_group_q_early()) mrp::moby_groups_q(r, r.group_q);
 }
+// NDK r27 libc++ lacks C++20 atomic_ref. Keep the same acquire/release
+// pairing without changing the layout of the shared MRP record.
+#if defined(__ANDROID__) && !defined(__cpp_lib_atomic_ref)
+struct PendingRef {
+    uint32_t& word;
+    explicit PendingRef(uint32_t& v) : word(v) {}
+    uint32_t load(std::memory_order) const { return __atomic_load_n(&word, __ATOMIC_ACQUIRE); }
+    void store(uint32_t value, std::memory_order order) {
+        if (order == std::memory_order_relaxed) __atomic_store_n(&word, value, __ATOMIC_RELAXED);
+        else __atomic_store_n(&word, value, __ATOMIC_RELEASE);
+    }
+};
+#else
+using PendingRef = std::atomic_ref<uint32_t>;
+#endif
 struct MobyWorker {
     std::mutex m;
     std::condition_variable cv;
@@ -1379,13 +1394,13 @@ struct MobyWorker {
                 if (was != csr) _mm_setcsr(csr);
                 moby_finish(*r);
                 if (was != csr) _mm_setcsr(was);
-                std::atomic_ref<uint32_t>(r->pending).store(0, std::memory_order_release);
+                PendingRef(r->pending).store(0, std::memory_order_release);
             }
             mine.clear();
         }
     }
     void add(mrp::TieDraw* r) {
-        std::atomic_ref<uint32_t>(r->pending).store(1, std::memory_order_relaxed);
+        PendingRef(r->pending).store(1, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lock(m);
             q.emplace_back(r, _mm_getcsr());
@@ -1403,7 +1418,7 @@ MobyWorker& moby_worker() {
 }
 // (the GS stage, before a moby record is read) its worker's part done
 inline void moby_ready(const mrp::TieDraw& r) {
-    std::atomic_ref<uint32_t> p(const_cast<uint32_t&>(r.pending));  // (read only: libc++ has no atomic_ref<const T>)
+    PendingRef p(const_cast<uint32_t&>(r.pending));  // (read only: libc++ has no atomic_ref<const T>)
     for (int spin = 0; p.load(std::memory_order_acquire) != 0; ++spin) {
         if (spin < 64) {
             _mm_pause();

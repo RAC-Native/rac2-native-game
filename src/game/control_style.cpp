@@ -8,6 +8,9 @@
 #include "game/ovl/camera_port.h"
 #include "game/ovl/ovl_common.h"
 
+#if defined(__ANDROID__)
+#include <rac/control/android_touch.h>
+#endif
 #include <rac/control/aim.h>
 #include <rac/control/lock.h>
 #include <rac/control/remap.h>
@@ -647,6 +650,9 @@ rc::PadState pad_filter(const rc::PadState& in, void*) {
     // L2 for aim even when the player has turned Trigger Fire off.
     const rcl::Remapped r = rcl::remap(in.buttons, now, s);
     g_want = now ? r.aim : (in.buttons & rc::kPadL2) != 0;
+#if defined(__ANDROID__)
+    if (now && rcl::android_touch_dpad(in.buttons)) g_want = true;
+#endif
     rc::PadState out = in;
     out.buttons = static_cast<uint16_t>(r.held);
     const bool beam = t != nullptr && lw(t->g.game_mode) == 0 && tractor_holds(s);  // (not `now`: the beam is no weapon's aim)

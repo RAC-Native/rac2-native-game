@@ -2010,6 +2010,10 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ba.colorBlendOp = static_cast<VkBlendOp>((key >> 1) & 3u);  // (GsBlendOp, GsBlendFactor: Vulkan's numbers)
     ba.srcColorBlendFactor = static_cast<VkBlendFactor>((key >> 3) & 31u);
     ba.dstColorBlendFactor = static_cast<VkBlendFactor>((key >> 8) & 31u);
+#if defined(__ANDROID__)
+    if (ba.dstColorBlendFactor == VK_BLEND_FACTOR_SRC1_ALPHA) ba.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    if (ba.dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA) ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+#endif
     ba.alphaBlendOp = VK_BLEND_OP_ADD;
     ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
@@ -2255,9 +2259,17 @@ bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::ui
         vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, kGsPalOffset, kGsPalBytes, pal);
         bound_pal_ = k.pad >> 2;
     }
-    if (!push_valid_ || std::memcmp(&bound_push_, &k.push, sizeof(GsPush)) != 0) {
-        vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(GsPush), &k.push);
-        bound_push_ = k.push;
+#if defined(__ANDROID__)
+    GsPush draw_push = k.push;
+    const auto dst_factor = static_cast<VkBlendFactor>((k.pipe >> 8) & 31u);
+    if (dst_factor == VK_BLEND_FACTOR_SRC1_ALPHA || dst_factor == VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA)
+        draw_push.blend |= 1u << 16;
+#else
+    const auto& draw_push = k.push;
+#endif
+    if (!push_valid_ || std::memcmp(&bound_push_, &draw_push, sizeof(GsPush)) != 0) {
+        vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(GsPush), &draw_push);
+        bound_push_ = draw_push;
         push_valid_ = true;
     }
     const VkRect2D sc{{k.sc.x, k.sc.y}, {k.sc.w, k.sc.h}};
