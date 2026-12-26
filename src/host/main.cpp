@@ -850,29 +850,41 @@ int run(const Options& opt) {
     settings.monitor = monitor_index(settings, display);
     int win_w = 1280, win_h = 896;
     window_size(settings, display, win_w, win_h);
-    const render::Api api = render::choose_api();  // (RAC2_RENDERER=metal / vulkan; Metal on macOS, else Vulkan)
-    SDL_PropertiesID wp = SDL_CreateProperties();
-    SDL_SetStringProperty(wp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Ratchet & Clank: Going Commando — rac2-native");
-    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
-    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
-    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-    SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
-                          static_cast<Sint64>(render::window_flags(api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
-    // full screen from its creation, not made so after it: on GNOME's Wayland a window made full screen once the renderer
-    // has drawn into it commits a frame of its old size before the compositor's new configuration is acknowledged, and
-    // the compositor closes the connection ("Wayland display connection closed by server")
-    SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, settings.fullscreen != 0);
-    SDL_Window* window = SDL_CreateWindowWithProperties(wp);
-    SDL_DestroyProperties(wp);
-    if (!window) {
-        std::fprintf(stderr, "rac2-native: SDL_CreateWindow: %s\n", SDL_GetError());
+    render::Api api = render::choose_api(settings.graphics_api != 0);  // (RAC2_RENDERER, Options > Display > Renderer; else Metal on macOS, Vulkan)
+    // (vulkan, d3d12, metal name the API alone: the frame, which the GS core and the game's draws read in this variable, is the settings')
+    if (const char* r = std::getenv("RAC2_RENDERER"); r == nullptr || (std::strcmp(r, "mrp") != 0 && std::strcmp(r, "replica") != 0))
+        setenv_portable("RAC2_RENDERER", settings.renderer != 0 ? "mrp" : "replica");
+    // (the engine's device, Direct3D 12's, draws MXAO alone: HBAO's place is taken by it there; docs/d3d12.md)
+    const auto ao_mode = [&] { return api == render::Api::D3D12 && settings.ao_applied() > 2 ? 1 : settings.ao_applied(); };
+    const auto make_window = [&](render::Api for_api) -> SDL_Window* {
+        SDL_PropertiesID wp = SDL_CreateProperties();
+        SDL_SetStringProperty(wp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Ratchet & Clank: Going Commando — rac2-native");
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
+                              static_cast<Sint64>(render::window_flags(for_api) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
+        // full screen from its creation, not made so after it: on GNOME's Wayland a window made full screen once the renderer
+        // has drawn into it commits a frame of its old size before the compositor's new configuration is acknowledged, and
+        // the compositor closes the connection ("Wayland display connection closed by server")
+        SDL_SetBooleanProperty(wp, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, settings.fullscreen != 0);
+        SDL_Window* w = SDL_CreateWindowWithProperties(wp);
+        SDL_DestroyProperties(wp);
+        if (w == nullptr) {
+            std::fprintf(stderr, "rac2-native: SDL_CreateWindow: %s\n", SDL_GetError());
+            return nullptr;
+        }
+        // (X11 through XWayland may take the creation's full screen as a maximized window: asked again, before any drawing)
+        if (settings.fullscreen != 0) SDL_SetWindowFullscreen(w, true);
+        SDL_SyncWindow(w);  // (its size and state as the compositor has them, before the renderer's swap chain)
+        return w;
+    };
+    SDL_Window* window = make_window(api);
+    if (window == nullptr) {
         SDL_Quit();
         return 1;
     }
-    // (X11 through XWayland may take the creation's full screen as a maximized window: asked again, before any drawing)
-    if (settings.fullscreen != 0) SDL_SetWindowFullscreen(window, true);
-    SDL_SyncWindow(window);  // (its size and state as the compositor has them, before the renderer's swap chain)
 
     int status = 0;
     std::string gpu_failure;  // why nothing can be drawn any more (Renderer::failure)
@@ -881,6 +893,15 @@ int run(const Options& opt) {
         std::string error;
         render::set_gpu_choice(settings.gpu_name, settings.gpu_uuid);  // (Options > Display > GPU; RAC2_GPU wins)
         std::unique_ptr<render::Renderer> renderer = render::create_renderer(api, window, error);
+        if (!renderer && api == render::Api::D3D12) {  // (Vulkan then, in a window of its own; the saved choice stays)
+            std::fprintf(stderr, "rac2-native: Vulkan instead of Direct3D 12: %s\n", error.c_str());
+            error.clear();
+            SDL_DestroyWindow(window);
+            api = render::Api::Vulkan;
+            window = make_window(api);
+            if (window != nullptr) renderer = render::create_renderer(api, window, error);
+            else error = "no window";
+        }
         if (!renderer) {
             std::fprintf(stderr, "rac2-native: %s: %s\n", render::api_name(api), error.c_str());
             status = 1;
@@ -934,7 +955,7 @@ int run(const Options& opt) {
             std::function<void(int, int)> sun_look;  // (and its Dynamic Shadows and Sun Rays)
             auto apply_settings = [&] {
                 if (full_textures) full_textures(settings.texture_detail == 0);
-                if (ambient_occlusion) ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
+                if (ambient_occlusion) ambient_occlusion(ao_mode(), settings.ao_intensity_value());
                 if (sun_look) sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
                 renderer->set_antialias(settings.aa);
                 renderer->set_vsync(settings.vsync != 0);
@@ -991,6 +1012,7 @@ int run(const Options& opt) {
             ExitMenu exit_menu;  // (before the game: its thread reads the page)
             GraphicsMenu graphics_menu(settings);  // (the same: the game's thread reads its rows)
             graphics_menu.set_gpus(render::gpu_devices());  // (the GPU row's values: the devices the renderer saw)
+            graphics_menu.set_running_api(api == render::Api::D3D12 ? 1 : 0);
             ControlsMenu controls_menu;            // (Options > PC Controls: the same)
             const auto kept_now = [&settings, &controls_menu] {
                 rac::kept::Values v = kept_values(settings);
@@ -1032,7 +1054,7 @@ int run(const Options& opt) {
                     if (gpu_gs) {  // (RAC2_SCALE, when set, the replica's resolution for this run; else the Render Resolution's: below)
                         if (const char* sc = std::getenv("RAC2_SCALE")) gpu_gs->set_scale(std::clamp(std::atoi(sc), 1, 5));
                         gpu_gs->set_full_textures(settings.texture_detail == 0);
-                        gpu_gs->set_ambient_occlusion(settings.ao_applied(), settings.ao_intensity_value());
+                        gpu_gs->set_ambient_occlusion(ao_mode(), settings.ao_intensity_value());
                         sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
                     }
                     game->set_backend(gpu_gs.get());
