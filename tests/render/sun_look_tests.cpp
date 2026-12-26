@@ -72,6 +72,7 @@ void zones() {
 
 constexpr int kW = 512, kH = 448;
 constexpr float kTanX = 1.0f, kTanY = 0.875f;
+constexpr float kNear = 32.0f / 1024.0f;  // the games' near plane, units: their w is a distance over it
 struct V3 {
     float x, y, z;
 };
@@ -89,6 +90,7 @@ struct Game final : core::Hooks {
         out = view;
         rac2::mrp::half_pixel(out.ahead, out.right, out.down, kTanX, kTanY, static_cast<float>(kH));
         rac2::native::world_cast_frame(id);
+        rac2::mrp::g_look_near = kNear;
         return true;
     }
 } g_game;
@@ -127,8 +129,8 @@ gs::Primitive quad(const Camera& c, V3 a, V3 u, V3 v, int n, std::uint8_t grey) 
                 const V3 at = c.at({a.x + s * u.x + t * v.x, a.y + s * u.y + t * v.y, a.z + s * u.z + t * v.z});
                 gs::Vertex o;
                 o.x = at.x, o.y = at.y;
-                o.q = 1.0f / (16.0f * at.z);  // (the MRP's: a sixteenth of the world's unit)
-                o.z = static_cast<std::uint32_t>(16777216.0 / (16.0 * at.z) - 480.0);
+                o.q = kNear / at.z;  // (the GS's 1 / w)
+                o.z = static_cast<std::uint32_t>(16777216.0 * kNear / at.z - 480.0);
                 o.r = o.g = o.b = grey, o.a = 0x80;
                 p.v.push_back(o);
             }

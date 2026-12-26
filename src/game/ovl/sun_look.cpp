@@ -60,6 +60,7 @@ uint32_t sun_look_frame(const ImageTable& t) {
         f.right[i] = f32(cam + 0x10 * i), f.down[i] = f32(cam + 0x10 * i + 4), f.ahead[i] = f32(cam + 0x10 * i + 8);
         f.eye[i] = f32(cam + 0x140 + 4 * i);
     }
+    f.near_z = f32(t.g.projection + 0xa0) / 1024.0f;
     f.fog_near = f32(fog + 4) / 1024.0f;
     f.fog_far = f32(fog + 8) / 1024.0f;
     f.clear_near = std::clamp(f32(fog + 0xc) / 255.0f, 0.0f, 1.0f);

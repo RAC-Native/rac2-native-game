@@ -44,6 +44,9 @@ casters, the passes on its device.
   forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
   the frame's draws cast, as before. The MRP's clip space holds the world (a point's depth is a scale over its distance), so the same vertex shaders run
   as they are and one matrix takes their position to the sun's map (`shaders/mrp_cast.glsl`). A cutout texture casts its shape.
+- A point is read back from the depth by the frame's near plane (`mrp::depth_scale`): the MRP's depth is 0.125 / w, and the GS's w is a
+  distance over the near plane, 32 1024ths in the games' code, so 32 a unit. The engine's own number (`GsLookView::depth`) is 16 a unit. With
+  that every point was twice as far as it is, under its own floor, and in the shadow of the floor's frame (issue 109).
 - Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side. The near one is drawn every frame, the
   middle one every second, the farthest every fourth (`VkLook::turn_of`): one left out is read by the box it was drawn for, up to three
   frames old, so what moves far away has a shadow that follows in steps. All three after a cut; one alone, before its turn, when the view
@@ -77,6 +80,7 @@ In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
 
 `tests/render/run_sun_look.sh <rac-engine checkout> [<folder>]`: a plane, a box above it and a sky on a headless Vulkan device, no game
 needed. The shadow and its edges where the sun puts them, the rays round the sun, the same picture with both off with and without the
-marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart), what is out of the picture
+marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart; with the depth read at
+another scale the two part), what is out of the picture
 casts too, a shadow follows what moves, and a cut's first frame is whole. Of the things that do not cast, one of each kind, and beside them
 a grate that does. What is far casts lightly, and a map's list keeps only what tells.

@@ -12,6 +12,7 @@
 #include "platform/platform.h"
 #include "native/world_cast.h"
 
+#include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/tfrag_mrp.h>
 
 #include <algorithm>
@@ -1841,6 +1842,8 @@ bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& asked) {
     // view's own. The level's geometry needs the exact one, the frame's draws go through the same number twice)
     // (A hundredth and less is a frame moved by half a line, and stays)
     if (const float k = 2.0f * s.view.cy / static_cast<float>(s.view.h); k > 0.0f && std::fabs(k - 1.0f) > 0.01f) s.view.fy *= k;
+    // (and a point read from the depth twice as far as it is: under a floor, in the shadow of the floor itself)
+    s.view.depth = mrp::depth_scale(mrp::g_look_near);
     VkImg &color = *img(gc), &depth = *img(gd);
     std::erase_if(casters_, [&](const Caster& c) { return c.target != &color; });  // (another picture's, of another view)
     if (!cast_init()) return false;

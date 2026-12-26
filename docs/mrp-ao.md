@@ -38,7 +38,8 @@ Over the 3D target's region (its width, and the 3D's rows at its scale), from it
 - **Distance.** The MRP's 3D depth is `kMrpDepth * Q`, with Q the GS's 1 / w (`gs_core.cpp`, `mrp_gs.vert`, `tie_main.glsl`).
   The distance along the view's axis is therefore `kMrpDepth / depth`.
   - That w runs in sixteenths of the world's units. This was measured: Ratchet came out about 90 of them away, where his size on
-    the screen gives about 5.6 units.
+    the screen gives about 5.6 units. The games' code says 32 a unit, not 16 (the near plane, docs/mrp-sun.md): the reach below is then half
+    as long in the world. The picture was judged as it is, and stays.
   - So the passes take `kMrpDepth / 16` (`GsAo::depth`), and rac1-native's reach and distances hold as they are.
 - **Rays.** A point is `ray(uv) * t`, where the ray is ((x - cx) / fx, (y - cy) / fy, 1) in the target's pixels.
   - **Centre:** the 3D's XYOFFSET.
