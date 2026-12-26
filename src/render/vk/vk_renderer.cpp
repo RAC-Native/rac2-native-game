@@ -4,6 +4,7 @@
 #include "render/gpu_select.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
+#include "render/vk/vk_present_times.h"
 #include <rac/profiler/stall_dump.h>
 
 #include <SDL3/SDL.h>
@@ -90,6 +91,8 @@ public:
     bool init(std::string& error);
 
     void wait_frame(int max_queued) override;
+    bool time_shown(double input_ms) override { return timed_input_ = input_ms, wait_for_present_ != nullptr; }
+    std::vector<ShownTime> shown_times() override { return present_times_.take(); }
     bool limits_queue() const override { return wait_for_present_ != nullptr; }
     bool begin_frame() override;
     void clear(Color c) override;
@@ -209,6 +212,8 @@ private:
     // swapchains before this one, which are not waited for
     PFN_vkWaitForPresentKHR wait_for_present_ = nullptr;
     std::uint64_t present_id_ = 0, present_id_before_ = 0;
+    PresentTimes present_times_;
+    double timed_input_ = 0.0;  // (time_shown, for the next present; 0: not timed)
 
     std::array<Frame, kFramesInFlight> frames_{};
     int frame_index_ = 0;
@@ -246,6 +251,7 @@ private:
 };
 
 VulkanRenderer::~VulkanRenderer() {
+    present_times_.stop();
     if (device_) wait_idle();
     imgui_shutdown();
     if (device_) {
@@ -729,6 +735,7 @@ bool VulkanRenderer::create_swapchain() {
     }
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = swapchain_;
+    const auto timed = present_times_.hold();
     VkSwapchainKHR fresh = VK_NULL_HANDLE;
     VkResult r = vkCreateSwapchainKHR(device_, &ci, nullptr, &fresh);
     destroy_swapchain_images();
@@ -1282,9 +1289,14 @@ void VulkanRenderer::end_frame() {
     pids.swapchainCount = 1;
     pids.pPresentIds = &id;
     if (wait_for_present_ != nullptr) pi.pNext = &pids;
+    const double at = timed_input_ > 0.0 ? PresentTimes::now() : 0.0;
     VkResult r = vkQueuePresentKHR(queue_, &pi);
     lock.unlock();
-    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) present_id_ = id;
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
+        present_id_ = id;
+        if (timed_input_ > 0.0 && wait_for_present_ != nullptr) present_times_.presented(device_, wait_for_present_, swapchain_, id, timed_input_, at);
+    }
+    timed_input_ = 0.0;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;
     else failure_.note(r, "vkQueuePresentKHR");
 }

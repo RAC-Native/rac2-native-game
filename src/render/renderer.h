@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rac::gs_gpu {
 struct GpuPicture;
@@ -52,6 +53,15 @@ public:
     virtual void draw_test_triangle(Color c) = 0;
     // Draws the debug UI recorded this frame (if any), submits the frame and presents it.
     virtual void end_frame() = 0;
+
+    // (testing, RAC2_LATENCY=1) The next end_frame's picture has the input read at `input_ms` (steady_clock, ms): timed until it is
+    // shown. False: the driver cannot tell. shown_times: those shown since the last call.
+    struct ShownTime {
+        double input = 0.0;    // from the input read to its picture shown, ms
+        double present = 0.0;  // from the present to its picture shown, ms
+    };
+    virtual bool time_shown(double input_ms) { return (void)input_ms, false; }
+    virtual std::vector<ShownTime> shown_times() { return {}; }
 
     // Why nothing can be drawn any more (the driver stopped the GPU, the window's surface is gone), for the log and the
     // player; empty while all is well. begin_frame() is false from then on: the host closes the game.

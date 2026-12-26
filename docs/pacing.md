@@ -13,14 +13,16 @@ come from a pipeline and the window has to meet them.
   to. Late by more than half a vsync, the slots start again from now: no catching up, the game slows as the console's
   does. The game's speed is its vsyncs: it never reads the COP0 Count, and its timer counts the vsyncs (below), so a
   slow host slows the game and never speeds it up.
-- **On the display's refresh** (`DisplayPace`, main.cpp): with V-Sync on, when the display's refresh (SDL's display
+- **On the display's refresh** (`DisplayPace`, src/host/display_pace.h): with V-Sync on, when the display's refresh (SDL's display
   mode) is 60.00 Hz times 1, 2, 3 or 4 (60, 120, 180, 240 Hz, within 0.6 %) and the window keeps up with it (its frames
-  a refresh apart, measured: the median of 32, then a slow average), each vsync starts at a tick of the window every
+  a refresh apart, measured: the median of 32, or their mean where the waits return unevenly, then a slow average), each vsync starts at a tick of the window every
   k refreshes, just after it took the picture to show. Each picture then stays the same number of refreshes (on the
   game's clock the two drift: at 120 Hz a quarter of the pictures stayed one refresh and a quarter three). The multiple
   is the display's, not the frames': a window that could only show every 2nd refresh of a 240 Hz display measured
   120 Hz and was taken for one. A window that does not keep up is not locked; it then shows the game's pictures as they
-  come (below), and every 30 s runs free for 48 frames to measure the refresh again. 75, 144, 165 Hz: never locked.
+  come (below), and runs free for 48 frames to measure the refresh again after 2, 4, 8 and 16 s, then every 30. 75, 144,
+  165 Hz: never locked. (Before, only every 30 s and by the median alone: V-Sync turned off and on in the menu could leave
+  the game on its own clock. On a 60 Hz laptop it did, with the window's frames 10 to 23 ms apart.)
 - **Slower (Options > Display > Game Speed)**: in play at x0.90 .. x0.50, a vsync every 1 / (60 x the speed) s on the
   game's own clock, never on the display's refresh; the menus, the loads, the movies and the cutscenes at full speed
   (docs/graphics.md, "Game Speed").
@@ -114,7 +116,18 @@ images. The game itself adds its own frames to each number, the same before and 
 | 120 Hz | 50 ms | 32 ms |
 | 240 Hz | 32 ms | 24 ms |
 
+The queue stays full on the game's own clock too. The frames that measure the refresh fill it, and two clocks of 60 Hz empty it
+by a frame in minutes, or never. How long the present itself takes says nothing of it: on Vulkan the frame waits as it
+takes the next image, not in the present.
+
 `RAC2_FRAME_QUEUE=0`: as before (comparisons); `=<n>`: always n frames.
+
+`RAC2_LATENCY=1` measures it in the game, every 10 s (Vulkan with `VK_KHR_present_wait`): from the input read to the picture
+made with it shown, and from that picture's present to it shown. The second is the queue: one refresh or less with nothing
+waiting, two or more when it is full. In the simulation above at 60 Hz: 82 and 33 ms before, 33 and 17 after (on the
+game's own clock 76 to 81 and 33 before, 46 to 49 and 12 to 16 after). Not in it: the press waiting for the frame that reads
+it (half a frame on average), the game's own frames after the one that read the pad, the pad's way to the host, and what the
+display or a compositor adds after the driver says the picture is shown.
 
 ## Measuring it
 
@@ -123,6 +136,7 @@ images. The game itself adds its own frames to each number, the same before and 
   game's pictures shown again and never shown (at the cap of 30 every 2nd is meant to be skipped), the game's vsyncs a
   second and whether they are on the display's refresh.
   Then how long the frame waited before it read the input, and the limit of the queue.
+- `RAC2_LATENCY=1`: from the input read to its picture shown (above).
 - `RAC2_PACE_STATS=1`: every 600 vsyncs, how many started on the refresh, late, restarted.
 - **The profiler** (docs/profiler.md): the window's "Wait: next picture, frame-rate cap"; the drawing's
   "Wait: queue (the window's present)", the time the drawing's submit waited for the queue it shares with the window

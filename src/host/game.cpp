@@ -297,9 +297,17 @@ std::uint64_t GameThread::wait_picture(std::uint64_t after, double timeout_ms) {
     return shown_;
 }
 
-void GameThread::set_pad(const rc::PadState& s) {
+void GameThread::set_pad(const rc::PadState& s, double read_at) {
     std::lock_guard<std::mutex> lock(m_);
     pad_ = s;
+    pad_at_ = read_at;
+}
+
+// The n-th vsync publishes what the game sent in the vsync before it.
+double GameThread::pad_of(std::uint64_t n) {
+    std::lock_guard<std::mutex> lock(m_);
+    const std::uint64_t begun = vsyncs() + 1;
+    return n >= 2 && n - 2 < begun && begun - (n - 2) < pads_at_.size() ? pads_at_[(n - 2) % pads_at_.size()] : 0.0;
 }
 
 void GameThread::run() {
@@ -340,6 +348,7 @@ void GameThread::run() {
         {
             std::lock_guard<std::mutex> lock(m_);
             rc::pad_set(0, pad_);
+            pads_at_[vsyncs() % pads_at_.size()] = pad_at_;
         }
         bool running = true;
         // (the GPU GS: the vsync before drawn, its picture published - counted now, at this vsync's start on the clock)
