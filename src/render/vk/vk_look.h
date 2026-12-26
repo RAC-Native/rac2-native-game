@@ -25,8 +25,13 @@ public:
     void begin(int slot);  // the slot's fence passed
     VkDescriptorSetLayout cast_layout() const { return cast_layout_; }
 
-    // The maps: `prepare`, then for each cascade begin_map (a depth-only rendering, its viewport, scissor and depth state set) and end_map;
-    // cast_set and cast_offset(k) for the pipelines' set 3. False: not drawn
+    // The maps: `prepare`, then for each cascade that is `due` begin_map (a depth-only rendering, its viewport, scissor and depth state set)
+    // and end_map; cast_set and cast_offset(k) for the pipelines' set 3. False: not drawn. The nearest map is drawn every frame, the
+    // others by `turn_of`: one left out is read as it was drawn, by its own box, unless what is seen has left that
+    // (the middle one every second frame, the farthest, the dearest, every fourth; never both in one frame)
+    static constexpr bool turn_of(int k, std::uint32_t frame) { return k == 0 || (k == 1 ? frame % 2 == 1 : frame % 4 == 0); }
+    bool due(int k) const { return due_[static_cast<std::size_t>(k)]; }
+    const look::Cascade& held(int k) const { return held_[static_cast<std::size_t>(k)]; }
     bool prepare(VkCommandBuffer cmd, int slot, const GsShadows& s, std::uint32_t target_w, std::uint32_t target_h);
     void begin_map(VkCommandBuffer cmd, int k);
     void end_map(VkCommandBuffer cmd) { vkCmdEndRendering(cmd); }
@@ -89,6 +94,11 @@ private:
     std::uint32_t offset_ = 0;  // (the use's first block in ubo_)
     Img maps_, none_, mask_, blur_;  // (none_: a map of one texel, bound where a pass reads none)
     std::vector<Dead> dead_;
+    std::array<look::Cascade, look::kCascades> held_{};  // (each map's box, as it was last drawn)
+    std::array<bool, look::kCascades> due_{};
+    std::uint32_t turn_ = 0;   // the frames with shadows, for turn_of
+    std::uint32_t starts_ = 0, held_at_ = 0;  // slots begun, by the last maps
+    bool held_ok_ = false;     // the maps hold what held_ says
 };
 
 }  // namespace rac2::render

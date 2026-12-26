@@ -534,6 +534,7 @@ bool VulkanRenderer::create_device(std::string& error) {
     // swapchain.
     auto f13 = vk_struct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     f13.dynamicRendering = VK_TRUE;
+    f13.synchronization2 = VK_TRUE;  // (the engine's device on this one: vk_gs_facade.cpp)
 
     // dual-source blending: the GS's blend factors (src/render/vk/vk_gs_device.cpp)
     VkPhysicalDeviceFeatures supported{};

@@ -17,6 +17,7 @@ namespace rac2::native {
 rac::level::WorldFrames& world_frames();
 // The engine's native renderers', at their ids after the GS's own
 std::vector<rac::gpu::ShaderBlob> scene_shaders();
+rac::gpu::ShaderId scene_first();  // (the first one's)
 void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t);
 void scene_draw(uint32_t id, const rac::gs_gpu::SceneTarget& t);
 // The wind the ties' cull swayed them by (its scratchpad copy: world_tie_cull, L1 0x361300), taken by the game's frame `id` as the
@@ -27,6 +28,7 @@ void wind_seen(uint32_t spr);
 inline void wind_seen(uint32_t) {}  // (a build without the engine-drawn world, macOS: nothing takes the wind)
 #endif
 void wind_put(uint32_t id);
+rac::scene::Wind wind_now();  // (the last one seen)
 
 }  // namespace rac2::native
 

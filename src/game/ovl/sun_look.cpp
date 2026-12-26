@@ -4,6 +4,7 @@
 
 #include "game/image_table.h"
 #include "game/ovl/sun_zone.h"
+#include "native/world_cast.h"
 
 #include <runtime/mrp/sun_look.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -55,6 +56,7 @@ uint32_t sun_look_frame(const ImageTable& t) {
     std::copy(ease.key, ease.key + 3, f.key);
     f.away = ease.key[3];
     mrp::sun_frame_put(f);
+    native::world_cast_put(last);
     return mrp::kSunMark | last;
 }
 

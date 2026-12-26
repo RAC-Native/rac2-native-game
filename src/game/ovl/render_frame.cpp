@@ -15,6 +15,7 @@
 #include "game/ovl/sun_look.h"
 #include "game/ports.h"
 #include "native/world_adapter.h"
+#include "native/world_cast.h"
 
 #include <runtime/mrp/fx_native.h>
 #include <runtime/gs/gs_emu.h>
@@ -258,9 +259,15 @@ void render_frame(Ctx& c) {
     fr.call(0xbc, f.packet_mark, 0x02010000);
     if ((fr.flags() & 4) != 0) world_pass(0xd8, f.world_tie_pass);
     fr.call(0xe0, f.packet_mark, 0x02020000);
+    // (host: with the sun's shadows on and the level's own geometry casting, what the game drew of it need not: docs/mrp-sun.md. A list after
+    // the ties keeps its shadows, and the shrubs after it cast twice)
+    const bool sun = mrp::sun_look_on() && rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0;
+    const bool casts = sun && (fr.flags() & 0xe) == 0xe && native::world_cast_begin(t), list = rd<uint32_t>(g.list_dc80_n) != 0;
+    if (casts && list) gs_write(fr, 0xe0, gs::kSceneMarkerReg, mrp::kForgetWorld);
     if (rd<uint32_t>(g.list_dc80_n) != 0) draw_list_block(fr, 0xf8, f.draw_list_dc80);
     if ((fr.flags() & 8) != 0) world_pass(0x134, f.world_shrub_pass);
     fr.call(0x13c, f.packet_mark, 0x02040000);
+    if (casts && !list) gs_write(fr, 0x13c, gs::kSceneMarkerReg, mrp::kForgetWorld);
     if (rd<uint32_t>(g.screen_effects) != 0) fr.call(0x154, f.screen_effects_list, static_cast<int32_t>(g.screen_effects));
     if (rd<uint32_t>(g.list_de80_n) != 0) draw_list_block(fr, 0x16c, f.draw_list_de80);
     if ((fr.flags() & 0x10) != 0) {
@@ -269,7 +276,7 @@ void render_frame(Ctx& c) {
     }
     fr.call(0x1cc, f.packet_mark, 0x02080000);
     // (host: the solid 3D is all drawn, the sun's shadows and rays go here -- only with one of them on: docs/mrp-sun.md)
-    if (mrp::sun_look_on() && rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0) gs_write(fr, 0x1cc, gs::kSceneMarkerReg, sun_look_frame(t));
+    if (sun) gs_write(fr, 0x1cc, gs::kSceneMarkerReg, sun_look_frame(t));
 
     // the effects and the 2D (rac1's render_frame_overlay); each effect producer's chain noted (runtime/mrp/fx_native.h)
     mrp::fx_frame();

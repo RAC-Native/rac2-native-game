@@ -24,15 +24,35 @@ casters, the passes on its device.
 
 ## The shadows (`src/render/vk/vk_look.cpp`, `VkGsDevice::sun_shadows`)
 
-- What casts: the frame's own solid draws (depth tested and written: the ground, ties, shrubs, mobys), kept as they were recorded, with
-  their buffers. The MRP's clip space holds the world (a point's depth is a scale over its distance), so the same vertex shaders run
+- What casts of the world: the level's own geometry, seen or not, whatever its distance (`src/native/world_cast.cpp`): the ground, ties and
+  shrubs as the engine's `rac::level` reads them, on a `rac::gpu::Device` over rac2's own Vulkan device, recorded in the same commands. For
+  each map only what falls in it (`rac::scene::cull_casters`). Where the game moves a tie, its shadow goes with it.
+- What of the world does not cast (`leave_out_light`), of what its texture's alpha cuts out: what glows (a tie's triangles in the one colour
+  its class gives, which no light changes: lamps, holograms, signs), what lets the light through (a texture under a quarter solid of what
+  shows of it: glass, beams) and marks lying flat (a shrub with no thickness, level everywhere: the emblems over Maktar's floors). Leaves
+  and grates cast their shape.
+- A map's solid draws read no texture: the solid ranges of each mesh are one (`merge_solid`), whatever their textures, and only the textures
+  of what is cut out go to the GPU a second time. The things of one class and detail are one draw with instances, the ground's chunks one each.
+- What is left out before drawing a map (`keep_casters`): what has its shadow all outside the view, what is under four of the map's texels, and
+  a tie wider than all the shadows reach (level 5's sky is one, round everything).
+- What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
+  level casting, `render_frame` sends the mark alone (`mrp::kForgetWorld`) after the world's passes: what was drawn until then is
+  forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
+  the frame's draws cast, as before. The MRP's clip space holds the world (a point's depth is a scale over its distance), so the same vertex shaders run
   as they are and one matrix takes their position to the sun's map (`shaders/mrp_cast.glsl`). A cutout texture casts its shape.
-- Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side, drawn every frame.
-- `shaders/mrp_sun_shade.frag` multiplies the target by what the sun's absence leaves of each pixel, less where the fog hides it.
+- Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side. The near one is drawn every frame, the
+  middle one every second, the farthest every fourth (`VkLook::turn_of`): one left out is read by the box it was drawn for, up to three
+  frames old, so what moves far away has a shadow that follows in steps. All three after a cut; one alone, before its turn, when the view
+  has left its box by a twentieth of its side.
+- The level is read when the first shadows are drawn, then at each level's start: the log says how long it took (`[sun] level.. casts`).
+- `shaders/mrp_sun_shade.frag` multiplies the target by what the sun's absence leaves of each pixel, less where the fog hides it, and
+  less where what hides the sun is far above: the whole shade up to 15 units, a quarter of it from 60. The game's colours were made for a
+  sun that nothing far away hides; at Endako's start the towers 40 to 120 units off really stand before it. Each point has one distance, that
+  of what is nearest the sun: in a tower's light shade a crate adds none of its own.
 
 Known limits:
-- **Only what the game draws casts.** A thing the game culls because the view does not see it has no shadow, so a shadow can appear or
-  go at the picture's edge as the camera turns. The next step is casters from the level's own geometry (the engine's `rac::level`).
+- **A moby casts only while the game draws it.** One the view does not see has no shadow; the world does.
+- A level's vertices, and the textures of what is cut out, are on the GPU twice while the shadows are on.
 - The game's own round shadows under the characters are still drawn, under the new ones.
 - The effects and what is mixed after the marker neither cast nor get a shadow.
 
@@ -46,9 +66,13 @@ The sky near the sun at half size (`mrp_rays_mask.frag`), pulled away from it (`
 | Variable | |
 |---|---|
 | `RAC2_SUN_SHADOWS=0..3`, `RAC2_SUN_RAYS=0..3` | The level for this run. Wins over the settings, also with Graphics: Original. |
+| `RAC2_SUN_EVERY_MAP=1` | (testing) All three maps every frame. |
+| `RAC2_SUN_STATS=1` | (testing) Every 300 frames, what the last one drew of the level in its maps. |
 
 In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
 
 `tests/render/run_sun_look.sh <rac-engine checkout> [<folder>]`: a plane, a box above it and a sky on a headless Vulkan device, no game
 needed. The shadow and its edges where the sun puts them, the rays round the sun, the same picture with both off with and without the
-marker, and with no sun.
+marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart), what is out of the picture
+casts too, a shadow follows what moves, and a cut's first frame is whole. Of the things that do not cast, one of each kind, and beside them
+a grate that does. What is far casts lightly, and a map's list keeps only what tells.

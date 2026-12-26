@@ -1,14 +1,21 @@
 // The MRP's sun shadows and rays (docs/mrp-sun.md) on a headless Vulkan device: a plane, a box above it and a sky, the triangles a VU1
 // program would kick, with the frame's mark (gs_hooks.h's kLookMark) after them. The shadow has to be where the sun puts it, the rays round
-// the sun, and with both off the picture the same with and without the mark. sun_look_tests <a folder for the pictures>;
+// the sun, and with both off the picture the same with and without the mark. Then a level's own geometry (native/world_cast.h), made up: what
+// it casts is what the game's draws of the same things cast, and what the view does not see casts too. sun_look_tests <a folder for the pictures>;
 // tests/render/run_sun_look.sh builds and runs it (a software Vulkan device does).
 #include "game/ovl/sun_zone.h"
+#include "native/world_cast.h"
+#include "native/world_draw.h"
 #include "render/gs/gs_core.h"
 #include "render/gs_renderer.h"
 #include "render/vk/vk_context.h"
+#include "render/vk/vk_look.h"
 #include "render/vk/vk_renderer.h"
 
 #include <rac/gs_gpu/gs_hooks.h>
+#include <rac/vk/gpu_vk_device.h>
+#include <runtime/kernel/ee_memory.h>
+#include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/tie_mrp.h>
 
@@ -70,9 +77,12 @@ struct Game final : core::Hooks {
     float view_tan_x() override { return kTanX; }
     float view_tan_y() override { return kTanY; }
     bool look_view(std::uint32_t id, core::LookView& out) override {
+        if (id == 0) return false;  // (kForgetWorld)
         ++asked;
         out = view;
-        return id == 7;
+        rac2::mrp::half_pixel(out.ahead, out.right, out.down, kTanX, kTanY, static_cast<float>(kH));
+        rac2::native::world_cast_frame(id);
+        return true;
     }
 } g_game;
 
@@ -137,11 +147,108 @@ Picture read(const std::string& path) {
     return r;
 }
 
+// A level of boxes, its instances: the ground (a class of one), the box the picture shows, and one the view never sees (`kUnseen`), high
+// and far ahead, whose shadow falls near the camera
+constexpr std::uint32_t kSeen = 1, kUnseen = 2;
+constexpr V3 kAway{-3, 64, 40};
+struct Level {
+    rac2::native::CastLevel frame;
+    std::shared_ptr<rac::level::LevelModel> model = std::make_shared<rac::level::LevelModel>();
+    std::vector<rac::scene::Moved> moved;
+
+    void thing(V3 from, V3 size, rac::scene::Surface surface) {
+        namespace sc = rac::scene;
+        auto& m = *model;
+        const auto base = static_cast<std::uint32_t>(m.mesh.vertices.size()), first = static_cast<std::uint32_t>(m.mesh.indices.size());
+        for (int i = 0; i < 8; ++i) {
+            sc::Vertex v;
+            v.pos = {i & 1 ? size.x : 0, i & 2 ? size.y : 0, i & 4 ? size.z : 0};
+            v.u = i & 1 ? 1.0f : 0.0f, v.v = i & 2 ? 1.0f : 0.0f, v.colours = sc::vertex_colour(0);
+            m.mesh.vertices.push_back(v);
+        }
+        for (const std::uint32_t i : {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5}) m.mesh.indices.push_back(base + i);
+        sc::Range r;
+        r.first_index = first, r.index_count = 36, r.surface = surface;
+        sc::Mesh mesh;
+        for (int d = 0; d < 3; ++d) mesh.part[d] = {static_cast<std::uint32_t>(m.mesh.ranges.size()), 1};
+        m.mesh.ranges.push_back(r);
+        sc::WorldClass c;
+        c.first_instance = static_cast<std::uint32_t>(m.instances.size()), c.instance_count = 1, c.mesh = static_cast<std::uint32_t>(m.meshes.size());
+        m.meshes.push_back(mesh);
+        m.classes.push_back(c);
+        m.instances.push_back(bounds(from, size));
+        m.placements.push_back(place(from));
+    }
+    static rac::scene::WorldInstance bounds(V3 from, V3 size) {
+        rac::scene::WorldInstance i;
+        i.bounds = {{from.x + size.x / 2, from.y + size.y / 2, from.z + size.z / 2}, 0.5f * std::sqrt(dot(size, size))};
+        i.distance = 1000;
+        return i;
+    }
+    static rac::scene::Placement place(V3 at) {
+        rac::scene::Placement p;
+        p.pos = {at.x, at.y, at.z};
+        return p;
+    }
+    Level() {
+        model->colours.assign(1, 0xa0808080u);
+        model->mesh.arrays.push_back({8, 8, {{rac::level::kKinds, 0}}});
+        model->mesh.textures.push_back({});
+        thing({-60, 12, -1}, {120, 120, 1}, rac::scene::Surface::Opaque);
+        thing({-3, 28, 3}, {6, 6, 3}, rac::scene::Surface::Opaque);
+        thing(kAway, {6, 8, 4}, rac::scene::Surface::Cutout);
+        frame.classes = model->classes, frame.instances = model->instances;
+    }
+    // Instead of the unseen box a plane as a level has them, its left half drawn with `alpha` (0x80: solid), its right half empty; upright or
+    // level, in the same place over the ground's. What leave_out_light leaves of it. How many triangles it took
+    std::size_t plane(rac::scene::WorldKind kind, std::uint32_t alpha, bool upright, bool glows) {
+        auto& m = *model;
+        rac::formats::Texture t;
+        t.width = t.height = 8;
+        t.palette.fill(0x00808080u), t.palette[1] = alpha << 24 | 0x808080u;
+        auto& texels = t.mips.emplace_back(64, std::uint8_t{0});
+        for (std::size_t i = 0; i < 64; ++i) texels[i] = i % 8 < 4;
+        auto own = std::make_shared<rac::level::OwnTextures>();
+        own->of[rac::level::kTies].push_back(std::move(t));
+        m.textures = own;
+        m.mesh.textures.push_back({static_cast<std::uint32_t>(m.mesh.arrays.size()), 3});
+        m.mesh.arrays.push_back({8, 8, {{rac::level::kTies, 0}}});
+        m.classes.resize(kUnseen), m.meshes.resize(kUnseen), m.instances.resize(kUnseen), m.placements.resize(kUnseen);
+        if (upright) thing({kAway.x, kAway.y, 35}, {6, 0, 7.3f}, rac::scene::Surface::Cutout);
+        else thing({kAway.x, kAway.y, 42}, {6, 8, 0}, rac::scene::Surface::Cutout);
+        m.mesh.ranges.back().texture = static_cast<std::uint16_t>(m.mesh.textures.size() - 1);
+        m.classes[kUnseen].kind = kind, m.classes[kUnseen].cutout = 0.25f;  // (the shrubs')
+        const std::size_t out = rac2::native::leave_out_light(m, [&](std::uint32_t cls, std::uint32_t colour) { return glows && cls == kUnseen && colour == 0; });
+        frame.classes = m.classes, frame.instances = m.instances;
+        return out;
+    }
+    void move(std::uint32_t thing, V3 at, V3 size) {
+        frame.instances[thing] = bounds(at, size);
+        moved.push_back({thing, place(at), frame.instances[thing].bounds});
+    }
+    void put(std::uint32_t id, const Camera& c) {
+        rac::level::WorldFrame f;
+        f.id = id, f.model = model;
+        f.view.tan_x = kTanX, f.view.tan_y = kTanY;
+        f.view.eye = {c.eye.x, c.eye.y, c.eye.z}, f.view.right = {c.right.x, c.right.y, c.right.z};
+        f.view.up = {-c.down.x, -c.down.y, -c.down.z}, f.view.forward = {c.ahead.x, c.ahead.y, c.ahead.z};
+        rac::level::ColourTable none;
+        rac2::native::CastLevel l = frame;
+        l.id = id;
+        rac2::native::cast_level_put(std::move(l));
+        f.moved = std::exchange(moved, {});
+        rac2::native::world_frames().put(std::move(f), none);
+    }
+};
+
 struct Test {
     core::GsRenderer& r;
     std::string dir;
     gs::Gs replica;
     int frame = 0;
+    Level* level = nullptr;  // casts too
+    bool forget = false;     // and the game's draws do not
+    int frames = 5;
     // The scene for a few frames (every slot), the last one's picture
     Picture run(const Camera& c, int shadows, int rays, bool mark, const char* name) {
         r.set_sun_shadows(shadows), r.set_sun_rays(rays);
@@ -153,7 +260,7 @@ struct Test {
         crtc.pmode = 1;
         crtc.dispfb1 = std::uint64_t{kW / 64} << 9;
         crtc.display1 = std::uint64_t{kW - 1} << 32 | std::uint64_t{kH - 1} << 44;
-        for (int f = 0; f < 5; ++f) {
+        for (int f = 0; f < frames; ++f) {
             // (the sky: no depth written, so the depth stays the farthest)
             gs::Primitive sky = quad(c, {c.eye.x - 500, c.eye.y + 400, c.eye.z - 500}, {1000, 0, 0}, {0, 0, 1000}, 1, 200);
             sky.st.zbuf |= std::uint64_t{1} << 32;
@@ -165,7 +272,11 @@ struct Test {
             r.draw(replica, quad(c, {-3, 34, 3}, {6, 0, 0}, {0, 0, 3}, 2, 160));
             if (mark) {
                 gs::Primitive m;
-                m.type = core::kScene, m.group = core::kLookMark | 7u, m.st = state(1u << 16 | 2u << 17);
+                m.type = core::kScene, m.group = core::kLookMark, m.st = state(1u << 16 | 2u << 17);
+                if (forget) r.draw(replica, m);
+                const auto id = static_cast<std::uint32_t>(frame + 1);
+                if (level != nullptr) level->put(id, c);
+                m.group |= id;
                 r.draw(replica, m);
             }
             r.vsync(replica, crtc);
@@ -187,8 +298,22 @@ bool tfrag_triangles(const TfragDraw&, std::uint32_t, std::uint64_t, bool, std::
 bool tfrag_w_bounds(const TfragRecord&, double&, double&) { return false; }
 bool world_native_on() { return false; }
 }  // namespace rac2::mrp
+namespace rac2::ee_detail {
+unsigned char *g_ram = nullptr, *g_spr = nullptr;
+}
+namespace rac2::rc {
+template <class T> T rd_slow(std::uint32_t) { return {}; }
+template std::uint32_t rd_slow<std::uint32_t>(std::uint32_t);
+}  // namespace rac2::rc
 namespace rac2::render {
 bool vulkan_context(Renderer&, VkContext&) { return false; }
+std::unique_ptr<rac::gpu::Device> create_engine_device(const VkContext& c) {
+    rac::vk::GpuContext g;
+    g.instance = c.instance, g.physical = c.physical, g.device = c.device;
+    g.queue_family = c.queue_family, g.queue = c.queue, g.queue_mutex = c.queue_mutex;
+    g.local_read = c.local_read;
+    return rac::vk::create_gpu_device(g);
+}
 std::unique_ptr<GsDevice> create_facade_gs_device(const VkContext&, std::string&) { return nullptr; }
 std::unique_ptr<GsRenderer> make_gs_core(std::unique_ptr<GsDevice> device, std::string& error) { return core::create_gs_core(std::move(device), error); }
 }  // namespace rac2::render
@@ -227,6 +352,146 @@ int main(int argc, char** argv) {
         // (its edges, a little inside and outside: 3 to each side)
         const V3 in = above.at({2.4f, 31 - 5.4f, 0}), out = above.at({3.6f, 31 - 5.4f, 0});
         check(p.at(in.x, in.y) < o * 3 / 4 && p.at(out.x, out.y) >= o - 2, "its edges too");
+    }
+
+    // the level's own geometry
+    const V3 unseen = above.at({0, 17.6f, 0});  // (under the unseen box's middle, 42 up at y 68)
+    const auto apart = [](const Picture& a, const Picture& b) {  // (pixels that differ by more than the maps' rounding)
+        std::size_t n = a.px.size() == b.px.size() ? 0 : a.px.size();
+        for (std::size_t i = 0; n < a.px.size() && i < a.px.size(); i += 3) n += std::abs(a.px[i] - b.px[i]) > 2;
+        return n;
+    };
+    {
+        Level level;
+        level.frame.classes[kUnseen].hidden = true;
+        const Picture drawn = t.run(above, 3, 0, true, "drawn");
+        t.level = &level, t.forget = true;
+        const Picture own = t.run(above, 3, 0, true, "level");
+        check(rac2::native::world_cast_wanted() && rac2::native::world_cast_ready(level.model.get()), "the level is on the GPU");
+        const std::size_t n = apart(drawn, own);
+        std::printf("[sun_look] the level's shadows against the draws': %zu pixels of %zu differ\n", n, own.px.size() / 3);
+        check(n < own.px.size() / 3 / 500, "the level casts what the game's draws did");
+        check(own.at(unseen.x, unseen.y) == off.at(unseen.x, unseen.y), "what is hidden does not cast");
+        level.frame.classes[kUnseen].hidden = false;
+        const Picture all = t.run(above, 3, 0, true, "level_unseen");
+        std::printf("[sun_look] under what the view does not see: %d of %d\n", all.at(unseen.x, unseen.y), off.at(unseen.x, unseen.y));
+        const auto light_shade = [](int s, int o) { return s < o * 95 / 100 && s > o * 4 / 5; };  // (from 60 units above: a quarter of the whole)
+        check(light_shade(all.at(unseen.x, unseen.y), off.at(unseen.x, unseen.y)), "what the view does not see casts, lightly from so far");
+        level.move(kUnseen, {kAway.x + 14, kAway.y, kAway.z}, {6, 8, 4});
+        const Picture gone = t.run(above, 3, 0, true, "level_moved");
+        const V3 there = above.at({14, 17.6f, 0});
+        check(gone.at(unseen.x, unseen.y) == off.at(unseen.x, unseen.y) && light_shade(gone.at(there.x, there.y), off.at(there.x, there.y)), "and its shadow goes with it");
+        // (the far maps are drawn in turn: not after the view jumped)
+        const Camera other({30, 10, 30}, 0.6f);
+        t.run(other, 3, 0, true, "other");
+        t.frames = 1;
+        check(t.run(above, 3, 0, true, "level_cut").px == gone.px, "a cut's first frame is whole");
+        t.frames = 5;
+        t.level = nullptr;
+        check(apart(t.run(above, 3, 0, true, "none_casts"), off) == 0, "no level that frame and no draws: no shadows");
+        t.forget = false;
+        check(t.run(above, 3, 0, true, "drawn_again").px == drawn.px, "without a level, the game's draws as before");
+    }
+    // which maps a frame draws: the farthest one frame in four, never with the middle one
+    {
+        int drawn[3] = {}, most = 0;
+        for (std::uint32_t f = 0; f < 8; ++f) {
+            int n = 0;
+            for (int k = 0; k < 3; ++k)
+                if (rac2::render::VkLook::turn_of(k, f)) ++drawn[k], ++n;
+            most = std::max(most, n);
+        }
+        check(drawn[0] == 8 && drawn[1] == 4 && drawn[2] == 2 && most == 2, "the far maps' turns");
+    }
+    // what of a map's casters is left out before it is drawn: the eye at 0 looking along y, the sun high on the right
+    {
+        rac::scene::View v;
+        v.right = {1, 0, 0}, v.up = {0, 0, 1}, v.forward = {0, 1, 0}, v.tan_x = 1, v.tan_y = 0.75f;
+        rac::look::CascadeView cv;
+        cv.up = {0, 0, 1}, cv.ahead = {0, 1, 0};
+        rac::look::CascadeFit fit;
+        rac::look::CascadeOptions o;
+        o.keep = false;
+        fit.fit(cv, {0.6f, 0, 0.8f}, o);
+        struct Thing {
+            rac::scene::Sphere s;
+            bool left;
+            const char* what;
+        };
+        const Thing things[] = {{{{0, 100, 0}, 5}, true, "a thing in the view"},        {{{250, 100, 0}, 5}, true, "one on the sun's side of it"},
+                                {{{-250, 100, 0}, 5}, false, "one on the other side"},   {{{0, -100, 0}, 5}, false, "one behind the eye"},
+                                {{{0, 100, 200}, 5}, true, "one high above"},            {{{0, 100, -200}, 5}, false, "one under it"},
+                                {{{0, 100, 0}, 0.1f}, false, "one too small for the map"}, {{{0, 0, 0}, 600}, false, "a sky round it all"}};
+        std::vector<rac::scene::WorldInstance> all;
+        rac::scene::DrawList list;
+        for (const Thing& t : things) {
+            all.emplace_back().bounds = t.s;
+            list.items.push_back({static_cast<std::uint32_t>(all.size() - 1), 0.0f, 1.0f});
+        }
+        list.groups = {{0, rac::scene::Part::Detail0, false, 0, 4}, {1, rac::scene::Part::Detail0, false, 4, 2}, {2, rac::scene::Part::Detail0, false, 6, 2}};
+        rac2::native::keep_casters(list, all, v, fit.at[2]);
+        for (std::uint32_t i = 0; i < all.size(); ++i)
+            check(std::any_of(list.items.begin(), list.items.end(), [&](const rac::scene::Item& it) { return it.instance == i; }) == things[i].left,
+                  (std::string(things[i].what) + (things[i].left ? " is drawn in the far map" : " is not")).c_str());
+        check(list.groups.size() == 2 && list.groups[0].count == 2 && list.groups[1].first == 2 && list.groups[1].count == 1, "and the groups follow");
+    }
+    // what of the level casts, by how its texture and its colours are
+    {
+        using rac::scene::WorldKind;
+        struct Kind {
+            const char* name;
+            WorldKind kind;
+            std::uint32_t alpha;
+            bool upright, glows, casts;
+        };
+        const V3 under = above.at({-1.5f, 17.6f, 0}), beside = above.at({1.5f, 17.6f, 0});  // (its drawn half, its empty one)
+        for (const Kind& k : {Kind{"grate", WorldKind::Tie, 0x80, false, false, true}, Kind{"leaves", WorldKind::Shrub, 0x80, true, false, true}, Kind{"glass", WorldKind::Tie, 0x50, false, false, false},
+                              Kind{"beam", WorldKind::Shrub, 0x50, true, false, false}, Kind{"hologram", WorldKind::Tie, 0x80, false, true, false}, Kind{"mark", WorldKind::Shrub, 0x80, false, false, false}}) {
+            Level level;
+            const std::size_t out = level.plane(k.kind, k.alpha, k.upright, k.glows);
+            t.level = &level, t.forget = true;
+            const Picture p = t.run(above, 3, 0, true, k.name);
+            t.level = nullptr, t.forget = false;
+            const int s = p.at(under.x, under.y), o = off.at(under.x, under.y);
+            std::printf("[sun_look] %s: %zu triangles left out, under it %d of %d\n", k.name, out, s, o);
+            check(k.casts ? out == 0 && s < o * 95 / 100 : out == 12 && s == o, k.casts ? "what an alpha test cuts casts" : "what is light, or lets it through, does not cast");
+            check(p.at(beside.x, beside.y) == off.at(beside.x, beside.y), "nor do its holes");
+        }
+    }
+    // a thing's solid ranges made one, and only what is cut out keeps its texture: the same shadows
+    for (const std::uint32_t array : {1u, 2u}) {
+        Level level;
+        level.plane(rac::scene::WorldKind::Tie, 0x80, false, false);
+        auto& m = *level.model;
+        // (the plane's texture second in its array, or its vertices read by another array's name too; the box in two ranges; one that nothing reads)
+        m.mesh.arrays[1].layers.insert(m.mesh.arrays[1].layers.begin(), {rac::level::kKinds, 0});
+        for (std::size_t i = m.mesh.vertices.size() - 8; i < m.mesh.vertices.size(); ++i) m.mesh.vertices[i].layer = 1;
+        const auto halve = [&](std::uint32_t thing, std::uint16_t second) {
+            const std::uint32_t at = m.meshes[thing].part[0].first, first = static_cast<std::uint32_t>(m.mesh.ranges.size());
+            rac::scene::Range a = m.mesh.ranges[at], b = a;
+            a.index_count = 18, b.first_index += 18, b.index_count = 18, b.texture = second;
+            m.mesh.ranges.push_back(a), m.mesh.ranges.push_back(b);
+            for (int d = 0; d < 3; ++d) m.meshes[thing].part[d] = {first, 2};
+        };
+        halve(1, 1);
+        if (array == 2) {
+            m.mesh.arrays.push_back({8, 8, {{rac::level::kKinds, 0}, {rac::level::kKinds, 0}, {rac::level::kTies, 0}}});
+            m.mesh.arrays[2].layers[1] = {rac::level::kTies, 0};
+            m.mesh.textures.push_back({2, 3});
+            halve(kUnseen, 2);
+        }
+        t.level = &level, t.forget = true;
+        const Picture before = t.run(above, 3, 0, true, "ranges");
+        Level merged;
+        *merged.model = m, merged.frame = level.frame;
+        const std::size_t vertices = m.mesh.vertices.size();
+        const rac2::native::Merged n = rac2::native::merge_solid(*merged.model);
+        t.level = &merged;
+        const Picture after = t.run(above, 3, 0, true, "ranges_merged");
+        t.level = nullptr, t.forget = false;
+        std::printf("[sun_look] %zu ranges in %zu, %zu textures of %zu, %zu vertices of %zu\n", n.before, n.after, n.layers_after, n.layers_before, merged.model->mesh.vertices.size(), vertices);
+        check(n.before == (array == 1 ? 4u : 5u) && n.after == (array == 1 ? 3u : 4u) && n.layers_after == array, "a solid thing is one range, and what nothing reads is left out");
+        check(before.px == after.px && before.px != off.px, "and the shadows are the same");
     }
     v.weight = 0;
     check(t.run(above, 3, 3, true, "no_sun").px == off.px, "no sun: the picture as it was");
