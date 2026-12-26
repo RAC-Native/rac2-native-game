@@ -36,13 +36,17 @@ casters, the passes on its device.
   and grates cast their shape.
 - A map's solid draws read no texture: the solid ranges of each mesh are one (`merge_solid`), whatever their textures, and only the textures
   of what is cut out go to the GPU a second time. The things of one class and detail are one draw with instances, the ground's chunks one each.
-- What is left out before drawing a map (`keep_casters`): what has its shadow all outside the view, what is under four of the map's texels, and
+- What is left out before drawing a map (`keep_casters`): what the game hides one by one (a tie's or a shrub's own flag, which the
+  level's scripts set: groups of Maktar's ties are switched that way, the arena's outer shell among them, all over its floor), what has its shadow all outside the view, what is under four of the map's texels, and
   a tie wider than all the shadows reach (level 5's sky is one, round everything).
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
   level casting, `render_frame` sends the mark alone (`mrp::kForgetWorld`) after the world's passes: what was drawn until then is
   forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
   the frame's draws cast, as before. The MRP's clip space holds the world (a point's depth is a scale over its distance), so the same vertex shaders run
   as they are and one matrix takes their position to the sun's map (`shaders/mrp_cast.glsl`). A cutout texture casts its shape.
+- A point is read back from the depth by the frame's near plane (`mrp::depth_scale`): the MRP's depth is 0.125 / w, and the GS's w is a
+  distance over the near plane, 32 1024ths in the games' code, so 32 a unit. The engine's own number (`GsLookView::depth`) is 16 a unit. With
+  that every point was twice as far as it is, under its own floor, and in the shadow of the floor's frame (issue 109).
 - Three maps of 1024 (Low), 2048 (Medium) or 3072 (High) texels a side. The near one is drawn every frame, the
   middle one every second, the farthest every fourth (`VkLook::turn_of`): one left out is read by the box it was drawn for, up to three
   frames old, so what moves far away has a shadow that follows in steps. All three after a cut; one alone, before its turn, when the view
@@ -76,6 +80,7 @@ In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
 
 `tests/render/run_sun_look.sh <rac-engine checkout> [<folder>]`: a plane, a box above it and a sky on a headless Vulkan device, no game
 needed. The shadow and its edges where the sun puts them, the rays round the sun, the same picture with both off with and without the
-marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart), what is out of the picture
+marker, and with no sun. Then a level made up: it casts what the game's draws of the same things cast (0 pixels apart; with the depth read at
+another scale the two part), what is out of the picture
 casts too, a shadow follows what moves, and a cut's first frame is whole. Of the things that do not cast, one of each kind, and beside them
 a grate that does. What is far casts lightly, and a map's list keeps only what tells.

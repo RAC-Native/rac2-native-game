@@ -72,6 +72,7 @@ void zones() {
 
 constexpr int kW = 512, kH = 448;
 constexpr float kTanX = 1.0f, kTanY = 0.875f;
+constexpr float kNear = 32.0f / 1024.0f;  // the games' near plane, units: their w is a distance over it
 struct V3 {
     float x, y, z;
 };
@@ -89,6 +90,7 @@ struct Game final : core::Hooks {
         out = view;
         rac2::mrp::half_pixel(out.ahead, out.right, out.down, kTanX, kTanY, static_cast<float>(kH));
         rac2::native::world_cast_frame(id);
+        rac2::mrp::g_look_near = kNear;
         return true;
     }
 } g_game;
@@ -127,8 +129,8 @@ gs::Primitive quad(const Camera& c, V3 a, V3 u, V3 v, int n, std::uint8_t grey) 
                 const V3 at = c.at({a.x + s * u.x + t * v.x, a.y + s * u.y + t * v.y, a.z + s * u.z + t * v.z});
                 gs::Vertex o;
                 o.x = at.x, o.y = at.y;
-                o.q = 1.0f / (16.0f * at.z);  // (the MRP's: a sixteenth of the world's unit)
-                o.z = static_cast<std::uint32_t>(16777216.0 / (16.0 * at.z) - 480.0);
+                o.q = kNear / at.z;  // (the GS's 1 / w)
+                o.z = static_cast<std::uint32_t>(16777216.0 * kNear / at.z - 480.0);
                 o.r = o.g = o.b = grey, o.a = 0x80;
                 p.v.push_back(o);
             }
@@ -441,6 +443,12 @@ int main(int argc, char** argv) {
             check(std::any_of(list.items.begin(), list.items.end(), [&](const rac::scene::Item& it) { return it.instance == i; }) == things[i].left,
                   (std::string(things[i].what) + (things[i].left ? " is drawn in the far map" : " is not")).c_str());
         check(list.groups.size() == 2 && list.groups[0].count == 2 && list.groups[1].first == 2 && list.groups[1].count == 1, "and the groups follow");
+        // (one the game has hidden, on its record: no zone's groups)
+        all[0].zone_groups = 0;
+        list.items = {{0, 0.0f, 1.0f}, {1, 0.0f, 1.0f}};
+        list.groups = {{0, rac::scene::Part::Detail0, false, 0, 2}};
+        rac2::native::keep_casters(list, all, v, fit.at[2]);
+        check(list.items.size() == 1 && list.items[0].instance == 1, "a thing the game has hidden is not drawn in the maps");
     }
     // what of the level casts, by how its texture and its colours are
     {
@@ -500,6 +508,29 @@ int main(int argc, char** argv) {
         check(n.before == (array == 1 ? 4u : 5u) && n.after == (array == 1 ? 3u : 4u) && n.layers_after == array, "a solid thing is one range, and what nothing reads is left out");
         check(before.px == after.px && before.px != off.px, "and the shadows are the same");
     }
+    // other windows and Render Resolutions: the shadow in its place, the level's where the draws' is
+    struct Size {
+        int w, h;
+        float scale;
+    };
+    for (const Size& z : {Size{1280, 960, 1.5f}, Size{1280, 960, 1.0f}, Size{1920, 1080, 1.0f}, Size{1720, 720, 0.75f}, Size{1267, 977, 1.5f}}) {
+        r->set_output_size(z.w, z.h), r->set_render_scale(z.scale);
+        t.frames = 20;  // (a new size is taken after a while)
+        t.level = nullptr, t.forget = false;
+        const Picture none = t.run(above, 0, 0, true, "size_off"), drawn = t.run(above, 3, 0, true, "size_drawn");
+        Level level;
+        level.frame.classes[kUnseen].hidden = true;
+        t.level = &level, t.forget = true;
+        const Picture own = t.run(above, 3, 0, true, "size_level");
+        t.level = nullptr, t.forget = false;
+        const std::size_t n = apart(drawn, own);
+        std::printf("[sun_look] %d x %d at %.2f: a picture of %d x %d, in the shadow %d of %d, %zu pixels of %zu differ\n", z.w, z.h, static_cast<double>(z.scale), own.w, own.h,
+                    own.at(shade.x, shade.y), none.at(shade.x, shade.y), n, own.px.size() / 3);
+        check(own.at(shade.x, shade.y) < none.at(shade.x, shade.y) * 3 / 4 && own.at(lit.x, lit.y) >= none.at(lit.x, lit.y) - 1, "the shadow is in its place");
+        check(n < own.px.size() / 3 / 500, "the level's too");
+    }
+    r->set_output_size(kW, kH), r->set_render_scale(1.0f);
+    t.frames = 20, t.run(above, 0, 0, true, "size_back"), t.frames = 5;
     v.weight = 0;
     check(t.run(above, 3, 3, true, "no_sun").px == off.px, "no sun: the picture as it was");
     v.weight = 1;

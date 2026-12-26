@@ -17,6 +17,7 @@ inline constexpr uint32_t kForgetWorld = kSunMark;
 struct SunFrame {
     uint32_t id = 0;
     float right[3], down[3], ahead[3], eye[3];            // the view's axes in the world and its eye
+    float near_z;                                         // its near plane, units: the GS's w is a distance over it
     float fog_near, fog_far, clear_near, clear_far;       // what the fog leaves of a colour (0 .. 1) at two distances
     float to[3], weight;                                  // toward the sun; its strength where the hero is, 0 .. 1
     float key[3], away;                                   // its colour, and how much of it the faces turned away get
@@ -31,6 +32,11 @@ bool sun_look_on();                            // that, or RAC2_SUN_SHADOWS / RA
 inline void half_pixel(float (&ahead)[3], const float (&right)[3], const float (&down)[3], float tan_x, float tan_y, float rows) {
     for (int i = 0; i < 3; ++i) ahead[i] -= right[i] * (tan_x / 512.0f) + down[i] * (tan_y / rows);
 }
+
+// What the 3D's depth is times a point's distance, for a frame with that near plane: the MRP's depth is an eighth of 1 / w (the engine's
+// kMrpDepth). The engine's own number for it (GsLookView::depth) is a w of 16 a unit; the games' near plane, 32 1024ths, makes it 32
+inline float depth_scale(float near_z) { return 0.125f * near_z; }
+inline float g_look_near = 32.0f / 1024.0f;  // the near plane of the frame whose look is drawn (the drawing's thread: look_view)
 
 void sun_frame_put(const SunFrame& f);
 bool sun_frame(uint32_t id, SunFrame& out);  // false: too old, or never made
