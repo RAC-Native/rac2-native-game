@@ -178,6 +178,8 @@ void moby_pass_start(Ctx& c) {
     fr.leave(0x10);
 }
 
+bool g_moby_no_shadows = false;
+
 // The textures' chain, the joints, then the shadows when a moby asked for them.
 // orig: L1:0x00307b20 (L22 0x3172c0, front 0x2a0380)
 void moby_pass_end(Ctx& c) {
@@ -189,7 +191,14 @@ void moby_pass_end(Ctx& c) {
     f.call(0x18, t.f.moby_joints);
     const uint32_t on = rd<uint32_t>(t.g.moby_shadows_on);
     f.set(2, on);
-    if (on != 0) f.call(0x30, t.f.moby_shadows);
+    if (on != 0) {
+        // (host: the sun's shadows in their place: the pass as with none to draw. It is still called: it closes the chain's word between
+        // the mobys drawn before the shadows and those drawn after)
+        const uint32_t count = rd<uint32_t>(t.g.moby_shadow_count);
+        if (g_moby_no_shadows) wr<uint32_t>(t.g.moby_shadow_count, 0);
+        f.call(0x30, t.f.moby_shadows);
+        if (g_moby_no_shadows) wr<uint32_t>(t.g.moby_shadow_count, count);
+    }
     room_leave(t.g);  // (host)
     fr.leave(0x10);
 }

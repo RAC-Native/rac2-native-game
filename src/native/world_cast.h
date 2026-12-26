@@ -13,6 +13,7 @@ struct ImageTable;
 
 #if RAC2_HAS_NATIVE_DRAW
 #include <rac/facade/gpu_device.h>
+#include <rac/level/gc_mobys.h>
 #include <rac/level/world_frames.h>
 #include <rac/look/cascades.h>
 
@@ -31,7 +32,7 @@ namespace rac2::native {
 // the world the game draws need not cast (the mark kForgetWorld)
 // (`shines` false: no sun where the hero is, so no shadows this frame. Another level is loaded all the same, not when he walks out; nothing else is read)
 bool world_cast_begin(const game::ImageTable& t, bool shines);
-void world_cast_put(uint32_t id);  // the frame, by its sun's number (without mrp::kSunMark)
+void world_cast_put(uint32_t id, uint32_t moby_list);  // the frame, by its sun's number (without mrp::kSunMark); the address of the game's list of mobys
 
 // ---- the drawing's ----
 void world_cast_frame(uint32_t id);  // (the core asks for that sun: the shadows that follow are its frame's)
@@ -44,6 +45,8 @@ rac::scene::CastView cast_view(const rac::look::Cascade& c);
 // more than it: the far maps serve two frames), one of less than four of the map's texels, and one wider than all the shadows reach (a sky
 // built round the level, which would hide the sun from all of it)
 void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::WorldInstance>& instances, const rac::scene::View& v, const rac::look::Cascade& c);
+// The same of the mobys' list
+void keep_casters(rac::scene::ObjectList& list, const std::vector<rac::scene::Object>& objects, const rac::scene::View& v, const rac::look::Cascade& c);
 
 class WorldCaster {
 public:
@@ -68,6 +71,10 @@ struct CastLevel {
     std::vector<rac::scene::WorldClass> classes;      // as the game has them that frame: their distances, what is hidden
     std::vector<rac::scene::WorldInstance> instances;
     rac::scene::Wind wind;
+    // The mobys that do not cast from the frame's own draws (moby_cast.h), and their poses
+    std::shared_ptr<const rac::level::MobyModels> moby_models;
+    std::vector<rac::scene::Object> mobys;
+    std::vector<rac::scene::Placement> joints;
 };
 void cast_level_put(CastLevel l);
 // Out of a model made for the maps alone, of what is cut out by its texture's alpha: what lets the light through or gives its own, and marks
@@ -88,7 +95,7 @@ bool world_cast_wanted();                               // some shadows were dra
 bool world_cast_ready(const rac::level::LevelModel* m);  // it is on the GPU
 #else
 inline bool world_cast_begin(const game::ImageTable&, bool) { return false; }
-inline void world_cast_put(uint32_t) {}
+inline void world_cast_put(uint32_t, uint32_t) {}
 inline void world_cast_frame(uint32_t) {}
 #endif
 

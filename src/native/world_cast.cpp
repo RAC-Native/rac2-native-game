@@ -229,40 +229,66 @@ rac::scene::CastView cast_view(const rac::look::Cascade& c) {
     return v;
 }
 
-void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::WorldInstance>& instances, const rac::scene::View& v, const rac::look::Cascade& c) {
-    using rac::scene::Vec3;
-    const auto dot = [](const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
-    const Vec3 to_sun = cast_view(c).to_sun;
+namespace {
+// Whether a thing can be told in a cascade's map, by its sphere (keep_casters)
+class Tells {
+public:
+    Tells(const rac::scene::View& v, const rac::look::Cascade& c)
+        : eye_(v.eye), more_(0.1f * c.side), least_(4.0f * 2.0f * c.side / static_cast<float>(std::max(c.texels, 1))), most_(rac::look::kCascadeSplits[rac::look::kCascades - 1]) {
+        const Vec3 to_sun = cast_view(c).to_sun;
+        const auto plane = [&](const Vec3& side, float across, float ahead) {
+            Vec3 n{side.x * across + v.forward.x * ahead, side.y * across + v.forward.y * ahead, side.z * across + v.forward.z * ahead};
+            const float l = std::sqrt(dot(n, n));
+            n = {n.x / l, n.y / l, n.z / l};
+            return Plane{n, dot(n, to_sun) >= 0.0f};
+        };
+        planes_ = {plane(v.right, 1, v.tan_x), plane(v.right, -1, v.tan_x), plane(v.up, 1, v.tan_y), plane(v.up, -1, v.tan_y), plane(v.right, 0, 1)};
+    }
+    bool operator()(const rac::scene::Sphere& s) const {
+        if (s.radius < 0.5f * least_ || s.radius > most_) return false;
+        const Vec3 at{s.centre.x - eye_.x, s.centre.y - eye_.y, s.centre.z - eye_.z};
+        return std::none_of(planes_.begin(), planes_.end(), [&](const Plane& p) { return p.follows && dot(p.in, at) < -s.radius - more_; });
+    }
+
+private:
+    using Vec3 = rac::scene::Vec3;
     struct Plane {
         Vec3 in;       // toward the view's inside, unit; all go through the eye
         bool follows;  // a shadow comes no nearer to the inside the farther it falls
     };
-    std::array<Plane, 5> planes;
-    const auto plane = [&](const Vec3& side, float across, float ahead) {
-        Vec3 n{side.x * across + v.forward.x * ahead, side.y * across + v.forward.y * ahead, side.z * across + v.forward.z * ahead};
-        const float l = std::sqrt(dot(n, n));
-        n = {n.x / l, n.y / l, n.z / l};
-        return Plane{n, dot(n, to_sun) >= 0.0f};
-    };
-    planes = {plane(v.right, 1, v.tan_x), plane(v.right, -1, v.tan_x), plane(v.up, 1, v.tan_y), plane(v.up, -1, v.tan_y), plane(v.right, 0, 1)};
-    const float more = 0.1f * c.side, least = 4.0f * 2.0f * c.side / static_cast<float>(std::max(c.texels, 1)), most = rac::look::kCascadeSplits[rac::look::kCascades - 1];
-    const auto tells = [&](const rac::scene::WorldInstance& in) {
-        const rac::scene::Sphere& s = in.bounds;
-        if (in.zone_groups == 0) return false;  // (the game does not draw it, wherever the view is: cull_casters lets it cast)
-        if (s.radius < 0.5f * least || s.radius > most) return false;
-        const Vec3 at{s.centre.x - v.eye.x, s.centre.y - v.eye.y, s.centre.z - v.eye.z};
-        return std::none_of(planes.begin(), planes.end(), [&](const Plane& p) { return p.follows && dot(p.in, at) < -s.radius - more; });
-    };
+    static float dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+    Vec3 eye_;
+    float more_, least_, most_;
+    std::array<Plane, 5> planes_;
+};
+
+// A list with only the items that `keep` takes, its groups after them. How many
+template <class List, class Keep>
+uint32_t keep_items(List& list, Keep keep) {
     uint32_t kept = 0;
-    for (rac::scene::Group& g : list.groups) {
+    for (auto& g : list.groups) {
         const uint32_t first = kept;
         for (uint32_t i = g.first; i < g.first + g.count; ++i)
-            if (tells(instances[list.items[i].instance])) list.items[kept++] = list.items[i];
+            if (keep(list.items[i])) list.items[kept++] = list.items[i];
         g.first = first, g.count = kept - first;
     }
     list.items.resize(kept);
-    std::erase_if(list.groups, [](const rac::scene::Group& g) { return g.count == 0; });
-    list.visible = kept;
+    std::erase_if(list.groups, [](const auto& g) { return g.count == 0; });
+    return kept;
+}
+}  // namespace
+
+void keep_casters(rac::scene::DrawList& list, const std::vector<rac::scene::WorldInstance>& instances, const rac::scene::View& v, const rac::look::Cascade& c) {
+    const Tells tells(v, c);
+    list.visible = keep_items(list, [&](const rac::scene::Item& i) {
+        const rac::scene::WorldInstance& in = instances[i.instance];
+        return in.zone_groups != 0 && tells(in.bounds);  // (none: the game does not draw it, wherever the view is; cull_casters lets it cast)
+    });
+}
+
+void keep_casters(rac::scene::ObjectList& list, const std::vector<rac::scene::Object>& objects, const rac::scene::View& v, const rac::look::Cascade& c) {
+    const Tells tells(v, c);
+    keep_items(list, [&](uint32_t i) { return tells(objects[i].bounds); });
 }
 
 struct WorldCaster::Impl {
@@ -273,10 +299,14 @@ struct WorldCaster::Impl {
     std::shared_ptr<const rac::level::LevelModel> loaded;
     std::vector<rac::scene::Moved> owed;  // (moved in a frame drawn in a slot that already had one: the next slot's)
     rac::scene::DrawList list;
+    std::unique_ptr<rac::level::MobyDrawer> moby_drawer;  // (goes before the device)
+    std::vector<rac::scene::Object> mobys;  // what the slot's buffers hold
+    std::vector<rac::scene::Placement> joints;
+    rac::scene::ObjectList moby_list;
     // What the maps cost, over some frames (RAC2_SUN_STATS)
     struct Cost {
         std::uint32_t times = 0;
-        std::uint64_t things = 0, draws = 0, triangles = 0, own_draws = 0, own_triangles = 0;
+        std::uint64_t things = 0, mobys = 0, draws = 0, triangles = 0, own_draws = 0, own_triangles = 0;
     };
     std::array<Cost, rac::look::kCascades> costs;
     unsigned frames = 0;
@@ -295,6 +325,8 @@ WorldCaster::WorldCaster(std::unique_ptr<rac::gpu::Device> device) : p_(std::mak
     }
     i.device = std::move(device);
     i.drawer = std::make_unique<rac::level::LevelDrawer>(*i.device, scene_first(), rac::gs_gpu::kGsSlots);
+    const rac::scene::SceneShaders ids = rac::scene::scene_shader_ids(scene_first());
+    i.moby_drawer = std::make_unique<rac::level::MobyDrawer>(*i.device, ids.world, ids.object, rac::gs_gpu::kGsSlots);
 }
 WorldCaster::~WorldCaster() {
     g_wanted = false, g_ready = nullptr;
@@ -318,8 +350,8 @@ bool WorldCaster::begin(const void* cmd, int slot, bool fresh) {
         for (std::size_t k = 0; k < i.costs.size(); ++k) {
             const Impl::Cost& c = i.costs[k];
             const std::uint64_t n = std::max(c.times, 1u);
-            std::fprintf(stderr, "[sun] map %zu, drawn in %u of %u frames, each time: the level %llu things, %llu draws, %llu triangles; the game %llu draws, %llu triangles\n", k, c.times, every,
-                         static_cast<unsigned long long>(c.things / n), static_cast<unsigned long long>(c.draws / n), static_cast<unsigned long long>(c.triangles / n),
+            std::fprintf(stderr, "[sun] map %zu, drawn in %u of %u frames, each time: the level %llu things and %llu mobys out of the view, %llu draws, %llu triangles; the game %llu draws, %llu triangles\n", k, c.times, every,
+                         static_cast<unsigned long long>(c.things / n), static_cast<unsigned long long>(c.mobys / n), static_cast<unsigned long long>(c.draws / n), static_cast<unsigned long long>(c.triangles / n),
                          static_cast<unsigned long long>(c.own_draws / n), static_cast<unsigned long long>(c.own_triangles / n));
         }
         i.costs = {}, i.frames = 1;
@@ -349,6 +381,13 @@ bool WorldCaster::begin(const void* cmd, int slot, bool fresh) {
     std::string error;
     i.device->begin_external(cmd, slot, true);
     const bool good = i.drawer->begin_frame(slot, model, {}, i.level.wind, error, i.owed);
+    i.mobys.clear(), i.joints.clear();
+    if (good && i.level.moby_models != nullptr && !i.level.mobys.empty()) {
+        std::string why;
+        i.mobys.swap(i.level.mobys), i.joints.swap(i.level.joints);
+        if (!i.moby_drawer->begin_frame(slot, i.level.moby_models, i.mobys, i.joints, why)) i.mobys.clear();
+        if (!why.empty()) std::fprintf(stderr, "[sun] the mobys out of the view do not cast: %s\n", why.c_str());
+    }
     i.device->end_external();
     i.owed.clear();
     if (!good) {
@@ -373,8 +412,18 @@ void WorldCaster::draw(const void* cmd, int slot, std::uint32_t depth, const rac
     if (i.device->join_rendering(0, depth, 0)) {
         const auto before = i.drawer->stats();
         i.drawer->renderer().cast(map, i.now->frame.view, i.list, rac::scene::scene_shader_ids(scene_first()).cast);
-        i.device->leave_rendering();
         Impl::Cost& cost = i.costs[static_cast<std::size_t>(number)];
+        if (!i.mobys.empty()) {
+            const auto& view = i.now->frame.view;
+            rac::scene::cull_casters(i.mobys, view, map, i.moby_list);
+            keep_casters(i.moby_list, i.mobys, view, c);
+            auto& renderer = i.moby_drawer->renderer();
+            const auto was = renderer.stats();
+            renderer.cast(map, view, i.moby_list, rac::scene::scene_shader_ids(scene_first()).cast);
+            cost.draws += renderer.stats().draws - was.draws, cost.triangles += renderer.stats().triangles - was.triangles;
+            cost.mobys += i.moby_list.items.size();
+        }
+        i.device->leave_rendering();
         cost.draws += i.drawer->stats().draws - before.draws, cost.triangles += i.drawer->stats().triangles - before.triangles;
         cost.things += i.list.visible;
     }

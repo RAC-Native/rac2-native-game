@@ -128,7 +128,7 @@ GLOBALS = {
     0x001ACA70: "moby_chain_tmpl", # (moby_draw_loop) the chain templates, 0x70 bytes (rac1 0x160870)
     0x001AC740: "moby_vu1_setup",  # (moby_draw_loop) the VU1 set-up the chain's head refers to (rac1 0x1c2480)
     0x001FBBE0: "moby_end_word",   # (moby_draw_loop) read at the loop's end
-    0x001B257C: "moby_last",       # (moby_draw_loop) written at the loop's end
+    0x001B257C: "moby_shadow_count", # (moby_draw_loop) the deferred mobys whose shadow is seen (rac1 0x15fffc)
     0x001DEF00: "skin_regs",       # (moby_skin_all) where it keeps s0 .. s8, gp, sp, ra (the skinning uses them all)
     0x0025F410: "joint_masks",     # (moby_joints) 0x800 bytes to the scratchpad's 0x3800 (rac1 0x166080)
     0x001B2580: "moby_shadows_on", # (moby_pass_start clears it; moby_pass_end draws the shadows when set) (rac1 0x160000)
