@@ -129,6 +129,11 @@ game's own clock 76 to 81 and 33 before, 46 to 49 and 12 to 16 after). Not in it
 it (half a frame on average), the game's own frames after the one that read the pad, the pad's way to the host, and what the
 display or a compositor adds after the driver says the picture is shown.
 
+On a Windows laptop (2026-12-26: a 60 Hz panel driven by the Intel GPU, the game on the RTX 3050 Ti, Vulkan, in a window, level 1),
+medians: from the input read to its picture shown 133 ms before and 50 after, from the present 83 (five refreshes: the driver
+and the compositor hold more than the swapchain's images) and 16. 60 presents a second in both. After the load the limit was 2
+for the first half minute (67 ms), then 1.
+
 ## Measuring it
 
 - **The `[display]` line** (stderr, always): from 2 s to 22 s after the start and after each change of V-Sync or the
