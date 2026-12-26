@@ -93,6 +93,24 @@ void wind_put(uint32_t id) {
     w.next = (w.next + 1) % w.by.size();
 }
 
+// The same for the projection's Z
+static std::mutex g_z_mutex;
+static std::array<std::pair<uint32_t, SceneZ>, rac::level::WorldFrames::kMost * 2> g_z{};
+static size_t g_z_next = 0;
+
+void scene_z_put(uint32_t id, const SceneZ& z) {
+    std::scoped_lock lock(g_z_mutex);
+    g_z[g_z_next] = {id, z};
+    g_z_next = (g_z_next + 1) % g_z.size();
+}
+
+bool scene_z(uint32_t id, double& at_far, double& per_q) {
+    std::scoped_lock lock(g_z_mutex);
+    for (const auto& [i, z] : g_z)
+        if (i == id && z.per_q > 0) return at_far = z.at_far, per_q = z.per_q, true;
+    return false;
+}
+
 rac::level::WorldFrames& world_frames() {
     static rac::level::WorldFrames f;
     return f;

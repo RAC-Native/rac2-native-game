@@ -41,6 +41,7 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
 #if RAC2_HAS_NATIVE_DRAW
     void scene_prepare(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_prepare(id, t); }
     void scene_draw(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_draw(id, t); }
+    bool scene_z(std::uint32_t id, double& at_far, double& per_q) override { return native::scene_z(id, at_far, per_q); }
 #endif
     bool look_view(std::uint32_t id, rac::gs_gpu::LookView& out) override {
         static_assert(mrp::kSunMark == rac::gs_gpu::kLookMark);

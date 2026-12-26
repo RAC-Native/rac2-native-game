@@ -57,6 +57,7 @@ struct Drawn {
     std::string image;
     rac::level::GcTables tables;
     rac::level::GcLevel level;
+    SceneZ z;
     bool tried = false, good = false;  // (the level loaded; false: it is the game's to draw)
     unsigned again = 0;                // (its ground is none of the disc's, half read perhaps: the frames before it is tried again)
     unsigned kinds = 0;                // this frame's (Kinds, world_adapter.h)
@@ -322,6 +323,14 @@ void world_begin(const game::ImageTable& t, unsigned passes) {
 
 bool world_engines(unsigned kind) { return (drawn().kinds & kind) != 0; }
 
+// The GS's Z over 1 / w in the projection's block: its Z and w columns (+0xe8, +0xec), its last row's Z (+0xf8), what the programs divide
+// by w (+0x60) and what they add (+0x58); half a unit less, as they cut the fraction off. The ground's own vertices give the same
+static SceneZ z_of(uint32_t projection) {
+    const double w = f32(projection + 0xec), over = f32(projection + 0x60);
+    if (w == 0) return {};
+    return {f32(projection + 0x58) + f32(projection + 0xe8) / w * over - 0.5, f32(projection + 0xf8)};
+}
+
 uint32_t tie_draw(const game::ImageTable& t) {
     Drawn& d = drawn();
     if (d.kinds == 0) return 0;
@@ -338,6 +347,7 @@ uint32_t tie_draw(const game::ImageTable& t) {
     const uint32_t m = t.g.camera + 0x80;
     const float w = std::sqrt(f32(m + 0x0c) * f32(m + 0x0c) + f32(m + 0x1c) * f32(m + 0x1c) + f32(m + 0x2c) * f32(m + 0x2c));
     d.frame.view.near_z = w > 0.0f ? 1.0f / (1024.0f * w) : 1.0f;
+    scene_z_put(d.frame.id, d.z = z_of(t.g.projection));
     d.begun = g_tie_draw = true;
     return d.frame.id;
 }
@@ -389,8 +399,8 @@ void tie_draw_end() {
     if (tell) {
         std::array<uint32_t, 3> n{};
         for (const rac::scene::Group& g : d.frame.list.groups) n[static_cast<size_t>(d.level.classes[g.cls].kind)] += g.count;
-        std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded\n",
-                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size());
+        std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded; Z = %.1f + %.6g q\n",
+                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size(), d.z.at_far, d.z.per_q);
     }
     wind_put(d.frame.id);
     world_frames().put(std::move(d.frame), d.level);

@@ -22,6 +22,12 @@ std::vector<rac::gpu::ShaderBlob> scene_shaders();
 rac::gpu::ShaderId scene_first();  // (the first one's)
 void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t);
 void scene_draw(uint32_t id, const rac::gs_gpu::SceneTarget& t);
+// The GS's Z at w in the projection of the game's frame `id`, at_far + per_q / w (rac::gs_gpu::Hooks::scene_z): the game's side puts it
+struct SceneZ {
+    double at_far = 0, per_q = 0;
+};
+void scene_z_put(uint32_t id, const SceneZ& z);
+bool scene_z(uint32_t id, double& at_far, double& per_q);
 // A GS device with commands of its own (rac2's Vulkan one), which the engine's device joins to draw the scene; the facade's is the
 // engine's already and has none
 struct SceneHost {

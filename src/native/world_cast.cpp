@@ -144,7 +144,7 @@ Merged merge_solid(rac::level::LevelModel& m) {
                 Range solid;
                 solid.first_index = static_cast<uint32_t>(indices.size());
                 for (const Range& r : old)
-                    if (r.surface == Surface::Opaque) put(r), solid.texture = r.texture, ++done.before;
+                    if (r.surface == Surface::Opaque || r.surface == Surface::Add) put(r), solid.texture = r.texture, ++done.before;
                 solid.index_count = static_cast<uint32_t>(indices.size()) - solid.first_index;
                 if (solid.index_count != 0) ranges.push_back(solid);
                 for (const Range& r : old) {
