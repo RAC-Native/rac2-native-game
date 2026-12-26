@@ -869,6 +869,22 @@ _RINGS = (
 )
 
 
+# With Quick Select pause on the game waits a few frames, Triangle held, before it opens the quick select (0x2f19c0 in level 1); let go
+# before, it drops the press at this pattern's `sw zero` (+0x34). Tap Triangle (src/game/hero/weapon_step.cpp) counts it as its tap
+_RING_WAIT = (0x14400008, 0x3C030014, 0x8C628320, 0x30420010, 0x10400008, 0x8F82A3C0, 0x24420001, 0x10000006,
+              0xAF82A3C0, 0x8C628320, 0x30420010, 0x14400003, 0xDFBF0000, 0xAF80A3C0, 0xDFBF0000)
+
+
+def _ring_wait(image, seg_words, log):
+    mask = [_vendor_mask(w) for w in _RING_WAIT]
+    at = [seg.addr + k * 4 for seg, words in seg_words for k in range(len(words) - len(_RING_WAIT))
+          if all(words[k + j] & m == w & m for j, (w, m) in enumerate(zip(_RING_WAIT, mask)))]
+    if len(at) != 1:
+        raise SystemExit("fixes: the quick select's wait: %d places in %s" % (len(at), image.name))
+    image.hooks[at[0] + 0x34] = "rc::rings_let_go();"
+    log("the quick select's wait dropped at %08x" % (at[0] + 0x34))
+
+
 def _rings(image, seg_words, log):
     at, words_at = {}, {}
     for seg, words in seg_words:
@@ -901,6 +917,7 @@ def _rings(image, seg_words, log):
     # Both front ends have a separate, unused copy of the inventory UI.
     if image.name.startswith("level"):
         _save_fields(image, seg_words)
+        _ring_wait(image, seg_words, log)
         _weapon_pages(image, words_at["the page"], at["the page"], fns)
 
 

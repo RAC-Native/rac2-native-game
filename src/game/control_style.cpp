@@ -54,18 +54,21 @@ constexpr uint32_t PLANET_CENTRE = 0x00189ed0;  // the small planet he is on
 constexpr uint32_t HERO_UP = 0x00189e40;        // his own up (the frame 0x189e20's third row)
 constexpr uint32_t HERO_GROUND = 0x0018c0e3;    // (byte, 0x2c8b80) 0 the world's up, 1 a magnet surface, 2 a small planet: his own
 constexpr uint32_t PAD_HELD = 0x00138320;       // the buttons held; bit 2 L1, the game's first-person aim
+// Where a state that takes him along goes (0x2b7a98, his own states' updates): set by the state's first frames to the stick's heading, else
+// to a moby's near him, and kept to its end
+constexpr uint32_t WAY_DIRECTION = 0x0018a9e0, WAY_TARGET = 0x0018aa04, WAY_SET = 0x0018aa08, WAY_YAW = 0x0018aa0c;
 constexpr uint32_t HERO_NO_AIM = 0x0018c0dc;    // (byte) the throws do not follow the camera (0x3731a8)
 constexpr int kFixedCamera = 5, kFollowCamera = 0;                     // the camera types' ids
 
-// the items fired with Circle that have a direction: the ones with ammo (the items' records, level 1 0x26382e) and the
-// Sheepinator (16); not the wrench, the gadgets, the Visibomb Gun's own flight
+// the items fired with Circle that have a direction: the ones with ammo (the items' records, level 1 0x26382e), the
+// Sheepinator (16) and the Walloper (53); not the wrench, the gadgets, the Visibomb Gun's own flight
 constexpr uint64_t bits(std::initializer_list<int> l) {
     uint64_t b = 0;
     for (const int i : l) b |= uint64_t{1} << i;
     return b;
 }
-constexpr uint64_t kWeapons = bits({12, 14, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 37, 41, 42, 43, 44, 45});
-constexpr uint64_t kAuto = bits({18, 22, 28, 29, 30, 34, 44}), kHeavy = bits({23, 27, 42, 43, 45});
+constexpr uint64_t kWeapons = bits({12, 14, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 37, 41, 42, 43, 44, 45, 53});
+constexpr uint64_t kAuto = bits({18, 22, 28, 29, 30, 34, 44}), kHeavy = bits({23, 27, 42, 43, 45, 53});
 constexpr uint64_t kPlaced = bits({12, 32, 41});  // thrown where their own mark on the ground is: no reticle
 // The thrown ones (0x3731a8, their numbers as their updates give them): how far at most, the speed over the ground and the fall, a frame;
 // how high over his feet they leave (measured; 0: as high as the weapon is) and their size against the ground (0x3f02b8's sphere).
@@ -87,6 +90,9 @@ constexpr int kWrench = 10;
 constexpr int kMeleeGroup = 6;   // the hero's state group of the wrench's swings
 constexpr int kSwingWait = 20;   // frames the wrench is waited to swing once in his hand
 constexpr int kLavaGun = 29;
+constexpr int kWalloper = 53;    // (no shot: a punch, the hero's state 0x1f)
+constexpr int kPunch = 0x1f, kThrow = 0x22, kThrowMoving = 0x83;  // the hero's states of the Walloper and of the thrown ones
+constexpr float kPunchCone = 0.873f;  // (50 degrees: a target of the punch's own this near the aim keeps it)
 constexpr int kPulseRifle = 23;  // (in the first-person aim it zooms: it keeps the third person's shot, turned by us)
 // The Chopper's update (level 1 0x3afdb8) throws one disc at once when the first-person flag is on and its wait is over, and another
 // when the hero's third-person throw (state 131) reaches its frame: the aim never puts him in the game's first-person state, so both
@@ -284,13 +290,15 @@ Rows rows_of(float yaw, float pitch) {  // (in g_frame, out in the world)
 // The shots: the firing hand's frame turned onto the first thing the ray through the screen's centre meets (the weapons the first-person
 // flag does not serve read it; the others turn their own shot from it, at most 20 degrees), no auto-aim
 void write_shot(const Vec3& eye, const Rows& r, const Vec3& pivot) {
-    Vec3 hit;
-    const bool met = collide(eye, eye + r.fwd * kFar, 0, &hit);
-    const Vec3 target = rcl::aim_point(eye, r.fwd, kFar, met ? &hit : nullptr);
-    g_point = target;
-    g_point_met = met;
     const uint32_t w = lwu(WEAPON_MOBY);
     const Vec3 from = w != 0 ? vec(w + 0x10) : pivot;
+    // (from the weapon's depth on: what stands between the eye and him is not aimed at, the shot would come back past him)
+    const Vec3 start = eye + r.fwd * std::max(0.0f, dot(from - eye, r.fwd));
+    Vec3 hit;
+    const bool met = collide(start, start + r.fwd * kFar, 0, &hit);
+    const Vec3 target = rcl::aim_point(start, r.fwd, kFar, met ? &hit : nullptr, 0.0f);
+    g_point = target;
+    g_point_met = met;
     // (he stands against a wall, the gun in it: the aimed point is behind the gun, the shot goes the view's way, not back at him)
     const Vec3 dir = dot(target - from, r.fwd) < 0.2f ? r.fwd : rcl::shot_toward(from, target, 1.0f, r.fwd);
     Vec3 f, l, u;
@@ -347,6 +355,21 @@ void hero_toward(const Rows& r, float yaw) {
     put(TURN_FORWARD, r.fwd);
     swc1(TURN_YAW, yaw);
     sw(TURN_SPEED, 0);
+}
+
+// The Walloper's punch and the throws take him along: with the stick toward the camera they went there, his back to what is aimed at. Aimed,
+// they go the aim's way (R&C 1's: never toward the camera), a punch at what the game found near it.
+void way_to_aim(const Rows& r) {
+    const int st = lw(STATE);
+    if (st != kPunch && st != kThrow && st != kThrowMoving) return;
+    const Vec3 up = own_up() ? g_frame.z : Vec3{0, 0, 1}, flat = r.fwd - up * dot(r.fwd, up);
+    const float l = rcl::length(flat), yaw = std::atan2(r.fwd.y, r.fwd.x);
+    if (l < 1e-3f) return;
+    if (st == kPunch && lw(WAY_SET) == 0 && lwu(WAY_TARGET) != 0 && std::fabs(rcl::angle_add(lwc1(WAY_YAW), -yaw)) < kPunchCone) return;
+    sw(WAY_SET, 1);
+    sw(WAY_TARGET, 0);
+    swc1(WAY_YAW, yaw);
+    put(WAY_DIRECTION, flat * (1.0f / l));
 }
 
 // The weapon in hand's update (its class's, called by the hero's, 0x2b29a8, through the moby's +0x64), ours around the original. While
@@ -472,7 +495,7 @@ void weapon_update(rc::Ctx& c) {
         if (t.addr == addr && t.image == image) original = t.original;
     if (!g_on || moby != lwu(WEAPON_MOBY) || lw(FIRST_PERSON) != 0) return original(c);
     const int item = held_item(), before = reticles();
-    const bool flag = item != kPulseRifle;
+    const bool flag = item != kPulseRifle && item != kWalloper;
     if (flag) {
         sw(FIRST_PERSON, 1);
         sw(FIRST_PERSON_WAIT, chopper(item) ? 2 : 0);
@@ -739,6 +762,7 @@ void lock_view(const rcl::Settings& s) {
         put(camera_view().rows.r2.ee_addr(), r.up);
         if (f.active && f.strafe) {
             hero_toward(r, yaw);
+            way_to_aim(r);
             take_weapon();
             write_shot(eye, r, pivot);
         }
@@ -887,6 +911,7 @@ void control_style_view() {
         if (f.aiming) {
             hero_toward(r, f.yaw);
             if (is_weapon(held_item())) {  // (not the wrench's swing: its targets are the game's)
+                way_to_aim(r);
                 take_weapon();
                 write_shot(eye, r, pivot);
             }
