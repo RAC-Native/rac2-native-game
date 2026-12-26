@@ -41,6 +41,16 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   The world casts from the level itself, whether it is in the picture or not, so a shadow no longer comes and goes with what makes it
   as the camera turns. Characters and objects still cast only while they are drawn.
 
+## 0.2.2
+
+A build fix for recent compilers.
+
+- **The game builds with Clang 23** too (Arch Linux and other systems that already have it). The setup stopped in
+  `engine/src/rac/gs_gpu/gs_core.cpp` with "use of undeclared identifier 'LONG_MAX'" (rac-native-launcher #37): a header that
+  older compilers brought along by themselves is now named.
+- Nothing else changes: the same game. The engine is v0.1.30, which is v0.1.25 with that one line. If 0.2.1 already runs for
+  you, this version brings nothing new.
+
 ## 0.2.1
 
 A Windows fix.
