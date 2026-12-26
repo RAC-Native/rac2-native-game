@@ -10,7 +10,8 @@ A port in progress, for a console that already runs homebrew. It uses the public
 | The engine's platform (`rac::platform`), the game's runtime and the tests compiled for the PS5 | done |
 | `rac2-boot`, the game without a picture | compiled; **not yet run on a console** |
 | Picture (Vulkan, Mesa's RADV for the PS5), sound, controller | to do |
-| A title of its own (icon, `/data/homebrew`) and the movies (FFmpeg) | to do |
+| A title of its own (icon, `/data/homebrew`): the test app | compiled; **not yet run on a console** |
+| The movies (FFmpeg) | to do |
 
 ## Building
 
@@ -47,6 +48,24 @@ environment variable. Copy your disc image to the console by FTP first:
 ```
 
 The settings and the saves are in `/data/rac2-native` too (`RAC2_HOME=<dir>` to change it).
+
+## The test app
+
+The same tests and the game without a picture, in one app started from the home screen, with the results on the screen:
+
+```sh
+tools/ps5/title.sh     # Linux; build-ps5/app/PPSA99402/
+```
+
+Copy the folder `PPSA99402` to `/data/homebrew/` on the console (kstuff and ShadowMountPlus running), and your disc image into it
+as `rac2.iso` for the last test. An app sees its own folder (`/app0`), not the rest of `/data`. The output of the tests is in
+`data/results.txt` in the app's folder, or in the app's storage when the folder cannot be written; the run before it in
+`results.prev.txt`. A test that stopped the program is named on the last line. The app has the code made from your disc: do not
+share it.
+
+It is linked by the recipe of [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) (GPL-3.0-or-later, fetched, not copied here),
+which makes the fake-signed program homebrew loaders start: it runs only on a console that already runs homebrew.
+`tools/ps5/title/link.sh` refuses a program that names a function no module of an app gives.
 
 ## What differs from the other systems
 
