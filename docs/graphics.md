@@ -49,7 +49,7 @@ GPU and, on Linux, Video Driver.
 The resolution works as in the other games (the engine's docs/options-menu.md, "The resolution"): Window Size, or the monitor's own full
 screen; Aspect Ratio and Fit to Screen, how the picture fills it; Render Resolution, the 3D's pixels: Original (the PS2's 448 lines), or
 x0.50 to x2.00 of the picture's on the window, x1.00 at first. The row shows the pixels it gives: `x1.50 (2160x1620)`. The HUD and the
-text stay at the window's. settings.ini keeps the percent (`render_scale`, 0 for Original).
+text stay at the window's. The first window (Window Size Auto) is 85 % of the display's usable height, the same rule in every game. settings.ini keeps the percent (`render_scale`, 0 for Original).
 
 HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
 Fit Screen shows. One chosen on a wider screen stays until it is changed.
