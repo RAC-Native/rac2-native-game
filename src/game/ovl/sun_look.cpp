@@ -32,6 +32,7 @@ rac::look::Sun hero_sun(const ImageTable& t) {
 }
 
 rac::look::SunEase g_ease;
+uint32_t g_last = 0;  // the last sun's number
 }  // namespace
 
 bool sun_look_step(const ImageTable& t) {
@@ -48,13 +49,17 @@ bool sun_look_step(const ImageTable& t) {
     return shines;
 }
 
+bool sun_shadows_drawn() {
+    const uint32_t drawn = mrp::g_look_shadowed.load(std::memory_order_relaxed);
+    return drawn != 0 && g_last - drawn <= 8;  // (the drawing is up to a few frames behind)
+}
+
 uint32_t sun_look_frame(const ImageTable& t) {
-    static uint32_t last = 0;
     const rac::look::SunEase& ease = g_ease;
 
     mrp::SunFrame f;
-    last = last + 1 >= mrp::kSunMark ? 1 : last + 1;
-    f.id = last;
+    g_last = g_last + 1 >= mrp::kSunMark ? 1 : g_last + 1;
+    f.id = g_last;
     const uint32_t cam = t.g.camera, fog = t.g.fog_params;
     for (uint32_t i = 0; i < 3; ++i) {  // (+0x00, +0x10, +0x20: the world's axes in the view)
         f.right[i] = f32(cam + 0x10 * i), f.down[i] = f32(cam + 0x10 * i + 4), f.ahead[i] = f32(cam + 0x10 * i + 8);
@@ -70,8 +75,8 @@ uint32_t sun_look_frame(const ImageTable& t) {
     std::copy(ease.key, ease.key + 3, f.key);
     f.away = ease.key[3];
     mrp::sun_frame_put(f);
-    native::world_cast_put(last);
-    return mrp::kSunMark | last;
+    native::world_cast_put(g_last, t.g.moby_list);
+    return mrp::kSunMark | g_last;
 }
 
 }  // namespace rac2::game

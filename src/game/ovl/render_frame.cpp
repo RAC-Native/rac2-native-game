@@ -272,8 +272,10 @@ void render_frame(Ctx& c) {
     if (rd<uint32_t>(g.screen_effects) != 0) fr.call(0x154, f.screen_effects_list, static_cast<int32_t>(g.screen_effects));
     if (rd<uint32_t>(g.list_de80_n) != 0) draw_list_block(fr, 0x16c, f.draw_list_de80);
     if ((fr.flags() & 0x10) != 0) {
+        g_moby_no_shadows = shines && sun_shadows_drawn();  // (host: the sun's are in their place)
         if (rd<int32_t>(g.game_mode) == 2) fr.call(0x1b4, f.moby_pass_mode2);
         else fr.call(0x1c4, f.moby_pass);
+        g_moby_no_shadows = false;
     }
     fr.call(0x1cc, f.packet_mark, 0x02080000);
     // (host: the solid 3D is all drawn, the sun's shadows and rays go here -- only with one of them on: docs/mrp-sun.md)

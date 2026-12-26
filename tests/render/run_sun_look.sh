@@ -46,9 +46,9 @@ C="${CXX:-g++} -std=c++20 -O1 -ffp-contract=off -Wall -Wextra -Wno-missing-field
 [ "$(uname -m)" != x86_64 ] || C="$C -msse4.1"
 C="$C ${VULKAN_HEADERS:+-I$VULKAN_HEADERS} -I$R/src/rac_game -I$R/src -I$R/runtime -I$R -I$E -I$W/cfg -I$W/spv"
 pids=()
-for f in "$here/sun_look_tests.cpp" "$R"/src/render/vk/{vk_look,vk_gs_device,vk_tfrag,vk_headless}.cpp "$R"/src/native/world_{cast,draw}.cpp "$E"/rac/gs_gpu/{gs_core,gs_hooks}.cpp \
+for f in "$here/sun_look_tests.cpp" "$R"/src/render/vk/{vk_look,vk_gs_device,vk_tfrag,vk_headless}.cpp "$R"/src/native/{world_cast,world_draw,moby_cast}.cpp "$E"/rac/gs_gpu/{gs_core,gs_hooks}.cpp \
     "$E"/rac/gs/{gs_replica,gs_raster}.cpp "$E"/rac/profiler/{host_profiler,stall_dump,sample_prof}.cpp "$E/rac/platform/platform_posix.cpp" \
-    "$E/rac/vk/gpu_vk_device.cpp" "$E"/rac/scene/*.cpp "$E"/rac/level/{colour_table,gc_level,level_drawer,mesh_builder}.cpp "$E"/rac/formats/{moby_class,tie_class,shrub_class,terrain,level_core,world_asset,wad_lz}.cpp; do
+    "$E/rac/vk/gpu_vk_device.cpp" "$E"/rac/scene/*.cpp "$E"/rac/level/{colour_table,gc_level,gc_mobys,level_drawer,mesh_builder}.cpp "$E"/rac/formats/{moby_class,tie_class,shrub_class,terrain,level_core,world_asset,wad_lz}.cpp; do
     $C -c "$f" -o "$W/$(basename "$f" .cpp).o" & pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p"; done

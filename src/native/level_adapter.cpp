@@ -1,5 +1,6 @@
 // The level handed to the engine's native renderer by its `level` module (rac-engine docs/native-level.md): where this game's
 // variables are, which of the assets' textures its classes use, and a frame's view, colours and list (world_adapter.h).
+#include "native/moby_adapter.h"
 #include "native/world_adapter.h"
 #include "native/world_cast.h"
 #include "native/world_draw.h"
@@ -154,7 +155,10 @@ bool load(const game::ImageTable& t, Drawn& d, bool cast = false) {
         std::fprintf(stderr, cast ? "[sun] %s: only what the game draws casts: %s\n" : "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
         return false;
     }
-    if (cast) return true;
+    if (cast) {
+        moby_cast_load(mrp::assets_dir() / ("level" + std::to_string(number)));
+        return true;
+    }
     const auto& m = *d.level.model;
     std::fprintf(stderr, "[native-world] %s: %zu classes, %zu instances, %zu + %zu vertices, %zu colours, %zu left out%s%s\n", t.image, d.level.classes.size(), d.level.instances.size(),
                  m.mesh.vertices.size(), m.mesh.terrain.size(), m.colours.size(), d.level.left_out.size(), d.level.left_out.empty() ? "" : ", the first: ",
@@ -229,19 +233,23 @@ bool world_cast_begin(const game::ImageTable& t, bool shines) {
     if (!d.good || !shines) return false;
     d.level.refresh(ram, d.tables);
     d.begun = true;
+    moby_cast_begin();
     return world_cast_ready(d.level.model.get());
 }
 
-void world_cast_put(uint32_t id) {
+void world_cast_put(uint32_t id, uint32_t moby_list) {
     Drawn& d = casting();
     if (!d.begun) return;
     d.begun = false;
+    const auto ram = memory();
     rac::level::WorldFrame f;
     f.id = id;
     f.model = d.level.model;
-    f.view = rac::level::read_view(memory(), d.tables, d.level);
+    f.view = rac::level::read_view(ram, d.tables, d.level);
     distances(f.view);
-    cast_level_put({id, d.level.classes, d.level.instances, wind_now()});
+    CastLevel cast{id, d.level.classes, d.level.instances, wind_now(), {}, {}, {}};
+    moby_cast_put(ram, moby_list, f.view, cast);
+    cast_level_put(std::move(cast));
     world_frames().put(std::move(f), d.level);
 }
 

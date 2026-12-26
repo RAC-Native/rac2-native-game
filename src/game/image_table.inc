@@ -98,7 +98,7 @@
     X(moby_chain_tmpl, 0x001aca70) \
     X(moby_vu1_setup, 0x001ac740) \
     X(moby_end_word, 0x001fbbe0) \
-    X(moby_last, 0x001b257c) \
+    X(moby_shadow_count, 0x001b257c) \
     X(skin_regs, 0x001def00) \
     X(joint_masks, 0x0025f410) \
     X(moby_shadows_on, 0x001b2580) \
