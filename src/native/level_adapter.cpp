@@ -207,7 +207,7 @@ size_t for_maps(rac::level::GcLevel& level, Merged& merged) {
 
 }  // namespace
 
-bool world_cast_begin(const game::ImageTable& t) {
+bool world_cast_begin(const game::ImageTable& t, bool shines) {
     Drawn& d = casting();
     d.begun = false;
     if (!world_cast_wanted()) return false;
@@ -226,7 +226,7 @@ bool world_cast_begin(const game::ImageTable& t) {
                          d.level.left_out.size(), light, merged.before, merged.after, merged.layers_after, merged.layers_before, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
         }
     }
-    if (!d.good) return false;
+    if (!d.good || !shines) return false;
     d.level.refresh(ram, d.tables);
     d.begun = true;
     return world_cast_ready(d.level.model.get());

@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 
 namespace rac2::game {
 
@@ -28,16 +30,27 @@ rac::look::Sun hero_sun(const ImageTable& t) {
     if (hero < 0x100000 || hero >= 0x2000000 - 0x100) return zone_sun(sets, 0, 0, 0.0f);
     return zone_sun(sets, rd<uint8_t>(hero + 0x38), rd<uint8_t>(hero + 0x39), static_cast<float>(rd<uint8_t>(hero + 0x3a)) / 256.0f);
 }
+
+rac::look::SunEase g_ease;
 }  // namespace
+
+bool sun_look_step(const ImageTable& t) {
+    static const ImageTable* of = nullptr;
+    const rac::look::Sun sun = hero_sun(t);
+    if (of != &t) g_ease.set(sun, sun.to);  // (another level's: at once)
+    else g_ease.step(sun, sun.to);
+    of = &t;
+    const bool shines = sun_seen(g_ease.weight) > 0.0f;
+    static const bool tell = std::getenv("RAC2_SUN_STATS") != nullptr;
+    static int told = -1;
+    if (tell && told != static_cast<int>(shines)) std::fprintf(stderr, shines ? "[sun] on where the hero is\n" : "[sun] none where the hero is: no maps, no rays from here\n");
+    told = shines;
+    return shines;
+}
 
 uint32_t sun_look_frame(const ImageTable& t) {
     static uint32_t last = 0;
-    static const ImageTable* of = nullptr;
-    static rac::look::SunEase ease;
-    const rac::look::Sun sun = hero_sun(t);
-    if (of != &t) ease.set(sun, sun.to);  // (another level's: at once)
-    else ease.step(sun, sun.to);
-    of = &t;
+    const rac::look::SunEase& ease = g_ease;
 
     mrp::SunFrame f;
     last = last + 1 >= mrp::kSunMark ? 1 : last + 1;
@@ -52,7 +65,7 @@ uint32_t sun_look_frame(const ImageTable& t) {
     f.clear_near = std::clamp(f32(fog + 0xc) / 255.0f, 0.0f, 1.0f);
     f.clear_far = std::clamp(f32(fog + 0x10) / 255.0f, 0.0f, 1.0f);
     f.to[0] = ease.to.x, f.to[1] = ease.to.y, f.to[2] = ease.to.z;
-    f.weight = ease.weight;
+    f.weight = sun_seen(ease.weight);
     std::copy(ease.key, ease.key + 3, f.key);
     f.away = ease.key[3];
     mrp::sun_frame_put(f);

@@ -29,7 +29,8 @@ namespace rac2::native {
 // ---- the game's thread ----
 // Before the frame's sun (sun_look_frame) is made: the level loaded if it is another, read again. True: its geometry is on the GPU, so
 // the world the game draws need not cast (the mark kForgetWorld)
-bool world_cast_begin(const game::ImageTable& t);
+// (`shines` false: no sun where the hero is, so no shadows this frame. Another level is loaded all the same, not when he walks out; nothing else is read)
+bool world_cast_begin(const game::ImageTable& t, bool shines);
 void world_cast_put(uint32_t id);  // the frame, by its sun's number (without mrp::kSunMark)
 
 // ---- the drawing's ----
@@ -51,11 +52,9 @@ public:
     // to draw this frame
     bool begin(const void* cmd, int slot, bool fresh);
     // Inside a depth-only rendering of format `depth` the caller began, its viewport and scissor set: what falls in the cascade
-    void draw(const void* cmd, int slot, std::uint32_t depth, const rac::look::Cascade& c);
-    struct Stats {
-        std::uint32_t maps = 0, things = 0, draws = 0;
-    };
-    const Stats& stats() const;  // of the frame
+    void draw(const void* cmd, int slot, std::uint32_t depth, const rac::look::Cascade& c, int map);
+    // The frame's own draws in that map, for what RAC2_SUN_STATS tells
+    void drew(int map, std::size_t draws, std::uint64_t triangles);
 
 private:
     struct Impl;
@@ -87,7 +86,7 @@ Merged merge_solid(rac::level::LevelModel& m);
 bool world_cast_wanted();                               // some shadows were drawn, by a device that can cast the level
 bool world_cast_ready(const rac::level::LevelModel* m);  // it is on the GPU
 #else
-inline bool world_cast_begin(const game::ImageTable&) { return false; }
+inline bool world_cast_begin(const game::ImageTable&, bool) { return false; }
 inline void world_cast_put(uint32_t) {}
 inline void world_cast_frame(uint32_t) {}
 #endif

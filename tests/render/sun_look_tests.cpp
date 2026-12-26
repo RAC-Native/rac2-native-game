@@ -55,6 +55,13 @@ void zones() {
     check(near(weight(2, 2, 0), 0.25f), "a dim zone has little");
     check(near(weight(3, 3, 0), 0) && near(weight(9, 9, 0), 0), "nor a light from below, nor a set with none");
     check(near(weight(0, 1, 0.5f), 0.5f), "half of it halfway into the room");
+    const auto seen = [&](float blend) { return rac2::game::sun_seen(weight(1, 0, blend)); };
+    check(seen(2.0f / 256) == 0 && seen(0) == 0, "what a doorway leaves of it on who walked in is none");
+    check(seen(8.0f / 256) > 0 && near(seen(0.32f), 0.32f), "and it is back at the door");
+    // (out of a room: some of it the first frame after)
+    rac::look::SunEase ease;
+    ease.step(rac2::game::zone_sun(sets, 1, 0, 0.32f), {});
+    check(rac2::game::sun_seen(ease.weight) > 0, "at once");
     check(near(weight(255, 255, 0), 1) && near(weight(15, 1, 0.5f), 1), "no set: the level's own");
     check(near(rac2::game::zone_sun(sets, 2, 2, 0).to.y, std::sqrt(0.5f)), "it stands where the first set has it");
     light(0, 0.1f, 0, 1, 1), light(1, 0.9f, 1, 0, 1);

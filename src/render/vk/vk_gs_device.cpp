@@ -1885,7 +1885,10 @@ bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& asked) {
             vkCmdDrawIndexed(cmd_, c.count, c.ninst, c.first, c.vbase, c.first_inst);
         }
 #if RAC2_HAS_NATIVE_DRAW
-        if (world) world_->draw(cmd_, slot_i_, VkLook::kMapFormat, look_.held(k));
+        if (world) world_->draw(cmd_, slot_i_, VkLook::kMapFormat, look_.held(k), k);
+        std::uint64_t own = 0;
+        for (const Caster& c : casters_) own += std::uint64_t{c.count} / 3 * (c.ib == VK_NULL_HANDLE ? 1 : c.ninst);
+        world_->drew(k, casters_.size(), own);
 #endif
         look_.end_map(cmd_);
     }
