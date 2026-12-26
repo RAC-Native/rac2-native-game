@@ -72,6 +72,7 @@ rac1-native's debug move (there F2 / L3; F2 is this window here), with the same 
 - F6 and L3 do nothing until the debug tools are in use: `--debug-tools`, or this window opened once in the run. A player's L3
   stays the game's.
 - It ends by itself at another level, or when he dies.
+- Each time it goes on or off the log says where he is: `[devtools] move Ratchet on: level <n>, position <x> <y> <z>, facing <radians>`.
 
 He is put in his place once a frame, at the game's pad poll, his velocities cleared, before his own update: gravity and the
 walls act on one frame at most. The camera is the active camera record's position (`src/game/camera/cameras.h`).

@@ -421,6 +421,17 @@ void fly_frame(std::uint64_t vs) {
     g_fly.playing = true;
 }
 
+// Each time it goes on or off, where he is: a place to come back to (the script's `goto`, the Player tab)
+void fly_say() {
+    static bool was = false;
+    const bool on = g_fly.on;
+    if (on == was) return;
+    was = on;
+    const Vec3 p = rv(kPos);
+    std::fprintf(stderr, "[devtools] move Ratchet %s: level %d, position %.3f %.3f %.3f, facing %.4f\n", on ? "on" : "off", rd<std::int32_t>(kCurrentLevel),
+                 static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z), static_cast<double>(rd<float>(kRot + 8)));
+}
+
 void game_hook(rc::Ctx& c) {
     static std::uint64_t last = ~0ull;
     const std::uint64_t vs = rc::kernel_vsyncs();
@@ -437,9 +448,11 @@ void game_hook(rc::Ctx& c) {
     for (auto& j : jobs) j(c);
     if (loaded_level() < 0) {
         if (g_fly.on) fly_set(false);
+        fly_say();
         return;
     }
     fly_frame(vs);
+    fly_say();
     if (g_holds.bolts) wr<std::int32_t>(kBolts, g_holds.bolts_value);
     if (g_holds.god && rd<std::int32_t>(kHealth) > 0) wr<std::int32_t>(kHealth, rd<std::int32_t>(kHealthMax));  // (not once dead)
     // the bolts picked up since the last frame (what they grew by: a purchase lowers them) multiplied
