@@ -263,6 +263,10 @@ endif()
 add_executable(rac2-mrp-textures-tests tests/runtime/mrp_textures_tests.cpp)
 target_link_libraries(rac2-mrp-textures-tests PRIVATE rac2_formats)
 
+add_executable(rac2-mrp-template-life-tests tests/runtime/mrp_template_life_tests.cpp runtime/mrp/tie_mrp.cpp)
+target_include_directories(rac2-mrp-template-life-tests PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(rac2-mrp-template-life-tests PRIVATE rac2_platform rac::ps2 glm_headers sse2neon_headers)
+
 add_executable(rac2-draw-batches-tests tests/runtime/draw_batches_tests.cpp)
 target_include_directories(rac2-draw-batches-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 

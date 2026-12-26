@@ -262,7 +262,8 @@ void render_frame(Ctx& c) {
     // (host: with the sun's shadows on and the level's own geometry casting, what the game drew of it need not: docs/mrp-sun.md. A list after
     // the ties keeps its shadows, and the shrubs after it cast twice)
     const bool sun = mrp::sun_look_on() && rd<uint32_t>(g.level) != 0 && (fr.flags() & 1) != 0;
-    const bool casts = sun && (fr.flags() & 0xe) == 0xe && native::world_cast_begin(t), list = rd<uint32_t>(g.list_dc80_n) != 0;
+    const bool shines = sun && game::sun_look_step(t);
+    const bool casts = sun && (fr.flags() & 0xe) == 0xe && native::world_cast_begin(t, shines), list = rd<uint32_t>(g.list_dc80_n) != 0;
     if (casts && list) gs_write(fr, 0xe0, gs::kSceneMarkerReg, mrp::kForgetWorld);
     if (rd<uint32_t>(g.list_dc80_n) != 0) draw_list_block(fr, 0xf8, f.draw_list_dc80);
     if ((fr.flags() & 8) != 0) world_pass(0x134, f.world_shrub_pass);

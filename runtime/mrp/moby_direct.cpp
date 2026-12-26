@@ -244,6 +244,7 @@ const TieTemplate* MobyDirectTemplate::variant(const uint32_t* w) const {
         if (q * 16 + 16 <= copy.skel.size()) std::memcpy(copy.skel.data() + q * 16, &w[4 * c], 8);
     }
     const TieTemplate* t = moby_intern(std::move(copy));
+    std::erase_if(variants, [](const auto& v) { return tie_old(*v.second); });
     if (variants.size() > 64) variants.clear();
     variants.emplace_back(std::move(key), t);
     return t;

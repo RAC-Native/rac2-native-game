@@ -9,6 +9,7 @@
 #ifndef RAC2_RUNTIME_MRP_TIE_MRP_H
 #define RAC2_RUNTIME_MRP_TIE_MRP_H
 
+#include <runtime/mrp/template_life.h>
 #include <runtime/vu/vu_native_fast.h>
 
 #include <cstdint>
@@ -188,6 +189,7 @@ struct TieTemplate {
     uint32_t nocc = 0;              // the occurrences (a vertex as the program works it out: the record's)
     Shared<uint16_t> gv;            // the packets' vertices: occurrence | ADC << 15 (slot's and plan.vidx's vertices index it)
     Shared<uint32_t> packets;       // each packet's quadwords
+    mutable TieLife life;           // (template_life.h: how long it is kept)
 
     void skel_copy(uint8_t* out) const {
         if (skel.empty()) return;
@@ -202,6 +204,22 @@ struct TieTemplate {
         return v;
     }
 };
+
+template <class F>
+void KnownTemplates::forget(const TieDead& dead, F&& each) {
+    ++gen_;
+    std::lock_guard<std::mutex> lock(m_);
+    for (const auto& t : dead) {
+        if (t->moby) continue;  // (never learnt here, and it may go back to the table: tie_vu_forget)
+        t->life.retired = true;
+        for (const uint64_t key : t->life.keys) {
+            all_.erase(key);
+            mine_.erase(key);
+            each(key);
+        }
+        t->life.keys.clear();
+    }
+}
 
 struct TieInstance {
     TieRows m;
@@ -325,7 +343,8 @@ const TieTemplate* moby_intern(TieTemplate&& t);
 using TieInternHook = void (*)(const TieTemplate& t);
 extern TieInternHook g_tie_intern_hook;
 
-// the template with `t`'s contents, kept (one per contents, never freed: their pointers stay valid)
+// the template with `t`'s contents, kept (one per contents; not drawn for a while it is let go: template_life.h says who may hold its
+// pointer, and until when)
 const TieTemplate* tie_intern(TieTemplate&& t);
 // the packet the program kicks for `in` (template in.t), into `out` (the template's skel.size() bytes); the ST quadwords' w 0
 void tie_expand(const TieInstance& in, uint8_t* out);

@@ -271,7 +271,13 @@ struct WorldCaster::Impl {
     std::shared_ptr<const rac::level::LevelModel> loaded;
     std::vector<rac::scene::Moved> owed;  // (moved in a frame drawn in a slot that already had one: the next slot's)
     rac::scene::DrawList list;
-    Stats stats;
+    // What the maps cost, over some frames (RAC2_SUN_STATS)
+    struct Cost {
+        std::uint32_t times = 0;
+        std::uint64_t things = 0, draws = 0, triangles = 0, own_draws = 0, own_triangles = 0;
+    };
+    std::array<Cost, rac::look::kCascades> costs;
+    unsigned frames = 0;
     bool failed = false;
 };
 
@@ -291,14 +297,31 @@ WorldCaster::WorldCaster(std::unique_ptr<rac::gpu::Device> device) : p_(std::mak
 WorldCaster::~WorldCaster() {
     g_wanted = false, g_ready = nullptr;
 }
-const WorldCaster::Stats& WorldCaster::stats() const { return p_->stats; }
+
+namespace {
+// RAC2_SUN_STATS: every how many frames with shadows to tell; 1: 300; 0: never
+unsigned stats_every() {
+    static const unsigned n = [] {
+        const char* e = std::getenv("RAC2_SUN_STATS");
+        const int v = e == nullptr ? 0 : std::atoi(e);
+        return v == 1 ? 300u : static_cast<unsigned>(std::max(v, 0));
+    }();
+    return n;
+}
+}  // namespace
 
 bool WorldCaster::begin(const void* cmd, int slot, bool fresh) {
     Impl& i = *p_;
-    static const bool tell = std::getenv("RAC2_SUN_STATS") != nullptr;
-    static unsigned frames = 0;
-    if (tell && ++frames % 300 == 0) std::fprintf(stderr, "[sun] the last frame: %u maps, %u things of the level's, %u draws\n", i.stats.maps, i.stats.things, i.stats.draws);
-    i.stats = {};
+    if (const unsigned every = stats_every(); every != 0 && i.frames++ == every) {
+        for (std::size_t k = 0; k < i.costs.size(); ++k) {
+            const Impl::Cost& c = i.costs[k];
+            const std::uint64_t n = std::max(c.times, 1u);
+            std::fprintf(stderr, "[sun] map %zu, drawn in %u of %u frames, each time: the level %llu things, %llu draws, %llu triangles; the game %llu draws, %llu triangles\n", k, c.times, every,
+                         static_cast<unsigned long long>(c.things / n), static_cast<unsigned long long>(c.draws / n), static_cast<unsigned long long>(c.triangles / n),
+                         static_cast<unsigned long long>(c.own_draws / n), static_cast<unsigned long long>(c.own_triangles / n));
+        }
+        i.costs = {}, i.frames = 1;
+    }
     i.now.reset();
     if (i.drawer == nullptr) return false;
     g_wanted.store(true, std::memory_order_relaxed);
@@ -337,7 +360,7 @@ bool WorldCaster::begin(const void* cmd, int slot, bool fresh) {
     return true;
 }
 
-void WorldCaster::draw(const void* cmd, int slot, std::uint32_t depth, const rac::look::Cascade& c) {
+void WorldCaster::draw(const void* cmd, int slot, std::uint32_t depth, const rac::look::Cascade& c, int number) {
     Impl& i = *p_;
     if (!i.now) return;
     const rac::scene::CastView map = cast_view(c);
@@ -346,14 +369,19 @@ void WorldCaster::draw(const void* cmd, int slot, std::uint32_t depth, const rac
     keep_casters(i.list, i.level.instances, i.now->frame.view, c);
     i.device->begin_external(cmd, slot, false);
     if (i.device->join_rendering(0, depth, 0)) {
-        const auto before = i.drawer->stats().draws;
+        const auto before = i.drawer->stats();
         i.drawer->renderer().cast(map, i.now->frame.view, i.list, rac::scene::scene_shader_ids(scene_first()).cast);
         i.device->leave_rendering();
-        i.stats.draws += i.drawer->stats().draws - before;
-        i.stats.things += i.list.visible;
-        ++i.stats.maps;
+        Impl::Cost& cost = i.costs[static_cast<std::size_t>(number)];
+        cost.draws += i.drawer->stats().draws - before.draws, cost.triangles += i.drawer->stats().triangles - before.triangles;
+        cost.things += i.list.visible;
     }
     i.device->end_external();
+}
+
+void WorldCaster::drew(int map, std::size_t draws, std::uint64_t triangles) {
+    Impl::Cost& cost = p_->costs[static_cast<std::size_t>(map)];
+    ++cost.times, cost.own_draws += draws, cost.own_triangles += triangles;
 }
 
 }  // namespace rac2::native

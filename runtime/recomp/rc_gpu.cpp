@@ -169,7 +169,7 @@ struct NoFill : std::allocator<T> {
 using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd, kTplDrop };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     bool last = false;  // (the last of the GS threads: drawn_notify at its vsyncs)
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
@@ -1315,6 +1315,7 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     uint32_t head[20];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
+    mrp::tie_used(*in->t);
     in->factor = head[2];
     in->fog = head[3];
     in->m.r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[4]));
@@ -1422,6 +1423,7 @@ void moby_put(const mrp::TieDraw& d) {
     // record's occurrences and colours were copied into the queue and out of it again, a tenth of the GS stage on level 1)
     TieDrawPtr r = moby_draw_pool().get();
     r->t = d.t;
+    mrp::tie_used(*d.t);
     r->num = d.num;
     r->fog = d.fog;
     r->fog_adc = d.fog_adc;
@@ -1843,6 +1845,20 @@ void tie_keep(TieDrawPtr&& d) {
     g_tie_kept.push_back({g_gs_thread.draw_.made(), std::move(d)});
 }
 
+// (the GS stage's thread, mrp/template_life.h) templates let go: every record made with them came before, its primitives among the
+// drawing's items made so far. Freed once those are done, as the records themselves
+mrp::TemplateGrave g_tpl_grave;
+void tpl_bury(std::unique_ptr<mrp::TieDead> dead) {
+    if (!g_gs_thread.split()) return mrp::tie_free(std::move(dead));  // (drawn as they were made)
+    g_tpl_grave.bury(g_gs_thread.draw_.made(), std::move(dead));
+    g_tpl_grave.reap(g_gs_thread.draw_.done());
+}
+std::unique_ptr<mrp::TieDead> tpl_dead(const uint8_t* d) {
+    uint64_t p;
+    std::memcpy(&p, d, 8);
+    return std::unique_ptr<mrp::TieDead>(reinterpret_cast<mrp::TieDead*>(static_cast<uintptr_t>(p)));
+}
+
 // (RAC2_MEM_STATS, the GS stage's thread) the images the primitives sampled that something still holds: the replica's caches (32 M texels
 // by content, 32 M by TEX0, most of them the same images), the items above, the core. Which of them are the same picture again, and
 // which were drawn since the line before, say whether a cache holds copies or what is not needed any more
@@ -1952,6 +1968,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         gs.gif_chain_end();
         return;
     }
+    if (k == Stage::kTplDrop) return tpl_bury(tpl_dead(d));
     if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
         world_gs_mark(gs, start != 0);
         return;
@@ -2300,7 +2317,30 @@ void tie_learn(uint64_t key, const uint8_t* vif, uint32_t bytes) {
     mrp::world_direct_learn(t, prog << 12);
     mrp::world_direct_set_pending(pending);
 }
+// (the VU1 stage's thread) the templates let go forgotten here, then handed on behind the records made with them
+void tpl_vu(std::unique_ptr<mrp::TieDead> dead) {
+    mrp::tie_vu_forget(*dead);
+    if (dead->empty()) return;
+    if (!g_moby_batch_q.empty()) moby_batch(g_moby_batch_open);  // (a moby's records gathered: they go first)
+    if (!g_gs_thread.on()) return tpl_bury(std::move(dead));
+    alignas(16) const uint64_t q[2] = {reinterpret_cast<uintptr_t>(dead.release()), 0};
+    g_gs_thread.gs_.put(Stage::kTplDrop, q, 1, 0);
+}
+// (the game's thread, at a VIF1 chain's end) the templates not drawn for a while let go: mrp/template_life.h
+void tpl_retire() {
+    if (!mrp::world_direct_between()) return;
+    static uint64_t at = ~0ull;  // (once a vsync)
+    if (at == kernel_vsyncs()) return;
+    at = kernel_vsyncs();
+    std::unique_ptr<mrp::TieDead> dead = mrp::tie_retire();
+    if (dead == nullptr) return;
+    mrp::world_direct_forget(*dead);
+    if (!g_gs_thread.vu()) return tpl_vu(std::move(dead));
+    alignas(16) const uint64_t q[2] = {reinterpret_cast<uintptr_t>(dead.release()), 0};
+    g_gs_thread.put(Stage::kTplDrop, q, 1, 0);
+}
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+    if (k == Stage::kTplDrop) return tpl_vu(tpl_dead(d));
     if (k == Stage::kWorld) world_vu_mark(start != 0);  // (and on to the GS stage, below)
     if (k == Stage::kTfragBegin) {  // (mrp/world_tfrag_direct.h: a run of the walk's tfrag records begins)
         mrp::TfragVif v;
@@ -2904,8 +2944,10 @@ uint32_t vif1_chain(uint32_t tadr) {
         if (g_gs_thread.on()) g_gs_thread.put(Stage::kChainEnd, nullptr, 0, 0);
         else gs::gs_global().gif_chain_end();
     }
-    const uint32_t on = mrp::moby_direct_chain(tadr);
-    return on != tadr ? on : mrp::world_direct_chain(tadr);
+    const uint32_t moby = mrp::moby_direct_chain(tadr);
+    const uint32_t on = moby != tadr ? moby : mrp::world_direct_chain(tadr);
+    if (tadr == kDmaChainEnd) tpl_retire();
+    return on;
 }
 void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); }
 void direct_key(uint64_t key) {

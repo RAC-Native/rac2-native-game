@@ -19,6 +19,9 @@ casters, the passes on its device.
    above. Shadows and rays are as strong as it is bright: none up to 0.4 (a room, a cave), all from 0.8, so an evening such as Oozla's (0.47,
    33 degrees up behind the trees, whose shade covers the whole clearing) keeps a sixth. It stands where the first set has it; where that
    set is dark, where the hero's own have it.
+   With 2% of it or less where the hero is (`sun_seen`), as past the doorway of a room, there is none: no maps, no rays, and the level is
+   not read again for the frame. `sun_look_step` says so before the world casts. Outside again, both are back the first frame, growing
+   by a thirtieth a frame.
 3. The core reaches the marker, asks for that number's view (`Rac2GsHooks::look_view`) and draws the shadows. The rays come when the 3D
    is over, after the ambient occlusion.
 
@@ -67,7 +70,7 @@ The sky near the sun at half size (`mrp_rays_mask.frag`), pulled away from it (`
 |---|---|
 | `RAC2_SUN_SHADOWS=0..3`, `RAC2_SUN_RAYS=0..3` | The level for this run. Wins over the settings, also with Graphics: Original. |
 | `RAC2_SUN_EVERY_MAP=1` | (testing) All three maps every frame. |
-| `RAC2_SUN_STATS=1` | (testing) Every 300 frames, what the last one drew of the level in its maps. |
+| `RAC2_SUN_STATS=1` | (testing) Every 300 frames with shadows (another number: every so many), what each map drew, of the level and of the game's own draws; and when the sun goes and comes back where the hero is. |
 
 In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.
 

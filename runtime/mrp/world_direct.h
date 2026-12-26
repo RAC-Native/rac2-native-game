@@ -10,6 +10,8 @@ namespace rac2 {
 struct VUState;
 }
 
+#include <runtime/mrp/template_life.h>
+
 #include <cstdint>
 
 namespace rac2::vu1 {
@@ -70,6 +72,11 @@ void world_direct_set_pending(uint64_t key);
 // (the VU1 stage's thread) a shrub instance's fog from its row 3's w, as the shrub program works it out: r3w * vf30.z + vf30.w, clamped
 // to [vf29.x, vf29.y], FTOI4 (src/game/render/vu1_shrub.cpp)
 uint32_t world_direct_shrub_fog(const VUState& s, uint32_t r3w);
+
+// (the game's thread, template_life.h) at a chain's end: no block is waiting for its turn with a template (the chain stopped inside one);
+// then the templates to let go forgotten: the walk makes nothing with them from here on
+bool world_direct_between();
+void world_direct_forget(const TieDead& dead);
 
 // RAC2_MRP_WORLD_DIRECT (with the world drawn natively): bit 1 the ties' instances as records from the chain, bit 2 the shrubs'; 3 by
 // default; 0 as before. RAC2_MRP_WORLD_SHADOW=1 (testing): the records made and compared with the VU1 stage's, the chain drawn as before

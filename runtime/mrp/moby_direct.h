@@ -9,6 +9,8 @@
 #ifndef RAC2_RUNTIME_MRP_MOBY_DIRECT_H
 #define RAC2_RUNTIME_MRP_MOBY_DIRECT_H
 
+#include <runtime/mrp/template_life.h>
+
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -25,7 +27,7 @@ struct MobyNativeMoby;
 // What the VU1 stage learnt of a chunk whose class packet has a key (src/game/render/vu1_moby.cpp): the template's packets as the MRP draws
 // them, its occurrences (a vertex and its flags), their s t q integers as the class packet unpacks them, the program's start
 struct MobyDirectTemplate {
-    const TieTemplate* mt = nullptr;
+    TiePin mt;
     uint32_t start = 0;     // 0x00e, or 0x00a (the clipping start: its record drawn with 0x00e's template, clipped by the GPU)
     uint32_t max_vert = 0;  // (the highest vertex an occurrence reads: the part must send that many)
     std::vector<uint16_t> vert;
@@ -46,7 +48,7 @@ struct MobyDirectTemplate {
     std::vector<uint32_t> ad_at;    // (per skel quadword holding list data: its index, its candidates' count, then the candidates)
     bool variant_ok(const uint32_t* ad_words) const;
     const TieTemplate* variant(const uint32_t* ad_words) const;
-    mutable std::vector<std::pair<std::vector<uint32_t>, const TieTemplate*>> variants;  // (the VU1 stage's thread)
+    mutable std::vector<std::pair<std::vector<uint32_t>, TiePin>> variants;  // (the VU1 stage's thread; those drawn lately)
     mutable std::vector<uint32_t> mv_made;  // (the VU1 stage's thread: its occurrences as a record's, vu1_moby.cpp direct_mv)
 };
 

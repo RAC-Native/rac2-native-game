@@ -13,6 +13,11 @@ namespace rac2::game {
 // evening 0.47, Barlow's second set 0.37
 inline constexpr float kSunDim = 0.4f, kSunBright = 0.8f;
 
+// Under it nobody can tell the sun's shadows and rays (the engine's core draws no shadows from it down): a doorway leaves a
+// 256th or two of the day's light on who has walked in
+inline constexpr float kSunLeast = 0.02f;
+inline float sun_seen(float weight) { return weight > kSunLeast ? weight : 0.0f; }
+
 inline float sun_strength(const rac::look::Sun& s) {
     if (!s.ok) return 0.0f;
     return s.weight * std::clamp((std::max({s.key[0], s.key[1], s.key[2]}) - kSunDim) / (kSunBright - kSunDim), 0.0f, 1.0f);
