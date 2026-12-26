@@ -31,6 +31,11 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
 - **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
   after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
+- **Tap Triangle: the shortest presses count.** With Quick Select pause on, a press under about an eighth of a second took nothing: the
+  game waits that long before it opens the quick select. The setup generates the game's code again.
+- **Modern: the Walloper aims, and nothing goes toward the camera** (#40). L2 and R2 work with the Walloper in hand; its punch and
+  the thrown weapons go where you aim, whichever way the stick is pushed; a shot no longer turns back to something between the
+  camera and Ratchet. As in rac1-native.
 - **When the game crashes, it says so.** A window tells you that the game had to close and where the report is: a text file in
   the `crash-reports` folder beside your saves, with the game's version, your graphics card and driver and where in the game it
   happened. Attach it to an issue to help us fix it. Your user name is taken out, and nothing is ever sent.

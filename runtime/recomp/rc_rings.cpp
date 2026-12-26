@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 namespace rac2::rc {
 
@@ -47,6 +48,7 @@ uint32_t g_table = 0, g_versions = 0, g_rows = 0;
 uint64_t g_open = 0;        // the vsync the quick select was last open at
 uint32_t g_chosen = 0;      // its place chosen then, past the last one when none is
 bool g_was_open = false;
+bool g_let_go = false;      // (rings_let_go)
 uint16_t g_kept = 0, g_before = 0;  // the shoulder buttons kept from the game until let go; the pad a vsync before
 int g_step = 0;             // asked for by them
 
@@ -190,6 +192,10 @@ bool quick_open(bool& chosen) {
     chosen = g_chosen < kPlaces;
     return g_open != 0 && kernel_vsyncs() - g_open <= 4;  // (a slow frame's vsyncs)
 }
+
+// the game's wait before it opens the quick select, Triangle let go meanwhile: the press is dropped
+void rings_let_go() { g_let_go = true; }
+bool quick_let_go() { return std::exchange(g_let_go, false); }
 
 // the table filled from ring 1 (t1 the items' versions, t2 their table, a1 past the table's last row)
 void rings_fill_out(Ctx& c) {

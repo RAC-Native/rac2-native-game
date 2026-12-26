@@ -187,6 +187,9 @@ middle ten assignments scroll. Triangle cancels an armed reset.
   strafes. With the wrench out, L2 first takes out the weapon chosen, as Circle does.
 - **R2** fires (the game's Circle, which still does), aiming or not. The shots of the aim go to the screen's centre, with no
   auto-aim; without L2 the game aims by itself as it always did.
+- The **Walloper** aims as the others do: its punch goes the aim's way, or at an enemy the game finds within 50 degrees of it. So do
+  the throws. The original goes where the stick is pushed: pulled back, he turned to the camera (`way_to_aim`, #40).
+- What stands between the view and the weapon is not aimed at: the ray for the screen's centre starts at the weapon's depth.
 - **Square** while aiming swings the wrench, as with any weapon out: the weapon is put away, the view stays on the aim, and the
   weapon comes back when the swing (or the whole combo) is over.
 - The right stick turns the aim as it turns the game's own camera: the Camera options' Up/Down and Left/Right movement, where the
