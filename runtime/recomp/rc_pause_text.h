@@ -281,6 +281,7 @@ std::string tr(const std::string& s) {
     if (s == "Advanced") return tr("Gameplay");
     for (auto& row : labels)
         if (row[0] == s) return row[language()];
+    if (s.starts_with("Original (")) return tr("Original") + s.substr(8);  // (Render Resolution's, with its pixels)
     if (s.starts_with("Swapped with ")) return tr("Swapped with ") + tr(s.substr(13));
     if (s.ends_with(" (not connected)")) return s.substr(0, s.size() - 16) + tr(" (not connected)");
     if (s.starts_with("Press ")) {

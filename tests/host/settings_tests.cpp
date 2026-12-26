@@ -52,6 +52,20 @@ int main() {
         Settings s;
         CHECK(!s.load() && !s.first_start(controls, "it") && s.text_language_value() == 0);
     }
+    // Render Resolution: x1.00 until chosen; the percent is what is kept, so a file from before Original was a value reads the same
+    {
+        CHECK(Settings().render_scale_value() == 100);
+        for (const int pc : Settings::kRenderScales) {
+            std::ofstream(ini) << "render_scale=" << pc << "\n";
+            Settings s, r;
+            CHECK(s.load() && s.render_scale_value() == pc);
+            CHECK(s.save() && r.load() && r.render_scale_value() == pc);
+        }
+        std::ofstream(ini) << "render_scale=60\n";
+        Settings s;
+        CHECK(s.load() && s.render_scale_value() == 100);
+        fs::remove(ini);
+    }
     // Fireboots, LaserMines: off unless asked for, and kept
     {
         Settings s;

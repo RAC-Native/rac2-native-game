@@ -1075,7 +1075,7 @@ int run(const Options& opt) {
                 input.open_all();
             }
             if (game) {  // the player's changes in the game's Options > Graphics, once a frame
-                overlay.add_draw_hook([&graphics_menu, &aspect, apply_settings] {
+                overlay.add_draw_hook([&graphics_menu, &aspect, window, apply_settings] {
                     std::vector<std::string> monitors;  // (the Monitor row's values)
                     int n = 0;
                     SDL_DisplayID* ids = SDL_GetDisplays(&n);
@@ -1084,7 +1084,9 @@ int run(const Options& opt) {
                         monitors.emplace_back(name != nullptr ? name : "?");
                     }
                     SDL_free(ids);
-                    if (graphics_menu.sync(std::move(monitors), aspect)) apply_settings();
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window, &ww, &wh);
+                    if (graphics_menu.sync(std::move(monitors), aspect, {ww, wh})) apply_settings();
                 });
             }
 #else
@@ -1359,7 +1361,7 @@ int run(const Options& opt) {
                             const bool wide = static_cast<float>(ww) / static_cast<float>(wh) > aspect;
                             const float bw = wide ? static_cast<float>(wh) * aspect : static_cast<float>(ww);
                             const float bh = wide ? static_cast<float>(wh) : static_cast<float>(ww) / aspect;
-                            const float pc = static_cast<float>(Settings::kRenderScales[std::clamp(settings.render_scale, 0, 6)]) / 100.0f;
+                            const float pc = rac::settings::render_share(settings.render_scale_value(), static_cast<int>(bh + 0.5f));
                             rc::font_output_height(static_cast<int>(bh + 0.5f));
                             gpu_gs->set_output_size(static_cast<int>(bw + 0.5f), static_cast<int>(bh + 0.5f));
                             gpu_gs->set_render_scale(pc);

@@ -57,11 +57,11 @@ void DebugOverlay::build_frame() {
         ImGui::Text("GPU: %.*s", static_cast<int>(gpu.size()), gpu.data());
         if (settings_ != nullptr) {
             ImGui::Separator();
-            // the 3D's resolution: the picture's times n percent (Options > Graphics > Render Resolution)
-            static const char* const kScales[] = {"50%", "75%", "100%", "125%", "150%", "175%", "200%"};
-            int i = std::clamp(settings_->render_scale, 0, 6);
+            // the 3D's resolution: the picture's times n percent, or the PS2's (Options > Graphics > Render Resolution)
+            static const char* const kScales[] = {"Original", "50%", "75%", "100%", "125%", "150%", "175%", "200%"};
+            int i = std::clamp(settings_->render_scale, 0, Settings::kRenderScaleCount - 1);
             ImGui::SetNextItemWidth(200.0f);
-            if (ImGui::Combo("Render Resolution", &i, kScales, 7)) {
+            if (ImGui::Combo("Render Resolution", &i, kScales, Settings::kRenderScaleCount)) {
                 settings_->render_scale = i;
                 if (on_change_) on_change_();
             }

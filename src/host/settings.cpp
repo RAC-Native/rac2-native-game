@@ -106,7 +106,7 @@ bool Settings::load() {
         else if (std::strcmp(line, "graphics_api") == 0) graphics_api = std::strcmp(value, "d3d12") == 0 ? 1 : 0;
         else if (std::strcmp(line, "render_scale") == 0) {
             const int pc = num(value);
-            for (int i = 0; i < static_cast<int>(sizeof kRenderScales / sizeof kRenderScales[0]); ++i)
+            for (int i = 0; i < kRenderScaleCount; ++i)
                 if (kRenderScales[i] == pc) render_scale = i;
         } else if (std::strcmp(line, "window") == 0) {
             int w = 0, h = 0;
@@ -174,7 +174,7 @@ bool Settings::save() const {
     std::fprintf(f, "hd_menus=%d\n", hd_menus);
     std::fprintf(f, "focus_pause=%d\n", focus_pause);
     std::fprintf(f, "aa=%d\nvibration=%s\naspect=%d\nfit=%d\nhud=%d\nfullscreen=%d\nvsync=%d\nfps_cap=%d\nrender_scale=%d\n", aa,
-                 vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud_number(hud), fullscreen, vsync, fps_cap, kRenderScales[std::clamp(render_scale, 0, 6)]);
+                 vibration <= 0 ? "0" : vibration == 1 ? "low" : "1", aspect, fit, hud_number(hud), fullscreen, vsync, fps_cap, render_scale_value());
     std::fprintf(f, "fov=%d\nlod=%d\ngame_speed=%d\nskip_cutscenes=%d\nfades=%d\nvendor_buy_all=%d\nquick_rings=%d\n", kFovs[std::clamp(fov, 0, kFovCount - 1)], lod_value(),
                  game_speed_value(), skip_cutscenes, fades, vendor_buy_all, quick_rings);
     std::fprintf(f, "skip_intro=%d\n", skip_intro);
