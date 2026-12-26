@@ -1,7 +1,7 @@
 // RAC2's world handed to the engine's native renderer (rac-engine src/rac/facade/scene.h, docs/native.md): the levels' ties read
 // from the game's tables as plain data. Off by default; by RAC2_NATIVE_WORLD:
 //   draw    the ties, the shrubs and the ground drawn by the engine inside the GS's picture, at the ties' place in it (with
-//           RAC2_GS_DEVICE=facade and an engine that has the scene's marker and the `level` module, else the game's): the game's
+//           the GS on Vulkan and an engine that has the scene's marker and the `level` module, else the game's): the game's
 //           chains of them left out, the ties' colours taken as the game lights them (level_adapter.cpp). A level whose assets
 //           are not found: the game's, and said
 //   check   the engine's choice of ties (rac::scene::cull_world) against the game's own cull, each frame: a line

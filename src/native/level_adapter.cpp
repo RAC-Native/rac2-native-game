@@ -67,9 +67,8 @@ unsigned wanted() {
     static const unsigned kinds = []() -> unsigned {
         const char* w = std::getenv("RAC2_NATIVE_WORLD");
         if (w == nullptr || std::string_view(w) != "draw") return 0;
-        const char* device = std::getenv("RAC2_GS_DEVICE");
-        if (device == nullptr || std::string_view(device) != "facade" || !mrp::world_native_on()) {
-            std::fprintf(stderr, "[native-world] RAC2_NATIVE_WORLD=draw needs RAC2_GS_DEVICE=facade and the native world: the game's world drawn\n");
+        if (!scene_possible() || !mrp::world_native_on()) {
+            std::fprintf(stderr, "[native-world] RAC2_NATIVE_WORLD=draw needs the GS drawn on Vulkan and the native world: the game's world drawn\n");
             return 0;
         }
         gs::set_scene_marker(rac::gs_gpu::kScene);

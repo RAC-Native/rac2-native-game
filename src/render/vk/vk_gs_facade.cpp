@@ -44,6 +44,9 @@ std::unique_ptr<GsDevice> create_facade_gs_device(const VkContext& c, std::strin
 #if RAC2_HAS_NATIVE_DRAW
     for (const rac::gpu::ShaderBlob& b : native::scene_shaders()) shaders.push_back(b);  // (the engine's world, src/native/world_draw.h)
 #endif
+#if RAC2_HAS_NATIVE_DRAW
+    native::scene_ready(nullptr);
+#endif
     return rac::gs_gpu::facade::make_device(std::move(dev), std::move(shaders));
 }
 
