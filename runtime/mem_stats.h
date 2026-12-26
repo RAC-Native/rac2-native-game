@@ -16,6 +16,8 @@ inline bool mem_stats_on() { return mem_stats_every() != 0; }
 inline bool mem_stats_due(uint64_t& calls) { return mem_stats_on() && ++calls % mem_stats_every() == 0; }
 // `what` (a literal) holds `n` things of `bytes` in all
 void mem_stats_tell(const char* what, std::size_t n, std::size_t bytes);
+// a part of another line's, told apart: not in the sum
+void mem_stats_part(const char* what, std::size_t n, std::size_t bytes);
 // `tell` called on the game's thread before each print: the caches that thread owns
 void mem_stats_caches(void (*tell)());
 // (the game's thread, a vsync) the print, when due

@@ -2259,12 +2259,36 @@ fast (48 MB a step at first, 7 at the end), and the templates held under 8 MB of
 stage hands to the drawing (`rc_gpu.cpp`, `DrawStage`), up to some 64 batches of 256. A slot kept the vertices' storage of the largest run it
 ever carried (768 vertices of 40 bytes: 30 KB) and an upload's bytes (up to 256 KB), so each slot grew until it had met the largest. They now
 keep 48 MB in all (`RAC2_DRAW_KEEP_MB`, 0: as before): past it a few batches let theirs go at each vsync (`runtime/recomp/draw_batches.h`).
-Whether that is the growth measured is for the next run to say:
+It is not the growth measured (below). To see who holds what:
 
 - `RAC2_MEM_STATS=3600` prints every minute the resident memory (the process's own, files, shared), the C library's (in use, free in its
   heaps, large blocks) and the size of each cache that could grow: the drawing's items, the records' pools, the decoded textures still held,
   the mobys' tables, the walk's. What is in use and in none of them is somewhere else; free memory that grows is fragmentation.
 - `RAC2_MEM_TRIM=1` with it gives the free memory back to the system before each print: a resident size that falls was fragmentation.
+
+**Measured (2026-12-25, dev 49d04bf, Endako, the camera turning for 15 minutes).** The limit above is not the cure: 645 MB at two minutes,
+1,005 at sixteen, the items' storage at 18 MB. All of the growth is memory in use of the C library's (325 to 665 MB): its free memory
+(116 to 153 MB), the files mapped and the driver's shared memory stay as they were, so it is neither fragmentation nor a mapping of the
+driver's. Named: 160 MB of decoded textures, 22 of the rest. Not named: some 160 MB, for which the code has these stores:
+
+| Store | Held | Now |
+|---|---|---|
+| what the drawing's slots drew last (their textures, a tfrag's record: 5.5 KB) | up to 6,912 slots, 38 MB of records; a batch is handed on at each transfer and vsync, so its last slots are seldom filled and kept things minutes old | let go as the batch is handed on (`DrawBatches::handed`), and by the batch free the longest at each vsync |
+| the replica's list of TEX0s | some 150 bytes each, without a limit; the ring of slots makes ever new ones | 65,536 with the next engine (rac-engine docs/gs.md 16) |
+| the replica's decodes, gs_core's tables by a decode's id | the same texture once for each slot it was loaded into: 128 MB and more; the tables some 20 MB | with a later engine one for each texture, wherever it is loaded |
+
+How much each of them held there was worked out from the code, not measured.
+
+**Measured again with the first and the third (2026-12-25, engine fa03400, the same route).** 909 MB at sixteen minutes instead of 1,005,
+less and less fast. The decoded textures fell from 164 to 91 MB, the tfrags' records are 0.3 MB. What has no name is the same as before,
+464 MB (246 at two minutes), so the slots were not what grew there, nor the tables by a decode's id: their numbers halved and it did not
+move. Two tools for the next run:
+
+- `RAC2_MEM_STATS` says of the decoded textures how many have the texels of another, how many its colours with another alpha, how many are
+  mip levels made up, and how many were not drawn since the line before.
+- `tools/profile/heap_sites.cpp`, preloaded, samples every malloc of the process, the driver's too, and writes what is held by call stack;
+  `heap_sites_report.py` sorts the call stacks by how much they grew between two snapshots. Its first lines say how to use it. Not in a run
+  that measures frame times.
 
 **Why the templates stay.** Raw pointers to them are in the walks' tables (the game's thread), in the VU1 stage's, in the records on
 their way to the drawing, and gs_core goes by their addresses (`tie_refs_`, `tie_bases_`): one freed and another made at its place
