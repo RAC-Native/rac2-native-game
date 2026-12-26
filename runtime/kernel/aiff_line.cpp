@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 namespace rac2 {
@@ -76,19 +77,23 @@ void adpcm_encode(const std::vector<int16_t>& pcm, uint8_t* out) {
 bool (*g_wanted)() = nullptr;
 AiffLineRead g_read = nullptr;
 
-// The line as whole sectors, made at the first read of its place; empty: nothing to convert there
-const std::vector<uint8_t>& line() {
-    static std::once_flag made;
-    static std::vector<uint8_t> vag;
-    std::call_once(made, [] {
-        std::vector<uint8_t> place(size_t{kAiffLineSectors} * kSector);
-        if (g_read == nullptr || !g_read(kAiffLineLba, kAiffLineSectors, place.data())) return;
-        disc_mods_after_read(kAiffLineLba, place.size(), place.data());  // (a mod's own line stays)
-        vag = aiff_to_vag(place.data(), place.size());
-        if (vag.empty()) return;
-        std::fprintf(stderr, "[disc] Joba's announcer: the line at sector 0x%x made from its AIFF file, %zu bytes\n", kAiffLineLba, vag.size());
-        vag.resize((vag.size() + kSector - 1) / kSector * kSector);
-    });
+// The lines met, by their first sector: each a VAG in whole sectors (empty: an AIFF file that is not converted)
+std::mutex g_m;
+std::map<uint32_t, std::vector<uint8_t>> g_lines;
+
+bool is_aiff(const uint8_t* p) { return std::memcmp(p, "FORM", 4) == 0 && std::memcmp(p + 8, "AIFF", 4) == 0; }
+
+std::vector<uint8_t> make_line(uint32_t lba, uint32_t form) {
+    constexpr uint32_t kLongest = 8 << 20;  // (over a minute and a half)
+    if (g_read == nullptr || form > kLongest) return {};
+    const uint32_t sectors = (form + 8 + kSector - 1) / kSector;
+    std::vector<uint8_t> place(size_t{sectors} * kSector);
+    if (!g_read(lba, sectors, place.data())) return {};
+    disc_mods_after_read(lba, place.size(), place.data());
+    std::vector<uint8_t> vag = aiff_to_vag(place.data(), place.size());
+    if (vag.empty()) return {};
+    std::fprintf(stderr, "[disc] Joba's announcer: the line at sector 0x%x made from its AIFF file, %zu bytes\n", lba, vag.size());
+    vag.resize((vag.size() + kSector - 1) / kSector * kSector);
     return vag;
 }
 }  // namespace
@@ -133,12 +138,18 @@ void aiff_line_set(bool (*wanted)(), AiffLineRead read) {
 }
 
 void aiff_line_after_read(uint32_t lba, uint64_t bytes, uint8_t* dst) {
-    constexpr uint64_t kPlace = uint64_t{kAiffLineLba} * kSector;
+    if (g_wanted == nullptr || !g_wanted()) return;
+    const std::scoped_lock lock(g_m);
+    for (uint64_t at = 0; at + 12 <= bytes; at += kSector) {
+        const uint32_t sector = lba + static_cast<uint32_t>(at / kSector);
+        if (is_aiff(dst + at) && g_lines.find(sector) == g_lines.end()) g_lines.emplace(sector, make_line(sector, be32(dst + at + 4)));
+    }
     const uint64_t start = uint64_t{lba} * kSector, end = start + bytes;
-    if (end <= kPlace || start >= kPlace + uint64_t{kAiffLineSectors} * kSector || g_wanted == nullptr || !g_wanted()) return;
-    const std::vector<uint8_t>& vag = line();
-    const uint64_t from = std::max(start, kPlace), to = std::min(end, kPlace + vag.size());
-    if (from < to) std::memcpy(dst + (from - start), vag.data() + (from - kPlace), to - from);
+    for (const auto& [sector, vag] : g_lines) {
+        const uint64_t place = uint64_t{sector} * kSector;
+        const uint64_t from = std::max(start, place), to = std::min(end, place + vag.size());
+        if (from < to) std::memcpy(dst + (from - start), vag.data() + (from - place), to - from);
+    }
 }
 
 }  // namespace rac2

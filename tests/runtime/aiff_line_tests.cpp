@@ -1,4 +1,4 @@
-// The line that is an AIFF file on the disc (runtime/kernel/aiff_line.h), on a made-up sound: no game data. What comes out is decoded
+// The lines that are AIFF files on the disc (runtime/kernel/aiff_line.h), on a made-up sound: no game data. What comes out is decoded
 // as the SPU2 decodes it and compared with what went in.
 #include <runtime/kernel/aiff_line.h>
 
@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 using namespace rac2;
@@ -73,16 +74,20 @@ std::vector<int16_t> decode(const uint8_t* p, size_t bytes) {
     return out;
 }
 
-// the disc: the file at the line's place, 0xee around it
-std::vector<uint8_t> g_file;
+// the disc: two files at their places, 0xee around them
+constexpr uint32_t kFirst = 0x17c000, kSecond = 0x17cfd1;
+std::vector<uint8_t> g_file, g_other;
 bool g_on = false;
 int g_reads = 0;
 bool image(uint32_t lba, uint32_t sectors, void* dst) {
     ++g_reads;
     auto* d = static_cast<uint8_t*>(dst);
     for (uint64_t i = 0; i < uint64_t{sectors} * kSector; ++i) {
-        const int64_t at = (int64_t{lba} - kAiffLineLba) * kSector + static_cast<int64_t>(i);
-        d[i] = at >= 0 && at < static_cast<int64_t>(g_file.size()) ? g_file[static_cast<size_t>(at)] : 0xee;
+        d[i] = 0xee;
+        for (const auto& [place, file] : {std::pair{kSecond, &g_file}, std::pair{kFirst, &g_other}}) {
+            const int64_t at = (int64_t{lba} - place) * kSector + static_cast<int64_t>(i);
+            if (at >= 0 && at < static_cast<int64_t>(file->size())) d[i] = (*file)[static_cast<size_t>(at)];
+        }
     }
     return true;
 }
@@ -137,31 +142,40 @@ int main() {
     check(aiff_to_vag(cut.data(), cut.size()).empty(), "samples past the end");
 
     // the reads of the disc
+    g_other = aiff(std::vector<int16_t>(pcm.begin(), pcm.begin() + 30001));
+    const std::vector<uint8_t> vag2 = aiff_to_vag(g_other.data(), g_other.size());
     const auto plain = [](uint32_t lba, uint32_t n) {
         std::vector<uint8_t> b(size_t{n} * kSector);
         image(lba, n, b.data());
         --g_reads;
         return b;
     };
-    check(read(kAiffLineLba, 1) == plain(kAiffLineLba, 1), "changed before the start");
+    check(read(kSecond, 1) == plain(kSecond, 1), "changed before the start");
     aiff_line_set([] { return g_on; }, image);
-    check(read(kAiffLineLba, 4) == plain(kAiffLineLba, 4) && g_reads == 0, "off: the disc's bytes changed, or the line was made");
+    check(read(kSecond, 4) == plain(kSecond, 4) && g_reads == 0, "off: the disc's bytes changed, or the line was made");
     g_on = true;
-    check(read(kAiffLineLba - 3, 3) == plain(kAiffLineLba - 3, 3) && read(kAiffLineLba + kAiffLineSectors, 2) == plain(kAiffLineLba + kAiffLineSectors, 2) &&
+    check(read(kSecond - 3, 3) == plain(kSecond - 3, 3) && read(kSecond + 180, 2) == plain(kSecond + 180, 2) &&
               g_reads == 0,
           "the places beside it changed");
     // a sector at a time, as the stream reads it; and one read across the place's start
     std::vector<uint8_t> got;
     for (uint32_t s = 0; s < 60; ++s) {
-        const auto one = read(kAiffLineLba + s, 1);
+        const auto one = read(kSecond + s, 1);
         got.insert(got.end(), one.begin(), one.end());
     }
     check(got.size() >= vag.size() && std::memcmp(got.data(), vag.data(), vag.size()) == 0, "the line read a sector at a time");
-    const auto across = read(kAiffLineLba - 1, 3);
+    const auto across = read(kSecond - 1, 3);
     check(across[kSector - 1] == 0xee && std::memcmp(&across[kSector], vag.data(), 2 * kSector) == 0, "a read across the start");
     check(g_reads == 1, "the line was made more than once");
+    const auto other = read(kFirst, static_cast<uint32_t>((vag2.size() + kSector - 1) / kSector));
+    check(g_reads == 2 && std::memcmp(other.data(), vag2.data(), vag2.size()) == 0, "the other line, read whole");
+    check(read(kSecond, 1) != plain(kSecond, 1) && read(kFirst + 1, 1) != plain(kFirst + 1, 1) && g_reads == 2, "the two lines, again");
+    // one that is not converted (8 bits): as on the disc, and not tried at every read
+    g_other = aiff(pcm, 1, 8);
+    g_other.insert(g_other.begin(), 100 * kSector, 0xee);
+    check(read(kFirst + 100, 2) == plain(kFirst + 100, 2) && read(kFirst + 100, 2) == plain(kFirst + 100, 2) && g_reads == 3, "8 bits: changed, or read again");
     g_on = false;
-    check(read(kAiffLineLba, 1) == plain(kAiffLineLba, 1), "off again: the disc's bytes changed");
+    check(read(kSecond, 1) == plain(kSecond, 1), "off again: the disc's bytes changed");
     if (!failed) std::puts("AIFF line tests passed");
     return failed != 0;
 }

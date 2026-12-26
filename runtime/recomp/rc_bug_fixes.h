@@ -12,7 +12,7 @@ enum BugFixNumber : int { kFixMuseumExit = 1, kFixSinking = 2, kFixOutfitMessage
 // a row's choice (any thread; read by the game's thread). A player's run only: rac2-boot has them off unless RAC2_BUG_FIXES asks
 void set_bug_fix(int number, bool on);
 
-// (rc_iop.cpp, as the sound starts) 6: the announcer's line on Joba, given as the disc is read (runtime/kernel/aiff_line.h)
+// (rc_iop.cpp, as the sound starts) 6: the announcer's lines on Joba, given as the disc is read (runtime/kernel/aiff_line.h)
 void fix_joba_announcer_start();
 
 }  // namespace rac2::rc

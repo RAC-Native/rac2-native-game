@@ -11,7 +11,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
 | 4 | Fix: Camera Shots | While the camera shows another place for a time (on Oozla, Damosel, Grelbin and Yeedil), a hit or a fall can move Ratchet out of sight. | He stays still until the shot ends. |
 | 5 | Fix: Aranos Wrench | In Challenge Mode Aranos never gives the last OmniWrench. | It is there and Ratchet gets it. |
-| 6 | Fix: Joba Announcer | One line of the announcer in Joba's arena is never heard. | It is heard. |
+| 6 | Fix: Joba Announcer | Two lines of the announcer in Joba's arena are never heard. | They are heard. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -57,12 +57,13 @@ taken but is seen only once the planet is loaded again.
 
 ## 6. Joba Announcer
 
-The arena's lines on Joba are in AUDIO11.WAD, each a VAG, the format the PS2's sound driver plays. On the American disc one of them,
-place 77 (sector 0x17cfd1, 4.2 seconds), is still the AIFF file it was to be made from. The driver ends a sound whose header it does
-not know, so the line is silent on a PS2 too. The European disc has it as a VAG. With the fix a read of that place gives the line as
-a VAG (`runtime/kernel/aiff_line.h`, the last step of `disc_read`), made from the player's own disc the first time it is asked for.
-Nothing of the sound is in this repository, no hook is needed in the game's code, and a mod that puts its own sound there keeps it.
-The line is in English with every voice language. A disc with anything but an AIFF file in that place is left as it is.
+The arena's lines on Joba are in AUDIO11.WAD, each a VAG, the format the PS2's sound driver plays. On the American disc two of them are
+still the AIFF files they were to be made from: place 77 (sector 0x17cfd1, 4.2 seconds; by its length and its order the European
+disc's "falls to pieces") and place 60 (5.2 seconds, after the Megapede's victory line). The driver ends a sound whose header it does
+not know, so they are silent on a PS2 too. With the fix a read of such a file gives the line as a VAG (`runtime/kernel/aiff_line.h`,
+the last step of `disc_read`), made from the player's own disc the first time it is asked for. The file is known by its own header, not
+by its place: any other the game streams is converted the same way. Nothing of the sound is in this repository, no hook is needed in
+the game's code, and a mod that puts its own sound there keeps it. The lines are in English with every voice language.
 
 With the fix off the port has to do as the driver does and go on without the line. An engine that answers the game "no stream"
 there leaves it waiting: the sound stops and the game freezes (issue 118), which is mended in the engine, not by this row.

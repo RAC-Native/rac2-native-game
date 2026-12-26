@@ -27,7 +27,7 @@ constexpr rac::settings::BugFix kFixes[] = {
     {kFixAranosWrench, "bugfix_aranos_wrench", "Aranos Wrench",
      "In Challenge Mode Aranos gives the last OmniWrench (in the original it is never handed over)."},
     {kFixJobaAnnouncer, "bugfix_joba_announcer", "Joba Announcer",
-     "The arena's announcer on Joba says a line that the American disc has in a format the game cannot play."},
+     "The arena's announcer on Joba says the lines that the American disc has in a format the game cannot play."},
 };
 rac::settings::BugFixes g_fixes(kFixes, "RAC2_BUG_FIXES");
 
