@@ -75,7 +75,9 @@ rac1-native's debug move (there F2 / L3; F2 is this window here), with the same 
 - Each time it goes on or off the log says where he is: `[devtools] move Ratchet on: level <n>, position <x> <y> <z>, facing <radians>`.
 
 He is put in his place once a frame, at the game's pad poll, his velocities cleared, before his own update: gravity and the
-walls act on one frame at most. The camera is the active camera record's position (`src/game/camera/cameras.h`).
+walls act on one frame at most. An older note here said that this froze level 0 within a few frames: it does not (30 s and 60 s
+held still in the air there, 2026-12-26). Known limit: over a void (level 0's) the game may start its own fall, state 116, and put him back at the
+start 138 vsyncs later; the next frame has him in the air again, so he jumps about every 2.3 s until he is over ground. The camera is the active camera record's position (`src/game/camera/cameras.h`).
 
 ## Going Commando's memory (dev_game.cpp)
 
@@ -140,10 +142,6 @@ stderr at each vsync it changed: `[watch] vsync <n> <address>=<value>`. The hero
 - **The free camera**: not ported (the game camera's position is known: `src/game/camera/cameras.h`).
 - **Not found in Going Commando's memory yet**: the language; the platinum bolts, the weapon mods, the ship's upgrades,
   the Challenge Mode's switch; the Platinum weapons' numbers. They come as the ports find them.
-- **Moving the hero by hand** (rac1-native's: held in the air, every frame): placed by these tools each frame while
-  off the ground, the hero's update freezes the game within a few frames (level 0: its joints' copy to the scratchpad,
-  0x314080, waits for a transfer of 0 quadwords). It needs a hook in the hero's own update (a fix in
-  tools/recomp/fixes.py). One teleport, the hero falling back, is fine.
 - **Freezing and retiring mobys**: rac1-native's are hooks in its ported moby update loop; rac2-native runs the
   recompiled loop (a hook there is a fix in tools/recomp/fixes.py).
 - **The state snapshot** and **killing the hero**: not ported.
