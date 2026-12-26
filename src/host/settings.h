@@ -82,6 +82,9 @@ struct Settings {
     // the renderer (taken at the next start; RAC2_RENDERER wins): 1 the MRP, always -- no Options row; a file's "replica" is read as the
     // MRP (0, the GS replica, only through RAC2_RENDERER=replica: the debug tools' Rendering tab)
     int renderer = 1;
+    // the graphics API (Options > Display > Renderer, only in a Windows build with Direct3D 12; taken at the next start,
+    // RAC2_RENDERER=vulkan / d3d12 wins): 0 Vulkan, 1 DirectX 12. Another build keeps the file's value and draws with its own API
+    int graphics_api = 0;
     // the GPU (Options > Display > GPU, render/gpu_select.h; taken at the next start, RAC2_GPU wins): the device's full name and UUID,
     // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
     std::string gpu_name, gpu_uuid;
@@ -127,6 +130,8 @@ struct Settings {
     // Options > Advanced > Tap Triangle (rac1-native's quick_tap): 0 Off, 1 the last two items, 2 the last three
     int quick_tap = 0;
     int quick_tap_slots() const { return quick_tap <= 0 ? 0 : quick_tap + 1; }
+    // Options > Gameplay > LaserMines (game/hero/laser_mines.h): 1 in the quick select
+    int laser_mines = 0;
     // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
     // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
     // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win

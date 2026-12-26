@@ -188,6 +188,21 @@ class DiscInTheFolder(TempFolder):
         self.assertEqual(setup.DATA_DISCS_FILE.read_text(encoding="utf-8"), f"{new / 'discs/eu.iso'}\n")
 
 
+@unittest.skipIf(setup.WINDOWS or setup.MACOS, "Linux's check")
+class Vulkan(TempFolder):
+    def test_headers_and_loader(self):
+        """vulkan.pc without the headers is Arch's loader package; the headers without a loader do not link."""
+        for n, (header, pc, lib, want) in enumerate(((0, 1, 0, False), (1, 0, 0, False), (0, 0, 1, False), (0, 1, 1, False),
+                                                     (1, 1, 0, True), (1, 0, 1, True))):
+            root = self.dir / str(n)
+            for there, file in ((header, "include/vulkan/vulkan.h"), (lib, "lib/x86_64-linux-gnu/libvulkan.so")):
+                if there:
+                    (root / file).parent.mkdir(parents=True)
+                    (root / file).touch()
+            with mock.patch.object(setup, "prefixes", return_value=[root]), mock.patch.object(setup, "pkg_config", return_value=bool(pc)):
+                self.assertEqual(setup.vulkan_ok(), want, (header, pc, lib))
+
+
 class DiscQuestion(unittest.TestCase):
     def test_no_one_to_answer(self):
         """Windows takes NUL for a terminal: the question is asked and ends at once."""

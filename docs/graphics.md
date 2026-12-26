@@ -30,7 +30,11 @@ frames, and a press that opens none (a vendor's) takes nothing (`src/game/hero/w
 takes). Fireboots (off): boots the
 game was finished without, worn over his own pair (`src/game/hero/fireboots.cpp`; `fireboots` in settings.ini, RAC2_FIREBOOTS=1 for
 rac2-boot). While the fire button is held they leave a trail of flames; a trail that closes a circle sets off a blast in its middle. They
-are not kept in the save. Quick Select pause uses the original
+are not kept in the save. LaserMines (off): the weapon the game was finished without, in the Weapons and Quick Select pages' Recovered row
+(HD Menus; docs/native-menus.md) and at the quick select's first empty place until another is chosen there
+(`src/game/hero/laser_mines.cpp`; `laser_mines` in settings.ini, RAC2_LASER_MINES=1 for rac2-boot). Its textures are the disc's
+unfinished grey ones, its icon the game's question mark, its ammo full at the start of each level, and it is not kept in the save.
+Quick Select pause uses the original
 game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
 
 Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).
@@ -39,7 +43,8 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 ## Display
 
 [HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
-Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
+Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, on Windows Renderer (Vulkan or DirectX 12: [DirectX 12](d3d12.md)),
+GPU and, on Linux, Video Driver.
 
 HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
 Fit Screen shows. One chosen on a wider screen stays until it is changed.
@@ -151,7 +156,7 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
   chosen. When the chosen device's `vkCreateDevice` fails, the game retries on Automatic's.
 - **`RAC2_GPU=<part of a name, or a UUID>`** forces a device for one run (any case: `RAC2_GPU=llvmpipe`, `RAC2_GPU=890m`,
   `RAC2_GPU=4070`); `RAC2_GPU=auto` forces Automatic. It wins over the row and is not saved. `rac2-boot` (headless, the
-  tests) takes it too: the first device with Vulkan 1.3 whose name or UUID holds it.
+  tests) takes it too: the first device with Vulkan 1.3 whose name or UUID holds it. Without it, a discrete GPU before an integrated one.
 - The log says what was chosen and why:
 
 ```

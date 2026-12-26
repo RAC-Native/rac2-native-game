@@ -5,6 +5,7 @@
 #include "render/vk/vk_context.h"
 #include "render/gpu_select.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,7 +59,17 @@ public:
         vkEnumeratePhysicalDevices(c_.instance, &pn, nullptr);
         std::vector<VkPhysicalDevice> pds(pn);
         vkEnumeratePhysicalDevices(c_.instance, &pn, pds.data());
+        // (the window's order, vk_renderer.cpp pick_device: a discrete GPU, an integrated one, the rest)
+        std::stable_sort(pds.begin(), pds.end(), [](VkPhysicalDevice a, VkPhysicalDevice b) {
+            const auto rank = [](VkPhysicalDevice pd) {
+                VkPhysicalDeviceProperties p;
+                vkGetPhysicalDeviceProperties(pd, &p);
+                return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 0 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : 2;
+            };
+            return rank(a) < rank(b);
+        });
         // RAC2_GPU=<part of a name, or a UUID> (render/gpu_select.h): the first such device with Vulkan 1.3; none, or "auto": the first
+        // of that order
         const char* want = std::getenv("RAC2_GPU");
         if (want != nullptr && (*want == '\0' || std::strcmp(want, "auto") == 0)) want = nullptr;
         for (int pass = want != nullptr ? 0 : 1; pass < 2 && c_.physical == VK_NULL_HANDLE; ++pass)
@@ -87,11 +98,11 @@ public:
             vkGetPhysicalDeviceProperties2(c_.physical, &p2);
             const char* name = p2.properties.deviceName;
             if (want == nullptr)
-                std::fprintf(stderr, "[gpu] rac2-boot: %s (the first with Vulkan 1.3)\n", name);
+                std::fprintf(stderr, "[gpu] rac2-boot: %s (Automatic)\n", name);
             else if (gpu_contains(name, want) || gpu_contains(gpu_uuid_text(idp.deviceUUID), want))
                 std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: %s\n", want, name);
             else
-                std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: not found, the first with Vulkan 1.3 instead: %s\n", want, name);
+                std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: not found, Automatic instead: %s\n", want, name);
         }
         if (c_.physical == VK_NULL_HANDLE) {
             error = "no Vulkan 1.3 GPU";

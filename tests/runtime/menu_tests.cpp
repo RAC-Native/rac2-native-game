@@ -8,13 +8,16 @@
 #include <runtime/recomp/rc_intro.h>
 #include <runtime/recomp/rc_pad.h>
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 // No VU0 code is needed for synthetic 2D packets.
 namespace rac2::vu0 {
 void register_generated_programs() {}
 }
 
+int weapon_menu_tests();
 int main() {
     using namespace rac2::rc;
     int failed = 0;
@@ -331,6 +334,7 @@ int main() {
         menu_hide();
         check(!picture.get(1600, 900, 16.f / 9), "The menu's picture outlived it");
     }
+    failed += weapon_menu_tests();
     if (!failed) std::puts("Menu packet tests passed");
     return failed != 0;
 }

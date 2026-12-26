@@ -197,6 +197,23 @@ def compiler_ok():
     return False
 
 
+def prefixes():
+    """Where CMake looks for a library that no option places: the system's folders, the Vulkan SDK's and CMAKE_PREFIX_PATH's
+    when they are set, and the folder above each bin in PATH."""
+    out = ["/usr", "/usr/local", os.environ.get("VULKAN_SDK")] + os.environ.get("CMAKE_PREFIX_PATH", "").split(os.pathsep)
+    out += [os.path.dirname(d) for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.basename(d) in ("bin", "sbin")]
+    return [Path(p) for p in dict.fromkeys(out) if p]
+
+
+def vulkan_ok():
+    """Vulkan's headers and its loader's library, as CMake's FindVulkan wants them: both. pkg-config alone does not say so, as
+    some systems (Arch) keep vulkan.pc in the loader's package and the headers in another."""
+    at = prefixes()
+    return (any((p / "include/vulkan/vulkan.h").is_file() for p in at)
+            and (pkg_config("vulkan") or any(next(p.glob(lib), None) for p in at
+                                             for lib in ("lib/libvulkan.so", "lib64/libvulkan.so", "lib/*-linux-gnu/libvulkan.so"))))
+
+
 def vulkan_driver_ok():
     """A Vulkan driver (an ICD's manifest where the loader looks for it): Mesa's, or a GPU vendor's."""
     dirs = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d"]
@@ -221,7 +238,7 @@ DEPENDENCIES = [
     ("Ninja (the build tool)", True, lambda: shutil.which("ninja") is not None, "ninja-build", "ninja-build", "ninja"),
     ("clang 15 or newer (or GCC 13+)", True, compiler_ok, "clang lld", "clang lld", "clang lld"),
     ("pkg-config", True, lambda: shutil.which("pkg-config") is not None, "pkg-config", "pkgconf-pkg-config", "pkgconf"),
-    ("the Vulkan development files", True, lambda: pkg_config("vulkan") or has_header("vulkan/vulkan.h"),
+    ("Vulkan's development files (the headers and the loader)", True, vulkan_ok,
      "libvulkan-dev", "vulkan-loader-devel vulkan-headers", "vulkan-icd-loader vulkan-headers"),
     ("glslc (the shader compiler)", True, lambda: shutil.which("glslc") is not None, "glslc", "glslc", "shaderc"),
     ("SDL3's development files (the window, the sound, the gamepads)", True, lambda: pkg_config("sdl3"),

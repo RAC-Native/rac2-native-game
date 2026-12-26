@@ -28,6 +28,7 @@
 // written back, when the card has none of its own by that name (show_rc1_saves; the engine's rac/games/earlier_saves.h).
 #include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_recovered.h>
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/sif/sif_rpc.h>
@@ -128,7 +129,7 @@ int32_t finish(uint32_t, uint32_t, int32_t accepted) {
 // The open files: their names on the card, for the quick select rings kept beside a save
 struct Open {
     std::string name;
-    bool rings = false;
+    bool rings = false, written = false, failed = false, empty = false;
 };
 std::map<int32_t, Open> g_open;
 constexpr int32_t kSaveHead = 8 + 7416;  // a save's head, what the list of saves shows
@@ -173,8 +174,13 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
     }
     case 0x03: {
         const int32_t fd = static_cast<int32_t>(r32(s));
-        g_open.erase(fd);
-        return finish(recv, rsize, mc_close(fd));
+        const int32_t result = finish(recv, rsize, mc_close(fd));
+        if (auto file = g_open.extract(fd); file && result >= 0 && file.mapped().written && !file.mapped().failed) {
+            const auto path = host_of(file.mapped().name);
+            if (file.mapped().empty) recovered_delete(path);
+            else rings_store(path);
+        }
+        return result;
     }
     case 0x04: return finish(recv, rsize, mc_seek(static_cast<int32_t>(r32(s)), static_cast<int32_t>(r32(s + 0x10)), static_cast<int32_t>(r32(s + 0x14))));
     case 0x05: {
@@ -202,9 +208,17 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         // (the head: the caller's first bytes, copied into the request too; in EE memory just before the aligned part)
         const int32_t put = finish(recv, rsize, mc_write(fd, buf - head, static_cast<int32_t>(n + head)));
         const auto it = g_open.find(fd);
-        if (put >= 0 && it != g_open.end() && !it->second.rings && own_save(it->second.name) && !g_card_dir.empty()) {
-            it->second.rings = true;
-            rings_store(host_of(it->second.name));
+        if (it != g_open.end() && own_save(it->second.name) && !g_card_dir.empty()) {
+            if (put < 0 || static_cast<uint32_t>(put) != n + head) it->second.failed = true;
+            else if (put > 0) {
+                // Initialising a card writes every slot, including blanks.
+                // Field zero is the level number (-1 for an empty slot).
+                const auto data = buf - head;
+                if (!it->second.written && put >= kSaveHead && r32(data) == kSaveHead - 8 &&
+                    r32(data + 16) == 0 && r32(data + 20) == 4)
+                    it->second.empty = r32(data + 24) == ~0u;
+                it->second.written = true;
+            }
         }
         return put;
     }
@@ -212,9 +226,13 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         if (r32(s) != 0) return kNoCard;
         return finish(recv, rsize, mc_get_dir(0, 0, s + 0x14, r32(s + 8) != 0 ? 1 : 0, static_cast<int32_t>(r32(s + 0xc)), r32(s + 0x10)));
     }
-    case 0x0f:
+    case 0x0f: {
         if (r32(s) != 0) return kNoCard;
-        return finish(recv, rsize, mc_delete(0, 0, s + 0x14));
+        const auto name = str(s + 0x14, 0x400);
+        const auto result = finish(recv, rsize, mc_delete(0, 0, s + 0x14));
+        if (result >= 0 && own_save(name) && !g_card_dir.empty()) recovered_delete(host_of(name));
+        return result;
+    }
     case 0x10: case 0x11: return r32(s + 4) == 0 ? 0 : kNoCard;
     default: {
         static std::set<uint32_t> said;

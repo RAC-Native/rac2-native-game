@@ -82,6 +82,9 @@ struct MenuPage {
     void (*moved)(void* user) = nullptr;  // (the game thread; optional) another row selected
 };
 
+// a text of ours the game looks up by its number: the LaserMines' name (src/game/hero/laser_mines.cpp)
+constexpr uint32_t kTextLaserMines = 0x7e40;
+
 // The page shown as Options > Graphics (nullptr, the default: the game's menu as it is). Before the game runs.
 void menu_set_page(const MenuPage* page);
 // Our pages, in this order after Camera in the Options list (six at most: Display, Graphics, PC Controls, Language, Advanced, Exit to Desktop). Before the game runs.

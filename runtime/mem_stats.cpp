@@ -17,6 +17,7 @@ namespace rac2 {
 namespace {
 struct Told {
     std::size_t n = 0, bytes = 0;
+    bool part = false;  // (of another line: not in the sum)
 };
 std::mutex g_mu;
 std::map<std::string, Told> g_told;
@@ -52,7 +53,12 @@ uint64_t mem_stats_every() {
 
 void mem_stats_tell(const char* what, std::size_t n, std::size_t bytes) {
     std::lock_guard<std::mutex> lock(g_mu);
-    g_told[what] = {n, bytes};
+    g_told[what] = {n, bytes, false};
+}
+
+void mem_stats_part(const char* what, std::size_t n, std::size_t bytes) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_told[what] = {n, bytes, true};
 }
 
 void mem_stats_caches(void (*tell)()) {
@@ -83,7 +89,7 @@ void mem_stats_vsync(uint64_t vsync) {
     std::size_t sum = 0;
     for (const auto& [what, t] : g_told) {
         std::fprintf(stderr, "[mem]   %8.2f MB  %8zu  %s\n", static_cast<double>(t.bytes) / kMb, t.n, what.c_str());
-        sum += t.bytes;
+        if (!t.part) sum += t.bytes;
     }
     std::fprintf(stderr, "[mem]   %8.2f MB            in all\n", static_cast<double>(sum) / kMb);
 }

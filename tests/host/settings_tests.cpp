@@ -52,13 +52,15 @@ int main() {
         Settings s;
         CHECK(!s.load() && !s.first_start(controls, "it") && s.text_language_value() == 0);
     }
-    // Fireboots: off unless asked for, and kept
+    // Fireboots, LaserMines: off unless asked for, and kept
     {
         Settings s;
-        CHECK(s.fireboots == 0);
+        CHECK(s.fireboots == 0 && s.laser_mines == 0);
         s.fireboots = 1;
         Settings r;
-        CHECK(s.save() && r.load() && r.fireboots == 1);
+        CHECK(s.save() && r.load() && r.fireboots == 1 && r.laser_mines == 0);
+        s.fireboots = 0, s.laser_mines = 1;
+        CHECK(s.save() && r.load() && r.fireboots == 0 && r.laser_mines == 1);
     }
     fs::remove_all(dir);
     std::printf(g_fail == 0 ? "settings tests: ok\n" : "settings tests: %d failed\n", g_fail);
