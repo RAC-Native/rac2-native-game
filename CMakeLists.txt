@@ -477,6 +477,8 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_menu_pointer.cpp
     runtime/recomp/rc_vendor.cpp
     runtime/recomp/rc_rings.cpp
+    runtime/recomp/rc_recovered.cpp
+    runtime/recomp/rc_weapon_menu.cpp
     runtime/recomp/rc_bug_fixes.cpp
     runtime/recomp/rc_2d.cpp
     runtime/recomp/rc_mrp.cpp
@@ -485,9 +487,13 @@ add_library(rac2_recomp STATIC
     runtime/recomp/rc_oracle.cpp
     runtime/recomp/rc_port_check.cpp
 )
+# (engine headers a release of it does not have yet: goes away with the first pin that has them)
+if(NOT EXISTS ${_rac2_engine}/src/rac/ui/sections.h)
+    target_include_directories(rac2_recomp PRIVATE src/engine_ahead)
+endif()
 target_link_libraries(rac2_recomp PUBLIC rac2_runtime rac2_platform rac2_formats rac::kept PRIVATE rac::ui rac::games rac2_font rac::crash)  # (games: Ratchet & Clank 1's saves, rc_mc.cpp)
-add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp)
-target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac2_runtime rac::gs rac::ps2 rac2_runtime)  # (the runtime again: the movies in rac::ps2 read its disc)
+add_executable(rac2-menu-tests tests/runtime/menu_tests.cpp tests/runtime/weapon_menu_tests.cpp)
+target_link_libraries(rac2-menu-tests PRIVATE rac2_recomp rac::ui rac2_runtime rac::gs rac::ps2 rac2_runtime)  # (the runtime again: the movies in rac::ps2 read its disc)
 add_executable(rac2-bug-fix-tests tests/runtime/bug_fix_tests.cpp)
 target_link_libraries(rac2-bug-fix-tests PRIVATE rac2_recomp)
 
@@ -548,7 +554,7 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
     file(GLOB RAC2_GEN_VU1_SOURCES CONFIGURE_DEPENDS "${RAC2_GEN_DIR}/vu0/*.cpp" "${RAC2_GEN_DIR}/vu1/*.cpp")
     set_source_files_properties(${RAC2_GEN_VU1_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     # (the hand ports, src/game: in place of generated functions, proved by the oracle)
-    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/sun_look.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/hero/fireboots.cpp src/game/mouse_look.cpp src/game/control_style.cpp src/host/mods_menu.cpp)
+    add_library(rac2_game STATIC src/host/game.cpp src/host/behav_trace.cpp src/host/progress.cpp src/host/graphics_menu.cpp src/game/ports.cpp src/game/lib/libc.cpp src/game/math/vecmath_port.cpp src/game/render/vu1_tie.cpp src/game/render/vu1_shrub.cpp src/game/render/vu1_particles.cpp src/game/render/vu1_mrp.cpp src/game/render/vu1_moby.cpp src/game/render/vu1_tfrag.cpp src/game/ovl/moby_skin.cpp src/game/ovl/dma_send.cpp src/game/image_table.cpp src/game/ovl/render_frame.cpp src/game/ovl/sun_look.cpp src/game/ovl/render_view.cpp src/game/ovl/moby_pass.cpp src/game/ovl/moby_draw.cpp src/game/ovl/moby_lod.cpp src/game/ovl/world_lod.cpp src/game/ovl/moby_scene.cpp src/game/ovl/moby_joints.cpp src/game/ovl/moby_native.cpp src/game/ovl/world_shrub.cpp src/game/ovl/world_tfrag.cpp src/game/ovl/world_tie.cpp src/game/collision/collision.cpp src/game/ovl/update_vu0.cpp src/game/ovl/update_mobys.cpp src/game/ovl/update_pose.cpp src/game/ovl/update_joints.cpp src/game/math/vu0_helpers.cpp src/game/ovl/world_tie_light.cpp src/game/ovl/draw_vu0.cpp src/game/ovl/camera.cpp src/game/ovl/camera_types.cpp src/game/hero/weapon_step.cpp src/game/hero/fireboots.cpp src/game/hero/laser_mines.cpp src/game/mouse_look.cpp src/game/control_style.cpp src/host/mods_menu.cpp)
     target_include_directories(rac2_game PUBLIC src)
     target_link_libraries(rac2_game PUBLIC rac2_gen rac2_formats rac::control PRIVATE rac::math rac::collision rac::moby rac::anim rac::progress rac::crash rac::mods)
     if(EXISTS "${RAC2_GEN_DIR}/fold/select.cpp")  # (the levels' functions folded: engine/tools/codegen/fold_images.py)

@@ -193,6 +193,21 @@ void rings_place_in(Ctx& c);
 void rings_add_in(Ctx& c);
 void rings_new_game();
 void rings_page_in(Ctx& c, uint32_t sound_fn);
+void rings_save_copy(Ctx& c);
+struct WeaponBindings {
+    uint32_t page, weapons, gadgets, sound, text, objects, held, base_item, bar;
+    uint32_t fn(uint32_t reference) const { return page + reference - 0x4384d0; }
+    bool valid() const;
+};
+bool quick_input(Ctx&, WeaponBindings);
+bool quick_grid(Ctx&, bool, WeaponBindings);
+void quick_owned(Ctx&);
+void quick_cursor(Ctx&, bool);
+void weapons_input(Ctx&, WeaponBindings);
+void weapons_selected(Ctx&);
+void weapons_owned(Ctx&, bool);
+void weapons_ammo(Ctx&);
+bool weapons_grid(Ctx&, WeaponBindings);
 uint32_t menu_string(const std::string& text);  // (rc_menu.cpp) a text of the host's for a page of the game's: its place
 void skip_scenes_in(Ctx& c);  // (fixes.py _skip_scenes) Start may end any scene or movie, when set (rc_game.h set_skip_scenes)
 void moby_side_in(Ctx& c);
