@@ -82,6 +82,9 @@ struct Settings {
     // the renderer (taken at the next start; RAC2_RENDERER wins): 1 the MRP, always -- no Options row; a file's "replica" is read as the
     // MRP (0, the GS replica, only through RAC2_RENDERER=replica: the debug tools' Rendering tab)
     int renderer = 1;
+    // the graphics API (Options > Display > Renderer, only in a Windows build with Direct3D 12; taken at the next start,
+    // RAC2_RENDERER=vulkan / d3d12 wins): 0 Vulkan, 1 DirectX 12. Another build keeps the file's value and draws with its own API
+    int graphics_api = 0;
     // the GPU (Options > Display > GPU, render/gpu_select.h; taken at the next start, RAC2_GPU wins): the device's full name and UUID,
     // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
     std::string gpu_name, gpu_uuid;

@@ -19,6 +19,12 @@
 #include <rac/gs_gpu/gs_hooks.h>
 
 #include <algorithm>
+#include <mutex>
+#include <utility>
+
+#if RAC2_HAVE_D3D12
+#include "render/d3d12/d3d12_renderer.h"
+#endif
 
 namespace rac2::render {
 
@@ -104,6 +110,21 @@ std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error
         error = "Metal is macOS's";
         return nullptr;
 #endif
+    case Api::D3D12:
+#if RAC2_HAVE_D3D12
+        {
+            D3d12Context c;
+            if (!d3d12_context(renderer, c)) {
+                error = "not a Direct3D 12 renderer";
+                return nullptr;
+            }
+            std::unique_ptr<GsDevice> device = create_d3d12_gs_device(c, error);
+            return device ? make_gs_core(std::move(device), error) : nullptr;
+        }
+#else
+        error = "this build has no Direct3D 12";
+        return nullptr;
+#endif
     }
     error = "unknown graphics API";
     return nullptr;
@@ -123,6 +144,21 @@ std::unique_ptr<GsRenderer> create_headless_gs(Api api, std::string& error) {
         return create_headless_metal_gs(error);
 #else
         error = "Metal is macOS's";
+        return nullptr;
+#endif
+    case Api::D3D12:
+#if RAC2_HAVE_D3D12
+        {
+            static std::mutex queue_mutex;
+            static D3d12Context c;  // (rac2-boot's one device, kept until the program ends)
+            c.queue_mutex = &queue_mutex;
+            std::string name;
+            if (c.device == nullptr && !create_d3d12_device(c, name, error)) return nullptr;
+            std::unique_ptr<GsDevice> device = create_d3d12_gs_device(c, error);
+            return device ? make_gs_core(std::move(device), error) : nullptr;
+        }
+#else
+        error = "this build has no Direct3D 12";
         return nullptr;
 #endif
     }
