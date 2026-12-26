@@ -192,6 +192,7 @@ uint32_t rings_item(Ctx& c, uint32_t w);
 void rings_place_in(Ctx& c);
 void rings_add_in(Ctx& c);
 void rings_new_game();
+void rings_let_go();
 void rings_page_in(Ctx& c, uint32_t sound_fn);
 void rings_save_copy(Ctx& c);
 struct WeaponBindings {
