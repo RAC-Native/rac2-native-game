@@ -8,7 +8,9 @@
 #include <runtime/recomp/rc_intro.h>
 #include <runtime/recomp/rc_pad.h>
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 // No VU0 code is needed for synthetic 2D packets.
 namespace rac2::vu0 {
