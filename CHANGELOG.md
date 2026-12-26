@@ -45,6 +45,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   characters, and shines through the sky, as in rac1-native. Off by default, in no preset; Vulkan only for now.
   The world casts from the level itself, whether it is in the picture or not, so a shadow no longer comes and goes with what makes it
   as the camera turns. Characters and objects still cast only while they are drawn.
+- **Enhanced: broken objects with random colours and spikes** (#28, "Rainbow Horror"). A piece of Notak's mannequins has the same
+  shape data as another part of it, and was drawn from memory nothing had written. Its triangles are now told by its own data.
 
 ## 0.2.1
 
