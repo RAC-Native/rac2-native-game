@@ -17,8 +17,8 @@ endif()
 
 option(RAC2_DEVTOOLS "Build the debug tools (src/_devtools)" ON)
 # The PS5 (homebrew: ps5-payload-sdk's CMake toolchain sets PROSPERO; docs/ps5.md): the programs without a picture so far
-# (rac2-boot and the tests, as payloads), so no Vulkan is asked for. RAC2_NO_VULKAN is that alone.
-if(PROSPERO)
+# (rac2-boot and the tests) as payloads, so no Vulkan is asked for; an app has it (RAC2_PS5_TITLE). RAC2_NO_VULKAN is that alone.
+if(PROSPERO AND NOT RAC2_PS5_TITLE)
     option(RAC2_NO_VULKAN "Build without the Vulkan renderer (the headless programs)" ON)
 else()
     option(RAC2_NO_VULKAN "Build without the Vulkan renderer (the headless programs)" OFF)
@@ -526,5 +526,17 @@ if(PROSPERO AND RAC2_PS5_TITLE)
         target_sources(rac2-title PRIVATE src/host/controls.cpp src/host/controls_menu.cpp)
         target_link_libraries(rac2-title PRIVATE rac2_game SDL3::SDL3 rac2_render_gs rac2_render)
         target_compile_definitions(rac2-title PRIVATE RAC2_TITLE_BOOT=1)
+    endif()
+    # The game itself: rac2-native's sources and libraries, its main renamed
+    add_library(rac2_app_start OBJECT src/host/ps5_game.cpp)
+    target_include_directories(rac2_app_start PRIVATE src)
+    get_target_property(_rac2_app_sources rac2-native SOURCES)
+    get_target_property(_rac2_app_libs rac2-native LINK_LIBRARIES)
+    get_target_property(_rac2_app_defs rac2-native COMPILE_DEFINITIONS)
+    add_executable(rac2-app ${_rac2_app_sources})
+    target_link_libraries(rac2-app PRIVATE rac2_app_start ${_rac2_app_libs})
+    target_compile_definitions(rac2-app PRIVATE main=rac2_native_main SDL_MAIN_HANDLED=1)
+    if(_rac2_app_defs)
+        target_compile_definitions(rac2-app PRIVATE ${_rac2_app_defs})
     endif()
 endif()

@@ -1,6 +1,6 @@
 // tools/ps5/title/gaps.c: C library functions a PS5 title's modules do not give, for link.sh, as a system without them answers.
 // getresuid, getresgid: no module has them (SDL asks). The rac2_gap_ ones: in libkernel_sys alone, which a title does not load
-// (libc++'s std::filesystem names them, and SDL's processes); link.sh binds the C library's names to them.
+// (libc++'s std::filesystem, SDL's processes and the Vulkan driver's tools name them); link.sh binds the C library's names to them.
 #include <errno.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -24,5 +24,16 @@ long rac2_gap_pathconf(const char* p, int name) {
     if (name == _PC_PATH_MAX) return 1024;
     return not_there();
 }
-pid_t rac2_gap_vfork(void) { return not_there(); }  // (a title starts no process)
+pid_t rac2_gap_fork(void) { return not_there(); }  // (a title starts no process)
+pid_t rac2_gap_vfork(void) { return not_there(); }
 pid_t rac2_gap_setsid(void) { return not_there(); }
+int rac2_gap_mkstemp(char* t) { return (void)t, not_there(); }
+
+// What __builtin_cpu_supports reads, compiler-rt's, which the SDK has not: the PS5's CPU (Zen 2) by GCC's feature numbers
+// (cmov, mmx, popcnt, sse to sse4.2, avx, avx2, sse4a, fma, bmi, bmi2, aes, pclmul); the vendor and the model are not asked for.
+#define BIT(n) (1u << (n))
+__attribute__((visibility("hidden"))) struct {
+    unsigned vendor, type, subtype, features[1];
+} __cpu_model = {2, 0, 0, {0x7ffu | BIT(11) | BIT(14) | BIT(16) | BIT(17) | BIT(18) | BIT(19)}};
+__attribute__((visibility("hidden"))) unsigned __cpu_features2[3];
+__attribute__((visibility("hidden"))) int __cpu_indicator_init(void) { return 0; }

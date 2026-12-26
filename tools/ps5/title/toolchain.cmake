@@ -11,3 +11,6 @@ set(CMAKE_VERBOSE_MAKEFILE OFF CACHE BOOL "" FORCE)
 set(CMAKE_CXX_LINK_EXECUTABLE
     "/bin/bash \"${CMAKE_CURRENT_LIST_DIR}/link.sh\" \"${RAC2_PS5_TITLE}\" <TARGET> <OBJECTS> <LINK_LIBRARIES>")
 set(CMAKE_C_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE}")
+# Vulkan: the headers the driver was built with; no loader, link.sh links the driver itself
+set(Vulkan_INCLUDE_DIR "${RAC2_PS5_TITLE}/.deps/native/radv-release/include" CACHE PATH "")
+set(Vulkan_LIBRARY "${RAC2_PS5_TITLE}/.deps/native/radv-release/nothing.a" CACHE FILEPATH "")

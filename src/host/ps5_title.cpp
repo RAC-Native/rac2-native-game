@@ -4,10 +4,7 @@
 // in /data/homebrew when the loader mounts it writable, so FTP reads it), else the title's storage (/download0). The file is
 // written as it goes: a program that stops leaves the name of the test it was in. The results are on the screen too, drawn by
 // the CPU (PS5_Vulkan's small renderer, RAC2_TITLE_SCREEN). Host code, no game data.
-#include <fcntl.h>
-#include <signal.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "host/ps5_app.h"
 
 #include <atomic>
 #include <chrono>
@@ -32,40 +29,7 @@ int rac2_boot_main(int argc, char** argv);
 #endif
 
 namespace {
-
-const char* g_step = "start";
-int g_log = STDERR_FILENO;
-
-// (signal-safe: write only)
-void put(const char* s) { (void)!write(g_log, s, std::strlen(s)); }
-void on_signal(int sig) {
-    char n[4] = {static_cast<char>('0' + sig / 10 % 10), static_cast<char>('0' + sig % 10), '\n', 0};
-    put("\nSTOPPED in ");
-    put(g_step);
-    put(" by signal ");
-    put(n);
-    fsync(g_log);
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-
-bool writable(const std::string& dir) {
-    mkdir(dir.c_str(), 0777);
-    const std::string probe = dir + "/.write-test";
-    const int fd = open(probe.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0) return false;
-    const bool ok = write(fd, "ok", 2) == 2;
-    close(fd);
-    unlink(probe.c_str());
-    return ok;
-}
-
-std::string pick_folder() {
-    if (const char* d = std::getenv("RAC2_TITLE_DATA"); d != nullptr) return d;
-    for (const char* d : {"/app0/data", "/download0"})
-        if (writable(d)) return d;
-    return {};
-}
+using namespace rac2::ps5;
 
 // The tests' states, read by the screen while another thread runs them
 enum State { kWaiting, kRunning, kPass, kFail, kLeftOut };
@@ -93,16 +57,6 @@ void step(Test& t, F&& f) {
     std::fflush(stdout);
     fsync(g_log);
     t.state = code == 0 ? kPass : kFail;
-}
-
-void open_log(const std::string& dir) {
-    const std::string file = dir + "/results.txt";
-    std::rename(file.c_str(), (dir + "/results.prev.txt").c_str());
-    const int fd = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
-    if (fd < 0) return;
-    g_log = fd;
-    // (by freopen: the console's C library does not have to write through the descriptors 1 and 2)
-    if (std::freopen(file.c_str(), "a", stdout) == nullptr || std::freopen(file.c_str(), "a", stderr) == nullptr) put("no output of the tests\n");
 }
 
 int run_all(const std::string& dir) {
@@ -182,15 +136,10 @@ void update() noexcept { draw_states(*g_canvas); }
 
 int main() {
     const std::string dir = pick_folder();
-    if (!dir.empty()) {
-        open_log(dir);
-        setenv("RAC2_HOME", dir.c_str(), 1);
-        // (the EE's memory with no room for a mod's level: 64 MB, not 256, of the 400 MB a title has of this kind)
-        setenv("RAC2_SESSION_RAM_MB", "64", 0);
-    }
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    std::setvbuf(stderr, nullptr, _IONBF, 0);
-    for (const int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGSYS}) signal(s, on_signal);
+    start_log(dir, "results");
+    if (!dir.empty()) setenv("RAC2_HOME", dir.c_str(), 1);
+    // (the EE's memory with no room for a mod's level: 64 MB, not 256, of the 400 MB a title has of this kind)
+    setenv("RAC2_SESSION_RAM_MB", "64", 0);
 #if defined(RAC2_TITLE_SCREEN)
     g_where = dir.empty() ? "NO FOLDER FOR THE RESULTS" : dir[1] == 'a' ? "RESULTS IN THE APP FOLDER DATA RESULTS TXT" : "RESULTS IN DOWNLOAD0 RESULTS TXT";
     std::thread(run_all, dir).detach();

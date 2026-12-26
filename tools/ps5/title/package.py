@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Lays out the PS5 test app: package.py <PS5_Vulkan> <the linked program> <out dir>
+"""Lays out the PS5 app: package.py <PS5_Vulkan> <the linked program> <out dir> [the renderer's assets]
 
 <out dir>/<title id>/: eboot.bin (the program in the fake-signed container homebrew loaders start), sce_module/libc.prx
-(PS5_Vulkan's clean-room module), sce_sys/param.json and icon0.png (drawn here). No game data.
+(PS5_Vulkan's clean-room module), sce_sys/param.json and icon0.png (drawn here), assets/mrp (what the setup made from the player's
+disc, assets/generated/mrp, when it is there).
 """
 import json
 import math
@@ -14,7 +15,7 @@ import sys
 import zlib
 
 TITLE_ID = "PPSA99402"
-NAME = "rac2-native test"
+NAME = "rac2-native"
 
 
 def icon(size=512):
@@ -83,6 +84,8 @@ def main():
     shutil.copyfile(root / "runtime/libc.prx", app / "sce_module/libc.prx")
     (app / "sce_sys/param.json").write_text(json.dumps(param(), indent=2) + "\n")
     (app / "sce_sys/icon0.png").write_bytes(icon())
+    if len(sys.argv) > 4 and pathlib.Path(sys.argv[4]).is_dir():
+        shutil.copytree(sys.argv[4], app / "assets/mrp", dirs_exist_ok=True)
     for f in (app / "eboot.bin", app / "sce_module/libc.prx"):
         subprocess.run([tool, "self", "--inspect", "--file", f], check=True, stdout=subprocess.DEVNULL)
     print(f"built: {app}")

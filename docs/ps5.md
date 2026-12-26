@@ -8,9 +8,8 @@ A port in progress, for a console that already runs homebrew. It uses the public
 | Step | State |
 | --- | --- |
 | The engine's platform (`rac::platform`), the game's runtime and the tests compiled for the PS5 | done |
-| `rac2-boot`, the game without a picture | compiled; **not yet run on a console** |
-| Picture (Vulkan, Mesa's RADV for the PS5), sound, controller | to do |
-| A title of its own (icon, `/data/homebrew`): the test app | compiled; **not yet run on a console** |
+| `rac2-boot`, the game without a picture | runs (PS5 Pro, 14.40: the test app, 600 vsyncs) |
+| The app: picture (Vulkan, Mesa's RADV for the PS5), sound, controller | compiled; **not yet run on a console** |
 | The movies (FFmpeg) | to do |
 
 ## Building
@@ -49,22 +48,25 @@ environment variable. Copy your disc image to the console by FTP first:
 
 The settings and the saves are in `/data/rac2-native` too (`RAC2_HOME=<dir>` to change it).
 
-## The test app
+## The app
 
-The same tests and the game without a picture, in one app started from the home screen, with the results on the screen:
+The game with its picture (Vulkan), sound and the DualSense, started from the home screen:
 
 ```sh
-tools/ps5/title.sh     # Linux; build-ps5/app/PPSA99402/
+tools/ps5/title.sh     # Linux; build-ps5/app/PPSA99402/   (TITLE=tests: the tests above in one app instead)
 ```
 
 Copy the folder `PPSA99402` to `/data/homebrew/` on the console (kstuff and ShadowMountPlus running), and your disc image into it
-as `rac2.iso` for the last test. An app sees its own folder (`/app0`), not the rest of `/data`. The output of the tests is in
-`data/results.txt` in the app's folder, or in the app's storage when the folder cannot be written; the run before it in
-`results.prev.txt`. A test that stopped the program is named on the last line. The app has the code made from your disc: do not
-share it.
+as `rac2.iso`. An app sees its own folder (`/app0`), not the rest of `/data`. In `data/`, or in the app's storage when the folder
+cannot be written: the settings, the saves, the shaders' cache and the log, `game.txt` (the run before it: `game.prev.txt`; the
+test app's is `results.txt`). A log that ends with `STOPPED in ...` tells the signal that stopped it. `data/env.txt`, a line
+`NAME=value` each, sets the game's variables without another build (`RAC2_RENDERER=replica`, `RAC2_NO_AUDIO=1`).
+The app has the code and the assets made from your disc: do not share it.
 
-It is linked by the recipe of [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) (GPL-3.0-or-later, fetched, not copied here),
-which makes the fake-signed program homebrew loaders start: it runs only on a console that already runs homebrew.
+How it is made: PS5_Vulkan's recipe ([PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan), GPL-3.0-or-later, fetched, not copied
+here) makes the fake-signed program that homebrew loaders start, so it runs only on a console that already runs homebrew. The
+Vulkan driver is RADV, from the same author's Mesa, linked in: there is no loader, so `tools/ps5/title/vk_calls.py` makes the
+functions the renderer calls by name. SDL3's drivers for the display, the sound and the pad are in `tools/ps5/title/sdl`.
 `tools/ps5/title/link.sh` refuses a program that names a function no module of an app gives.
 
 ## What differs from the other systems
