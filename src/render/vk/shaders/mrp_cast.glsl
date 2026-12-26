@@ -5,7 +5,7 @@ layout(std140, set = 3, binding = 0) uniform Cast { mat4 uCast; };
 void main() {
     mrp_vertex();
     gl_Position = uCast * gl_Position;
-#ifdef CAST_CLIPS
+#if defined(CAST_CLIPS) && !defined(RAC_MOBILE_GS)
     for (int l = 0; l < 6; ++l) gl_ClipDistance[l] = 1.0;  // (the view's own planes: not the map's)
 #endif
 }

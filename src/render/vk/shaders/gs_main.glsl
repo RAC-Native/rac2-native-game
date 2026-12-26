@@ -7,8 +7,12 @@ layout(location = 1) noperspective in vec3 v_stq;
 layout(location = 2) noperspective in float v_fog;
 layout(location = 3) flat in uint v_cell;  // (tfilter bit 30: the primitive's glyph cell, wrap_modes)
 
+#ifdef RAC_MOBILE_GS
+layout(location = 0) out vec4 o_color;
+#else
 layout(location = 0, index = 0) out vec4 o_color;
 layout(location = 0, index = 1) out vec4 o_src1;
+#endif
 
 layout(set = 0, binding = 0) uniform sampler2D tex;
 #ifdef FETCH
@@ -371,5 +375,11 @@ void main() {
     }
     float a = (pc.flags & (1u << 19)) != 0u ? float(uint(as) | 0x80u) : as;
     o_color = vec4(cs / 255.0, a / 255.0);
+#ifdef RAC_MOBILE_GS
+    // Devices without dualSrcBlend need the destination factor in the only
+    // alpha output. This approximates stored alpha on draws that use SRC1.
+    if ((pc.blend & (1u << 16)) != 0u) o_color.a = src1;
+#else
     o_src1 = vec4(0.0, 0.0, 0.0, src1);
+#endif
 }
