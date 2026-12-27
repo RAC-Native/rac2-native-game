@@ -44,8 +44,11 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 ## Display
 
 [HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
-Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, on Windows Renderer (Vulkan or DirectX 12: [DirectX 12](d3d12.md)),
+Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, World Renderer, Anti-aliasing, on Windows Renderer (Vulkan or DirectX 12: [DirectX 12](d3d12.md)),
 GPU and, on Linux, Video Driver.
+
+World Renderer: who draws the levels' ties, shrubs and ground. Classic (the default): the MRP's renderer, from the game's own chains. Native:
+the shared engine's (`src/native/world_adapter.h`), from the next frame. The characters and the machines are the MRP's either way.
 
 HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
 Fit Screen shows. One chosen on a wider screen stays until it is changed.

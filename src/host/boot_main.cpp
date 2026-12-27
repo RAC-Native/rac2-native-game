@@ -9,6 +9,7 @@
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include "native/world_adapter.h"
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
@@ -298,6 +299,7 @@ int main(int argc, char** argv) {
                          graphics_settings.vsync, graphics_settings.fps_cap, rac2::language_code(graphics_settings.text_language_value()),
                          rac2::language_code(graphics_settings.voice_language_value()));
             rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
+            rac2::native::world_draw_set(graphics_settings.world_renderer != 0);
         }
         if (exit_menu.chosen()) {
             std::fprintf(stderr, "rac2-boot: vsync %d: Exit to Desktop chosen\n", f + 1);

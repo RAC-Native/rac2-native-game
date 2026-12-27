@@ -93,6 +93,9 @@ std::string api_text(int v, const Lists& l) {
 const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
 const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
 
+#if RAC2_HAS_NATIVE_DRAW
+const char* const kWorlds[] = {"Classic", "Native"};
+#endif
 const char* const kMixes[] = {"Original", "High Precision"};
 const char* const kSpeakers[] = {"Stereo", "5.1", "7.1"};
 
@@ -125,6 +128,9 @@ const Option kDisplay[] = {
     {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+#if RAC2_HAS_NATIVE_DRAW
+    {"World Renderer", &Settings::world_renderer, 0, 1, kWorlds, nullptr},
+#endif
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},

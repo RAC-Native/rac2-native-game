@@ -46,6 +46,18 @@ int main() {
               r.ao == d.ao && r.ao_intensity == d.ao_intensity && r.render_scale == d.render_scale && r.fps_cap == d.fps_cap &&
               r.skip_cutscenes == d.skip_cutscenes && r.vibration == d.vibration && r.hud == d.hud);
     }
+    // World Renderer: Classic until the player chooses, then kept; what is not one of its names is Classic
+    {
+        Settings s;
+        CHECK(s.load() && s.world_renderer == 0);
+        s.world_renderer = 1;
+        CHECK(s.save());
+        Settings r;
+        CHECK(r.load() && r.world_renderer == 1);
+        std::ofstream(ini, std::ios::app) << "world_renderer=other\n";
+        Settings o;
+        CHECK(o.load() && o.world_renderer == 0);
+    }
     // a player from before who never changed an option (controls.txt, no settings.ini): English as until now
     {
         fs::remove(ini);

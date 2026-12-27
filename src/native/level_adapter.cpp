@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -71,12 +72,20 @@ Drawn& drawn() {
     return d;
 }
 
+std::atomic<bool> g_player{false};  // (world_draw_set)
+
 unsigned wanted() {
+    static const char* const said = std::getenv("RAC2_NATIVE_WORLD");
+    static const uint64_t flip = []() -> uint64_t {  // (testing: at this vsync the choice is turned over, as the player does in a level)
+        const char* f = std::getenv("RAC2_NATIVE_WORLD_FLIP");
+        return f != nullptr ? std::strtoull(f, nullptr, 10) : 0;
+    }();
+    bool on = said != nullptr ? std::string_view(said) == "draw" : g_player.load(std::memory_order_relaxed);
+    if (flip != 0 && rc::kernel_vsyncs() >= flip) on = !on;
+    if (!on) return 0;
     static const unsigned kinds = []() -> unsigned {
-        const char* w = std::getenv("RAC2_NATIVE_WORLD");
-        if (w == nullptr || std::string_view(w) != "draw") return 0;
         if (!scene_possible() || !mrp::world_native_on()) {
-            std::fprintf(stderr, "[native-world] RAC2_NATIVE_WORLD=draw needs the GS drawn on Vulkan and the native world: the game's world drawn\n");
+            std::fprintf(stderr, "[native-world] the engine's world needs the GS drawn on Vulkan and the native world: the game's world drawn\n");
             return 0;
         }
         gs::set_scene_marker(rac::gs_gpu::kScene);
@@ -312,6 +321,8 @@ void world_cast_put(uint32_t id, uint32_t moby_list) {
     cast_level_put(std::move(cast));
     cast_frames().put(std::move(f), d.level);
 }
+
+void world_draw_set(bool on) { g_player.store(on, std::memory_order_relaxed); }
 
 void world_begin(const game::ImageTable& t, unsigned passes) {
     Drawn& d = drawn();

@@ -17,6 +17,7 @@
 #include "render/gpu_select.h"  // (set_gpu_choice: with the game or without, as the renderer is)
 #include <platform/platform.h>
 #include <rac/crash/crash.h>
+#include "native/world_adapter.h"
 #ifdef RAC2_HAVE_GAME
 #include "game/control_style.h"
 #include "game/hero/fireboots.h"
@@ -944,6 +945,7 @@ int run(const Options& opt) {
             rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
             rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
             game::fireboots_set(settings.fireboots != 0);
+            native::world_draw_set(settings.world_renderer != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);
 #endif
@@ -954,6 +956,7 @@ int run(const Options& opt) {
             std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
             std::function<void(int, int)> sun_look;  // (and its Dynamic Shadows and Sun Rays)
             auto apply_settings = [&] {
+                native::world_draw_set(settings.world_renderer != 0);
                 if (full_textures) full_textures(settings.texture_detail == 0);
                 if (ambient_occlusion) ambient_occlusion(ao_mode(), settings.ao_intensity_value());
                 if (sun_look) sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());
