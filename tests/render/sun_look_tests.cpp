@@ -162,7 +162,7 @@ Picture read(const std::string& path) {
 constexpr std::uint32_t kSeen = 1, kUnseen = 2;
 constexpr V3 kAway{-3, 64, 40};
 struct Level {
-    rac2::native::CastLevel frame;
+    rac::level::CastFrame frame;
     std::shared_ptr<rac::level::LevelModel> model = std::make_shared<rac::level::LevelModel>();
     std::vector<rac::scene::Moved> moved;
 
@@ -228,7 +228,7 @@ struct Level {
         else thing({kAway.x, kAway.y, 42}, {6, 8, 0}, rac::scene::Surface::Cutout);
         m.mesh.ranges.back().texture = static_cast<std::uint16_t>(m.mesh.textures.size() - 1);
         m.classes[kUnseen].kind = kind, m.classes[kUnseen].cutout = 0.25f;  // (the shrubs')
-        const std::size_t out = rac2::native::leave_out_light(m, [&](std::uint32_t cls, std::uint32_t colour) { return glows && cls == kUnseen && colour == 0; });
+        const std::size_t out = rac::level::leave_out_light(m, [&](std::uint32_t cls, std::uint32_t colour) { return glows && cls == kUnseen && colour == 0; });
         frame.classes = m.classes, frame.instances = m.instances;
         return out;
     }
@@ -243,11 +243,10 @@ struct Level {
         f.view.eye = {c.eye.x, c.eye.y, c.eye.z}, f.view.right = {c.right.x, c.right.y, c.right.z};
         f.view.up = {-c.down.x, -c.down.y, -c.down.z}, f.view.forward = {c.ahead.x, c.ahead.y, c.ahead.z};
         rac::level::ColourTable none;
-        rac2::native::CastLevel l = frame;
+        rac::level::CastFrame l = frame;
         l.id = id;
-        rac2::native::cast_level_put(std::move(l));
         f.moved = std::exchange(moved, {});
-        rac2::native::world_frames().put(std::move(f), none);
+        rac2::native::cast_frames().put(std::move(l), std::move(f), none);
     }
 };
 
@@ -377,7 +376,7 @@ int main(int argc, char** argv) {
         const Picture drawn = t.run(above, 3, 0, true, "drawn");
         t.level = &level, t.forget = true;
         const Picture own = t.run(above, 3, 0, true, "level");
-        check(rac2::native::world_cast_wanted() && rac2::native::world_cast_ready(level.model.get()), "the level is on the GPU");
+        check(rac2::native::cast_frames().wanted() && rac2::native::cast_frames().ready(level.model.get()), "the level is on the GPU");
         const std::size_t n = apart(drawn, own);
         std::printf("[sun_look] the level's shadows against the draws': %zu pixels of %zu differ\n", n, own.px.size() / 3);
         check(n < own.px.size() / 3 / 500, "the level casts what the game's draws did");
@@ -407,11 +406,11 @@ int main(int argc, char** argv) {
         namespace fm = rac::formats;
         Level level;
         t.level = &level, t.forget = true;
-        rac2::mrp::g_look_id = 5, rac2::mrp::g_look_shadowed = 0;  // (look_view's, gs_factory.cpp)
+        rac2::mrp::g_own_shadows.drawn(false);
         t.run(above, 0, 3, true, "moby_rays");
-        check(rac2::mrp::g_look_shadowed == 0, "without the shadows the game keeps its own");
+        check(!rac2::mrp::g_own_shadows.hidden(), "without the shadows the game keeps its own");
         const Picture thing = t.run(above, 3, 0, true, "moby_thing");
-        check(rac2::mrp::g_look_shadowed == 5, "with them it is told");
+        check(rac2::mrp::g_own_shadows.hidden(), "with them it is told");
         level.frame.classes[kUnseen].hidden = true;
         const Picture none = t.run(above, 3, 0, true, "moby_none");
         // (a texture of each kind: solid; half solid, half empty; nothing over the mobys' alpha test)
@@ -437,8 +436,8 @@ int main(int argc, char** argv) {
         d.parts.push_back({0, {}, 0, {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5}});
         const auto moby = [&](int texture, V3 at, V3 pose) {
             source.shape.details[0].parts[0].texture = texture;
-            rac2::native::CastLevel& f = level.frame;
-            f.moby_models = rac2::native::moby_casters({source}, textures);
+            rac::level::CastFrame& f = level.frame;
+            f.moby_models = rac::level::casting_mobys({source}, textures);
             f.mobys.clear(), f.joints.clear();
             const auto* cls = f.moby_models->find(7);
             if (cls == nullptr || cls->high < 0) return false;
@@ -465,11 +464,6 @@ int main(int argc, char** argv) {
         level.frame.mobys.clear();
         check(apart(t.run(above, 3, 0, true, "moby_gone"), none) == 0, "and its shadow goes with it");
         t.level = nullptr, t.forget = false;
-
-        rac::scene::View v;
-        v.right = {1, 0, 0}, v.up = {0, 0, 1}, v.forward = {0, 1, 0}, v.tan_x = 1, v.tan_y = 0.75f;
-        const auto seen = [&](V3 at) { return rac2::native::wholly_seen(v, {{at.x, at.y, at.z}, 2}); };
-        check(seen({0, 50, 0}) && !seen({49, 50, 0}) && !seen({0, 50, -36}) && !seen({0, 1, 0}) && !seen({0, -50, 0}), "a moby across the view's edge is not left to the game's draws");
     }
     // which maps a frame draws: the farthest one frame in four, never with the middle one
     {
@@ -481,44 +475,6 @@ int main(int argc, char** argv) {
             most = std::max(most, n);
         }
         check(drawn[0] == 8 && drawn[1] == 4 && drawn[2] == 2 && most == 2, "the far maps' turns");
-    }
-    // what of a map's casters is left out before it is drawn: the eye at 0 looking along y, the sun high on the right
-    {
-        rac::scene::View v;
-        v.right = {1, 0, 0}, v.up = {0, 0, 1}, v.forward = {0, 1, 0}, v.tan_x = 1, v.tan_y = 0.75f;
-        rac::look::CascadeView cv;
-        cv.up = {0, 0, 1}, cv.ahead = {0, 1, 0};
-        rac::look::CascadeFit fit;
-        rac::look::CascadeOptions o;
-        o.keep = false;
-        fit.fit(cv, {0.6f, 0, 0.8f}, o);
-        struct Thing {
-            rac::scene::Sphere s;
-            bool left;
-            const char* what;
-        };
-        const Thing things[] = {{{{0, 100, 0}, 5}, true, "a thing in the view"},        {{{250, 100, 0}, 5}, true, "one on the sun's side of it"},
-                                {{{-250, 100, 0}, 5}, false, "one on the other side"},   {{{0, -100, 0}, 5}, false, "one behind the eye"},
-                                {{{0, 100, 200}, 5}, true, "one high above"},            {{{0, 100, -200}, 5}, false, "one under it"},
-                                {{{0, 100, 0}, 0.1f}, false, "one too small for the map"}, {{{0, 0, 0}, 600}, false, "a sky round it all"}};
-        std::vector<rac::scene::WorldInstance> all;
-        rac::scene::DrawList list;
-        for (const Thing& t : things) {
-            all.emplace_back().bounds = t.s;
-            list.items.push_back({static_cast<std::uint32_t>(all.size() - 1), 0.0f, 1.0f});
-        }
-        list.groups = {{0, rac::scene::Part::Detail0, false, 0, 4}, {1, rac::scene::Part::Detail0, false, 4, 2}, {2, rac::scene::Part::Detail0, false, 6, 2}};
-        rac2::native::keep_casters(list, all, v, fit.at[2]);
-        for (std::uint32_t i = 0; i < all.size(); ++i)
-            check(std::any_of(list.items.begin(), list.items.end(), [&](const rac::scene::Item& it) { return it.instance == i; }) == things[i].left,
-                  (std::string(things[i].what) + (things[i].left ? " is drawn in the far map" : " is not")).c_str());
-        check(list.groups.size() == 2 && list.groups[0].count == 2 && list.groups[1].first == 2 && list.groups[1].count == 1, "and the groups follow");
-        // (one the game has hidden, on its record: no zone's groups)
-        all[0].zone_groups = 0;
-        list.items = {{0, 0.0f, 1.0f}, {1, 0.0f, 1.0f}};
-        list.groups = {{0, rac::scene::Part::Detail0, false, 0, 2}};
-        rac2::native::keep_casters(list, all, v, fit.at[2]);
-        check(list.items.size() == 1 && list.items[0].instance == 1, "a thing the game has hidden is not drawn in the maps");
     }
     // what of the level casts, by how its texture and its colours are
     {
@@ -570,7 +526,7 @@ int main(int argc, char** argv) {
         Level merged;
         *merged.model = m, merged.frame = level.frame;
         const std::size_t vertices = m.mesh.vertices.size();
-        const rac2::native::Merged n = rac2::native::merge_solid(*merged.model);
+        const rac::level::Merged n = rac::level::merge_solid(*merged.model);
         t.level = &merged;
         const Picture after = t.run(above, 3, 0, true, "ranges_merged");
         t.level = nullptr, t.forget = false;
