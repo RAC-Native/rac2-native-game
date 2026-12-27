@@ -2,6 +2,7 @@
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/mem_stats.h>
+#include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/world_assets.h>
 
 #include <algorithm>
@@ -826,6 +827,91 @@ WorldZ z_of_rows(const TieRows& m) {
     z.b = r[3][2] - z.a * r[3][3];
     return z;
 }
+// A moby's clipping chunk (0x00a's: some of its vertices may lie behind the camera): tie_main.glsl clips it by the program's box, the
+// clip vector times B+650 against its w. Made here its triangles are cut by the same planes, for the same reason as the world's
+struct MobyClipVertex {
+    float c[4];    // the clip vector
+    float st[3];   // s t q, before Q
+    float rgba[4];
+    float fog;
+    float d[7];    // the distances from the planes: in front of the camera, then the box's sides (all linear in c)
+    bool twice;    // (s t q times Q twice)
+};
+struct MobyClip {
+    float num, off[4];
+    uint32_t fog_least;
+    bool fog_vertex;
+};
+void moby_clip_vertex(const TieDraw& d, const float k[4], const uint32_t* v, uint32_t rgba, float fog, MobyClipVertex& o) {
+    using namespace vun;
+    float q;
+    const uint8_t flags = static_cast<uint8_t>(v[3]);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(o.c), moby_through(d.m, d.num, flags, _mm_loadu_si128(reinterpret_cast<const __m128i*>(v)), q));
+    for (int l = 0; l < 3; ++l) o.st[l] = static_cast<float>(static_cast<int32_t>(v[4 + l])) / 4096.0f;
+    for (int l = 0; l < 4; ++l) o.rgba[l] = static_cast<float>((rgba >> (8 * l)) & 0xff);
+    o.fog = fog;
+    o.twice = (flags & kMobyQTwice) != 0;
+    const float num = f_of(d.num), aw = (num * k[3] < 0.0f ? -1.0f : 1.0f) * o.c[3] * k[3];
+    o.d[0] = o.c[3] / num - 1e-6f;
+    for (int l = 0; l < 3; ++l) {
+        o.d[1 + 2 * l] = aw - o.c[l] * k[l];
+        o.d[2 + 2 * l] = aw + o.c[l] * k[l];
+    }
+}
+bool moby_clip_inside(const MobyClipVertex& v) {
+    for (const float x : v.d)
+        if (!(x >= 0.0f)) return false;
+    return true;
+}
+// (0x00a's fog: the vertex's w plus the offset's, between the least and 255)
+float moby_clip_fog(const MobyClip& m, float w) { return std::min(std::max(w + m.off[3], vun::f_of(m.fog_least)), 255.0f); }
+void clip_moby_triangle(const MobyClipVertex* const tri[3], const MobyClip& m, float ox, float oy, std::vector<gs::Vertex>& out) {
+    constexpr int kPlanes = 7;
+    MobyClipVertex a[3 + kPlanes], b[3 + kPlanes];
+    int n = 3;
+    for (int i = 0; i < 3; ++i) a[i] = *tri[i];
+    for (int p = 0; p < kPlanes && n >= 3; ++p) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            const MobyClipVertex &u = a[i], &v = a[(i + 1) % n];
+            if (u.d[p] >= 0.0f) b[c++] = u;
+            if ((u.d[p] >= 0.0f) == (v.d[p] >= 0.0f)) continue;
+            const float t = u.d[p] / (u.d[p] - v.d[p]);
+            auto mix = [t](float x, float y) { return x + (y - x) * t; };
+            MobyClipVertex& w = b[c++];
+            for (int l = 0; l < 4; ++l) w.c[l] = mix(u.c[l], v.c[l]), w.rgba[l] = mix(u.rgba[l], v.rgba[l]);
+            for (int l = 0; l < 3; ++l) w.st[l] = mix(u.st[l], v.st[l]);
+            for (int l = 0; l < kPlanes; ++l) w.d[l] = mix(u.d[l], v.d[l]);
+            w.d[p] = 0.0f;
+            w.fog = mix(u.fog, v.fog);
+            w.twice = u.twice;
+        }
+        n = c;
+        std::copy(b, b + c, a);
+    }
+    if (n < 3) return;
+    gs::Vertex o[3 + kPlanes];
+    for (int i = 0; i < n; ++i) {
+        const MobyClipVertex& v = a[i];
+        const float q = m.num / v.c[3], sq = v.twice ? q * q : q;
+        o[i].x = (std::clamp(v.c[0] * q + m.off[0], 0.0f, kGsSide) * 16.0f - ox) / 16.0f;
+        o[i].y = (std::clamp(v.c[1] * q + m.off[1], 0.0f, kGsSide) * 16.0f - oy) / 16.0f;
+        o[i].z = static_cast<uint32_t>(std::clamp(v.c[2] * q + m.off[2], 0.0f, 16777215.0f));
+        o[i].s = v.st[0] * sq;
+        o[i].t = v.st[1] * sq;
+        o[i].q = v.st[2] * sq;
+        o[i].r = static_cast<uint8_t>(v.rgba[0] + 0.5f);
+        o[i].g = static_cast<uint8_t>(v.rgba[1] + 0.5f);
+        o[i].b = static_cast<uint8_t>(v.rgba[2] + 0.5f);
+        o[i].a = static_cast<uint8_t>(v.rgba[3] + 0.5f);
+        o[i].fog = static_cast<uint8_t>(m.fog_vertex ? moby_clip_fog(m, v.c[3]) : v.fog);
+    }
+    for (int i = 1; i + 1 < n; ++i) {
+        out.push_back(o[0]);
+        out.push_back(o[i]);
+        out.push_back(o[i + 1]);
+    }
+}
 // the triangle clipped, its fan pushed to `out`
 void clip_triangle(const ClipVertex* const tri[3], float ox, float oy, std::vector<gs::Vertex>& out) {
     ClipVertex a[3 + kClipPlanes], b[3 + kClipPlanes];
@@ -889,6 +975,17 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
     const bool native = !t.moby && !verify && world_native_on();
     thread_local std::vector<ClipVertex> cv;
     thread_local std::vector<uint8_t> in;
+    // (a moby's clipping chunk: its vertices before the divide too, and the triangles 0x00a does not draw left out, as the GPU's draw does)
+    const MobyNativeChunk* const chunk = t.moby && !verify && d.native != nullptr && d.native->clip ? d.native.get() : nullptr;
+    const bool mclip = chunk != nullptr && !chunk->inside && std::isfinite(f_of(d.num)) && f_of(d.num) != 0.0f;
+    thread_local std::vector<MobyClipVertex> mv;
+    MobyClip mc{};
+    if (chunk != nullptr) {
+        mc.num = f_of(d.num);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(mc.off), d.off);
+        mc.fog_least = chunk->fog_least;
+        mc.fog_vertex = chunk->fog_vertex;
+    }
     const float ox = static_cast<float>(xyoffset & 0xffff), oy = static_cast<float>((xyoffset >> 32) & 0xffff);
     if (t.moby && (last != d.serial || vx.size() != t.nocc * 2)) {  // (a moby chunk's: per occurrence, without ADC and with)
         last = d.serial;
@@ -896,6 +993,11 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         moby_occs(d, oc);
         vx.resize(t.nocc * 2);
         const std::vector<uint32_t>& col = tie_col(d);
+        float k[4] = {};
+        if (chunk != nullptr) {
+            for (int l = 0; l < 4; ++l) k[l] = f_of(chunk->clip_scale[l]);
+            mv.resize(t.nocc), in.resize(t.nocc);
+        }
         for (size_t i = 0; i < t.nocc; ++i) {
             gs::Vertex& o = vx[i];
             o = gs::Vertex{};
@@ -911,8 +1013,13 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
             o.y = (static_cast<float>(oc[i * 6 + 4] & 0xffff) - oy) / 16.0f;
             o.z = (oc[i * 6 + 5] >> 4) & 0xffffff;
             o.fog = static_cast<uint8_t>((d.fog >> 4) & 0xff);
+            if (chunk != nullptr) {
+                moby_clip_vertex(d, k, &d.mv[i * 8], c, o.fog, mv[i]);
+                in[i] = moby_clip_inside(mv[i]);
+                if (mc.fog_vertex) o.fog = static_cast<uint8_t>(moby_clip_fog(mc, mv[i].c[3]));
+            }
             vx[t.nocc + i] = o;
-            vx[t.nocc + i].fog = static_cast<uint8_t>((d.fog_adc >> 4) & 0xff);
+            if (chunk == nullptr || !mc.fog_vertex) vx[t.nocc + i].fog = static_cast<uint8_t>((d.fog_adc >> 4) & 0xff);
         }
     } else if (!t.moby && (last != d.serial || vx.size() != t.verts.size())) {
         last = d.serial;
@@ -965,6 +1072,13 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
     }
     const TieGroup& g = pl.groups[group];
     const bool strip = (g.prim & 7) == 4;
+    const std::vector<uint32_t>* const cull = chunk != nullptr && !chunk->cull.empty() ? &chunk->cull : nullptr;
+    uint32_t tri_at = 0;  // (the triangle's place in the plan, the cull bits' order)
+    if (cull != nullptr)
+        for (uint32_t gi = 0; gi < group; ++gi) {
+            const TieGroup& h = pl.groups[gi];
+            for (uint32_t s = h.strip_first; s < h.strip_first + h.strip_n; ++s) tri_at += (h.prim & 7) == 4 ? pl.strips[s].n - 2 : pl.strips[s].n / 3;
+        }
     for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s) {
         const TieStrip& sp = pl.strips[s];
         const uint16_t* ix = &pl.vidx[sp.first];
@@ -972,6 +1086,21 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         for (uint32_t k = 0; k < ntri; ++k) {
             const uint32_t i = strip ? k : 3 * k;
             const size_t at = out.size();
+            if (cull != nullptr) {
+                const uint32_t x = tri_at++;
+                if (x / 32 < cull->size() && (((*cull)[x / 32] >> (x % 32)) & 1u) != 0) continue;
+            }
+            if (mclip) {
+                const uint16_t j[3] = {static_cast<uint16_t>(ix[i] & 0x7fffu), static_cast<uint16_t>(ix[i + 1] & 0x7fffu), static_cast<uint16_t>(ix[i + 2] & 0x7fffu)};
+                if (!(in[j[0]] && in[j[1]] && in[j[2]])) {
+                    MobyClipVertex v[3] = {mv[j[0]], mv[j[1]], mv[j[2]]};
+                    if (flat)
+                        for (int l = 0; l < 2; ++l) std::copy(v[2].rgba, v[2].rgba + 4, v[l].rgba);
+                    const MobyClipVertex* const tri[3] = {&v[0], &v[1], &v[2]};
+                    clip_moby_triangle(tri, mc, ox, oy, out);
+                    continue;
+                }
+            }
             if (native && !(in[ix[i]] && in[ix[i + 1]] && in[ix[i + 2]])) {
                 ClipVertex v[3] = {cv[ix[i]], cv[ix[i + 1]], cv[ix[i + 2]]};
                 if (flat)
