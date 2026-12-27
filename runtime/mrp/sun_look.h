@@ -37,6 +37,8 @@ inline void half_pixel(float (&ahead)[3], const float (&right)[3], const float (
 // kMrpDepth). The engine's own number for it (GsLookView::depth) is a w of 16 a unit; the games' near plane, 32 1024ths, makes it 32
 inline float depth_scale(float near_z) { return 0.125f * near_z; }
 inline float g_look_near = 32.0f / 1024.0f;  // the near plane of the frame whose look is drawn (the drawing's thread: look_view)
+inline uint32_t g_look_id = 0;               // and its number
+inline std::atomic<uint32_t> g_look_shadowed{0};  // the last frame's whose sun shadows were drawn (the drawing's thread's, for the game's)
 
 void sun_frame_put(const SunFrame& f);
 bool sun_frame(uint32_t id, SunFrame& out);  // false: too old, or never made
