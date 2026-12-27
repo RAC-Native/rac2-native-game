@@ -8,6 +8,8 @@
 //             F square, left click circle, E triangle: docs/controls.md)
 //   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools; F6 or L3 then moves Ratchet by hand), F11 full screen
 #include "host/debug_overlay.h"
+#include "host/display_pace.h"
+#include "host/frame_queue.h"
 #include "host/settings.h"
 #include "rac_game/prof.h"
 #ifdef RAC2_DEVTOOLS
@@ -34,6 +36,7 @@
 #include <runtime/mrp/sun_look.h>
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
+#include <runtime/recomp/rc_gpu.h>
 #include "host/progress.h"
 #include "host/menu_mouse.h"
 #include "render/gs_renderer.h"
@@ -84,114 +87,6 @@ struct Options {
 };
 
 #ifdef RAC2_HAVE_GAME
-// The game's vsyncs paced to the window's refresh (GameThread::display_tick) when the display's refresh is 59.94 Hz
-// times 1, 2, 3 or 4 (60, 120, 180, 240 Hz: within 0.6 %), with V-Sync on, and the window keeps up with it (its frames
-// a refresh apart: the present waits for each). The multiple is the display mode's (SDL), not the frames': a window
-// that could only show every 2nd refresh of a 240 Hz display measured 120 Hz and took 2 for 4. The refresh is then
-// measured from one frame to the next (begin_frame waits for it): first the median of 32 frames, then a slow average
-// of the frames near it. The ticks follow a grid of k refreshes that each tick pulls a tenth of the way to its frame:
-// a frame comes up to a millisecond or two off its refresh (more on a busy host), and a grid restarted at each tick's
-// frame took on each delay (59.5 vsyncs a second). A tick goes at the first frame from half a refresh before its slot:
-// a frame that missed a refresh does not lose it. Otherwise (V-Sync off, 75 / 144 / 165 Hz, a window that misses
-// refreshes, RAC2_DISPLAY_PACE=0): the game's own clock, and the window shows each of its pictures as it comes (its
-// frames then no measure of the refresh: every 30 s it runs free for 48 frames to measure it again). docs/pacing.md.
-class DisplayPace {
-public:
-    // Once a frame, after the picture to show was taken; `hz` the window's display's refresh (0: unknown, measured).
-    void frame(GameThread& game, bool vsync, float hz) {
-        const double now = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        const double ms = now - last_;
-        last_ = now;
-        if (!on_ || !vsync) {
-            n_ = 0;
-            probing_ = false;
-            probe_at_ = 0.0;  // (V-Sync on again: measured at once)
-            set_k(0, game, false);
-            return;
-        }
-        // not locked: the window shows the game's pictures as they come (main's loop), its frames no measure of the
-        // refresh; every 30 s (and at the start) it runs free for a while to measure it again - not on a display the game
-        // cannot lock to (75, 144, 165 Hz)
-        if (k_ <= 0 && !probing_) {
-            if (now < probe_at_ || (hz > 0.0f && multiple(1000.0 / hz) == 0)) {
-                set_k(0, game, false);
-                return;
-            }
-            probing_ = true;
-            n_ = 0;
-        }
-        if (ms > kVsyncMs * 3.0) {  // (a pause in the frames: a load, minimised, a drag) measured again
-            n_ = 0;
-            probing_ = true;
-            set_k(0, game, false);
-            return;
-        }
-        gaps_[n_++ % kGaps] = ms;
-        if (n_ < kGaps) {  // (measuring)
-            set_k(0, game, false);
-            return;
-        }
-        if (n_ == kGaps) {  // the median to start with
-            std::array<double, kGaps> g = gaps_;
-            std::nth_element(g.begin(), g.begin() + kGaps / 2, g.end());
-            refresh_ = g[kGaps / 2];
-        } else if (std::fabs(ms - refresh_) < refresh_ * 0.3) {
-            refresh_ += (ms - refresh_) * 0.02;
-        }
-        // the display's refresh (else the frames'), a multiple of the game's; the frames that far apart
-        const double want = hz > 0.0f ? 1000.0 / hz : refresh_;
-        const int r = multiple(want);
-        // (within 2% to start, 6% to stop: an uneven window - a busy host - does not switch it back and forth)
-        const double tolerance = k_ == r ? 0.06 : 0.02;
-        set_k(r != 0 && std::fabs(refresh_ - want) < want * tolerance ? r : 0, game, true);
-        if (k_ == 0) {
-            if (n_ >= kGaps + 16) {  // (the window does not keep up with the refresh: tried again in 30 s)
-                probing_ = false;
-                probe_at_ = now + 30000.0;
-            }
-            return;
-        }
-        probing_ = false;
-        const double slot = k_ * refresh_;
-        if (!grid_on_) {
-            grid_ = now - slot;
-            grid_on_ = true;
-        }
-        const double late = now - (grid_ + slot);
-        if (late < -refresh_ * 0.5) return;
-        grid_ = late > slot ? now : grid_ + slot + late * 0.1;  // (far behind: from this frame)
-        game.display_tick();
-    }
-    // The window's frames as fast as the display takes them: locked (they pace the game's vsyncs), or measuring.
-    bool free_run() const { return k_ > 0 || probing_; }
-    // The game's vsyncs on the display's refresh (the window's presents pace them).
-    bool locked() const { return k_ > 0; }
-
-private:
-    // the refreshes a vsync for a refresh of `ms`: 1, 2, 3 or 4 within 0.6 % of the game's 59.94 Hz, else 0
-    static int multiple(double ms) {
-        const int r = static_cast<int>(std::lround(kVsyncMs / ms));
-        return r >= 1 && r <= 4 && std::fabs(ms * r - kVsyncMs) < kVsyncMs * 0.006 ? r : 0;
-    }
-
-    void set_k(int k, GameThread& game, bool log) {
-        if (k != k_ && log)
-            std::fprintf(stderr, "[pace] %s\n", k == 1 ? "the game's vsyncs on the display's refresh" : k == 2 ? "the game's vsyncs on every 2nd refresh of the display" : k == 3 ? "the game's vsyncs on every 3rd refresh of the display" : k == 4 ? "the game's vsyncs on every 4th refresh of the display" : "the game's vsyncs on their own clock");
-        if (k != k_) grid_on_ = false;
-        if (k == 0) game.display_untick();
-        if (log || k == 0) k_ = k;
-    }
-
-    static constexpr int kGaps = 32;
-    static constexpr double kVsyncMs = 1000.0 / 60.0;
-    const bool on_ = std::getenv("RAC2_DISPLAY_PACE") == nullptr || std::atoi(std::getenv("RAC2_DISPLAY_PACE")) != 0;
-    double last_ = 0.0, refresh_ = 0.0, grid_ = 0.0, probe_at_ = 0.0;
-    bool grid_on_ = false, probing_ = false;
-    std::array<double, kGaps> gaps_{};
-    long n_ = 0;
-    int k_ = -1;
-};
-
 // The game's sound (ADR 0013): the IOP's mirror played on the default device, 48 kHz, from a thread of its own.
 // It takes the game's vsyncs as they come (800 frames each) and, when the game's thread stalls (a load) and the device
 // is about to run dry, lets the mirror play alone. The game slowed (Options > Display > Game Speed: fewer vsyncs a second than
@@ -393,7 +288,7 @@ private:
 class PresentReport {
 public:
     void presented(std::chrono::steady_clock::time_point t0, std::uint64_t vsyncs, std::uint64_t pictures, bool vsync, int cap, bool locked,
-                   float speed = 1.0f) {
+                   float speed = 1.0f, int queued = 0, double wait_ms = 0.0) {
         using clock = std::chrono::steady_clock;
         const auto now = clock::now();
         if (vsync != vsync_ || cap != cap_ || speed != speed_) {
@@ -404,6 +299,7 @@ public:
             done_ = false;
             gaps_.clear();
             waits_.clear();
+            before_ = 0.0;
             held_.fill(0);
             run_ = 0;
         }
@@ -423,6 +319,7 @@ public:
                 ++run_;
             }
             waits_.push_back(std::chrono::duration<double, std::milli>(now - t0).count());
+            before_ += wait_ms;
             if (since >= 22.0 && !gaps_.empty()) {
                 done_ = true;
                 std::vector<double> g = gaps_;
@@ -436,6 +333,8 @@ public:
                              g[g.size() * 95 / 100], wsum / static_cast<double>(waits_.size()), wmax, static_cast<unsigned long long>(again_),
                              static_cast<unsigned long long>(skipped_),
                              static_cast<double>(vsyncs - vsyncs0_) / secs, locked ? "on the display's refresh" : "on its own clock");
+                std::fprintf(stderr, "[display] before the input was read the frame waited %.2f ms mean; %s\n", before_ / static_cast<double>(waits_.size()),
+                             queued > 0 ? ("at most " + std::to_string(queued) + " frames in the queue").c_str() : "no limit to the frames in the queue");
                 std::fprintf(stderr, "[display] each picture presented 1, 2, .. %d or more times:", kHeld);
                 for (const std::uint64_t n : held_) std::fprintf(stderr, " %llu", static_cast<unsigned long long>(n));
                 std::fprintf(stderr, "\n");
@@ -455,6 +354,53 @@ private:
     int run_ = 0;
     std::uint64_t vsyncs0_ = 0, pictures_ = 0, again_ = 0, skipped_ = 0;
     std::vector<double> gaps_, waits_;
+    double before_ = 0.0;  // (the waits before the input was read, summed: Renderer::wait_frame)
+};
+
+// (testing) RAC2_LATENCY=1: every 10 s, the time from the input read to the picture that has it shown, and from that picture's present
+// to it shown - so how long the presents wait in the queue. The game's own part is one vsync and the drawing: what it does with the
+// input one or more of its frames later is not in it, nor is the pad's way to the host and the display's own delay after the driver
+// says the picture is shown. docs/pacing.md.
+class LatencyReport {
+public:
+    bool on() const { return on_; }
+    // Before the frame's present: the picture published `n`-th, `input` when the pad it was made with was read (0: not known).
+    void frame(render::Renderer& renderer, std::uint64_t n, double input) {
+        if (input > 0.0 && n != last_) renderer.time_shown(input);
+        last_ = n;
+    }
+    void after(render::Renderer& renderer, bool vsync, int queued, bool locked) {
+        for (const auto& t : renderer.shown_times()) input_.push_back(t.input), present_.push_back(t.present);
+        const auto now = std::chrono::steady_clock::now();
+        if (vsync != vsync_ || queued != queued_ || locked != locked_) {  // (each line of one way only)
+            vsync_ = vsync, queued_ = queued, locked_ = locked;
+            input_.clear(), present_.clear();
+            start_ = now;
+        }
+        if (now - start_ < std::chrono::seconds(10)) return;
+        start_ = now;
+        if (input_.empty()) {
+            const std::string why = renderer.untimed();
+            std::fprintf(stderr, "[latency] %s%s\n", why.empty() ? "no picture was shown" : "not measured: ", why.c_str());
+            return;
+        }
+        std::sort(input_.begin(), input_.end());
+        std::sort(present_.begin(), present_.end());
+        const auto at = [](const std::vector<double>& v, std::size_t pc) { return v[(v.size() - 1) * pc / 100]; };
+        std::fprintf(stderr, "[latency] V-Sync %s, %s, the game %s: from the input read to its picture shown median %.1f ms, p5 %.1f, p95 %.1f; from the present median %.1f, p5 %.1f, p95 %.1f (%zu pictures)\n",
+                     vsync ? "on" : "off", queued > 0 ? ("at most " + std::to_string(queued) + " frames in the queue").c_str() : "no limit to the queue",
+                     locked ? "on the display's refresh" : "on its own clock", at(input_, 50), at(input_, 5), at(input_, 95), at(present_, 50), at(present_, 5),
+                     at(present_, 95), input_.size());
+        input_.clear(), present_.clear();
+    }
+
+private:
+    const bool on_ = std::getenv("RAC2_LATENCY") != nullptr && std::atoi(std::getenv("RAC2_LATENCY")) != 0;
+    std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
+    std::vector<double> input_, present_;
+    std::uint64_t last_ = 0;
+    int queued_ = 0;
+    bool vsync_ = false, locked_ = false;
 };
 
 // The window's frames on the game's pictures (main's loop: V-Sync off, or a display the game is not locked to). At full
@@ -1025,7 +971,7 @@ int run(const Options& opt) {
             };
             kept.start(kept_now());
             controls_menu.keep_with(&kept);
-            DisplayPace display_pace;
+            DisplayPace<GameThread> display_pace;
             std::unique_ptr<GameThread> game;
             Input input;
             rc::MenuPicture menu_picture;
@@ -1106,10 +1052,14 @@ int run(const Options& opt) {
             long frames = 0;
             bool running = status == 0;
             FrameCap cap;
+            FrameQueue frame_queue;
+            int queued = 0;  // (its limit; 0: none)
+            [[maybe_unused]] double wait_ms = 0.0;  // (this frame's wait before the input was read)
 #ifdef RAC2_HAVE_GAME
             PresentReport presents;
             std::uint64_t shown_pic = 0;  // (the game's last picture shown: its serial)
             PictureSlot picture_slot;
+            LatencyReport latency;
 #endif
             // (--frames: the game's vsyncs, as rac2-boot's, whatever the window's refresh; no game, the window's frames)
             auto counted = [&]() -> long {
@@ -1138,8 +1088,35 @@ int run(const Options& opt) {
                     game->set_held(held);
                 }
 #endif
-                phase.to(prof::kPacing);
                 const int cap_fps = settings.fps_cap_applied();
+                // V-Sync on: the wait for the display first, then the picture to show and the input, both as new as they can be
+                // (waited for after them, they were a refresh older when the frame went out and the game's vsync began), and no
+                // more frames in the queue than FrameQueue says. RAC2_FRAME_QUEUE=0: neither, as before; =<n>: that many frames
+                static const int ask_queue = std::getenv("RAC2_FRAME_QUEUE") != nullptr ? std::atoi(std::getenv("RAC2_FRAME_QUEUE")) : -1;
+                wait_ms = 0.0;
+                if (settings.vsync != 0 && ask_queue != 0) {
+                    phase.to(prof::kFrameWait);
+                    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+                    const auto ms = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+                    const double t0 = ms();
+                    double period = 0.0;
+#ifdef RAC2_HAVE_GAME
+                    if (game && !display_pace.free_run()) period = 1000.0 / (cap_fps > 0 && cap_fps < 60 ? cap_fps : 60);
+#endif
+                    const int was = queued;
+                    queued = ask_queue > 0 ? ask_queue : frame_queue.limit(t0, mode != nullptr ? mode->refresh_rate : 0.0f, period);
+                    if (queued != was && renderer->limits_queue()) {
+                        std::fprintf(stderr, "[pace] at most %d of the window's frames wait to be shown\n", queued);
+#ifdef RAC2_HAVE_GAME
+                        display_pace.measure_again();
+#endif
+                    }
+                    renderer->wait_frame(queued);
+                    wait_ms = ms() - t0;
+                } else {
+                    queued = 0;
+                }
+                phase.to(prof::kPacing);
 #ifdef RAC2_HAVE_GAME
                 // the frame's slot. The game on its own clock (V-Sync off; V-Sync on with a display it is not locked to, at
                 // the 30 FPS cap): each of its pictures as it comes (GameThread::wait_picture: at the next vsync's start,
@@ -1169,9 +1146,12 @@ int run(const Options& opt) {
                 render::GpuPicture gpu_picture;
                 bool on_gpu = false;
                 std::uint64_t pic_count = 0;
+                std::uint64_t published = 0;  // (the picture taken, for LatencyReport; 0: not known, another came as it was taken)
                 if (game) {
                     pic_count = game->pictures();
+                    const std::uint64_t before = rc::gpu_vsyncs_published();
                     on_gpu = gpu_gs && gpu_gs->picture(gpu_picture);
+                    if (on_gpu && rc::gpu_vsyncs_published() == before) published = before;
                     if (!gpu_gs) game->picture(picture, pw, ph, serial);
                     if (follow_pictures) picture_slot.wait(pic_count, every, fresh);  // (an uneven game shown evenly)
                 }
@@ -1183,7 +1163,7 @@ int run(const Options& opt) {
                     switch (e.type) {
                     case SDL_EVENT_QUIT:
                     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
-                    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2); break;
+                    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: renderer->resize(e.window.data1, e.window.data2), frame_queue.reset(); break;
 #ifdef RAC2_HAVE_GAME
                     case SDL_EVENT_GAMEPAD_ADDED: input.added(e.gdevice.which); break;
                     case SDL_EVENT_JOYSTICK_ADDED: input.joystick_added(e.jdevice.which); break;
@@ -1274,6 +1254,7 @@ int run(const Options& opt) {
 #if RAC2_PAD_CHOOSE
                     chooser = &controls_menu.chooser();
 #endif
+                    const double read_at = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
                     controls::HostState hs = input.sample(!ImGui::GetIO().WantCaptureKeyboard, !ImGui::GetIO().WantCaptureMouse, dt_ms, chooser);
                     menu_mouse.take(hs);
                     if (rac::kept::Values v; kept.take(v)) {  // (a save loaded, a new game)
@@ -1325,7 +1306,7 @@ int run(const Options& opt) {
                         pad.connected = true;
                     }
 #endif
-                    game->set_pad(pad);
+                    game->set_pad(pad, read_at);
                     input.rumble(rc::pad_motors(0), game->exited() || game->held() ? 0 : settings.vibration_percent());  // (held by Pause on Focus Loss: still)
                     input.triggers(running && !game->exited() ? game::control_style_triggers() : rac::control::TriggerFeel{});
                     controls_menu.set_dualsense(input.dualsense());
@@ -1403,9 +1384,12 @@ int run(const Options& opt) {
                     else if (on_gpu) renderer->draw_gpu_picture(gpu_picture, aspect);
                     else if (!gpu_gs && !picture.empty()) renderer->draw_picture(picture.data(), pw, ph, aspect);
                     phase.to(prof::kPresent);
+                    if (latency.on() && published != 0) latency.frame(*renderer, published, game->pad_of(published));
                     const auto t0 = std::chrono::steady_clock::now();
                     renderer->end_frame();
-                    presents.presented(t0, game->vsyncs(), pic_count, settings.vsync != 0, cap_fps, display_pace.locked(), game->pace_speed());
+                    if (latency.on()) latency.after(*renderer, settings.vsync != 0, renderer->limits_queue() ? queued : 0, display_pace.locked());
+                    presents.presented(t0, game->vsyncs(), pic_count, settings.vsync != 0, cap_fps, display_pace.locked(), game->pace_speed(),
+                                       renderer->limits_queue() ? queued : 0, wait_ms);
                     ++frames;
                     continue;
                 }

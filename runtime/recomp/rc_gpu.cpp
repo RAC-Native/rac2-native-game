@@ -78,13 +78,17 @@ gs::Backend* g_backend = nullptr;
 void mem_note_images(const gs::Primitive& p);
 void mem_tell_gs_stage();
 
+std::atomic<uint64_t> g_published{0};  // (gpu_vsyncs_published)
+
 void draw_vsync(gs::Gs& gs, const gs::Pcrtc& crtc, uint32_t capture) {
     if (!capture || menu_scene_request.load(std::memory_order_relaxed) != capture) {
         g_backend->vsync(gs, crtc);
+        g_published.fetch_add(1, std::memory_order_release);
         return;
     }
     rac::gs::TexImage image;
     g_backend->vsync_capture(gs, crtc, &image);
+    g_published.fetch_add(1, std::memory_order_release);
     menu_scene_publish(capture, std::move(image));
 }
 
@@ -3419,6 +3423,8 @@ void gpu_stop() {
 void gpu_drain() { g_gs_thread.drain(false); }
 
 uint64_t gpu_primitives() { return g_prims; }
+
+uint64_t gpu_vsyncs_published() { return g_published.load(std::memory_order_acquire); }
 
 void gpu_set_backend(gs::Backend* backend) { g_backend = backend; }
 

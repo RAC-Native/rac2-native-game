@@ -69,7 +69,7 @@ The game is playable from the boot to every level on macOS arm64.
   levels hold 60 fps. The heaviest, level 22 at 1x, unthrottled, averages 114 fps; 1 second out of 51 dips below 60
   (at worst 56).
 * Frame pacing: with V-Sync on a 60, 120 or 240 Hz display, the window starts each of the game's vsyncs every 1, 2 or
-  4 refreshes (3 at 180 Hz), just after taking the picture to show (`DisplayPace` in `src/host/main.cpp`, `GameThread::display_tick`):
+  4 refreshes (3 at 180 Hz), just after taking the picture to show (`DisplayPace` in `src/host/display_pace.h`, `GameThread::display_tick`):
   the game runs at 60.00 Hz and each picture stays the same number of refreshes. On the game's own 59.94 Hz clock the two
   drift: at 120 Hz a quarter of the pictures stayed one refresh and a quarter three (judder); on the refresh, 99% stay
   exactly two (level 18), and the sound no longer runs dry about once every 10 s (the device takes 800 frames 60 times a

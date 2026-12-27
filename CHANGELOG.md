@@ -14,6 +14,10 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
   developer, at any of their exhibits, the greeting never started and every message after it stayed silent. It is half a second of
   silence now, then the comment (engine v0.1.31).
+- **The controls answer sooner with V-Sync on**, most of all on a 60 Hz display (most laptops). Finished pictures waited
+  in line to be shown, and the pad was read before that wait instead of after it. On a 60 Hz Windows laptop: from 133 ms to 50. ([Pacing](docs/pacing.md#from-the-pad-to-the-screen))
+- **V-Sync turned off and on again** follows the display's refresh again within seconds. The game could stay on its own clock,
+  less even, for half a minute or more.
 - **Debug tools: Ratchet moved by hand**, as in rac1-native. F6 or the controller's L3 turns it on and off once the debug tools are
   in use (F2): the left stick flies him through the air and walls, R1 / L1 up and down, R2 faster ([the debug
   tools](src/_devtools/README.md#moving-ratchet-by-hand-f6-l3)).
