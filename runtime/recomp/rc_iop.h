@@ -20,6 +20,7 @@ namespace rac2::rc {
 // `iso`: the disc the CD reads come from (kept, not owned); `iso_path`: the same image, for rac1's modules (989snd's
 // bank loads and streams read it through runtime/kernel/disc.h).
 void iop_start(const formats::Iso* iso, const char* iso_path);
+const formats::Iso* iop_disc();  // (the image the game reads, null before iop_start; any thread may read it)
 
 // Testing: log every RPC call the servers here answer (RAC2_TRACE_IOP=1 does it too).
 void iop_trace(bool on);

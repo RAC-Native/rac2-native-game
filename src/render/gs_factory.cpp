@@ -41,6 +41,7 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
 #if RAC2_HAS_NATIVE_DRAW
     void scene_prepare(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_prepare(id, t); }
     void scene_draw(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_draw(id, t); }
+    bool scene_z(std::uint32_t id, double& at_far, double& per_q) override { return native::scene_z(id, at_far, per_q); }
 #endif
     bool look_view(std::uint32_t id, rac::gs_gpu::LookView& out) override {
         static_assert(mrp::kSunMark == rac::gs_gpu::kLookMark);
@@ -99,6 +100,17 @@ std::unique_ptr<GsRenderer> make_gs_core(std::unique_ptr<GsDevice> device, std::
     return rac::gs_gpu::create_gs_core(std::move(device), error);
 }
 
+#if RAC2_HAVE_D3D12
+// The core on Direct3D 12, whose device is the engine's own: it can draw the engine's world too, once it has started
+static std::unique_ptr<GsRenderer> d3d12_core(std::unique_ptr<GsDevice> device, std::string& error) {
+    std::unique_ptr<GsRenderer> core = make_gs_core(std::move(device), error);
+#if RAC2_HAS_NATIVE_DRAW
+    if (core != nullptr) native::scene_ready(nullptr);
+#endif
+    return core;
+}
+#endif
+
 std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error) {
     switch (renderer.api()) {
     case Api::Vulkan:
@@ -124,7 +136,7 @@ std::unique_ptr<GsRenderer> create_gpu_gs(Renderer& renderer, std::string& error
                 return nullptr;
             }
             std::unique_ptr<GsDevice> device = create_d3d12_gs_device(c, error);
-            return device ? make_gs_core(std::move(device), error) : nullptr;
+            return device ? d3d12_core(std::move(device), error) : nullptr;
         }
 #else
         error = "this build has no Direct3D 12";
@@ -160,7 +172,7 @@ std::unique_ptr<GsRenderer> create_headless_gs(Api api, std::string& error) {
             std::string name;
             if (c.device == nullptr && !create_d3d12_device(c, name, error)) return nullptr;
             std::unique_ptr<GsDevice> device = create_d3d12_gs_device(c, error);
-            return device ? make_gs_core(std::move(device), error) : nullptr;
+            return device ? d3d12_core(std::move(device), error) : nullptr;
         }
 #else
         error = "this build has no Direct3D 12";

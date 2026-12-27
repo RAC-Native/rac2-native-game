@@ -11,6 +11,9 @@
 #include <rac/profiler/stall_dump.h>
 #include "platform/platform.h"
 #include "native/world_cast.h"
+#if RAC2_HAS_NATIVE_DRAW
+#include "native/world_draw.h"
+#endif
 
 #include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/tfrag_mrp.h>
@@ -251,6 +254,9 @@ public:
     void present_begin(GsImage* shown, bool clear) override;
     bool ambient_occlusion(GsImage* color, GsImage* depth, const GsAo& ao) override;
     bool sun_shadows(GsImage* color, GsImage* depth, const GsShadows& s) override;
+#if RAC2_HAS_NATIVE_DRAW
+    rac::gpu::Device* scene_device() override;
+#endif
     void casters_forget() override { casters_.clear(); }
     bool sun_rays(GsImage* color, GsImage* depth, const GsRays& r) override;
     void present_end(GsImage* shown) override { to_layout(cmd_, *img(shown), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); }
@@ -368,6 +374,17 @@ private:
 #if RAC2_HAS_NATIVE_DRAW
     std::unique_ptr<native::WorldCaster> world_;  // (the level's own geometry in the maps: made with the first shadows)
     bool world_fresh_ = true;                     // (not used in this slot yet)
+    // The engine's device on this one's commands, for the world it draws (native/world_draw.h; made with the first scene)
+    struct Scene final : native::SceneHost {
+        explicit Scene(VkGsDevice& of) : d(of) {}
+        void scene_begin() override;
+        bool scene_join() override;
+        void scene_end() override;
+        VkGsDevice& d;
+        std::unique_ptr<rac::gpu::Device> device;
+        bool tried = false, fresh = true, joined = false;
+    };
+    Scene scene_{*this};
 #endif
     void unbind();  // (after passes of other layouts: what the GS's draws had bound is bound again at their next)
     VkImageLayout att_layout_ = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;  // a target's colour while drawn
@@ -450,6 +467,8 @@ VkGsDevice::~VkGsDevice() {
     if (ao_set_layout_) vkDestroyDescriptorSetLayout(dev_, ao_set_layout_, nullptr);
 #if RAC2_HAS_NATIVE_DRAW
     world_.reset();
+    native::scene_gone();
+    scene_.device.reset();
 #endif
     look_.destroy();
     for (VkShaderModule m : cast_verts_)
@@ -867,6 +886,9 @@ bool VkGsDevice::init(bool tie, bool tie_verify, std::string& error) {
     passes_.init(c_.physical, dev_, c_.queue_family, kGsSlots);
 
     if (c_.local_read) att_layout_ = VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ_KHR;
+#if RAC2_HAS_NATIVE_DRAW
+    native::scene_ready(&scene_);
+#endif
     // set 0: binding 0 the texture (gs.frag), 1 the target's own pixels (gs_fetch.frag); set 1: the target's pixels (gs_dst.frag)
     VkDescriptorSetLayoutBinding binding[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
                                                {1, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
@@ -1117,6 +1139,7 @@ void VkGsDevice::begin_slot(int slot) {
     look_.begin(slot);
 #if RAC2_HAS_NATIVE_DRAW
     world_fresh_ = true;
+    scene_.fresh = true;
 #endif
     std::erase_if(casters_, [slot](const Caster& c) { return c.slot == slot; });  // (its buffers are written again)
     for (size_t i = 0; i < ao_dead_.size();) {  // (the AO's images put out of use: freed once no slot can still draw with them)
@@ -1835,6 +1858,36 @@ void VkGsDevice::cast(const GsDrawKey& k, Caster c) {
     c.push = k.push;
     casters_.push_back(c);
 }
+
+#if RAC2_HAS_NATIVE_DRAW
+rac::gpu::Device* VkGsDevice::scene_device() {
+    if (std::exchange(scene_.tried, true)) return scene_.device.get();
+    const std::vector<rac::gpu::ShaderBlob> shaders = native::scene_shaders();
+    rac::gpu::ShaderTable table;
+    table.blobs = shaders.data(), table.count = static_cast<std::uint32_t>(shaders.size());
+    std::string error = "no device";
+    std::unique_ptr<rac::gpu::Device> made = create_engine_device(c_);
+    if (made == nullptr || !made->init(table, kGsSlots, error)) {
+        std::fprintf(stderr, "[native-world] the engine cannot draw the world: %s\n", error.c_str());
+        native::scene_gone();
+        return nullptr;
+    }
+    scene_.device = std::move(made);
+    return scene_.device.get();
+}
+
+void VkGsDevice::Scene::scene_begin() { device->begin_external(d.cmd_, d.slot_i_, std::exchange(fresh, false)); }
+bool VkGsDevice::Scene::scene_join() {
+    const VkFormat stencil = d.rendering_stencil_ ? kDepthStencilFormat : VK_FORMAT_UNDEFINED;
+    return joined = device->join_rendering(kColorFormat, d.rendering_stencil_ ? kDepthStencilFormat : kDepthFormat, stencil);
+}
+void VkGsDevice::Scene::scene_end() {
+    if (std::exchange(joined, false)) device->leave_rendering();
+    device->end_external();
+    d.bound_vbuf_ = d.bound_vbuf1_ = d.bound_ibuf_ = VK_NULL_HANDLE;
+    d.unbind();
+}
+#endif
 
 bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& asked) {
     GsShadows s = asked;

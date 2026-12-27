@@ -121,6 +121,8 @@ public:
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(c_.physical, &supported);
         VkPhysicalDeviceFeatures features{};
+        features.samplerAnisotropy = supported.samplerAnisotropy;
+        c_.anisotropy = supported.samplerAnisotropy == VK_TRUE;
         features.dualSrcBlend = supported.dualSrcBlend;
         features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
         features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)

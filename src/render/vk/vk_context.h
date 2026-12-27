@@ -50,6 +50,7 @@ struct VkContext {
     VkQueue queue = VK_NULL_HANDLE;
     std::mutex* queue_mutex = nullptr;  // held for every use of `queue` (the window's and the game's threads share it)
     bool local_read = false;  // VK_KHR_dynamic_rendering_local_read enabled (a pixel reads its target's pixel: framebuffer fetch)
+    bool anisotropy = false;  // samplerAnisotropy enabled (the engine's world asks for it: a ground seen at a slant is blurred without)
     GpuFailure* failure = nullptr;  // the renderer's (null: a headless context)
 };
 

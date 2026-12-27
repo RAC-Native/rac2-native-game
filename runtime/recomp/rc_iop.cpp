@@ -310,6 +310,8 @@ SifRpcServer traced(const char* name) {
 
 void iop_trace(bool on) { g_trace = on; }
 
+const formats::Iso* iop_disc() { return g_iso; }
+
 void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     g_iso = iso;
     languages_init(iso, iso_path_for_disc != nullptr ? iso_path_for_disc : "");

@@ -41,6 +41,9 @@ struct Settings {
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
+    // who draws the levels' world, the ties, shrubs and ground (World Renderer): 0 Classic, the MRP's from the game's chains; 1 Native,
+    // the engine's rac/scene (native/world_adapter.h; what has no such drawing keeps the MRP's). RAC2_NATIVE_WORLD wins when set
+    int world_renderer = 1;
     // the ambient occlusion (the engine's MXAO and HBAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half
     // resolution), 3 HBAO (the GS core's mode 5: ao_applied); its
     // intensity, kAoIntensities[ao_intensity] percent of its strength
