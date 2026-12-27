@@ -27,7 +27,7 @@ casters, the passes on its device.
 
 ## The shadows (`src/render/vk/vk_look.cpp`, `VkGsDevice::sun_shadows`)
 
-- What casts of the world: the level's own geometry, seen or not, whatever its distance (`src/native/world_cast.cpp`): the ground, ties and
+- What casts of the world: the level's own geometry, seen or not, whatever its distance (the engine's `rac/level/casters.h`, on the device `src/native/world_cast.cpp` gives it): the ground, ties and
   shrubs as the engine's `rac::level` reads them, on a `rac::gpu::Device` over rac2's own Vulkan device, recorded in the same commands. For
   each map only what falls in it (`rac::scene::cull_casters`). Where the game moves a tie, its shadow goes with it.
 - What of the world does not cast (`leave_out_light`), of what its texture's alpha cuts out: what glows (a tie's triangles in the one colour
@@ -41,7 +41,7 @@ casters, the passes on its device.
   a tie wider than all the shadows reach (level 5's sky is one, round everything).
 - **The mobys** (crates, lamps, machines, characters: Endako has 1267) are drawn, posed and sent by the game only while its view takes them:
   not behind the eye, not past the view's side, not past their own draw distance. The ones it leaves out cast from their class's model
-  (`mobys.mrpm`, `moby_cast.cpp`) at the place their record says (`moby_adapter.cpp`), up to 400 units from the eye, and so do those partly
+  (`mobys.mrpm`, read by `moby_cast.cpp`) at the place their record says (`moby_adapter.cpp`), up to 400 units from the eye, and so do those partly
   out of the view, whose draws are clipped. A model of more than one joint takes the pose the moby was last drawn with, or the last of its
   class; with none yet it does not cast. The low model stands in past the distance from which the game draws it.
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
@@ -63,7 +63,7 @@ casters, the passes on its device.
   of what is nearest the sun: in a tower's light shade a crate adds none of its own.
 
 The game's own shadows under the characters are not drawn while these are (`g_moby_no_shadows`: `moby_pass_end` tells `moby_shadows` there
-are none). It is asked anew every frame of what the drawing last did (`sun_shadows_drawn`), so they are back within some frames wherever these
+are none). It is asked anew every frame of what the drawing last did (the engine's `rac::scene::OwnShadows`), so they are back within some frames wherever these
 are not: off in the options, a room without a sun, OpenGL.
 
 Known limits:
