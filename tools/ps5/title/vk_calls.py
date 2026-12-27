@@ -15,9 +15,14 @@ typedef void (*Fn)(void);
 extern Fn vk_icdGetInstanceProcAddr(void* instance, const char* name);""")
 print(f"__attribute__((visibility(\"hidden\"))) Fn rac2_vk_calls[{len(names) + 1}];")
 print("static const char* const kNames[] = {" + ", ".join(f'"{n}"' for n in names) + ", 0};")
+print("""#if defined(__aarch64__)  // (the computer that plays the console's part: rac-engine's tools/ps5/fake)
+#define JUMP(at) " adrp x16, rac2_vk_calls+" #at "\\n ldr x16, [x16, :lo12:rac2_vk_calls+" #at "]\\n br x16\\n"
+#else
+#define JUMP(at) " jmp *rac2_vk_calls+" #at "(%rip)\\n"
+#endif""")
 print('__asm__(".text\\n"')
 for i, n in enumerate(names):
-    print(f'    ".globl {n}\\n.hidden {n}\\n.type {n},@function\\n{n}:\\n jmp *rac2_vk_calls+{8 * i}(%rip)\\n"')
+    print(f'    ".globl {n}\\n.hidden {n}\\n.type {n},@function\\n{n}:\\n" JUMP({8 * i})')
 print(");")
 print("""static void none(void) { fprintf(stderr, "[vk] a function the driver does not have was called\\n"); __builtin_trap(); }
 static void fill(void* instance) {

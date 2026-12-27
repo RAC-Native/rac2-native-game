@@ -9,7 +9,11 @@
 
 #include "ps5_sdl.h"
 
-enum { kWidth = 3840, kHeight = 2160 };  // (what VideoOut takes; the console scales it to the display's own)
+#ifndef RAC_PS5_WIDTH  // (rac-engine's tools/ps5/fake: a small one, drawn by the CPU)
+#define RAC_PS5_WIDTH 3840
+#define RAC_PS5_HEIGHT 2160
+#endif
+enum { kWidth = RAC_PS5_WIDTH, kHeight = RAC_PS5_HEIGHT };  // (what VideoOut takes; the console scales it to the display's own)
 
 extern VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
 

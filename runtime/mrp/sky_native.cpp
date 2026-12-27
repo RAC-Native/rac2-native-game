@@ -51,7 +51,7 @@ void pages() {
 // the scan: the newest note covering `addr` not sent, still in its vsyncs, its first quadword unchanged; `lo` / `hi` the range around
 // `addr` that no note's bounds cross
 const Note* sky_scan(uint32_t addr, uint32_t& lo, uint32_t& hi, bool& covered) {
-    lo = 0, hi = 0x02000000u;
+    lo = 0, hi = 0x04000000u;
     covered = false;
     const Note* found = nullptr;
     for (auto it = g_notes.rbegin(); it != g_notes.rend(); ++it) {

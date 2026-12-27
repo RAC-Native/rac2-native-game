@@ -87,6 +87,7 @@ int main(int argc, char** argv) {
     setenv("RAC2_MOVIE_FILL", "1", 0);  // (a television: the movies' own black bars go, the picture as wide as the screen)
     setenv("RAC2_ISO", "/app0/rac2.iso", 0);
     setenv("RAC2_MRP_ASSETS", launcher ? "/app0/games/rac2/assets/mrp" : "/app0/assets/mrp", 0);
+    if (launcher) setenv("RAC2_RC1_SAVES", "/app0/data/rac1", 0);  // (Ratchet & Clank 1's saves: the discount at Megacorp's)
     if (launcher && !dir.empty()) read_env(dir + "/launch.txt");
     if (!dir.empty()) read_env(dir + "/env.txt");
     struct stat st {};

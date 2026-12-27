@@ -732,11 +732,7 @@ bool view_wide() { return g_view_aspect.load(std::memory_order_relaxed) > 4.0f /
 // A widget's side from its place: the top bar's corners only (the weapon's at x 10 .. 64, the bolts' at 440 .. 498, y 10 ..
 // 18.5; health in the middle stays). The bounds are tight: the Load Game page's first slot frame is at 87, 74, the weapons
 // page's first icon at 34 .. 50, 59 .. 77.
-// The Vendor's screen has a counter of its own at the bolts' place, over the top bar's: both stay there (moved, the top bar's bolt
-// was seen again at the right edge).
-uint64_t g_hud_vendor = 0;  // (the last vsync the Vendor was open)
-bool hud_vendor() { return g_hud_vendor != 0 && kernel_vsyncs() <= g_hud_vendor + 4; }
-uint8_t hud_corner(float x, float y) { return !hud_wide() || hud_vendor() || y >= 40.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
+uint8_t hud_corner(float x, float y) { return !hud_wide() || y >= 40.0f ? 0 : x < 72.0f ? 1 : x > 432.0f ? 2 : 0; }
 void hud_note(uint32_t first, uint32_t end, uint8_t side, uint16_t middle = 0) {
     const uint64_t now = kernel_vsyncs();
     ++g_hud_gen;
@@ -775,8 +771,6 @@ void set_hud_aspect(float aspect) {
     gs::set_hud_widen(box);
 }
 
-void hud_vendor_open() { g_hud_vendor = kernel_vsyncs(); }
-
 void hud_slot_in(Ctx& c, uint32_t cursor) {
     if (!view_wide()) return g_hud_open.clear();
     const uint32_t f = rd<uint32_t>(static_cast<uint32_t>(c.gpr[16].lo) + 0x60);  // (s0: the slot; a0 is set in the call's delay slot)
@@ -810,7 +804,7 @@ void hud_widget_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 // and the bolts just picked up (their box and number, under the main counter)
 void hud_element_in(Ctx&, uint32_t cursor, uint32_t side) {
     if (!view_wide()) return g_hud_open.clear();
-    hud_begin(hud_wide() && !hud_vendor() ? static_cast<uint8_t>(side) : 0, cursor);
+    hud_begin(hud_wide() ? static_cast<uint8_t>(side) : 0, cursor);
 }
 void hud_element_out(Ctx&, uint32_t cursor) { hud_end(cursor); }
 
@@ -851,7 +845,7 @@ namespace {
 uint32_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     e.gen = g_hud_gen;
     e.check = 0;
-    e.lo = 0, e.hi = 0x02000000u;
+    e.lo = 0, e.hi = 0x04000000u;  // (the EE's 32 MB and the host's 32 above: the Vendor's lists are there)
     uint32_t mark = 0;
     for (const HudNote& n : g_hud_notes) {
         mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);
