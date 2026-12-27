@@ -11,6 +11,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
 | 4 | Fix: Camera Shots | While the camera shows another place for a time (on Oozla, Damosel, Grelbin and Yeedil), a hit or a fall can move Ratchet out of sight. | He stays still until the shot ends. |
 | 5 | Fix: Aranos Wrench | In Challenge Mode Aranos never gives the last OmniWrench. | It is there and Ratchet gets it. |
+| 6 | Fix: Silent Lines | A remark of the announcer in Joba's arena, on a streak of kills, and the short greeting of one developer in the Insomniac Museum are never heard. | They are heard. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -54,6 +55,30 @@ Level 5 is complete on the American disc: its damage (18 and 24, against 12 and 
 message are there. A save with it loads on any disc. Switched on while you are on Aranos, the wrench can be
 taken but is seen only once the planet is loaded again.
 
+## 6. Silent Lines
+
+The levels' lines are in their AUDIO<n>.WAD, each a VAG, the format the PS2's sound driver plays. A few are still the AIFF files they
+were to be made from, on the American disc three (the whole disc was looked through):
+
+| Where | Length | What it is | When the game asks for it |
+|---|---|---|---|
+| AUDIO11.WAD, place 77 (sector 0x17cfd1), Joba's arena | 4.2 s | "falls to pieces" | in any battle, on a streak of kills: one of four remarks, picked at random, each said once |
+| AUDIO11.WAD, place 60 (sector 0x17cd80), Joba's arena | 5.2 s | the second line for the Megapede's defeat | no call for it was found, on either disc |
+| AUDIO21.WAD, place 94 (sector 0x1b90ac), the Insomniac Museum | 1.2 s | a developer's short greeting | at the help pads of their four exhibits, from the second time on (the first time it is the long one). The European disc has the same file |
+
+The announcer keeps his lines by slot in his own data (level 11's class 3466: 39 words at +0x210, the place in the low 14 bits), the
+Museum's developers theirs (class 4878: 22 words at +0xe0, the long messages, then the short). The same slots on the European disc
+name the arena's two lines.
+
+The driver ends a sound whose header it does not know, so they are silent on a PS2 too. With the fix a read of such a file gives the
+line as a VAG (`runtime/kernel/aiff_line.h`, the last step of `disc_read`), made from the player's own disc the first time it is asked for. The file is known by its own header, not
+by its place: any other the game streams is converted the same way. Nothing of the sound is in this repository, no hook is needed in
+the game's code, and a mod that puts its own sound there keeps it. The lines are in English with every voice language.
+
+With the fix off the port has to do as the driver does and go on without the line. An engine that answers the game "no stream"
+there leaves it waiting: in the arena the sound stops and the game freezes (issue 118), in the Museum the comment never comes and every
+pad after it stays silent (issue 42). That is mended in the engine (v0.1.31), not by this row.
+
 ## Left alone
 
 Differences between the discs that are not here on purpose:
@@ -76,4 +101,4 @@ while its fix is off; a line in `kFixes` there; a field in `src/host/settings.h`
 `src/host/graphics_menu.cpp` `kAdvanced`, its texts in `runtime/recomp/rc_pause_text.h`; a line in the table above. The rules
 all the games share are in rac-engine's `docs/bug-fixes.md`. `rac2-bug-fix-tests`
 (`tests/runtime/bug_fix_tests.cpp`) checks what the calls do without game data. A new hook means that the game's code is generated
-again.
+again. `rac2-aiff-line-tests` checks number 6's sound on a made-up one.

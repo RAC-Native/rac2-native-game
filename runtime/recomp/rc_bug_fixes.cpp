@@ -1,5 +1,8 @@
 // The bug fixes (rc_bug_fixes.h, docs/bug-fixes.md). Their hooks are tools/recomp/fixes.py's `_bug_fixes`: host calls that do nothing
-// while their fix is off. What a later disc keeps in words the American one does not have is kept here, not in the game's memory.
+// while their fix is off (6 has none: it changes what the disc gives). What a later disc keeps in words the American one does not
+// have is kept here, not in the game's memory.
+#include <runtime/kernel/aiff_line.h>
+#include <runtime/kernel/disc.h>
 #include <runtime/recomp/rc_bug_fix_switches.h>
 #include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_ops.h>
@@ -23,6 +26,8 @@ constexpr rac::settings::BugFix kFixes[] = {
      "Ratchet stays still while the camera shows another place (in the original a hit or a fall can move him meanwhile)."},
     {kFixAranosWrench, "bugfix_aranos_wrench", "Aranos Wrench",
      "In Challenge Mode Aranos gives the last OmniWrench (in the original it is never handed over)."},
+    {kFixSilentLines, "bugfix_silent_lines", "Silent Lines",
+     "The few lines that the disc has in a format the game cannot play are heard (Joba's arena, the Insomniac Museum)."},
 };
 rac::settings::BugFixes g_fixes(kFixes, "RAC2_BUG_FIXES");
 
@@ -135,6 +140,12 @@ void fix_aranos_wrench(Ctx& c) {
     constexpr uint32_t kChallenge = 0x001a7a0a;
     if (!g_fixes.on(kFixAranosWrench) || rd<uint8_t>(kChallenge) == 0) return;
     if (const int32_t level = static_cast<int32_t>(W(c, 2)); level >= 2 && level < 5) c.set32(2, 1);
+}
+
+// ---- 6: the lines that are AIFF files ----
+// (asked by the sound's readers, the host's audio thread among them: the switches are atomic)
+void fix_silent_lines_start() {
+    aiff_line_set([] { return g_fixes.on(kFixSilentLines); }, disc_read_image);
 }
 
 }  // namespace rac2::rc

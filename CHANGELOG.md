@@ -8,6 +8,9 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 - **Joba's arena no longer freezes** (#118). One of Joba's spoken lines is not on the American disc as the game expects it: the
   game asked for it again without end, and the sound waited for it for ever. It is half a second of silence now (engine v0.1.31).
+- **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
+  developer, at any of their exhibits, the greeting never started and every message after it stayed silent. It is half a second of
+  silence now, then the comment (engine v0.1.31).
 - **Debug tools: Ratchet moved by hand**, as in rac1-native. F6 or the controller's L3 turns it on and off once the debug tools are
   in use (F2): the left stick flies him through the air and walls, R1 / L1 up and down, R2 faster ([the debug
   tools](src/_devtools/README.md#moving-ratchet-by-hand-f6-l3)).
@@ -25,6 +28,9 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   a fall no longer moves Ratchet meanwhile, as on the later discs.
 - **Bug fixes: Aranos Wrench** (Options > Gameplay, Off by default). In Challenge Mode Aranos gives the last OmniWrench, which the
   American disc never hands over, as on the later discs.
+- **Bug fixes: Silent Lines** (Options > Gameplay, Off by default). A remark of the announcer in Joba's arena, on a streak of
+  kills, and the short greeting of one developer in the Insomniac Museum are heard. The disc has them in a format the game cannot play,
+  so they were silent on the PS2 too; they are converted from your own disc as you play.
 - **Corrected Texts** (Options > Audio and Language, Off by default, shown when the European disc SCES-51607 is there as a data disc,
   as for its voices). The American disc's French, German, Spanish and Italian texts have mistakes the European disc corrects: planets
   and numbers wrong, texts in another language or cut short, thirty Spanish ones each in another's place. With the row on those

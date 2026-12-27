@@ -225,6 +225,7 @@ add_library(rac2_runtime STATIC
     runtime/kernel/mods.cpp
     runtime/kernel/languages.cpp
     runtime/kernel/corrected_texts.cpp
+    runtime/kernel/aiff_line.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/gs/gs_emu.cpp
@@ -277,6 +278,8 @@ add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 add_executable(rac2-corrected-texts-tests tests/runtime/corrected_texts_tests.cpp)
 target_link_libraries(rac2-corrected-texts-tests PRIVATE rac2_runtime)
+add_executable(rac2-aiff-line-tests tests/runtime/aiff_line_tests.cpp)
+target_link_libraries(rac2-aiff-line-tests PRIVATE rac2_runtime)
 # (the player's discs: what Corrected Texts takes from them)
 add_executable(rac2-corrected-texts-check EXCLUDE_FROM_ALL tools/test/corrected_texts_check.cpp)
 target_link_libraries(rac2-corrected-texts-check PRIVATE rac2_runtime rac2_formats)
