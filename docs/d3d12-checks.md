@@ -28,11 +28,13 @@ Configure with -DRAC_ENGINE_DIR=<engine checkout> -DRAC2_D3D12=REQUIRED. Needs s
 The game with the pinned engine 0.1.25: builds, the configure log says "Direct3D 12: ... left out", no Renderer row, the game as before.
 
 ## 5. The engine draws the world (rac2 #117, rac-engine #140)
-Not run yet on Windows. The engine's change is in the world's shaders (`world.vert`, `world.frag`, `object.vert`), which DXC has to take again.
+First run on 27/12 (rac2 11ed7e2, engine c7a610f): the world's pipelines failed with E_INVALIDARG and rac2 never asked the engine for the world. Both
+changed since, not run again yet. The engine's change is in the world's shaders (`world.vert`, `world.frag`, `object.vert`), which DXC has to take again.
 1. rac2 on the branch `claude/native-world`; in `engine/`: git fetch origin && git checkout fix/clipped-chunks-detail. The version is still the
    pinned one: nothing to edit. Do not commit `engine`. Once an engine release has #140: that release, and no checkout by hand.
 2. Block 1 again with this engine: `run_gpu.sh` has cases for what adds and what mirrors, `run_scene_marker.sh` for the scene's Z. Both "passed".
-3. Build as in block 2 (-DRAC2_D3D12=REQUIRED). A shader that DXC refuses stops here: send its text.
+3. Build as in block 2 (-DRAC2_D3D12=REQUIRED), but with cmake directly: tools/setup.py updates the submodules and puts `engine` back to the pinned commit.
+   spirv_table.py must not print "Direct3D cannot link it with". A shader that DXC refuses stops here: send its text.
 4. rac2-boot without a window, four runs a level, for the levels 9, 10, 22 (ties that add), 26 (a second picture in the first's place), 14 (the floor
    under the camera) and 3 (nothing special): RAC2_GPU_GS=vulkan or d3d12, and each with and without RAC2_NATIVE_WORLD=draw. With all four:
    `RAC2_WARP=<level> RAC2_VCLOCK=1 RAC2_RENDERER=mrp RAC2_MRP_OUTPUT=1280x720 RAC2_ASPECT=1.7778 RAC2_DUMP_PICTURE=<existing folder> RAC2_DUMP_FROM=2400
