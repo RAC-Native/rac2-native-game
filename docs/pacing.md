@@ -22,7 +22,9 @@ come from a pipeline and the window has to meet them.
   120 Hz and was taken for one. A window that does not keep up is not locked; it then shows the game's pictures as they
   come (below), and runs free for 48 frames to measure the refresh again after 2, 4, 8 and 16 s, then every 30. 75, 144,
   165 Hz: never locked. (Before, only every 30 s and by the median alone: V-Sync turned off and on in the menu could leave
-  the game on its own clock. On a 60 Hz laptop it did, with the window's frames 10 to 23 ms apart.)
+  the game on its own clock. On a 60 Hz laptop it did, with the window's frames 10 to 23 ms apart.) After a lock lost within
+  half a minute the next try comes 16 s later, then twice as long each time, up to 4 minutes: on a busy host at 240 Hz the
+  window's frames pass for even ones now and then, and the game went on and off the display's refresh every few seconds.
 - **Slower (Options > Display > Game Speed)**: in play at x0.90 .. x0.50, a vsync every 1 / (60 x the speed) s on the
   game's own clock, never on the display's refresh; the menus, the loads, the movies and the cutscenes at full speed
   (docs/graphics.md, "Game Speed").
@@ -140,6 +142,11 @@ Direct3D 12 on the same laptop (2026-12-27, the same card, in a window; full scr
 alone, 49 of them from the present in both, three refreshes. The limit was lowered with `SetMaximumFrameLatency`, which left the
 queue at 3. With the places held back it is not measured yet. The Intel GPU's Vulkan driver has no
 `VK_KHR_present_wait`: no limit to the queue there, and no measure.
+
+Linux, a 240 Hz display (2026-12-27: Radeon 890M, XWayland, level 1, a busy host, Vulkan), medians: from the input read to its
+picture shown 53 to 58 ms, 53 to 56 with `RAC2_FRAME_QUEUE=0`, 53 to 61 with V-Sync off; 3 to 6 from the present. Nothing gained
+and nothing lost: the pictures come 60 times a second and hardly wait. The game's 59.99 vsyncs a second and 0 to 3 late ones
+in 600 are as before.
 
 ## Measuring it
 

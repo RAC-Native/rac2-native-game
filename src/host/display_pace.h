@@ -23,7 +23,9 @@ namespace rac2::host {
 // a frame that missed a refresh does not lose it. Otherwise (V-Sync off, 75 / 144 / 165 Hz, a window that misses
 // refreshes, RAC2_DISPLAY_PACE=0): the game's own clock, and the window shows each of its pictures as it comes (its
 // frames then no measure of the refresh: it runs free for 48 frames to measure it again after 2 s, 4, 8, 16, then every
-// 30: V-Sync is turned on in the game's menu, and a frame there is heavier than in play). docs/pacing.md.
+// 30: V-Sync is turned on in the game's menu, and a frame there is heavier than in play). A window that is taken for one that
+// keeps up and is not, again and again (a busy host at 240 Hz), is tried less and less: after a lock lost within half a minute
+// 16 s, then twice as long each time, up to 4 minutes. docs/pacing.md.
 template <class Game>  // (GameThread; the tests' stand-in)
 class DisplayPace {
 public:
@@ -56,7 +58,6 @@ public:
         if (ms > kVsyncMs * 3.0) {  // (a pause in the frames: a load, minimised, a drag) measured again
             n_ = 0;
             probing_ = true;
-            retry_ = kFirstRetry;
             set_k(0, game, false);
             return;
         }
@@ -76,26 +77,30 @@ public:
         // the display's refresh (else the frames'), a multiple of the game's; the frames that far apart
         const double want = shown > 0.0 ? shown : refresh_;
         const int r = multiple(want);
-        if (k_ <= 0 && shown > 0.0 && std::fabs(refresh_ - want) >= want * 0.02) {
-            const double mean = std::accumulate(gaps_.begin(), gaps_.end(), 0.0) / kGaps;  // (the last 32)
-            if (std::fabs(mean - want) < want * 0.02) refresh_ = want;
-        }
         // (within 2% to start, 6% to stop: an uneven window - a busy host - does not switch it back and forth)
         const double tolerance = k_ == r ? 0.06 : 0.02;
+        // (the mean of the last 32: once a try to start, or one of many would do by chance; and what it started it also keeps)
+        if (shown > 0.0 && (k_ > 0 || n_ == kGaps) && std::fabs(refresh_ - want) >= want * tolerance) {
+            const double mean = std::accumulate(gaps_.begin(), gaps_.end(), 0.0) / kGaps;
+            if (std::fabs(mean - want) < want * tolerance) refresh_ = want;
+        }
+        const bool was = k_ > 0;
         set_k(r != 0 && std::fabs(refresh_ - want) < want * tolerance ? r : 0, game, true);
+        if (!was) locked_at_ = now;
+        else if (k_ == 0 && now - locked_at_ < kHeld) retry_ = std::min(std::max(retry_, kLostRetry) * 2.0, kLongestLostRetry);
         if (k_ == 0) {
-            if (n_ >= kGaps + 16) {  // (the window does not keep up with the refresh: tried again later)
+            if (was || n_ >= kGaps + 16) {  // (the window does not keep up with the refresh: tried again later)
                 probing_ = false;
                 probe_at_ = now + retry_;
-                if (r != 0 && retry_ < kLongestRetry)
+                if (r != 0 && retry_ != kLongestRetry)
                     std::fprintf(stderr, "[pace] the game's vsyncs on their own clock: the window's frames %.2f ms apart, the display's refresh %.2f; measured again in %.0f s\n",
                                  refresh_, want, retry_ / 1000.0);
-                retry_ = std::min(retry_ * 2.0, kLongestRetry);
+                retry_ = std::max(retry_, std::min(retry_ * 2.0, kLongestRetry));
             }
             return;
         }
         probing_ = false;
-        retry_ = kFirstRetry;
+        if (now - locked_at_ >= kHeld) retry_ = kFirstRetry;
         const double slot = k_ * refresh_;
         if (!grid_on_) {
             grid_ = now - slot;
@@ -136,8 +141,9 @@ private:
     static constexpr int kGaps = 32;
     static constexpr double kVsyncMs = 1000.0 / 60.0;
     static constexpr double kFirstRetry = 2000.0, kLongestRetry = 30000.0;  // ms
+    static constexpr double kHeld = 30000.0, kLostRetry = 8000.0, kLongestLostRetry = 240000.0;  // (a lock lost before kHeld: from twice kLostRetry)
     const bool on_ = std::getenv("RAC2_DISPLAY_PACE") == nullptr || std::atoi(std::getenv("RAC2_DISPLAY_PACE")) != 0;
-    double last_ = 0.0, refresh_ = 0.0, grid_ = 0.0, probe_at_ = 0.0, retry_ = kFirstRetry;
+    double last_ = 0.0, refresh_ = 0.0, grid_ = 0.0, probe_at_ = 0.0, retry_ = kFirstRetry, locked_at_ = 0.0;
     bool grid_on_ = false, probing_ = false;
     std::array<double, kGaps> gaps_{};
     long n_ = 0;

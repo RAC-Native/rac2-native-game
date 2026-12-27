@@ -1,6 +1,8 @@
 // The game's vsyncs on the display's refresh (src/host/display_pace.h): no window, no display, a clock of the test's own.
 #include "host/display_pace.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <random>
 
@@ -107,6 +109,25 @@ int main() {
         }
         check(!r.pace.locked(), "240 Hz, every 2nd refresh shown: not locked");
         check(free < 48 * 10, "240 Hz, every 2nd refresh shown: measured seldom");
+    }
+    {  // a busy host at 240 Hz: a frame a refresh or so, some at once after another, some refreshes late, the others a little slow
+        int locks = 0;
+        for (unsigned seed = 0; seed < 10; ++seed) {
+            std::mt19937 rng(seed);
+            std::uniform_real_distribution<double> one(0.0, 1.0);
+            std::normal_distribution<double> near(1.05, 0.15);
+            Run r;
+            r.hz = 240.0f;
+            const double end = r.now + 180000.0;
+            while (r.now < end) {
+                const double u = one(rng);
+                const double gap = u < 0.2 ? 0.3 : u < 0.25 ? 2.0 + std::floor(one(rng) * 4.0) : std::max(near(rng), 0.05);
+                const bool was = r.pace.locked();
+                r.frame(r.pace.free_run() ? gap * k60 / 4.0 : k60);
+                locks += r.pace.locked() && !was;
+            }
+        }
+        check(locks <= 10 * 4, "240 Hz, a busy host: not on and off the display's refresh all the time");
     }
     {
         Run r;
