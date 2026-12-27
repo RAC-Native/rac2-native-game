@@ -43,7 +43,10 @@ include(cmake/dependencies.cmake)
 # FFmpeg's libavcodec: the movies' MPEG-2 pictures (the engine's ps2 group movie: RAC_KNOB_MOVIE_DECODER 1 links the target
 # ffmpeg_avcodec, made here before the engine). Without it (RAC2_MOVIES=OFF) the movies are skipped.
 option(RAC2_MOVIES "Play the FMV movies (needs FFmpeg's libavcodec)" ON)
-if(RAC2_MOVIES)
+if(ANDROID AND RAC2_MOVIES)
+    # The engine decodes PSS video on ARM64 without a host FFmpeg installation.
+    set(RAC_KNOB_MOVIE_DECODER 2)
+elseif(RAC2_MOVIES)
     find_path(AVCODEC_INCLUDE_DIR libavcodec/avcodec.h)
     find_library(AVCODEC_LIBRARY avcodec)
     find_library(AVUTIL_LIBRARY avutil)
