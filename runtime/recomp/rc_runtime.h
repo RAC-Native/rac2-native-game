@@ -194,6 +194,7 @@ void wide_hud_scale(Ctx& c);
 void hud_model_in(Ctx& c, uint32_t cursor, uint32_t gp_cursor);
 void hud_model_out(Ctx& c, uint32_t cursor, uint32_t gp_cursor);
 // (fixes.py _hud_sides, rc_game.cpp) the HUD's slot and widget draws: the 2D packet cursor's word before and after one
+void hud_vendor_open();  // (rc_vendor.cpp, each vsync of the Vendor's: the top bar's corners stay in the 4:3 frame)
 void hud_slot_in(Ctx& c, uint32_t cursor);
 void hud_slot_out(Ctx& c, uint32_t cursor);
 void hud_widget_in(Ctx& c, uint32_t cursor);

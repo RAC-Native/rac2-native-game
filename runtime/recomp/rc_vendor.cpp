@@ -107,6 +107,7 @@ void vendor_list_in(Ctx& c) {
 void vendor_keys_in(Ctx& c) {
     const uint32_t st = W(c, 16);
     vendor_pointer(st);
+    hud_vendor_open();
     const uint32_t now = rd<uint32_t>(kPad), before = g_before;
     g_before = now;
     if (get(st + kStep) != 0 || !(now & kCross) || (before & kCross) || !on_ours(st)) return;
