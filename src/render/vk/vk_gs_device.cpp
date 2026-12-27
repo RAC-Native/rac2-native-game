@@ -1899,6 +1899,7 @@ bool VkGsDevice::sun_shadows(GsImage* gc, GsImage* gd, const GsShadows& asked) {
     to_layout(cmd_, depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     to_layout(cmd_, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     look_.shade(cmd_, depth.depth_view != VK_NULL_HANDLE ? depth.depth_view : depth.view, color.view, s);
+    mrp::g_look_shadowed.store(mrp::g_look_id, std::memory_order_relaxed);
     bound_vbuf_ = bound_vbuf1_ = bound_ibuf_ = VK_NULL_HANDLE;
     unbind();
     return true;

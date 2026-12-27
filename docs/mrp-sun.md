@@ -39,6 +39,11 @@ casters, the passes on its device.
 - What is left out before drawing a map (`keep_casters`): what the game hides one by one (a tie's or a shrub's own flag, which the
   level's scripts set: groups of Maktar's ties are switched that way, the arena's outer shell among them, all over its floor), what has its shadow all outside the view, what is under four of the map's texels, and
   a tie wider than all the shadows reach (level 5's sky is one, round everything).
+- **The mobys** (crates, lamps, machines, characters: Endako has 1267) are drawn, posed and sent by the game only while its view takes them:
+  not behind the eye, not past the view's side, not past their own draw distance. The ones it leaves out cast from their class's model
+  (`mobys.mrpm`, `moby_cast.cpp`) at the place their record says (`moby_adapter.cpp`), up to 400 units from the eye, and so do those partly
+  out of the view, whose draws are clipped. A model of more than one joint takes the pose the moby was last drawn with, or the last of its
+  class; with none yet it does not cast. The low model stands in past the distance from which the game draws it.
 - What casts besides: the frame's own solid draws (depth tested and written), kept as they were recorded, with their buffers. With the
   level casting, `render_frame` sends the mark alone (`mrp::kForgetWorld`) after the world's passes: what was drawn until then is
   forgotten, and the mobys and the lists after the ties are left. Without a level (its assets not found, no memory for it) all of
@@ -57,10 +62,14 @@ casters, the passes on its device.
   sun that nothing far away hides; at Endako's start the towers 40 to 120 units off really stand before it. Each point has one distance, that
   of what is nearest the sun: in a tower's light shade a crate adds none of its own.
 
+The game's own shadows under the characters are not drawn while these are (`g_moby_no_shadows`: `moby_pass_end` tells `moby_shadows` there
+are none). It is asked anew every frame of what the drawing last did (`sun_shadows_drawn`), so they are back within some frames wherever these
+are not: off in the options, a room without a sun, OpenGL.
+
 Known limits:
-- **A moby casts only while the game draws it.** One the view does not see has no shadow; the world does.
+- A moby out of the view keeps its last pose, even while it moves about. Its chrome parts, a broken thing's pieces (record +0x7c) and what comes
+  from other files (the hero, his armour and gadgets) cast only while the game draws them.
 - A level's vertices, and the textures of what is cut out, are on the GPU twice while the shadows are on.
-- The game's own round shadows under the characters are still drawn, under the new ones.
 - The effects and what is mixed after the marker neither cast nor get a shadow.
 
 ## The rays (`VkGsDevice::sun_rays`)
@@ -74,6 +83,7 @@ The sky near the sun at half size (`mrp_rays_mask.frag`), pulled away from it (`
 |---|---|
 | `RAC2_SUN_SHADOWS=0..3`, `RAC2_SUN_RAYS=0..3` | The level for this run. Wins over the settings, also with Graphics: Original. |
 | `RAC2_SUN_EVERY_MAP=1` | (testing) All three maps every frame. |
+| `RAC2_SUN_MOBYS=0..2` | (testing) 0: a moby casts only while the game draws it. 1: the default. 2: all of them from their models, the drawn ones too: the same picture as 1. |
 | `RAC2_SUN_STATS=1` | (testing) Every 300 frames with shadows (another number: every so many), what each map drew, of the level and of the game's own draws; and when the sun goes and comes back where the hero is. |
 
 In settings.ini: `dynamic_shadows=0..3`, `sun_rays=0..3`.

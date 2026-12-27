@@ -6,7 +6,7 @@
 //   without <iso>: RAC2_ISO, else the disc image the setup was given (assets/iso-path.txt); none: the host shell alone
 //   the controls: controls.txt beside settings.ini, Options > PC Controls (by default WASD, the mouse, Space cross,
 //             F square, left click circle, E triangle: docs/controls.md)
-//   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools), F11 full screen
+//   F1 the overlay, F2 or the gamepad's R3 the debug tools (src/_devtools; F6 or L3 then moves Ratchet by hand), F11 full screen
 #include "host/debug_overlay.h"
 #include "host/settings.h"
 #include "rac_game/prof.h"
@@ -1216,6 +1216,10 @@ int run(const Options& opt) {
                             devtools::toggle();
                             break;
                         }
+                        if (e.key.key == SDLK_F6 && !e.key.repeat) {  // (Ratchet moved by hand, once the debug tools are in use)
+                            devtools::fly_key();
+                            break;
+                        }
 #endif
                         if (imgui_keys || e.key.repeat) break;
                         if (e.key.key == SDLK_ESCAPE) {
@@ -1302,6 +1306,17 @@ int run(const Options& opt) {
                         if (hs.keys[SDL_SCANCODE_RIGHT] || hs.keys[SDL_SCANCODE_DOWN]) pad.buttons |= 0x2000;
                     }
 #ifdef RAC2_DEVTOOLS
+                    {  // (the devices as they are, not through the bindings: rac1-native's debug move)
+                        devtools::fly::Held h;
+                        if (!remapping) {
+                            h.stick_x = hs.pad_axes[controls::kAxisLeftX], h.stick_y = hs.pad_axes[controls::kAxisLeftY];
+                            h.right_trigger = hs.pad_axes[controls::kAxisRightTrigger];
+                            h.r1 = hs.pad_buttons[controls::kPadRightShoulder], h.l1 = hs.pad_buttons[controls::kPadLeftShoulder];
+                            h.w = hs.keys[SDL_SCANCODE_W], h.a = hs.keys[SDL_SCANCODE_A], h.s = hs.keys[SDL_SCANCODE_S], h.d = hs.keys[SDL_SCANCODE_D];
+                            h.e = hs.keys[SDL_SCANCODE_E], h.q = hs.keys[SDL_SCANCODE_Q], h.shift = hs.keys[SDL_SCANCODE_LSHIFT];
+                        }
+                        devtools::fly_input(h, !remapping && hs.pad_buttons[controls::kPadLeftStick]);
+                    }
                     if (devtools::pad_owned(pad.buttons)) {  // (R3, when asked for, opens the debug tools; while open the pad drives them)
                         pad = rc::PadState{};
                         pad.connected = true;

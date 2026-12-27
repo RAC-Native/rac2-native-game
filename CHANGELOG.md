@@ -6,6 +6,11 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 ## Unreleased
 
+- **Joba's arena no longer freezes** (#118). One of Joba's spoken lines is not on the American disc as the game expects it: the
+  game asked for it again without end, and the sound waited for it for ever. It is half a second of silence now (engine v0.1.31).
+- **Debug tools: Ratchet moved by hand**, as in rac1-native. F6 or the controller's L3 turns it on and off once the debug tools are
+  in use (F2): the left stick flies him through the air and walls, R1 / L1 up and down, R2 faster ([the debug
+  tools](src/_devtools/README.md#moving-ratchet-by-hand-f6-l3)).
 - **The setup asks for Vulkan's headers** (Linux). On systems that pack them apart from Vulkan's loader (Arch), a computer without
   them passed the setup's check and the build failed later. The setup stops now with the line that installs them.
 - **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the
@@ -47,7 +52,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - Dynamic Shadows and Sun Rays (Options > Graphics, with Graphics: Enhanced): the level's sun casts the shadows of the world and the
   characters, and shines through the sky, as in rac1-native. Off by default, in no preset; Vulkan only for now.
   The world casts from the level itself, whether it is in the picture or not, so a shadow no longer comes and goes with what makes it
-  as the camera turns. Characters and objects still cast only while they are drawn.
+  as the camera turns. So do crates, lamps, machines and characters, also when they are behind you or too far for the game to draw them.
+  The original round shadows under the characters are hidden while the new ones are there.
 - **Enhanced: broken objects with random colours and spikes** (#28, "Rainbow Horror"). A piece of Notak's mannequins has the same
   shape data as another part of it, and was drawn from memory nothing had written. Its triangles are now told by its own data.
 
