@@ -66,6 +66,7 @@
 namespace rac2::ps5 {
 [[noreturn]] void leave(int status);  // (host/ps5_game.cpp)
 }
+extern "C" void rac_ps5_triggers(const std::uint8_t l2[4], const std::uint8_t r2[4]);  // (tools/ps5/title/ps5_triggers.c)
 #endif
 namespace rac2::host {
 namespace {
@@ -568,6 +569,12 @@ struct Input {
     SDL_Gamepad* effects_pad = nullptr;
     ~Input() { triggers({}); }
     void triggers(const rac::control::TriggerFeel& f) {
+#if defined(RAC2_PS5_APP)  // (the console's own call)
+        const rac::rumble::Trigger l2 = f.on ? f.l2 : rac::rumble::Trigger{}, r2 = f.on ? f.r2 : rac::rumble::Trigger{};
+        const std::uint8_t l[4] = {l2.kind, l2.a, l2.b, l2.c}, r[4] = {r2.kind, r2.a, r2.b, r2.c};
+        rac_ps5_triggers(l, r);
+        return;
+#endif
         if (!dualsense()) {
             effects_pad = nullptr;
             return;
@@ -1258,6 +1265,7 @@ int run(const Options& opt) {
                 std::fprintf(stderr, "rac2-native: leaving\n");
                 game->set_held(true);
                 input.rumble(rc::pad_motors(0), 0);
+                input.triggers({});
                 SDL_Delay(150);  // (the vsync being drawn, its saves and its GPU work done)
                 progress_save();
                 rac2::ps5::leave(status);
