@@ -12,6 +12,8 @@
 
 int rac2_native_main(int argc, char** argv);
 extern "C" int sceSystemServiceHideSplashScreen(void);
+extern "C" struct SDL_Environment* SDL_GetEnvironment(void);  // (SDL3's, without its headers)
+extern "C" bool SDL_SetEnvironmentVariable(struct SDL_Environment* env, const char* name, const char* value, bool overwrite);
 extern "C" int sceSystemServiceLoadExec(const char* path, const char* const* argv);
 
 namespace {
@@ -21,6 +23,8 @@ int g_status = 1;
 void* run(void*) {
     std::string name = "rac2-native";
     char* argv[] = {name.data(), nullptr};
+    // (SDL's own copy of the environment is empty here: the folder of the settings and the controls)
+    if (const char* d = std::getenv("XDG_DATA_HOME"); d != nullptr) SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "XDG_DATA_HOME", d, true);
     g_status = rac2_native_main(1, argv);
     return nullptr;
 }
@@ -56,6 +60,7 @@ int main(int argc, char** argv) {
         if (getegid() != getgid()) (void)!setegid(getgid());  // (Mesa keeps no cache for a program whose two groups differ)
     }
     setenv("RAC2_SESSION_RAM_MB", "64", 0);  // (the EE's memory with no room for a mod's level: a title has 400 MB of this kind)
+    setenv("RAC2_MOVIE_FILL", "1", 0);  // (a television: the movies' own black bars go, the picture as wide as the screen)
     setenv("RAC2_ISO", "/app0/rac2.iso", 0);
     setenv("RAC2_MRP_ASSETS", launcher ? "/app0/games/rac2/assets/mrp" : "/app0/assets/mrp", 0);
     if (launcher && !dir.empty()) read_env(dir + "/launch.txt");
@@ -76,6 +81,7 @@ int main(int argc, char** argv) {
     else run(nullptr);
     std::fprintf(stderr, "rac2-native: ended with %d\n", g_status);
     std::fflush(nullptr);
+    rac_ps5_log_flush();
     fsync(g_log);
     // An app does not end by itself: it becomes the launcher again, or asks to be closed. (Accepted, the call returns, and the
     // process is replaced a moment later.)
@@ -84,5 +90,6 @@ int main(int argc, char** argv) {
     const char* const back[] = {"--from=rac2", status.c_str(), nullptr};
     const int r = launcher ? sceSystemServiceLoadExec("/app0/eboot.bin", back) : sceSystemServiceLoadExec("exit", nullptr);
     if (r < 0) std::fprintf(stderr, "LoadExec: 0x%08x\n", static_cast<unsigned>(r));
+    rac_ps5_log_flush();
     for (;;) sleep(1);
 }

@@ -11,6 +11,12 @@
 #include <cstring>
 #include <string>
 
+extern "C" {  // (tools/ps5/title/ps5_log.c: what is printed, written by a thread of its own)
+void rac_ps5_log_start(int fd);
+void rac_ps5_log_flush(void);
+void rac_ps5_log_crash(void);
+}
+
 namespace rac2::ps5 {
 
 inline const char* g_step = "start";
@@ -20,6 +26,7 @@ inline int g_log = STDERR_FILENO;
 inline void put(const char* s) { (void)!write(g_log, s, std::strlen(s)); }
 inline void on_signal(int sig) {
     char n[4] = {static_cast<char>('0' + sig / 10 % 10), static_cast<char>('0' + sig % 10), '\n', 0};
+    rac_ps5_log_crash();
     put("\nSTOPPED in ");
     put(g_step);
     put(" by signal ");
@@ -55,6 +62,7 @@ inline void open_log(const std::string& dir, const std::string& name) {
     g_log = fd;
     // (by freopen: the console's C library does not have to write through the descriptors 1 and 2)
     if (std::freopen(file.c_str(), "a", stdout) == nullptr || std::freopen(file.c_str(), "a", stderr) == nullptr) put("no output of the tests\n");
+    rac_ps5_log_start(fd);
 }
 inline void start_log(const std::string& dir, const std::string& name) {
     if (!dir.empty()) open_log(dir, name);

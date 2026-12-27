@@ -10,7 +10,7 @@ A port in progress, for a console that already runs homebrew. It uses the public
 | The engine's platform (`rac::platform`), the game's runtime and the tests compiled for the PS5 | done |
 | `rac2-boot`, the game without a picture | runs (PS5 Pro, 14.40: the test app, 600 vsyncs) |
 | The app: picture (Vulkan, Mesa's RADV for the PS5), sound, controller | compiled; **not yet run on a console** |
-| The movies (FFmpeg) | to do |
+| The movies (FFmpeg) | played, as wide as the screen (`RAC2_MOVIE_FILL=0` in env.txt: their 4:3 shape) |
 
 ## Building
 
