@@ -4,6 +4,7 @@
 #include "render/gpu_select.h"
 #include "rac_game/prof.h"
 #include "render/gs_renderer.h"
+#include "render/present_statistics.h"
 
 #include <rac/d3d12/gpu_d3d12_device.h>
 
@@ -20,6 +21,7 @@
 #include <imgui_impl_dx12.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +59,8 @@ void drop(T*& p) {
     p = nullptr;
 }
 
+double steady_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
 std::string hex(HRESULT hr) {
     char b[16];
     std::snprintf(b, sizeof b, "0x%08lx", static_cast<unsigned long>(hr));
@@ -83,6 +87,9 @@ public:
 
     void wait_frame(int max_queued) override;
     bool limits_queue() const override { return queue_wait_ != nullptr; }
+    bool time_shown(double input_ms) override { return timed_input_ = input_ms, true; }
+    std::vector<ShownTime> shown_times() override;
+    std::string untimed() const override { return untimed_; }
     bool begin_frame() override;
     void clear(Color c) override;
     void draw_picture(const std::uint32_t* rgba, int w, int h, float aspect) override;
@@ -141,6 +148,10 @@ private:
     HANDLE queue_wait_ = nullptr;  // the swapchain's waitable object
     UINT max_queued_ = 0;          // SetMaximumFrameLatency's
     bool waited_ = false;          // (wait_queue: this frame's wait done)
+    PresentStatistics statistics_;
+    double timed_input_ = 0.0;     // (time_shown, for the next present; 0: not timed)
+    UINT timed_count_ = 0;         // (the last present timed: its number)
+    std::string untimed_;
     ID3D12Resource* images_[kBuffers] = {};
     ID3D12DescriptorHeap *rtvs_ = nullptr, *views_ = nullptr;
     UINT rtv_step_ = 0, view_step_ = 0;
@@ -317,6 +328,7 @@ bool D3d12Renderer::size_swapchain() {
         wait_idle();
         for (ID3D12Resource*& i : images_) drop(i);
         width_ = height_ = 0;
+        statistics_.reset();
         if (failed(swapchain_->ResizeBuffers(kBuffers, static_cast<UINT>(w), static_cast<UINT>(h), kFormat, swapchain_flags()), "the swapchain's ResizeBuffers")) return false;
         for (UINT i = 0; i < kBuffers; ++i) {
             if (failed(swapchain_->GetBuffer(i, IID_PPV_ARGS(&images_[i])), "the swapchain's images")) return false;
@@ -374,6 +386,22 @@ void D3d12Renderer::wait_frame(int max_queued) {
     if (in_frame_ || !failure_.empty() || width_ == 0) return;
     wait_queue(static_cast<UINT>(std::max(max_queued, 1)));
     wait_for(frames_[frame_index_].done);
+}
+
+std::vector<Renderer::ShownTime> D3d12Renderer::shown_times() {
+    std::vector<ShownTime> out;
+    DXGI_FRAME_STATISTICS s{};
+    const HRESULT hr = swapchain_->GetFrameStatistics(&s);
+    if (FAILED(hr)) {  // (disjoint: at the first call, and after a change of the window's mode)
+        if (hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT) statistics_.reset();
+        untimed_ = "DXGI gives no frame statistics (" + hex(hr) + ")";
+        return out;
+    }
+    LARGE_INTEGER f{};
+    QueryPerformanceFrequency(&f);
+    statistics_.sample({s.PresentCount, s.PresentRefreshCount, s.SyncRefreshCount, static_cast<double>(s.SyncQPCTime.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart)}, out);
+    untimed_ = "DXGI's frame statistics have none of the presents (the last shown is " + std::to_string(s.PresentCount) + ", the last presented " + std::to_string(timed_count_) + ")";
+    return out;
 }
 
 bool D3d12Renderer::begin_frame() {
@@ -534,16 +562,20 @@ void D3d12Renderer::end_frame() {
     if (failed(list_->Close(), "the window's command list")) return;
     Frame& f = frames_[frame_index_];
     HRESULT hr;
+    double at;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         ID3D12CommandList* const l[] = {list_};
         c_.queue->ExecuteCommandLists(1, l);
         waited_ = false;
+        at = steady_ms();
         hr = swapchain_->Present(vsync_ ? 1 : 0, !vsync_ && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
         if (SUCCEEDED(hr)) hr = c_.queue->Signal(fence_, ++fence_value_);
         f.done = fence_value_;
     }
     frame_index_ = (frame_index_ + 1) % kFramesInFlight;
+    if (timed_input_ > 0.0 && SUCCEEDED(hr) && SUCCEEDED(swapchain_->GetLastPresentCount(&timed_count_))) statistics_.presented(timed_count_, timed_input_, at, vsync_);
+    timed_input_ = 0.0;
     failed(hr, "the window's present");
 }
 

@@ -62,6 +62,8 @@ public:
     };
     virtual bool time_shown(double input_ms) { return (void)input_ms, false; }
     virtual std::vector<ShownTime> shown_times() { return {}; }
+    // Why shown_times() has none, for the log; empty: no picture was shown.
+    virtual std::string untimed() const { return {}; }
 
     // Why nothing can be drawn any more (the driver stopped the GPU, the window's surface is gone), for the log and the
     // player; empty while all is well. begin_frame() is false from then on: the host closes the game.

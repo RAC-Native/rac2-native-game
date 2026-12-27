@@ -122,8 +122,9 @@ takes the next image, not in the present.
 
 `RAC2_FRAME_QUEUE=0`: as before (comparisons); `=<n>`: always n frames.
 
-`RAC2_LATENCY=1` measures it in the game, every 10 s (Vulkan with `VK_KHR_present_wait`): from the input read to the picture
-made with it shown, and from that picture's present to it shown. The second is the queue: one refresh or less with nothing
+`RAC2_LATENCY=1` measures it in the game, every 10 s (Vulkan with `VK_KHR_present_wait`; Direct3D 12 by DXGI's frame
+statistics, src/render/present_statistics.h: the refresh that showed each present; where it cannot, a line says why): from
+the input read to the picture made with it shown, and from that picture's present to it shown. The second is the queue: one refresh or less with nothing
 waiting, two or more when it is full. In the simulation above at 60 Hz: 82 and 33 ms before, 33 and 17 after (on the
 game's own clock 76 to 81 and 33 before, 46 to 49 and 12 to 16 after). Not in it: the press waiting for the frame that reads
 it (half a frame on average), the game's own frames after the one that read the pad, the pad's way to the host, and what the
@@ -133,6 +134,10 @@ On a Windows laptop (2026-12-26: a 60 Hz panel driven by the Intel GPU, the game
 medians: from the input read to its picture shown 133 ms before and 50 after, from the present 83 (five refreshes: the driver
 and the compositor hold more than the swapchain's images) and 16. 60 presents a second in both. After the load the limit was 2
 for the first half minute (67 ms), then 1.
+
+What Direct3D 12 gains is not measured yet. On the same laptop it runs with the wait, through changes of size and full screen,
+with the vsyncs on the display's refresh; the measure of its times came after that run. The Intel GPU's Vulkan driver has no
+`VK_KHR_present_wait`: no limit to the queue there, and no measure.
 
 ## Measuring it
 

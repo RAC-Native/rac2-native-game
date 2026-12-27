@@ -365,7 +365,7 @@ public:
     bool on() const { return on_; }
     // Before the frame's present: the picture published `n`-th, `input` when the pad it was made with was read (0: not known).
     void frame(render::Renderer& renderer, std::uint64_t n, double input) {
-        if (input > 0.0 && n != last_) told_ = renderer.time_shown(input);
+        if (input > 0.0 && n != last_) renderer.time_shown(input);
         last_ = n;
     }
     void after(render::Renderer& renderer, bool vsync, int queued, bool locked) {
@@ -379,7 +379,8 @@ public:
         if (now - start_ < std::chrono::seconds(10)) return;
         start_ = now;
         if (input_.empty()) {
-            std::fprintf(stderr, told_ ? "[latency] no picture was shown\n" : "[latency] not measured: the driver does not say when a picture is shown (VK_KHR_present_wait)\n");
+            const std::string why = renderer.untimed();
+            std::fprintf(stderr, "[latency] %s%s\n", why.empty() ? "no picture was shown" : "not measured: ", why.c_str());
             return;
         }
         std::sort(input_.begin(), input_.end());
@@ -398,7 +399,7 @@ private:
     std::vector<double> input_, present_;
     std::uint64_t last_ = 0;
     int queued_ = 0;
-    bool vsync_ = false, locked_ = false, told_ = false;
+    bool vsync_ = false, locked_ = false;
 };
 
 // The window's frames on the game's pictures (main's loop: V-Sync off, or a display the game is not locked to). At full

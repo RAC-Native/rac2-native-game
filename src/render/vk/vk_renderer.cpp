@@ -93,6 +93,7 @@ public:
     void wait_frame(int max_queued) override;
     bool time_shown(double input_ms) override { return timed_input_ = input_ms, wait_for_present_ != nullptr; }
     std::vector<ShownTime> shown_times() override { return present_times_.take(); }
+    std::string untimed() const override { return wait_for_present_ != nullptr ? "" : "the driver does not say when a picture is shown (it has no VK_KHR_present_wait)"; }
     bool limits_queue() const override { return wait_for_present_ != nullptr; }
     bool begin_frame() override;
     void clear(Color c) override;
