@@ -1,5 +1,7 @@
 #pragma once
+#include "translated_calls.h"
 #include "update.h"
+#include <rac/moby/anim_record.h>
 #include <game/image_table.h>
 #include <rac/moby/animation.h>
 #include <rac/moby/layout.h>
@@ -25,7 +27,31 @@ inline void frames(rc::Ctx& c) {
     }
 }
 
+// orig: L1 0x00306e90, first step 0x00306b40.
+inline void start(rc::Ctx& c) {
+    const auto base = image_row("moby_anim_rec_start").f.moby_anim_lerp_slots - 0x360;
+    TranslatedCalls calls(c, base);
+    TranslatedCalls::Frame frame(calls, 16, 0, 0);
+    const auto publish = [&](rac2::moby::AnimationStart s) {
+        c.set32(1, 0x3f800000);
+        c.set32(2, s.sequence);
+        c.set32(3, s.key);
+        c.fpr[0] = s.rate;
+        c.fpr[1] = 1.0f;
+    };
+    const bool step = c.gpr[9].lo != 0;
+    const auto result = rac2::moby::moby_anim_rec_start(Object(c.r32(4)), rac2::moby::AnimationRecord(c.r32(5)),
+        c.r32(6), c.r32(7), int32_t(c.r32(8)), step, [&](auto, auto state) {
+            publish(state);
+            calls.call(base - 0x350, 0x58);
+        });
+    if (!step) publish(result);
+}
+
 inline void install() {
+    register_update_copies([](const ImageTable& t) -> uint32_t {
+        return t.g.anim_slot_roots ? t.f.moby_anim_lerp_slots - 0x360 : 0;
+    }, start, "moby_anim_rec_start");
     register_update_copies([](const ImageTable& t) -> uint32_t {
         return t.g.anim_slot_roots ? t.f.moby_retire + 0x58 : 0;
     }, frames, "moby_anim_frames");
