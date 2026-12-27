@@ -20,6 +20,14 @@ namespace {
 using namespace rac2::ps5;
 
 int g_status = 1;
+bool g_launcher = false;
+int load_next(const char* status) {
+    const char* const back[] = {"--from=rac2", status, nullptr};
+    return g_launcher ? sceSystemServiceLoadExec("/app0/eboot.bin", back) : sceSystemServiceLoadExec("exit", nullptr);
+}
+void after_stop() {
+    if (load_next("--status=139") >= 0) sleep(10);  // (accepted: the process is replaced a moment later)
+}
 void* run(void*) {
     std::string name = "rac2-native";
     char* argv[] = {name.data(), nullptr};
@@ -41,9 +49,25 @@ void read_env(const std::string& file) {
 }
 }  // namespace
 
+// The app's end, from any thread: nothing of the game is taken down (the console frees it all with the process). An app does not
+// end by itself: it becomes the launcher again, or asks to be closed. (Accepted, the call returns, and the process is replaced a
+// moment later.)
+[[noreturn]] void rac2::ps5::leave(int status) {
+    std::fprintf(stderr, "rac2-native: ended with %d\n", status);
+    std::fflush(nullptr);
+    rac_ps5_log_flush();
+    fsync(g_log);
+    g_step = "the return to the launcher";
+    if (const int r = load_next(("--status=" + std::to_string(status)).c_str()); r < 0) std::fprintf(stderr, "LoadExec: 0x%08x\n", static_cast<unsigned>(r));
+    rac_ps5_log_flush();
+    for (;;) sleep(1);
+}
+
 int main(int argc, char** argv) {
     bool launcher = false;  // (the arguments are all of argv: no program's name first)
     for (int i = 0; i < argc; ++i) launcher = launcher || (argv[i] != nullptr && std::strcmp(argv[i], "--launcher") == 0);
+    g_launcher = launcher;
+    g_after_stop = after_stop;
     std::string dir = pick_folder();
     if (launcher && !dir.empty()) {
         dir += "/rac2";
@@ -79,17 +103,5 @@ int main(int argc, char** argv) {
     pthread_t t{};
     if (pthread_create(&t, &attr, run, nullptr) == 0) pthread_join(t, nullptr);
     else run(nullptr);
-    std::fprintf(stderr, "rac2-native: ended with %d\n", g_status);
-    std::fflush(nullptr);
-    rac_ps5_log_flush();
-    fsync(g_log);
-    // An app does not end by itself: it becomes the launcher again, or asks to be closed. (Accepted, the call returns, and the
-    // process is replaced a moment later.)
-    g_step = "the return to the launcher";
-    const std::string status = "--status=" + std::to_string(g_status);
-    const char* const back[] = {"--from=rac2", status.c_str(), nullptr};
-    const int r = launcher ? sceSystemServiceLoadExec("/app0/eboot.bin", back) : sceSystemServiceLoadExec("exit", nullptr);
-    if (r < 0) std::fprintf(stderr, "LoadExec: 0x%08x\n", static_cast<unsigned>(r));
-    rac_ps5_log_flush();
-    for (;;) sleep(1);
+    rac2::ps5::leave(g_status);
 }

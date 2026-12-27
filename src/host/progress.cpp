@@ -130,9 +130,11 @@ void progress_enable(const std::string& path) {
     g.path = path;
     load();
     // the time played since the last write, when the game closes (its thread is joined before)
-    std::atexit([] {
-        if (g.on && g.level >= 0 && g.unwritten > 0) write();
-    });
+    std::atexit(progress_save);
+}
+
+void progress_save() {
+    if (g.on && g.level >= 0 && g.unwritten > 0) write();
 }
 
 void progress_vsync() {

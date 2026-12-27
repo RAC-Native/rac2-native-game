@@ -18,5 +18,7 @@ namespace rac2::host {
 void progress_enable(const std::string& path);
 // Each vsync on the game's thread (nothing when not enabled).
 void progress_vsync();
+// The time played since the last write, now (as at the program's end): the game held or over.
+void progress_save();
 
 }  // namespace rac2::host

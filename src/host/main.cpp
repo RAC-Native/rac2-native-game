@@ -62,6 +62,11 @@
 #include <string>
 #include <vector>
 
+#if defined(RAC2_PS5_APP)
+namespace rac2::ps5 {
+[[noreturn]] void leave(int status);  // (host/ps5_game.cpp)
+}
+#endif
 namespace rac2::host {
 namespace {
 
@@ -1246,6 +1251,18 @@ int run(const Options& opt) {
                 renderer->end_frame();
                 ++frames;
             }
+#if defined(RAC2_PS5_APP) && defined(RAC2_HAVE_GAME)
+            // (the PS5: the app becomes the launcher with the game held between two vsyncs, nothing taken down -- the level's threads and
+            // the driver's objects, taken down in turn, stopped the app here)
+            if (game) {
+                std::fprintf(stderr, "rac2-native: leaving\n");
+                game->set_held(true);
+                input.rumble(rc::pad_motors(0), 0);
+                SDL_Delay(150);  // (the vsync being drawn, its saves and its GPU work done)
+                progress_save();
+                rac2::ps5::leave(status);
+            }
+#endif
         }
     }  // the overlay and the renderer go before the window
     prof::shutdown();  // (a pending trace written, the CSV closed)
