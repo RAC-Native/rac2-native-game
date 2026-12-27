@@ -138,9 +138,11 @@ medians: from the input read to its picture shown 133 ms before and 50 after, fr
 and the compositor hold more than the swapchain's images) and 16. 60 presents a second in both. After the load the limit was 2
 for the first half minute (67 ms), then 1.
 
-Direct3D 12 on the same laptop (2026-12-27, the same card, in a window; full screen the same): 99 ms before and 83 with the wait
-alone, 49 of them from the present in both, three refreshes. The limit was lowered with `SetMaximumFrameLatency`, which left the
-queue at 3. With the places held back it is not measured yet. The Intel GPU's Vulkan driver has no
+Direct3D 12 on the same laptop (2026-12-27, the same card), medians: from the input read to its picture shown 99 ms before and 50
+after, from the present 49 and 16, at the same 60 presents a second; the same in full screen and back, and in a smaller window.
+(With the limit lowered by `SetMaximumFrameLatency` it was 83 and 49: the queue stayed at 3.) At about 4000x2500 pixels the frames
+were often late with 1 in the queue and the limit went to 2 by itself: 66 and 33 ms. A change of the window's size puts it back
+to 1 at once, and it is raised again only if the frames are still late. The Intel GPU's Vulkan driver has no
 `VK_KHR_present_wait`: no limit to the queue there, and no measure.
 
 Linux, a 240 Hz display (2026-12-27: Radeon 890M, XWayland, level 1, a busy host, Vulkan), medians: from the input read to its
