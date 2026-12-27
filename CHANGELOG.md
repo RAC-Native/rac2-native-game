@@ -6,6 +6,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 ## Unreleased
 
+- **Joba's arena no longer freezes** (#118). One of Joba's spoken lines is not on the American disc as the game expects it: the
+  game asked for it again without end, and the sound waited for it for ever. It is half a second of silence now (engine v0.1.31).
 - **Debug tools: Ratchet moved by hand**, as in rac1-native. F6 or the controller's L3 turns it on and off once the debug tools are
   in use (F2): the left stick flies him through the air and walls, R1 / L1 up and down, R2 faster ([the debug
   tools](src/_devtools/README.md#moving-ratchet-by-hand-f6-l3)).
