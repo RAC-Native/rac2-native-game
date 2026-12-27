@@ -1,5 +1,5 @@
 // Bug fix 6, "Silent Lines" (docs/bug-fixes.md): a few lines of the levels' sounds were never made into the sound driver's format
-// (the American disc: two of the arena's announcer on Joba, one in the Insomniac Museum). Their places in AUDIO<n>.WAD hold the AIFF
+// (the American disc: two of the arena's announcer on Joba, a developer's in the Insomniac Museum). Their places in AUDIO<n>.WAD hold the AIFF
 // files they were to be made from, which the driver (the PS2's too) does not play. With the fix on, a read of such a place gives the
 // line as the driver wants it, made from the player's own disc.
 #pragma once

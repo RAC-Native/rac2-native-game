@@ -11,7 +11,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
 | 4 | Fix: Camera Shots | While the camera shows another place for a time (on Oozla, Damosel, Grelbin and Yeedil), a hit or a fall can move Ratchet out of sight. | He stays still until the shot ends. |
 | 5 | Fix: Aranos Wrench | In Challenge Mode Aranos never gives the last OmniWrench. | It is there and Ratchet gets it. |
-| 6 | Fix: Silent Lines | Two lines of the announcer in Joba's arena, and one sound of the Insomniac Museum, are never heard. | They are heard. |
+| 6 | Fix: Silent Lines | A remark of the announcer in Joba's arena, on a streak of kills, and the short message of one developer in the Insomniac Museum are never heard. | They are heard. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -60,14 +60,18 @@ taken but is seen only once the planet is loaded again.
 The levels' lines are in their AUDIO<n>.WAD, each a VAG, the format the PS2's sound driver plays. A few are still the AIFF files they
 were to be made from, on the American disc three (the whole disc was looked through):
 
-| Where | Length | What it is |
-|---|---|---|
-| AUDIO11.WAD, place 60 (sector 0x17cd80), Joba's arena | 5.2 s | the European disc's second line for the Megapede's defeat, by its length |
-| AUDIO11.WAD, place 77 (sector 0x17cfd1), Joba's arena | 4.2 s | the European disc's "falls to pieces", by its length and its order |
-| AUDIO21.WAD (sector 0x1b90ac), the Insomniac Museum | 1.2 s | not known; the European disc has the same file |
+| Where | Length | What it is | When the game asks for it |
+|---|---|---|---|
+| AUDIO11.WAD, place 77 (sector 0x17cfd1), Joba's arena | 4.2 s | "falls to pieces" | in any battle, on a streak of kills: one of four remarks, picked at random, each said once |
+| AUDIO11.WAD, place 60 (sector 0x17cd80), Joba's arena | 5.2 s | the second line for the Megapede's defeat | no call for it was found, on either disc |
+| AUDIO21.WAD, place 94 (sector 0x1b90ac), the Insomniac Museum | 1.2 s | a developer's short message | after that developer's long one. The European disc has the same file |
 
-The driver ends a sound whose header it does not know, so they are silent on a PS2 too. With the fix a read of such a file gives the line as a VAG (`runtime/kernel/aiff_line.h`,
-the last step of `disc_read`), made from the player's own disc the first time it is asked for. The file is known by its own header, not
+The announcer keeps his lines by slot in his own data (level 11's class 3466: 39 words at +0x210, the place in the low 14 bits), the
+Museum's developers theirs (class 4878: 22 words at +0xe0, the long messages, then the short). The same slots on the European disc
+name the arena's two lines.
+
+The driver ends a sound whose header it does not know, so they are silent on a PS2 too. With the fix a read of such a file gives the
+line as a VAG (`runtime/kernel/aiff_line.h`, the last step of `disc_read`), made from the player's own disc the first time it is asked for. The file is known by its own header, not
 by its place: any other the game streams is converted the same way. Nothing of the sound is in this repository, no hook is needed in
 the game's code, and a mod that puts its own sound there keeps it. The lines are in English with every voice language.
 
