@@ -10,6 +10,9 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   in line to be shown, and the pad was read before that wait instead of after it. On a 60 Hz Windows laptop: from 133 ms to 50. ([Pacing](docs/pacing.md#from-the-pad-to-the-screen))
 - **V-Sync turned off and on again** follows the display's refresh again within seconds. The game could stay on its own clock,
   less even, for half a minute or more.
+- **Debug tools: Ratchet moved by hand**, as in rac1-native. F6 or the controller's L3 turns it on and off once the debug tools are
+  in use (F2): the left stick flies him through the air and walls, R1 / L1 up and down, R2 faster ([the debug
+  tools](src/_devtools/README.md#moving-ratchet-by-hand-f6-l3)).
 - **The setup asks for Vulkan's headers** (Linux). On systems that pack them apart from Vulkan's loader (Arch), a computer without
   them passed the setup's check and the build failed later. The setup stops now with the line that installs them.
 - **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the
