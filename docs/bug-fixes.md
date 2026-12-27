@@ -11,7 +11,7 @@ original disc does. The settings are kept in `settings.ini` (`bugfix_<name>=0|1`
 | 3 | Fix: Outfit Message | Once you own the first skill point, the message that a new outfit is unlocked comes back with every later one. | It is shown once and remembered in the save. |
 | 4 | Fix: Camera Shots | While the camera shows another place for a time (on Oozla, Damosel, Grelbin and Yeedil), a hit or a fall can move Ratchet out of sight. | He stays still until the shot ends. |
 | 5 | Fix: Aranos Wrench | In Challenge Mode Aranos never gives the last OmniWrench. | It is there and Ratchet gets it. |
-| 6 | Fix: Silent Lines | A remark of the announcer in Joba's arena, on a streak of kills, and the short message of one developer in the Insomniac Museum are never heard. | They are heard. |
+| 6 | Fix: Silent Lines | A remark of the announcer in Joba's arena, on a streak of kills, and the short greeting of one developer in the Insomniac Museum are never heard. | They are heard. |
 
 What belongs here is a bug of the original's code with a small, local change, best of all one that a later disc of the game fixed.
 Tricks that players use are left alone, and what the port itself breaks is fixed for everyone, without a row.
@@ -64,7 +64,7 @@ were to be made from, on the American disc three (the whole disc was looked thro
 |---|---|---|---|
 | AUDIO11.WAD, place 77 (sector 0x17cfd1), Joba's arena | 4.2 s | "falls to pieces" | in any battle, on a streak of kills: one of four remarks, picked at random, each said once |
 | AUDIO11.WAD, place 60 (sector 0x17cd80), Joba's arena | 5.2 s | the second line for the Megapede's defeat | no call for it was found, on either disc |
-| AUDIO21.WAD, place 94 (sector 0x1b90ac), the Insomniac Museum | 1.2 s | a developer's short message | after that developer's long one. The European disc has the same file |
+| AUDIO21.WAD, place 94 (sector 0x1b90ac), the Insomniac Museum | 1.2 s | a developer's short greeting | at the help pads of their four exhibits, from the second time on (the first time it is the long one). The European disc has the same file |
 
 The announcer keeps his lines by slot in his own data (level 11's class 3466: 39 words at +0x210, the place in the low 14 bits), the
 Museum's developers theirs (class 4878: 22 words at +0xe0, the long messages, then the short). The same slots on the European disc
@@ -76,7 +76,8 @@ by its place: any other the game streams is converted the same way. Nothing of t
 the game's code, and a mod that puts its own sound there keeps it. The lines are in English with every voice language.
 
 With the fix off the port has to do as the driver does and go on without the line. An engine that answers the game "no stream"
-there leaves it waiting: the sound stops and the game freezes (issue 118), which is mended in the engine, not by this row.
+there leaves it waiting: in the arena the sound stops and the game freezes (issue 118), in the Museum the comment never comes and every
+pad after it stays silent (issue 42). That is mended in the engine (v0.1.31), not by this row.
 
 ## Left alone
 
