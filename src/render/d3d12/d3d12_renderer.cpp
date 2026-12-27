@@ -5,6 +5,7 @@
 #include "rac_game/prof.h"
 #include "render/gs_renderer.h"
 #include "render/present_statistics.h"
+#include "render/queue_places.h"
 
 #include <rac/d3d12/gpu_d3d12_device.h>
 
@@ -146,7 +147,7 @@ private:
 
     IDXGISwapChain3* swapchain_ = nullptr;
     HANDLE queue_wait_ = nullptr;  // the swapchain's waitable object
-    UINT max_queued_ = 0;          // SetMaximumFrameLatency's
+    QueuePlaces places_;           // (its count)
     bool waited_ = false;          // (wait_queue: this frame's wait done)
     PresentStatistics statistics_;
     double timed_input_ = 0.0;     // (time_shown, for the next present; 0: not timed)
@@ -312,7 +313,13 @@ bool D3d12Renderer::create_swapchain(std::string& error) {
     IDXGISwapChain1* sc = nullptr;
     hr = factory->CreateSwapChainForHwnd(c_.queue, hwnd, &d, nullptr, nullptr, &sc);
     if (SUCCEEDED(hr)) hr = sc->QueryInterface(IID_PPV_ARGS(&swapchain_));
-    if (SUCCEEDED(hr)) queue_wait_ = swapchain_->GetFrameLatencyWaitableObject();
+    if (SUCCEEDED(hr)) {
+        UINT most = 1;  // (a waitable swapchain's own)
+        swapchain_->SetMaximumFrameLatency(kMaxQueued);
+        swapchain_->GetMaximumFrameLatency(&most);
+        places_.start(static_cast<int>(most));
+        queue_wait_ = swapchain_->GetFrameLatencyWaitableObject();
+    }
     factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);  // (the host's full screen is the window's)
     drop(sc), drop(factory);
     if (FAILED(hr)) error = "the swapchain could not be made (" + hex(hr) + ")";
@@ -376,9 +383,8 @@ void barrier(ID3D12GraphicsCommandList* l, ID3D12Resource* r, D3D12_RESOURCE_STA
 
 void D3d12Renderer::wait_queue(UINT max_queued) {
     if (waited_ || queue_wait_ == nullptr) return;
-    max_queued = std::clamp(max_queued, 1u, kMaxQueued);
-    if (max_queued != max_queued_ && SUCCEEDED(swapchain_->SetMaximumFrameLatency(max_queued))) max_queued_ = max_queued;
-    WaitForSingleObjectEx(queue_wait_, 100, FALSE);  // (at most 100 ms: a window nobody sees may show none)
+    // (at most 100 ms: a window nobody sees may show none)
+    places_.wait(static_cast<int>(max_queued), [this] { return WaitForSingleObjectEx(queue_wait_, 100, FALSE) == WAIT_OBJECT_0; });
     waited_ = true;
 }
 
@@ -568,6 +574,7 @@ void D3d12Renderer::end_frame() {
         ID3D12CommandList* const l[] = {list_};
         c_.queue->ExecuteCommandLists(1, l);
         waited_ = false;
+        places_.presented();
         at = steady_ms();
         hr = swapchain_->Present(vsync_ ? 1 : 0, !vsync_ && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
         if (SUCCEEDED(hr)) hr = c_.queue->Signal(fence_, ++fence_value_);

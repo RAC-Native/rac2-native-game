@@ -95,7 +95,8 @@ Now, with V-Sync on, the frame waits first (`Renderer::wait_frame`) and takes th
 
 - **Vulkan**: for the present before to be shown (`VK_KHR_present_wait`, where the driver has it), then for the next image.
   Without the extension only for the image: the picture and the input are new, the queue is as long as before.
-- **Direct3D 12**: for the swapchain's waitable object, with `SetMaximumFrameLatency`. Before, `Present` itself waited, with
+- **Direct3D 12**: for the swapchain's waitable object, a semaphore of 3 places. A lower limit holds places back
+  (src/render/queue_places.h): lowering `SetMaximumFrameLatency` takes none away. Before, `Present` itself waited, with
   the queue's lock held: the game's drawing could not submit meanwhile.
 - **Metal**: not changed.
 
@@ -135,8 +136,9 @@ medians: from the input read to its picture shown 133 ms before and 50 after, fr
 and the compositor hold more than the swapchain's images) and 16. 60 presents a second in both. After the load the limit was 2
 for the first half minute (67 ms), then 1.
 
-What Direct3D 12 gains is not measured yet. On the same laptop it runs with the wait, through changes of size and full screen,
-with the vsyncs on the display's refresh; the measure of its times came after that run. The Intel GPU's Vulkan driver has no
+Direct3D 12 on the same laptop (2026-12-27, the same card, in a window; full screen the same): 99 ms before and 83 with the wait
+alone, 49 of them from the present in both, three refreshes. The limit was lowered with `SetMaximumFrameLatency`, which left the
+queue at 3. With the places held back it is not measured yet. The Intel GPU's Vulkan driver has no
 `VK_KHR_present_wait`: no limit to the queue there, and no measure.
 
 ## Measuring it

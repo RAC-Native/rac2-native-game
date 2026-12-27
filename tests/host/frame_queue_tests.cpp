@@ -1,8 +1,10 @@
 // The window's frames in the queue: their limit (src/host/frame_queue.h), and when each is shown by DXGI's frame statistics
-// (src/render/present_statistics.h). No window, no display.
+// (src/render/present_statistics.h), and the queue's places on Direct3D 12 (src/render/queue_places.h). No window, no display.
 #include "host/frame_queue.h"
 #include "render/present_statistics.h"
+#include "render/queue_places.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -51,6 +53,35 @@ struct Shown {
         for (const auto& t : out)
             if (std::fabs(t.present - present) > 0.01 || std::fabs(t.input - present - 5.0) > 0.01) return false;
         return true;
+    }
+};
+
+// A swapchain's semaphore of 3 and a display that shows one present a refresh; a wait passes refreshes until there is a place.
+struct Places {
+    rac2::render::QueuePlaces places;
+    int count = 3, queued = 0, given_up = 0, stopped = 0;
+    bool refresh() {
+        if (queued == 0) return false;
+        --queued, ++count;
+        return true;
+    }
+    bool take() {
+        if (stopped > 0) return --stopped, ++given_up, false;
+        while (count == 0)
+            if (!refresh()) return ++given_up, false;
+        return --count, true;
+    }
+    void stop(int waits) { stopped = waits; }
+    // the most presents in the queue just after a present, in the last of `n` frames as fast as the waits let them
+    int frames(int n, int most) {
+        int longest = 0;
+        for (int i = 0; i < n; ++i) {
+            places.wait(most, [this] { return take(); });
+            places.presented();
+            ++queued;
+            if (i >= n / 2) longest = std::max(longest, queued);
+        }
+        return longest;
     }
 };
 
@@ -109,6 +140,22 @@ int main() {
         a.out.clear(), a.n = 0;
         a.presents(60, 1, 1, 0);
         check(a.out.size() == 59 && a.all(k60 - 3.0), "the numbers from the start again");
+    }
+    {  // the queue's places
+        Places p;
+        p.places.start(3);
+        check(p.frames(60, 3) == 3, "no lower limit: as many as the swapchain allows");
+        check(p.frames(60, 1) == 1, "lowered with the queue full: 1");
+        check(p.frames(60, 2) == 2, "raised: 2");
+        check(p.frames(60, 1) == 1, "lowered again: 1");
+        check(p.frames(60, 4) == 3, "never more than the swapchain allows");
+        check(p.given_up == 0, "no wait given up");
+        p.frames(60, 1);
+        p.stop(2);
+        check(p.frames(60, 1) == 1 && p.given_up <= 2, "the display stopped for two waits: 1 again after it");
+        const int before = p.given_up;
+        --p.queued;  // (shown, its place not given back)
+        check(p.frames(60, 1) == 1 && p.given_up - before == 3, "a place lost: not waited for for ever");
     }
     if (failures == 0) std::printf("frame_queue_tests: all passed\n");
     return failures == 0 ? 0 : 1;
