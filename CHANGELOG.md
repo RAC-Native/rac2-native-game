@@ -8,7 +8,7 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 - **The levels are drawn by the shared engine** (Options > Display > World Renderer: Native, the default; Classic is the drawing of
   before). The ground, the buildings and the plants, with Vulkan and DirectX 12; less work for the computer, above all in wide
-  pictures. The characters and the machines are drawn as before (engine v0.1.32).
+  pictures. The characters and the machines are drawn as before (engine v0.1.33).
 - **Joba's arena no longer freezes** (#118). One of Joba's spoken lines is not on the American disc as the game expects it: the
   game asked for it again without end, and the sound waited for it for ever. It is half a second of silence now (engine v0.1.31).
 - **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
