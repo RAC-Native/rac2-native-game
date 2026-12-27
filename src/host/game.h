@@ -5,6 +5,7 @@
 #include <runtime/recomp/rc_pad.h>
 #include "formats/iso9660.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -68,7 +69,9 @@ public:
         std::lock_guard<std::mutex> lock(m_);
         return shown_;
     }
-    void set_pad(const rc::PadState& s);
+    void set_pad(const rc::PadState& s, double read_at = 0.0);  // (`read_at`, ms: when the window read it, for pad_of)
+    // When the pad was read that the game had as it made the `n`-th picture (rc::gpu_vsyncs_published); 0: not known.
+    double pad_of(std::uint64_t n);
     std::uint64_t vsyncs() const { return vsyncs_.load(std::memory_order_relaxed); }
     bool exited() const { return exited_.load(); }
 
@@ -132,6 +135,8 @@ private:
     int pw_ = 0, ph_ = 0;
     std::uint64_t serial_ = 0, shown_ = 0;
     rc::PadState pad_ = [] { rc::PadState s; s.connected = true; return s; }();
+    double pad_at_ = 0.0;
+    std::array<double, 64> pads_at_{};  // (each vsync's)
     // boot result handed back to start()
     std::mutex boot_m_;
     bool boot_done_ = false, boot_ok_ = false;

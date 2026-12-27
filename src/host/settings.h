@@ -100,7 +100,7 @@ struct Settings {
     int focus_pause = 0;
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
-    // window, and the game's vsyncs on its refresh: main.cpp DisplayPace)
+    // window, and the game's vsyncs on its refresh: display_pace.h)
     int fps_cap = 5;
     static constexpr int kFpsCaps[] = {30, 60, 120, 144, 240, 0};  // (0: unlimited)
     int fps_cap_value() const { return kFpsCaps[fps_cap < 0 || fps_cap > 5 ? 5 : fps_cap]; }
