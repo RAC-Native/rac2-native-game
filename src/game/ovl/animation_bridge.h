@@ -4,6 +4,7 @@
 #include <rac/moby/anim_record.h>
 #include <game/image_table.h>
 #include <rac/moby/animation.h>
+#include <rac/moby/set_anim.h>
 #include <rac/moby/layout.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -48,7 +49,28 @@ inline void start(rc::Ctx& c) {
     if (!step) publish(result);
 }
 
+// orig: L1 0x00310060
+inline void select_animation(rc::Ctx& c) {
+    const auto& t = image_row("moby_set_anim");
+    TranslatedCalls calls(c, t.f.fog_region_at + 0xd58);
+    TranslatedCalls::Frame frame(calls, 32, 0, 2);
+    const auto result = rac2::moby::moby_set_anim(Object(c.r32(4)), c.r32(5), int64_t(c.gpr[6].lo),
+                                                   t.g.anim_slot_roots - 0x8000);
+    c.gpr[8].lo = c.gpr[4].lo;
+    if (result.keys.captured) c.gpr[7].lo = c.gpr[5].lo;
+    else c.set32(7, result.keys.first);
+    c.set32(6, result.keys.captured ? result.sequence : result.keys.first_offset);
+    c.set32(5, result.keys.second_offset);
+    c.set32(4, result.root);
+    c.set32(3, result.sequence);
+    c.set32(2, result.slot);
+    c.fpr[0] = result.time;
+}
+
 inline void install() {
+    register_update_copies([](const ImageTable& t) -> uint32_t {
+        return t.f.fog_region_at ? t.f.fog_region_at + 0xd58 : 0;
+    }, select_animation, "moby_set_anim");
     register_update_copies([](const ImageTable& t) -> uint32_t {
         return t.g.anim_slot_roots ? t.f.moby_anim_lerp_slots - 0x360 : 0;
     }, start, "moby_anim_rec_start");
