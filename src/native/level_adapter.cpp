@@ -65,6 +65,7 @@ struct Drawn {
     unsigned kinds = 0;                // this frame's (Kinds, world_adapter.h)
     rac::level::WorldFrame frame;      // begun by the ties' pass, put when the lighting is over
     bool begun = false;
+    bool caught_up = false;            // the colours the game lit while the engine did not draw have been read
     uint32_t last = 0;                 // the scenes' numbers
 };
 Drawn& drawn() {
@@ -107,7 +108,7 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     rac::level::GcTables k;
     k.tie_count = g.tie_class_n, k.tie_classes = g.tie_end_queue, k.tie_places = g.tie_inst_data, k.tie_most = g.tie_word_c1c;
     k.tie_instances = 0;  // (a class's +0x20 is its first instance's address)
-    k.tie_mirror = g.tie_vec_b, k.tie_matrices = g.tie_vec_a;
+    k.tie_colours = g.tie_classes_p, k.tie_mirror = g.tie_vec_b, k.tie_matrices = g.tie_vec_a;
     k.shrub_count = g.shrub_class_n, k.shrub_classes = g.shrub_classes, k.shrub_places = g.shrub_inst, k.shrub_colours = g.shrub_colours;
     k.shrub_most = g.shrub_inst_end, k.shrub_corners = g.depth_range1 + 0xd0;
     k.shrub_cutout = 0.25f;  // (the shrubs' pass: TEST 5320b, alpha >= 0x20 of 0x80)
@@ -328,14 +329,18 @@ void world_begin(const game::ImageTable& t, unsigned passes) {
     Drawn& d = drawn();
     d.kinds = 0, d.begun = false, g_tie_draw = false;
     const unsigned kinds = wanted() & passes;
-    if (kinds == 0 || (passes & kTies) == 0) return;  // (the scene is drawn in the ties' place)
+    if ((passes & kTies) == 0) return;  // (the scene is drawn in the ties' place)
+    if (kinds == 0) {
+        d.caught_up = false;
+        return;
+    }
     const auto ram = memory();
     if (ram.empty()) return;
     const rac::level::GcTables tables = tables_of(t);
     if (is_due(d, t, ram, tables)) {
         d.image = t.image, d.tables = tables, d.tried = true;
         world_frames().clear();
-        d.good = load(t, d);
+        d.good = load(t, d), d.caught_up = false;
     }
     if (d.good) d.kinds = kinds;
 }
@@ -411,6 +416,12 @@ void tie_draw_end() {
     if (!d.begun) return;
     d.begun = false;
     d.level.colours.update(memory());
+    // The game lights a tie once and keeps its colours: chosen in the middle of a level, those already lit never pass tie_lit_note
+    if (!d.caught_up) {
+        const uint32_t lit = d.level.read_lit(memory(), d.tables);
+        d.caught_up = true;
+        std::fprintf(stderr, "[native-world] vsync %llu: %u ties the game had lit already\n", static_cast<unsigned long long>(rc::kernel_vsyncs()), lit);
+    }
     static uint64_t frames = 0;
     const bool tell = frames++ % 600 == 0;
     if (tell) tell_unlit(d);
