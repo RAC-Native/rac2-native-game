@@ -87,7 +87,11 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
     bindings_ = controls::load_or_create(path_);
     shown_.bindings = bindings_;
     page_.entry = "PC Controls";
+#if defined(__PROSPERO__)
+    page_.help = "The controller's buttons and style.";
+#else
     page_.help = "Keyboard, mouse and gamepad bindings.";
+#endif
     page_.rows = kRows;
     page_.row = &ControlsMenu::row_fn;
     page_.step = &ControlsMenu::step_fn;
@@ -103,7 +107,9 @@ ControlsMenu::ControlsMenu() : path_(controls::controls_path()) {
             const int i = rows[j];
             Section group = Section::Buttons;
             if (i == kControllerRow) group = Section::Controller;
+#if !defined(__PROSPERO__)  // (the PS5 has no Mouse section: Invert Look among the buttons)
             if (i >= kInvertRow && i < kResetRow) group = Section::Mouse;
+#endif
             if (i >= kStyleRow)
                 group = i == kStyleRow + static_cast<int>(rcl::Row::kAdaptiveTriggers) ? Section::Feedback : Section::Style;
             if (group != section) continue;
@@ -172,7 +178,11 @@ int ControlsMenu::count_fn(void* self) {
 }
 
 std::vector<int> ControlsMenu::layout() const {
+#if defined(__PROSPERO__)  // (the PS5: its pad alone)
+    std::vector<int> rows = {kControllerRow};
+#else
     std::vector<int> rows = {kDeviceRow, kControllerRow};
+#endif
     for (int r = 0; r < static_cast<int>(rcl::Row::kCount); ++r) {
         const rcl::Row row = static_cast<rcl::Row>(r);
         if (row != rcl::Row::kVibration && rcl::shown(row, shown_.control, game_rows(shown_.dualsense))) rows.push_back(kStyleRow + r);
@@ -180,6 +190,9 @@ std::vector<int> ControlsMenu::layout() const {
     for (int i = kFirstRemap; i < kRows; ++i) {
         if (i < kInvertRow && controls::remap_row(i - kFirstRemap).controls[0] == controls::PadControl::kLockOn &&
             !controls::lock_on_available(shown_.control.style)) continue;
+#if defined(__PROSPERO__)
+        if (i > kInvertRow && i < kResetRow) continue;  // (the mouse's, the keys')
+#endif
         rows.push_back(i);
     }
     return rows;

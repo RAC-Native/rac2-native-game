@@ -295,6 +295,9 @@ struct Pause {
                 g_page->section(*g_page, section, language(), lines);
             } else {
                 for (int i = 0; i < static_cast<int>(Section::Count); ++i) {
+#if defined(__PROSPERO__)
+                    if (static_cast<Section>(i) == Section::Mouse) continue;  // (none on the PS5)
+#endif
                     lines.push_back({nullptr, i, section_name(static_cast<Section>(i)), {}, {}});
                     lines.back().action = Action::Open;
                 }
@@ -866,7 +869,12 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
         for (auto& l : g_pause.lines) {
             std::string value = l.value;
             if (l.action == Action::Open) {
-                constexpr const char* notes[] = {"Gamepad", "Style and aim", "Axes and rotation speed", "Device", "Mouse settings", "Rumble strength"};
+#if defined(__PROSPERO__)
+                constexpr const char* kButtonsNote = "Gamepad";
+#else
+                constexpr const char* kButtonsNote = "Device";
+#endif
+                constexpr const char* notes[] = {"Gamepad", "Style and aim", "Axes and rotation speed", kButtonsNote, "Mouse settings", "Rumble strength"};
                 value = tr(notes[l.index]);
             }
             v.lines.push_back({glyphs(l.name), glyphs(value), l.action, true, l.button});

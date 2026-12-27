@@ -13,8 +13,13 @@ namespace rac2::host {
 class ExitMenu {
 public:
     ExitMenu() {
+#if defined(__PROSPERO__)
+        page_.entry = "Exit to Launcher";
+        page_.help = "Close the game and go back to the launcher.";
+#else
         page_.entry = "Exit to Desktop";
         page_.help = "Close the game.";
+#endif
         page_.rows = 2;
         page_.notes = 1;
         page_.user = this;

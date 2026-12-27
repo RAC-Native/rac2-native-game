@@ -56,7 +56,7 @@ for m in libSceAgc:agc libSceAgcDriver:agc_driver; do
     stubs+=("$work/${m%:*}.so")
 done
 
-gaps=(link symlink readlink pathconf fork vfork setsid mkstemp)
+gaps=(isatty link symlink readlink pathconf fork vfork setsid mkstemp)
 { printf '{ local:'; printf ' %s;' "${gaps[@]}"; printf ' };\n'; } >"$work/gaps.map"
 gap_flags=(--version-script "$work/gaps.map")
 for g in "${gaps[@]}"; do gap_flags+=("--defsym=$g=rac2_gap_$g"); done

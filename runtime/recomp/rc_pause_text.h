@@ -14,6 +14,11 @@ int language() {
 
 using Words = const char* [5];
 constexpr Words labels[] = {
+#if defined(__PROSPERO__)  // (the PS5: the game goes back to the launcher)
+    {"Exit to desktop", "Retour au launcher", "Zum Launcher", "Volver al launcher", "Torna al launcher"},
+    {"Exit to Launcher", "Retour au launcher", "Zum Launcher", "Volver al launcher", "Torna al launcher"},
+    {"Window and resolution", "Image et résolution", "Bild und Auflösung", "Imagen y resolución", "Immagine e risoluzione"},
+#endif
     {"Exit to desktop", "Retour au bureau", "Zum Desktop", "Salir al escritorio", "Torna al desktop"},
     {"Mouse settings", "Régler la vue à la souris", "Kamera mit der Maus steuern", "Ajustar vista con ratón", "Regola la visuale col mouse"},
     {"Style and aim", "Style et visée", "Stil und Zielen", "Estilo y puntería", "Stile e mira"},
@@ -186,7 +191,11 @@ enum HintId { Assign = 6, Adjust, NextLoad, Restart, Detect, Reset, ChooseDevice
 constexpr Words hints[] = {
     {"Screen, image size and frame rate.", "Écran, taille et fréquence d'image.", "Bildschirm, Bildgröße und Bildrate.", "Pantalla, tamaño y FPS.", "Schermo, dimensioni e frequenza."},
     {"Choose original or enhanced graphics.", "Graphismes d'origine ou améliorés.", "Originale oder erweiterte Grafik.", "Gráficos originales o mejorados.", "Grafica originale o migliorata."},
+#if defined(__PROSPERO__)
+    {"Controller, style and buttons.", "Manette, style et touches.", "Controller, Stil und Tasten.", "Mando, estilo y botones.", "Controller, stile e tasti."},
+#else
     {"Controller, style, buttons and mouse.", "Manette, style, touches et souris.", "Controller, Stil, Tasten und Maus.", "Mando, estilo, botones y ratón.", "Controller, stile, tasti e mouse."},
+#endif
     {"Adjust sound, languages and subtitles.", "Règle le son, les langues et les sous-titres.", "Ton, Sprache und Untertitel einstellen.", "Ajusta sonido, idiomas y subtítulos.", "Regola audio, lingue e sottotitoli."},
     {"Scenes, quick select and game speed.", "Scènes, sélection rapide et vitesse.", "Videos, Schnellwahl und Spieltempo.", "Escenas, selección rápida y velocidad.", "Filmati, scelta rapida e velocità."},
     {"Unsaved progress will be lost.", "Progression non sauvegardée perdue.", "Ungespeicherte Daten gehen verloren.", "Perderás el progreso sin guardar.", "Perderai i progressi non salvati."},
@@ -207,6 +216,9 @@ constexpr Hint details[] = {
     {"HD Icons", {"Use detailed PlayStation button icons.", "Afficher les touches PlayStation en HD.", "PlayStation-Tastensymbole in HD anzeigen.", "Mostrar los botones de PlayStation en HD.", "Mostra i tasti PlayStation in alta definizione."}},
     {"HD Menus", {"Switch between full-screen and classic menus.", "Menus plein écran ou classiques.", "Vollbildmenüs oder klassische Menüs.", "Menús a pantalla completa o clásicos.", "Passa dai menu a schermo intero a quelli classici."}},
     {"Style", {"Use L1 and R1 to switch control styles.", "L1 et R1 changent le style de jeu.", "Mit L1 und R1 den Steuerungsstil wechseln.", "Cambia de estilo con L1 y R1.", "Usa L1 e R1 per cambiare stile di controllo."}},
+#if defined(__PROSPERO__)
+    {"Buttons", {"Assign the controller's buttons.", "Associe les touches de la manette.", "Tasten des Controllers belegen.", "Asigna los botones del mando.", "Assegna i tasti del controller."}},
+#endif
     {"Buttons", {"Assign keys, mouse and gamepad buttons.", "Associe les touches et les boutons.", "Tasten und Gamepad neu belegen.", "Asigna teclas y botones.", "Assegna i tasti di tastiera, mouse e controller."}},
     {"Mouse", {"Adjust aim and movement sensitivity.", "Règle la sensibilité et la visée.", "Empfindlichkeit und Zielverhalten einstellen.", "Ajusta la sensibilidad y la puntería.", "Regola la sensibilità di mira e movimento."}},
     {"Feedback", {"Set controller feedback.", "Règle les vibrations.", "Controller-Vibration einstellen.", "Ajusta la vibración del mando.", "Regola la vibrazione del controller."}},
@@ -244,6 +256,10 @@ constexpr Hint details[] = {
 
 std::string tr(const std::string& s) {
     if (s == "PC Controls") return tr("Controls");
+#if defined(__PROSPERO__)
+    if (language() == 0 && s == "Exit to desktop") return "Exit to launcher";
+    if (language() == 0 && s == "Window and resolution") return "Image and resolution";
+#endif
     if (s == "Language") return tr("Audio and Language");
     if (s == "Advanced") return tr("Gameplay");
     for (auto& row : labels)

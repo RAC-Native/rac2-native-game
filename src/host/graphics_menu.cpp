@@ -81,7 +81,11 @@ std::string gpu_text(int v, const Lists& l) {
 const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
 const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
 
+#if defined(__PROSPERO__)
+const char* const kHelpDisplay = "The picture's resolution and shape.";
+#else
 const char* const kHelpDisplay = "Window and picture of the PC version.";
+#endif
 const char* const kHelpGpu = "The GPU or video driver changes at the next start.";
 
 struct Option {
@@ -97,11 +101,13 @@ const Option kDisplay[] = {
     {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
     {"HD Fonts", &Settings::hd_fonts, 0, 1, kOnOff, nullptr},
     {"HD Icons", &Settings::hd_icons, 0, 1, kOnOff, nullptr},
+#if !defined(__PROSPERO__)  // (the PS5: one display, filled, at its own rate, one GPU)
     {"Display", &Settings::fullscreen, 0, 1, kDisplays, nullptr},
     {"Monitor", &Settings::monitor, 0, -1, nullptr, monitor_text},
     {"Window Size", &Settings::window_size, -1, Settings::kSizeCount - 1, nullptr, window_text},
     {"V-Sync", &Settings::vsync, 0, 1, kOnOff, nullptr},
     {"Frame Rate Cap", &Settings::fps_cap, 0, 5, kCaps, nullptr},
+#endif
     {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
@@ -112,7 +118,9 @@ const Option kDisplay[] = {
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
+#if !defined(__PROSPERO__)
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
+#endif
 #ifdef __linux__
     {"Video Driver", &Settings::video_driver, 0, 2, kVideoDriverNames, nullptr},
 #endif
@@ -144,7 +152,9 @@ const Option kAdvanced[] = {
     {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
+#if !defined(__PROSPERO__)
     {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
+#endif
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
 // (a row after them, not selected: the voice changes at once, the text as a level or a save loads)
@@ -225,7 +235,13 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     };
     pages_[0].help = kHelpDisplay;
     pages_[1].entry = "Graphics";
-    pages_[1].help = "Original, or the PC version's additions.";
+    pages_[1].help = 
+#if defined(__PROSPERO__)
+        "Original, or this version's additions."
+#else
+        "Original, or the PC version's additions."
+#endif
+        ;
     pages_[2].entry = "Language";
     pages_[2].help = "Text and voice languages.";
     pages_[2].notes = 1;

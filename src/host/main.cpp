@@ -337,6 +337,20 @@ public:
                    float speed = 1.0f) {
         using clock = std::chrono::steady_clock;
         const auto now = clock::now();
+#if defined(__PROSPERO__)  // (the PS5: a player's log says when the picture stopped for a moment, and which side was late)
+        {
+            static clock::time_point first = now, before = now;
+            static std::uint64_t vsyncs_before = vsyncs;
+            static int told = 0;
+            const double gap = std::chrono::duration<double, std::milli>(now - before).count(), shown = std::chrono::duration<double, std::milli>(now - t0).count();
+            if (gap > 25.0 && told < 400 && ++told)
+                std::fprintf(stderr, "[hitch] at %.1f s: %.0f ms between two pictures, the present %.0f of them; the game %llu vsyncs on, at %llu\n",
+                             std::chrono::duration<double>(now - first).count(), gap, shown, static_cast<unsigned long long>(vsyncs - vsyncs_before),
+                             static_cast<unsigned long long>(vsyncs));
+            before = now;
+            vsyncs_before = vsyncs;
+        }
+#endif
         if (vsync != vsync_ || cap != cap_ || speed != speed_) {
             vsync_ = vsync;
             cap_ = cap;

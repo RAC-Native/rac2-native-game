@@ -59,10 +59,12 @@ fi
 drivers=$(cat "$root"/tools/ps5/title/sdl/* | cksum)
 [ "$(cat "$tools/sdl3/drivers" 2>/dev/null)" = "$drivers" ] || "$root/tools/ps5/title/sdl/build.sh" "$sdk" "$vulkan" "$tools/sdl3"
 echo "$drivers" >"$tools/sdl3/drivers"
+[ -f "$tools/ffmpeg/lib/libavcodec.a" ] || "$root/tools/ps5/title/ffmpeg.sh" "$vulkan" "$tools/ffmpeg"
 export RAC2_PS5_SDL=$tools/sdl3
 
 cmake -S "$root" -B "$root/build-ps5/title" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$root/tools/ps5/title/toolchain.cmake" -DRAC2_PS5_TITLE="$vulkan" -DRAC2_MOVIES=OFF \
+    -DCMAKE_TOOLCHAIN_FILE="$root/tools/ps5/title/toolchain.cmake" -DRAC2_PS5_TITLE="$vulkan" -DRAC2_MOVIES=ON \
+    -DAVCODEC_INCLUDE_DIR="$tools/ffmpeg/include" -DAVCODEC_LIBRARY="$tools/ffmpeg/lib/libavcodec.a" -DAVUTIL_LIBRARY="$tools/ffmpeg/lib/libavutil.a" \
     -DRAC2_DEVTOOLS=OFF -DRAC2_GEN_DIR="$gen" -DRAC_ENGINE_DIR="$engine" -DSDL3_DIR="$tools/sdl3/lib/cmake/SDL3"
 cmake --build "$root/build-ps5/title" ${JOBS:+-j "$JOBS"} --target "$target"
 python3 "$root/tools/ps5/title/package.py" "$vulkan" "$root/build-ps5/title/$target" "${APP:-$root/build-ps5/app}" "$root/assets/generated/mrp" ${APP:+--launcher}

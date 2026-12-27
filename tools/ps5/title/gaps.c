@@ -24,6 +24,7 @@ long rac2_gap_pathconf(const char* p, int name) {
     if (name == _PC_PATH_MAX) return 1024;
     return not_there();
 }
+int rac2_gap_isatty(int fd) { return (void)fd, 0; }
 pid_t rac2_gap_fork(void) { return not_there(); }  // (a title starts no process)
 pid_t rac2_gap_vfork(void) { return not_there(); }
 pid_t rac2_gap_setsid(void) { return not_there(); }
