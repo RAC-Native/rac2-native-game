@@ -4,6 +4,7 @@
 // it casts is what the game's draws of the same things cast, and what the view does not see casts too. sun_look_tests <a folder for the pictures>;
 // tests/render/run_sun_look.sh builds and runs it (a software Vulkan device does).
 #include "game/ovl/sun_zone.h"
+#include "native/moby_cast.h"
 #include "native/world_cast.h"
 #include "native/world_draw.h"
 #include "render/gs/gs_core.h"
@@ -400,6 +401,75 @@ int main(int argc, char** argv) {
         check(apart(t.run(above, 3, 0, true, "none_casts"), off) == 0, "no level that frame and no draws: no shadows");
         t.forget = false;
         check(t.run(above, 3, 0, true, "drawn_again").px == drawn.px, "without a level, the game's draws as before");
+    }
+    // a moby the game does not draw: the same shadow as the level's thing of its shape and place, by its class's mesh, its pose and its place
+    {
+        namespace fm = rac::formats;
+        Level level;
+        t.level = &level, t.forget = true;
+        rac2::mrp::g_look_id = 5, rac2::mrp::g_look_shadowed = 0;  // (look_view's, gs_factory.cpp)
+        t.run(above, 0, 3, true, "moby_rays");
+        check(rac2::mrp::g_look_shadowed == 0, "without the shadows the game keeps its own");
+        const Picture thing = t.run(above, 3, 0, true, "moby_thing");
+        check(rac2::mrp::g_look_shadowed == 5, "with them it is told");
+        level.frame.classes[kUnseen].hidden = true;
+        const Picture none = t.run(above, 3, 0, true, "moby_none");
+        // (a texture of each kind: solid; half solid, half empty; nothing over the mobys' alpha test)
+        std::vector<fm::Texture> textures(3);
+        for (std::size_t k = 0; k < textures.size(); ++k) {
+            fm::Texture& x = textures[k];
+            x.width = x.height = 8;
+            x.palette.fill(0x00808080u), x.palette[1] = (k == 2 ? 0x50u : 0x80u) << 24 | 0x808080u;
+            auto& texels = x.mips.emplace_back(64, std::uint8_t{1});
+            for (std::size_t i = 0; k == 1 && i < 64; ++i) texels[i] = i % 8 < 4;
+        }
+        rac::level::MobySource source;
+        source.name = 7, source.shape.joints = 2;
+        source.textures.fill(0xff), source.textures[0] = 0, source.textures[1] = 1, source.textures[2] = 2;
+        fm::MobyDetail& d = source.shape.details[0];
+        for (int i = 0; i < 8; ++i) {
+            fm::MobyVertex x;
+            x.pos = {static_cast<std::int16_t>(i & 1 ? 6 * 1024 : 0), static_cast<std::int16_t>(i & 2 ? 8 * 1024 : 0), static_cast<std::int16_t>(i & 4 ? 4 * 1024 : 0)};
+            x.st = {static_cast<std::int16_t>(i & 1 ? 4096 : 0), static_cast<std::int16_t>(i & 2 ? 4096 : 0)};
+            x.joints = 1, x.joint[0] = 1;
+            d.vertices.push_back(x);
+        }
+        d.parts.push_back({0, {}, 0, {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5}});
+        const auto moby = [&](int texture, V3 at, V3 pose) {
+            source.shape.details[0].parts[0].texture = texture;
+            rac2::native::CastLevel& f = level.frame;
+            f.moby_models = rac2::native::moby_casters({source}, textures);
+            f.mobys.clear(), f.joints.clear();
+            const auto* cls = f.moby_models->find(7);
+            if (cls == nullptr || cls->high < 0) return false;
+            std::vector<std::uint8_t> record(0x100);  // (a moby as the game has it: its sphere, its place, its scale, its axes)
+            const auto put = [&](std::size_t a, float x) { std::memcpy(&record[a], &x, 4); };
+            put(0, (at.x + 3) * 1024), put(4, (at.y + 4) * 1024), put(8, (at.z + 2) * 1024), put(12, 6 * 1024);
+            put(0x10, at.x), put(0x14, at.y), put(0x18, at.z), put(0x2c, 1), put(0xc0, 1), put(0xd4, 1), put(0xe8, 1);
+            const float joints[32] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 9000, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pose.x * 1024, pose.y * 1024, pose.z * 1024, 1}, dark[8][4] = {};
+            f.mobys.push_back(rac::level::moby_object(record, 0, cls->high, dark, joints, f.joints));
+            f.mobys.back().opacity = 1;
+            return true;
+        };
+        check(moby(0, kAway, {}), "a moby's class has a mesh");
+        const Picture same = t.run(above, 3, 0, true, "moby");
+        std::printf("[sun_look] a moby out of the view against the level's thing: %zu pixels differ; with none of the two %zu\n", apart(same, thing), apart(none, thing));
+        check(apart(none, thing) > 100 && apart(same, thing) == 0, "a moby the game does not draw casts");
+        moby(0, {kAway.x - 2, kAway.y, kAway.z - 1}, {2, 0, 1});
+        check(apart(t.run(above, 3, 0, true, "moby_posed"), thing) == 0, "in its pose");
+        moby(1, kAway, {});
+        const Picture cut = t.run(above, 3, 0, true, "moby_cut");
+        const V3 half = above.at({1.5f, 17.6f, 0}), whole = above.at({-1.5f, 17.6f, 0});
+        check(cut.at(whole.x, whole.y) == thing.at(whole.x, whole.y) && cut.at(half.x, half.y) == off.at(half.x, half.y), "what its texture cuts out does not");
+        check(!moby(2, kAway, {}), "nor does what the alpha test leaves nothing of");
+        level.frame.mobys.clear();
+        check(apart(t.run(above, 3, 0, true, "moby_gone"), none) == 0, "and its shadow goes with it");
+        t.level = nullptr, t.forget = false;
+
+        rac::scene::View v;
+        v.right = {1, 0, 0}, v.up = {0, 0, 1}, v.forward = {0, 1, 0}, v.tan_x = 1, v.tan_y = 0.75f;
+        const auto seen = [&](V3 at) { return rac2::native::wholly_seen(v, {{at.x, at.y, at.z}, 2}); };
+        check(seen({0, 50, 0}) && !seen({49, 50, 0}) && !seen({0, 50, -36}) && !seen({0, 1, 0}) && !seen({0, -50, 0}), "a moby across the view's edge is not left to the game's draws");
     }
     // which maps a frame draws: the farthest one frame in four, never with the middle one
     {

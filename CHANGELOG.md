@@ -6,6 +6,9 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 ## Unreleased
 
+- **Debug tools: Ratchet moved by hand**, as in rac1-native. F6 or the controller's L3 turns it on and off once the debug tools are
+  in use (F2): the left stick flies him through the air and walls, R1 / L1 up and down, R2 faster ([the debug
+  tools](src/_devtools/README.md#moving-ratchet-by-hand-f6-l3)).
 - **The setup asks for Vulkan's headers** (Linux). On systems that pack them apart from Vulkan's loader (Arch), a computer without
   them passed the setup's check and the build failed later. The setup stops now with the line that installs them.
 - **Bug fixes: Museum Exit** (Options > Gameplay, Off by default). Leaving the Insomniac Museum, when you entered it from the
@@ -31,6 +34,11 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
 - **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
   after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
+- **Tap Triangle: the shortest presses count.** With Quick Select pause on, a press under about a tenth of a second took nothing: the
+  game waits that long before it opens the quick select. The setup generates the game's code again.
+- **Modern: the Walloper aims, and nothing goes toward the camera** (#40). L2 and R2 work with the Walloper in hand; its punch and
+  the thrown weapons go where you aim, whichever way the stick is pushed; a shot no longer turns back to something between the
+  camera and Ratchet. As in rac1-native.
 - **When the game crashes, it says so.** A window tells you that the game had to close and where the report is: a text file in
   the `crash-reports` folder beside your saves, with the game's version, your graphics card and driver and where in the game it
   happened. Attach it to an issue to help us fix it. Your user name is taken out, and nothing is ever sent.
@@ -39,7 +47,10 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - Dynamic Shadows and Sun Rays (Options > Graphics, with Graphics: Enhanced): the level's sun casts the shadows of the world and the
   characters, and shines through the sky, as in rac1-native. Off by default, in no preset; Vulkan only for now.
   The world casts from the level itself, whether it is in the picture or not, so a shadow no longer comes and goes with what makes it
-  as the camera turns. Characters and objects still cast only while they are drawn.
+  as the camera turns. So do crates, lamps, machines and characters, also when they are behind you or too far for the game to draw them.
+  The original round shadows under the characters are hidden while the new ones are there.
+- **Enhanced: broken objects with random colours and spikes** (#28, "Rainbow Horror"). A piece of Notak's mannequins has the same
+  shape data as another part of it, and was drawn from memory nothing had written. Its triangles are now told by its own data.
 
 ## 0.2.2
 

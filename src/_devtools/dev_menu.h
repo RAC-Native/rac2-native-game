@@ -2,6 +2,8 @@
 // asked for (RAC2_DEBUG_R3=1, the Game tab).
 #pragma once
 
+#include "fly_move.h"
+
 #include <cstdint>
 
 struct SDL_Window;
@@ -33,6 +35,11 @@ bool open();
 // R3 pressed opens or closes the window (when asked for); while it is open the pad drives it (L1 / R1 the tabs). True when
 // the game must get no buttons this frame (the window has the pad, or buttons are still held from its opening or closing).
 bool pad_owned(std::uint16_t buttons);
+// Moving Ratchet by hand, as rac1-native's F2 / L3 (F2 is this window here): F6, or the controller's L3, once the debug tools
+// are in use (--debug-tools, or their window opened in this run: a player's L3 and F6 do nothing).
+void fly_key();
+// Each host frame, before pad_owned: what the devices hold, L3 pressed turns it on or off
+void fly_input(const fly::Held& h, bool l3);
 // Each frame, inside the ImGui frame: the window (when open), the stats overlay and the profiler's overlay. `game`: the
 // running game, or null (the host shell alone).
 void draw(host::GameThread* game);
