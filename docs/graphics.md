@@ -47,8 +47,9 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, World Renderer, Anti-aliasing, on Windows Renderer (Vulkan or DirectX 12: [DirectX 12](d3d12.md)),
 GPU and, on Linux, Video Driver.
 
-World Renderer: who draws the levels' ties, shrubs and ground. Classic (the default): the MRP's renderer, from the game's own chains. Native:
-the shared engine's (`src/native/world_adapter.h`), from the next frame. The characters and the machines are the MRP's either way.
+World Renderer: who draws the levels' ties, shrubs and ground. Native (the default): the shared engine's
+(`src/native/world_adapter.h`). Classic: the MRP's renderer, from the game's own chains. A change takes the next frame. A run without a
+window (`rac2-boot`) draws Classic unless `RAC2_NATIVE_WORLD=draw` says otherwise. The characters and the machines are the MRP's either way.
 
 HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
 Fit Screen shows. One chosen on a wider screen stays until it is changed.

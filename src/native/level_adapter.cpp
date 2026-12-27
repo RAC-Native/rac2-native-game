@@ -257,34 +257,12 @@ Drawn& casting() {
     return d;
 }
 
-// The model as the maps want it: every colour's alpha whole and a little more, so that filtering does not eat the edges of what is cut
-// out (the game lights only what it sees: the others' colours would leave no leaves), nothing that mirrors, nothing that is light itself.
-// How many triangles are left out for that; then its solid parts made one draw each
-size_t for_maps(rac::level::GcLevel& level, Merged& merged) {
-    auto m = std::make_shared<rac::level::LevelModel>(*level.model);
-    for (size_t i = m->mesh.moves ? size_t{16} * rac::level::MeshBuilder::kMatrices : 0; i < m->colours.size(); ++i) m->colours[i] |= 0xa0000000u;
-    m->shines.clear(), m->mesh.shine_vertices.clear(), m->mesh.shine_indices.clear(), m->mesh.shine_ranges.clear();
-    // (what a tie's class gives the one colour of its own, in place of its instances' lit ones, glows: lamps, holograms, signs)
-    const size_t out = leave_out_light(*m, [&](uint32_t cls, uint32_t colour) {
-        const rac::scene::WorldClass& c = m->classes[cls];
-        if (c.instance_count == 0) return false;
-        const rac::formats::TieClass& tie = level.tie_class(level.tie_class_of(c.first_instance));
-        constexpr uint16_t kSpecial = rac::formats::kTieSpecialColour;
-        if (tie.colours > kSpecial || colour >= tie.mixes.size()) return false;  // (one with that many has its own there)
-        const auto& of = tie.mixes[colour].of;
-        return std::all_of(of.begin(), of.end(), [](uint16_t i) { return i == kSpecial; });
-    });
-    merged = merge_solid(*m);
-    level.model = std::move(m);
-    return out;
-}
-
 }  // namespace
 
 bool world_cast_begin(const game::ImageTable& t, bool shines) {
     Drawn& d = casting();
     d.begun = false;
-    if (!world_cast_wanted()) return false;
+    if (!cast_frames().wanted()) return false;
     const auto ram = memory();
     if (ram.empty()) return false;
     const rac::level::GcTables tables = tables_of(t);
@@ -294,8 +272,7 @@ bool world_cast_begin(const game::ImageTable& t, bool shines) {
         cast_frames().clear();
         d.good = load(t, d, true);
         if (d.good) {
-            Merged merged;
-            const size_t light = for_maps(d.level, merged);
+            const auto [light, merged] = rac::level::make_casting(d.level);
             std::fprintf(stderr, "[sun] %s casts: %zu classes, %zu instances, %zu left out, %zu triangles that are light or let it through, %zu ranges in %zu, %zu textures of %zu, read in %.0f ms\n", t.image, d.level.classes.size(), d.level.instances.size(),
                          d.level.left_out.size(), light, merged.before, merged.after, merged.layers_after, merged.layers_before, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
         }
@@ -304,7 +281,7 @@ bool world_cast_begin(const game::ImageTable& t, bool shines) {
     d.level.refresh(ram, d.tables);
     d.begun = true;
     moby_cast_begin();
-    return world_cast_ready(d.level.model.get());
+    return cast_frames().ready(d.level.model.get());
 }
 
 void world_cast_put(uint32_t id, uint32_t moby_list) {
@@ -313,14 +290,12 @@ void world_cast_put(uint32_t id, uint32_t moby_list) {
     d.begun = false;
     const auto ram = memory();
     rac::level::WorldFrame f;
-    f.id = id;
     f.model = d.level.model;
     f.view = rac::level::read_view(ram, d.tables, d.level);
     distances(f.view);
-    CastLevel cast{id, d.level.classes, d.level.instances, wind_now(), {}, {}, {}};
+    rac::level::CastFrame cast{id, d.level.classes, d.level.instances, wind_now(), {}, {}, {}};
     moby_cast_put(ram, moby_list, f.view, cast);
-    cast_level_put(std::move(cast));
-    cast_frames().put(std::move(f), d.level);
+    cast_frames().put(std::move(cast), std::move(f), d.level);
 }
 
 void world_draw_set(bool on) { g_player.store(on, std::memory_order_relaxed); }

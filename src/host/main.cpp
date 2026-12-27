@@ -944,6 +944,7 @@ int run(const Options& opt) {
             rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
             rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
             rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+            rc::set_bug_fix(rc::kFixSilentLines, settings.bugfix_silent_lines != 0);
             game::fireboots_set(settings.fireboots != 0);
             native::world_draw_set(settings.world_renderer != 0);
             rc::set_hud_aspect(settings.hud_aspect());
@@ -1349,6 +1350,7 @@ int run(const Options& opt) {
                 rc::set_bug_fix(rc::kFixOutfitMessage, settings.bugfix_outfit_message != 0);
                 rc::set_bug_fix(rc::kFixCameraShots, settings.bugfix_camera_shots != 0);
                 rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
+                rc::set_bug_fix(rc::kFixSilentLines, settings.bugfix_silent_lines != 0);
                 game::fireboots_set(settings.fireboots != 0);
                 rc::set_hud_aspect(settings.hud_aspect());
                 audio.set(audio_channels(), audio_hp());  // (Options > Audio and Language > Speakers, Audio Mix)

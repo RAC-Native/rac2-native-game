@@ -115,10 +115,6 @@ rac::level::WorldFrames& world_frames() {
     static rac::level::WorldFrames f;
     return f;
 }
-rac::level::WorldFrames& cast_frames() {
-    static rac::level::WorldFrames f;
-    return f;
-}
 
 rac::gpu::ShaderId scene_first() { return kFirst; }
 std::vector<rac::gpu::ShaderBlob> scene_shaders() { return rac::scene::scene_shaders(kFirst); }

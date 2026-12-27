@@ -67,7 +67,7 @@ set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC
 set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 # the engine release engine/ is pinned to (the tag v0.1.14, engine/CHANGELOG.md): the configure stops when they differ
-set(RAC_GAME_ENGINE_VERSION 0.1.29)
+set(RAC_GAME_ENGINE_VERSION 0.1.32)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A; the later ones have a line each,
 # by name, so that two branches that add one seldom conflict)
@@ -225,6 +225,7 @@ add_library(rac2_runtime STATIC
     runtime/kernel/mods.cpp
     runtime/kernel/languages.cpp
     runtime/kernel/corrected_texts.cpp
+    runtime/kernel/aiff_line.cpp
     runtime/kernel/bootstrap.cpp
     runtime/kernel/vu0.cpp
     runtime/gs/gs_emu.cpp
@@ -277,6 +278,8 @@ add_executable(rac2-runtime-tests tests/runtime/runtime_tests.cpp)
 target_link_libraries(rac2-runtime-tests PRIVATE rac2_runtime)
 add_executable(rac2-corrected-texts-tests tests/runtime/corrected_texts_tests.cpp)
 target_link_libraries(rac2-corrected-texts-tests PRIVATE rac2_runtime)
+add_executable(rac2-aiff-line-tests tests/runtime/aiff_line_tests.cpp)
+target_link_libraries(rac2-aiff-line-tests PRIVATE rac2_runtime)
 # (the player's discs: what Corrected Texts takes from them)
 add_executable(rac2-corrected-texts-check EXCLUDE_FROM_ALL tools/test/corrected_texts_check.cpp)
 target_link_libraries(rac2-corrected-texts-check PRIVATE rac2_runtime rac2_formats)

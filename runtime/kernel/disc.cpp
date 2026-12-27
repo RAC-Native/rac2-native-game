@@ -1,5 +1,6 @@
 #include "disc.h"
 
+#include "aiff_line.h"
 #include "ee_memory.h"
 #include "languages.h"
 
@@ -219,6 +220,7 @@ bool disc_read(uint32_t lba, uint32_t sectors, void* dst) {
     const uint64_t n = static_cast<uint64_t>(sectors) * 2048;
     disc_mods_after_read(lba, n, static_cast<uint8_t*>(dst));
     languages_after_read(lba, n, static_cast<uint8_t*>(dst));
+    aiff_line_after_read(lba, n, static_cast<uint8_t*>(dst));
     return true;
 }
 
