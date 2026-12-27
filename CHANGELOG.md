@@ -45,6 +45,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - **Widescreen: icons out of place** (#62). The bolt of the vendor's counter and the one beside the price were stretched and
   away from their box; other icons kept in the same part of the video memory too. In the space battles, the mines' box goes to
   the left side with the rest of the HUD: only its frame's top did.
+- **HD Menus: the ship's flight at the start of a new game without a save.** The question's page ("Continue anyway?") stayed up over
+  the whole flight, until the landing. It closes now when the level's load starts, as with HD Menus off.
 - **The Save, Load and message pages keep the picture's shape.** With an Aspect Ratio narrower than the window (4:3 on a
   16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
 - **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped

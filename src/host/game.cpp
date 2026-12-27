@@ -183,6 +183,12 @@ bool game_speed_applies() {
     return applies;
 }
 
+// A level's load (the game's mode 6): the ship's flight, then the landing.
+static bool level_loading() {
+    const game::ImageTable* t = game::image_table();
+    return t != nullptr && rc::rd<std::int32_t>(t->g.game_mode) == 6;
+}
+
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*), void* arg) {
 #if defined(__linux__)
     VsyncRusage vsync_rusage;
@@ -194,7 +200,9 @@ bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running,
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
-    rc::menu_tick();
+    // (a new game without a save leaves its question's page open: HD Menus would keep it over the whole flight)
+    if (level_loading()) rc::menu_hide();
+    else rc::menu_tick();
     if (drawn != nullptr && !async) drawn(arg);
     running = rc::kernel_frame();
     progress_vsync();
