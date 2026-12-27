@@ -29,6 +29,7 @@ std::unique_ptr<rac::gpu::Device> create_engine_device(const VkContext& c) {
     g.queue = c.queue;
     g.queue_mutex = c.queue_mutex;
     g.local_read = c.local_read;
+    g.anisotropy = c.anisotropy;
     g.provoking_vertex = false;  // (rac2's device does not turn VK_EXT_provoking_vertex on)
     return rac::vk::create_gpu_device(g);
 }

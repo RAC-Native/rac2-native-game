@@ -120,6 +120,7 @@ public:
         c.queue = queue_;
         c.queue_mutex = &queue_mutex_;
         c.local_read = local_read_;
+        c.anisotropy = anisotropy_;
         c.failure = &failure_;
         return c;
     }
@@ -188,6 +189,7 @@ private:
     std::uint32_t queue_family_ = 0;
     VkQueue queue_ = VK_NULL_HANDLE;
     bool local_read_ = false;  // VK_KHR_dynamic_rendering_local_read and its feature enabled
+    bool anisotropy_ = false;  // samplerAnisotropy enabled
     bool khr_dynamic_rendering_ = false;  // the device has the extension (ImGui asks for it even on 1.3)
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
@@ -540,6 +542,8 @@ bool VulkanRenderer::create_device(std::string& error) {
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(physical_, &supported);
     VkPhysicalDeviceFeatures features{};
+    features.samplerAnisotropy = supported.samplerAnisotropy;
+    anisotropy_ = supported.samplerAnisotropy == VK_TRUE;
     features.dualSrcBlend = supported.dualSrcBlend;
     features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
     features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)
