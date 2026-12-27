@@ -1158,7 +1158,13 @@ int run(const Options& opt) {
 #endif
                 phase.to(prof::kEvents);
                 SDL_Event e;
+#if defined(__ANDROID__) && defined(RAC2_HAVE_GAME)
+                menu_mouse.touch.begin_frame();
+#endif
                 while (SDL_PollEvent(&e)) {
+#if defined(__ANDROID__) && defined(RAC2_HAVE_GAME)
+                    menu_mouse.touch.event(e);
+#endif
                     const bool imgui_keys = overlay.process_event(e);
                     switch (e.type) {
                     case SDL_EVENT_QUIT:

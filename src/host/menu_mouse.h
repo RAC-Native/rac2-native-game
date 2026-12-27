@@ -1,4 +1,7 @@
 #pragma once
+#if defined(__ANDROID__)
+#include <rac/ui/sdl_touch.h>
+#endif
 // The mouse over the game's own menus, the window's side (docs/menu-mouse.md): while a menu is open the cursor is not
 // captured, is drawn in the menus' colours by the system, and its buttons and wheel are the menu's pointer's
 // (runtime/recomp/rc_menu_pointer.h), not their bindings. On the main thread, as SDL asks.
@@ -16,6 +19,9 @@ namespace rac2::host {
 
 class MenuMouse {
 public:
+#if defined(__ANDROID__)
+    rac::ui::SdlTouch touch;
+#endif
     MenuMouse() = default;
     MenuMouse(const MenuMouse&) = delete;
     MenuMouse& operator=(const MenuMouse&) = delete;
@@ -39,7 +45,10 @@ public:
             int w = 0, h = 0;
             float x = 0.0f, y = 0.0f;
             SDL_GetWindowSize(window, &w, &h);
-            const SDL_MouseButtonFlags b = SDL_GetMouseState(&x, &y);
+            SDL_MouseButtonFlags b = SDL_GetMouseState(&x, &y);
+#if defined(__ANDROID__)
+            b = touch.sample(b, x, y);
+#endif
             p.set_mapping(rc::menu_pointer_mapping(static_cast<float>(w), static_cast<float>(h), picture_aspect, view_aspect));
             p.sample(static_cast<double>(x), static_cast<double>(y), (b & SDL_BUTTON_LMASK) != 0, (b & SDL_BUTTON_RMASK) != 0,
                      focused && !rebinding && !captured && x >= 0.0f && y >= 0.0f && x < static_cast<float>(w) && y < static_cast<float>(h));
