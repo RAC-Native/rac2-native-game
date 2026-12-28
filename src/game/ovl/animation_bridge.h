@@ -4,6 +4,7 @@
 #include <rac/moby/anim_record.h>
 #include <game/image_table.h>
 #include <rac/moby/animation.h>
+#include <rac/moby/anim_time.h>
 #include <rac/moby/set_anim.h>
 #include <rac/moby/layout.h>
 #include <runtime/recomp/rc_runtime.h>
@@ -67,7 +68,41 @@ inline void select_animation(rc::Ctx& c) {
     c.fpr[0] = result.time;
 }
 
+// L1 306448. The sample conversion leaves its signed input in a0.
+// The original also preserves f20 in the frame used by the caller.
+inline void time(rc::Ctx& c) {
+    const auto& t = image_row("moby_anim_time");
+    TranslatedCalls calls(c, t.f.moby_sound_update + 0xe0);
+    TranslatedCalls::Frame frame(calls, 48, 0, 2);
+    ee_write<float>(calls.sp + 32, c.fpr[20]);
+    const Object m(c.r32(4));
+    const rac2::moby::Animation<rac2::moby::Rac2> a(m);
+    const auto result = rac2::moby::moby_anim_time(m);
+    using Step = rac2::moby::AnimationTime::Step;
+    c.fcr_c = result.step == Step::Exact;
+    c.set32(1, 0x3d800000);
+    c.set32(4, result.last_sample);
+    c.fpr[0] = result.value;
+    c.fpr[1] = 0.0625f;
+    if (result.step == Step::Exact) {
+        c.set32(2, a.sequence(0));
+        c.set32(3, 0xff);
+        return;
+    }
+    const bool change = result.step == Step::SequenceChange;
+    c.set32(2, change ? uint8_t(a.sequence(1)) : result.step == Step::Wrap);
+    c.set32(3, change ? uint8_t(a.sequence(0)) : uint8_t(a.key(0)));
+    c.fpr[2] = a.elapsed();
+    if (result.step == Step::Blend) {
+        c.fpr[1] = a.elapsed();
+        c.fpr[2] = 0.0625f;
+    }
+}
+
 inline void install() {
+    register_update_copies([](const ImageTable& t) -> uint32_t {
+        return t.g.anim_slot_roots ? t.f.moby_sound_update + 0xe0 : 0;
+    }, time, "moby_anim_time", rc::Ret::Float);
     register_update_copies([](const ImageTable& t) -> uint32_t {
         return t.f.fog_region_at ? t.f.fog_region_at + 0xd58 : 0;
     }, select_animation, "moby_set_anim");
