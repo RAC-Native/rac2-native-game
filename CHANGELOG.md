@@ -4,6 +4,18 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
+## 0.2.3
+
+A fix for the freeze in Joba's arena.
+
+- **Joba's arena no longer freezes** (#118, and very likely #132). With the American disc, one of the announcer's remarks, on a streak
+  of kills, is not on the disc in the form the game can play. The game asked for it again without end: the sound effects and the voices
+  went, and the game stopped or stayed on a black screen after the last round. That remark is now half a second of silence and
+  the game goes on, as on the PS2.
+- **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
+  developer, every message after it stayed silent.
+- Nothing else changes: the same game. The engine is v0.1.35, which is v0.1.30 with this fix. Your saves and settings are kept.
+
 ## 0.2.2
 
 A build fix for recent compilers.
