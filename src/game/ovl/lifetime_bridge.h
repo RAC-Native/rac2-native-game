@@ -2,6 +2,7 @@
 #include "animation_bridge.h"
 #include "translated_calls.h"
 #include <rac/moby/init.h>
+#include <rac/moby/spawn.h>
 #include "update.h"
 #include <game/image_table.h>
 #include <rac/moby/layout.h>
@@ -105,7 +106,58 @@ inline void init(rc::Ctx& c) {
     }
 }
 
+// L1 305ee8. The reservation count is 0xdc before the list pointer
+// and the array of fixed-size blocks is four words after it.
+inline rac2::moby::SpawnPool pool(const ImageTable& t) {
+    const auto list = t.g.moby_list;
+    return {{list + 4, t.g.anim_sound_frame}, list + 8, list - 0xdc, list + 16};
+}
+
+struct SpawnCalls {
+    TranslatedCalls& calls;
+    const ImageTable& t;
+    void init(Object m, uint32_t kind) {
+        auto& c = calls.cpu;
+        c.set32(16, m.address());
+        c.set32(2, 0);
+        c.set32(3, rac2::moby::reuse_frame(m));
+        c.set32(7, 0xff);
+        calls.call(t.f.moby_retire - 0x270, 0x70, {m.address(), kind});
+    }
+    void clear(uint32_t p, uint32_t size) {
+        InitCalls{calls}.clear(p, size);
+        auto& c = calls.cpu;
+        c.set32(3, p);
+        c.set32(4, p + size);
+        c.set32(5, 0);
+        c.set32(6, 0);
+    }
+    void exhausted() {
+        const auto slots = pool(t);
+        const auto end = ee_read<uint32_t>(slots.end);
+        if (ee_read<uint32_t>(slots.slots.first_dynamic) < end)
+            calls.cpu.set32(7, 0xff);
+        calls.call(t.f.debug_printf, 0xe4, {t.g.moby_overflow - 0x80, ee_read<uint32_t>(slots.slots.frame)});
+    }
+};
+
+inline void spawn(rc::Ctx& c) {
+    const auto& t = image_row("moby_spawn");
+    TranslatedCalls calls(c, t.f.moby_retire - 0x368);
+    TranslatedCalls::Frame frame(calls, 16, 0, 1);
+    SpawnCalls hooks{calls, t};
+    const auto slots = pool(t);
+    const auto count = ee_read<uint32_t>(slots.available);
+    c.gpr[6].lo = c.gpr[4].lo;
+    const uint32_t result = rac2::moby::moby_spawn<rac2::moby::Rac2>(c.r32(4), 0, slots, hooks);
+    if (result && count) c.set32(1, (slots.available + 0x8000) & 0xffff0000u);
+    c.gpr[16].lo = ee_read<uint64_t>(calls.sp);
+    c.set32(2, result);
+}
+
 inline void install() {
+    register_update_copies([](const ImageTable& t) { return t.g.anim_slot_roots ? t.f.moby_retire - 0x368 : 0; }, spawn, "moby_spawn",
+                           rc::Ret::Int);
     register_update_copies([](const ImageTable& t) { return t.g.anim_slot_roots ? t.f.moby_retire - 0x270 : 0; }, init, "moby_init");
     register_update_copies([](const ImageTable& t) { return t.g.anim_slot_roots ? t.f.moby_retire : 0; }, retire, "moby_retire");
 }

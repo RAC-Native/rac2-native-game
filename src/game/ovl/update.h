@@ -42,7 +42,7 @@ void moby_chain_points_pose(rc::Ctx& c);
 void update_pose_register();
 
 // a port registered over every level's copy (the table's address, 0 where the image has none) unless RAC2_GENERATED names it
-void register_update_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name);
+void register_update_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name, rc::Ret ret = rc::Ret::None);
 // all of them (ports.cpp)
 void update_register();
 
