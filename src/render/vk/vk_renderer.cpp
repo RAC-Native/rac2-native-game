@@ -212,9 +212,9 @@ private:
     std::vector<VkSemaphore> render_finished_;
     bool swapchain_dirty_ = false;
     // VK_KHR_present_id and VK_KHR_present_wait (null: the device has not both): the last present's id, and the last one of the
-    // swapchains before this one, which are not waited for
+    // swapchains before this one, which are not waited for; the one whose wait ran out (0: none)
     PFN_vkWaitForPresentKHR wait_for_present_ = nullptr;
-    std::uint64_t present_id_ = 0, present_id_before_ = 0;
+    std::uint64_t present_id_ = 0, present_id_before_ = 0, present_stalled_ = 0;
     PresentTimes present_times_;
     double timed_input_ = 0.0;  // (time_shown, for the next present; 0: not timed)
 
@@ -754,6 +754,7 @@ bool VulkanRenderer::create_swapchain() {
     extent_ = extent;
     min_image_count_ = count;
     present_id_before_ = present_id_;
+    present_stalled_ = 0;
 
     std::uint32_t n = 0;
     vkGetSwapchainImagesKHR(device_, swapchain_, &n, nullptr);
@@ -875,10 +876,22 @@ void VulkanRenderer::wait_frame(int max_queued) {
     // (as many as the swapchain's images or more: the acquire's own wait is the limit)
     if (wait_for_present_ != nullptr && swapchain_ != VK_NULL_HANDLE && !swapchain_dirty_ && max_queued > 0 &&
         static_cast<std::size_t>(max_queued) < images_.size() && present_id_ >= present_id_before_ + static_cast<std::uint64_t>(max_queued)) {
+        // Mesa on X11 (its 25.2.8 and 26.2.4) says VK_ERROR_DEVICE_LOST when the time runs out, not VK_TIMEOUT: a timeout here. A device
+        // that is lost says so at the next fence, submit or present
+        const auto wait = [this](std::uint64_t present, std::uint64_t ns) {
+            const VkResult r = wait_for_present_(device_, swapchain_, present, ns);
+            return r == VK_ERROR_DEVICE_LOST ? VK_TIMEOUT : r;
+        };
+        // (a wait that ran out: none until that present is shown)
+        if (present_stalled_ != 0 && wait(present_stalled_, 0) == VK_TIMEOUT) {
+            acquire();
+            return;
+        }
         const std::uint64_t id = present_id_ + 1 - static_cast<std::uint64_t>(max_queued);
         rac::stall::Wait sw("a present to be shown (vkWaitForPresentKHR)", id);
         // (at most 100 ms: a window nobody sees may show none)
-        const VkResult r = wait_for_present_(device_, swapchain_, id, 100'000'000);
+        const VkResult r = wait(id, 100'000'000);
+        present_stalled_ = r == VK_TIMEOUT ? id : 0;
         if (r == VK_ERROR_OUT_OF_DATE_KHR) swapchain_dirty_ = true;
         else if (r != VK_TIMEOUT && r != VK_SUBOPTIMAL_KHR) failure_.note(r, "vkWaitForPresentKHR");
     }
