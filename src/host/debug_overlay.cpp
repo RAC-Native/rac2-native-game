@@ -15,7 +15,9 @@ DebugOverlay::DebugOverlay(SDL_Window* window, render::Renderer& renderer) : ren
     io.IniFilename = nullptr;  // no imgui.ini written into the working directory
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
-    const bool platform = renderer_.api() == render::Api::Metal ? ImGui_ImplSDL3_InitForMetal(window) : ImGui_ImplSDL3_InitForVulkan(window);
+    const bool platform = renderer_.api() == render::Api::Metal   ? ImGui_ImplSDL3_InitForMetal(window)
+                          : renderer_.api() == render::Api::D3D12 ? ImGui_ImplSDL3_InitForD3D(window)
+                                                                  : ImGui_ImplSDL3_InitForVulkan(window);
     if (!platform) return;
     if (!renderer_.imgui_init()) {
         ImGui_ImplSDL3_Shutdown();
@@ -84,11 +86,11 @@ void DebugOverlay::build_frame() {
                 settings_->fit = ft;
                 if (on_change_) on_change_();
             }
-            static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "Fit Screen"};
-            const int hd = std::clamp(settings_->hud, 0, 3);
+            static const char* const kHuds[] = {"4:3 (the original)", "16:9", "21:9", "32:9", "Fit Screen"};
+            const int hd = std::clamp(settings_->hud, 0, 4);
             ImGui::SetNextItemWidth(200.0f);
             if (ImGui::BeginCombo("HUD", kHuds[hd])) {
-                for (int k = 0; k < 4; ++k) {
+                for (int k = 0; k < 5; ++k) {
                     // (the values this picture shows as Fit Screen's left out, but the one chosen)
                     if (k != hd && aspect_ != nullptr && !Settings::hud_supported(k, *aspect_)) continue;
                     if (ImGui::Selectable(kHuds[k], k == hd) && k != hd) {

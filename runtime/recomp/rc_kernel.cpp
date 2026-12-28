@@ -2,6 +2,7 @@
 // (ps2sdk's kernel.h: ee_thread_t, ee_sema_t, the syscall numbers).
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_hw.h>
+#include <runtime/recomp/rc_stop.h>
 
 #include <platform/platform.h>
 #include <rac/profiler/stall_dump.h>
@@ -154,8 +155,7 @@ void start_thread(Thread* t, uint32_t arg) {
     if (t->fiber != nullptr) platform::fiber_destroy(t->fiber);
     t->fiber = platform::fiber_create(kFiberStack, thread_entry, t);
     if (t->fiber == nullptr) {
-        std::fprintf(stderr, "[kernel] no host stack for thread %d\n", t->id);
-        std::abort();
+        stop("[kernel] no host stack for thread %d", t->id);
     }
     t->ctx = Ctx{};
     t->ctx.set32(4, static_cast<int32_t>(arg));

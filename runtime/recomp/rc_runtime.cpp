@@ -1,11 +1,15 @@
 // The run-time side of the recompiled code: see rc_runtime.h.
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_stop.h>
 #include <runtime/vu/vu0.h>
 #include <platform/platform.h>
 
+#include <rac/crash/crash.h>
+
 #include <algorithm>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,6 +18,17 @@
 #include <vector>
 
 namespace rac2::rc {
+
+void stop(const char* fmt, ...) {
+    char why[256];
+    va_list a;
+    va_start(a, fmt);
+    std::vsnprintf(why, sizeof why, fmt, a);
+    va_end(a);
+    std::fprintf(stderr, "%s\n", why);
+    ::rac::crash::reason(why);
+    std::abort();
+}
 
 Hw g_hw;
 
@@ -38,11 +53,7 @@ bool is_hw(uint32_t phys) { return phys >= 0x10000000u && phys < 0x12010000u; }
 
 void unmapped(const char* what, uint32_t a) {
     static const bool stop = std::getenv("RAC2_STOP_UNMAPPED") != nullptr;  // (debugging: a backtrace at the first)
-    if (stop) {
-        std::fprintf(stderr, "[rc] %s of unmapped %08x\n", what, a);
-        platform::print_backtrace(24);
-        std::abort();
-    }
+    if (stop) rc::stop("[rc] %s of unmapped %08x", what, a);
     static int n = 0;
     if (n++ < 32) std::fprintf(stderr, "[rc] %s of unmapped %08x\n", what, a);
 }
@@ -302,10 +313,8 @@ Fn lookup(uint32_t addr) {
             if (Fn f = r.table[(addr - kCodeLo) / 4]) return f;
         }
     }
-    std::fprintf(stderr, "[rc] no function at %08x (overlay %s): add it to tools/recomp/seeds\n", addr,
-                 r.overlay ? r.overlay->name : "none");
-    platform::print_backtrace(24);  // (the generated functions on the way: their names hold their addresses)
-    std::abort();
+    // (the report's call stack: the generated functions on the way, whose names hold their addresses)
+    stop("[rc] no function at %08x (overlay %s): add it to tools/recomp/seeds", addr, r.overlay ? r.overlay->name : "none");
 }
 
 // --- services ---------------------------------------------------------------------------------------------------
@@ -317,8 +326,7 @@ void brk(Ctx& c, uint32_t pc, uint32_t code) {
 }
 
 void bad(Ctx& c, uint32_t pc, uint32_t insn, const char* why) {
-    std::fprintf(stderr, "[rc] %s at %08x (%08x), ra %08x\n", why, pc, insn, static_cast<uint32_t>(c.gpr[31].lo));
-    std::abort();
+    stop("[rc] %s at %08x (%08x), ra %08x", why, pc, insn, static_cast<uint32_t>(c.gpr[31].lo));
 }
 
 uint64_t clock_ns() {

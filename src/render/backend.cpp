@@ -5,6 +5,9 @@
 #if RAC2_HAVE_VULKAN
 #include "render/vk/vk_renderer.h"
 #endif
+#if RAC2_HAVE_D3D12
+#include "render/d3d12/d3d12_renderer.h"
+#endif
 #ifdef __APPLE__
 #include "render/metal/metal_renderer.h"
 #endif
@@ -45,14 +48,23 @@ Api default_api() {
 #endif
 }
 
-Api choose_api() {
+Api choose_api(bool want_d3d12) {
+#if RAC2_HAVE_D3D12
+    const Api chosen = want_d3d12 ? Api::D3D12 : default_api();
+#else
+    const Api chosen = default_api();
+    (void)want_d3d12;  // (a settings.ini from a build that has it)
+#endif
     const char* v = std::getenv("RAC2_RENDERER");
-    if (v == nullptr || *v == 0) return default_api();
+    if (v == nullptr || *v == 0) return chosen;
     // (RAC2_RENDERER=mrp / replica choose the frame, not the API: the GS's MRP frame or its replica, docs/mrp-frame.md --
-    // drawn by this build's API)
-    if (std::strcmp(v, "mrp") == 0 || std::strcmp(v, "replica") == 0) return default_api();
+    // drawn by the chosen API)
+    if (std::strcmp(v, "mrp") == 0 || std::strcmp(v, "replica") == 0) return chosen;
 #if RAC2_HAVE_VULKAN
     if (std::strcmp(v, "vulkan") == 0) return Api::Vulkan;
+#endif
+#if RAC2_HAVE_D3D12
+    if (std::strcmp(v, "d3d12") == 0 || std::strcmp(v, "dx12") == 0) return Api::D3D12;
 #endif
 #ifdef __APPLE__
     if (std::strcmp(v, "metal") == 0) return Api::Metal;
@@ -61,15 +73,19 @@ Api choose_api() {
 #if defined(__APPLE__)
                  "metal",
 #else
+#if RAC2_HAVE_D3D12
+                 "vulkan, d3d12",
+#else
                  "vulkan",
 #endif
-                 api_name(default_api()));
-    return default_api();
+#endif
+                 api_name(chosen));
+    return chosen;
 }
 
-const char* api_name(Api api) { return api == Api::Metal ? "Metal" : "Vulkan"; }
+const char* api_name(Api api) { return api == Api::Metal ? "Metal" : api == Api::D3D12 ? "Direct3D 12" : "Vulkan"; }
 
-SDL_WindowFlags window_flags(Api api) { return api == Api::Metal ? SDL_WINDOW_METAL : SDL_WINDOW_VULKAN; }
+SDL_WindowFlags window_flags(Api api) { return api == Api::Metal ? SDL_WINDOW_METAL : api == Api::D3D12 ? 0 : SDL_WINDOW_VULKAN; }
 
 std::unique_ptr<Renderer> create_renderer(Api api, SDL_Window* window, std::string& error) {
 #ifdef __APPLE__
@@ -77,6 +93,9 @@ std::unique_ptr<Renderer> create_renderer(Api api, SDL_Window* window, std::stri
 #endif
 #if RAC2_HAVE_VULKAN
     if (api == Api::Vulkan) return create_vulkan_renderer(window, error);
+#endif
+#if RAC2_HAVE_D3D12
+    if (api == Api::D3D12) return create_d3d12_renderer(window, error);
 #endif
     (void)api;
     (void)window;

@@ -71,6 +71,7 @@ public:
     void imgui_new_frame() override;
 
     std::string_view device_name() const override { return device_name_; }
+    std::string driver_text() const override;
     Api api() const override { return Api::Metal; }
     id<MTLDevice> device() const { return device_; }
     id<MTLCommandQueue> queue() const { return queue_; }
@@ -207,14 +208,17 @@ id<MTLRenderPipelineState> MetalRenderer::make_pipeline(const char* vert, const 
     return p;
 }
 
+std::string MetalRenderer::driver_text() const {
+    NSOperatingSystemVersion os = [NSProcessInfo processInfo].operatingSystemVersion;
+    return "Metal (macOS " + std::to_string(os.majorVersion) + "." + std::to_string(os.minorVersion) + (device_.hasUnifiedMemory ? ", unified memory)" : ")");
+}
+
 // (the window's thread, when the profiler samples its resources)
 void MetalRenderer::gpu_info(prof::Resources* r, void* self) {
     auto* m = static_cast<MetalRenderer*>(self);
     if (r->gpu_name.empty()) {
         r->gpu_name = m->device_name_;
-        NSOperatingSystemVersion os = [NSProcessInfo processInfo].operatingSystemVersion;
-        r->gpu_driver = "Metal (macOS " + std::to_string(os.majorVersion) + "." + std::to_string(os.minorVersion) +
-                        (m->device_.hasUnifiedMemory ? ", unified memory)" : ")");
+        r->gpu_driver = m->driver_text();
     }
     r->mtl_mem = true;
     r->mtl_allocated = m->device_.currentAllocatedSize;

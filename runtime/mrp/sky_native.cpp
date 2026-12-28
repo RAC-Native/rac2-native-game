@@ -16,6 +16,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <utility>
 
 namespace rac2::mrp {
 
@@ -68,10 +69,25 @@ const Note* sky_scan(uint32_t addr, uint32_t& lo, uint32_t& hi, bool& covered) {
 // the level's sky.mrps, checked against the sky in memory at `sky` (its shells' clusters: the vertex and triangle counts and the
 // vertices' bytes): null when it is not that sky
 std::shared_ptr<const SkyAsset> load(int level, uint32_t sky) {
-    static std::map<std::pair<int, uint32_t>, std::shared_ptr<const SkyAsset>> cache;  // (the game's thread only)
+    // (the game's thread only) by level and place: the asset, null when it is not that sky (kept: the check is made once). The assets
+    // of the last two skies held -- the level's, the one before --, an older one's let go and read again if its level comes back (a
+    // frame still drawn with it holds its own)
+    struct Kept {
+        std::shared_ptr<const SkyAsset> a;
+        bool same = false;  // (checked against the memory once)
+        uint64_t used = 0;
+    };
+    static std::map<std::pair<int, uint32_t>, Kept> cache;
+    static uint64_t uses = 0;
     const auto key = std::make_pair(level, sky);
-    if (auto it = cache.find(key); it != cache.end()) return it->second;
-    std::shared_ptr<const SkyAsset>& out = cache[key];
+    const auto [it, fresh] = cache.try_emplace(key);
+    Kept& kept = it->second;
+    if (!fresh && (kept.a != nullptr || !kept.same)) {
+        kept.used = ++uses;
+        return kept.a;
+    }
+    const bool again = std::exchange(kept.same, false);  // (let go before: its check made then)
+    std::shared_ptr<const SkyAsset>& out = kept.a;
     const std::filesystem::path dir = assets_dir();
     if (dir.empty() || level < 0) return out;
     auto a = std::make_shared<SkyAsset>();
@@ -100,7 +116,7 @@ std::shared_ptr<const SkyAsset> load(int level, uint32_t sky) {
                     same = same && ee_read<int16_t>(data + vo + 8 * static_cast<uint32_t>(v) + 2 * static_cast<uint32_t>(k)) == ac.verts[v][static_cast<size_t>(k)];
         }
     }
-    if (!same) {
+    if (!same && !again) {
         std::fprintf(stderr, "[mrp-sky] level %d: sky.mrps is not the sky in memory at %08x (the replica draws the sky)\n", level, sky);
         return out;
     }
@@ -120,6 +136,16 @@ std::shared_ptr<const SkyAsset> load(int level, uint32_t sky) {
     std::fprintf(stderr, "[mrp-sky] level %d: the sky from sky.mrps (%zu shells, %zu triangles, %zu textures)\n", level, a->sky.shells.size(), tris,
                  a->tex.size());
     out = std::move(a);
+    kept.same = true;
+    kept.used = ++uses;
+    size_t held = 0;
+    Kept* oldest = nullptr;
+    for (auto& [k, v] : cache)
+        if (v.a != nullptr) {
+            ++held;
+            if (oldest == nullptr || v.used < oldest->used) oldest = &v;
+        }
+    if (held > 2) oldest->a = nullptr;
     return out;
 }
 

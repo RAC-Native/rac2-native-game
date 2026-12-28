@@ -32,12 +32,15 @@ public:
     // (host thread, once a frame) The player's changes applied to the settings: true when one changed (the caller
     // applies and saves them). The settings as they are now, and the displays' names (the Monitor row's values), go to
     // the game's thread.
-    bool sync(std::vector<std::string> monitors);
+    bool sync(std::vector<std::string> monitors, float picture_aspect = 0.0f);
 
     // (host thread, once, after the renderer's start) the GPU row's values: Automatic, then the devices that can run the renderer
     // (render::gpu_devices()), and the saved choice placed among them. The row's value at the start is kept: another one
     // shows "GPU (next start)", as it applies from the next start only.
     void set_gpus(const std::vector<render::GpuDevice>& devices);
+    // (the same) the graphics API that draws (Settings::graphics_api's values): the Renderer row names it when it is not the chosen
+    // one ("DirectX 12 (Vulkan)": it could not start)
+    void set_running_api(int api);
 
     // a GPU row's value: its text, and the device's full name and UUID (empty: Automatic)
     struct GpuValue {
@@ -47,8 +50,10 @@ public:
     struct Lists {
         std::vector<std::string> monitors;
         std::vector<GpuValue> gpus{GpuValue{"Automatic", {}, {}}};
+        float aspect = 0.0f;  // (the picture's shape, sync's: the HUD row offers the widths narrower than it; 0: all)
         int gpu_start = 0;  // (the GPU row's value when the game started)
         int video_driver_start = 0;  // (the Video Driver row's)
+        int api_start = 0, api_running = 0;  // (the Renderer row's, and the API that draws)
     };
 
 private:

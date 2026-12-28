@@ -7,6 +7,10 @@
 // (rc::pad_set_game_hook), or at once while the game is held (the Game tab's Pause).
 #include "dev_game.h"
 
+#include "game/camera/cameras.h"
+#include "game/hero/fireboots.h"
+#include "game/hero/laser_mines.h"
+#include "game/image_table.h"
 #include "host/game.h"
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_pad.h>
@@ -136,6 +140,8 @@ const ItemInfo* item_info(int id) {
 // nanotech (what a hit takes from: level 0's 0x2a4fb4; at 0, 0x360d30 the death)
 constexpr std::uint32_t kPlayer = 0x189e20;
 constexpr std::uint32_t kPos = kPlayer + 0x80, kRot = kPlayer + 0x90;
+// where he turns to by himself: a direction, its heading, the turn's speed (game/control_style.cpp's TURN_*)
+constexpr std::uint32_t kTurnForward = kPlayer + 0x190, kTurnYaw = kPlayer + 0x1a0, kTurnSpeed = kPlayer + 0x1a4;
 constexpr std::uint32_t kPosRing = kPlayer + 0x1d90;
 constexpr std::uint32_t kHeroMoby = kPlayer + 0x2290;
 constexpr std::uint32_t kHealth = kPlayer + 0x24cc;
@@ -207,10 +213,26 @@ struct Holds {  // (set by the window, read on the game's thread)
     std::atomic<int> bolt_mult{1};  // the bolts picked up multiplied
 } g_holds;
 
+// Moving him by hand (fly_move.h): asked by the host's thread, done on the game's
+struct Fly {
+    std::atomic<bool> on{false};
+    std::atomic<bool> playing{false};  // he is in gameplay, held by it
+    std::atomic<bool> taken{false};    // his place is the one kept here (false: read again, after a teleport too)
+    std::atomic<float> right{0.0f}, forward{0.0f}, up{0.0f};
+    std::atomic<bool> fast{false};
+    std::atomic<float> speed{fly::kSpeed};  // metres a second (the Player tab's)
+} g_fly;
+void fly_set(bool on) {
+    g_fly.taken = false;
+    g_fly.playing = on;
+    g_fly.on = on;
+}
+
 // (testing) RAC2_DEVTOOLS_SCRIPT="<vsync>:<command>,...": the tabs' actions at those vsyncs, each said on stderr: `warp <level>`,
-// `bolts <n>`, `god <0|1>`, `health <n>`, `up <metres>` (a teleport that high above the hero), `boosts` (all ten),
+// `bolts <n>`, `fireboots <0|1>`, `mines <0|1>` (the options), `god <0|1>`, `health <n>`, `up <metres>` (a teleport that high above the hero), `boosts` (all ten),
 // `hide <0..4>` (the layers: none, the ties, the shrubs, the mobys, the tfrags), `tab <n>` (the window on its n-th tab), `say` (the level, the hero's position,
 // nanotech, bolts), `mobys <metres>` (the live mobys that near the hero: class, position, distance), `goto <x> <y> <z>` (a teleport there),
+// `fly <0|1>` (moved by hand), `flygo <right> <forward> <up>` (what the stick and the buttons ask for, until the next one),
 // `near <class> <metres>` (a teleport that far short of the nearest live moby of that class, facing it), `pokeh <address> <value>` /
 // `pokew <address> <value>` (a halfword / a word of EE memory written; 0x.. for hex)
 struct ScriptStep {
@@ -275,6 +297,8 @@ void run_script(std::uint64_t vs) {
         if (st.cmd == "warp" && l >= 0) warp(static_cast<int>(st.arg));
         else if (st.cmd == "bolts") wr<std::int32_t>(kBolts, static_cast<std::int32_t>(st.arg));
         else if (st.cmd == "god") g_holds.god = st.arg != 0.0;
+        else if (st.cmd == "fly") fly_set(st.arg != 0.0);
+        else if (st.cmd == "flygo") g_fly.right = static_cast<float>(st.arg), g_fly.forward = static_cast<float>(st.arg2), g_fly.up = static_cast<float>(st.arg3);
         else if (st.cmd == "tab") g_script_tab = static_cast<int>(st.arg);
         else if (st.cmd == "health") wr<std::int32_t>(kHealth, static_cast<std::int32_t>(st.arg));
         else if (st.cmd == "unlock") unlock_everything();
@@ -282,6 +306,8 @@ void run_script(std::uint64_t vs) {
         else if (st.cmd == "pokew") wr<std::int32_t>(static_cast<std::uint32_t>(st.arg), static_cast<std::int32_t>(st.arg2));
         else if (st.cmd == "variant") wr<std::uint8_t>(kVariant + static_cast<std::uint32_t>(st.arg), static_cast<std::uint8_t>(st.arg2));
         else if (st.cmd == "ammo") wr<std::int32_t>(kAmmo + 4u * static_cast<std::uint32_t>(st.arg), static_cast<std::int32_t>(st.arg2));
+        else if (st.cmd == "fireboots") rac2::game::fireboots_set(st.arg != 0.0);
+        else if (st.cmd == "mines") rac2::game::laser_mines_set(st.arg != 0.0);
         else if (st.cmd == "infammo") g_holds.ammo = st.arg != 0.0;
         else if (st.cmd == "mult") g_holds.bolt_mult = std::max(1, static_cast<int>(st.arg));
         else if (st.cmd == "boosts") for (int b = 0; b < kBoostCount; ++b) wr<std::uint8_t>(kBoosts + static_cast<std::uint32_t>(b), 1);
@@ -355,6 +381,57 @@ void watch_memory(std::uint64_t vs) {
     }
 }
 
+void teleport_now(const Vec3& to, bool turn, float yaw);
+// Once a frame, at the game's pad poll (before his update): him moved by what is asked for and put there, still, so that the
+// frame's own fall and walls never add up. The time is the game's vsyncs (its speed is his).
+void fly_frame(std::uint64_t vs) {
+    static fly::Place at;
+    static std::uint64_t last = 0;
+    static int level = -1;
+    if (!g_fly.on) return;
+    const int l = loaded_level();
+    const bool was = g_fly.taken;
+    if (rd<std::uint32_t>(kHeroMoby) == 0 || rd<std::int32_t>(kHealth) <= 0 || (was && l != level)) {  // (no hero, dead, another level)
+        fly_set(false);
+        return;
+    }
+    const rac2::game::ImageTable* t = rac2::game::image_table();
+    if (t != nullptr && rd<std::int32_t>(t->g.game_mode) != 0) {  // a scene, a menu: the game's, and he is taken again where it leaves him
+        g_fly.playing = false;
+        g_fly.taken = false;
+        return;
+    }
+    if (!was) {
+        const Vec3 p = rv(kPos);
+        at = {p.x, p.y, p.z, rd<float>(kRot + 8)};
+        last = vs;
+        level = l;
+    }
+    const float seconds = static_cast<float>(vs - last) / 60.0f;
+    last = vs;
+    Vec3 camera{at.x, at.y, at.z};
+    if (const std::uint32_t cam = t != nullptr ? static_cast<std::uint32_t>(rac2::game::camera_view().active) : 0u; cam != 0)
+        camera = rv(rac2::game::camera_at(cam).position.ee_addr());
+    fly::step(at, {g_fly.right, g_fly.forward, g_fly.up, g_fly.fast}, camera.x, camera.y, g_fly.speed, seconds);
+    teleport_now({at.x, at.y, at.z}, true, at.yaw);
+    wv(kTurnForward, {std::cos(at.yaw), std::sin(at.yaw), 0.0f});
+    wr<float>(kTurnYaw, at.yaw);
+    wr<float>(kTurnSpeed, 0.0f);
+    g_fly.taken = true;
+    g_fly.playing = true;
+}
+
+// Each time it goes on or off, where he is: a place to come back to (the script's `goto`, the Player tab)
+void fly_say() {
+    static bool was = false;
+    const bool on = g_fly.on;
+    if (on == was) return;
+    was = on;
+    const Vec3 p = rv(kPos);
+    std::fprintf(stderr, "[devtools] move Ratchet %s: level %d, position %.3f %.3f %.3f, facing %.4f\n", on ? "on" : "off", rd<std::int32_t>(kCurrentLevel),
+                 static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z), static_cast<double>(rd<float>(kRot + 8)));
+}
+
 void game_hook(rc::Ctx& c) {
     static std::uint64_t last = ~0ull;
     const std::uint64_t vs = rc::kernel_vsyncs();
@@ -369,7 +446,13 @@ void game_hook(rc::Ctx& c) {
         jobs.swap(g_jobs);
     }
     for (auto& j : jobs) j(c);
-    if (loaded_level() < 0) return;
+    if (loaded_level() < 0) {
+        if (g_fly.on) fly_set(false);
+        fly_say();
+        return;
+    }
+    fly_frame(vs);
+    fly_say();
     if (g_holds.bolts) wr<std::int32_t>(kBolts, g_holds.bolts_value);
     if (g_holds.god && rd<std::int32_t>(kHealth) > 0) wr<std::int32_t>(kHealth, rd<std::int32_t>(kHealthMax));  // (not once dead)
     // the bolts picked up since the last frame (what they grew by: a purchase lowers them) multiplied
@@ -441,7 +524,10 @@ void hero_teleport(const Vec3& p, const float* yaw) {
     const Vec3 to = p;
     const bool turn = yaw != nullptr;
     const float y = turn ? *yaw : 0.0f;
-    poke([to, turn, y] { teleport_now(to, turn, y); });
+    poke([to, turn, y] {
+        teleport_now(to, turn, y);
+        g_fly.taken = false;  // (moved by hand: on from there)
+    });
 }
 
 struct SavedPos {
@@ -476,6 +562,14 @@ void positions_load() {
 }  // namespace
 
 void game_tools_install() { rc::pad_set_game_hook(&game_hook); }
+void fly_toggle() { fly_set(!g_fly.on); }
+void fly_ask(const fly::Ask& a) {
+    g_fly.right = a.right;
+    g_fly.forward = a.forward;
+    g_fly.up = a.up;
+    g_fly.fast = a.fast;
+}
+bool fly_has_pad() { return g_fly.on && g_fly.playing; }
 int script_tab_take() { return g_script_tab.exchange(-1); }
 
 // --- Levels ---
@@ -581,6 +675,15 @@ void tab_player(host::GameThread* game) {
     }
 
     ImGui::SeparatorText("Position");
+    bool flying = g_fly.on;
+    if (ImGui::Checkbox("Move Ratchet (F6 / L3)", &flying)) fly_set(flying);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(160.0f);
+    float speed = g_fly.speed;
+    if (ImGui::SliderFloat("Move speed", &speed, 1.0f, 60.0f, "%.0f", ImGuiSliderFlags_Logarithmic)) g_fly.speed = speed;
+    if (flying)
+        ImGui::TextDisabled("WASD / left stick move (from the camera), E Q / R1 L1 up / down, Shift / R2 faster; off: he falls.\n"
+                            "While this window has the pad (the Game tab), only the keyboard moves him.");
     const Vec3 p = hero_position();
     const std::uint32_t hm = rd<std::uint32_t>(kHeroMoby);
     ImGui::Text("The hero's moby %08x   velocity %.3f %.3f %.3f", hm, static_cast<double>(rd<float>(kPlayer + 0xf0)),

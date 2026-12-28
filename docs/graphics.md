@@ -1,7 +1,7 @@
 # Options > Display and Options > Graphics
 
 How the pages look and are grouped: [controls.md](controls.md#the-options-pages). Vibration is under Controls > Feedback, Game Speed
-under **Gameplay** (below: "Advanced", the page's name with `RAC2_PAUSE_SECTIONS=0`) with Skip Cutscenes, Fades, Buy All Ammo and
+under **Gameplay** (below: "Advanced", the page's name with `RAC2_PAUSE_SECTIONS=0`) with Skip Cutscenes, Intro Movies, Fades, Buy All Ammo and
 Quick Select Rings. Graphics shows its other rows only when Enhanced. Exit to Desktop comes after the game's own entries and
 asks for confirmation.
 
@@ -9,7 +9,10 @@ See [Controls](controls.md) and [Languages](languages.md) for controller and lan
 Gameplay includes Skip Cutscenes. Original, the game's rule: Start ends a scene or a movie on the first planet, Aranos, and before it; on
 the later ones only when one of two words of the game's allows it (0x1a7a08's high half, 0x1a7478); Always, Start ends it
 everywhere. The skip is the game's own, `tools/recomp/fixes.py` `_skip_scenes`: the generated code is to be made again. Kept
-in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Fades: Original, the game's fades to black, 4 to 16
+in settings.ini as `skip_cutscenes`; RAC2_SKIP_CUTSCENES=1 for rac2-boot. Intro Movies: Original, or Skip, the front end's movies that no press of a button asked for (the
+logos and the intro at the start, the ones the title runs when nobody plays) end before their first picture, as START ends one; a
+movie after a press since the front end loaded, New Game's, and the levels' always play (`runtime/recomp/rc_intro.h`; `skip_intro` in
+settings.ini, RAC2_SKIP_INTRO=1 for rac2-boot, which needs RAC2_MOVIES=1 to have movies at all). Fades: Original, the game's fades to black, 4 to 16
 frames with the game held; Fast, the same without those frames (`_fades` in the same file, `fades` in settings.ini,
 RAC2_FAST_FADES=1 for rac2-boot; rac1-native has the same choice, with Fast as its default). Buy All Ammo: Off, or On, an All Ammo entry in the vendor's list,
 the one it opens on: its price is all the ammo the listed weapons lack, and one press of Cross buys it, or as much as the bolts pay
@@ -19,7 +22,20 @@ RAC2_VENDOR_BUY_ALL=1 for rac2-boot, RAC2_VENDOR_TRACE=1 says what it buys). Qui
 RAC2_RINGS_TRACE=1 says what turns). With the ring open L1 or L2 shows the one before and R1 or R2 the next, and the game never
 sees those presses; on the pause menu's Quick Select page L2 / R2 turn the ring edited (L1 / R1 stay the game's); the next and
 previous weapon step through the ring last shown; a new item goes to ring 2, then 3, when ring 1 is full. Ring 1 stays the
-game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Quick Select pause uses the original
+game's own, so a save is the game's; rings 2 and 3 are in `<saves>/<folder>-save<N>.rings` beside it. Tap Triangle: Off, 2 or 3
+(rac1-native's): a press of Triangle under 9 vsyncs takes the item used before, among the last two or three in hand; a hold, or a
+place chosen, is the quick select's as always. With Quick Select pause on, the game waits four of its frames before it opens the
+ring, and a press let go before (hooked by `_ring_wait`) is a tap without one; otherwise the ring shows for those few
+frames. A press the game does not take for the quick select (a vendor's) takes nothing (`src/game/hero/weapon_step.cpp` on the engine's
+`rac/control/quick_tap.h`; `quick_tap` 0, 1, 2 in settings.ini, RAC2_QUICK_TAP=2 or 3 for rac2-boot, RAC2_WEAPON_TRACE=1 says what it
+takes). Fireboots (off): boots the
+game was finished without, worn over his own pair (`src/game/hero/fireboots.cpp`; `fireboots` in settings.ini, RAC2_FIREBOOTS=1 for
+rac2-boot). While the fire button is held they leave a trail of flames; a trail that closes a circle sets off a blast in its middle. They
+are not kept in the save. LaserMines (off): the weapon the game was finished without, in the Weapons and Quick Select pages' Recovered row
+(HD Menus; docs/native-menus.md) and at the quick select's first empty place until another is chosen there
+(`src/game/hero/laser_mines.cpp`; `laser_mines` in settings.ini, RAC2_LASER_MINES=1 for rac2-boot). Its textures are the disc's
+unfinished grey ones, its icon the game's question mark, its ammo full at the start of each level, and it is not kept in the save.
+Quick Select pause uses the original
 game's switch at `0x1a7bb3`. It defaults to on and can be changed under Gameplay.
 
 Display and Graphics are available from the title and pause menus. See [Menu settings](settings.md).
@@ -28,7 +44,15 @@ The headless `rac2-boot` enables them with `RAC2_GRAPHICS_PAGE=1` and uses its o
 ## Display
 
 [HD Menus](settings.md), Display, Monitor, Window Size, V-Sync, Frame Rate Cap, Render Resolution, Aspect Ratio,
-Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, Anti-aliasing, GPU and, on Linux, Video Driver.
+Fit to Screen, HUD, Field of View, Level of Detail, Texture Detail, World Renderer, Anti-aliasing, on Windows Renderer (Vulkan or DirectX 12: [DirectX 12](d3d12.md)),
+GPU and, on Linux, Video Driver.
+
+World Renderer: who draws the levels' ties, shrubs and ground. Native (the default): the shared engine's
+(`src/native/world_adapter.h`). Classic: the MRP's renderer, from the game's own chains. A change takes the next frame. A run without a
+window (`rac2-boot`) draws Classic unless `RAC2_NATIVE_WORLD=draw` says otherwise. The characters and the machines are the MRP's either way.
+
+HUD offers 4:3, 16:9, 21:9, 32:9 and Fit Screen, stepping over the widths that are not narrower than the picture: those show what
+Fit Screen shows. One chosen on a wider screen stays until it is changed.
 
 HD Menus enables the extended blue lists on the title screen and in pause. The setting is independent
 of display resolution. The panel stays within the centred 4∶3 game area for every HUD span. Wider windows
@@ -137,7 +161,7 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
   chosen. When the chosen device's `vkCreateDevice` fails, the game retries on Automatic's.
 - **`RAC2_GPU=<part of a name, or a UUID>`** forces a device for one run (any case: `RAC2_GPU=llvmpipe`, `RAC2_GPU=890m`,
   `RAC2_GPU=4070`); `RAC2_GPU=auto` forces Automatic. It wins over the row and is not saved. `rac2-boot` (headless, the
-  tests) takes it too: the first device with Vulkan 1.3 whose name or UUID holds it.
+  tests) takes it too: the first device with Vulkan 1.3 whose name or UUID holds it. Without it, a discrete GPU before an integrated one.
 - The log says what was chosen and why:
 
 ```
@@ -152,7 +176,7 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
 
 - **Graphics: Original** (the default) is the original's picture whatever the rows under it hold: they are hidden and kept,
   not reset. **Enhanced** applies them. Every addition goes through it (`Settings::graphics`, the `*_applied` values: today
-  `ao_applied`), the way rac1-native's `additions_apply` gates them.
+  `ao_applied`, `sun_shadows_applied`, `sun_rays_applied`), the way rac1-native's `additions_apply` gates them.
 - **Preset**: Low, Medium, High set the rows at once (`Settings::kPresets`); Custom is shown when the rows match none.
   Stepped from Custom it goes to Medium's neighbours.
 - Only left and right change a row: cross changes nothing (a cross pressed to enter a page flipped Graphics to Enhanced
@@ -163,11 +187,25 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
 | Ambient Occlusion (docs/mrp-ao.md) | Off | MXAO 1/2 | MXAO |
 | AO Intensity | 75 % | 75 % | 75 % |
 
-- The rows: Ambient Occlusion, AO Intensity. rac1-native's other additions (its lighting, sun shadows, sun rays, surface
-  detail, grass, ambient particles, water reflections) come here as they are ported.
+- The rows: Ambient Occlusion, AO Intensity, Dynamic Shadows and Sun Rays (docs/mrp-sun.md: Off by default, in no preset). rac1-native's
+  other additions (its lighting, surface detail, grass, ambient particles, water reflections) come here as they are ported.
 
 In settings.ini: `graphics=0|1`, the rows' own keys. A file from before the switch: Enhanced when its ambient occlusion was
 on, else Original with the rows at High.
+
+## Sound: Audio Mix and Speakers
+
+Options > Audio and Language, as rac1-native's and rac3-native's. They change only what is heard: the game's own IOP, whose
+state the game reads, mixes nothing for them (`Audio`, src/host/main.cpp; the mixing is the engine's, `Synth::Tick`).
+
+- **Audio Mix**: Original (the default), the SPU2's sum with its 16-bit clamps; High Precision, the voices, volumes and reverb summed
+  in float, then the engine's look-ahead limiter (`rac/audio/limiter.h`), the device opened in 32-bit float.
+- **Speakers**: Stereo (the default), 5.1 or 7.1. A world sound goes to the speakers on either side of its direction, the
+  streams the engine takes for speech (groups 2 and 6) to the centre, music and movies to the front pair. A device with fewer
+  channels gets stereo, said in the log. The game's own Sound row (Mono / Stereo) still applies.
+- A change opens the device again: a moment of silence. In settings.ini `audio_mix=0|1` and `audio_channels=2|6|8`;
+  `RAC2_AUDIO_MIX=original|hp` and `RAC2_AUDIO_CHANNELS=2|6|8` win for one run. `RAC2_MIRROR_DUMP=<file>` writes what the device
+  gets in its own form: 48 kHz, that many channels, s16 or 32-bit float.
 
 ## The menu's rows past a page's
 

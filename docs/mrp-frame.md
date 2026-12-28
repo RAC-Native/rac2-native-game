@@ -513,6 +513,10 @@ spikes over the screen, `polish` e08f3a5 the same; the pictures without the skip
   pass was drawn from a record never skinned -- large stretched green triangles on the road. Such a part's chunk now leaves its index
   block in the mark's copy (`MobyNativeMoby::heads_seen`), and a later chunk with it is that part's again: 452 parts sent again on
   level 22 to vsync 3,900, the picture the same as `RAC2_MOBY_SKIP=0`'s.
+  (2026-12-26) The index block is the chunk's own, read from the class packet its chain sends (`chunk_head`, moby_native.cpp), not the
+  one of the asset with the same vertices: Notak's mannequin (class 2322) has a piece, its packet 25, with the vertices of its body's
+  packet 12 and other triangles. Its chunk was taken for no part and drawn from vertices never written: colours at random, spikes, for as
+  long as the piece flew (#28). Among the assets themselves only one pair differs so; the pieces' packets are not in them.
 - **The mip levels.** The GS stage picks a moby group's mip levels by its vertices' Q (`mrp::moby_group_q`), which it works out from the
   record's positions -- with the skinning skipped, VU1's memory's pattern. A far pod's texture one level too sharp or too blurred (about
   a few hundred pixels a frame on level 17).

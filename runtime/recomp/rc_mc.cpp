@@ -23,19 +23,24 @@
 //   0x10 / 0x11      Format / Unformat: +4 port, +8 slot
 //
 // Ratchet & Clank 1's saves: the game looks on the card for RC1's save folder (BASCUS-97199RATCHET/save%d.bin; the
-// PAL and Japanese discs' too) and, with one, gives the Megacorp discount. rac1-native keeps its card as plain files
+// PAL and Japanese discs' too) when the special vendor's window opens (level 4), and gives the RC1 weapons they own at no cost. rac1-native keeps its card as plain files
 // too (its memcard folder: one folder per disc, save0.bin ..), so that folder is shown on this card as it is, never
-// written back, when the card has none of its own by that name (mc_set_rc1_saves; rc1_dir; mc_card_show_folder).
+// written back, when the card has none of its own by that name (show_rc1_saves; the engine's rac/games/earlier_saves.h).
 #include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_recovered.h>
 #include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/sif/sif_rpc.h>
 #include <platform/platform.h>
 
+#include <rac/games/earlier_saves.h>
+#include <rac/platform/platform.h>
+#include <rac/kept/kept.h>
 #include <rac/ps2/memcard.h>
 
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -68,24 +73,26 @@ std::string str(uint32_t a, uint32_t max) {
 constexpr int32_t kNoCard = -10, kBadFd = -5;
 constexpr const char* kFolder = "BASCUS-97268RATCHET";  // (Going Commando's NTSC save folder)
 
-std::string g_rc1_saves;  // (mc_set_rc1_saves)
+std::string g_rc1_saves;   // (mc_set_rc1_saves)
+bool g_rc1_wanted = true;  // (mc_want_rc1_saves)
+rac::kept::Kept* g_kept = nullptr;  // (mc_keep_settings)
+bool g_played = false;  // a level ran since the title's menu was last shown (mc_image)
 std::string g_card_dir;   // the card's host folder ("": in memory only)
 
-// Ratchet & Clank 1's saves: a folder holding one of its save folders
-fs::path rc1_dir() {
-    std::vector<fs::path> bases;
-    if (const char* e = std::getenv("RAC2_RC1_SAVES"); e != nullptr && *e != 0) bases.emplace_back(e);
-    else if (!g_rc1_saves.empty()) bases.emplace_back(g_rc1_saves);
-    if (const char* e = std::getenv("RAC1_MEMCARD_DIR"); e != nullptr && *e != 0) bases.emplace_back(e);
-    if (const char* e = std::getenv("XDG_DATA_HOME"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / "rac1-native" / "memcard");
-    if (const char* e = std::getenv("HOME"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / ".local" / "share" / "rac1-native" / "memcard");
-    if (const char* e = std::getenv("APPDATA"); e != nullptr && *e != 0) bases.push_back(fs::path(e) / "rac1-native" / "memcard");
-    std::error_code ec;
-    for (const fs::path& b : bases)
-        for (const fs::path& d : {b, b / "memcard", b / "saves" / "mc0", b / "saves", b / "mc0"})
-            for (const char* f : {"BASCUS-97199RATCHET", "BESCES-50916RATCHET", "BISCPS-15037RATCHET"})
-                if (fs::is_directory(d / f, ec)) return d;
-    return fs::path();
+// Ratchet & Clank 1's saves shown on the card: where the variable or the setting says, else where the engine finds them (the player's
+// run only: a headless run has them when RAC2_RC1_SAVES names them)
+void show_rc1_saves() {
+    namespace games = rac::games;
+    const auto given = rac::platform::environment_path("RAC2_RC1_SAVES");
+    if (!given && (!g_player_card || !g_rc1_wanted)) return;
+    std::vector<games::SaveFolder> folders;
+    if (given) folders = games::save_folders_in(games::Game::kRac1, *given);
+    else if (!g_rc1_saves.empty()) folders = games::save_folders_in(games::Game::kRac1, fs::path(g_rc1_saves));
+    if (folders.empty() && !given) folders = games::save_folders(games::Game::kRac1);
+    for (const games::SaveFolder& s : folders)  // (its files whole or blank: games::card_files)
+        if (mc_card_show_files(s.name, games::card_files(s)))
+            std::fprintf(stderr, "[mc] Ratchet & Clank 1's saves (%s): %s (read only)\n", s.region.c_str(), s.path.string().c_str());
+    if (folders.empty()) std::fprintf(stderr, "[mc] no saves of Ratchet & Clank 1 found (rc1_saves=<folder> in settings.ini names them)\n");
 }
 
 // The player's card: its folder (above), the old default's saves copied in when it has none
@@ -122,7 +129,7 @@ int32_t finish(uint32_t, uint32_t, int32_t accepted) {
 // The open files: their names on the card, for the quick select rings kept beside a save
 struct Open {
     std::string name;
-    bool rings = false;
+    bool rings = false, written = false, failed = false, empty = false;
 };
 std::map<int32_t, Open> g_open;
 constexpr int32_t kSaveHead = 8 + 7416;  // a save's head, what the list of saves shows
@@ -167,8 +174,13 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
     }
     case 0x03: {
         const int32_t fd = static_cast<int32_t>(r32(s));
-        g_open.erase(fd);
-        return finish(recv, rsize, mc_close(fd));
+        const int32_t result = finish(recv, rsize, mc_close(fd));
+        if (auto file = g_open.extract(fd); file && result >= 0 && file.mapped().written && !file.mapped().failed) {
+            const auto path = host_of(file.mapped().name);
+            if (file.mapped().empty) recovered_delete(path);
+            else rings_store(path);
+        }
+        return result;
     }
     case 0x04: return finish(recv, rsize, mc_seek(static_cast<int32_t>(r32(s)), static_cast<int32_t>(r32(s + 0x10)), static_cast<int32_t>(r32(s + 0x14))));
     case 0x05: {
@@ -196,9 +208,17 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         // (the head: the caller's first bytes, copied into the request too; in EE memory just before the aligned part)
         const int32_t put = finish(recv, rsize, mc_write(fd, buf - head, static_cast<int32_t>(n + head)));
         const auto it = g_open.find(fd);
-        if (put >= 0 && it != g_open.end() && !it->second.rings && own_save(it->second.name) && !g_card_dir.empty()) {
-            it->second.rings = true;
-            rings_store(host_of(it->second.name));
+        if (it != g_open.end() && own_save(it->second.name) && !g_card_dir.empty()) {
+            if (put < 0 || static_cast<uint32_t>(put) != n + head) it->second.failed = true;
+            else if (put > 0) {
+                // Initialising a card writes every slot, including blanks.
+                // Field zero is the level number (-1 for an empty slot).
+                const auto data = buf - head;
+                if (!it->second.written && put >= kSaveHead && r32(data) == kSaveHead - 8 &&
+                    r32(data + 16) == 0 && r32(data + 20) == 4)
+                    it->second.empty = r32(data + 24) == ~0u;
+                it->second.written = true;
+            }
         }
         return put;
     }
@@ -206,9 +226,13 @@ int32_t mc_call(uint32_t fno, uint32_t s, uint32_t recv, uint32_t rsize) {
         if (r32(s) != 0) return kNoCard;
         return finish(recv, rsize, mc_get_dir(0, 0, s + 0x14, r32(s + 8) != 0 ? 1 : 0, static_cast<int32_t>(r32(s + 0xc)), r32(s + 0x10)));
     }
-    case 0x0f:
+    case 0x0f: {
         if (r32(s) != 0) return kNoCard;
-        return finish(recv, rsize, mc_delete(0, 0, s + 0x14));
+        const auto name = str(s + 0x14, 0x400);
+        const auto result = finish(recv, rsize, mc_delete(0, 0, s + 0x14));
+        if (result >= 0 && own_save(name) && !g_card_dir.empty()) recovered_delete(host_of(name));
+        return result;
+    }
     case 0x10: case 0x11: return r32(s + 4) == 0 ? 0 : kNoCard;
     default: {
         static std::set<uint32_t> said;
@@ -225,17 +249,49 @@ void mc_trace(bool on) { g_trace = on; }
 
 void mc_set_rc1_saves(const std::string& dir) { g_rc1_saves = dir; }
 
+void mc_want_rc1_saves(bool on) { g_rc1_wanted = on; }
+void mc_keep_settings(rac::kept::Kept* kept) { g_kept = kept; }
+
+void mc_new_game() {
+    if (g_kept != nullptr) g_kept->fresh();
+}
+
+void mc_image(const char* image) {
+    if (image != nullptr && std::strncmp(image, "level", 5) == 0) g_played = true;
+}
+
+void mc_menu_shown(const char* image) {
+    if (!g_played || image == nullptr || std::strncmp(image, "front", 5) != 0) return;  // ("front" at the start, "front2" after a level)
+    g_played = false;
+    rings_new_game();
+    if (g_kept != nullptr) std::fprintf(stderr, "[mc] back at the title: the general settings\n");
+}
+
 void mc_use_player_card() { g_player_card = true; }
+
+std::string mc_player_card_dir() {
+    mc_use_player_card();
+    return card_dir();
+}
 
 void mc_start() {
     if (const char* e = std::getenv("RAC2_TRACE_MC")) g_trace = g_trace || std::atoi(e) != 0;
     g_card_dir = card_dir();
     mc_card_insert(g_card_dir);
+    if (g_kept != nullptr)
+        mc_card_on_save([](SaveEvent what, const std::string& path, const fs::path& save) {
+            if (fs::path(path).parent_path() != kFolder) return;  // (another game's, on a card the player put it on)
+            std::error_code ec;
+            const bool there = fs::exists(rac::kept::beside(save), ec);
+            if (what == SaveEvent::kLoaded) g_kept->loaded(save);
+            else if (what == SaveEvent::kDeleted) g_kept->deleted(save);
+            else if (!g_kept->written(save)) return;
+            std::fprintf(stderr, "[mc] %s: %s\n", path.c_str(),
+                         what == SaveEvent::kWritten ? "written, its settings beside it" :
+                         what == SaveEvent::kDeleted ? "deleted" : there ? "loaded, its settings too" : "loaded, without settings of its own");
+        });
     std::fprintf(stderr, "[mc] the card: %s\n", g_card_dir.empty() ? "in memory" : g_card_dir.c_str());
-    if (const fs::path rc1 = rc1_dir(); !rc1.empty())
-        for (const char* f : {"BASCUS-97199RATCHET", "BESCES-50916RATCHET", "BISCPS-15037RATCHET"})
-            if (mc_card_show_folder((rc1 / f).string(), f))
-                std::fprintf(stderr, "[mc] Ratchet & Clank 1's saves: %s\n", (rc1 / f).string().c_str());
+    show_rc1_saves();
     sif_rpc_register(0x80000400u, [](uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize) {
         for (uint32_t i = 0; i + 4 <= rsize; i += 4) w32(recv + i, 0);
         g_send = send;

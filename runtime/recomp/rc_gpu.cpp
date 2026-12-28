@@ -7,6 +7,7 @@
 #include <runtime/gs/gs_backend.h>
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/mem_stats.h>
 #include <runtime/mrp/chain_2d.h>
 #include <runtime/mrp/d2_native.h>
 #include <runtime/mrp/fx_native.h>
@@ -27,6 +28,7 @@
 #include "rac_game/prof.h"
 #include <rac/profiler/stall_dump.h>
 
+#include "draw_batches.h"
 #include "rc_menu_content.h"
 #include "rc_font.h"
 #include "rc_menu_list.h"
@@ -51,6 +53,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #if defined(__linux__) || defined(__APPLE__)
 #include <pthread.h>
@@ -71,14 +75,20 @@ namespace {
 
 uint64_t g_prims = 0;
 gs::Backend* g_backend = nullptr;
+void mem_note_images(const gs::Primitive& p);
+void mem_tell_gs_stage();
+
+std::atomic<uint64_t> g_published{0};  // (gpu_vsyncs_published)
 
 void draw_vsync(gs::Gs& gs, const gs::Pcrtc& crtc, uint32_t capture) {
     if (!capture || menu_scene_request.load(std::memory_order_relaxed) != capture) {
         g_backend->vsync(gs, crtc);
+        g_published.fetch_add(1, std::memory_order_release);
         return;
     }
     rac::gs::TexImage image;
     g_backend->vsync_capture(gs, crtc, &image);
+    g_published.fetch_add(1, std::memory_order_release);
     menu_scene_publish(capture, std::move(image));
 }
 
@@ -163,7 +173,7 @@ struct NoFill : std::allocator<T> {
 using StageBuf = std::vector<uint8_t, NoFill<uint8_t>>;
 class Stage {
 public:
-    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd };
+    enum Kind : uint32_t { kGif, kVuKick, kVsync, kVif1, kTie, kHud, kTfrag, kMoby, kMobyMark, kWorld, kSky, kFx, kWorldKey, kShrubRaw, kShadow, kShadowMark, kTieSkip, kShrubSkip, kTfragBegin, kTfragRec, kTfragSync, kMobyDirect, kMobyPtr, kD2, kParticles, kTfragRaw, kMobyBatch, kTieSnap, kTieLearn, kVif1Ref, kChainEnd, kTplDrop };
     using Handler = void (*)(Kind k, const uint8_t* d, uint32_t qwc, uint32_t start);
     bool last = false;  // (the last of the GS threads: drawn_notify at its vsyncs)
     // (`zone`: the profiler's stage for its batches; `name`: its thread's)
@@ -379,7 +389,20 @@ public:
         uint32_t bytes_lo = 0;
         gs::Pcrtc crtc;       // (kVsync)
         gs::Primitive p;      // (kPrim)
+        // (DrawBatches) what the slot keeps for the next item; an upload's big buffer is not kept (run())
+        static constexpr size_t kKeepBytes = 256u << 10;
+        size_t storage() const { return p.v.capacity() * sizeof(gs::Vertex) + (bytes.capacity() <= kKeepBytes ? bytes.capacity() : 0); }
+        void let_go() {
+            p = gs::Primitive{};  // (its texture and record too)
+            std::vector<uint8_t>().swap(bytes);
+        }
+        void drop() {  // (its textures, its record)
+            p.tex.reset();
+            for (auto& t : p.mip_tex) t.reset();
+            p.record.reset();
+        }
     };
+    using Batch = DrawBatches<Item>::Batch;
     void start() { t_ = std::thread([this] { run(); }); }
     void stop() {
         {
@@ -392,20 +415,29 @@ public:
     // (the GS stage's thread) the next item to fill, then commit()
     Item& next_item() {
         ++made_;
-        if (cur_ == nullptr) cur_ = take_batch();
-        if (cur_->n == cur_->items.size()) cur_->items.emplace_back();
-        Item& it = cur_->items[cur_->n++];
+        if (cur_ == nullptr) cur_ = batches_.take();
+        Item& it = batches_.next(*cur_);
         it.seq = g_xfer_seq.load(std::memory_order_relaxed);
         return it;
     }
     void commit() {
         if (cur_->n >= 256) flush();
     }
+    // (the GS stage's thread) the item being filled held `before` bytes (Item::storage), now `after`
+    void count(size_t before, size_t after) { batches_.count(*cur_, before, after); }
+    // (the GS stage's thread, a vsync) past the limit, what the batches longest unused hold let go
+    void trim() { batches_.trim(); }
+    // (RAC2_MEM_STATS, the GS stage's thread)
+    void tell() const {
+        mem_stats_tell("the drawing's batches: the items themselves", batches_.batches(), batches_.batches() * 256 * sizeof(Item));
+        mem_stats_tell("the drawing's batches: the items' vertices and uploads (RAC2_DRAW_KEEP_MB)", batches_.batches() * 256, batches_.held());
+    }
     // (the GS stage's thread) the batch handed on (waits while too many are queued)
     void flush() {
         if (cur_ == nullptr || cur_->n == 0) return;
         Batch* b = cur_;
         cur_ = nullptr;
+        batches_.handed(*b);
         {
             std::unique_lock<std::mutex> lock(m_);
             if (queue_.size() >= 64) {
@@ -446,28 +478,16 @@ public:
     std::atomic<uint64_t> busy_ns{0};
 
 private:
-    struct Batch {
-        std::vector<Item> items;
-        size_t n = 0;
-    };
-    Batch* take_batch() {
-        {
-            std::lock_guard<std::mutex> lock(m_);
-            if (!free_.empty()) {
-                Batch* b = free_.back();
-                free_.pop_back();
-                return b;
-            }
-        }
-        all_.push_back(std::make_unique<Batch>());
-        return all_.back().get();
-    }
     void run();
+    // RAC2_DRAW_KEEP_MB: the storage the items keep for the next ones (0: all of it, as before)
+    static size_t keep_limit() {
+        const char* e = std::getenv("RAC2_DRAW_KEEP_MB");
+        return static_cast<size_t>(e != nullptr ? std::max(0, std::atoi(e)) : 48) << 20;
+    }
+    DrawBatches<Item> batches_{keep_limit()};
     std::mutex m_;
     std::condition_variable work_cv_, done_cv_;
     std::deque<Batch*> queue_;
-    std::vector<Batch*> free_;
-    std::vector<std::unique_ptr<Batch>> all_;  // (the GS stage's thread's)
     Batch* cur_ = nullptr;
     uint64_t done_vsyncs_ = 0;
     bool busy_ = false, stop_ = false;
@@ -549,7 +569,7 @@ void DrawStage::run() {
                 }
                 // (nothing let go here: the instances' records are not freed on this thread from the GS stage's heap -- a quarter of
                 // this thread's samples on level 1, the heap's lock between the two --, a TieDraw given back by tie_keep, a TfragDraw
-                // where the GS stage fills this item again, it.p = ...; nor the textures' counts taken down here that the GS stage took
+                // where the GS stage fills this item again, it.p = ..., or hands its batch on without filling it (DrawBatches); nor the textures' counts taken down here that the GS stage took
                 // up -- the same count's cache line between the two threads, 16 % of this one on level 1 --: the GS stage's it.p = ...
                 // too)
                 break;
@@ -558,7 +578,7 @@ void DrawStage::run() {
                 RAC_PROF_ZONE(kDrawXfers);
                 g_backend->upload(gs, it.a[0], it.a[1], it.a[2], it.a[3], it.a[4], it.a[5], it.a[6]);
                 g_backend->upload_bytes(gs, it.bytes_lo, it.bytes.data(), static_cast<uint32_t>(it.bytes.size()));
-                if (it.bytes.capacity() > (256u << 10)) std::vector<uint8_t>().swap(it.bytes);  // (an item slot keeps no big buffer)
+                if (it.bytes.capacity() > Item::kKeepBytes) std::vector<uint8_t>().swap(it.bytes);  // (an item slot keeps no big buffer)
                 break;
             }
             case kStore: {
@@ -584,14 +604,13 @@ void DrawStage::run() {
                 done_cv_.notify_all();
             }
         }
-        b->n = 0;
         busy_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
                           std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lock(m_);
             busy_ = false;
             done_vsyncs_ += vsyncs;
-            free_.push_back(b);
+            batches_.give(b);
         }
         done_cv_.notify_all();
         if (vsyncs != 0) drawn_notify(vsyncs);
@@ -787,9 +806,12 @@ void upload_bytes_handed() {
     }
     DrawStage::Item& it = g_gs_thread.draw_.next_item();
     it.kind = DrawStage::kUpload;
+    it.drop();
     std::memcpy(it.a, u.a, sizeof u.a);
     it.bytes_lo = u.lo;
+    const size_t before = it.storage();
     it.bytes.assign(mem + u.lo, mem + u.hi);
+    g_gs_thread.draw_.count(before, it.storage());
     g_gs_thread.draw_.commit();
 }
 
@@ -1229,6 +1251,19 @@ public:
         if (shared_.size() < 65536) shared_.push_back(p);
         else delete p;
     }
+    // (RAC2_MEM_STATS, the thread that takes the records) those waiting to be used again, and what they hold
+    void tell(const char* what) {
+        size_t n = 0, bytes = 0;
+        const auto add = [&](const std::vector<mrp::TieDraw*>& v, size_t from) {
+            for (size_t i = from; i < v.size(); ++i)
+                bytes += sizeof(mrp::TieDraw) + mem_of(v[i]->col) + mem_of(v[i]->mv) + mem_of(v[i]->batch) + mem_of(v[i]->group_q);
+            n += v.size() - from;
+        };
+        add(local_, head_);
+        std::lock_guard<std::mutex> lock(m_);
+        add(shared_, 0);
+        mem_stats_tell(what, n, bytes);
+    }
     std::atomic<std::thread::id> owner_{};  // (the first to take one)
     std::vector<mrp::TieDraw*> local_;  // (the owner's thread only)
     size_t head_ = 0;  // (RAC2_MRP_READER_FAST: local_'s first not taken yet; 0 otherwise)
@@ -1284,6 +1319,7 @@ TieDrawPtr tie_get(const uint8_t* d, uint32_t qwc) {
     uint32_t head[20];
     std::memcpy(head, d, sizeof head);
     in->t = reinterpret_cast<const mrp::TieTemplate*>(static_cast<uintptr_t>(head[0]) | static_cast<uintptr_t>(head[1]) << 32);
+    mrp::tie_used(*in->t);
     in->factor = head[2];
     in->fog = head[3];
     in->m.r0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&head[4]));
@@ -1391,6 +1427,7 @@ void moby_put(const mrp::TieDraw& d) {
     // record's occurrences and colours were copied into the queue and out of it again, a tenth of the GS stage on level 1)
     TieDrawPtr r = moby_draw_pool().get();
     r->t = d.t;
+    mrp::tie_used(*d.t);
     r->num = d.num;
     r->fog = d.fog;
     r->fog_adc = d.fog_adc;
@@ -1812,6 +1849,89 @@ void tie_keep(TieDrawPtr&& d) {
     g_tie_kept.push_back({g_gs_thread.draw_.made(), std::move(d)});
 }
 
+// (the GS stage's thread, mrp/template_life.h) templates let go: every record made with them came before, its primitives among the
+// drawing's items made so far. Freed once those are done, as the records themselves
+mrp::TemplateGrave g_tpl_grave;
+void tpl_bury(std::unique_ptr<mrp::TieDead> dead) {
+    if (!g_gs_thread.split()) return mrp::tie_free(std::move(dead));  // (drawn as they were made)
+    g_tpl_grave.bury(g_gs_thread.draw_.made(), std::move(dead));
+    g_tpl_grave.reap(g_gs_thread.draw_.done());
+}
+std::unique_ptr<mrp::TieDead> tpl_dead(const uint8_t* d) {
+    uint64_t p;
+    std::memcpy(&p, d, 8);
+    return std::unique_ptr<mrp::TieDead>(reinterpret_cast<mrp::TieDead*>(static_cast<uintptr_t>(p)));
+}
+
+// (RAC2_MEM_STATS, the GS stage's thread) the images the primitives sampled that something still holds: the replica's caches (32 M texels
+// by content, 32 M by TEX0, most of them the same images), the items above, the core. Which of them are the same picture again, and
+// which were drawn since the line before, say whether a cache holds copies or what is not needed any more
+struct MemImage {
+    std::weak_ptr<const gs::TexImage> img;
+    uint64_t texels = 0, colours = 0;  // hashes: of its size and texels, and of those without the alpha
+    uint32_t drawn = 0;                // (g_mem_round at its last use)
+};
+std::unordered_map<const gs::TexImage*, MemImage> g_mem_images;
+uint32_t g_mem_round = 1;
+// (RAC2_MEM_STATS) a tfrag's record as its primitives hold it, counted: 5.5 KB each
+std::atomic<size_t> g_tfrags_held{0};
+struct TfragDrawCounted : mrp::TfragDraw {
+    TfragDrawCounted() { g_tfrags_held.fetch_add(1, std::memory_order_relaxed); }
+    ~TfragDrawCounted() { g_tfrags_held.fetch_sub(1, std::memory_order_relaxed); }
+    TfragDrawCounted(const TfragDrawCounted&) = delete;
+    TfragDrawCounted& operator=(const TfragDrawCounted&) = delete;
+};
+void mem_note_images(const gs::Primitive& p) {
+    const auto note = [](const std::shared_ptr<const gs::TexImage>& t) {
+        if (t == nullptr) return;
+        MemImage& m = g_mem_images[t.get()];
+        m.drawn = g_mem_round;
+        if (!m.img.expired()) return;
+        m.img = t;
+        m.texels = m.colours = static_cast<uint64_t>(t->w) << 32 | static_cast<uint32_t>(t->h);
+        for (const uint32_t c : t->px) {
+            m.texels = (m.texels ^ c) * 0x9e3779b97f4a7c15ull, m.texels ^= m.texels >> 29;
+            m.colours = (m.colours ^ (c & 0xffffff)) * 0x9e3779b97f4a7c15ull, m.colours ^= m.colours >> 29;
+        }
+    };
+    note(p.tex);
+    for (const auto& t : p.mip_tex) note(t);
+}
+void mem_tell_gs_stage() {
+    struct Sum {
+        size_t n = 0, bytes = 0;
+        void add(size_t b) { ++n, bytes += b; }
+    } all, copies, alphas, absent, idle;
+    std::unordered_set<uint64_t> texels, colours;
+    for (auto i = g_mem_images.begin(); i != g_mem_images.end();) {
+        const auto t = i->second.img.lock();
+        if (t == nullptr) {
+            i = g_mem_images.erase(i);
+            continue;
+        }
+        const MemImage& m = i->second;
+        const size_t b = sizeof(gs::TexImage) + mem_of(t->px);
+        all.add(b);
+        if (!texels.insert(m.texels).second) copies.add(b);
+        else if (!colours.insert(m.colours).second) alphas.add(b);
+        if (t->absent) absent.add(b);
+        if (m.drawn != g_mem_round) idle.add(b);
+        ++i;
+    }
+    ++g_mem_round;
+    mem_stats_tell("textures decoded by the replica, still held", all.n, all.bytes);
+    mem_stats_part("textures decoded by the replica, still held: the same texels as another", copies.n, copies.bytes);
+    mem_stats_part("textures decoded by the replica, still held: the same colours as another, the alpha not", alphas.n, alphas.bytes);
+    mem_stats_part("textures decoded by the replica, still held: mip levels the game did not load, made up", absent.n, absent.bytes);
+    mem_stats_part("textures decoded by the replica, still held: not drawn since the line before", idle.n, idle.bytes);
+    g_gs_thread.draw_.tell();
+    tie_draw_pool().tell("the world's records to be used again");
+    size_t kept = 0;
+    for (const TieKept& k : g_tie_kept) kept += sizeof(mrp::TieDraw) + mem_of(k.d->col) + mem_of(k.d->mv) + mem_of(k.d->batch) + mem_of(k.d->group_q);
+    mem_stats_tell("the records waiting for the drawing", g_tie_kept.size(), kept);
+    mem_stats_tell("the tfrags' records, drawn or not, still held", g_tfrags_held.load(), g_tfrags_held.load() * sizeof(TfragDrawCounted));
+}
+
 // (RAC2_MRP_TIE_BATCH, 1 by default with the world drawn natively: the world's records of one template one after another drawn as one
 // batch -- gs::Gs::tie_draw_batch, a primitive per group for all of them --; 0 each as before. Not with the testing that reads each
 // primitive: the world's state check)
@@ -1852,6 +1972,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         gs.gif_chain_end();
         return;
     }
+    if (k == Stage::kTplDrop) return tpl_bury(tpl_dead(d));
     if (k == Stage::kWorld) {  // (the world's chain begins / ends: start 1 / 0)
         world_gs_mark(gs, start != 0);
         return;
@@ -1867,7 +1988,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
     if (k == Stage::kTfrag) {  // (its packets made from the record, then as the VU1's kicks)
         if (mrp::g_tfrag_gpu && gs.tie_ok()) {  // (the MRP's frame: its groups as primitives of type 10, their vertices the GPU's)
             static uint64_t serial = 0;
-            auto in = std::make_shared<mrp::TfragDraw>();
+            auto in = std::make_shared<TfragDrawCounted>();
             uint32_t head[4];
             std::memcpy(head, d, 16);
             in->r.start = head[0];
@@ -2038,6 +2159,7 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         k = Stage::kVuKick;
     }
     if (k == Stage::kVsync) {
+        if (static uint64_t calls = 0; mem_stats_due(calls)) mem_tell_gs_stage();
         if (mrp::world_state_check() != 0) {
             std::fprintf(stderr, "[world-check] vsync %llu: %llu primitives, hash %016llx (world runs %llu)\n", static_cast<unsigned long long>(++g_wcheck_vsync),
                          static_cast<unsigned long long>(g_wcheck_prims), static_cast<unsigned long long>(g_wcheck_hash),
@@ -2063,9 +2185,11 @@ void gs_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             g_item = g_gs_thread.draw_.made();
             it.kind = DrawStage::kVsync;
+            it.drop();
             it.a[0] = menu_scene_take();
             it.crtc = c;
             g_gs_thread.draw_.flush();
+            g_gs_thread.draw_.trim();
         } else {
             draw_vsync(gs, c, menu_scene_take());
         }
@@ -2197,7 +2321,30 @@ void tie_learn(uint64_t key, const uint8_t* vif, uint32_t bytes) {
     mrp::world_direct_learn(t, prog << 12);
     mrp::world_direct_set_pending(pending);
 }
+// (the VU1 stage's thread) the templates let go forgotten here, then handed on behind the records made with them
+void tpl_vu(std::unique_ptr<mrp::TieDead> dead) {
+    mrp::tie_vu_forget(*dead);
+    if (dead->empty()) return;
+    if (!g_moby_batch_q.empty()) moby_batch(g_moby_batch_open);  // (a moby's records gathered: they go first)
+    if (!g_gs_thread.on()) return tpl_bury(std::move(dead));
+    alignas(16) const uint64_t q[2] = {reinterpret_cast<uintptr_t>(dead.release()), 0};
+    g_gs_thread.gs_.put(Stage::kTplDrop, q, 1, 0);
+}
+// (the game's thread, at a VIF1 chain's end) the templates not drawn for a while let go: mrp/template_life.h
+void tpl_retire() {
+    if (!mrp::world_direct_between()) return;
+    static uint64_t at = ~0ull;  // (once a vsync)
+    if (at == kernel_vsyncs()) return;
+    at = kernel_vsyncs();
+    std::unique_ptr<mrp::TieDead> dead = mrp::tie_retire();
+    if (dead == nullptr) return;
+    mrp::world_direct_forget(*dead);
+    if (!g_gs_thread.vu()) return tpl_vu(std::move(dead));
+    alignas(16) const uint64_t q[2] = {reinterpret_cast<uintptr_t>(dead.release()), 0};
+    g_gs_thread.put(Stage::kTplDrop, q, 1, 0);
+}
 void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
+    if (k == Stage::kTplDrop) return tpl_vu(tpl_dead(d));
     if (k == Stage::kWorld) world_vu_mark(start != 0);  // (and on to the GS stage, below)
     if (k == Stage::kTfragBegin) {  // (mrp/world_tfrag_direct.h: a run of the walk's tfrag records begins)
         mrp::TfragVif v;
@@ -2356,6 +2503,8 @@ void vu_stage(Stage::Kind k, const uint8_t* d, uint32_t qwc, uint32_t start) {
         mrp::moby_native_mark(reinterpret_cast<mrp::MobyNativeMoby*>(static_cast<uintptr_t>(m)));
         return;
     }
+    if (k == Stage::kVsync)
+        if (static uint64_t calls = 0; mem_stats_due(calls)) moby_draw_pool().tell("the mobys' records to be used again");
     if (k == Stage::kVif1) gs::gs_global().vif1_packet(d, qwc * 16);
     else if (k == Stage::kVif1Ref) ref_read(d);
     else g_gs_thread.gs_.put(k, d, qwc, start);  // (path 3, the vsync: on, in their order)
@@ -2484,7 +2633,7 @@ void ref_init() {
     r.overlay = rc::overlay_name();
     struct sigaction sa {};
     sa.sa_sigaction = ref_fault;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK;  // (a stack overflow comes here first, then to the crash report's)
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &r.old_segv);
     sigaction(SIGBUS, &sa, &r.old_bus);
@@ -2799,8 +2948,10 @@ uint32_t vif1_chain(uint32_t tadr) {
         if (g_gs_thread.on()) g_gs_thread.put(Stage::kChainEnd, nullptr, 0, 0);
         else gs::gs_global().gif_chain_end();
     }
-    const uint32_t on = mrp::moby_direct_chain(tadr);
-    return on != tadr ? on : mrp::world_direct_chain(tadr);
+    const uint32_t moby = mrp::moby_direct_chain(tadr);
+    const uint32_t on = moby != tadr ? moby : mrp::world_direct_chain(tadr);
+    if (tadr == kDmaChainEnd) tpl_retire();
+    return on;
 }
 void direct_shadow_mark() { g_gs_thread.put(Stage::kShadowMark, nullptr, 0, 0); }
 void direct_key(uint64_t key) {
@@ -2972,6 +3123,9 @@ void xfer_wait_item(uint64_t n) {
 }
 
 void gpu_install() {
+    mem_stats_caches(mrp::moby_mrp_mem);
+    mem_stats_caches(mrp::moby_direct_mem);
+    mem_stats_caches(mrp::world_direct_mem);
     vu1::g_interpreter_fallback = true;  // (the generated ports, tools/codegen/gen_vu1.py; other code on the VU interpreter)
     gs::Gs& gs = gs::gs_global();
     // (consecutive triangles of one state as one primitive: GsCore::draw takes them; RAC2_GS_RUNS=0 one at a time)
@@ -2989,9 +3143,12 @@ void gpu_install() {
             if (p.type <= 6 || p.type == 9 || p.type == 10) note_target(p);
             it.reread = !host_font && note_reread(p);
             // (moved, not copied: the item's old vertex storage handed back to the GS for its next kick)
+            const size_t before = it.storage();
             std::vector<gs::Vertex> spare = std::move(it.p.v);
             it.p = std::move(p);
             p.v = std::move(spare);
+            g_gs_thread.draw_.count(before, it.storage());
+            if (mem_stats_on()) mem_note_images(it.p);
             g_gs_thread.draw_.commit();
         } else if (g_backend != nullptr) {
             g_backend->draw(gs, p);
@@ -3071,6 +3228,7 @@ void gpu_install() {
             g_store_drawn.store(true, std::memory_order_release);
             DrawStage::Item& it = g_gs_thread.draw_.next_item();
             it.kind = DrawStage::kStore;
+            it.drop();
             it.a[0] = bp, it.a[1] = bw, it.a[2] = psm;
             g_gs_thread.draw_.flush();
             xfer_wait_idle();
@@ -3266,6 +3424,8 @@ void gpu_drain() { g_gs_thread.drain(false); }
 
 uint64_t gpu_primitives() { return g_prims; }
 
+uint64_t gpu_vsyncs_published() { return g_published.load(std::memory_order_acquire); }
+
 void gpu_set_backend(gs::Backend* backend) { g_backend = backend; }
 
 bool gpu_vsync_drawn_async(void (*fn)(void*), void* arg) {
@@ -3288,6 +3448,7 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h) {
     mrp::world_chain_vsync();
     mrp::fx_vsync();
     mrp::d2_vsync();
+    mem_stats_vsync(kernel_vsyncs());
     if (!g_gs_thread.on()) {
         gs::gs_global().squeeze_frame();
         list_end_frame();

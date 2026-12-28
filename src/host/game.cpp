@@ -2,12 +2,15 @@
 #include "game/control_style.h"
 #include "host/behav_trace.h"
 #include "host/game.h"
+#include "host/mods_menu.h"
 #include "host/progress.h"
 
 #include <formats/iso9660.h>
+#include <runtime/kernel/mods.h>
 #include <game/image_table.h>
 #include <game/ports.h>
 #include "rac_game/prof.h"
+#include <rac/crash/crash.h>
 #include <runtime/ee/ps2_fpu.h>
 #include <rac/ps2/snd989_iop.h>
 #include <rac/ps2/snd989_stream.h>
@@ -22,6 +25,7 @@
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_libkernel.h>
 #include <runtime/recomp/rc_pad.h>
+#include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <algorithm>
@@ -70,12 +74,15 @@ bool boot_elf(const formats::Iso& iso, std::string& name, std::vector<std::uint8
 }  // namespace
 
 bool game_boot(formats::Iso& iso, const std::string& iso_path, std::string& error) {
+    mods_install(iso_path);  // (the mods' sectors over the disc's, docs/mods.md: before the game's first read; no mod, or RAC2_MODS=0: the disc as it is)
+    mods_menu_attach();  // (Options > Mods in the title's menu, when there are mods)
     std::string name;
     std::vector<std::uint8_t> elf;
     if (!boot_elf(iso, name, elf)) {
         error = "no boot ELF on the disc";
         return false;
     }
+    rac::crash::set(rac::crash::Field::kDisc, name.c_str());
     // The ELF's header and segments checked against the file and the EE's RAM first (a damaged or wrong image is an
     // error, not a write outside RAM).
     if (elf.size() < 0x34 || std::memcmp(elf.data(), "\x7f" "ELF", 4) != 0 || elf[4] != 1 /*ELFCLASS32*/) {
@@ -176,16 +183,26 @@ bool game_speed_applies() {
     return applies;
 }
 
+// A level's load (the game's mode 6): the ship's flight, then the landing.
+static bool level_loading() {
+    const game::ImageTable* t = game::image_table();
+    return t != nullptr && rc::rd<std::int32_t>(t->g.game_mode) == 6;
+}
+
 bool game_vsync(std::vector<std::uint32_t>& rgba, int& w, int& h, bool& running, void (*drawn)(void*), void* arg) {
 #if defined(__linux__)
     VsyncRusage vsync_rusage;
 #endif
     RAC_PROF_ZONE(kGameCode);  // (the vsync's host work too; its waits and its sound in their own stages)
     rc::pad_vsync();
+    rc::intro_vsync();
+    rc::mc_image(rc::overlay_name());
     static bool async = false;  // (RAC2_GS_DEPTH: the GS threads tell it themselves, a vsync or more behind; once they run)
     if (drawn != nullptr && !async) async = rc::gpu_vsync_drawn_async(drawn, arg);
     const bool shown = rc::gpu_vsync(rgba, w, h);
-    rc::menu_tick();
+    // (a new game without a save leaves its question's page open: HD Menus would keep it over the whole flight)
+    if (level_loading()) rc::menu_hide();
+    else rc::menu_tick();
     if (drawn != nullptr && !async) drawn(arg);
     running = rc::kernel_frame();
     progress_vsync();
@@ -288,13 +305,22 @@ std::uint64_t GameThread::wait_picture(std::uint64_t after, double timeout_ms) {
     return shown_;
 }
 
-void GameThread::set_pad(const rc::PadState& s) {
+void GameThread::set_pad(const rc::PadState& s, double read_at) {
     std::lock_guard<std::mutex> lock(m_);
     pad_ = s;
+    pad_at_ = read_at;
+}
+
+// The n-th vsync publishes what the game sent in the vsync before it.
+double GameThread::pad_of(std::uint64_t n) {
+    std::lock_guard<std::mutex> lock(m_);
+    const std::uint64_t begun = vsyncs() + 1;
+    return n >= 2 && n - 2 < begun && begun - (n - 2) < pads_at_.size() ? pads_at_[(n - 2) % pads_at_.size()] : 0.0;
 }
 
 void GameThread::run() {
     prof::thread_name("game");
+    rac::crash::thread_start();
 #ifdef __APPLE__
     // the pacer's sleeps on time: at the default QoS macOS coalesces a thread's timers, and the vsyncs started up to 8 ms late
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
@@ -330,6 +356,7 @@ void GameThread::run() {
         {
             std::lock_guard<std::mutex> lock(m_);
             rc::pad_set(0, pad_);
+            pads_at_[vsyncs() % pads_at_.size()] = pad_at_;
         }
         bool running = true;
         // (the GPU GS: the vsync before drawn, its picture published - counted now, at this vsync's start on the clock)

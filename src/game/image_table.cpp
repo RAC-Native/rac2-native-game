@@ -2,6 +2,7 @@
 #include "game/image_table.h"
 
 #include <runtime/recomp/rc_oracle.h>
+#include <runtime/recomp/rc_stop.h>
 #include <runtime/recomp/rc_runtime.h>
 
 #include <cstdio>
@@ -44,8 +45,7 @@ const ImageTable* image_tables(int* n) {
 const ImageTable& image_row(const char* port) {
     const ImageTable* t = image_table();
     if (t == nullptr) {
-        std::fprintf(stderr, "[port] %s: no images' table row for the overlay %s\n", port, rc::overlay_name() ? rc::overlay_name() : "-");
-        std::abort();
+        rc::stop("[port] %s: no images' table row for the overlay %s", port, rc::overlay_name() ? rc::overlay_name() : "-");
     }
     return *t;
 }

@@ -3,6 +3,7 @@
 
 #include <formats/mrp_textures.h>
 #include <platform/platform.h>
+#include <runtime/kernel/mods.h>
 
 #include <atomic>
 #include <cstdio>
@@ -28,7 +29,7 @@ std::vector<std::string> g_files;                          // the .mrpt files (t
 std::unordered_map<std::uint64_t, Ref> g_index;            // an image's hash -> where it is
 std::atomic<bool> g_ready{false};                           // (the index built: read without the lock from then on)
 std::mutex g_mu;                                            // the files' textures, read on demand
-std::unordered_map<std::uint16_t, std::unique_ptr<std::vector<formats::Texture>>> g_loaded;
+std::unordered_map<std::uint16_t, formats::TextureFile> g_loaded;  // (each holds the textures asked for, not the whole file)
 
 }  // namespace
 
@@ -59,7 +60,8 @@ void build(std::filesystem::path dir) {
         std::string error;
         if (!formats::read_textures(path.string(), tex, error)) continue;
         const auto file = static_cast<std::uint16_t>(g_files.size());
-        g_files.push_back(path.string());
+        // (found by the disc's picture, shown from a mod's table when one has it: docs/mods.md)
+        g_files.push_back(mods_file("textures", "mrp/" + path.lexically_relative(dir).generic_string(), path.string()));
         std::vector<std::uint32_t> px;
         for (std::size_t i = 0; i < tex.size() && i < 0xffff; ++i) {
             const formats::Texture& t = tex[i];
@@ -103,16 +105,13 @@ const formats::Texture* texture_asset(std::uint64_t hash, int& mip, std::uint64_
     if (it == g_index.end()) return nullptr;
     const Ref r = it->second;
     std::lock_guard<std::mutex> lock(g_mu);
-    auto& files = g_loaded[r.file];
-    if (files == nullptr) {
-        files = std::make_unique<std::vector<formats::Texture>>();
-        std::string error;
-        if (!formats::read_textures_by_index(g_files[r.file], *files, error)) std::fprintf(stderr, "[mrp] %s\n", error.c_str());
-    }
-    if (r.index >= files->size()) return nullptr;
+    std::string error;
+    const formats::Texture* t = g_loaded.try_emplace(r.file, g_files[r.file]).first->second.get(r.index, error);
+    if (!error.empty()) std::fprintf(stderr, "[mrp] %s\n", error.c_str());
+    if (t == nullptr || r.mip >= t->mips.size()) return nullptr;
     mip = r.mip;
     id = static_cast<std::uint64_t>(r.file) << 16 | r.index;
-    return &(*files)[r.index];
+    return t;
 }
 
 }  // namespace rac2::mrp

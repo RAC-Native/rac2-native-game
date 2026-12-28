@@ -25,7 +25,8 @@ struct ClassKeyHash {
 };
 ClassKey class_key(const VUState& s, uint32_t v0, uint32_t nq, uint32_t out);
 // The classes met, by key (one thread's): open addressing in one array, a lookup one cache line (a node map's lookups missed the
-// cache, half as much again as the key). Emptied when half full.
+// cache, half as much again as the key). Emptied when half full. A template let go (runtime/mrp/template_life.h) leaves its key's place
+// for the next of that key.
 class ClassTable {
 public:
     ClassTable() : e_(kSize) {}
@@ -33,18 +34,30 @@ public:
         for (size_t i = k.a & (kSize - 1);; i = (i + 1) & (kSize - 1)) {
             const Entry& e = e_[i];
             if (e.k.a == 0) return nullptr;
-            if (e.k == k) return &e.t;
+            if (e.k == k) return e.t == gone() ? nullptr : &e.t;
         }
     }
     const mrp::TieTemplate* insert(const ClassKey& k, const mrp::TieTemplate* t) {
-        if (++n_ > kSize / 2) {
+        size_t i = slot(k);
+        if (e_[i].k.a == 0 && ++n_ > kSize / 2) {
             std::fill(e_.begin(), e_.end(), Entry{});
             n_ = 1;
+            i = slot(k);
         }
-        size_t i = k.a & (kSize - 1);
-        while (e_[i].k.a != 0) i = (i + 1) & (kSize - 1);
         e_[i] = {k, t};
+        if (t != nullptr) {
+            auto& c = t->life.classes;
+            if (std::find(c.begin(), c.end(), std::pair{k.a, k.b}) == c.end()) c.emplace_back(k.a, k.b);
+        }
         return t;
+    }
+    // the templates of `dead` out of it
+    void forget(const mrp::TieDead& dead) {
+        for (const auto& t : dead)
+            for (const auto& [a, b] : t->life.classes) {
+                Entry& e = e_[slot({a, b})];
+                if (e.k.a != 0 && e.t == t.get()) e.t = gone();
+            }
     }
 
 private:
@@ -53,6 +66,17 @@ private:
         ClassKey k{0, 0};
         const mrp::TieTemplate* t = nullptr;
     };
+    // (an entry whose template was let go: an address no template has)
+    static const mrp::TieTemplate* gone() {
+        alignas(mrp::TieTemplate) static const char none = 0;
+        return reinterpret_cast<const mrp::TieTemplate*>(&none);
+    }
+    // `k`'s place, or the empty one it would take
+    size_t slot(const ClassKey& k) const {
+        size_t i = k.a & (kSize - 1);
+        while (e_[i].k.a != 0 && !(e_[i].k == k)) i = (i + 1) & (kSize - 1);
+        return i;
+    }
     std::vector<Entry> e_;
     size_t n_ = 0;
 };

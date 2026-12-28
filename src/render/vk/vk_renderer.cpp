@@ -4,6 +4,7 @@
 #include "render/gpu_select.h"
 #include "render/vk/vk_context.h"
 #include "render/vk/vk_gpu_timer.h"
+#include "render/vk/vk_present_times.h"
 #include <rac/profiler/stall_dump.h>
 
 #include <SDL3/SDL.h>
@@ -89,6 +90,11 @@ public:
 
     bool init(std::string& error);
 
+    void wait_frame(int max_queued) override;
+    bool time_shown(double input_ms) override { return timed_input_ = input_ms, wait_for_present_ != nullptr; }
+    std::vector<ShownTime> shown_times() override { return present_times_.take(); }
+    std::string untimed() const override { return wait_for_present_ != nullptr ? "" : "the driver does not say when a picture is shown (it has no VK_KHR_present_wait)"; }
+    bool limits_queue() const override { return wait_for_present_ != nullptr; }
     bool begin_frame() override;
     void clear(Color c) override;
     void draw_picture(const std::uint32_t* rgba, int w, int h, float aspect) override;
@@ -108,6 +114,7 @@ public:
     void imgui_new_frame() override;
 
     std::string_view device_name() const override { return device_name_; }
+    std::string driver_text() const override;
     Api api() const override { return Api::Vulkan; }
 
     VkContext context() {
@@ -119,10 +126,15 @@ public:
         c.queue = queue_;
         c.queue_mutex = &queue_mutex_;
         c.local_read = local_read_;
+        c.anisotropy = anisotropy_;
+        c.failure = &failure_;
         return c;
     }
+    std::string failure() const override { return failure_.failed() ? failure_.text() : std::string(); }
 
 private:
+    GpuFailure failure_;
+    int fail_frames_ = 0;  // (testing, RAC2_VK_FAIL)
     void wait_idle() {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         vkDeviceWaitIdle(device_);
@@ -168,6 +180,8 @@ private:
     // (Re)builds the swapchain at the window's current size. False when the size is zero (minimised).
     bool create_swapchain();
     void destroy_swapchain_images();
+    // The next frame's slot and image (begin_frame's waits); true at once when wait_frame() took them already.
+    bool acquire();
     void begin_rendering();
     void image_barrier(VkImage image, VkImageLayout from, VkImageLayout to, VkAccessFlags src_access,
                        VkAccessFlags dst_access, VkPipelineStageFlags src_stage, VkPipelineStageFlags dst_stage);
@@ -183,6 +197,7 @@ private:
     std::uint32_t queue_family_ = 0;
     VkQueue queue_ = VK_NULL_HANDLE;
     bool local_read_ = false;  // VK_KHR_dynamic_rendering_local_read and its feature enabled
+    bool anisotropy_ = false;  // samplerAnisotropy enabled
     bool khr_dynamic_rendering_ = false;  // the device has the extension (ImGui asks for it even on 1.3)
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
@@ -196,10 +211,17 @@ private:
     // present may still hold its semaphore while another frame slot is recorded.
     std::vector<VkSemaphore> render_finished_;
     bool swapchain_dirty_ = false;
+    // VK_KHR_present_id and VK_KHR_present_wait (null: the device has not both): the last present's id, and the last one of the
+    // swapchains before this one, which are not waited for; the one whose wait ran out (0: none)
+    PFN_vkWaitForPresentKHR wait_for_present_ = nullptr;
+    std::uint64_t present_id_ = 0, present_id_before_ = 0, present_stalled_ = 0;
+    PresentTimes present_times_;
+    double timed_input_ = 0.0;  // (time_shown, for the next present; 0: not timed)
 
     std::array<Frame, kFramesInFlight> frames_{};
     int frame_index_ = 0;
     std::uint32_t image_index_ = 0;
+    bool acquired_ = false;  // (acquire: the slot and the image are this frame's, nothing recorded yet)
     bool in_frame_ = false;
     bool rendering_ = false;  // inside vkCmdBeginRendering
     Color clear_color_{};
@@ -232,6 +254,7 @@ private:
 };
 
 VulkanRenderer::~VulkanRenderer() {
+    present_times_.stop();
     if (device_) wait_idle();
     imgui_shutdown();
     if (device_) {
@@ -529,11 +552,14 @@ bool VulkanRenderer::create_device(std::string& error) {
     // swapchain.
     auto f13 = vk_struct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     f13.dynamicRendering = VK_TRUE;
+    f13.synchronization2 = VK_TRUE;  // (the engine's device on this one: vk_gs_facade.cpp)
 
     // dual-source blending: the GS's blend factors (src/render/vk/vk_gs_device.cpp)
     VkPhysicalDeviceFeatures supported{};
     vkGetPhysicalDeviceFeatures(physical_, &supported);
     VkPhysicalDeviceFeatures features{};
+    features.samplerAnisotropy = supported.samplerAnisotropy;
+    anisotropy_ = supported.samplerAnisotropy == VK_TRUE;
     features.dualSrcBlend = supported.dualSrcBlend;
     features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
     features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)
@@ -552,6 +578,24 @@ bool VulkanRenderer::create_device(std::string& error) {
         }
     }
 
+    // a present waited for until it is shown (wait_frame)
+    auto pid = vk_struct<VkPhysicalDevicePresentIdFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR);
+    auto pwait = vk_struct<VkPhysicalDevicePresentWaitFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR);
+    bool present_wait = false;
+    if (has_extension(available, VK_KHR_PRESENT_ID_EXTENSION_NAME) && has_extension(available, VK_KHR_PRESENT_WAIT_EXTENSION_NAME)) {
+        auto f2 = vk_struct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+        pid.pNext = &pwait;
+        f2.pNext = &pid;
+        vkGetPhysicalDeviceFeatures2(physical_, &f2);
+        if (pid.presentId && pwait.presentWait) {
+            exts.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+            exts.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+            pwait.pNext = f13.pNext;
+            f13.pNext = &pid;
+            present_wait = true;
+        }
+    }
+
     auto ci = vk_struct<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
     ci.pNext = &f13;
     ci.pEnabledFeatures = &features;
@@ -564,22 +608,27 @@ bool VulkanRenderer::create_device(std::string& error) {
         return false;
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+    if (present_wait) wait_for_present_ = reinterpret_cast<PFN_vkWaitForPresentKHR>(vkGetDeviceProcAddr(device_, "vkWaitForPresentKHR"));
     timer_.init(physical_, device_, queue_family_, kFramesInFlight, prof::kGpuWindow);
     prof::set_gpu_info(&VulkanRenderer::gpu_info, this);
     return true;
+}
+
+std::string VulkanRenderer::driver_text() const {
+    auto drv = vk_struct<VkPhysicalDeviceDriverProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES);
+    auto p2 = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+    p2.pNext = &drv;
+    vkGetPhysicalDeviceProperties2(physical_, &p2);
+    return std::string(drv.driverName) + " " + drv.driverInfo + ", Vulkan " + std::to_string(VK_API_VERSION_MAJOR(p2.properties.apiVersion)) + "." +
+           std::to_string(VK_API_VERSION_MINOR(p2.properties.apiVersion));
 }
 
 // (the window's thread, when the profiler samples its resources)
 void VulkanRenderer::gpu_info(prof::Resources* r, void* self) {
     auto* vk = static_cast<VulkanRenderer*>(self);
     if (r->gpu_name.empty()) {
-        auto drv = vk_struct<VkPhysicalDeviceDriverProperties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES);
-        auto p2 = vk_struct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
-        p2.pNext = &drv;
-        vkGetPhysicalDeviceProperties2(vk->physical_, &p2);
-        r->gpu_name = p2.properties.deviceName;
-        r->gpu_driver = std::string(drv.driverName) + " " + drv.driverInfo + ", Vulkan " + std::to_string(VK_API_VERSION_MAJOR(p2.properties.apiVersion)) + "." +
-                        std::to_string(VK_API_VERSION_MINOR(p2.properties.apiVersion));
+        r->gpu_name = vk->device_name_;
+        r->gpu_driver = vk->driver_text();
     }
     if (!vk->memory_budget_) return;
     auto budget = vk_struct<VkPhysicalDeviceMemoryBudgetPropertiesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
@@ -627,8 +676,8 @@ void VulkanRenderer::destroy_swapchain_images() {
 }
 
 bool VulkanRenderer::create_swapchain() {
-    VkSurfaceCapabilitiesKHR caps;
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps);
+    VkSurfaceCapabilitiesKHR caps{};
+    if (failure_.note(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_, surface_, &caps), "the window's surface")) return false;
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == 0xFFFFFFFFu) {  // the surface takes the swapchain's size: use the window's pixels
         int w = 0, h = 0;
@@ -691,6 +740,7 @@ bool VulkanRenderer::create_swapchain() {
     }
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = swapchain_;
+    const auto timed = present_times_.hold();
     VkSwapchainKHR fresh = VK_NULL_HANDLE;
     VkResult r = vkCreateSwapchainKHR(device_, &ci, nullptr, &fresh);
     destroy_swapchain_images();
@@ -703,6 +753,8 @@ bool VulkanRenderer::create_swapchain() {
     }
     extent_ = extent;
     min_image_count_ = count;
+    present_id_before_ = present_id_;
+    present_stalled_ = 0;
 
     std::uint32_t n = 0;
     vkGetSwapchainImagesKHR(device_, swapchain_, &n, nullptr);
@@ -819,8 +871,36 @@ static int stall_fence(const void* dev, std::uint64_t fence) {
     return r == VK_SUCCESS ? 1 : r == VK_NOT_READY ? 0 : -1;
 }
 
-bool VulkanRenderer::begin_frame() {
-    if (in_frame_) return true;
+void VulkanRenderer::wait_frame(int max_queued) {
+    if (in_frame_ || acquired_ || failure_.failed()) return;
+    // (as many as the swapchain's images or more: the acquire's own wait is the limit)
+    if (wait_for_present_ != nullptr && swapchain_ != VK_NULL_HANDLE && !swapchain_dirty_ && max_queued > 0 &&
+        static_cast<std::size_t>(max_queued) < images_.size() && present_id_ >= present_id_before_ + static_cast<std::uint64_t>(max_queued)) {
+        // Mesa on X11 (its 25.2.8 and 26.2.4) says VK_ERROR_DEVICE_LOST when the time runs out, not VK_TIMEOUT: a timeout here. A device
+        // that is lost says so at the next fence, submit or present
+        const auto wait = [this](std::uint64_t present, std::uint64_t ns) {
+            const VkResult r = wait_for_present_(device_, swapchain_, present, ns);
+            return r == VK_ERROR_DEVICE_LOST ? VK_TIMEOUT : r;
+        };
+        // (a wait that ran out: none until that present is shown)
+        if (present_stalled_ != 0 && wait(present_stalled_, 0) == VK_TIMEOUT) {
+            acquire();
+            return;
+        }
+        const std::uint64_t id = present_id_ + 1 - static_cast<std::uint64_t>(max_queued);
+        rac::stall::Wait sw("a present to be shown (vkWaitForPresentKHR)", id);
+        // (at most 100 ms: a window nobody sees may show none)
+        const VkResult r = wait(id, 100'000'000);
+        present_stalled_ = r == VK_TIMEOUT ? id : 0;
+        if (r == VK_ERROR_OUT_OF_DATE_KHR) swapchain_dirty_ = true;
+        else if (r != VK_TIMEOUT && r != VK_SUBOPTIMAL_KHR) failure_.note(r, "vkWaitForPresentKHR");
+    }
+    acquire();
+}
+
+bool VulkanRenderer::acquire() {
+    if (acquired_) return true;
+    if (failure_.failed()) return false;  // (also: a frame whose submit was refused never signals its fence)
     if (swapchain_dirty_ || !swapchain_) {
         if (!create_swapchain()) return false;
     }
@@ -828,7 +908,7 @@ bool VulkanRenderer::begin_frame() {
     {
         rac::stall::Wait sw("the window's frame fence (arg: the frame)", reinterpret_cast<std::uint64_t>(f.done), static_cast<std::uint64_t>(frame_index_),
                              stall_fence, device_);
-        vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX);
+        if (failure_.note(vkWaitForFences(device_, 1, &f.done, VK_TRUE, UINT64_MAX), "the window's frame fence")) return false;
     }
     timer_.collect(frame_index_);
 
@@ -841,12 +921,17 @@ bool VulkanRenderer::begin_frame() {
         swapchain_dirty_ = true;  // the semaphore was not signalled: the slot stays as it was
         return false;
     }
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
-        std::fprintf(stderr, "[vk] vkAcquireNextImageKHR failed (%d)\n", static_cast<int>(r));
-        return false;
-    }
+    if (failure_.note(r, "vkAcquireNextImageKHR") || (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)) return false;
     if (r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;  // draw this one, rebuild before the next
+    acquired_ = true;
+    return true;
+}
 
+bool VulkanRenderer::begin_frame() {
+    if (in_frame_) return true;
+    if (failure_.failed() || !acquire()) return false;
+    acquired_ = false;
+    Frame& f = frames_[frame_index_];
     vkResetFences(device_, 1, &f.done);  // only now: a skipped frame must leave the fence signalled
     f.gpu_sets_used = 0;
     f.pictures.clear();
@@ -1203,8 +1288,13 @@ void VulkanRenderer::end_frame() {
     std::unique_lock<std::mutex> lock(queue_mutex_);
     rac::stall::submit("the window's frame", reinterpret_cast<std::uint64_t>(queue_), reinterpret_cast<std::uint64_t>(f.done),
                         static_cast<std::uint64_t>(frame_index_));
-    if (VkResult r = vkQueueSubmit(queue_, 1, &si, f.done); r != VK_SUCCESS)
-        std::fprintf(stderr, "[vk] vkQueueSubmit failed (%d)\n", static_cast<int>(r));
+    in_frame_ = false;
+    rendering_ = false;
+    frame_index_ = (frame_index_ + 1) % kFramesInFlight;
+    if (failure_.note(vkQueueSubmit(queue_, 1, &si, f.done), "the window's vkQueueSubmit")) return;  // (nothing to present)
+    // (testing) RAC2_VK_FAIL=lost: the device taken as lost at the 120th frame (rac-engine's RAC1_VK_FAIL / RAC3_VK_FAIL)
+    static const char* const fail = std::getenv("RAC2_VK_FAIL");
+    if (fail != nullptr && std::strcmp(fail, "lost") == 0 && ++fail_frames_ == 120) failure_.note(VK_ERROR_DEVICE_LOST, "RAC2_VK_FAIL=lost, a test");
 
     auto pi = vk_struct<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
     pi.waitSemaphoreCount = 1;
@@ -1212,14 +1302,21 @@ void VulkanRenderer::end_frame() {
     pi.swapchainCount = 1;
     pi.pSwapchains = &swapchain_;
     pi.pImageIndices = &image_index_;
+    const std::uint64_t id = present_id_ + 1;
+    auto pids = vk_struct<VkPresentIdKHR>(VK_STRUCTURE_TYPE_PRESENT_ID_KHR);
+    pids.swapchainCount = 1;
+    pids.pPresentIds = &id;
+    if (wait_for_present_ != nullptr) pi.pNext = &pids;
+    const double at = timed_input_ > 0.0 ? PresentTimes::now() : 0.0;
     VkResult r = vkQueuePresentKHR(queue_, &pi);
     lock.unlock();
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) {
+        present_id_ = id;
+        if (timed_input_ > 0.0 && wait_for_present_ != nullptr) present_times_.presented(device_, wait_for_present_, swapchain_, id, timed_input_, at);
+    }
+    timed_input_ = 0.0;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_dirty_ = true;
-    else if (r != VK_SUCCESS) std::fprintf(stderr, "[vk] vkQueuePresentKHR failed (%d)\n", static_cast<int>(r));
-
-    in_frame_ = false;
-    rendering_ = false;
-    frame_index_ = (frame_index_ + 1) % kFramesInFlight;
+    else failure_.note(r, "vkQueuePresentKHR");
 }
 
 bool VulkanRenderer::imgui_init() {

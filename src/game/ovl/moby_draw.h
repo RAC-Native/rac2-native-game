@@ -32,6 +32,9 @@ extern MobyDrawObserver g_moby_draw_observer;
 void moby_draw_loop(rc::Ctx& c);
 void moby_draw_loop_register();
 
+// (render_frame, for the frame's moby pass) the game's own shadows under the mobys not drawn, the sun's are in their place: docs/mrp-sun.md
+extern bool g_moby_no_shadows;
+
 // Level of Detail (moby_lod.cpp; Options > Graphics, the debug tools' Rendering tab, RAC2_LOD): 0 the original, 1..99 the
 // distances scaled by lod_scale(), 100 no limit. Read by the draw loop at each pass's start.
 void set_lod(int v);

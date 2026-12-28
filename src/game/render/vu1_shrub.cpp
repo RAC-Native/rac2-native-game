@@ -244,6 +244,10 @@ void vu1_shrub_skip(vu1::Vu1& vu, const uint32_t* counts, uint32_t n) {
 namespace {
 const bool g_shrub_skip_set = [] {
     mrp::g_shrub_skip = vu1_shrub_skip;
+    mrp::g_shrub_forget = [](const mrp::TieDead& dead) {  // (runtime/mrp/template_life.h: and what VU1's memory holds found anew)
+        g_classes.forget(dead);
+        g_cache = TemplateCache{};
+    };
     return true;
 }();
 }  // namespace
