@@ -9,11 +9,6 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - **The levels are drawn by the shared engine** (Options > Display > World Renderer: Native, the default; Classic is the drawing of
   before). The ground, the buildings and the plants, with Vulkan and DirectX 12; less work for the computer, above all in wide
   pictures. The characters and the machines are drawn as before (engine v0.1.33).
-- **Joba's arena no longer freezes** (#118). One of Joba's spoken lines is not on the American disc as the game expects it: the
-  game asked for it again without end, and the sound waited for it for ever. It is half a second of silence now (engine v0.1.31).
-- **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
-  developer, at any of their exhibits, the greeting never started and every message after it stayed silent. It is half a second of
-  silence now, then the comment (engine v0.1.31).
 - **The controls answer sooner with V-Sync on**, most of all on a 60 Hz display (most laptops). Finished pictures waited
   in line to be shown, and the pad was read before that wait instead of after it. On a 60 Hz Windows laptop: from 133 ms to 50. ([Pacing](docs/pacing.md#from-the-pad-to-the-screen))
 - **V-Sync turned off and on again** follows the display's refresh again within seconds. The game could stay on its own clock,
@@ -68,6 +63,18 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   The original round shadows under the characters are hidden while the new ones are there.
 - **Enhanced: broken objects with random colours and spikes** (#28, "Rainbow Horror"). A piece of Notak's mannequins has the same
   shape data as another part of it, and was drawn from memory nothing had written. Its triangles are now told by its own data.
+
+## 0.2.3
+
+A fix for the freeze in Joba's arena.
+
+- **Joba's arena no longer freezes** (#118, and very likely #132). With the American disc, one of the announcer's remarks, on a streak
+  of kills, is not on the disc in the form the game can play. The game asked for it again without end: the sound effects and the voices
+  went, and the game stopped or stayed on a black screen after the last round. That remark is now half a second of silence and
+  the game goes on, as on the PS2.
+- **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
+  developer, every message after it stayed silent.
+- Nothing else changes: the same game. The engine is v0.1.35, which is v0.1.30 with this fix. Your saves and settings are kept.
 
 ## 0.2.2
 
