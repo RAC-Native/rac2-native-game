@@ -49,6 +49,7 @@ void moby_chain_points_pose(rc::Ctx& c) {
 }
 
 void update_pose_register() {
+    register_update_copies([](const ImageTable& t) { return t.f.coll_moby_test; }, moby_pose_matrices, "moby_pose_matrices");
     // Distances from the matrix evaluator in all 27 level images.
     register_update_copies([](const ImageTable& t) -> uint32_t {
         return t.g.anim_slot_roots ? t.f.coll_moby_test - 0x858 : 0;

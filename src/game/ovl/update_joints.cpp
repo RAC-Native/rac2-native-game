@@ -2,6 +2,7 @@
 // math with the engine and keeps the update's own DMA registers.
 #include <rac/moby/layout.h>
 #include <rac/moby/masked.h>
+#include <rac/moby/matrices.h>
 #include <rac/moby/blend.h>
 #include <rac/moby/capture.h>
 #include "game/image_table.h"
@@ -29,9 +30,12 @@ struct PoseTransfer {
         wr<uint32_t>(kTOSPR, 0x104);
     }
     void operator()(uint32_t off, uint32_t from, uint32_t count) const {
+        load(off == 0x3000 || off == 0x3600 ? SPR | off : off, from, count);
+    }
+    static void load(uint32_t off, uint32_t from, uint32_t count) {
         wr<uint32_t>(kTOSPR + 0x10, from);
         wr<uint32_t>(kTOSPR + 0x20, count);
-        wr<uint32_t>(kTOSPR + 0x80, off == 0x3000 || off == 0x3600 ? SPR | off : off);
+        wr<uint32_t>(kTOSPR + 0x80, off);
         wr<uint32_t>(kTOSPR, 0x100);
         while ((rd<uint32_t>(kTOSPR) & 0x100u) != 0) {}
     }
@@ -76,6 +80,14 @@ void moby_pose_capture(rc::Ctx& c) {
 void moby_pose_blend(rc::Ctx& c) {
     rac2::moby::moby_pose_blend(rac2::moby::AnimationRecord(c.r32(4)), PoseTransfer{}, store_pose);
     c.gpr[31].hi = 0;
+}
+
+// orig: L1:0x0030b358. The collision caller consumes a3.
+void moby_pose_matrices(rc::Ctx& c) {
+    const uint64_t saved[4] = {c.gpr[24].lo, c.gpr[24].hi, c.gpr[25].lo, c.gpr[25].hi};
+    const auto object = rac2::moby::Moby<rac2::moby::Rac2>(c.r32(4));
+    const auto result = rac2::moby::moby_pose_matrices(object, int32_t(c.r32(5)), int32_t(c.r32(6)), saved, PoseTransfer::load);
+    c.set32(7, int32_t(result));
 }
 
 }  // namespace rac2::game
