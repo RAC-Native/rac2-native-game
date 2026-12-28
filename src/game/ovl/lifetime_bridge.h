@@ -155,7 +155,30 @@ inline void spawn(rc::Ctx& c) {
     c.set32(2, result);
 }
 
+// The scan leaves the first address past the tail and the last counted
+// state in the caller's registers, even when no end marker was found.
+inline void count_slots(rc::Ctx& c) {
+    const auto slots = pool(image_row("moby_free_slots_count"));
+    const auto first = ee_read<uint32_t>(slots.slots.first_dynamic);
+    const auto scan = rac2::moby::moby_free_slots_count<rac2::moby::Rac2>(slots);
+    c.set32(2, 0);
+    c.set32(3, scan.end);
+    c.set32(4, scan.next);
+    c.set32(5, scan.past_end);
+    if (first < scan.end) {
+        c.set32(6, scan.end);
+        c.set32(7, scan.frame);
+        c.set32(8, 1);
+    }
+    if (scan.last_counted) {
+        c.set32(1, (slots.available + 0x8000) & 0xffff0000u);
+        c.set32(3, ee_read<uint8_t>(scan.last_counted + 0x20) ^ 0xff);
+    }
+}
+
 inline void install() {
+    register_update_copies([](const ImageTable& t) { return t.g.anim_slot_roots ? t.f.moby_retire - 0x3f8 : 0; }, count_slots,
+                           "moby_free_slots_count");
     register_update_copies([](const ImageTable& t) { return t.g.anim_slot_roots ? t.f.moby_retire - 0x368 : 0; }, spawn, "moby_spawn",
                            rc::Ret::Int);
     register_update_copies([](const ImageTable& t) { return t.g.anim_slot_roots ? t.f.moby_retire - 0x270 : 0; }, init, "moby_init");
