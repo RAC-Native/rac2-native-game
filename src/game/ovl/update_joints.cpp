@@ -2,6 +2,7 @@
 // math with the engine and keeps the update's own DMA registers.
 #include <rac/moby/layout.h>
 #include <rac/moby/masked.h>
+#include <rac/moby/blend.h>
 #include <rac/moby/capture.h>
 #include "game/image_table.h"
 #include "game/ovl/update.h"
@@ -35,6 +36,14 @@ struct PoseTransfer {
         while ((rd<uint32_t>(kTOSPR) & 0x100u) != 0) {}
     }
 };
+
+void store_pose(uint32_t dst, uint32_t off, uint32_t n) {
+    wr<uint32_t>(kFROM + 0x80, off);
+    wr<uint32_t>(kFROM + 0x20, n);
+    wr<uint32_t>(kFROM + 0x10, dst);
+    wr<uint32_t>(0x1000e010, 0x100);
+    wr<uint32_t>(kFROM, 0x100);
+}
 }  // namespace
 
 // orig: L1:0x0030c2c0
@@ -58,14 +67,14 @@ void moby_pose_local(rc::Ctx& c) {
 // orig: L1:0x00309e40
 void moby_pose_capture(rc::Ctx& c) {
     const auto slots = image_row("moby_pose_capture").g.anim_slot_roots - 0x8000;
-    rac2::moby::moby_pose_capture(rac2::moby::Moby<rac2::moby::Rac2>(c.r32(4)), c.r32(5), slots, PoseTransfer{},
-        [](uint32_t dst, uint32_t off, uint32_t n) {
-            wr<uint32_t>(kFROM + 0x80, off);
-            wr<uint32_t>(kFROM + 0x20, n);
-            wr<uint32_t>(kFROM + 0x10, dst);
-            wr<uint32_t>(0x1000e010, 0x100);
-            wr<uint32_t>(kFROM, 0x100);
-        });
+    rac2::moby::moby_pose_capture(rac2::moby::Moby<rac2::moby::Rac2>(c.r32(4)), c.r32(5), slots,
+                                  PoseTransfer{}, store_pose);
+    c.gpr[31].hi = 0;
+}
+
+// orig: L1:0x0030ab00
+void moby_pose_blend(rc::Ctx& c) {
+    rac2::moby::moby_pose_blend(rac2::moby::AnimationRecord(c.r32(4)), PoseTransfer{}, store_pose);
     c.gpr[31].hi = 0;
 }
 

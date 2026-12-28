@@ -35,6 +35,7 @@ void moby_pose_masked(rc::Ctx& c);
 // update_pose.cpp: the joints' local pose and chains (kept instruction for instruction)
 void moby_pose_local(rc::Ctx& c);
 void moby_pose_capture(rc::Ctx& c);
+void moby_pose_blend(rc::Ctx& c);
 void moby_chain_pose(rc::Ctx& c);
 void moby_chain_points_pose(rc::Ctx& c);
 void update_pose_register();
