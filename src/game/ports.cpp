@@ -2,6 +2,7 @@
 #include "game/ovl/animation_bridge.h"
 #include "game/ovl/lifetime_bridge.h"
 #include "game/ovl/colour_bridge.h"
+#include "game/ovl/sphere_bridge.h"
 #include "game/ovl/moby_draw.h"
 #include "game/ovl/moby_native.h"
 #include "game/ports.h"
@@ -49,6 +50,7 @@ void ports_register() {
     animation_bridge::install();
     lifetime_bridge::install();
     colour_bridge::install();
+    sphere_bridge::install();
     crate_register();
     camera_register();  // (the camera: docs/native.md stage C)
     camera_types_register();
