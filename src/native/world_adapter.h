@@ -17,6 +17,11 @@ struct ImageTable;
 }
 
 namespace rac2::native {
+#if RAC2_MATERIALS
+void materials_set(bool detail, bool lights);
+#else
+inline void materials_set(bool, bool) {}
+#endif
 
 #if RAC2_HAS_NATIVE_WORLD
 extern bool g_tie_check;  // (the frame's cull is being noted)

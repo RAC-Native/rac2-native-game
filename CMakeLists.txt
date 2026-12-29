@@ -135,6 +135,10 @@ if(NOT APPLE AND EXISTS ${_rac2_engine}/src/rac/scene/CMakeLists.txt)
     list(APPEND RAC_GAME_MODULES scene)
     if(EXISTS ${_rac2_engine}/src/rac/level/CMakeLists.txt)  # (the levels read from the game's memory, for it)
         list(APPEND RAC_GAME_MODULES level)
+        if(EXISTS ${_rac2_engine}/src/rac/look/scene.h)
+            set(RAC2_MATERIALS ON)
+            add_compile_definitions(RAC2_MATERIALS=1)
+        endif()
     endif()
 endif()
 # Windows: the Direct3D 12 renderer beside Vulkan (Options > Display > Renderer or RAC2_RENDERER=d3d12: docs/d3d12.md), on the engine's
@@ -348,7 +352,12 @@ target_compile_definitions(rac2_render PRIVATE $<TARGET_PROPERTY:rac::gs_gpu,INT
 if(RAC2_VULKAN)
     # (the MRP's occlusion: the engine's bodies, rac/look/glsl.h, as files on glslc's include path -- docs/mrp-ao.md)
     rac_engine_look_glsl(RAC2_LOOK_GLSL)
+    if(RAC2_MATERIALS)
+        list(APPEND RAC2_LOOK_GLSL ${_rac2_engine}/src/rac/scene/shaders)
+        set(_material_shader src/render/vk/shaders/mrp_material.frag)
+    endif()
     rac2_add_spirv(rac2_render_shaders INCLUDES ${RAC2_LOOK_GLSL} SOURCES
+        ${_material_shader}
         src/render/vk/shaders/triangle.vert
         src/render/vk/shaders/triangle.frag
         src/render/vk/shaders/picture.vert
@@ -590,6 +599,10 @@ if(EXISTS "${RAC2_GEN_DIR}/images.cpp")
             target_link_libraries(rac2_native_world PUBLIC rac::level rac::gs_gpu PRIVATE rac::scene_shaders)
             target_sources(rac2_game PRIVATE src/native/level_adapter.cpp src/native/moby_adapter.cpp)
             target_link_libraries(rac2_game PRIVATE rac2_native_world)
+            if(RAC2_MATERIALS)
+                target_sources(rac2_game PRIVATE src/native/materials.cpp)
+                target_link_libraries(rac2_game PRIVATE rac::look)
+            endif()
         endif()
     endif()
     add_executable(rac2-boot src/host/boot_main.cpp)

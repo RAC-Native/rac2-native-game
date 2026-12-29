@@ -1,4 +1,7 @@
 #include "native/world_draw.h"
+#if RAC2_MATERIALS
+#include "native/materials.h"
+#endif
 
 #include <rac/gs_gpu/gs_device.h>
 #include <rac/level/level_drawer.h>
@@ -132,6 +135,9 @@ void scene_gone() {
 }
 
 void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t) {
+#if RAC2_MATERIALS
+    materials_end();
+#endif
     Drawing& d = drawing();
     d.now.reset();
     if (std::exchange(d.open, false)) d.host->scene_end();  // (the scene before had no picture to go to)
@@ -156,6 +162,9 @@ void scene_prepare(uint32_t id, const rac::gs_gpu::SceneTarget& t) {
 static void draw_now(Drawing& d, const rac::gs_gpu::SceneTarget& t) {
     rac::scene::View v = d.now->frame.view;
     v.near_z *= t.near_z;  // (the target's depth: near_z over the GS's w)
+#if RAC2_MATERIALS
+    if (d.host) materials_begin(d.now->frame.id, v, t, d.drawer->renderer(), rac::scene::scene_shader_ids(kFirst).lit);
+#endif
     // The target's view begins the half pixel of the GS inside the picture that its vertices are moved by, and a viewport clips what it
     // draws at its sides: the picture's first columns and rows had no world. The same view, wider about its middle, over all of it
     const float over_x = std::max(t.view_x, 0.0f), over_y = std::max(t.view_y, 0.0f);

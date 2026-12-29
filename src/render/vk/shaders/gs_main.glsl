@@ -304,6 +304,14 @@ void main() {
 #endif
     wrap_modes();
     vec4 c = clamp(smooth_mrp() ? v_color : floor(v_color + 0.5), 0.0, 255.0);  // (the GS's colours are integers)
+#ifdef MRP_MATERIAL
+    vec2 screen = (gl_FragCoord.xy - projection.xy) * projection.zw;
+    vec3 relative = (rays[2].xyz + screen.x * rays[0].xyz + screen.y * rays[1].xyz) / max(gl_FragCoord.z, 1e-9);
+    vec3 normal = cross(dFdx(relative), dFdy(relative));
+    normal /= (dot(normal, relative) > 0.0 ? -1.0 : 1.0) * max(length(normal), 1e-12);
+    scene_material(surfaces[(pc.mip >> 16) & 255u], relative);
+    vec3 albedo = vec3(128.0 / 255.0);
+#endif
     if ((pc.flags & 1u) != 0u) {
         vec2 uv;
         float q = 1.0;
@@ -313,7 +321,13 @@ void main() {
             q = v_stq.z != 0.0 ? v_stq.z : 1e-20;
             uv = v_stq.xy / q * vec2(pc.tsize.xy);
         }
+#ifdef MRP_MATERIAL
+        uv += sh_mat_uv(vec2(0), 1u) * vec2(pc.tsize.xy);
+#endif
         vec4 t = texel(uv, q);
+#ifdef MRP_MATERIAL
+        albedo = t.rgb / 255.0;
+#endif
         uint tfx = (pc.flags >> 2) & 3u;
         bool tcc = (pc.flags & 16u) != 0u;
         if (tfx == 0u) {
@@ -328,6 +342,12 @@ void main() {
             if (tcc) c.a = tfx == 2u ? min(t.a + af, 255.0) : t.a;
         }
     }
+#ifdef MRP_MATERIAL
+    vec3 added = light.texel.w > 0.0 ? points_light(relative, normal) : vec3(0);
+    vec3 own = c.rgb / 255.0;
+    vec4 shaded = scene_shade(vec4(own + added * albedo, c.a / 128.0), own, albedo, v_color.rgb / 128.0 + added, normal, 1.0);
+    c = clamp(shaded * vec4(255, 255, 255, 128), 0.0, 255.0);
+#endif
     if ((pc.flags & 32u) != 0u) {
         float f = clamp(smooth_mrp() ? v_fog : floor(v_fog + 0.5), 0.0, 255.0);
         vec3 fc = vec3(float(pc.fogcol & 0xffu), float((pc.fogcol >> 8) & 0xffu), float((pc.fogcol >> 16) & 0xffu));

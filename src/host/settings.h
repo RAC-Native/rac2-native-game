@@ -2,6 +2,8 @@
 // (~/Library/Application Support/rac2-native/ on macOS): one "key=value" a line.
 #pragma once
 
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace rac2::host {
@@ -57,6 +59,11 @@ struct Settings {
     int ao_applied() const { return graphics == 0 ? 0 : ao == 3 ? 5 : ao; }  // (the GS core's modes: 3..6 SSAO, SSAO+, HBAO, GTAO)
     // the sun's shadows (Dynamic Shadows) and rays (Sun Rays), docs/mrp-sun.md: 0 Off, 1 Low, 2 Medium, 3 High. No preset turns them on
     int sun_shadows = 0, sun_rays = 0;
+    int surface_detail = 0, placed_lights = 0;
+    bool materials_available(int running_api) const {
+        const char* device = std::getenv("RAC2_GS_DEVICE");
+        return graphics != 0 && world_renderer != 0 && running_api == 0 && (!device || std::strcmp(device, "facade") != 0);
+    }
     int sun_shadows_applied() const { return graphics == 0 ? 0 : sun_shadows; }
     int sun_rays_applied() const { return graphics == 0 ? 0 : sun_rays; }
     // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount

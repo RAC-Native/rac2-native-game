@@ -54,6 +54,7 @@ struct PauseRow {
     GameSetting setting = GameSetting::None;
     bool listening = false;
     Button button = NoButton;
+    bool enabled = true;
 };
 
 struct MenuPage {
@@ -80,6 +81,7 @@ struct MenuPage {
     enum class Text { Entry, Help, Note };  // (Note: the HD index's, beside the entry)
     std::string (*text)(void* user, Text what, int language) = nullptr;
     void (*moved)(void* user) = nullptr;  // (the game thread; optional) another row selected
+    bool (*enabled)(void* user, int i) = nullptr;
 };
 
 // a text of ours the game looks up by its number: the LaserMines' name (src/game/hero/laser_mines.cpp)

@@ -135,6 +135,9 @@ int main(int argc, char** argv) {
     const int menu_every = std::getenv("RAC2_DUMP_EVERY") ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
     rac2::host::ExitMenu exit_menu;
+    const auto enabled = [](const char* key) { const char* e = std::getenv(key); return e && std::atoi(e) != 0; };
+    const bool enhanced = enabled("RAC2_GRAPHICS_ENHANCED");
+    rac2::native::materials_set(enhanced && enabled("RAC2_SURFACE_DETAIL"), enhanced && enabled("RAC2_PLACED_LIGHTS"));
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
     // (and Options > PC Controls: its file RAC2_CONTROLS_FILE, else the player's; no devices: a rebinding times out)
     std::unique_ptr<rac2::host::ControlsMenu> controls_menu;
@@ -300,6 +303,8 @@ int main(int argc, char** argv) {
                          rac2::language_code(graphics_settings.voice_language_value()));
             rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
             rac2::native::world_draw_set(graphics_settings.world_renderer != 0);
+            const bool on = graphics_settings.materials_available(0);
+            rac2::native::materials_set(on && graphics_settings.surface_detail, on && graphics_settings.placed_lights);
         }
         if (exit_menu.chosen()) {
             std::fprintf(stderr, "rac2-boot: vsync %d: Exit to Desktop chosen\n", f + 1);

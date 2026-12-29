@@ -152,6 +152,10 @@ const Option kGraphics[] = {
     {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
     {"Dynamic Shadows", &Settings::sun_shadows, 0, 3, kSteps, nullptr},
     {"Sun Rays", &Settings::sun_rays, 0, 3, kSteps, nullptr},
+#if RAC2_MATERIALS
+    {"Surface Detail", &Settings::surface_detail, 0, 1, kOnOff, nullptr},
+    {"Placed Lights", &Settings::placed_lights, 0, 1, kOnOff, nullptr},
+#endif
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
@@ -218,10 +222,16 @@ const Option* page_row(int page, int i) {
 }
 int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
 
+const char* unavailable(const Option& o, const Settings& s, const Lists& lists) {
+    if (o.field != &Settings::surface_detail && o.field != &Settings::placed_lights) return nullptr;
+    if (s.materials_available(lists.api_running)) return nullptr;
+    return lists.api_running != 0 || s.world_renderer != 0 ? "Needs Vulkan" : "Needs Native";
+}
+
 // a row stepped (rc::MenuPage::step): true when its value changed
 bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
     const Option* o = i < page_rows(s, page) ? page_row(page, i) : nullptr;
-    if (o == nullptr) return false;
+    if (o == nullptr || unavailable(*o, s, lists)) return false;
     if (page == 1 && i == kPresetRow) {  // (from Custom: Medium's neighbours, or Low round)
         const int p = s.preset(), base = p >= Settings::kPresetCount ? 1 : p;
         const int n = dir == 0 ? (p >= Settings::kPresetCount ? 0 : (p + 1) % Settings::kPresetCount)
@@ -282,6 +292,12 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[0].step = &GraphicsMenu::step_fn<0>;
     pages_[0].count = &GraphicsMenu::count_fn<0>;
     pages_[1].row = &GraphicsMenu::row_fn<1>;
+    pages_[1].enabled = [](void* self, int i) {
+        auto* m = static_cast<GraphicsMenu*>(self);
+        std::lock_guard<std::mutex> lock(m->m_);
+        const Option* o = page_row(1, i);
+        return o && !unavailable(*o, m->shown_, m->lists_);
+    };
     pages_[1].step = &GraphicsMenu::step_fn<1>;
     pages_[1].count = &GraphicsMenu::count_fn<1>;
     pages_[2].row = &GraphicsMenu::row_fn<2>;
@@ -323,6 +339,10 @@ void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& val
     }
     const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->lists_));
     name = o->label;
+    if (const char* reason = unavailable(*o, m->shown_, m->lists_)) {
+        value = reason;
+        return;
+    }
     // (the GPU is taken at the start only: a value other than the one the game started with says so)
     if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
     if (o->field == &Settings::graphics_api && v != m->lists_.api_start) name = "Renderer (next start)";

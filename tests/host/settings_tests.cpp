@@ -46,6 +46,26 @@ int main() {
               r.ao == d.ao && r.ao_intensity == d.ao_intensity && r.render_scale == d.render_scale && r.fps_cap == d.fps_cap &&
               r.skip_cutscenes == d.skip_cutscenes && r.vibration == d.vibration && r.hud == d.hud);
     }
+    {
+        Settings s;
+        CHECK(!s.surface_detail && !s.placed_lights && !s.materials_available(0));
+        s.graphics = 1;
+        CHECK(s.materials_available(0) && !s.materials_available(1));
+        s.world_renderer = 0;
+        CHECK(!s.materials_available(0));
+        s.world_renderer = 1;
+        for (int i = 0; i < Settings::kPresetCount; ++i) {
+            s.set_preset(i);
+            CHECK(!s.surface_detail && !s.placed_lights);
+        }
+        s.surface_detail = 1;
+        s.set_preset(0);
+        Settings r;
+        CHECK(s.save() && r.load() && r.surface_detail == 1 && r.placed_lights == 0);
+        r.placed_lights = 1;
+        r.set_preset(1);
+        CHECK(r.save() && s.load() && s.placed_lights == 1 && s.surface_detail == 1);
+    }
     // World Renderer: Native until the player chooses, then kept; what is not one of its names is Native
     {
         Settings s;

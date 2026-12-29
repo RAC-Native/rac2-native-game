@@ -276,6 +276,7 @@ struct Pause {
             for (int i = 0; i < count; ++i) {
                 PauseRow line{page, i, {}, {}, {}};
                 page->row(page->user, i, line.name, line.value);
+                line.enabled = !page->enabled || page->enabled(page->user, i);
                 if (p == Display) {
                     const int target = i == page->vibration_row ? Controls : i == page->game_speed_row ? Gameplay : Display;
                     if (target != g_cur) continue;
@@ -911,7 +912,7 @@ bool menu_options_view(uint32_t state, uint32_t list, int selected, MenuView& v)
                 constexpr const char* notes[] = {"Gamepad", "Style and aim", "Axes and rotation speed", "Device", "Mouse settings", "Rumble strength"};
                 value = tr(notes[l.index]);
             }
-            v.lines.push_back({glyphs(l.name), glyphs(value), l.action, true, l.button});
+            v.lines.push_back({glyphs(l.name), glyphs(value), l.action, l.enabled, l.button});
         }
         v.count = int(v.lines.size());
         return true;

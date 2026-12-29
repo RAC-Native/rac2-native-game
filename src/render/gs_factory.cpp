@@ -14,6 +14,9 @@
 
 #if RAC2_HAS_NATIVE_DRAW
 #include "native/world_draw.h"
+#if RAC2_MATERIALS
+#include "native/materials.h"
+#endif
 #endif
 
 #include "native/world_cast.h"
@@ -39,6 +42,13 @@ struct Rac2GsHooks final : rac::gs_gpu::Hooks {
         return m;
     }
 #if RAC2_HAS_NATIVE_DRAW
+#if RAC2_MATERIALS
+    uint16_t moby_material(const gs::Primitive& p, const mrp::TieDraw* draw) override {
+        if (!native::material_data()) return 0;
+        const auto* part = draw ? draw->native.get() : nullptr;
+        return native::material_slot(part && part->skin ? part->skin->o_class : -1, p.tex.get());
+    }
+#endif
     void scene_prepare(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_prepare(id, t); }
     void scene_draw(std::uint32_t id, const rac::gs_gpu::SceneTarget& t) override { native::scene_draw(id, t); }
     bool scene_z(std::uint32_t id, double& at_far, double& per_q) override { return native::scene_z(id, at_far, per_q); }
