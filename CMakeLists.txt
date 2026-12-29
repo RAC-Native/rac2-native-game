@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(rac2-native VERSION 0.2.0 LANGUAGES C CXX ASM)
+project(rac2-native VERSION 0.2.3 LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -74,7 +74,7 @@ set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC
 set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 # the engine release engine/ is pinned to (the tag v0.1.14, engine/CHANGELOG.md): the configure stops when they differ
-set(RAC_GAME_ENGINE_VERSION 0.1.25)
+set(RAC_GAME_ENGINE_VERSION 0.1.35)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A)
 set(RAC_GAME_MODULES platform io profiler gs gs_gpu pad control ps2 math collision moby anim formats ui sound look)  # (ui: the mouse in the menus, docs/menu-mouse.md; pad, 2026-12-15: rac::pad::Chooser, which gamepad plays: engine docs/pad-choose.md; collision: engine docs/shared-collision.md; moby: engine docs/shared-moby.md; look: the occlusion's shader bodies, docs/mrp-ao.md)
@@ -324,6 +324,14 @@ if(WIN32)
         COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rac2-native>" "-DSEARCH_DIR=${RAC2_COMPILER_BIN}"
                 "-DOBJDUMP=${CMAKE_OBJDUMP}" -P "${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake"
         VERBATIM)
+    # the same copy and check on its own, every time it is asked for (tools/setup.py, after the build): a POST_BUILD step
+    # that failed after the link (a DLL held by an antivirus) leaves a program the next build takes as up to date, and
+    # that closes at its start without its DLLs (rac1-native-game #251)
+    add_custom_target(rac2-runtime-dlls
+        COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rac2-native>" "-DSEARCH_DIR=${RAC2_COMPILER_BIN}"
+                "-DOBJDUMP=${CMAKE_OBJDUMP}" -P "${CMAKE_SOURCE_DIR}/cmake/copy_runtime_dlls.cmake"
+        VERBATIM)
+    add_dependencies(rac2-runtime-dlls rac2-native)
 endif()
 
 # ==== The static recompiler's run time (ADR 1) and the generated code ====

@@ -4,7 +4,41 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
-## 0.2.0 (not released yet)
+## 0.2.3
+
+A fix for the freeze in Joba's arena.
+
+- **Joba's arena no longer freezes** (#118, and very likely #132). With the American disc, one of the announcer's remarks, on a streak
+  of kills, is not on the disc in the form the game can play. The game asked for it again without end: the sound effects and the voices
+  went, and the game stopped or stayed on a black screen after the last round. That remark is now half a second of silence and
+  the game goes on, as on the PS2.
+- **The Insomniac Museum's messages no longer stop the sound** (#42). The same kind of line: the second time you heard a certain
+  developer, every message after it stayed silent.
+- Nothing else changes: the same game. The engine is v0.1.35, which is v0.1.30 with this fix. Your saves and settings are kept.
+
+## 0.2.2
+
+A build fix for recent compilers.
+
+- **The game builds with Clang 23** too (Arch Linux and other systems that already have it). The setup stopped in
+  `engine/src/rac/gs_gpu/gs_core.cpp` with "use of undeclared identifier 'LONG_MAX'" (rac-native-launcher #37): a header that
+  older compilers brought along by themselves is now named.
+- Nothing else changes: the same game. The engine is v0.1.30, which is v0.1.25 with that one line. If 0.2.1 already runs for
+  you, this version brings nothing new.
+
+## 0.2.1
+
+A Windows fix.
+
+- **Windows: the game no longer closes at its start when its DLLs are missing.** The game needs about 80 DLLs beside its
+  program, copied there after the build. When that copy failed once (an antivirus holding a file, for example), nothing copied
+  them again: the game closed at once with error 0xC0000135, without a log, and the setup still said everything was fine.
+  Every setup now copies them again and checks that none is missing, also when the game is built already; when one cannot
+  be put in place, the setup stops and says which file and why (rac1-native-game #251). An install with this problem is
+  fixed by updating to 0.2.1 from the launcher, or by running `setup.cmd` again; saves and settings are kept.
+- Nothing else changes: the same engine (v0.1.25) and the same game.
+
+## 0.2.0
 
 Going Commando now runs on the shared engine of the native ports, [rac-engine](https://github.com/RAC-Native/rac-engine),
 like rac1-native and rac3-native: the hardware layer, the GS, sound and movies, the memory card, the menus' mouse and the

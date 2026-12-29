@@ -146,6 +146,7 @@ public:
         if (dx == r.x && dy == r.y) copy_regions(src, dst, {r});
     }
     void read_rows(GsImage* target, GsImage* copy, std::uint32_t w, std::uint32_t y0, std::uint32_t y1, float sx, float sy, GsBuffer* dst) override;
+    void read_image(GsImage* i, GsBuffer* dst) override;
     void upload_texture(GsImage* tex, const GsBuffer* src, std::uint64_t off) override;
     void begin_rendering(GsImage* target, GsImage* depth) override;
     void end_rendering() override;
@@ -501,6 +502,19 @@ void MetalGsDevice::copy_regions(GsImage* target, GsImage* copy, const std::vect
                 destinationLevel:0
                destinationOrigin:MTLOriginMake(static_cast<NSUInteger>(r.x), static_cast<NSUInteger>(r.y), 0)];
     }
+}
+
+// orig: (host) an image's pixels, all of it, into `dst` (testing: RAC2_DUMP_PICTURE)
+void MetalGsDevice::read_image(GsImage* i, GsBuffer* dst) {
+    [blit() copyFromTexture:img(i)->tex
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(i->w, i->h, 1)
+                   toBuffer:mbuf(dst)
+          destinationOffset:0
+     destinationBytesPerRow:static_cast<NSUInteger>(i->w) * 4
+   destinationBytesPerImage:static_cast<NSUInteger>(i->w) * i->h * 4];
 }
 
 void MetalGsDevice::read_rows(GsImage* target, GsImage* copy, std::uint32_t w, std::uint32_t y0, std::uint32_t y1, float sx, float, GsBuffer* dst) {

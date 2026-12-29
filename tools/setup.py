@@ -729,7 +729,44 @@ def build(jobs):
         fail(f"{EXE} is missing after the build, although the build finished.\n"
              "         An antivirus (Windows Security too) may have removed it: look in its protection history, allow\n"
              f"         the file (or exclude this folder: {ROOT}), then run {SETUP_CMD} again.")
+    if WINDOWS:
+        runtime_dlls()
     ok(f"Built {EXE.relative_to(ROOT)}")
+
+
+def cmake_error_detail(log):
+    """The last CMake error of the log's last command as one line: its message is wrapped over several indented lines,
+    and the one that names the file ("Failed to run objdump on: ...avcodec-63.dll") is not the first."""
+    try:
+        lines = log.read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    start = max((i for i, l in enumerate(lines) if l.startswith("$ ")), default=0)
+    at = max((i for i in range(start, len(lines)) if lines[i].startswith("CMake Error")), default=None)
+    if at is None:
+        return ""
+    body = []
+    for l in lines[at + 1:]:
+        if not l.strip():  # (CMake leaves a blank line before a path it quotes)
+            continue
+        if not l[:1].isspace():
+            break
+        body.append(l.strip())
+    return " ".join(body)
+
+
+def runtime_dlls():
+    """Windows: the DLLs the program needs copied beside it again and checked (CMakeLists.txt rac2-runtime-dlls), also
+    when the program was up to date: a copy that failed after the link leaves a program that closes at its start with
+    0xC0000135 and writes no log (rac1-native-game #251)."""
+    if run_logged(["cmake", "--build", str(BUILD_DIR), "--target", "rac2-runtime-dlls"], BUILD_LOG):
+        return
+    detail = cmake_error_detail(BUILD_LOG)
+    if detail:
+        print(f"    {detail}")
+    fail(f"{EXE.name} was built, but the DLLs it needs could not all be put beside it (see above): it would close at\n"
+         "         its start. An antivirus (Windows Security too) may hold one of them: allow the files (or exclude this\n"
+         f"         folder: {ROOT}), then run {SETUP_CMD} again.")
 
 
 # What the build compiles (CMake's inputs): a file newer than the program means a new version (a git pull) that was
@@ -1467,6 +1504,8 @@ def main():
     if args.no_build:
         if not EXE.exists():
             fail(f"--no-build, but {EXE.relative_to(ROOT)} does not exist yet.")
+        if WINDOWS:
+            runtime_dlls()
         ok("Skipped (--no-build)")
     else:
         build(jobs)
