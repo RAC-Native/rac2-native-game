@@ -1459,7 +1459,23 @@ def run_update(args):
 
 # --- main ---------------------------------------------------------------------------------------
 
+def ps5_setup(argv):
+    """setup.py --ps5: what the PS5 needs of this game (docs/ps5.md); the console reads the disc's files from its own image."""
+    try:
+        sys.path.insert(0, str(ROOT / "engine/tools/ps5"))
+        import ps5_setup as ps5
+    except ImportError:
+        fail("engine/ has no tools for the PS5: run the setup once, or `git submodule update --init`.")
+    # (the disc is not looked for: the code is of the one it was set up with)
+    current = (GEN_DIR / "images.cpp").is_file() and str(load_state().get("recomp")).endswith(":" + sources_fingerprint(RECOMP_SOURCES))
+    stamp = MRP_ASSETS / "version.txt"
+    current = current and stamp.is_file() and stamp.read_text().strip() == MRP_ASSETS_VERSION
+    return ps5.main(argv, ROOT, "rac2", GEN_DIR, current, [("assets/mrp", MRP_ASSETS)], script="tools/ps5/title.sh")
+
+
 def main():
+    if "--ps5" in sys.argv[1:]:  # the PS5's program and files, after this setup (engine/tools/ps5/ps5_setup.py)
+        sys.exit(ps5_setup([a for a in sys.argv[1:] if a != "--ps5"]))
     if "--check" in sys.argv[1:]:  # exit status 10 when a setup is due (what it would redo, one per line)
         due = setup_due()
         print("\n".join(due) if due else "up to date")

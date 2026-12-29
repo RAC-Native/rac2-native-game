@@ -9,7 +9,7 @@ A port in progress, for a console that already runs homebrew. It uses the public
 | --- | --- |
 | The engine's platform (`rac::platform`), the game's runtime and the tests compiled for the PS5 | done |
 | `rac2-boot`, the game without a picture | runs (PS5 Pro, 14.40: the test app, 600 vsyncs) |
-| The app: picture (Vulkan, Mesa's RADV for the PS5), sound, controller | compiled; **not yet run on a console** |
+| The app: picture (Vulkan, Mesa's RADV for the PS5), sound, controller | played (PS5 Pro, 14.40) |
 | The movies (FFmpeg) | played, as wide as the screen (`RAC2_MOVIE_FILL=0` in env.txt: their 4:3 shape) |
 
 ## Building
@@ -56,7 +56,16 @@ The game with its picture (Vulkan), sound and the DualSense, started from the ho
 tools/ps5/title.sh     # Linux; build-ps5/app/PPSA99402/   (TITLE=tests: the tests above in one app instead)
 ```
 
-Copy the folder `PPSA99402` to `/data/homebrew/` on the console (kstuff and ShadowMountPlus running), and your disc image into it
+For the launcher's app (rac-native-launcher's `ps5/README.md`), after `./setup.sh`, on any system with Docker:
+
+```sh
+python3 tools/setup.py --ps5 --out ~/Desktop            # build it; the console's files in ~/Desktop/PPSA99402
+python3 tools/setup.py --ps5 --send 192.168.1.20        # or sent to the console by FTP: only what changed
+```
+
+The desktop launcher's *PS5* page runs the same two (`engine/tools/ps5/ps5_setup.py`, `--help`).
+
+The app by itself, without the launcher: copy the folder `PPSA99402` to `/data/homebrew/` on the console (kstuff and ShadowMountPlus running), and your disc image into it
 as `rac2.iso`. An app sees its own folder (`/app0`), not the rest of `/data`. In `data/`, or in the app's storage when the folder
 cannot be written: the settings, the saves, the shaders' cache and the log, `game.txt` (the run before it: `game.prev.txt`; the
 test app's is `results.txt`). A log that ends with `STOPPED in ...` tells the signal that stopped it. `data/env.txt`, a line

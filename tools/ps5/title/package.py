@@ -8,6 +8,7 @@ games/rac2/assets/mrp in it.
 """
 import json
 import math
+import os
 import pathlib
 import shutil
 import struct
@@ -74,13 +75,13 @@ def param():
 
 def install(tool, program, app, assets):
     game = app / "games/rac2"
-    if not (app / "eboot.bin").is_file():
+    if not os.environ.get("NEW_APP") and not (app / "eboot.bin").is_file():  # (NEW_APP: a folder to copy over the console's)
         sys.exit(f"{app}: not the launcher's app (its ps5/build.sh makes it)")
     game.mkdir(parents=True, exist_ok=True)
     subprocess.run([tool, "self", "--sign", "--in", program, "--out", game / "rac2.bin", "--magic", "0x1D3D154F"],
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run([tool, "self", "--inspect", "--file", game / "rac2.bin"], check=True, stdout=subprocess.DEVNULL)
-    if assets.is_dir() and not (game / "assets/mrp").is_dir():
+    if not os.environ.get("NEW_APP") and assets.is_dir() and not (game / "assets/mrp").is_dir():
         shutil.copytree(assets, game / "assets/mrp")
     print(f"built: {game}")
 
