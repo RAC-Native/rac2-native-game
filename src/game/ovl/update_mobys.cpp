@@ -58,7 +58,7 @@ const Direct& direct() {
 
 }  // namespace
 
-void register_update_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name) {
+void register_update_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, const char* name, rc::Ret ret) {
     if (generated_kept(name)) {
         std::fprintf(stderr, "[port] %s: the generated copies (RAC2_GENERATED)\n", name);
         return;
@@ -68,7 +68,7 @@ void register_update_copies(uint32_t (*addr)(const ImageTable&), rc::Fn port, co
     std::vector<rc::Site> sites;
     for (int k = 0; k < n; ++k)
         if (addr(rows[k]) != 0) sites.push_back({rows[k].image, addr(rows[k])});  // (0: not in that image, the front end)
-    rc::register_port_copies(sites, port, name, rc::Ret::None);
+    rc::register_port_copies(sites, port, name, ret);
 }
 
 // The frame's visible mobys queued by class (rac1's moby_visible_queue): the scratchpad's class chains (0 .. 0x780, head and

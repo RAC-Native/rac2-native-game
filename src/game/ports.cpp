@@ -1,4 +1,10 @@
 // See ports.h.
+#include "game/ovl/animation_bridge.h"
+#include "game/ovl/lifetime_bridge.h"
+#include "game/ovl/colour_bridge.h"
+#include "game/ovl/sphere_bridge.h"
+#include "game/ovl/world_bridge.h"
+#include "game/ovl/contact_bridge.h"
 #include "game/ovl/moby_draw.h"
 #include "game/ovl/moby_native.h"
 #include "game/ports.h"
@@ -17,6 +23,7 @@ void fold_select(const char* image);  // (the generated code's fold/select.cpp)
 #endif
 
 namespace rac2::game {
+void crate_register();
 
 void ports_register() {
 #ifdef RAC2_FOLDED
@@ -42,6 +49,13 @@ void ports_register() {
     world_tie_register();
     collision_register();
     update_register();  // (the game update: docs/native-update.md)
+    animation_bridge::install();
+    lifetime_bridge::install();
+    colour_bridge::install();
+    sphere_bridge::install();
+    world_bridge::install();
+    contact_bridge::install();
+    crate_register();
     camera_register();  // (the camera: docs/native.md stage C)
     camera_types_register();
     weapon_step_register();  // (the PC's next / previous weapon)
