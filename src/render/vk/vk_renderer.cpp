@@ -24,6 +24,8 @@
 #include <mutex>
 #include <vector>
 
+#include <rac/texture_packs/vk_memory.h>
+
 namespace rac2::render {
 namespace {
 
@@ -278,6 +280,7 @@ VulkanRenderer::~VulkanRenderer() {
         if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
         prof::set_gpu_info(nullptr, nullptr);
         timer_.destroy();
+        rac::packs::clear_query(physical_);
         vkDestroyDevice(device_, nullptr);
     }
     if (instance_) {
@@ -607,6 +610,7 @@ bool VulkanRenderer::create_device(std::string& error) {
         error = "vkCreateDevice failed (" + std::to_string(r) + ")";
         return false;
     }
+    rac::packs::use_vk_memory(physical_);
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     if (present_wait) wait_for_present_ = reinterpret_cast<PFN_vkWaitForPresentKHR>(vkGetDeviceProcAddr(device_, "vkWaitForPresentKHR"));
     timer_.init(physical_, device_, queue_family_, kFramesInFlight, prof::kGpuWindow);

@@ -1,5 +1,10 @@
 # Mods (in preparation)
 
+**[PCSX2 texture packs](pcsx2-packs.md)** can be installed directly as folders or serial ZIPs.
+Turn each one on in **Options > Mods** at the title, then restart. The setup and build instructions
+below apply to native mods.
+
+
 A mod changes what the game reads from your disc, without changing the disc. Each mod is a folder in `mods/`; the setup prepares it
 (`./setup.sh --mods` does only that), and the main menu's **Options > Mods** turns it on or off from the next start. One mod was tried with
 the game (the example below), and only two things can be changed ([What is left](#what-is-left)), so mods are not offered to players. **With no mod, or with `RAC2_MODS=0`, the game reads exactly what it read before.**
