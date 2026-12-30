@@ -2,11 +2,11 @@
 
 docs/port-render-inventory.md's port order, steps 1 to 3 and the start of 4: the per-image addresses; the frame's
 drawing (`render_frame`, rac1's 0x1f85b8); the view (`render_view_setup`, `projection_setup`); the moby pass's frame
-(`moby_pass`, its start and end, `moby_draw_list`). Each is one port for the 28 images' copies.
+(`moby_pass`, its start and end, `moby_draw_list`). Each is one port for the 29 images' copies.
 
 ## The table
 
-RC2's engine is linked again into every image: the front end and the 27 level overlays (`front`, `level00` ..
+RC2's engine is linked again into every image: both front ends and the 27 level overlays (`front`, `front2`, `level00` ..
 `level26`). Each copy of an engine function has its own address and reads its globals at the image's own addresses
 (the render flags are 0x1b1f94 in level01, 0x1b1b54 in level22, 0x1b1594 in front), so `same <image> <address>` in
 `tools/recomp/overrides.txt` (word-for-word copies) does not find them. A hand port of such a function serves all the
@@ -16,6 +16,11 @@ copies by reading its addresses from the images' table, row by row (rac1-native'
   as X-macros (each with its level01 address) and one row per image.
 - `src/game/image_table.h` makes them a struct (`ImageTable`: `image`, `render_frame`, `gp`, `g.<global>`,
   `f.<function>`); `image_table()` gives the row of the overlay loaded now.
+
+The generator also finds object services outside the drawing code by matching their instructions.
+It follows calls from the crate update and settle routines to find their helpers. The two front ends
+leave these fields zero. The sphere gap test has no level01 address, so it uses level08 as its reference.
+Only levels 00, 08, 19 and 21 have that entry.
 
 What a row holds:
 
@@ -234,7 +239,7 @@ not run.
 ## The world passes
 
 docs/port-render-inventory.md's port order, step 5: the three world passes of render_frame (flags 2, 4, 8) and their
-parts, each one port for the 28 images' copies (`register_copies`, `overrides.txt`, the table's addresses), from RC2's
+parts, each one port for the 29 images' copies (`register_copies`, `overrides.txt`, the table's addresses), from RC2's
 generated code and rac1-native's ports (its ovl/world_cull.cpp and generated world_cull.cpp).
 
 | pass | file | ported by hand | kept instruction for instruction |

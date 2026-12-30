@@ -12,6 +12,8 @@
 #include <mutex>
 #include <vector>
 
+#include <rac/texture_packs/vk_memory.h>
+
 namespace rac2::render {
 
 std::unique_ptr<GsRenderer> create_vulkan_gs(const VkContext& c, std::string& error);  // (vk_gs_device.cpp)
@@ -28,6 +30,7 @@ class HeadlessGs final : public GsRenderer {
 public:
     ~HeadlessGs() override {
         gs_.reset();
+        rac::packs::clear_query(c_.physical);
         if (c_.device != VK_NULL_HANDLE) vkDestroyDevice(c_.device, nullptr);
         if (c_.instance != VK_NULL_HANDLE) vkDestroyInstance(c_.instance, nullptr);
     }
@@ -154,6 +157,7 @@ public:
             error = "vkCreateDevice failed";
             return false;
         }
+        rac::packs::use_vk_memory(c_.physical);
         vkGetDeviceQueue(c_.device, c_.queue_family, 0, &c_.queue);
         c_.queue_mutex = &queue_mutex_;
         gs_ = create_vulkan_gs(c_, error);

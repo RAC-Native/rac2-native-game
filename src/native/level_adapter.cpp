@@ -178,6 +178,7 @@ bool source_of(const std::filesystem::path& dir, int number, std::span<const uin
     formats::World world;
     if (!formats::read_world((dir / "world.mrpw").string(), world, error)) return false;
     out.textures = std::make_shared<rac::level::OwnTextures>();
+    out.textures->level = number;
     auto& of = out.textures->of;
     if (!read_textures(dir / "textures_tfrag.mrpt", of[rac::level::kTerrain], error) ||
         !read_textures(dir / "textures_tie.mrpt", of[rac::level::kTies], error) ||

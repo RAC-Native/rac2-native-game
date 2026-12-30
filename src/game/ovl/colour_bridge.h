@@ -61,14 +61,17 @@ inline void palette(rc::Ctx& c) {
     c.set32(6, table);
 }
 
+// The four entries have the same spacing in all 29 images, including both front ends.
+template <uint32_t Offset>
+inline uint32_t colour_site(const ImageTable& t) {
+    return t.f.mode2_307ea8 ? t.f.mode2_307ea8 + Offset : 0;
+}
+
 inline void install() {
-    // All 29 images put this entry 0x80 bytes past the packed setter.
-    register_update_copies([](const ImageTable& t) -> uint32_t {
-        return t.f.mode2_307ea8 ? t.f.mode2_307ea8 + 0x80 : 0;
-    }, palette, "palette_blend");
-    rc::register_port("level01", 0x307ea8, packed, "moby_set_color_packed", rc::Ret::Int);
-    rc::register_port("level01", 0x307ec8, set_high, "moby_set_color_hi", rc::Ret::Int);
-    rc::register_port("level01", 0x307ef8, get_high, "moby_get_color_hi", rc::Ret::Int);
+    register_update_copies(colour_site<0x80>, palette, "palette_blend");
+    register_update_copies(colour_site<0>, packed, "moby_set_color_packed", rc::Ret::Int);
+    register_update_copies(colour_site<0x20>, set_high, "moby_set_color_hi", rc::Ret::Int);
+    register_update_copies(colour_site<0x50>, get_high, "moby_get_color_hi", rc::Ret::Int);
 }
 
 }  // namespace rac2::game::colour_bridge
