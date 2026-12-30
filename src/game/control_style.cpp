@@ -235,8 +235,6 @@ void swing_step() {
 // Where the game lets its own first-person aim act (0x2cbbe8's conditions, without its option), with a weapon in hand, or the wrench over
 // one, and his up the world's or his own ground's (tilted on neither: the strafe as it was). Null: the aim can; else why not, for the log.
 const char* why_not(const rcl::Settings& s) {
-    const ImageTable* t = image_table();
-    if (t == nullptr || lw(t->g.game_mode) != 0) return "not in gameplay";
     if (lwu(HERO_MOBY) == 0) return "no hero";
     const uint32_t cam = camera_view().active;
     if (cam == 0) return "no camera";
@@ -816,10 +814,17 @@ void control_style_view() {
     }
     g_frame_vsync = rc::kernel_vsyncs();
     const bool modern = s.style == rcl::Style::kModern;
+    const ImageTable* t = image_table();
+    const bool gameplay = t != nullptr && lw(t->g.game_mode) == 0;
+    if (!gameplay) {
+        // A menu or cutscene needs its own view immediately. The armour shop keeps this first view for the whole preview.
+        g_aim.reset();
+        g_in = 0;
+    }
     if (modern && s.gadget_modern && held_item() == kTractor) take_tractor();
-    if (modern) swing_step();
+    if (modern && gameplay) swing_step();
     else g_swing = Swing::kNone;
-    const char* const why = modern ? why_not(s) : "the style turned off";
+    const char* const why = !gameplay ? "not in gameplay" : modern ? why_not(s) : "the style turned off";
     const bool can = why == nullptr, away = can && g_swing == Swing::kNone && !weapon_coming() && weapon_away();
     static bool asked_weapon = false;  // (once a press; L2 pressed during a swing waits for its end, as swing_step)
     if (!away || !g_want) {

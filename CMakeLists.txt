@@ -67,11 +67,11 @@ set(RAC_GAME_ENV_PREFIX RAC2_)  # (every variable the engine reads keeps its RAC
 set(RAC_GAME_NAMESPACE rac2)
 set(RAC_GAME_ENGINE_API 0)
 # the engine release engine/ is pinned to (the tag v0.1.14, engine/CHANGELOG.md): the configure stops when they differ
-set(RAC_GAME_ENGINE_VERSION 0.1.36)
+set(RAC_GAME_ENGINE_VERSION 0.1.37)
 set(RAC_GAME_REQUIRED_OPTIONS -frounding-math -ffp-contract=off -fno-strict-aliasing)  # (checked by the engine)
 # (the modules taken so far: docs/native.md, stage A; the later ones have a line each,
 # by name, so that two branches that add one seldom conflict)
-set(RAC_GAME_MODULES platform io profiler gs gs_gpu control ps2 math anim formats sound)
+set(RAC_GAME_MODULES texture_packs platform io profiler gs gs_gpu control ps2 math anim formats sound)
 list(APPEND RAC_GAME_MODULES collision)  # (engine docs/shared-collision.md)
 list(APPEND RAC_GAME_MODULES content)    # (the player's mods, with mods)
 list(APPEND RAC_GAME_MODULES crash)      # (a crash's report and message, engine docs/crash-reports.md)
