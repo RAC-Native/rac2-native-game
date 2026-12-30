@@ -671,6 +671,8 @@ LEVEL_CODE = {
     "moby_pose_capture": (REF, 0x309E40),
     "moby_pose_blend": (REF, 0x30AB00),
     "moby_coll_flag8": (REF, 0x311E38),
+    "hit_rec_init": (REF, 0x311E60),
+    "hit_rec_direction": (REF, 0x311E90),
     "moby_sphere_gap": ("level08", 0x31F288),
     "crate_update": (REF, 0x391080),
 }
