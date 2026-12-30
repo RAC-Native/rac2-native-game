@@ -666,6 +666,47 @@ def _compare(name, a, b, a_im, b_im):
     return ra, rb
 
 
+# Level services outside the render call tree. The gap test has no level01 copy.
+LEVEL_CODE = {
+    "moby_pose_capture": (REF, 0x309E40),
+    "moby_pose_blend": (REF, 0x30AB00),
+    "moby_coll_flag8": (REF, 0x311E38),
+    "moby_sphere_gap": ("level08", 0x31F288),
+    "crate_update": (REF, 0x391080),
+}
+
+# The return PCs in crate_update and its settle routine, relative to level01's
+# 0x390000 page as in crate_bridge.h. Resolve each target from its own call.
+CRATE_CALLS = {
+    "crate_stack": 0x10D4, "moby_take_hit": 0x10FC, "moby_is_crate": 0x115C,
+    "crate_companion": 0x1228, "crate_reset_age": 0x1238, "crate_destroy": 0x12C0,
+    "crate_cleanup": 0x12C8, "rand_float_range": 0x135C, "moby_list_hit": 0x14D4,
+    "rand_range": 0x153C, "crate_respawn_test": 0x15B4, "crate_countdown": 0x15C8,
+    "moby_show": 0x15EC, "group_first": 0x167C, "vec3_distance_xy": 0x16A8,
+    "group_next": 0x16EC, "floor_height": 0x171C, "rand_mod": 0x1934,
+    "platform_data": 0x1AB0, "platform_attach": 0x1AE4, "crate_invalid_link": 0x1D6C,
+    "vec3_distance": 0x20E8,
+}
+
+
+def level_services(ims, im):
+    sites = {}
+    for name, (level, addr) in LEVEL_CODE.items():
+        ref = function(ims[level], addr, EXTENT.get(name))
+        matches = find_by_code(im, name, ref)
+        if not matches and name == "moby_sphere_gap" and im.name != level:
+            continue
+        if len(matches) != 1:
+            raise SystemExit("image_table: %s: %s found %d times" % (im.name, name, len(matches)))
+        sites[name] = matches[0]
+    for name, ret in CRATE_CALLS.items():
+        call = im.word(sites["crate_update"] - 0x1080 + ret - 8)
+        if call is None or call >> 26 != 3:
+            raise SystemExit("image_table: %s: no call to %s" % (im.name, name))
+        sites[name] = (call & 0x03FFFFFF) << 2
+    return sites
+
+
 def derive(iso):
     names = images.all_names()
     ims = {im.name: im for im in images.load(iso, names)}
@@ -786,7 +827,8 @@ def derive(iso):
         missing = [hex(a) for a in GLOBALS if a not in addr and not (n in NOT_IN and GLOBALS[a] in NOT_IN_GLOBALS)]
         if missing:
             raise SystemExit("image_table: %s: not found: %s" % (n, missing))
-        out[n] = (start, gp, addr, fns)
+        services = level_services(ims, ims[n]) if n.startswith("level") else {}
+        out[n] = (start, gp, addr, fns, services)
     return out, [k for k, i in enumerate(ref_fn) if i.name == "JAL"], starts[REF]
 
 
@@ -798,11 +840,15 @@ def emit(out):
     lines += ["    X(%s, 0x%08x) \\" % (nm, a) for a, nm in GLOBALS.items()]
     lines += ["", "#define RAC2_IMAGE_FUNCTIONS(X) \\"]
     lines += ["    X(%s, 0x%08x) \\" % (nm, a) for a, nm in FUNCTIONS.items()]
+    services = [*LEVEL_CODE, *CRATE_CALLS]
+    ref = out[REF][4]
+    lines += ["    X(%s, 0x%08x) \\" % (nm, ref.get(nm, 0)) for nm in services]
     lines += ["", "// {image, render_frame, gp, {globals}, {functions}}", "#define RAC2_IMAGE_ROWS \\"]
     for n in sorted(out):
-        start, gp, addr, fns = out[n]
+        start, gp, addr, fns, sites = out[n]
         g = ", ".join("0x%08x" % addr.get(a, 0) for a in GLOBALS)
         f = ", ".join("0x%08x" % (fns[a] if a in fns or FUNCTIONS[a] not in NOT_IN_FUNCTIONS or n not in NOT_IN else 0) for a in FUNCTIONS)
+        f += "".join(", 0x%08x" % sites.get(nm, 0) for nm in services)
         lines.append('    {"%s", 0x%08x, 0x%08x, {%s}, {%s}}, \\' % (n, start, gp, g, f))
     return "\n".join(lines) + "\n\n// (the end of RAC2_IMAGE_ROWS)\n"
 
@@ -831,7 +877,7 @@ def main(argv):
     path = write or os.path.join(HERE, "..", "..", "src", "game", "image_table.inc")
     n_glob = len(GLOBALS)
     print("image_table: render_frame in %d images, %d calls (%d functions), %d globals each: all found, one address each"
-          % (len(out), len(jals), len(set(FUNCTIONS.values())), n_glob))
+          % (len(out), len(jals), len(FUNCTIONS) + len(LEVEL_CODE) + len(CRATE_CALLS), n_glob))
     if write:
         with open(path, "w") as f:
             f.write(text)
