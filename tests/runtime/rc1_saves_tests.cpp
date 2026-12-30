@@ -74,7 +74,8 @@ int32_t call(uint32_t fno) {
 void clear_send() {
     for (uint32_t i = 0; i < 0x414; i += 4) rc::wr<uint32_t>(kSend + i, 0);
 }
-int32_t open(const std::string& name, uint32_t mode) {
+// (not "open": Windows' C runtime has one of its own, and a name written in place would go to it)
+int32_t open_card(const std::string& name, uint32_t mode) {
     clear_send();
     rc::wr<uint32_t>(kSend + 8, mode);
     for (uint32_t i = 0; i <= name.size(); ++i) rc::wr<uint8_t>(kSend + 0x14 + i, static_cast<uint8_t>(name.c_str()[i]));
@@ -100,7 +101,7 @@ uint64_t search(bool& found) {
     found = false;
     for (const char* folder : {"BASCUS-97199RATCHET", "BESCES-50916RATCHET", "BISCPS-15037RATCHET"})
         for (int n = 0; n < 5; ++n) {
-            const int32_t fd = open("/" + std::string(folder) + "/save" + std::to_string(n) + ".bin", 1);
+            const int32_t fd = open_card("/" + std::string(folder) + "/save" + std::to_string(n) + ".bin", 1);
             if (fd < 0) break;
             if (read_card(fd) != static_cast<int32_t>(kRead)) break;
             close_card(fd);
@@ -156,18 +157,25 @@ int main(int argc, char** argv) {
     check(search(found) == (1ull << kTeslaClaw | 1ull << kBombGlove | 1ull << kWalloper), "both discs', behind a missing, an empty and a damaged save");
 
     bool again = true;
-    for (int visit = 0; visit < 40; ++visit) again = search(found) != 0 && again;
-    const int32_t own = open("/mine.bin", 0x203);
+    int first_bad = -1;  // (the visit that found nothing, told when it fails)
+    for (int visit = 0; visit < 40; ++visit)
+        if (search(found) == 0) {
+            if (first_bad < 0) first_bad = visit;
+            again = false;
+        }
+    const int32_t own = open_card("/mine.bin", 0x203);
+    if (!again || own < 0) std::printf("[rc1 saves] the first visit that found nothing: %d; the game's own save opened: %d\n", first_bad, own);
     check(again && own >= 0, "forty visits to the vendor: the game can still open a save of its own");
     close_card(own);
 
-    const int32_t fd = open("/BASCUS-97199RATCHET/save2.bin", 3);
+    const int32_t fd = open_card("/BASCUS-97199RATCHET/save2.bin", 3);
     clear_send();
     rc::wr<uint32_t>(kSend, static_cast<uint32_t>(fd));
     rc::wr<uint32_t>(kSend + 0xc, 16);
     rc::wr<uint32_t>(kSend + 0x18, kBuf + 0x4000);
     call(6);
     close_card(fd);
+    if (fd < 0) std::printf("[rc1 saves] the other game's save opened: %d\n", fd);
     check(fd >= 0 && read(us / "save2.bin") == good && !fs::exists(us / "save0.bin") && !fs::exists(top / "rac2" / "BASCUS-97199RATCHET"),
           "a write reaches neither the other game's folder nor ours");
 
