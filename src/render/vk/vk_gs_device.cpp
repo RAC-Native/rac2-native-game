@@ -13,6 +13,9 @@
 #include "native/world_cast.h"
 #if RAC2_HAS_NATIVE_DRAW
 #include "native/world_draw.h"
+#if RAC2_MATERIALS
+#include "native/materials.h"
+#endif
 #endif
 
 #include <runtime/mrp/sun_look.h>
@@ -134,6 +137,12 @@ constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 // (caps().ao_marks, RAC2_AO_MOBY set: the MRP's depth with a stencil, the mobys' pixels marked in it -- docs/mrp-ao.md)
 constexpr VkFormat kDepthStencilFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
+#if RAC2_MATERIALS
+constexpr std::uint32_t kMaterial = 1u << 30;
+const std::uint32_t kMaterialFrag[] = {
+#include "mrp_material.frag.spv.inc"
+};
+#endif
 constexpr std::uint32_t kPipeStencil = 1u << 31;  // (the device's own pipeline key bit: the depth attachment kDepthStencilFormat)
 
 template <class T>
@@ -268,6 +277,21 @@ public:
     }
 
 private:
+#if RAC2_MATERIALS
+    // Descriptor sets and storage are allocated only for views with marked objects or point lights.
+    struct MaterialView {
+        GsBuffer* buffer = nullptr;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+    };
+    VkDescriptorSetLayout material_set_ = VK_NULL_HANDLE;
+    VkPipelineLayout material_layout_ = VK_NULL_HANDLE;
+    VkShaderModule material_frag_ = VK_NULL_HANDLE;
+    VkDescriptorPool material_pool_ = VK_NULL_HANDLE;
+    VkDescriptorSet material_now_ = VK_NULL_HANDLE;
+    bool material_failed_ = false;
+    bool prepare_material();
+    bool init_material();
+#endif
     struct Slot {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE, up = VK_NULL_HANDLE;
@@ -275,6 +299,10 @@ private:
         bool submitted = false;
         bool up_used = false;
         VkDescriptorSet tie_set = VK_NULL_HANDLE;
+#if RAC2_MATERIALS
+        std::vector<MaterialView> materials;
+        size_t used = 0;
+#endif
     };
 
     std::uint32_t memory_type(std::uint32_t type_bits, VkMemoryPropertyFlags want) const;
@@ -469,6 +497,13 @@ VkGsDevice::~VkGsDevice() {
     world_.reset();
     native::scene_gone();
     scene_.device.reset();
+#endif
+#if RAC2_MATERIALS
+    if (material_pool_) vkDestroyDescriptorPool(dev_, material_pool_, nullptr);
+    for (auto& s : slots_) for (auto& view : s.materials) destroy(view.buffer);
+    if (material_frag_) vkDestroyShaderModule(dev_, material_frag_, nullptr);
+    if (material_layout_) vkDestroyPipelineLayout(dev_, material_layout_, nullptr);
+    if (material_set_) vkDestroyDescriptorSetLayout(dev_, material_set_, nullptr);
 #endif
     look_.destroy();
     for (VkShaderModule m : cast_verts_)
@@ -1126,6 +1161,11 @@ void VkGsDevice::wait_slot(int slot) {
 void VkGsDevice::begin_slot(int slot) {
     wait_slot(slot);
     slot_i_ = slot;
+#if RAC2_MATERIALS
+    slots_[static_cast<size_t>(slot)].used = 0;
+    material_now_ = VK_NULL_HANDLE;
+    native::materials_end();
+#endif
     Slot& s = slots_[static_cast<std::size_t>(slot)];
     vkResetCommandPool(dev_, s.pool, 0);
     auto bi = vk_struct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
@@ -1882,6 +1922,9 @@ bool VkGsDevice::Scene::scene_join() {
     return joined = device->join_rendering(kColorFormat, d.rendering_stencil_ ? kDepthStencilFormat : kDepthFormat, stencil);
 }
 void VkGsDevice::Scene::scene_end() {
+#if RAC2_MATERIALS
+    d.material_now_ = VK_NULL_HANDLE;
+#endif
     if (std::exchange(joined, false)) device->leave_rendering();
     device->end_external();
     d.bound_vbuf_ = d.bound_vbuf1_ = d.bound_ibuf_ = VK_NULL_HANDLE;
@@ -1973,6 +2016,76 @@ bool VkGsDevice::sun_rays(GsImage* gc, GsImage* gd, const GsRays& r) {
     return made;
 }
 
+#if RAC2_MATERIALS
+bool VkGsDevice::init_material() {
+    constexpr uint32_t count = 8 * kGsSlots;
+    VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * count};
+    auto pool = vk_struct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
+    pool.maxSets = count, pool.poolSizeCount = 1, pool.pPoolSizes = &size;
+    if (vkCreateDescriptorPool(dev_, &pool, nullptr, &material_pool_) != VK_SUCCESS) return false;
+    const VkDescriptorSetLayoutBinding bindings[] = {
+        {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {10, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+    auto dl = vk_struct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    dl.bindingCount = 3, dl.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(dev_, &dl, nullptr, &material_set_) != VK_SUCCESS) return false;
+    const VkDescriptorSetLayout sets[] = {set_layout_, fb_layout_, tie_layout_, material_set_};
+    const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                  static_cast<uint32_t>(caps_.palette ? kGsPalOffset + kGsPalBytes : sizeof(GsPush))};
+    auto l = vk_struct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    l.setLayoutCount = 4, l.pSetLayouts = sets, l.pushConstantRangeCount = 1, l.pPushConstantRanges = &push;
+    if (vkCreatePipelineLayout(dev_, &l, nullptr, &material_layout_) != VK_SUCCESS) return false;
+    auto sm = vk_struct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+    sm.codeSize = sizeof kMaterialFrag, sm.pCode = kMaterialFrag;
+    return vkCreateShaderModule(dev_, &sm, nullptr, &material_frag_) == VK_SUCCESS;
+}
+
+bool VkGsDevice::prepare_material() {
+    if (material_now_) return true;
+    const auto* data = native::material_data();
+    if (!data || material_failed_) return false;
+    if (!material_frag_ && !init_material()) {
+        std::fprintf(stderr, "[materials] cannot create Vulkan object shader and layout\n");
+        material_failed_ = true;
+        return false;
+    }
+    auto& slot = slots_[static_cast<size_t>(slot_i_)];
+    if (slot.used >= 8) return false;
+    if (slot.used == slot.materials.size()) {
+        using Data = native::MaterialData;
+        MaterialView item;
+        item.buffer = make_buffer(GsBufferKind::Storage, sizeof(Data));
+        auto ai = vk_struct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+        ai.descriptorPool = material_pool_, ai.descriptorSetCount = 1, ai.pSetLayouts = &material_set_;
+        if (!item.buffer || !item.buffer->ptr || vkAllocateDescriptorSets(dev_, &ai, &item.set) != VK_SUCCESS) {
+            destroy(item.buffer);
+            material_failed_ = true;
+            std::fprintf(stderr, "[materials] cannot allocate Vulkan object light data\n");
+            return false;
+        }
+        const VkBuffer b = vbuf(item.buffer);
+        VkDescriptorBufferInfo info[] = {{b, offsetof(Data, surfaces), VK_WHOLE_SIZE},
+                                         {b, offsetof(Data, points), sizeof(Data::points)},
+                                         {b, offsetof(Data, light), sizeof(Data::light)}};
+        const uint32_t bindings[] = {6, 7, 10};
+        VkWriteDescriptorSet writes[3];
+        for (size_t i = 0; i < 3; ++i) {
+            auto& w = writes[i];
+            w = vk_struct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            w.dstSet = item.set, w.dstBinding = bindings[i], w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, w.pBufferInfo = &info[i];
+        }
+        vkUpdateDescriptorSets(dev_, 3, writes, 0, nullptr);
+        slot.materials.push_back(item);
+    }
+    const auto& item = slot.materials[slot.used++];
+    std::memcpy(item.buffer->ptr, data, sizeof *data);
+    material_now_ = item.set;
+    return true;
+}
+#endif
+
 // ---- drawing ----
 
 VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
@@ -1997,6 +2110,9 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
                                                         : vert_;
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
+#if RAC2_MATERIALS
+                 (key & kMaterial) != 0 ? material_frag_ :
+#endif
                  (key & kGsPipeFetch) != 0 ? fetch_frag_
                  : (key & kGsPipeDst) != 0 ? dst_frag_
                  : (key & kGsPipeSimple) != 0 ? ((key & kGsPipeEarlyZ) != 0 ? simple_early_frag_ : simple_frag_)
@@ -2094,6 +2210,9 @@ VkPipeline VkGsDevice::pipeline(std::uint32_t key) {
     ci.pColorBlendState = &cb;
     ci.pDynamicState = &dy;
     ci.layout = cast ? cast_layout_ : layout_;
+#if RAC2_MATERIALS
+    if (key & kMaterial) ci.layout = material_layout_;
+#endif
     VkPipeline p = VK_NULL_HANDLE;
     const auto t0 = std::chrono::steady_clock::now();
     if (VkResult r = vkCreateGraphicsPipelines(dev_, cache_, 1, &ci, nullptr, &p); r != VK_SUCCESS) {
@@ -2150,6 +2269,9 @@ void VkGsDevice::warm_pipelines() {
 }
 
 void VkGsDevice::warm_note(std::uint32_t key) {
+#if RAC2_MATERIALS
+    if (key & kMaterial) return;
+#endif
     if (warm_dir_.empty()) return;
     cache_dirty_ = true;
     if (warm_keys_ == nullptr) {
@@ -2280,7 +2402,13 @@ bool VkGsDevice::draw_instanced(const GsDrawKey& k, const GsBuffer* refs, const 
 }
 
 bool VkGsDevice::bind_draw(const GsDrawKey& k, const GsBuffer* vb, const std::uint32_t* pal) {
-    const std::uint32_t key = k.pipe & ~kGsPipeCast;
+    std::uint32_t key = k.pipe & ~kGsPipeCast;
+#if RAC2_MATERIALS
+    if ((key & kGsPipeSimple) && (k.push.mip >> 16) && prepare_material()) {
+        key |= kMaterial;
+        vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, material_layout_, 3, 1, &material_now_, 0, nullptr);
+    }
+#endif
     const VkPipeline pipe = pipeline(rendering_stencil_ ? key | kPipeStencil : key);
     if (pipe == VK_NULL_HANDLE) return false;
     if (k.pad & 1u) {  // reads its target: after what was drawn before (by region: each pixel its own)

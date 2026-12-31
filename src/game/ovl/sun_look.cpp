@@ -22,6 +22,8 @@ using rc::rd;
 
 float f32(uint32_t at) { return std::bit_cast<float>(rd<uint32_t>(at)); }
 
+}  // namespace
+
 // The sun where the hero is: his moby's two light sets and the way between them (+0x38, +0x39, +0x3a); none (a front): the level's own
 rac::look::Sun hero_sun(const ImageTable& t) {
     float sets[rac::look::kLightSets * rac::look::kLightSetFloats];
@@ -31,6 +33,7 @@ rac::look::Sun hero_sun(const ImageTable& t) {
     return zone_sun(sets, rd<uint8_t>(hero + 0x38), rd<uint8_t>(hero + 0x39), static_cast<float>(rd<uint8_t>(hero + 0x3a)) / 256.0f);
 }
 
+namespace {
 rac::look::SunEase g_ease;
 }  // namespace
 

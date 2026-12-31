@@ -187,8 +187,8 @@ The graphics card the game draws on (rac1-native's GPU row, its merge `ae3c0f0b`
 | Ambient Occlusion (docs/mrp-ao.md) | Off | MXAO 1/2 | MXAO |
 | AO Intensity | 75 % | 75 % | 75 % |
 
-- The rows: Ambient Occlusion, AO Intensity, Dynamic Shadows and Sun Rays (docs/mrp-sun.md: Off by default, in no preset). rac1-native's
-  other additions (its lighting, surface detail, grass, ambient particles, water reflections) come here as they are ported.
+- [Dynamic Shadows and Sun Rays](mrp-sun.md) and [Surface Detail and Placed Lights](materials.md)
+  start off and stay independent of the preset. The last two require Native and Vulkan.
 
 In settings.ini: `graphics=0|1`, the rows' own keys. A file from before the switch: Enhanced when its ambient occlusion was
 on, else Original with the rows at High.

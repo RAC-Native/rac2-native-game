@@ -103,6 +103,8 @@ bool Settings::load() {
         }
         else if (std::strcmp(line, "dynamic_shadows") == 0) sun_shadows = std::clamp(num(value), 0, 3);
         else if (std::strcmp(line, "sun_rays") == 0) sun_rays = std::clamp(num(value), 0, 3);
+        else if (std::strcmp(line, "surface_detail") == 0) surface_detail = std::clamp(num(value), 0, 1);
+        else if (std::strcmp(line, "placed_lights") == 0) placed_lights = std::clamp(num(value), 0, 1);
         else if (std::strcmp(line, "renderer") == 0) renderer = 1;  // (the MRP's: a file from when Options > Display offered the GS replica
                                                                      // starts on the MRP's -- the replica is the debug tools' now)
         else if (std::strcmp(line, "graphics_api") == 0) graphics_api = std::strcmp(value, "d3d12") == 0 ? 1 : 0;
@@ -191,6 +193,7 @@ bool Settings::save() const {
     std::fprintf(f, "world_renderer=%s\n", world_renderer != 0 ? "native" : "classic");
     std::fprintf(f, "graphics=%d\nambient_occlusion=%d\nao_intensity=%d\n", graphics, ao, ao_intensity_value());
     std::fprintf(f, "dynamic_shadows=%d\nsun_rays=%d\n", sun_shadows, sun_rays);
+    std::fprintf(f, "surface_detail=%d\nplaced_lights=%d\n", surface_detail, placed_lights);
     if (!gpu_name.empty() || !gpu_uuid.empty()) std::fprintf(f, "gpu_name=%s\ngpu_uuid=%s\n", gpu_name.c_str(), gpu_uuid.c_str());
     std::fprintf(f, "audio_mix=%d\naudio_channels=%d\n", audio_mix, audio_channels());
     std::fprintf(f, "earlier_saves=%d\n", earlier_saves);

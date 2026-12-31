@@ -488,6 +488,7 @@ void check_record(const mrp::MobyNativeSkin& k, const std::vector<std::shared_pt
 // ---- the frame's mobys, by their chain's addresses ----
 
 struct Entry {
+    int o_class = -1;
     uint32_t end = 0, ring = 0;
     uint64_t frame = 0, vsync = 0;
     uint64_t marked = 0;  // (the vsync its chain was last sent: a frame the game does not draw sends the one before again -- a
@@ -521,6 +522,7 @@ void on_draw(const MobyDraw& d) {
     Entry& en = g_entries[b];
     en.end = e;
     en.ring = d.ring;
+    en.o_class = rd_<uint16_t>(d.moby + 0xaa);
     en.frame = g_frame;
     en.vsync = rc::kernel_vsyncs();
     g_by_ring.emplace(d.ring, b);
@@ -735,6 +737,13 @@ void on_pose(uint32_t rec) {
     // (the reference stops at 64 parts: level 22's boss has 67, skinned by the game's code)
     if (count != 0 && count <= 255) {
         auto skin = std::make_shared<mrp::MobyNativeSkin>();
+        for (auto it = range.first; it != range.second; ++it) {
+            const auto e = g_entries.find(it->second);
+            if (e != g_entries.end() && e->second.ring == rec) {
+                skin->o_class = e->second.o_class;
+                break;
+            }
+        }
         const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd_<uint16_t>(rec + 0x10)), 0x3800 / 0x40);
         skin->joints.resize(size_t{joints} * 16);
         std::memcpy(skin->joints.data(), ee_detail::g_spr, size_t{joints} * 0x40);

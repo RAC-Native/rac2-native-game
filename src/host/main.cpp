@@ -892,18 +892,23 @@ int run(const Options& opt) {
             rc::set_bug_fix(rc::kFixAranosWrench, settings.bugfix_aranos_wrench != 0);
             rc::set_bug_fix(rc::kFixSilentLines, settings.bugfix_silent_lines != 0);
             game::fireboots_set(settings.fireboots != 0);
-            native::world_draw_set(settings.world_renderer != 0);
             rc::set_hud_aspect(settings.hud_aspect());
             languages_set(settings.text_language_value(), settings.voice_language_value()); corrected_texts_set(settings.corrected_texts != 0);
 #endif
 
+            const auto apply_world = [&] {
+                native::world_draw_set(settings.world_renderer != 0);
+                const bool on = settings.materials_available(api == render::Api::Vulkan ? 0 : 1);
+                native::materials_set(on && settings.surface_detail, on && settings.placed_lights);
+            };
+            apply_world();
             // the settings changed (the overlay's, the game menu's, F11): applied and saved (the resolution: each frame, below)
             int shown_monitor = settings.monitor, shown_size = settings.window_size;
             std::function<void(bool)> full_textures;  // (the game's GPU GS's Texture Detail, once it is made)
             std::function<void(int, int)> ambient_occlusion;  // (and its Ambient Occlusion)
             std::function<void(int, int)> sun_look;  // (and its Dynamic Shadows and Sun Rays)
             auto apply_settings = [&] {
-                native::world_draw_set(settings.world_renderer != 0);
+                apply_world();
                 if (full_textures) full_textures(settings.texture_detail == 0);
                 if (ambient_occlusion) ambient_occlusion(ao_mode(), settings.ao_intensity_value());
                 if (sun_look) sun_look(settings.sun_shadows_applied(), settings.sun_rays_applied());

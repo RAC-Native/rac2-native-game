@@ -28,6 +28,7 @@ namespace rac2::mrp {
 // A moby's pose and lights for its skinning, the frame's: the joints the skinning read (16 floats each, its rows), the record's
 // light rows (+0x40..+0xbf) and flat colour (+0xac), the normal table (the scratchpad's 0x3800: 256 pairs)
 struct MobyNativeSkin {
+    int o_class = -1;
     std::vector<float> joints;
     float light[8][4] = {};
     uint32_t flat = 0;

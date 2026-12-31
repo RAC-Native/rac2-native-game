@@ -4,6 +4,9 @@
 #include "native/world_adapter.h"
 #include "native/world_cast.h"
 #include "native/world_draw.h"
+#if RAC2_MATERIALS
+#include "native/materials.h"
+#endif
 
 #include "formats/mrp_textures.h"
 #include "formats/mrp_world.h"
@@ -347,6 +350,9 @@ uint32_t tie_draw(const game::ImageTable& t) {
     const uint32_t m = t.g.camera + 0x80;
     const float w = std::sqrt(f32(m + 0x0c) * f32(m + 0x0c) + f32(m + 0x1c) * f32(m + 0x1c) + f32(m + 0x2c) * f32(m + 0x2c));
     d.frame.view.near_z = w > 0.0f ? 1.0f / (1024.0f * w) : 1.0f;
+#if RAC2_MATERIALS
+    materials_put(t, d.level, d.frame);
+#endif
     scene_z_put(d.frame.id, d.z = z_of(t.g.projection));
     d.begun = g_tie_draw = true;
     return d.frame.id;

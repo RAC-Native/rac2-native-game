@@ -2,9 +2,11 @@
 #pragma once
 
 #include <cstdint>
+namespace rac::look { struct Sun; }
 
 namespace rac2::game {
 struct ImageTable;
+rac::look::Sun hero_sun(const ImageTable&);
 
 // The frame's sun goes a step toward where the hero is, once a frame, before the other. False: none of it is left there, or too little to be seen
 bool sun_look_step(const ImageTable& t);
