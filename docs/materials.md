@@ -11,6 +11,32 @@ experimental Vulkan facade lack the MRP material shader and its storage bindings
 rows are disabled on these paths. The two options use the same view so a lamp lights
 both the world and the mobys in it.
 
+## How to mark a level
+
+In a debug-tools build with the engine editor, load the level and press **F2**
+(or start with `--debug-tools=Lights` or `--debug-tools=Textures`). Use Native,
+Vulkan and Enhanced. Both tabs preview both effects while open. Closing them
+restores the player’s switches. Keep the game running for the next frame to
+show an edit. Drag the window aside to see the crosshair.
+
+- **Lights** → **Add at Ratchet** or **Add at camera**. Select a row to move
+  the lamp, set Colour, Intensity, Radius and Flicker, switch it On or delete
+  it. The selected marker pulses. Under **Lights per object class**, pick an
+  object or choose a Class, then **Add for this class**. Offset follows its
+  axes. For mobys, **For every level** moves that emitter to `classes.txt`.
+- **Textures** → click in the picture, **Take the crosshair**, or choose a
+  thumbnail by kind and class. **Preview** pulses magenta on the selected
+  texture. Turn it off to judge the result. Picking uses the mesh before
+  wind, detail morphing or transparent cutouts and the bind pose for mobys.
+  For armor or a missed pick, use the grid. Choose **Material** and **Give
+  the material**, then adjust the sliders and optional Glow. **Mark emissive**
+  gives a glow alone. **Marked** lists existing entries. For mobys, **For
+  every level** selects the default to edit separately from this level’s
+  override. **Unmark** removes only the selected entry.
+- **Undo** backs out recent edits across both tabs. **Reload** discards them.
+  **Save** writes both tabs’ changed game files and keeps the previous versions
+  as `.txt.bak`. Mod layers stay read-only. Save before changing levels or quitting.
+
 ## Files
 
 Put a level's lines in `data/lights/levelNN.txt` (two decimal digits, e.g. `level01.txt`).
@@ -18,7 +44,7 @@ Use `data/lights/classes.txt` for moby defaults across levels. A level's own mar
 take priority. The search checks the working directory, the executable's directory and
 its parent for the first `data/lights` directory. `RAC2_LIGHTS_DIR` can select another directory.
 Active mods can supply the same filenames under `look/` using the engine's layer rules.
-Missing files are fine. The reader logs unknown lines and continues. It never writes these files.
+Missing files are fine. The reader logs unknown lines and continues. Only the debug editor’s Save writes these files.
 To reread after editing, switch both rows off, return to gameplay, then enable them again.
 
 Each number below is a decimal index, starting at zero. Use RAC2's extracted tables for

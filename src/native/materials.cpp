@@ -1,4 +1,7 @@
 #include "native/materials.h"
+#ifdef RAC2_LOOK_TOOLS
+#include "native/look_tools.h"
+#endif
 #include "native/world_adapter.h"
 
 #include "formats/mrp_mobys.h"
@@ -98,22 +101,25 @@ void load(Table& table, int number, const level::LevelModel& model, unsigned mod
     char name[32];
     std::snprintf(name, sizeof name, "level%02d.txt", number);
     auto& file = table.file;
-    const int rounding = std::fegetround();
-    std::fesetround(FE_TONEAREST);
-    file.read(files(name), files("classes.txt"));
-    std::fesetround(rounding);
     const auto root = mrp::assets_dir(), dir = root / ("level" + std::to_string(number));
     std::string error;
     std::vector<formats::MobyClass> mobys;
-    std::vector<int> ids;
-    // A class's slots are local to its remap, even if the image also occurs on another level.
-    if (std::any_of(file.classes_layers().begin(), file.classes_layers().end(),
-            [](const auto& layer) { return !layer.bytes.empty(); })) {
-        if (formats::read_mobys((dir / "mobys.mrpm").string(), mobys, error))
-            for (const auto& m : mobys) ids.push_back(static_cast<int>(m.id));
-        for (int i = 0; i < 64; ++i) ids.push_back(65536 + i);
-        std::sort(ids.begin(), ids.end());
-        file.apply_classes(ids);
+    // The editor already applied the classes and the mod layers to its snapshot.
+    if (file.level_layers().empty()) {
+        const int rounding = std::fegetround();
+        std::fesetround(FE_TONEAREST);
+        file.read(files(name), files("classes.txt"));
+        std::fesetround(rounding);
+        // A class's slots are local to its remap, even if the image also occurs on another level.
+        if (std::any_of(file.classes_layers().begin(), file.classes_layers().end(),
+                [](const auto& layer) { return !layer.bytes.empty(); })) {
+            std::vector<int> ids;
+            if (formats::read_mobys((dir / "mobys.mrpm").string(), mobys, error))
+                for (const auto& m : mobys) ids.push_back(static_cast<int>(m.id));
+            for (int i = 0; i < 64; ++i) ids.push_back(65536 + i);
+            std::sort(ids.begin(), ids.end());
+            file.apply_classes(ids);
+        }
     }
     for (const auto& note : file.notes) std::fprintf(stderr, "[materials] %s\n", note.c_str());
     const bool lights = (mode & 2) != 0, detail = (mode & 1) != 0;
@@ -233,7 +239,17 @@ void materials_put(const game::ImageTable& t, const rac::level::GcLevel& level, 
     static std::weak_ptr<const rac::level::LevelModel> previous;
     static std::shared_ptr<Table> table;
     static unsigned loaded = 0;
-    const unsigned mode = options.load();
+    unsigned mode = options.load();
+#ifdef RAC2_LOOK_TOOLS
+    static std::shared_ptr<const look::Look> previous_edit;
+    auto edit = look_frame(t, level, f, files);
+    if (edit.visible) mode = 3;
+    if (previous_edit != edit.preview) {
+        previous_edit = edit.preview;
+        table.reset();
+        loaded = 0;
+    }
+#endif
     if (!mode) {
         if (loaded) {
             loaded = 0;
@@ -245,6 +261,9 @@ void materials_put(const game::ImageTable& t, const rac::level::GcLevel& level, 
         int number = 0;
         if (std::sscanf(t.image, "level%d", &number) != 1) return;
         table = std::make_shared<Table>();
+#ifdef RAC2_LOOK_TOOLS
+        if (edit.preview) table->file = *edit.preview;
+#endif
         load(*table, number, *f.model, mode);
         loaded = mode;
         previous = f.model;

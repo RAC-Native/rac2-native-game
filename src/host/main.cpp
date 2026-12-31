@@ -1046,7 +1046,7 @@ int run(const Options& opt) {
             if (!opt.iso.empty()) std::fprintf(stderr, "rac2-native: built without the generated code (tools/recomp/recomp.py): no game\n");
 #endif
 #ifdef RAC2_DEVTOOLS
-            devtools::set_host({window, &settings, &aspect});
+            devtools::set_host({window, &settings, api == render::Api::Vulkan, &aspect});
             if (!opt.debug_tools.empty()) devtools::open_at(opt.debug_tools.c_str());
 #ifdef RAC2_HAVE_GAME
             overlay.add_draw_hook([&game] { devtools::draw(game.get()); });

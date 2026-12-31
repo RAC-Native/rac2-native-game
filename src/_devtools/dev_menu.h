@@ -19,6 +19,7 @@ namespace rac2::devtools {
 struct HostView {
     SDL_Window* window = nullptr;
     host::Settings* settings = nullptr;
+    bool vulkan = false;
     const float* aspect = nullptr;  // the picture's shape this frame (main.cpp window_aspect)
 };
 void set_host(const HostView& view);
