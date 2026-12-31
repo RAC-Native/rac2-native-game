@@ -184,6 +184,7 @@ void fix_sinking(Ctx& c, uint32_t offset_at);
 void fix_outfit_message(Ctx& c);
 void fix_camera_shot(Ctx& c, uint32_t set_state);
 void fix_aranos_wrench(Ctx& c);
+void armor_shop_clear(Ctx& c);  // (fixes.py _armor_shop, rc_vendor.cpp)
 void rings_fill_out(Ctx& c);  // (fixes.py _rings, rc_rings.cpp) the quick select's three rings
 bool rings_commit_in(Ctx& c);
 void rings_update_in(Ctx& c, uint32_t sound_fn);
