@@ -17,7 +17,7 @@ struct ImageTable;
 }
 
 namespace rac2::native {
-#if RAC2_MATERIALS
+#if RAC2_MATERIALS && RAC2_HAS_NATIVE_DRAW  // (materials.cpp comes with the game's code)
 void materials_set(bool detail, bool lights);
 #else
 inline void materials_set(bool, bool) {}
