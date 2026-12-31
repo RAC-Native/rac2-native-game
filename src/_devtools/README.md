@@ -45,6 +45,8 @@ that off (the pad to the game, the mouse and the keyboard to the window). Its ta
   the replica and the MRP alike), the **texture detail**, live (the GS's mip levels and filters, the base level only, or
   nearest: the Vulkan GS's `RAC2_NO_MIP` / `RAC2_NEAREST`); the Vulkan GS's counts over 60 vsyncs (`RAC2_GPU_STATS`'s)
   and the MRP frame's over 300 (`RAC2_MRP_STATS`'s), live without the variables.
+- **Lights** and **Textures** (with the engine's look editor): mark the level's lamps and materials, preview them and
+  save the edited files. See [How to mark a level](../../docs/materials.md#how-to-mark-a-level).
 - **Display**: the window, its pixels, the picture's shape, the graphics settings (changed in the game's Options >
   Graphics or the F1 overlay); the frame time and the game's vsyncs a second over the last 240 frames (graphs).
 - **Audio**: the game's sound gain and the movies' volume (live), the 989snd command trace, the sounds playing and the

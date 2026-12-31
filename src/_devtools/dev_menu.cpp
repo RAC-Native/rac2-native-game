@@ -2,6 +2,7 @@
 #include "dev_menu.h"
 
 #include "dev_game.h"
+#include "native/look_tools.h"
 
 #include "host/settings.h"
 #ifdef RAC2_HAVE_GAME
@@ -66,7 +67,7 @@ bool g_used = false;       // the debug tools are in use: the window opened once
 int g_tab_step = 0;   // L1 / R1 pressed: the tab before / after
 
 // The tabs in the order shown (L1 / R1 go through them).
-constexpr const char* kTabs[] = {"Profiler", "Game", "Player", "Mobys", "Levels", "Unlocks", "Rendering", "Display", "Audio", "Input", "Engine", "Environment"};
+constexpr const char* kTabs[] = {"Profiler", "Game", "Player", "Mobys", "Levels", "Unlocks", "Rendering", "Lights", "Textures", "Display", "Audio", "Input", "Engine", "Environment"};
 
 // The disc's level numbers (core 0x1a79f0, the current level: rc_iop.cpp's warp), as host/progress.cpp names them.
 constexpr const char* kLevels[27] = {
@@ -780,6 +781,7 @@ void draw(host::GameThread* game) {
     if (g_stats) stats_overlay(game);
     rac::prof::view::overlay(profiler_options());
     if (!g_open) {
+        native::look_hide();
         g_tab_step = 0;
         return;
     }
@@ -800,6 +802,7 @@ void draw(host::GameThread* game) {
         ImGui::SetNextWindowFocus();
         g_focus = false;
     }
+    bool editing = false;
     if (ImGui::Begin("Debug tools (F2 / R3)", &g_open)) {
         if (ImGui::BeginTabBar("tabs")) {
             if (tab("Profiler")) {
@@ -830,6 +833,22 @@ void draw(host::GameThread* game) {
                 tab_rendering();
                 ImGui::EndTabItem();
             }
+            for (const char* name : {"Lights", "Textures"}) {
+                if (!tab(name)) continue;
+                if (!g_host.settings || !g_host.settings->materials_available(g_host.vulkan ? 0 : 1)) {
+                    ImGui::TextWrapped("Lights and Textures require Vulkan, World Renderer Native and Enhanced graphics. "
+                                       "Classic, OpenGL, DirectX 12 and the Vulkan facade do not draw materials.");
+                } else {
+#ifdef RAC2_LOOK_TOOLS
+                    editing = true;
+                    ImGui::TextDisabled("Surface Detail and Placed Lights previewed here. Player settings unchanged.");
+                    native::look_draw(name[0] == 'T', *g_host.aspect);
+#else
+                    ImGui::TextDisabled("Requires the generated game and an engine with the look editor.");
+#endif
+                }
+                ImGui::EndTabItem();
+            }
             if (tab("Display")) {
                 tab_display();
                 ImGui::EndTabItem();
@@ -855,6 +874,7 @@ void draw(host::GameThread* game) {
         g_tab.clear();  // (selected once)
     }
     ImGui::End();
+    if (!editing) native::look_hide();
 }
 
 }  // namespace rac2::devtools
