@@ -1074,6 +1074,22 @@ def _bug_fixes(image, seg_words, log):
         log("bug fixes: the Museum's exit at %08x, its start at %08x" % (go[0], ready[0]))
 
 
+# The armour shop's models (always on: without it the game can close, #139). As it opens, the shop takes 0x2800 bytes for what it shows
+# from the packet buffer the last frame was drawn in: its mobys at +0x1000, 0x100 bytes each. It clears only the end of them (+0x2400,
+# 0x400 bytes), and on Grelbin it then draws two mobys more than it makes. The original's frames end before that place; at the most Level
+# of Detail they reach it, and the two were read from the packets. A call before `addiu a0,v0,0x1000`, v0 the shop's memory.
+_ARMOR_SHOP = (0x8E020014, 0x24050400, 0x24441000, 0x24462400, 0x24430800)  # lw v0,0x14(s0); li a1,0x400; addiu a0,v0,0x1000; addiu a2,v0,0x2400
+
+
+def _armor_shop(image, seg_words, log):
+    at = [seg.addr + k * 4 for seg, words in seg_words for k in range(len(words) - len(_ARMOR_SHOP)) if _match(words, k, _ARMOR_SHOP)]
+    if len(at) > 1 or image.name.startswith("level") and not at:
+        raise SystemExit("fixes: the armour shop: %d places in %s" % (len(at), image.name))
+    for a in at:
+        image.hooks[a + 2 * 4] = "rc::armor_shop_clear(c);"
+        log("the armour shop's memory at %08x" % a)
+
+
 # Options > Audio and Language > Corrected Texts (runtime/kernel/corrected_texts.h): the text lookup asks the host already
 # (_options_menu), but the hints in play read the table themselves, once to measure their box and once to draw it: a call after each
 # `lw s?,0(v0)`, v0 the text's entry {string, id}. Host calls that change nothing while the row is off.
@@ -1117,6 +1133,7 @@ def apply(image, log=print):
     _rings(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _options_menu(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
     _bug_fixes(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
+    _armor_shop(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))
 
 
     _corrected_texts(image, seg_words, lambda m: log("[%s] %s" % (image.name, m)))

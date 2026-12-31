@@ -6,6 +6,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 ## Unreleased
 
+- **The armour shop on Grelbin no longer closes the game** with Level of Detail at its most (#139). The shop draws two models more than
+  it prepares; at that detail, what the last frame had left in their place was read as models. It is cleared as the shop opens.
 - **The levels are drawn by the shared engine** (Options > Display > World Renderer: Native, the default; Classic is the drawing of
   before). The ground, the buildings and the plants, with Vulkan and DirectX 12; less work for the computer, above all in wide
   pictures. The characters and the machines are drawn as before (engine v0.1.33).
