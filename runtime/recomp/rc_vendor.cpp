@@ -129,6 +129,15 @@ void vendor_keys_in(Ctx& c) {
     g_purchase = true;
 }
 
+// orig: (host) the armour shop's opening (L19 0x3787b4), v0 the shop's memory: its mobys' cleared, 0x1000 to 0x2400 (the game clears what
+// follows). On Grelbin it draws two more than it makes, and they were what the last frame's packets had left there: a class's address
+// among them, and the game closed (#139). RAC2_ARMOR_SHOP_CLEAR=0 (testing): as the original.
+void armor_shop_clear(Ctx& c) {
+    static const bool on = std::getenv("RAC2_ARMOR_SHOP_CLEAR") == nullptr || std::atoi(std::getenv("RAC2_ARMOR_SHOP_CLEAR")) != 0;
+    if (!on) return;
+    for (uint32_t at = W(c, 2) + 0x1000, end = at + 0x1400; at < end; at += 8) wr<uint64_t>(at, 0);
+}
+
 // the purchase's steps (a0 its answer's word, the quantity 0x18 after it): ours is a yes, for one round
 void vendor_buy_in(Ctx& c) {
     if (!g_purchase) return;
