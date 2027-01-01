@@ -20,7 +20,7 @@ code of its own asks for cross twice. It works in both the HD and the classic me
 
 ## What works
 
-- **Texture tables** of the full textures (Options > Graphics, the MRP's): `mods/<mod>/textures/<path>/`, a table exported by `engine/tools/cook/textures.py` with its PNGs edited
+- **Texture tables** of the full textures, with either World Renderer (Options > Display): `mods/<mod>/textures/<path>/`, a table exported by `engine/tools/cook/textures.py` with its PNGs edited
   (`<path>` under `assets/generated`, without `.mrpt`). A picture that several levels share is taken
   from the first level that has it, so it is edited there. The PS2's own drawing of the textures does not change.
 - **Sectors of the disc**: `assets/generated/mods/<mod>/sectors/<first sector, 8 hex digits>.bin` with its `.orig`, taken only when this disc's

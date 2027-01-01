@@ -22,6 +22,7 @@
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/kernel/mods.h>
 #include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/world_chain.h>
@@ -122,9 +123,17 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     return k;
 }
 
-// This game's texture file as the module takes it
+// This game's texture file as the module takes it: a mod's in its place when one has it (docs/mods.md), the game's own when that one
+// cannot be read or is another number of textures
 bool read_textures(const std::filesystem::path& path, std::vector<rac::formats::Texture>& out, std::string& error) {
     if (!formats::read_textures(path.string(), out, error)) return false;
+    const std::string own = path.string(), mod = mods_file("textures", "mrp/" + (path.parent_path().filename() / path.filename()).generic_string(), own);
+    if (mod != own) {
+        std::vector<rac::formats::Texture> theirs;
+        std::string why;
+        if (formats::read_textures(mod, theirs, why) && theirs.size() == out.size()) out = std::move(theirs);
+        else std::fprintf(stderr, "[mods] %s: not used in the level (%s)\n", mod.c_str(), why.empty() ? "another number of textures" : why.c_str());
+    }
     for (size_t i = 0; i < out.size(); ++i) out[i].index = static_cast<uint32_t>(i);
     return true;
 }
