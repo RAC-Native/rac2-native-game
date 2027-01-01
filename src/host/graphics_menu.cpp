@@ -1,5 +1,6 @@
 // See graphics_menu.h.
 #include "host/graphics_menu.h"
+#include "native/world_adapter.h"
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
@@ -159,6 +160,11 @@ const Option kGraphics[] = {
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
+#if RAC2_MATERIALS
+constexpr int kMarkedRows = 2;  // (the last: Surface Detail, Placed Lights)
+#else
+constexpr int kMarkedRows = 0;
+#endif
 // Audio and Language: the mix and the speakers (rac1-native's Sound page; main.cpp Audio), then the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
 // disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
 const Option kLanguage[] = {
@@ -210,9 +216,12 @@ int option_hi(const Option& o, const Lists& l) {
     return o.hi;
 }
 
-// a page's rows: Graphics's only its switch when Original
-int page_rows(const Settings& s, int page) {
-    return page == 3 ? kAdvancedCount : page == 0 ? kDisplayCount : page == 2 ? language_count() + 1 : s.graphics != 0 ? kGraphicsCount : 1;
+// a page's rows: Graphics's only its switch when Original, and without its last two while no level is marked (docs/materials.md)
+int page_rows(const Settings& s, const Lists& l, int page) {
+    if (page == 0) return kDisplayCount;
+    if (page == 2) return language_count() + 1;
+    if (page == 3) return kAdvancedCount;
+    return s.graphics == 0 ? 1 : l.marked ? kGraphicsCount : kGraphicsCount - kMarkedRows;
 }
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
@@ -230,7 +239,7 @@ const char* unavailable(const Option& o, const Settings& s, const Lists& lists) 
 
 // a row stepped (rc::MenuPage::step): true when its value changed
 bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
-    const Option* o = i < page_rows(s, page) ? page_row(page, i) : nullptr;
+    const Option* o = i < page_rows(s, lists, page) ? page_row(page, i) : nullptr;
     if (o == nullptr || unavailable(*o, s, lists)) return false;
     if (page == 1 && i == kPresetRow) {  // (from Custom: Medium's neighbours, or Low round)
         const int p = s.preset(), base = p >= Settings::kPresetCount ? 1 : p;
@@ -309,7 +318,7 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[3].step = &GraphicsMenu::step_fn<3>;
     pages_[3].count = &GraphicsMenu::count_fn<3>;
     for (int p = 0; p < 4; ++p) {
-        pages_[p].rows = page_rows(settings, p);
+        pages_[p].rows = page_rows(settings, lists_, p);
         pages_[p].user = this;
     }
 }
@@ -330,7 +339,7 @@ template <int P>
 void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& value) {
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    const Option* o = i < page_rows(m->shown_, P) ? page_row(P, i) : nullptr;
+    const Option* o = i < page_rows(m->shown_, m->lists_, P) ? page_row(P, i) : nullptr;
     if (o == nullptr) {  // (a row past the page's: drawn empty; Language's note)
         const bool note = P == 2 && i == language_count();
         name = note ? kLanguageNote : "";
@@ -374,7 +383,14 @@ template <int P>
 int GraphicsMenu::count_fn(void* self) {
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    return page_rows(m->shown_, P);
+    if (P == 1) {  // (the files again at most once a second: a mod switched on, or marks saved with the debug tools)
+        const auto now = std::chrono::steady_clock::now();
+        if (m->marked_at_ == decltype(now){} || now - m->marked_at_ > std::chrono::seconds(1)) {
+            m->marked_at_ = now;
+            m->lists_.marked = native::materials_marked();
+        }
+    }
+    return page_rows(m->shown_, m->lists_, P);
 }
 
 bool GraphicsMenu::sync(std::vector<std::string> monitors, float picture_aspect) {

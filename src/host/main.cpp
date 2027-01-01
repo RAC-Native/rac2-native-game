@@ -1273,8 +1273,11 @@ int run(const Options& opt) {
                     rebinding = remapping;
                     const bool aim = game::control_style_mouse_direct();  // (the Modern aim takes the Direct mouse as the follow camera does)
                     const bool direct = controls_menu.bindings().mouse_direct && (aim || game::mouse_look_direct());
-                    const controls::PadOutput out = remapping ? controls::PadOutput{}
+                    controls::PadOutput out = remapping ? controls::PadOutput{}
                         : controls::compute(controls_menu.bindings(), hs, direct, controls_menu.control_style());
+                    static controls::LockTap lock_tap;  // (L2 or R2 double-tapped and held: the Lock-On, issue 30)
+                    if (remapping) lock_tap.clear();
+                    else lock_tap.frame(controls_menu.bindings(), hs, dt_ms, controls_menu.control_style(), out);
                     menu_mouse.pad(out);
                     // (the Modern aim at the Aim Sensitivity; the Lock-Strafe Mode's camera at the look's, as rac1-native's)
                     const bool modern = aim && controls_menu.control_style() == rac::control::Style::kModern;

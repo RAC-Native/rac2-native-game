@@ -1,4 +1,5 @@
 #include "native/materials.h"
+#include "native/look_files.h"
 #ifdef RAC2_LOOK_TOOLS
 #include "native/look_tools.h"
 #endif
@@ -69,7 +70,7 @@ std::unique_ptr<MaterialData> data;
 bool active = false;
 std::unordered_map<uint64_t, uint64_t> hashes;
 
-std::vector<look::File> files(const char* name) {
+fs::path lights_dir() {
     const char* dir = std::getenv("RAC2_LIGHTS_DIR");
     fs::path root = "data/lights";
     if (dir && *dir) {
@@ -80,7 +81,11 @@ std::vector<look::File> files(const char* name) {
         if (!fs::is_directory(root, ec)) root = exe / "data/lights";
         if (!fs::is_directory(root, ec)) root = exe.parent_path() / "data/lights";
     }
-    std::vector<look::File> out{{"game", (root / name).string()}};
+    return root;
+}
+
+std::vector<look::File> files(const char* name) {
+    std::vector<look::File> out{{"game", (lights_dir() / name).string()}};
     const auto& mods = mods_library().list();
     for (auto i = mods.rbegin(); i != mods.rend(); ++i)
         if (i->active && !i->dir.empty()) out.push_back({i->folder, (i->dir / "look" / name).string()});
@@ -234,6 +239,13 @@ void load(Table& table, int number, const level::LevelModel& model, unsigned mod
 }  // namespace
 
 void materials_set(bool detail, bool lights) { options.store((detail ? 1u : 0u) | (lights ? 2u : 0u)); }
+
+bool materials_marked() {
+    if (look_files_in(lights_dir())) return true;
+    const auto& mods = mods_library().list();
+    return std::any_of(mods.begin(), mods.end(),
+                       [](const auto& m) { return m.active && !m.dir.empty() && look_files_in(m.dir / "look"); });
+}
 
 void materials_put(const game::ImageTable& t, const rac::level::GcLevel& level, const rac::level::WorldFrame& f) {
     static std::weak_ptr<const rac::level::LevelModel> previous;

@@ -8,6 +8,8 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
 - **The armour shop on Grelbin no longer closes the game** with Level of Detail at its most (#139). The shop draws two models more than
   it prepares; at that detail, what the last frame had left in their place was read as models. It is cleared as the shop opens.
+- **One damaged save no longer costs you the others.** If the first slot's file was missing, empty or cut short, New Game said there was no
+  save data and offered to make it, and answering yes put a new game in all four slots. The other slots now keep their saves.
 - **The levels are drawn by the shared engine** (Options > Display > World Renderer: Native, the default; Classic is the drawing of
   before). The ground, the buildings and the plants, with Vulkan and DirectX 12; less work for the computer, above all in wide
   pictures. The characters and the machines are drawn as before (engine v0.1.33).
@@ -42,12 +44,16 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 - **Widescreen: icons out of place** (#62). The bolt of the vendor's counter and the one beside the price were stretched and
   away from their box; other icons kept in the same part of the video memory too. In the space battles, the mines' box goes to
   the left side with the rest of the HUD: only its frame's top did.
+- **Widescreen: the vendor's bolt stretched to the screen's edge** (#62) after a level reached by ship, at any HUD setting. An answer kept
+  for one of the frame's two pictures was given for the other.
 - **HD Menus: the ship's flight at the start of a new game without a save.** The question's page ("Continue anyway?") stayed up over
   the whole flight, until the landing. It closes now when the level's load starts, as with HD Menus off.
 - **The Save, Load and message pages keep the picture's shape.** With an Aspect Ratio narrower than the window (4:3 on a
   16:9 screen) and Fit to Screen at Black Bars, the scene behind them was stretched to the whole window.
 - **Controls: a stick's keys are changed together.** Changing a stick or the D-pad on the keyboard asks for four keys; stopped
   after the first ones, the page said nothing had changed while those directions already had. Now none changes until the fourth.
+- **Lock-On by a double tap** (#30), on the keyboard and the mouse, in the original control style: tap L2's or R2's key or button, then press it again at
+  once and hold it. Both are held as long as you hold it, for the weapons' Lock-On Mod. The key for Lock-On stays.
 - **Tap Triangle: the shortest presses count.** With Quick Select pause on, a press under about a tenth of a second took nothing: the
   game waits that long before it opens the quick select. The setup generates the game's code again.
 - **Modern: the Walloper aims, and nothing goes toward the camera** (#40). L2 and R2 work with the Walloper in hand; its punch and

@@ -19,8 +19,10 @@ struct ImageTable;
 namespace rac2::native {
 #if RAC2_MATERIALS && RAC2_HAS_NATIVE_DRAW  // (materials.cpp comes with the game's code)
 void materials_set(bool detail, bool lights);
+bool materials_marked();  // (the game thread; reads the disk) the game or an active mod has lights or materials for a level
 #else
 inline void materials_set(bool, bool) {}
+inline bool materials_marked() { return false; }
 #endif
 
 #if RAC2_HAS_NATIVE_WORLD

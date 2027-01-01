@@ -12,6 +12,7 @@
 #include "host/settings.h"
 #include "render/gpu_select.h"
 
+#include <chrono>
 #include <initializer_list>
 #include <mutex>
 #include <string>
@@ -54,6 +55,7 @@ public:
         int gpu_start = 0;  // (the GPU row's value when the game started)
         int video_driver_start = 0;  // (the Video Driver row's)
         int api_start = 0, api_running = 0;  // (the Renderer row's, and the API that draws)
+        bool marked = false;  // (a level has lights or materials: Surface Detail and Placed Lights are shown)
     };
 
 private:
@@ -72,6 +74,7 @@ private:
     std::mutex m_;
     Settings shown_;  // (the game's thread's copy, sync's)
     Lists lists_;  // (the monitors: sync's; the GPUs: set_gpus')
+    std::chrono::steady_clock::time_point marked_at_{};  // (when Lists::marked was last read)
     std::vector<Step> steps_;  // the player's, for sync
 };
 
