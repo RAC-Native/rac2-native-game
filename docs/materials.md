@@ -3,6 +3,8 @@
 Choose **Options > Display > World Renderer > Native** and **Renderer > Vulkan**.
 Under **Options > Graphics**, select **Enhanced**. Turn on **Surface Detail** for materials
 or **Placed Lights** for lamps and glowing textures. Both start off. Presets leave them alone.
+Both rows are hidden until the game or an active mod has a level file with a line in it
+([Files](#files)); they come back by themselves, within a second, once one has. No level has one yet.
 Original hides both rows and ignores their saved values. The settings file keeps
 `surface_detail=0|1` and `placed_lights=0|1`.
 

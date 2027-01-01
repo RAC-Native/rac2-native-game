@@ -1,6 +1,7 @@
 // Checks of the settings' file (src/host/settings.{h,cpp}) in a folder of its own: the system's language at the first start of a
 // new install, and only there. Linux: SDL's preferences folder follows XDG_DATA_HOME.
 #include "host/settings.h"
+#include "native/look_files.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +66,24 @@ int main() {
         r.placed_lights = 1;
         r.set_preset(1);
         CHECK(r.save() && s.load() && s.placed_lights == 1 && s.surface_detail == 1);
+    }
+    // Surface Detail and Placed Lights are shown once a level has a line: not for comments, other names or no folder
+    {
+        const fs::path look = fs::path(dir) / "look";
+        const auto marked = [&] { return rac2::native::look_files_in(look); };
+        CHECK(!marked());
+        fs::create_directories(look);
+        CHECK(!marked());
+        std::ofstream(look / "level01.txt") << "# nothing yet\n\n  \t\n";
+        std::ofstream(look / "level01.txt.bak") << "light 0 0 0 1 1 1 1 5 0 1\n";
+        std::ofstream(look / "readme.txt") << "words\n";
+        CHECK(!marked());
+        std::ofstream(look / "level01.txt", std::ios::app) << "light 0 0 0 1 1 1 1 5 0 1\n";
+        CHECK(marked());
+        fs::remove(look / "level01.txt");
+        CHECK(!marked());
+        std::ofstream(look / "classes.txt") << "material moby 1 tex 0 metal\n";
+        CHECK(marked());
     }
     // World Renderer: Native until the player chooses, then kept; what is not one of its names is Native
     {
