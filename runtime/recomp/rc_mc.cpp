@@ -278,6 +278,9 @@ void mc_start() {
     if (const char* e = std::getenv("RAC2_TRACE_MC")) g_trace = g_trace || std::atoi(e) != 0;
     g_card_dir = card_dir();
     mc_card_insert(g_card_dir);
+    // (save0.bin gone or cut short: the game finds no save data and offers to make it, and a yes wrote a new game over every slot. It
+    // makes them with mode 0x203 and saves with 2, so the slots that hold a save can stay)
+    mc_card_keep_saves(true);
     if (g_kept != nullptr)
         mc_card_on_save([](SaveEvent what, const std::string& path, const fs::path& save) {
             if (fs::path(path).parent_path() != kFolder) return;  // (another game's, on a card the player put it on)
