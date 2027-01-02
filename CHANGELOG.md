@@ -4,6 +4,10 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
+## After 0.3.0
+
+- **Sound returns when speakers become available.** If the game starts without an audio device, connecting one resumes the current sound without replaying the silent interval.
+
 ## Unreleased
 
 - **The armour shop on Grelbin no longer closes the game** with Level of Detail at its most (#139). The shop draws two models more than
