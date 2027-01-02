@@ -20,10 +20,14 @@ function(rac2_add_spirv target)
     foreach(src IN LISTS ARG_SOURCES)
         get_filename_component(abs ${src} ABSOLUTE)
         get_filename_component(name ${src} NAME)
+        set(defs)
+        if(RAC_LOOK_PREVIEW AND name STREQUAL "mrp_material.frag")
+            list(APPEND defs -DRAC_LOOK_PREVIEW)
+        endif()
         set(out ${out_dir}/${name}.spv.inc)
         add_custom_command(
             OUTPUT  ${out}
-            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num ${incs} -MD -MF ${out}.d ${abs} -o ${out}
+            COMMAND ${RAC2_GLSLC} --target-env=vulkan1.2 -O -mfmt=num ${defs} ${incs} -MD -MF ${out}.d ${abs} -o ${out}
             DEPENDS ${abs}
             DEPFILE ${out}.d
             COMMENT "glslc ${name}"
@@ -47,4 +51,5 @@ function(rac2_add_spirv target)
     add_library(${target} INTERFACE)
     target_include_directories(${target} INTERFACE ${out_dir})
     add_dependencies(${target} ${target}_spirv)
+    set_property(TARGET ${target} PROPERTY RAC2_SPIRV_DIR ${out_dir})  # (where the .spv.inc are: the Direct3D 12 shaders are made from them)
 endfunction()

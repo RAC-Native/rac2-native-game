@@ -10,8 +10,10 @@
 
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/kernel/ee_page_filter.h>
+#include <runtime/mem_stats.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/mrp/moby_direct.h>
+#include <runtime/mrp/moby_mrp.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/vu/vu0.h>
@@ -147,6 +149,7 @@ struct AddrEntry {
     uint8_t head[64] = {}, tail[16] = {};
     std::shared_ptr<const mrp::SkinPacket> pk;
     uint64_t index_head = 0;
+    uint32_t cls = 0;   // (the class packet index_head was read from, 0: the asset's)
     bool ram = false;   // (decoded from EE memory: not among the assets)
     uint64_t full = 0;  // (then its content's hash: such a part may change anywhere)
     std::vector<uint8_t> bytes;  // (fast_records: then its content, compared whole -- memcmp -- in place of the hash each frame)
@@ -160,17 +163,17 @@ bool fast_records() {
 std::unordered_map<uint64_t, uint64_t> g_index_head;  // a decoded part (its content's hash) -> its chunk's index block's hash
 // the index block's first three quadwords as VU1 holds them (the VIF list's V4-8 UNPACK, each byte a lane, sign-extended unless
 // USN; asset_check.cpp's add_moby_packet), hashed (MobyNativePart::head_hash); 0: none
-uint64_t index_head(const std::vector<uint8_t>& vif) {
-    for (size_t i = 0; i + 4 <= vif.size();) {
+uint64_t index_head(const uint8_t* vif, size_t size) {
+    for (size_t i = 0; i + 4 <= size;) {
         uint32_t code;
-        std::memcpy(&code, vif.data() + i, 4);
+        std::memcpy(&code, vif + i, 4);
         i += 4;
         const uint32_t cmd = (code >> 24) & 0x7f;
         if (cmd < 0x60) continue;
         static const uint8_t kSize[16] = {4, 2, 1, 0, 8, 4, 2, 0, 12, 6, 3, 0, 16, 8, 4, 2};
         const uint32_t num = ((code >> 16) & 0xff) == 0 ? 256 : (code >> 16) & 0xff;
         const size_t nb = (kSize[cmd & 0xf] * num + 3) / 4 * 4;
-        if ((cmd & 0x6f) == 0x6e && i + nb <= vif.size() && num >= 3) {
+        if ((cmd & 0x6f) == 0x6e && i + nb <= size && num >= 3) {
             const bool usn = ((code >> 14) & 1) != 0;
             uint32_t q[12];
             for (int k = 0; k < 12; ++k) {
@@ -196,7 +199,7 @@ bool ram_parts() {
 }
 
 // the part at `vd` (`qwc` quadwords): its asset's (by content), or decoded from EE memory when it is not among the assets (`from_ram`);
-// null when the index is not built yet or the data is not a part. `head`: its chunk's index block's hash, 0 when not known
+// null when the index is not built yet or the data is not a part. `head`: its chunk's index block's hash, 0 when not known.
 std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64_t* head = nullptr, bool* from_ram = nullptr) {
     if (from_ram != nullptr) *from_ram = false;
     if (qwc == 0 || !g_ready.load(std::memory_order_acquire)) return nullptr;
@@ -219,6 +222,7 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64
     e.pk.reset();
     e.ram = false;
     e.index_head = 0;
+    e.cls = 0;
     e.bytes.clear();
     const uint64_t h = fnv(b, n);
     auto d = g_decoded.find(h);
@@ -256,9 +260,26 @@ std::shared_ptr<const mrp::SkinPacket> part_of(uint32_t vd, uint32_t qwc, uint64
     auto pk = std::make_shared<mrp::SkinPacket>();
     if (!mrp::skin_decode(v.data(), qwc, *pk)) return nullptr;
     g_decoded.emplace(h, pk);
-    e.index_head = g_index_head[h] = index_head(cs[r->second.cls].packets[r->second.packet].vif);
+    const auto& vif = cs[r->second.cls].packets[r->second.packet].vif;
+    e.index_head = g_index_head[h] = index_head(vif.data(), vif.size());
     if (head != nullptr) *head = e.index_head;
     return e.pk = pk;
+}
+
+// The index block of the chunk drawn, from its class packet (`qwc` quadwords at `cls`, as its chain sends it), for the part at `vd` found
+// among the assets: two parts may have the same vertices and other triangles. Notak's mannequin, broken, draws a piece whose vertices are
+// its body's part's: with that part's index block its chunk was taken for no part, and drawn from vertices never written (#28)
+uint64_t chunk_head(uint32_t vd, uint32_t cls, uint32_t qwc, uint64_t asset) {
+    const auto it = g_by_addr.find(vd);
+    if (asset == 0 || it == g_by_addr.end() || cls == 0 || qwc == 0 || qwc > 0x400 || cls + 16 * qwc > 0x04000000u) return asset;
+    AddrEntry& e = it->second;
+    if (e.cls != cls) {
+        const uint64_t h = index_head(ram(cls), size_t{qwc} * 16);
+        if (h == 0) return asset;
+        e.cls = cls;
+        e.index_head = h;
+    }
+    return e.index_head;
 }
 
 // ---- a record's parts resolved (rac1-native's resolve_lod, Going Commando's records) ----
@@ -386,12 +407,14 @@ void resolve(const std::vector<std::shared_ptr<const mrp::SkinPacket>>& pks, Par
 
 struct RecordKey {
     std::vector<const mrp::SkinPacket*> pks;
-    bool operator==(const RecordKey& o) const { return pks == o.pks; }
+    std::vector<uint64_t> heads;  // (their chunks' index blocks)
+    bool operator==(const RecordKey& o) const { return pks == o.pks && heads == o.heads; }
 };
 struct RecordKeyHash {
     size_t operator()(const RecordKey& k) const {
         uint64_t h = 0x84222325cbf29ce4ull;
         for (const auto* p : k.pks) h = (h ^ reinterpret_cast<uintptr_t>(p)) * 0x100000001b3ull;
+        for (const uint64_t x : k.heads) h = (h ^ x) * 0x100000001b3ull;
         return static_cast<size_t>(h);
     }
 };
@@ -465,6 +488,7 @@ void check_record(const mrp::MobyNativeSkin& k, const std::vector<std::shared_pt
 // ---- the frame's mobys, by their chain's addresses ----
 
 struct Entry {
+    int o_class = -1;
     uint32_t end = 0, ring = 0;
     uint64_t frame = 0, vsync = 0;
     uint64_t marked = 0;  // (the vsync its chain was last sent: a frame the game does not draw sends the one before again -- a
@@ -498,6 +522,7 @@ void on_draw(const MobyDraw& d) {
     Entry& en = g_entries[b];
     en.end = e;
     en.ring = d.ring;
+    en.o_class = rd_<uint16_t>(d.moby + 0xaa);
     en.frame = g_frame;
     en.vsync = rc::kernel_vsyncs();
     g_by_ring.emplace(d.ring, b);
@@ -559,7 +584,30 @@ void direct_keys(uint32_t tadr, const std::vector<uint64_t>& keys) {
 
 }  // namespace
 
+namespace {
+// (RAC2_MEM_STATS, runtime/mem_stats.h)
+void mem_tell() {
+    std::size_t bytes = mem_of_nodes(g_by_addr);
+    for (const auto& [vd, e] : g_by_addr) bytes += mem_of(e.bytes);
+    mem_stats_tell("mobys: parts by address", g_by_addr.size(), bytes);
+    bytes = mem_of_nodes(g_decoded) + mem_of_nodes(g_index_head);
+    for (const auto& [h, pk] : g_decoded) bytes += mrp::skin_packet_bytes(*pk);
+    mem_stats_tell("mobys: parts decoded from the assets", g_decoded.size(), bytes);
+    bytes = mem_of_nodes(g_ram_decoded);
+    for (const auto& [h, pk] : g_ram_decoded) bytes += mrp::skin_packet_bytes(*pk);
+    mem_stats_tell("mobys: parts decoded from the game's memory", g_ram_decoded.size(), bytes);
+    bytes = mem_of_nodes(g_records);
+    for (const auto& [k, r] : g_records) {
+        bytes += mem_of(k.pks) + mem_of(k.heads) + mem_of(r.pks) + sizeof(Parts) + mem_of(*r.parts);
+        for (const auto& p : *r.parts)
+            if (p != nullptr) bytes += sizeof *p + mem_of(p->slots);
+    }
+    mem_stats_tell("mobys: records' parts resolved", g_records.size(), bytes);
+}
+}  // namespace
+
 void moby_native_init() {
+    mem_stats_caches(mem_tell);
     if (!mrp::moby_native_on()) return;
     const std::filesystem::path dir = mrp::assets_dir();
     if (dir.empty()) {
@@ -605,8 +653,7 @@ const RecordParts* record_parts(uint32_t rec) {
     static const bool check = std::getenv("RAC2_MRP_MOBYS_CHECK") != nullptr;
     thread_local RecordKey key;
     thread_local std::vector<std::shared_ptr<const mrp::SkinPacket>> pks;
-    thread_local std::vector<uint64_t> heads;
-    key.pks.clear(), pks.clear(), heads.clear();
+    key.pks.clear(), key.heads.clear(), pks.clear();
     // (a record with a shadow mesh: its parts must be told from the shadow's chunks by their index blocks, which a part decoded from EE
     // memory does not have -- such a part is left to its record)
     const bool shadow = rd_<uint32_t>(rec + 0x14) != 0;
@@ -614,9 +661,13 @@ const RecordParts* record_parts(uint32_t rec) {
         const uint32_t w = rd_<uint32_t>(rec + 0xc0 + 8 * k);
         uint64_t hd = 0;
         bool from_ram = false;
-        pks.push_back(part_of((w & ~0xffu) >> 4, w & 0xff, &hd, &from_ram));
+        const uint32_t vd = (w & ~0xffu) >> 4;
+        pks.push_back(part_of(vd, w & 0xff, &hd, &from_ram));
+        // (the chain: the positions' tag, the colours' whose next is the class packet's REF)
+        const uint32_t ref = rd_<uint32_t>(rd_<uint32_t>(rec + 0xc4 + 8 * k) - 0x20 + 0x14);
+        hd = chunk_head(vd, rd_<uint32_t>(ref + 4) & 0x03ffffffu, rd_<uint16_t>(ref), hd);
         if (from_ram && shadow) pks.back() = nullptr;
-        heads.push_back(hd);
+        key.heads.push_back(hd);
         key.pks.push_back(pks.back().get());
     }
     auto r = g_records.find(key);
@@ -624,8 +675,8 @@ const RecordParts* record_parts(uint32_t rec) {
         if (g_records.size() > 8192) g_records.clear();  // (the frame's entries keep theirs)
         auto parts = std::make_shared<Parts>();
         resolve(pks, *parts);
-        for (size_t k = 0; k < parts->size() && k < heads.size(); ++k)
-            if ((*parts)[k] != nullptr) const_cast<mrp::MobyNativePart*>((*parts)[k].get())->head = heads[k];
+        for (size_t k = 0; k < parts->size() && k < key.heads.size(); ++k)
+            if ((*parts)[k] != nullptr) const_cast<mrp::MobyNativePart*>((*parts)[k].get())->head = key.heads[k];
         r = g_records.emplace(key, RecordValue{std::move(parts), pks}).first;
     }
     e.parts = r->second.parts;
@@ -686,6 +737,13 @@ void on_pose(uint32_t rec) {
     // (the reference stops at 64 parts: level 22's boss has 67, skinned by the game's code)
     if (count != 0 && count <= 255) {
         auto skin = std::make_shared<mrp::MobyNativeSkin>();
+        for (auto it = range.first; it != range.second; ++it) {
+            const auto e = g_entries.find(it->second);
+            if (e != g_entries.end() && e->second.ring == rec) {
+                skin->o_class = e->second.o_class;
+                break;
+            }
+        }
         const uint32_t joints = std::min<uint32_t>(std::max<uint32_t>(1, rd_<uint16_t>(rec + 0x10)), 0x3800 / 0x40);
         skin->joints.resize(size_t{joints} * 16);
         std::memcpy(skin->joints.data(), ee_detail::g_spr, size_t{joints} * 0x40);

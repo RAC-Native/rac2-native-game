@@ -2234,3 +2234,87 @@ Not fixed: the game has no portable way to ask for a clock. The levers would be 
 supports it; it needs the window's swapchain, so it is untested headless, and it trades power for the clock all the time) or the
 player's own NVIDIA setting ("Prefer maximum performance"). Six frames right after a load, while the level appears, is the whole cost
 seen at 60.
+
+## What the game holds as it goes on (2026-12-24)
+
+A look at every cache and per-level table of the port and of its MRP, for what is never let go. In play the memory grows by the
+templates' own words, about 1 MB a 1,000 frames on level 3 (measured with the geometry shared, 2026-12-14); the rest grows with the
+levels visited. Sizes marked (e) are worked out from the code, not measured.
+
+| What | Held | Bound |
+|---|---|---|
+| the exported textures (`texture_assets.cpp`, `world_assets.cpp`) | the whole `.mrpt` file of each kind and level a texture was asked of: a few MB a level (e), a level's mobys taking those of others | now only the textures drawn, each once, read by themselves (`formats::TextureFile`); never freed: gs_core keeps their addresses |
+| the skies (`sky_native.cpp`) | each level's shells and its textures twice, indices and RGBA: 1 to 3 MB (e) | now the last two; a frame holds its own |
+| the shrubs' colour lists (`world_direct.cpp` `lists`) | one a template, 2 bytes a vertex and 60 of the map (e), so one more each time the ring of texture slots makes a template | now one a geometry |
+| the world's assets (`world_assets.cpp` `g_loaded`) | a level's classes | 4 levels |
+| the mobys' assets (`moby_native.cpp` `g_loaded`) | every file's, 32 MB | constant, on purpose (`RAC2_MRP_MOBYS_KEEP`) |
+| the records, class packets, decoded parts by address (`g_records`, `g_classes`, `g_by_addr`, `g_ram_decoded`, `g_class_data`) | | 8,192, 65,536, 65,536, 4,096 entries, 32 MB: emptied when full |
+| the moby chunks' templates by VU1's memory (`vu1_moby.cpp` `chunk_template`) | one for each place a chunk's textures were loaded at, 24 KB each: 239 MB on Endako five minutes into a run, the camera turning (measured, 2026-12-25) | now without the packets nothing reads again, some 3 KB each (e); at 16,384 the half used the longest ago goes, where all of them did |
+| the templates (`tie_mrp.cpp` `g_templates`), their keys (`g_known` and the game thread's copy, `world_direct.cpp`, `moby_direct.cpp`) | the ring's: about 1 MB a 1,000 frames | now those drawn in the last 3,600 frames ("The templates let go", below) |
+| the templates' geometry (`g_geos`; gs_core's `tie_refs_`) | some 1,200 a level, 10 to 20 MB (e) | **none**: grows with the levels visited |
+| the blocks of the textures' GPU memory (`vk_gs_device.cpp` `sub_blocks_`) | 32 MB each, used again by size class | the most a level needed |
+
+**The drawing's items (2026-12-25).** On Endako, the camera turning for 30 minutes, the process went from 700 to 980 MB, less and less
+fast (48 MB a step at first, 7 at the end), and the templates held under 8 MB of it. The code has one store of that shape: the items the GS
+stage hands to the drawing (`rc_gpu.cpp`, `DrawStage`), up to some 64 batches of 256. A slot kept the vertices' storage of the largest run it
+ever carried (768 vertices of 40 bytes: 30 KB) and an upload's bytes (up to 256 KB), so each slot grew until it had met the largest. They now
+keep 48 MB in all (`RAC2_DRAW_KEEP_MB`, 0: as before): past it a few batches let theirs go at each vsync (`runtime/recomp/draw_batches.h`).
+It is not the growth measured (below). To see who holds what:
+
+- `RAC2_MEM_STATS=3600` prints every minute the resident memory (the process's own, files, shared), the C library's (in use, free in its
+  heaps, large blocks) and the size of each cache that could grow: the drawing's items, the records' pools, the decoded textures still held,
+  the mobys' tables, the walk's. What is in use and in none of them is somewhere else; free memory that grows is fragmentation.
+- `RAC2_MEM_TRIM=1` with it gives the free memory back to the system before each print: a resident size that falls was fragmentation.
+
+**Measured (2026-12-25, dev 49d04bf, Endako, the camera turning for 15 minutes).** The limit above is not the cure: 645 MB at two minutes,
+1,005 at sixteen, the items' storage at 18 MB. All of the growth is memory in use of the C library's (325 to 665 MB): its free memory
+(116 to 153 MB), the files mapped and the driver's shared memory stay as they were, so it is neither fragmentation nor a mapping of the
+driver's. Named: 160 MB of decoded textures, 22 of the rest. Not named: some 160 MB, for which the code has these stores:
+
+| Store | Held | Now |
+|---|---|---|
+| what the drawing's slots drew last (their textures, a tfrag's record: 5.5 KB) | up to 6,912 slots, 38 MB of records; a batch is handed on at each transfer and vsync, so its last slots are seldom filled and kept things minutes old | let go as the batch is handed on (`DrawBatches::handed`), and by the batch free the longest at each vsync |
+| the replica's list of TEX0s | some 150 bytes each, without a limit; the ring of slots makes ever new ones | 65,536 with the next engine (rac-engine docs/gs.md 16) |
+| the replica's decodes, gs_core's tables by a decode's id | the same texture once for each slot it was loaded into: 128 MB and more; the tables some 20 MB | with a later engine one for each texture, wherever it is loaded |
+
+How much each of them held there was worked out from the code, not measured.
+
+**Measured again with the first and the third (2026-12-25, engine fa03400, the same route).** 909 MB at sixteen minutes instead of 1,005,
+less and less fast. The decoded textures fell from 164 to 91 MB, the tfrags' records are 0.3 MB. What has no name is the same as before,
+464 MB (246 at two minutes), so the slots were not what grew there, nor the tables by a decode's id: their numbers halved and it did not
+move. Two tools for the next run:
+
+- `RAC2_MEM_STATS` says of the decoded textures how many have the texels of another, how many its colours with another alpha, how many are
+  mip levels made up, and how many were not drawn since the line before.
+- `tools/profile/heap_sites.cpp`, preloaded, samples every malloc of the process, the driver's too, and writes what is held by call stack;
+  `heap_sites_report.py` sorts the call stacks by how much they grew between two snapshots. Its first lines say how to use it. Not in a run
+  that measures frame times.
+
+### The templates let go (2026-12-24)
+
+The game's ring of texture slots brings a class back with other texture addresses, a template each time. One not drawn for 3,600 frames
+(a minute; a frame without a record, a pause's, does not count) is now freed. The first template of each geometry stays: the others and
+gs_core's tables (`tie_refs_`, `tie_bases_`) go by its address, so the engine needs no change. The code is
+`runtime/mrp/template_life.h`.
+
+Raw pointers to a template are in four threads' hands. No count is kept per record: the template goes down the same queues as the records,
+behind the last of them, and each thread forgets it as it passes. Who holds what, and until when:
+
+| Thread | Holds | Until |
+|---|---|---|
+| any | the table (`g_templates`), the one owner | `tie_retire`, on the game's thread at the end of a VIF1 chain (64 looked at a frame) |
+| the game's | the walk's keys (`KnownTemplates`, `ClassSlot`), a block's plan | `world_direct_forget`, right after; not while a plan waits for its turn |
+| the VU1 stage's | the classes' tables, what VU1's memory holds (`TemplateCache`) | `Stage::kTplDrop` reaches it: what the walk made with the template came before |
+| the VU1 stage's | the mobys' templates and their variants (`TiePin`) | they are dropped there; a pinned template goes back to the table |
+| the GS stage's | the records (`TieDraw::t`) | `Stage::kTplDrop` reaches it: what the VU1 stage made came before |
+| the drawing's | the primitives | the drawing has done the items made by then (`TemplateGrave`, as `tie_keep` for the records), then it is freed |
+
+The age only chooses. A template chosen while still in use is made and learnt anew, as a class seen for the first time: never read once
+freed.
+
+- `RAC2_MRP_TPL_KEEP=<frames>`: how long one is kept; 0 for good, as before; a small number tests the way out.
+- `RAC2_MRP_TPL_STATS=<frames>` (testing): every so many frames how many are held, made and freed, and their KB. With
+  `RAC2_MRP_TPL_KEEP=0` it measures the build as before.
+- `rac2-mrp-template-life-tests`: the four threads with the real tables and queues of its own, for `-fsanitize=thread` and `address`.
+
+Not measured in the game yet.

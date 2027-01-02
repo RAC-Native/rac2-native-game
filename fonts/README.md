@@ -23,8 +23,10 @@ smaller one-byte character set. Some ASCII codes in that set refer to buttons.
 [rc_font.cpp](../runtime/recomp/rc_font.cpp) uses the bundled ImGui copy of
 stb_truetype to rasterize the trusted TTF into 16×8 cells at display density.
 The GS path identifies the three original faces by their ink patterns after
-the menu observers have read the original UVs. The offsets for each face
-compensate for the game's different baselines. The game still positions and colours each letter and controls
+the menu observers have read the original UVs. Each face uses one cap height and baseline. The rasterizer centres letters and
+digits on the original advances and constrains only the parts that would
+exceed a cell, such as a descender or accent. The game still positions
+and colours each letter and controls
 subtitle timing. [HD Icons](../icons/README.md) handles controller symbols
 independently, including mixed lines of text and icons. Save slots and modal dialogs sample the same label masks on
 the CPU. Completed textures are immutable while the GPU consumes them.
@@ -37,7 +39,8 @@ appearance. The debug path `RAC2_MOVIE_HOST_SHOW=1` bypasses game text.
 ## Regression checks
 
 Build and run `rac2-menu-tests` for synthetic texture signatures, glyph cells,
-icon toggles and bitmap passthrough, changes of size, texture reuse and bitmap fallback.
+the thickness of I against H, descender alignment, icon toggles, changes of
+size, texture reuse and bitmap fallback.
 
 For captures follow the [isolated settings profile](../docs/settings.md#repeatable-pad-run)
 with 16:9 output, both picture directories set to the same empty directory

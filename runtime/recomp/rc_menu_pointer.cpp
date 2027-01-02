@@ -3,7 +3,9 @@
 #include "rc_menu_screen.h"
 #include "rc_menu_content.h"
 #include "rc_menu_list.h"
+#include "rc_weapon_menu.h"
 #include <runtime/recomp/rc_kernel.h>
+#include <runtime/recomp/rc_mc.h>
 #include <runtime/recomp/rc_ops.h>
 #include <runtime/recomp/rc_runtime.h>
 
@@ -270,7 +272,8 @@ int32_t cell(int zone, int row, int column) { return zone << 8 | row << 4 | colu
 void add_grids(const Shown& s) {
     const uint32_t place = r32(s.at + s.grid->place);
     const float x = f32(place), y = f32(place + 4);
-    for (const Grid& g : kGrids) {
+    const bool native = weapon_targets(s.at, s.focused, [](uint32_t owner, int i, Rect box) { add(owner, i, box); });
+    if (!native) for (const Grid& g : kGrids) {
         if (g.part != s.part) continue;
         for (int r = 0; r < g.rows; ++r)
             for (int c = 0; c < g.columns; ++c)
@@ -419,7 +422,7 @@ Choice chosen(const Shown& s) {
     if (s.kind == kList || s.kind == kListMain) c.index = s32(s.focused + 0x40);
     else if (s.kind == kSave || s.kind == kLoad || s.kind == kNew) c.index = s32(kSlot);
     else if (s.list != 0) c.index = s32(s.list + 0x50);
-    else if (s.grid != nullptr) c.index = cell(s.grid->zone != 0 ? s32(s.at + s.grid->zone) : 0, s32(s.at + s.grid->row), s32(s.at + s.grid->column));
+    else if (s.grid != nullptr) c.index = weapon_focus(s.at, cell(s.grid->zone != 0 ? s32(s.at + s.grid->zone) : 0, s32(s.at + s.grid->row), s32(s.at + s.grid->column)));
     else if (s.part == kGuide) c.index = s32(s.at + kGuideIcons + 20);
     else if (s.part == kPause) c.index = s32(s.at + 0x43c);
     else if (s.part != 0) c.index = s32(s.at + 0x2a8);
@@ -679,6 +682,7 @@ bool choose(const Shown& s, const Item& i) {
         w32(s.list + 0x50, v);
         if (s.part == kOptions) w32(s.at + 0x1b8 + 4 * (r32(s.at + 0x2fc) & 3), v);
     } else if (s.grid != nullptr) {
+        if (weapon_choose(s.at, i.index)) return true;
         if (s.grid->zone != 0) w32(s.at + s.grid->zone, v >> 8);
         w32(s.at + s.grid->row, v >> 4 & 15);
         w32(s.at + s.grid->column, v & 15);
@@ -986,8 +990,10 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
         reference.parent = 0;
         g_full = false;
         menu_hide();
+        weapon_leave();
         if (phase < 1 || phase > 4) return;
     }
+    mc_menu_shown(overlay_name());
     const rac::ui::PointerFrame p = take_frame();
     Shown s;
     s.update = updates;
@@ -1012,6 +1018,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     };
     const bool ready = phase == 4 && s.focused && r32(state + kEntered) && !r32(state + kPageNext);
     if (!ready || s.page != g_page) {
+        if (s.page != g_page) weapon_leave();
         desktop = {};
         g_page = s.page;
         g_planet_to = -1;
@@ -1095,7 +1102,7 @@ void menu_pointer(Ctx& c, uint32_t state, uint32_t object, uint32_t snd, const u
     if (step.confirm && step.item.kind != Item::Kind::kSlider) {
         if (on_map(s) && step.item.action == 0 && step.item.index != s32(s.focused + 0x40)) g_planet_to = step.item.index;
         else if (step.item.action == kStyleTab) menu_select_style(step.item.index);
-        else if ((step.item.action & kRing) != 0) w32(s.at + kRingPlace, step.item.action & 7);
+        else if ((step.item.action & kRing) != 0) w32(s.at + kRingPlace, weapon_destination(s.at, step.item.action & 7));
         else bits |= step.item.action != 0 ? step.item.action : kCross;
     }
     press(bits | map_moves(s));

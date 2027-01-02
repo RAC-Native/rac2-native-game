@@ -2,6 +2,7 @@
 #include "dev_menu.h"
 
 #include "dev_game.h"
+#include "native/look_tools.h"
 
 #include "host/settings.h"
 #ifdef RAC2_HAVE_GAME
@@ -60,12 +61,13 @@ bool g_r3 = [] {
     const char* v = std::getenv("RAC2_DEBUG_R3");
     return v != nullptr && *v != 0 && *v != '0';
 }();
-bool g_was_owned = false;  // the window had the pad last frame
+bool g_was_owned = false;  // the window, or moving Ratchet by hand, had the pad last frame
 bool g_held = false;       // the window just opened or closed: the game gets no buttons until every one is let go
+bool g_used = false;       // the debug tools are in use: the window opened once (F6 and L3 move Ratchet by hand from then on)
 int g_tab_step = 0;   // L1 / R1 pressed: the tab before / after
 
 // The tabs in the order shown (L1 / R1 go through them).
-constexpr const char* kTabs[] = {"Profiler", "Game", "Player", "Mobys", "Levels", "Unlocks", "Rendering", "Display", "Audio", "Input", "Engine", "Environment"};
+constexpr const char* kTabs[] = {"Profiler", "Game", "Player", "Mobys", "Levels", "Unlocks", "Rendering", "Lights", "Textures", "Display", "Audio", "Input", "Engine", "Environment"};
 
 // The disc's level numbers (core 0x1a79f0, the current level: rc_iop.cpp's warp), as host/progress.cpp names them.
 constexpr const char* kLevels[27] = {
@@ -583,7 +585,7 @@ void tab_input() {
     ImGui::Separator();
     ImGui::TextDisabled("R3 or F2: this window. While it is open (and \"Pad drives the window\", the Game tab) the pad\n"
                         "moves through it: the d-pad / left stick, A / cross activates, B / circle back, L1 / R1 the tabs;\n"
-                        "the game gets no buttons. The game's own menus filter the pad on the game's thread (Options, square).");
+                        "the game gets no buttons. L3 or F6: Ratchet moved by hand (the Player tab). The game's own menus filter the pad on the game's thread (Options, square).");
 }
 
 void tab_engine(host::GameThread* game) {
@@ -692,13 +694,38 @@ void start_env() {
 void toggle() {
     g_open = !g_open;
     g_focus = g_open;
+    g_used = true;
 }
 void open_at(const char* tab) {
     g_open = true;
     g_focus = true;
+    g_used = true;
     g_tab = tab != nullptr ? tab : "";
 }
 bool open() { return g_open; }
+
+void fly_key() {
+#ifdef RAC2_HAVE_GAME
+    if (g_used) fly_toggle();
+#endif
+}
+void fly_input(const fly::Held& h, bool l3) {
+#ifdef RAC2_HAVE_GAME
+    static bool l3_was = false;
+    if (l3 && !l3_was) fly_key();
+    l3_was = l3;
+    fly::Held held = h;
+    if (g_open && g_pad_drives) {  // (the pad is the window's)
+        held.stick_x = held.stick_y = 0.0f;
+        held.right_trigger = -1.0f;
+        held.r1 = held.l1 = false;
+    }
+    fly_ask(fly::ask(held));
+#else
+    (void)h;
+    (void)l3;
+#endif
+}
 
 bool pad_owned(std::uint16_t buttons) {
     auto pressed = [&](std::uint16_t b) { return (buttons & b) != 0 && (g_prev_buttons & b) == 0; };
@@ -708,9 +735,10 @@ bool pad_owned(std::uint16_t buttons) {
         toggle();
         toggled = true;
     }
-    const bool owned = g_open && g_pad_drives;
-    if (owned && pressed(rc::kPadL1)) g_tab_step = -1;
-    if (owned && pressed(rc::kPadR1)) g_tab_step = 1;
+    const bool window = g_open && g_pad_drives;
+    const bool owned = window || fly_has_pad();  // (Ratchet moved by hand: the pad moves him, the game gets none)
+    if (window && pressed(rc::kPadL1)) g_tab_step = -1;
+    if (window && pressed(rc::kPadR1)) g_tab_step = 1;
 #else
     (void)pressed;
     const bool owned = g_open && g_pad_drives;
@@ -753,6 +781,7 @@ void draw(host::GameThread* game) {
     if (g_stats) stats_overlay(game);
     rac::prof::view::overlay(profiler_options());
     if (!g_open) {
+        native::look_hide();
         g_tab_step = 0;
         return;
     }
@@ -773,6 +802,7 @@ void draw(host::GameThread* game) {
         ImGui::SetNextWindowFocus();
         g_focus = false;
     }
+    bool editing = false;
     if (ImGui::Begin("Debug tools (F2 / R3)", &g_open)) {
         if (ImGui::BeginTabBar("tabs")) {
             if (tab("Profiler")) {
@@ -803,6 +833,22 @@ void draw(host::GameThread* game) {
                 tab_rendering();
                 ImGui::EndTabItem();
             }
+            for (const char* name : {"Lights", "Textures"}) {
+                if (!tab(name)) continue;
+                if (!g_host.settings || !g_host.settings->materials_available(g_host.vulkan ? 0 : 1)) {
+                    ImGui::TextWrapped("Lights and Textures require Vulkan, World Renderer Native and Enhanced graphics. "
+                                       "Classic, OpenGL, DirectX 12 and the Vulkan facade do not draw materials.");
+                } else {
+#ifdef RAC2_LOOK_TOOLS
+                    editing = true;
+                    ImGui::TextDisabled("Surface Detail and Placed Lights previewed here. Player settings unchanged.");
+                    native::look_draw(name[0] == 'T', *g_host.aspect);
+#else
+                    ImGui::TextDisabled("Requires the generated game and an engine with the look editor.");
+#endif
+                }
+                ImGui::EndTabItem();
+            }
             if (tab("Display")) {
                 tab_display();
                 ImGui::EndTabItem();
@@ -828,6 +874,7 @@ void draw(host::GameThread* game) {
         g_tab.clear();  // (selected once)
     }
     ImGui::End();
+    if (!editing) native::look_hide();
 }
 
 }  // namespace rac2::devtools

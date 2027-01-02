@@ -209,7 +209,8 @@ void Painter::rows() {
             continue;
         }
         if (!row.enabled) {
-            label(68, y, row.name, end - 102, scale, 0x6593a880);
+            label(68, y, row.name, row.value.empty() ? end - 102 : 222, scale, 0x6593a880);
+            if (!row.value.empty()) label(310, y, row.value, end - 325, scale, 0x6593a880);
             continue;
         }
         if (link && row.value.empty()) {

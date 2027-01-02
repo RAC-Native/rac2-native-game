@@ -2,6 +2,8 @@
 // (~/Library/Application Support/rac2-native/ on macOS): one "key=value" a line.
 #pragma once
 
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace rac2::host {
@@ -14,7 +16,7 @@ struct Settings {
     int hd_fonts = 1;   // scalable game text, independent of the menu layout
     int hd_icons = 1;   // remastered PlayStation prompts
     int hd_menus = 1;   // full-screen menu presentation, independent of render resolution
-    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 the picture's width
+    int hud = 0;        // how wide the HUD spreads in a wide picture: 0 4:3 (the original), 1 16:9, 2 21:9, 3 32:9, 4 the picture's width
     // the picture's shape (as rac1-native's Graphics page): 0 4:3 (the original), 1 16:9, 2 Fill Screen (the window's,
     // 4:3 .. 32:9: main.cpp window_aspect); the game's view widens to it (Hor+)
     int aspect = 2;
@@ -41,6 +43,9 @@ struct Settings {
     // the MRP's textures (rac1-native's Texture Detail): 0 Full (every exported mip, the level from the screen), 1 Original
     // (the GS's: what the PS2 had in memory, its mip choice)
     int texture_detail = 0;
+    // who draws the levels' world, the ties, shrubs and ground (World Renderer): 0 Classic, the MRP's from the game's chains; 1 Native,
+    // the engine's rac/scene (native/world_adapter.h; what has no such drawing keeps the MRP's). RAC2_NATIVE_WORLD wins when set
+    int world_renderer = 1;
     // the ambient occlusion (the engine's MXAO and HBAO, docs/mrp-ao.md; the MRP's frame): 0 Off, 1 MXAO, 2 MXAO 1/2 (half
     // resolution), 3 HBAO (the GS core's mode 5: ao_applied); its
     // intensity, kAoIntensities[ao_intensity] percent of its strength
@@ -52,6 +57,15 @@ struct Settings {
     // reset); 1 Enhanced, the additions as the rows have them. Every addition is applied through it (the *_applied values).
     int graphics = 0;
     int ao_applied() const { return graphics == 0 ? 0 : ao == 3 ? 5 : ao; }  // (the GS core's modes: 3..6 SSAO, SSAO+, HBAO, GTAO)
+    // the sun's shadows (Dynamic Shadows) and rays (Sun Rays), docs/mrp-sun.md: 0 Off, 1 Low, 2 Medium, 3 High. No preset turns them on
+    int sun_shadows = 0, sun_rays = 0;
+    int surface_detail = 0, placed_lights = 0;
+    bool materials_available(int running_api) const {
+        const char* device = std::getenv("RAC2_GS_DEVICE");
+        return graphics != 0 && world_renderer != 0 && running_api == 0 && (!device || std::strcmp(device, "facade") != 0);
+    }
+    int sun_shadows_applied() const { return graphics == 0 ? 0 : sun_shadows; }
+    int sun_rays_applied() const { return graphics == 0 ? 0 : sun_rays; }
     // the Preset row: the additions' rows at once (kPresets: Low, Medium, High); preset() is the one they match, kPresetCount
     // (Custom) for none
     struct Preset {
@@ -78,6 +92,9 @@ struct Settings {
     // the renderer (taken at the next start; RAC2_RENDERER wins): 1 the MRP, always -- no Options row; a file's "replica" is read as the
     // MRP (0, the GS replica, only through RAC2_RENDERER=replica: the debug tools' Rendering tab)
     int renderer = 1;
+    // the graphics API (Options > Display > Renderer, only in a Windows build with Direct3D 12; taken at the next start,
+    // RAC2_RENDERER=vulkan / d3d12 wins): 0 Vulkan, 1 DirectX 12. Another build keeps the file's value and draws with its own API
+    int graphics_api = 0;
     // the GPU (Options > Display > GPU, render/gpu_select.h; taken at the next start, RAC2_GPU wins): the device's full name and UUID,
     // both empty for Automatic. `gpu` is the row's place among GraphicsMenu's values (not saved: made from these two)
     std::string gpu_name, gpu_uuid;
@@ -93,7 +110,7 @@ struct Settings {
     int focus_pause = 0;
     int vsync = 1;       // the present waits for the display's refresh: 0 off (no wait, may tear), 1 on
     // the window's frames a second at most (kFpsCaps), V-Sync off; with V-Sync on only 30 applies (the display paces the
-    // window, and the game's vsyncs on its refresh: main.cpp DisplayPace)
+    // window, and the game's vsyncs on its refresh: display_pace.h)
     int fps_cap = 5;
     static constexpr int kFpsCaps[] = {30, 60, 120, 144, 240, 0};  // (0: unlimited)
     int fps_cap_value() const { return kFpsCaps[fps_cap < 0 || fps_cap > 5 ? 5 : fps_cap]; }
@@ -112,20 +129,47 @@ struct Settings {
     int game_speed_value() const { return kGameSpeeds[game_speed < 0 || game_speed >= kGameSpeedCount ? 0 : game_speed]; }
     // Options > Advanced > Skip Cutscenes (rac1-native's): 0 Original (the game's rule: from the second planet on, only when it allows it), 1 Always
     int skip_cutscenes = 0;
+    // Options > Advanced > Intro Movies (rac3-native's): 0 Original, 1 Skip the front end's movies that play by themselves
+    int skip_intro = 0;
     // Options > Advanced > Fades: 0 Original, 1 Fast (the fades to black without their frames)
     int fades = 0;
     // Options > Advanced > Buy All Ammo: the vendor's entry that buys all the ammo missing
     int vendor_buy_all = 0;
     // Options > Advanced > Quick Select Rings: 0 the game's one, 1 three
     int quick_rings = 0;
-    // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's discount for them
+    // Options > Advanced > Tap Triangle (rac1-native's quick_tap): 0 Off, 1 the last two items, 2 the last three
+    int quick_tap = 0;
+    int quick_tap_slots() const { return quick_tap <= 0 ? 0 : quick_tap + 1; }
+    // Options > Gameplay > LaserMines (game/hero/laser_mines.h): 1 in the quick select
+    int laser_mines = 0;
+    // Options > Audio and Language > Audio Mix (rac1-native's): 0 Original, the SPU2's 16-bit mix; 1 High Precision, the voices
+    // summed in float with a limiter at the end. Speakers, kAudioChannels[audio_speakers]: Stereo, 5.1, 7.1. Only what is heard changes.
+    // RAC2_AUDIO_MIX=original|hp and RAC2_AUDIO_CHANNELS=2|6|8 win
+    int audio_mix = 0;
+    int audio_speakers = 0;
+    static constexpr int kAudioChannels[] = {2, 6, 8};
+    int audio_channels() const { return kAudioChannels[audio_speakers < 0 || audio_speakers > 2 ? 0 : audio_speakers]; }
+    // Options > Gameplay, the bug fixes (docs/bug-fixes.md): 0 the original's behaviour, 1 fixed
+    int bugfix_museum_exit = 0;
+    int bugfix_sinking = 0;
+    int bugfix_outfit_message = 0;
+    int bugfix_camera_shots = 0;
+    int bugfix_aranos_wrench = 0;
+    int bugfix_silent_lines = 0;
+    // Options > Gameplay > Fireboots (game/hero/fireboots.h): 1 worn
+    int fireboots = 0;
+    // where Ratchet & Clank 1's saves are (rac1-native's memcard folder, or its game folder): RC2's free weapons for them
     // (rc::mc_set_rc1_saves); empty: rac1-native's default place
     std::string rc1_saves;
+    // whether they are looked for at all (no row: settings.ini only)
+    int earlier_saves = 1;
     // Options > Language (runtime/kernel/languages.h): the texts' language, kTextLanguages[text_language] (the game's byte:
     // 0 English, 2 French, 3 German, 4 Spanish, 5 Italian), and the voices': 0 the same as the texts, else
     // kVoiceLanguages[voice_language] (6 Japanese: ours). Kept as text_language=en .. / voice_language=same, en ..
     int text_language = 0;
     int voice_language = 0;
+    // Options > Audio and Language > Corrected Texts (runtime/kernel/corrected_texts.h): the European disc's corrections; off by default
+    int corrected_texts = 0;
     static constexpr int kTextLanguages[] = {0, 2, 3, 4, 5};
     static constexpr int kTextLanguageCount = 5;
     static constexpr int kVoiceLanguages[] = {-1, 0, 2, 3, 4, 5, 6};
@@ -134,23 +178,31 @@ struct Settings {
     int voice_language_value() const { return kVoiceLanguages[voice_language < 0 || voice_language >= kVoiceLanguageCount ? 0 : voice_language]; }
 
     // the HUD's box (rc::set_hud_aspect): 0 the original
-    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 1.0e6f : 0.0f; }
-    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9 and 21:9
+    float hud_aspect() const { return hud == 1 ? 16.0f / 9.0f : hud == 2 ? 64.0f / 27.0f : hud == 3 ? 32.0f / 9.0f : hud == 4 ? 1.0e6f : 0.0f; }
+    // its number in settings.ini and RAC2_HUD, and back: 3 was the picture's width before 32:9 came, and stays it (32:9 is 4)
+    static int hud_number(int value) { return value == 3 ? 4 : value == 4 ? 3 : value < 0 || value > 4 ? 0 : value; }
+    // a HUD value the picture (`picture_aspect`, main.cpp window_aspect) shows differently from the others: 16:9, 21:9 and 32:9
     // only when narrower than the picture (else they are Fit Screen's). The menus list those only; a value chosen before
     // (another display) stays, shown as it is
     static bool hud_supported(int value, float picture_aspect) {
         constexpr float kSlack = 0.01f;
         if (value == 1) return 16.0f / 9.0f < picture_aspect - kSlack;
         if (value == 2) return 64.0f / 27.0f < picture_aspect - kSlack;
+        if (value == 3) return 32.0f / 9.0f < picture_aspect - kSlack;
         return true;
     }
 
-    // From the file (missing or unreadable: the defaults).
-    void load();
+    // From the file (missing or unreadable: the defaults). False when there is no file.
+    bool load();
+    // A brand new install (no settings.ini, and `controls_path`, written at every first start, not there either: a player from
+    // before who never changed an option keeps English): the texts in the system's language `system` ("it", "fr" ..:
+    // platform::system_language) when the disc has it. Call it after a load() that found no file. True when it is new: save()
+    // then, or the next start would not know.
+    bool first_start(const std::string& controls_path, const std::string& system);
     // To the file; false (and a message) when it cannot be written.
     bool save() const;
 
-private:
+    // The file's path (empty: none).
     static std::string path();
 };
 

@@ -15,6 +15,7 @@
 #include "game/ports.h"
 
 #include <runtime/recomp/rc_oracle.h>
+#include <runtime/recomp/rc_stop.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -34,8 +35,7 @@ uint32_t hi(uint32_t a) { return (a + 0x8000u) & 0xffff0000u; }
 void render_view_setup(Ctx& c) {
     const ImageTable* tp = image_table();
     if (tp == nullptr) {
-        std::fprintf(stderr, "[port] render_view_setup: no images' table row for the overlay %s\n", rc::overlay_name() ? rc::overlay_name() : "-");
-        std::abort();
+        rc::stop("[port] render_view_setup: no images' table row for the overlay %s", rc::overlay_name() ? rc::overlay_name() : "-");
     }
     const ImageTable& t = *tp;
     const uint32_t start = t.f.render_view_setup;
@@ -145,8 +145,7 @@ void render_view_setup(Ctx& c) {
 void projection_setup(Ctx& c) {
     const ImageTable* tp = image_table();
     if (tp == nullptr) {
-        std::fprintf(stderr, "[port] projection_setup: no images' table row for the overlay %s\n", rc::overlay_name() ? rc::overlay_name() : "-");
-        std::abort();
+        rc::stop("[port] projection_setup: no images' table row for the overlay %s", rc::overlay_name() ? rc::overlay_name() : "-");
     }
     const ImageTable& t = *tp;
     const ImageTable::Globals& g = t.g;

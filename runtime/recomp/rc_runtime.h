@@ -176,6 +176,15 @@ void vendor_keys_in(Ctx& c);
 void vendor_buy_in(Ctx& c);
 void vendor_name_in(Ctx& c);
 void vendor_price_in(Ctx& c);
+void fix_museum_shortcut(Ctx& c);  // (fixes.py _bug_fixes, rc_bug_fixes.cpp) Options > Gameplay, the original's own bugs
+void fix_museum_arrival(uint32_t moby);
+void fix_museum_exit(Ctx& c);
+void fix_museum_unlock(Ctx& c);
+void fix_sinking(Ctx& c, uint32_t offset_at);
+void fix_outfit_message(Ctx& c);
+void fix_camera_shot(Ctx& c, uint32_t set_state);
+void fix_aranos_wrench(Ctx& c);
+void armor_shop_clear(Ctx& c);  // (fixes.py _armor_shop, rc_vendor.cpp)
 void rings_fill_out(Ctx& c);  // (fixes.py _rings, rc_rings.cpp) the quick select's three rings
 bool rings_commit_in(Ctx& c);
 void rings_update_in(Ctx& c, uint32_t sound_fn);
@@ -184,7 +193,23 @@ uint32_t rings_item(Ctx& c, uint32_t w);
 void rings_place_in(Ctx& c);
 void rings_add_in(Ctx& c);
 void rings_new_game();
+void rings_let_go();
 void rings_page_in(Ctx& c, uint32_t sound_fn);
+void rings_save_copy(Ctx& c);
+struct WeaponBindings {
+    uint32_t page, weapons, gadgets, sound, text, objects, held, base_item, bar;
+    uint32_t fn(uint32_t reference) const { return page + reference - 0x4384d0; }
+    bool valid() const;
+};
+bool quick_input(Ctx&, WeaponBindings);
+bool quick_grid(Ctx&, bool, WeaponBindings);
+void quick_owned(Ctx&);
+void quick_cursor(Ctx&, bool);
+void weapons_input(Ctx&, WeaponBindings);
+void weapons_selected(Ctx&);
+void weapons_owned(Ctx&, bool);
+void weapons_ammo(Ctx&);
+bool weapons_grid(Ctx&, WeaponBindings);
 uint32_t menu_string(const std::string& text);  // (rc_menu.cpp) a text of the host's for a page of the game's: its place
 void skip_scenes_in(Ctx& c);  // (fixes.py _skip_scenes) Start may end any scene or movie, when set (rc_game.h set_skip_scenes)
 void moby_side_in(Ctx& c);
@@ -208,6 +233,7 @@ void d2_rect_in(Ctx& c, uint32_t cursor);
 void d2_rect_out(Ctx& c, uint32_t cursor);
 // (fixes.py _options_menu, rc_menu.cpp) Options > Graphics: the text lookup (true: answered, v0 set), the list widget's
 // set-lists and update, the Camera widget's update and draw (true: our page's, done)
+void text_read(Ctx& c, int to);  // (fixes.py _corrected_texts) a hint's string read from the table, its entry at v0, into register `to`
 bool menu_text(Ctx& c);
 void menu_lists(Ctx& c, uint32_t help_tables, uint32_t icon_tables);
 void menu_list_update(Ctx& c);

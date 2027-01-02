@@ -1,5 +1,6 @@
 // The host IOP of the recompiled game: see rc_iop.h. The request layouts are those of the game's EE libraries
 // (libcdvd 0x124980.., the fileio client 0x11e0d8.., iopheap 0x11e7a0.., loadfile 0x11e938..; SCUS-97268 v1.01).
+#include <runtime/recomp/rc_bug_fixes.h>
 #include <runtime/recomp/rc_iop.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_mc.h>
@@ -103,6 +104,7 @@ bool disc_to_ee(uint32_t lba, uint32_t sectors, uint32_t ee) {
         if (!data_disc_read(lba, sectors, buf.data())) return false;
     } else {
         if (g_iso == nullptr || !g_iso->read(lba, static_cast<uint64_t>(sectors) * formats::kSector, buf)) return false;
+        disc_mods_after_read(lba, buf.size(), buf.data());
         languages_after_read(lba, buf.size(), buf.data());
         languages_load_starts(lba, buf.size());
     }
@@ -240,6 +242,7 @@ void fileio(uint32_t fno, uint32_t send, uint32_t, uint32_t recv, uint32_t rsize
         const uint32_t first = f.pos / formats::kSector, skip = f.pos % formats::kSector;
         if (n > 0) disc_log_read(f.lba + first, (skip + n + formats::kSector - 1) / formats::kSector);
         if (n > 0 && g_iso->read(f.lba + first, skip + n, data) && data.size() >= skip + n) {
+            disc_mods_after_read(f.lba + first, data.size(), data.data());
             languages_after_read(f.lba + first, data.size(), data.data());
             languages_load_starts(f.lba + first, data.size());
             for (uint32_t i = 0; i < n; ++i) wr<uint8_t>(phys(buf + i), data[skip + i]);
@@ -307,6 +310,8 @@ SifRpcServer traced(const char* name) {
 
 void iop_trace(bool on) { g_trace = on; }
 
+const formats::Iso* iop_disc() { return g_iso; }
+
 void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     g_iso = iso;
     languages_init(iso, iso_path_for_disc != nullptr ? iso_path_for_disc : "");
@@ -325,6 +330,7 @@ void iop_start(const formats::Iso* iso, const char* iso_path_for_disc) {
     // the engine's 989snd (group iop, rac3's form): the SPU2's 48 voices, then its servers
     snd989_set_voice_limit(48);
     movie_hw_set_end_silent(true);  // (a block flagged 7 is silence: RAC2's movies)
+    fix_silent_lines_start();
     snd989_iop_start();
     sif_rpc_register(0x00123456u, traced<snd989_cmd_server>("989snd"));
     sif_rpc_register(0x00123457u, traced<snd989_loader_server>("989snd loader"));

@@ -1,15 +1,18 @@
 // See graphics_menu.h.
 #include "host/graphics_menu.h"
+#include "native/world_adapter.h"
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
 
+#include <runtime/kernel/corrected_texts.h>
 #include <runtime/kernel/languages.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 namespace rac2::host {
 
@@ -23,7 +26,7 @@ const char* const kOnOff[] = {"Off", "On"};
 const char* const kVibrations[] = {"Off", "Low", "High"};
 const char* const kAspects[] = {"4:3 Original", "16:9", "Fill Screen"};
 const char* const kFits[] = {"Black Bars", "Stretch"};
-const char* const kHuds[] = {"4:3", "16:9", "21:9", "Fit Screen"};
+const char* const kHuds[] = {"4:3", "16:9", "21:9", "32:9", "Fit Screen"};
 const char* const kDisplays[] = {"Window", "Fullscreen"};
 #ifdef __linux__
 const char* const kVideoDriverNames[] = {"Automatic", "Wayland", "X11"};
@@ -32,6 +35,7 @@ const char* const kCaps[] = {"30", "60", "120", "144", "240", "Unlimited"};
 const char* const kTextures[] = {"Full", "Original (PS2)"};
 const char* const kAos[] = {"Off", "MXAO", "MXAO 1/2", "HBAO"};
 const char* const kAoIntensities[] = {"x0.25", "x0.50", "x0.75", "x1.00", "x1.25"};  // (the game's font has no '%')
+const char* const kSteps[] = {"Off", "Low", "Medium", "High"};
 const char* const kLodNames[] = {"Original", "Low", "Medium", "High", "Maximum"};
 const char* const kGraphicsModes[] = {"Original", "Enhanced"};
 const char* const kPresetNames[] = {"Low", "Medium", "High", "Custom"};
@@ -78,11 +82,26 @@ std::string gpu_text(int v, const Lists& l) {
     return s;
 }
 
+#if RAC2_HAVE_D3D12
+std::string api_text(int v, const Lists& l) {
+    static const char* const kApis[] = {"Vulkan", "DirectX 12"};
+    std::string s = kApis[v != 0 ? 1 : 0];
+    if (v == l.api_start && l.api_running != l.api_start) s += std::string(" (") + kApis[l.api_running != 0 ? 1 : 0] + ")";
+    return s;
+}
+#endif
+
 const char* const kTextNames[] = {"English", "French", "German", "Spanish", "Italian"};
 const char* const kVoiceNames[] = {"Same as Text", "English", "French", "German", "Spanish", "Italian", "Japanese"};
 
+#if RAC2_HAS_NATIVE_DRAW
+const char* const kWorlds[] = {"Classic", "Native"};
+#endif
+const char* const kMixes[] = {"Original", "High Precision"};
+const char* const kSpeakers[] = {"Stereo", "5.1", "7.1"};
+
 const char* const kHelpDisplay = "Window and picture of the PC version.";
-const char* const kHelpGpu = "The GPU or video driver changes at the next start.";
+const char* const kHelpGpu = "The renderer, GPU or video driver changes at the next start.";
 
 struct Option {
     const char* label;
@@ -91,8 +110,9 @@ struct Option {
     const char* const* values;  // values[v - lo]; or:
     std::string (*text)(int v, const Lists& lists);
 };
-// Options > Display: the window and the picture (rac1-native's Display page). No Renderer row: the players' renderer is the MRP's;
-// the GS replica is ours, from the debug tools' Rendering tab (R3) or RAC2_RENDERER=replica
+// Options > Display: the window and the picture (rac1-native's Display page). Its Renderer row is the graphics API
+// (Windows, a build with Direct3D 12); the frame is always the MRP's: the GS replica is ours, from the debug tools' Rendering tab (R3)
+// or RAC2_RENDERER=replica
 const Option kDisplay[] = {
     {"HD Menus", &Settings::hd_menus, 0, 1, kOnOff, nullptr},
     {"HD Fonts", &Settings::hd_fonts, 0, 1, kOnOff, nullptr},
@@ -105,13 +125,19 @@ const Option kDisplay[] = {
     {"Render Resolution", &Settings::render_scale, 0, 6, nullptr, scale_text},
     {"Aspect Ratio", &Settings::aspect, 0, 2, kAspects, nullptr},
     {"Fit to Screen", &Settings::fit, 0, 1, kFits, nullptr},
-    {"HUD", &Settings::hud, 0, 3, kHuds, nullptr},
+    {"HUD", &Settings::hud, 0, 4, kHuds, nullptr},
     {"Field of View", &Settings::fov, 0, Settings::kFovCount - 1, nullptr, fov_text},
     {"Level of Detail", &Settings::lod, 0, Settings::kLodCount - 1, kLodNames, nullptr},
     {"Texture Detail", &Settings::texture_detail, 0, 1, kTextures, nullptr},
+#if RAC2_HAS_NATIVE_DRAW
+    {"World Renderer", &Settings::world_renderer, 0, 1, kWorlds, nullptr},
+#endif
     {"Anti-aliasing", &Settings::aa, 0, 1, kAa, nullptr},
     {"Vibration", &Settings::vibration, 0, 2, kVibrations, nullptr},
     {"Game Speed", &Settings::game_speed, 0, Settings::kGameSpeedCount - 1, nullptr, speed_text},
+#if RAC2_HAVE_D3D12
+    {"Renderer", &Settings::graphics_api, 0, 1, nullptr, api_text},
+#endif
     {"GPU", &Settings::gpu, 0, -1, nullptr, gpu_text},
 #ifdef __linux__
     {"Video Driver", &Settings::video_driver, 0, 2, kVideoDriverNames, nullptr},
@@ -125,32 +151,64 @@ const Option kGraphics[] = {
     {"Preset", nullptr, 0, Settings::kPresetCount, kPresetNames, nullptr},
     {"Ambient Occlusion", &Settings::ao, 0, 3, kAos, nullptr},
     {"AO Intensity", &Settings::ao_intensity, 0, 4, kAoIntensities, nullptr},
+    {"Dynamic Shadows", &Settings::sun_shadows, 0, 3, kSteps, nullptr},
+    {"Sun Rays", &Settings::sun_rays, 0, 3, kSteps, nullptr},
+#if RAC2_MATERIALS
+    {"Surface Detail", &Settings::surface_detail, 0, 1, kOnOff, nullptr},
+    {"Placed Lights", &Settings::placed_lights, 0, 1, kOnOff, nullptr},
+#endif
 };
 constexpr int kGraphicsCount = static_cast<int>(sizeof kGraphics / sizeof kGraphics[0]);
 constexpr int kPresetRow = 1;
-// Audio and Language: the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
+#if RAC2_MATERIALS
+constexpr int kMarkedRows = 2;  // (the last: Surface Detail, Placed Lights)
+#else
+constexpr int kMarkedRows = 0;
+#endif
+// Audio and Language: the mix and the speakers (rac1-native's Sound page; main.cpp Audio), then the texts' (from the next load: a level's texts are chosen as it loads) and the voices' (the European
 // disc's French .. Italian, the Japanese disc's Japanese: offered only with that disc, languages.h)
 const Option kLanguage[] = {
+    {"Audio Mix", &Settings::audio_mix, 0, 1, kMixes, nullptr},
+    {"Speakers", &Settings::audio_speakers, 0, 2, kSpeakers, nullptr},
     {"Text", &Settings::text_language, 0, Settings::kTextLanguageCount - 1, kTextNames, nullptr},
     {"Voice", &Settings::voice_language, 0, Settings::kVoiceLanguageCount - 1, kVoiceNames, nullptr},
+    {"Corrected Texts", &Settings::corrected_texts, 0, 1, kOnOff, nullptr},  // (the last: only with the European disc)
 };
-constexpr int kLanguageCount = static_cast<int>(sizeof kLanguage / sizeof kLanguage[0]);
+int language_count() { return static_cast<int>(std::size(kLanguage)) - (corrected_texts_available() ? 0 : 1); }
 // Gameplay: how the game plays (rac1-native's Advanced page)
 const char* const kSkips[] = {"Original", "Always"};
+const char* const kIntros[] = {"Original", "Skip"};
 const char* const kFades[] = {"Original", "Fast"};
 const char* const kRings[] = {"1", "3"};
+const char* const kTaps[] = {"Off", "2", "3"};
 const Option kAdvanced[] = {
     {"Skip Cutscenes", &Settings::skip_cutscenes, 0, 1, kSkips, nullptr},
+    {"Intro Movies", &Settings::skip_intro, 0, 1, kIntros, nullptr},
     {"Fades", &Settings::fades, 0, 1, kFades, nullptr},
     {"Buy All Ammo", &Settings::vendor_buy_all, 0, 1, kOnOff, nullptr},
     {"Quick Select Rings", &Settings::quick_rings, 0, 1, kRings, nullptr},
+    {"Tap Triangle", &Settings::quick_tap, 0, 2, kTaps, nullptr},
+    {"Fireboots", &Settings::fireboots, 0, 1, kOnOff, nullptr},
+    {"LaserMines", &Settings::laser_mines, 0, 1, kOnOff, nullptr},
     {"Pause on Focus Loss", &Settings::focus_pause, 0, 1, kOnOff, nullptr},
+    {"Fix: Museum Exit", &Settings::bugfix_museum_exit, 0, 1, kOnOff, nullptr},
+    {"Fix: Sinking Objects", &Settings::bugfix_sinking, 0, 1, kOnOff, nullptr},
+    {"Fix: Outfit Message", &Settings::bugfix_outfit_message, 0, 1, kOnOff, nullptr},
+    {"Fix: Camera Shots", &Settings::bugfix_camera_shots, 0, 1, kOnOff, nullptr},
+    {"Fix: Aranos Wrench", &Settings::bugfix_aranos_wrench, 0, 1, kOnOff, nullptr},
+    {"Fix: Silent Lines", &Settings::bugfix_silent_lines, 0, 1, kOnOff, nullptr},
 };
 constexpr int kAdvancedCount = static_cast<int>(sizeof kAdvanced / sizeof kAdvanced[0]);
 // (a row after them, not selected: the voice changes at once, the text as a level or a save loads)
 constexpr const char* kLanguageNote = "Note";  // (drawn "Note: <value>")
 constexpr const char* kLanguageNoteText = "Text changes when a level or save loads";
 bool voice_offered(int v) { return v == 0 || voice_available(Settings::kVoiceLanguages[v]); }
+// a value a row steps to: the voices with their disc, the HUD's widths narrower than the picture; the others all
+bool offered(const Lists& l, const Option& o, int v) {
+    if (o.field == &Settings::voice_language) return voice_offered(v);
+    if (o.field == &Settings::hud) return l.aspect <= 0.0f || Settings::hud_supported(v, l.aspect);
+    return true;
+}
 
 int option_hi(const Option& o, const Lists& l) {
     if (o.field == &Settings::monitor) return o.lo + std::max(static_cast<int>(l.monitors.size()), 1) - 1;
@@ -158,22 +216,31 @@ int option_hi(const Option& o, const Lists& l) {
     return o.hi;
 }
 
-// a page's rows: Graphics's only its switch when Original
-int page_rows(const Settings& s, int page) {
-    return page == 3 ? kAdvancedCount : page == 0 ? kDisplayCount : page == 2 ? kLanguageCount + 1 : s.graphics != 0 ? kGraphicsCount : 1;
+// a page's rows: Graphics's only its switch when Original, and without its last two while no level is marked (docs/materials.md)
+int page_rows(const Settings& s, const Lists& l, int page) {
+    if (page == 0) return kDisplayCount;
+    if (page == 2) return language_count() + 1;
+    if (page == 3) return kAdvancedCount;
+    return s.graphics == 0 ? 1 : l.marked ? kGraphicsCount : kGraphicsCount - kMarkedRows;
 }
 const Option* page_row(int page, int i) {
     if (page == 0) return i >= 0 && i < kDisplayCount ? &kDisplay[i] : nullptr;
-    if (page == 2) return i >= 0 && i < kLanguageCount ? &kLanguage[i] : nullptr;
+    if (page == 2) return i >= 0 && i < language_count() ? &kLanguage[i] : nullptr;
     if (page == 3) return i >= 0 && i < kAdvancedCount ? &kAdvanced[i] : nullptr;
     return i >= 0 && i < kGraphicsCount ? &kGraphics[i] : nullptr;
 }
 int row_value(const Settings& s, const Option& o) { return o.field != nullptr ? s.*o.field : s.preset(); }
 
+const char* unavailable(const Option& o, const Settings& s, const Lists& lists) {
+    if (o.field != &Settings::surface_detail && o.field != &Settings::placed_lights) return nullptr;
+    if (s.materials_available(lists.api_running)) return nullptr;
+    return lists.api_running != 0 || s.world_renderer != 0 ? "Needs Vulkan" : "Needs Native";
+}
+
 // a row stepped (rc::MenuPage::step): true when its value changed
 bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
-    const Option* o = i < page_rows(s, page) ? page_row(page, i) : nullptr;
-    if (o == nullptr) return false;
+    const Option* o = i < page_rows(s, lists, page) ? page_row(page, i) : nullptr;
+    if (o == nullptr || unavailable(*o, s, lists)) return false;
     if (page == 1 && i == kPresetRow) {  // (from Custom: Medium's neighbours, or Low round)
         const int p = s.preset(), base = p >= Settings::kPresetCount ? 1 : p;
         const int n = dir == 0 ? (p >= Settings::kPresetCount ? 0 : (p + 1) % Settings::kPresetCount)
@@ -185,15 +252,15 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
     int& v = s.*o->field;
     const int hi = option_hi(*o, lists);
     int n = dir == 0 ? (v >= hi ? o->lo : v + 1) : std::clamp(v + dir, o->lo, hi);
-    if (o->field == &Settings::voice_language)  // (past the voices without their disc; none left that way: as it was)
-        while (!voice_offered(n)) {
-            const int m = dir == 0 ? (n >= hi ? o->lo : n + 1) : std::clamp(n + dir, o->lo, hi);
-            if (m == n) {
-                n = v;
-                break;
-            }
-            n = m;
+    // (past the values not offered; none left that way: as it was)
+    while (!offered(lists, *o, n)) {
+        const int m = dir == 0 ? (n >= hi ? o->lo : n + 1) : std::clamp(n + dir, o->lo, hi);
+        if (m == n) {
+            n = v;
+            break;
         }
+        n = m;
+    }
     const bool changed = n != v;
     v = n;
     if (changed && o->field == &Settings::gpu) {  // (the device kept by its name and UUID; Automatic: both empty)
@@ -208,6 +275,7 @@ bool step(Settings& s, const Lists& lists, int page, int i, int dir) {
 
 GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(settings) {
     lists_.video_driver_start = settings.video_driver;
+    lists_.api_start = lists_.api_running = settings.graphics_api;
     pages_[0].entry = "Display";
     for (int i = 0; i < kDisplayCount; ++i) {
         if (kDisplay[i].field == &Settings::vibration) pages_[0].vibration_row = i;
@@ -233,6 +301,12 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[0].step = &GraphicsMenu::step_fn<0>;
     pages_[0].count = &GraphicsMenu::count_fn<0>;
     pages_[1].row = &GraphicsMenu::row_fn<1>;
+    pages_[1].enabled = [](void* self, int i) {
+        auto* m = static_cast<GraphicsMenu*>(self);
+        std::lock_guard<std::mutex> lock(m->m_);
+        const Option* o = page_row(1, i);
+        return o && !unavailable(*o, m->shown_, m->lists_);
+    };
     pages_[1].step = &GraphicsMenu::step_fn<1>;
     pages_[1].count = &GraphicsMenu::count_fn<1>;
     pages_[2].row = &GraphicsMenu::row_fn<2>;
@@ -244,7 +318,7 @@ GraphicsMenu::GraphicsMenu(Settings& settings) : settings_(settings), shown_(set
     pages_[3].step = &GraphicsMenu::step_fn<3>;
     pages_[3].count = &GraphicsMenu::count_fn<3>;
     for (int p = 0; p < 4; ++p) {
-        pages_[p].rows = page_rows(settings, p);
+        pages_[p].rows = page_rows(settings, lists_, p);
         pages_[p].user = this;
     }
 }
@@ -265,17 +339,22 @@ template <int P>
 void GraphicsMenu::row_fn(void* self, int i, std::string& name, std::string& value) {
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    const Option* o = i < page_rows(m->shown_, P) ? page_row(P, i) : nullptr;
+    const Option* o = i < page_rows(m->shown_, m->lists_, P) ? page_row(P, i) : nullptr;
     if (o == nullptr) {  // (a row past the page's: drawn empty; Language's note)
-        const bool note = P == 2 && i == kLanguageCount;
+        const bool note = P == 2 && i == language_count();
         name = note ? kLanguageNote : "";
         value = note ? kLanguageNoteText : "";
         return;
     }
     const int v = std::clamp(row_value(m->shown_, *o), o->lo, option_hi(*o, m->lists_));
     name = o->label;
+    if (const char* reason = unavailable(*o, m->shown_, m->lists_)) {
+        value = reason;
+        return;
+    }
     // (the GPU is taken at the start only: a value other than the one the game started with says so)
     if (o->field == &Settings::gpu && v != m->lists_.gpu_start) name = "GPU (next start)";
+    if (o->field == &Settings::graphics_api && v != m->lists_.api_start) name = "Renderer (next start)";
     if (o->field == &Settings::video_driver && v != m->lists_.video_driver_start) name = "Video Driver (next start)";
     // (the texts are a level's, chosen as it loads: a language other than the loaded one's says so)
     if (o->field == &Settings::text_language && Settings::kTextLanguages[v] != text_language_loaded()) name = "Text (next load)";
@@ -293,7 +372,10 @@ void GraphicsMenu::step_fn(void* self, int i, int dir) {
     step(m->shown_, m->lists_, P, i, dir);  // (shown at once; the settings' own at sync)
     // (the Display entry's help, read as the page is left: a GPU other than the one the game started with says when it applies)
     if (P == 0)
-        m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start || m->shown_.video_driver != m->lists_.video_driver_start ? kHelpGpu : kHelpDisplay;
+        m->pages_[0].help = m->shown_.gpu != m->lists_.gpu_start || m->shown_.video_driver != m->lists_.video_driver_start ||
+                                    m->shown_.graphics_api != m->lists_.api_start
+                                ? kHelpGpu
+                                : kHelpDisplay;
     m->steps_.push_back({P, i, dir});
 }
 
@@ -301,11 +383,19 @@ template <int P>
 int GraphicsMenu::count_fn(void* self) {
     auto* m = static_cast<GraphicsMenu*>(self);
     std::lock_guard<std::mutex> lock(m->m_);
-    return page_rows(m->shown_, P);
+    if (P == 1) {  // (the files again at most once a second: a mod switched on, or marks saved with the debug tools)
+        const auto now = std::chrono::steady_clock::now();
+        if (m->marked_at_ == decltype(now){} || now - m->marked_at_ > std::chrono::seconds(1)) {
+            m->marked_at_ = now;
+            m->lists_.marked = native::materials_marked();
+        }
+    }
+    return page_rows(m->shown_, m->lists_, P);
 }
 
-bool GraphicsMenu::sync(std::vector<std::string> monitors) {
+bool GraphicsMenu::sync(std::vector<std::string> monitors, float picture_aspect) {
     std::lock_guard<std::mutex> lock(m_);
+    lists_.aspect = picture_aspect;
     bool changed = false;
     for (const Step& st : steps_) changed |= step(settings_, lists_, st.page, st.row, st.dir);
     steps_.clear();
@@ -315,6 +405,11 @@ bool GraphicsMenu::sync(std::vector<std::string> monitors) {
     rc::set_hd_icons(shown_.hd_icons);
     lists_.monitors = std::move(monitors);
     return changed;
+}
+
+void GraphicsMenu::set_running_api(int api) {
+    std::lock_guard<std::mutex> lock(m_);
+    lists_.api_running = api;
 }
 
 void GraphicsMenu::set_gpus(const std::vector<render::GpuDevice>& devices) {

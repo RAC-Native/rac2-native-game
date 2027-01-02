@@ -101,15 +101,18 @@ uint16_t menu_answer_pad(uint16_t buttons);
 std::shared_ptr<const MenuView> menu_question();
 
 // One consumer per executable. In headless mode the same picture is
-// available to the capture harness.
+// available to the capture harness. The scene keeps the shape of the game's
+// picture (`scene_aspect`: the box of main.cpp's picture_aspect), with black
+// bars around it; the cards use the whole window.
 class MenuPicture {
     std::shared_ptr<const MenuView> last_;
     std::vector<uint32_t> pixels_;
     std::shared_ptr<const struct MenuContent> content_;
     int width_ = 0, height_ = 0;
+    float aspect_ = 0;
 
   public:
-    const uint32_t* get(int width, int height);
+    const uint32_t* get(int width, int height, float scene_aspect);
 };
 
 } // namespace rac2::rc

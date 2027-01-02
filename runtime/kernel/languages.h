@@ -60,6 +60,8 @@ int text_language();
 int text_language_loaded();
 // the text byte put back to the last load's when a loaded save brought its own (each frame, and after each memory card call)
 void languages_keep_text();
+// the game's disc, or the European data disc (nullptr: not there). Kept as they are from languages_init
+const formats::Iso* language_disc(bool european);
 // "en" .. "ja", "same" (the settings' and the variables' names); -2 for an unknown name
 const char* language_code(int lang);
 int language_from_code(const std::string& code);

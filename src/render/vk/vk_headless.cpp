@@ -5,11 +5,14 @@
 #include "render/vk/vk_context.h"
 #include "render/gpu_select.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <vector>
+
+#include <rac/texture_packs/vk_memory.h>
 
 namespace rac2::render {
 
@@ -27,6 +30,7 @@ class HeadlessGs final : public GsRenderer {
 public:
     ~HeadlessGs() override {
         gs_.reset();
+        rac::packs::clear_query(c_.physical);
         if (c_.device != VK_NULL_HANDLE) vkDestroyDevice(c_.device, nullptr);
         if (c_.instance != VK_NULL_HANDLE) vkDestroyInstance(c_.instance, nullptr);
     }
@@ -58,7 +62,17 @@ public:
         vkEnumeratePhysicalDevices(c_.instance, &pn, nullptr);
         std::vector<VkPhysicalDevice> pds(pn);
         vkEnumeratePhysicalDevices(c_.instance, &pn, pds.data());
+        // (the window's order, vk_renderer.cpp pick_device: a discrete GPU, an integrated one, the rest)
+        std::stable_sort(pds.begin(), pds.end(), [](VkPhysicalDevice a, VkPhysicalDevice b) {
+            const auto rank = [](VkPhysicalDevice pd) {
+                VkPhysicalDeviceProperties p;
+                vkGetPhysicalDeviceProperties(pd, &p);
+                return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 0 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 1 : 2;
+            };
+            return rank(a) < rank(b);
+        });
         // RAC2_GPU=<part of a name, or a UUID> (render/gpu_select.h): the first such device with Vulkan 1.3; none, or "auto": the first
+        // of that order
         const char* want = std::getenv("RAC2_GPU");
         if (want != nullptr && (*want == '\0' || std::strcmp(want, "auto") == 0)) want = nullptr;
         for (int pass = want != nullptr ? 0 : 1; pass < 2 && c_.physical == VK_NULL_HANDLE; ++pass)
@@ -87,11 +101,11 @@ public:
             vkGetPhysicalDeviceProperties2(c_.physical, &p2);
             const char* name = p2.properties.deviceName;
             if (want == nullptr)
-                std::fprintf(stderr, "[gpu] rac2-boot: %s (the first with Vulkan 1.3)\n", name);
+                std::fprintf(stderr, "[gpu] rac2-boot: %s (Automatic)\n", name);
             else if (gpu_contains(name, want) || gpu_contains(gpu_uuid_text(idp.deviceUUID), want))
                 std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: %s\n", want, name);
             else
-                std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: not found, the first with Vulkan 1.3 instead: %s\n", want, name);
+                std::fprintf(stderr, "[gpu] rac2-boot: RAC2_GPU=%s: not found, Automatic instead: %s\n", want, name);
         }
         if (c_.physical == VK_NULL_HANDLE) {
             error = "no Vulkan 1.3 GPU";
@@ -106,9 +120,12 @@ public:
         // (the same features as the window's renderer: vk_renderer.cpp)
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         f13.dynamicRendering = VK_TRUE;
+        f13.synchronization2 = VK_TRUE;  // (the engine's device on this one: vk_gs_facade.cpp)
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(c_.physical, &supported);
         VkPhysicalDeviceFeatures features{};
+        features.samplerAnisotropy = supported.samplerAnisotropy;
+        c_.anisotropy = supported.samplerAnisotropy == VK_TRUE;
         features.dualSrcBlend = supported.dualSrcBlend;
         features.vertexPipelineStoresAndAtomics = supported.vertexPipelineStoresAndAtomics;  // (testing: tie_check.vert)
         features.shaderClipDistance = supported.shaderClipDistance;  // (the MRP's native mobys' clipping chunks: mrp_tie.vert)
@@ -140,6 +157,7 @@ public:
             error = "vkCreateDevice failed";
             return false;
         }
+        rac::packs::use_vk_memory(c_.physical);
         vkGetDeviceQueue(c_.device, c_.queue_family, 0, &c_.queue);
         c_.queue_mutex = &queue_mutex_;
         gs_ = create_vulkan_gs(c_, error);
@@ -161,6 +179,9 @@ public:
     void set_output_size(int w, int h) override { gs_->set_output_size(w, h); }
     void set_render_scale(float pc) override { gs_->set_render_scale(pc); }
     void set_full_textures(bool on) override { gs_->set_full_textures(on); }
+    void set_ambient_occlusion(int mode, int intensity) override { gs_->set_ambient_occlusion(mode, intensity); }
+    void set_sun_rays(int level) override { gs_->set_sun_rays(level); }
+    void set_sun_shadows(int level) override { gs_->set_sun_shadows(level); }
 
 private:
     VkContext c_;

@@ -1,7 +1,12 @@
 // The level handed to the engine's native renderer by its `level` module (rac-engine docs/native-level.md): where this game's
 // variables are, which of the assets' textures its classes use, and a frame's view, colours and list (world_adapter.h).
+#include "native/moby_adapter.h"
 #include "native/world_adapter.h"
+#include "native/world_cast.h"
 #include "native/world_draw.h"
+#if RAC2_MATERIALS
+#include "native/materials.h"
+#endif
 
 #include "formats/mrp_textures.h"
 #include "formats/mrp_world.h"
@@ -10,22 +15,31 @@
 #include "game/ports.h"
 
 #include <rac/formats/level_core.h>
+#include <rac/formats/terrain.h>
+#include <rac/formats/wad_lz.h>
+#include <rac/io/iso9660.h>
 #include <rac/level/gc_level.h>
 
 #include <runtime/gs/gs_emu.h>
 #include <runtime/kernel/ee_memory.h>
+#include <runtime/kernel/mods.h>
+#include <runtime/mrp/sun_look.h>
 #include <runtime/mrp/texture_assets.h>
 #include <runtime/mrp/world_chain.h>
 #include <runtime/recomp/rc_gpu.h>
+#include <runtime/recomp/rc_iop.h>
 #include <runtime/recomp/rc_kernel.h>
 #include <runtime/recomp/rc_ops.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -49,10 +63,13 @@ struct Drawn {
     std::string image;
     rac::level::GcTables tables;
     rac::level::GcLevel level;
+    SceneZ z;
     bool tried = false, good = false;  // (the level loaded; false: it is the game's to draw)
+    unsigned again = 0;                // (its ground is none of the disc's, half read perhaps: the frames before it is tried again)
     unsigned kinds = 0;                // this frame's (Kinds, world_adapter.h)
     rac::level::WorldFrame frame;      // begun by the ties' pass, put when the lighting is over
     bool begun = false;
+    bool caught_up = false;            // the colours the game lit while the engine did not draw have been read
     uint32_t last = 0;                 // the scenes' numbers
 };
 Drawn& drawn() {
@@ -60,13 +77,20 @@ Drawn& drawn() {
     return d;
 }
 
+std::atomic<bool> g_player{false};  // (world_draw_set)
+
 unsigned wanted() {
+    static const char* const said = std::getenv("RAC2_NATIVE_WORLD");
+    static const uint64_t flip = []() -> uint64_t {  // (testing: at this vsync the choice is turned over, as the player does in a level)
+        const char* f = std::getenv("RAC2_NATIVE_WORLD_FLIP");
+        return f != nullptr ? std::strtoull(f, nullptr, 10) : 0;
+    }();
+    bool on = said != nullptr ? std::string_view(said) == "draw" : g_player.load(std::memory_order_relaxed);
+    if (flip != 0 && rc::kernel_vsyncs() >= flip) on = !on;
+    if (!on) return 0;
     static const unsigned kinds = []() -> unsigned {
-        const char* w = std::getenv("RAC2_NATIVE_WORLD");
-        if (w == nullptr || std::string_view(w) != "draw") return 0;
-        const char* device = std::getenv("RAC2_GS_DEVICE");
-        if (device == nullptr || std::string_view(device) != "facade" || !mrp::world_native_on()) {
-            std::fprintf(stderr, "[native-world] RAC2_NATIVE_WORLD=draw needs RAC2_GS_DEVICE=facade and the native world: the game's world drawn\n");
+        if (!scene_possible() || !mrp::world_native_on()) {
+            std::fprintf(stderr, "[native-world] the engine's world needs the GS drawn on Vulkan and the native world: the game's world drawn\n");
             return 0;
         }
         gs::set_scene_marker(rac::gs_gpu::kScene);
@@ -88,7 +112,7 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     rac::level::GcTables k;
     k.tie_count = g.tie_class_n, k.tie_classes = g.tie_end_queue, k.tie_places = g.tie_inst_data, k.tie_most = g.tie_word_c1c;
     k.tie_instances = 0;  // (a class's +0x20 is its first instance's address)
-    k.tie_mirror = g.tie_vec_b, k.tie_matrices = g.tie_vec_a;
+    k.tie_colours = g.tie_classes_p, k.tie_mirror = g.tie_vec_b, k.tie_matrices = g.tie_vec_a;
     k.shrub_count = g.shrub_class_n, k.shrub_classes = g.shrub_classes, k.shrub_places = g.shrub_inst, k.shrub_colours = g.shrub_colours;
     k.shrub_most = g.shrub_inst_end, k.shrub_corners = g.depth_range1 + 0xd0;
     k.shrub_cutout = 0.25f;  // (the shrubs' pass: TEST 5320b, alpha >= 0x20 of 0x80)
@@ -99,18 +123,71 @@ rac::level::GcTables tables_of(const game::ImageTable& t) {
     return k;
 }
 
-// This game's texture file as the module takes it
+// This game's texture file as the module takes it: a mod's in its place when one has it (docs/mods.md), the game's own when that one
+// cannot be read or is another number of textures
 bool read_textures(const std::filesystem::path& path, std::vector<rac::formats::Texture>& out, std::string& error) {
     if (!formats::read_textures(path.string(), out, error)) return false;
+    const std::string own = path.string(), mod = mods_file("textures", "mrp/" + (path.parent_path().filename() / path.filename()).generic_string(), own);
+    if (mod != own) {
+        std::vector<rac::formats::Texture> theirs;
+        std::string why;
+        if (formats::read_textures(mod, theirs, why) && theirs.size() == out.size()) out = std::move(theirs);
+        else std::fprintf(stderr, "[mods] %s: not used in the level (%s)\n", mod.c_str(), why.empty() ? "another number of textures" : why.c_str());
+    }
     for (size_t i = 0; i < out.size(); ++i) out[i].index = static_cast<uint32_t>(i);
     return true;
 }
 
+// Some levels have two or three grounds, read one over the other as the hero goes from one part to the next (docs/formats/disc.md: the
+// level WAD's three "chunks", the first of them the core's own), and the assets have the core's alone. `have`: that one. The textures'
+// names of the one in memory, told by its chunks' spheres; false when it is none of them
+bool ground_of(int number, std::span<const uint8_t> ram, const rac::level::GcTables& t, const std::vector<formats::TfragEntry>& have,
+               std::vector<std::vector<uint32_t>>& names, std::string& error) {
+    constexpr size_t kEntry = 0x40, kSphere = 16;
+    const uint32_t at = rd<uint32_t>(t.terrain), count = rd<uint32_t>(t.terrain_count);
+    if (count == 0) return true;
+    if (at + kEntry * count > ram.size()) return error = "its ground is past the memory", false;
+    const auto same = [&](size_t n, auto sphere) {
+        if (n != count) return false;
+        for (size_t i = 0; i < n; ++i)
+            if (std::memcmp(ram.data() + at + kEntry * i, sphere(i), kSphere) != 0) return false;
+        return true;
+    };
+    if (same(have.size(), [&](size_t i) { return have[i].header.data(); })) return true;
+    const rac::io::IsoImage* disc = rc::iop_disc();
+    const rac::io::IsoFile* wad = disc != nullptr ? disc->find("G/LEVEL" + std::to_string(number) + ".WAD") : nullptr;
+    std::vector<uint8_t> head, packed, block;
+    if (wad == nullptr || !disc->read(wad->lba, rac::io::kIsoSector, head) || head.size() < 0x60) return error = "its other grounds could not be read", false;
+    const auto word = [](const std::vector<uint8_t>& b, size_t o) {
+        uint32_t v = 0;
+        if (o + 4 <= b.size()) std::memcpy(&v, b.data() + o, 4);
+        return v;
+    };
+    for (size_t k = 0; k < 3; ++k) {
+        const uint32_t from = word(head, 0x30 + 8 * k), sectors = word(head, 0x34 + 8 * k);
+        if (sectors == 0 || (uint64_t{from} + sectors) * rac::io::kIsoSector > uint64_t{wad->size} + rac::io::kIsoSector) continue;
+        if (!disc->read(wad->lba + from, uint64_t{sectors} * rac::io::kIsoSector, packed)) continue;
+        const uint32_t in = word(packed, 0);  // (then its collision's)
+        if (in >= packed.size() || !rac::formats::is_wad_lz(packed.data() + in, packed.size() - in) ||
+            !rac::formats::wad_lz_decompress(packed.data() + in, packed.size() - in, block))
+            continue;
+        const size_t table = word(block, 0), n = word(block, 4);
+        if (n != count || table + kEntry * n > block.size() || !same(n, [&](size_t i) { return block.data() + table + kEntry * i; })) continue;
+        std::vector<rac::formats::TerrainChunk> chunks;
+        if (!rac::formats::read_terrain(block, 0, true, chunks, error)) return false;
+        names.clear();
+        for (const rac::formats::TerrainChunk& c : chunks) names.push_back(c.names);
+        return true;
+    }
+    return error = "its ground is none of the disc's", false;
+}
+
 // The level's textures, and which ones its classes use, from the assets the setup made
-bool source_of(const std::filesystem::path& dir, rac::level::GcSource& out, std::string& error) {
+bool source_of(const std::filesystem::path& dir, int number, std::span<const uint8_t> ram, const rac::level::GcTables& tables, rac::level::GcSource& out, bool& ground, std::string& error) {
     formats::World world;
     if (!formats::read_world((dir / "world.mrpw").string(), world, error)) return false;
     out.textures = std::make_shared<rac::level::OwnTextures>();
+    out.textures->level = number;
     auto& of = out.textures->of;
     if (!read_textures(dir / "textures_tfrag.mrpt", of[rac::level::kTerrain], error) ||
         !read_textures(dir / "textures_tie.mrpt", of[rac::level::kTies], error) ||
@@ -129,10 +206,19 @@ bool source_of(const std::filesystem::path& dir, rac::level::GcSource& out, std:
         if (e.index >= out.chunk_names.size()) out.chunk_names.resize(size_t{e.index} + 1);
         out.chunk_names[e.index] = e.textures;
     }
-    return true;
+    ground = ground_of(number, ram, tables, world.tfrags, out.chunk_names, error);
+    return ground;
 }
 
-bool load(const game::ImageTable& t, Drawn& d) {
+// Another level than the one tried last, or its ground has changed
+bool is_due(Drawn& d, const game::ImageTable& t, std::span<const uint8_t> ram, const rac::level::GcTables& tables) {
+    if (!d.tried || d.image != t.image) return true;
+    if (d.good) return d.level.is_other(ram, tables);
+    return d.again != 0 && --d.again == 0;
+}
+
+// `cast`: for the sun's maps alone (world_cast_begin)
+bool load(const game::ImageTable& t, Drawn& d, bool cast = false) {
     std::string error;
     rac::level::GcSource source;
     int number = 0;
@@ -140,15 +226,21 @@ bool load(const game::ImageTable& t, Drawn& d) {
     const auto ram = memory();
     bool good = !ram.empty();
     if (!good) error = "no memory";
-    good = good && source_of(mrp::assets_dir() / ("level" + std::to_string(number)), source, error);
-    if (good) {  // the far shrubs' pictures: in the GS's memory since the level was loaded (all the game sent before this taken first)
+    bool ground = true;
+    good = good && source_of(mrp::assets_dir() / ("level" + std::to_string(number)), number, ram, d.tables, source, ground, error);
+    d.again = ground ? 0 : 60;
+    if (good && !cast) {  // the far shrubs' pictures: in the GS's memory since the level was loaded (all the game sent before this taken first)
         rc::gpu_drain();
         rac::level::far_pictures(ram, {gs::gs_global().vram(), size_t{4} << 20}, d.tables, source);
     }
     good = good && d.level.load(ram, d.tables, std::move(source), error);
     if (!good) {
-        std::fprintf(stderr, "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
+        std::fprintf(stderr, cast ? "[sun] %s: only what the game draws casts: %s\n" : "[native-world] %s: the game's world drawn: %s\n", t.image, error.c_str());
         return false;
+    }
+    if (cast) {
+        moby_cast_load(mrp::assets_dir() / ("level" + std::to_string(number)));
+        return true;
     }
     const auto& m = *d.level.model;
     std::fprintf(stderr, "[native-world] %s: %zu classes, %zu instances, %zu + %zu vertices, %zu colours, %zu left out%s%s\n", t.image, d.level.classes.size(), d.level.instances.size(),
@@ -159,31 +251,97 @@ bool load(const game::ImageTable& t, Drawn& d) {
 
 unsigned bit(WorldKind k) { return k == WorldKind::Tie ? kTies : k == WorldKind::Shrub ? kShrubs : kGround; }
 
+// How far things are drawn and in which detail: the option's
+void distances(rac::scene::View& v) {
+    const float s = game::lod_scale(game::lod());
+    v.draw_distance = s;
+    v.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
+}
+
 // The kinds the game draws, out of the list
 void keep(rac::scene::DrawList& list, const std::vector<rac::scene::WorldClass>& classes, unsigned kinds) {
     if (kinds == kAllKinds) return;
     std::erase_if(list.groups, [&](const rac::scene::Group& g) { return (kinds & bit(classes[g.cls].kind)) == 0; });
 }
 
+// The level that casts, the game's thread's: another than the drawn one, which the facade's device alone draws
+Drawn& casting() {
+    static Drawn d;
+    return d;
+}
+
 }  // namespace
+
+bool world_cast_begin(const game::ImageTable& t, bool shines) {
+    Drawn& d = casting();
+    d.begun = false;
+    if (!cast_frames().wanted()) return false;
+    const auto ram = memory();
+    if (ram.empty()) return false;
+    const rac::level::GcTables tables = tables_of(t);
+    if (is_due(d, t, ram, tables)) {
+        const auto from = std::chrono::steady_clock::now();
+        d.image = t.image, d.tables = tables, d.tried = true;
+        cast_frames().clear();
+        d.good = load(t, d, true);
+        if (d.good) {
+            const auto [light, merged] = rac::level::make_casting(d.level);
+            std::fprintf(stderr, "[sun] %s casts: %zu classes, %zu instances, %zu left out, %zu triangles that are light or let it through, %zu ranges in %zu, %zu textures of %zu, read in %.0f ms\n", t.image, d.level.classes.size(), d.level.instances.size(),
+                         d.level.left_out.size(), light, merged.before, merged.after, merged.layers_after, merged.layers_before, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        }
+    }
+    if (!d.good || !shines) return false;
+    d.level.refresh(ram, d.tables);
+    d.begun = true;
+    moby_cast_begin();
+    return cast_frames().ready(d.level.model.get());
+}
+
+void world_cast_put(uint32_t id, uint32_t moby_list) {
+    Drawn& d = casting();
+    if (!d.begun) return;
+    d.begun = false;
+    const auto ram = memory();
+    rac::level::WorldFrame f;
+    f.model = d.level.model;
+    f.view = rac::level::read_view(ram, d.tables, d.level);
+    distances(f.view);
+    rac::level::CastFrame cast{id, d.level.classes, d.level.instances, wind_now(), {}, {}, {}};
+    moby_cast_put(ram, moby_list, f.view, cast);
+    cast_frames().put(std::move(cast), std::move(f), d.level);
+}
+
+void world_draw_set(bool on) { g_player.store(on, std::memory_order_relaxed); }
 
 void world_begin(const game::ImageTable& t, unsigned passes) {
     Drawn& d = drawn();
     d.kinds = 0, d.begun = false, g_tie_draw = false;
     const unsigned kinds = wanted() & passes;
-    if (kinds == 0 || (passes & kTies) == 0) return;  // (the scene is drawn in the ties' place)
+    if ((passes & kTies) == 0) return;  // (the scene is drawn in the ties' place)
+    if (kinds == 0) {
+        d.caught_up = false;
+        return;
+    }
     const auto ram = memory();
     if (ram.empty()) return;
     const rac::level::GcTables tables = tables_of(t);
-    if (!d.tried || d.image != t.image || (d.good && d.level.is_other(ram, tables))) {
+    if (is_due(d, t, ram, tables)) {
         d.image = t.image, d.tables = tables, d.tried = true;
         world_frames().clear();
-        d.good = load(t, d);
+        d.good = load(t, d), d.caught_up = false;
     }
     if (d.good) d.kinds = kinds;
 }
 
 bool world_engines(unsigned kind) { return (drawn().kinds & kind) != 0; }
+
+// The GS's Z over 1 / w in the projection's block: its Z and w columns (+0xe8, +0xec), its last row's Z (+0xf8), what the programs divide
+// by w (+0x60) and what they add (+0x58); half a unit less, as they cut the fraction off. The ground's own vertices give the same
+static SceneZ z_of(uint32_t projection) {
+    const double w = f32(projection + 0xec), over = f32(projection + 0x60);
+    if (w == 0) return {};
+    return {f32(projection + 0x58) + f32(projection + 0xe8) / w * over - 0.5, f32(projection + 0xf8)};
+}
 
 uint32_t tie_draw(const game::ImageTable& t) {
     Drawn& d = drawn();
@@ -194,15 +352,17 @@ uint32_t tie_draw(const game::ImageTable& t) {
     d.frame.id = ++d.last != 0 ? d.last : ++d.last;
     d.frame.model = d.level.model;
     d.frame.view = rac::level::read_view(ram, d.tables, d.level);
-    const float s = game::lod_scale(game::lod());
-    d.frame.view.draw_distance = s;
-    d.frame.view.lod_distance = s == 0.0f ? 4.0f : std::min(s, 4.0f);  // (world_lod.cpp's kClassMax)
+    distances(d.frame.view);
     cull_world(d.level.world(), d.frame.view, d.frame.list);
     keep(d.frame.list, d.level.classes, d.kinds);
     // the GS's w of a point over its depth in the view: the w column of the ties' matrix (the camera's +0x80), which takes 1024ths
     const uint32_t m = t.g.camera + 0x80;
     const float w = std::sqrt(f32(m + 0x0c) * f32(m + 0x0c) + f32(m + 0x1c) * f32(m + 0x1c) + f32(m + 0x2c) * f32(m + 0x2c));
     d.frame.view.near_z = w > 0.0f ? 1.0f / (1024.0f * w) : 1.0f;
+#if RAC2_MATERIALS
+    materials_put(t, d.level, d.frame);
+#endif
+    scene_z_put(d.frame.id, d.z = z_of(t.g.projection));
     d.begun = g_tie_draw = true;
     return d.frame.id;
 }
@@ -247,6 +407,12 @@ void tie_draw_end() {
     if (!d.begun) return;
     d.begun = false;
     d.level.colours.update(memory());
+    // The game lights a tie once and keeps its colours: chosen in the middle of a level, those already lit never pass tie_lit_note
+    if (!d.caught_up) {
+        const uint32_t lit = d.level.read_lit(memory(), d.tables);
+        d.caught_up = true;
+        std::fprintf(stderr, "[native-world] vsync %llu: %u ties the game had lit already\n", static_cast<unsigned long long>(rc::kernel_vsyncs()), lit);
+    }
     static uint64_t frames = 0;
     const bool tell = frames++ % 600 == 0;
     if (tell) tell_unlit(d);
@@ -254,8 +420,8 @@ void tie_draw_end() {
     if (tell) {
         std::array<uint32_t, 3> n{};
         for (const rac::scene::Group& g : d.frame.list.groups) n[static_cast<size_t>(d.level.classes[g.cls].kind)] += g.count;
-        std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded\n",
-                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size());
+        std::fprintf(stderr, "[native-world] vsync %llu: the engine draws %u ties, %u shrubs, %u chunks; %zu never lit left out; %zu ties of the level moved since it was loaded; Z = %.1f + %.6g q\n",
+                     static_cast<unsigned long long>(rc::kernel_vsyncs()), n[0], n[1], n[2], left, d.level.all_moved().size(), d.z.at_far, d.z.per_q);
     }
     wind_put(d.frame.id);
     world_frames().put(std::move(d.frame), d.level);

@@ -5,13 +5,17 @@
 //
 // The movies are skipped (as by START), so that the tests' pad scripts keep their timing; RAC2_MOVIES=1 plays them.
 #include "host/game.h"
+#include "game/hero/weapon_step.h"
 #include "host/controls_menu.h"
 #include "host/exit_menu.h"
 #include "host/graphics_menu.h"
+#include "native/world_adapter.h"
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_font.h>
 #include <runtime/recomp/rc_icons.h>
 #include "host/progress.h"
+#include "game/hero/fireboots.h"
+#include "game/hero/laser_mines.h"
 #ifdef RAC2_DEVTOOLS
 #include "_devtools/dev_game.h"
 #endif
@@ -27,6 +31,7 @@
 #include <runtime/mrp/tfrag_mrp.h>
 #include <runtime/mrp/moby_mrp.h>
 #endif
+#include <rac/crash/crash.h>
 #include <rac/ps2/movie_hw.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/recomp/rc_kernel.h>
@@ -48,6 +53,11 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    rac::crash::Options crash;  // (a crash: the report alone, engine docs/crash-reports.md)
+    crash.title = "rac2-boot";
+    crash.version = "(test program)";
+    crash.message = false;
+    if (rac::crash::start(crash)) return 0;
     if (const char* r = std::getenv("RAC2_VU1_REPLAY")) return rac2::vu1::replay(r);  // (testing)
     if (const char* r = std::getenv("RAC2_VU0_REPLAY")) return rac2::vu0::replay_releases(r);  // (testing)
     if (argc < 2) {
@@ -58,12 +68,16 @@ int main(int argc, char** argv) {
     if (const char* a = std::getenv("RAC2_ASPECT")) rac2::rc::set_view_aspect(static_cast<float>(std::atof(a)));  // (the window's setting)
     if (const char* v = std::getenv("RAC2_VENDOR_BUY_ALL")) rac2::rc::set_vendor_buy_all(v[0] == '1');
     if (const char* v = std::getenv("RAC2_QUICK_RINGS")) rac2::rc::set_quick_rings(v[0] == '3');
+    if (const char* v = std::getenv("RAC2_QUICK_TAP")) rac2::game::quick_tap_set(std::atoi(v));  // (2, 3)
+    if (const char* v = std::getenv("RAC2_FIREBOOTS")) rac2::game::fireboots_set(v[0] == '1');
+    if (const char* v = std::getenv("RAC2_LASER_MINES")) rac2::game::laser_mines_set(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FAST_FADES")) rac2::rc::set_fast_fades(v[0] == '1');
     if (const char* v = std::getenv("RAC2_SKIP_CUTSCENES")) rac2::rc::set_skip_scenes(v[0] == '1');
+    if (const char* v = std::getenv("RAC2_SKIP_INTRO")) rac2::rc::set_skip_intro(v[0] == '1');
     if (const char* v = std::getenv("RAC2_FOV")) rac2::rc::set_view_fov(static_cast<float>(std::atof(v)) / 100.0f);  // (percent)
-    if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width)
+    if (const char* h = std::getenv("RAC2_HUD")) {  // (the window's HUD setting: 0 4:3, 1 16:9, 2 21:9, 3 the picture's width, 4 32:9)
         const int i = std::atoi(h);
-        rac2::rc::set_hud_aspect(i == 1 ? 16.0f / 9.0f : i == 2 ? 64.0f / 27.0f : i == 3 ? 1.0e6f : 0.0f);
+        rac2::rc::set_hud_aspect(i == 1 ? 16.0f / 9.0f : i == 2 ? 64.0f / 27.0f : i == 3 ? 1.0e6f : i == 4 ? 32.0f / 9.0f : 0.0f);
     }
     int frames = 60;
     for (int i = 2; i < argc; ++i) {
@@ -79,14 +93,16 @@ int main(int argc, char** argv) {
     std::string error;
 #if RAC2_HAVE_GPU_GS
     // RAC2_GPU_GS=1: the GS drawn by the GPU (as in the window), without one, on the window's API (Metal on macOS, else
-    // Vulkan); =metal / =vulkan: on that one (if the build has it)
+    // Vulkan); =metal / =vulkan / =d3d12: on that one (if the build has it)
     std::unique_ptr<rac2::render::GsRenderer> gpu_gs;
     const char* gpu_e = std::getenv("RAC2_GPU_GS");
     const bool gpu_metal = gpu_e != nullptr && std::strcmp(gpu_e, "metal") == 0;
     const bool gpu_vulkan = gpu_e != nullptr && std::strcmp(gpu_e, "vulkan") == 0;
-    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal || gpu_vulkan)) {
+    const bool gpu_d3d12 = gpu_e != nullptr && std::strcmp(gpu_e, "d3d12") == 0;
+    if (gpu_e != nullptr && (std::atoi(gpu_e) != 0 || gpu_metal || gpu_vulkan || gpu_d3d12)) {
         const rac2::render::Api api = gpu_metal    ? rac2::render::Api::Metal
                                       : gpu_vulkan ? rac2::render::Api::Vulkan
+                                      : gpu_d3d12  ? rac2::render::Api::D3D12
                                                    : rac2::render::default_api();
         gpu_gs = rac2::render::create_headless_gs(api, error);
         if (gpu_gs == nullptr) {
@@ -104,7 +120,7 @@ int main(int argc, char** argv) {
 #endif
     // (testing) RAC2_GRAPHICS_PAGE=1: Options > Graphics in the pause menu, on settings of this run's own (not saved)
     rac2::host::Settings graphics_settings;
-    if (const char* h = std::getenv("RAC2_HUD")) graphics_settings.hud = std::clamp(std::atoi(h), 0, 3);
+    if (const char* h = std::getenv("RAC2_HUD")) graphics_settings.hud = rac2::host::Settings::hud_number(std::atoi(h));
     if (const char* h = std::getenv("RAC2_HD_MENUS")) graphics_settings.hd_menus = std::atoi(h) != 0;
     rac2::rc::MenuPicture menu_picture;
     int menu_w = 1280, menu_h = 720;
@@ -119,6 +135,9 @@ int main(int argc, char** argv) {
     const int menu_every = std::getenv("RAC2_DUMP_EVERY") ? std::max(1, std::atoi(std::getenv("RAC2_DUMP_EVERY"))) : 60;
     rac2::host::GraphicsMenu graphics_menu(graphics_settings);
     rac2::host::ExitMenu exit_menu;
+    const auto enabled = [](const char* key) { const char* e = std::getenv(key); return e && std::atoi(e) != 0; };
+    const bool enhanced = enabled("RAC2_GRAPHICS_ENHANCED");
+    rac2::native::materials_set(enhanced && enabled("RAC2_SURFACE_DETAIL"), enhanced && enabled("RAC2_PLACED_LIGHTS"));
     const bool graphics_page = std::getenv("RAC2_GRAPHICS_PAGE") != nullptr;
     // (and Options > PC Controls: its file RAC2_CONTROLS_FILE, else the player's; no devices: a rebinding times out)
     std::unique_ptr<rac2::host::ControlsMenu> controls_menu;
@@ -251,7 +270,7 @@ int main(int argc, char** argv) {
         bool running = true;
         rac2::host::game_vsync(picture, pw, ph, running);
         if (menu_dir && menu_w > 0 && menu_w <= 16384 && menu_h > 0 && menu_h <= 8192) {
-            const auto* rgba = menu_picture.get(menu_w, menu_h);
+            const auto* rgba = menu_picture.get(menu_w, menu_h, float(menu_w) / menu_h);
             if (rgba && f+1 >= menu_from && (f+1) % menu_every == 0) {
                 const auto file = std::string(menu_dir) + "/menu_" + std::to_string(f+1) + ".ppm";
                 if (auto* fp = std::fopen(file.c_str(), "wb")) {
@@ -283,6 +302,9 @@ int main(int argc, char** argv) {
                          graphics_settings.vsync, graphics_settings.fps_cap, rac2::language_code(graphics_settings.text_language_value()),
                          rac2::language_code(graphics_settings.voice_language_value()));
             rac2::languages_set(graphics_settings.text_language_value(), graphics_settings.voice_language_value());
+            rac2::native::world_draw_set(graphics_settings.world_renderer != 0);
+            const bool on = graphics_settings.materials_available(0);
+            rac2::native::materials_set(on && graphics_settings.surface_detail, on && graphics_settings.placed_lights);
         }
         if (exit_menu.chosen()) {
             std::fprintf(stderr, "rac2-boot: vsync %d: Exit to Desktop chosen\n", f + 1);

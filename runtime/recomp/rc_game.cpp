@@ -1,6 +1,7 @@
 // The replaced game functions: see rc_game.h.
 #include <runtime/kernel/languages.h>
 #include <runtime/recomp/rc_game.h>
+#include <runtime/recomp/rc_intro.h>
 #include <runtime/recomp/rc_menu_screen.h>
 #include <runtime/recomp/rc_runtime.h>
 #include <runtime/recomp/rc_ops.h>
@@ -179,6 +180,9 @@ void wait_vsync() {
     while (kernel_vsyncs() == v) kernel_spin_wait();
 }
 
+IntroMovies g_intro;  // (the game's thread)
+std::atomic<bool> g_skip_intro{false};
+
 void play_movie(Ctx& c, const MoviePlayer& player) {
     const uint32_t lba = static_cast<uint32_t>(c.gpr[4].lo), bytes = static_cast<uint32_t>(c.gpr[5].lo);
     const int track = static_cast<int>(c.gpr[8].lo);
@@ -186,8 +190,9 @@ void play_movie(Ctx& c, const MoviePlayer& player) {
     uint32_t s_lba = 0, s_bytes = 0;  // (the voices' language: another disc's sound, languages.h)
     int s_track = 0;
     if (!movie_voice(lba, s_lba, s_bytes, s_track)) s_bytes = 0;
-    if (off || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track, s_lba, s_bytes, s_track)) {
-        std::fprintf(stderr, "[game] movie at sector %#x (%u bytes) skipped\n", lba, bytes);
+    const bool intro = g_skip_intro.load(std::memory_order_relaxed) && g_intro.own(player.image);
+    if (off || intro || !movie_hw_enabled() || kernel_current_thread() == 0 || !movie_hw_open(lba, bytes, track, s_lba, s_bytes, s_track)) {
+        std::fprintf(stderr, "[game] movie at sector %#x (%u bytes) skipped%s\n", lba, bytes, intro ? " (Intro Movies)" : "");
         c.set32(2, 1);
         return;
     }
@@ -683,6 +688,9 @@ void skip_scenes_in(Ctx& c) {
     if (g_skip_scenes.load(std::memory_order_relaxed)) c.set32(2, static_cast<int32_t>(0xffff0000u));
 }
 
+void set_skip_intro(bool skip) { g_skip_intro.store(skip, std::memory_order_relaxed); }
+void intro_vsync() { g_intro.vsync(overlay_name(), pad_seen(0).buttons); }
+
 void set_fast_fades(bool fast) { g_fast_fades.store(fast, std::memory_order_relaxed); }
 // the fade's count of frames, in v0
 void fade_in(Ctx& c) {
@@ -845,7 +853,7 @@ namespace {
 uint32_t hud_scan(uint32_t a, mrp::MarkCache::Entry& e) {
     e.gen = g_hud_gen;
     e.check = 0;
-    e.lo = 0, e.hi = 0x02000000u;
+    e.lo = 0, e.hi = 0x04000000u;  // (the 64 MB: the EE's 32 and the host's lists above them)
     uint32_t mark = 0;
     for (const HudNote& n : g_hud_notes) {
         mrp::mark_bounds(a, n.first, n.end, e.lo, e.hi);

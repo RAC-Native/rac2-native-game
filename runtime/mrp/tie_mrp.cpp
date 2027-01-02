@@ -1,10 +1,14 @@
 #include <runtime/mrp/tie_mrp.h>
 
 #include <runtime/gs/gs_emu.h>
+#include <runtime/mem_stats.h>
+#include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/world_assets.h>
 
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
+#include <cstdio>
 
 #include <cstdlib>
 #include <cstring>
@@ -20,9 +24,37 @@ namespace rac2::mrp {
 namespace {
 
 std::mutex g_mu;
-std::unordered_map<uint64_t, std::vector<std::unique_ptr<TieTemplate>>> g_templates;
+// (never destroyed: what holds a template gives its pin back at the exit)
+auto& g_templates = *new std::unordered_map<uint64_t, std::vector<TieOwner>>;
 std::unordered_map<uint64_t, std::vector<const TieTemplate*>> g_geos;  // (the first template of each geometry, by geo_hash)
 uint32_t g_ids = 0;
+
+// ---- how long they are kept (template_life.h) ----
+std::vector<TieTemplate*> g_ring;  // (under g_mu) those that may be let go, looked at a few a frame, in turn
+size_t g_hand = 0;                 // (under g_mu)
+std::atomic<uint32_t> g_clock{0};  // (the frames with a record drawn, in kUnit's)
+std::atomic<bool> g_drew{false};   // (a record came since the last frame)
+struct Counts {
+    std::atomic<uint64_t> made{0}, retired{0}, restored{0}, freed{0}, held_bytes{0}, freed_bytes{0}, geometries{0}, geometry_bytes{0};
+} g_counts;
+uint32_t tpl_keep() {
+    static const uint32_t n = [] {
+        const char* e = std::getenv("RAC2_MRP_TPL_KEEP");
+        return e != nullptr ? static_cast<uint32_t>(std::clamp(std::atol(e), 0l, 100000000l)) : 3600u;
+    }();
+    return n;
+}
+// (the clock's step: a template's stamp is written once a step, not once a frame)
+uint32_t tpl_unit() { return tpl_keep() >= 640 ? 64 : 1; }
+// a template's own bytes, not its geometry's
+uint64_t own_bytes(const TieTemplate& t) {
+    return sizeof(TieTemplate) + t.patch.size() * sizeof t.patch[0] + t.plan.ad.size() * sizeof t.plan.ad[0] +
+           t.group_tex.size() * (sizeof t.group_tex[0] + sizeof t.group_tex_found[0]);
+}
+uint64_t geometry_bytes(const TieTemplate& t) {
+    return t.verts.size() * sizeof(TieVertex) + t.skel.size() + t.slot.size() * 4 + t.plan.strips.size() * sizeof(TieStrip) + t.plan.vidx.size() * 2 +
+           t.plan.groups.size() * sizeof(TieGroup) + t.gv.size() * 2 + t.packets.size() * 4;
+}
 
 uint64_t fnv(uint64_t h, const void* p, size_t n) {
     const auto* b = static_cast<const uint8_t*>(p);
@@ -344,12 +376,171 @@ void share_geometry(TieTemplate& tm) {
     list.push_back(&tm);
 }
 
-const TieTemplate* keep(std::vector<std::unique_ptr<TieTemplate>>& list, TieTemplate&& t) {
-    list.push_back(std::make_unique<TieTemplate>(std::move(t)));
-    share_geometry(*list.back());
-    return list.back().get();
+const TieTemplate* keep(std::vector<TieOwner>& list, TieTemplate&& t) {
+    list.emplace_back(new TieTemplate(std::move(t)));
+    TieTemplate& k = *list.back();
+    share_geometry(k);
+    k.life.used.store(g_clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    if (k.geo != &k) {
+        g_ring.push_back(&k);
+    } else {
+        g_counts.geometries.fetch_add(1, std::memory_order_relaxed);
+        g_counts.geometry_bytes.fetch_add(geometry_bytes(k), std::memory_order_relaxed);
+    }
+    g_counts.made.fetch_add(1, std::memory_order_relaxed);
+    g_counts.held_bytes.fetch_add(own_bytes(k), std::memory_order_relaxed);
+    return &k;
+}
+// (under g_mu) the template of `list` with `t`'s contents, as if drawn now; null: none
+const TieTemplate* find_kept(const std::vector<TieOwner>& list, const TieTemplate& t) {
+    for (const auto& k : list)
+        if (same(*k, t)) {
+            k->life.used.store(g_clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            return k.get();
+        }
+    return nullptr;
 }
 }  // namespace
+
+// ---- how long they are kept (template_life.h) ----
+
+void (*g_tie_forget)(const TieDead& dead) = nullptr;
+void (*g_shrub_forget)(const TieDead& dead) = nullptr;
+
+void TieDelete::operator()(TieTemplate* t) const { delete t; }
+
+TiePin::TiePin(const TieTemplate* t) : t_(t) {
+    if (t_ != nullptr) t_->life.pins.fetch_add(1, std::memory_order_relaxed);
+}
+TiePin::~TiePin() {
+    if (t_ != nullptr) t_->life.pins.fetch_sub(1, std::memory_order_relaxed);
+}
+
+void KnownTemplates::learn(uint64_t key, const TieTemplate* t, uint32_t start) {
+    std::lock_guard<std::mutex> lock(m_);
+    if (t->life.retired) return;
+    if (all_.emplace(key, Known{t, start}).second) t->life.keys.push_back(key);
+}
+KnownTemplates::Known KnownTemplates::at(uint64_t key) const {
+    std::lock_guard<std::mutex> lock(m_);
+    const auto it = all_.find(key);
+    return it != all_.end() ? it->second : Known{};
+}
+size_t KnownTemplates::size() const {
+    std::lock_guard<std::mutex> lock(m_);
+    return all_.size();
+}
+size_t KnownTemplates::bytes() const {
+    std::lock_guard<std::mutex> lock(m_);
+    return 2 * mem_of_nodes(all_);  // (mine_ is the game's thread's: taken as large as all_)
+}
+KnownTemplates::Known KnownTemplates::known(uint64_t key) {
+    const auto it = mine_.find(key);
+    if (it != mine_.end()) return it->second;
+    const Known k = at(key);
+    if (k.t != nullptr) mine_.emplace(key, k);
+    return k;
+}
+
+void TemplateGrave::reap(uint64_t done) {
+    while (!q_.empty() && q_.front().made <= done) {
+        tie_free(std::move(q_.front().dead));
+        q_.pop_front();
+    }
+}
+
+TieCounts tie_counts() {
+    const auto get = [](const std::atomic<uint64_t>& a) { return a.load(std::memory_order_relaxed); };
+    TieCounts c;
+    c.freed = get(g_counts.freed);
+    c.made = get(g_counts.made);
+    c.retired = get(g_counts.retired), c.restored = get(g_counts.restored);
+    c.held = c.made - c.freed;
+    c.held_bytes = get(g_counts.held_bytes), c.freed_bytes = get(g_counts.freed_bytes);
+    c.geometries = get(g_counts.geometries), c.geometry_bytes = get(g_counts.geometry_bytes);
+    return c;
+}
+
+void tie_used(const TieTemplate& t) {
+    const uint32_t now = g_clock.load(std::memory_order_relaxed);
+    if (t.life.used.load(std::memory_order_relaxed) != now) t.life.used.store(now, std::memory_order_relaxed);
+    if (!g_drew.load(std::memory_order_relaxed)) g_drew.store(true, std::memory_order_relaxed);
+}
+
+bool tie_old(const TieTemplate& t) {
+    if (tpl_keep() == 0) return false;
+    // (signed: a stamp may be of a step this thread has not seen yet)
+    const int32_t age = static_cast<int32_t>(g_clock.load(std::memory_order_relaxed) - t.life.used.load(std::memory_order_relaxed));
+    return age > static_cast<int32_t>(tpl_keep() / tpl_unit());
+}
+
+std::unique_ptr<TieDead> tie_retire() {
+    if (!g_drew.exchange(false, std::memory_order_relaxed)) return nullptr;
+    static uint64_t frames = 0;
+    ++frames;
+    g_clock.store(static_cast<uint32_t>(frames / tpl_unit()), std::memory_order_relaxed);
+    static const uint64_t stats = [] {
+        const char* e = std::getenv("RAC2_MRP_TPL_STATS");
+        return e != nullptr ? static_cast<uint64_t>(std::max(std::atol(e), 0l)) : uint64_t{0};
+    }();
+    if (stats != 0 && frames % stats == 0) {
+        const TieCounts c = tie_counts();
+        std::fprintf(stderr, "[mrp-templates] frame %" PRIu64 ": %" PRIu64 " held (%" PRIu64 " KB), %" PRIu64 " made, %" PRIu64 " freed (%" PRIu64
+                             " KB), %" PRIu64 " on their way out, %" PRIu64 " put back; %" PRIu64 " geometries (%" PRIu64 " KB)\n",
+                     frames, c.held, c.held_bytes >> 10, c.made, c.freed, c.freed_bytes >> 10, c.retired - c.restored - c.freed, c.restored, c.geometries,
+                     c.geometry_bytes >> 10);
+    }
+    if (tpl_keep() == 0) return nullptr;
+    std::unique_lock<std::mutex> lock(g_mu, std::try_to_lock);
+    if (!lock.owns_lock()) return nullptr;  // (the VU1 stage making one: the next frame)
+    std::unique_ptr<TieDead> dead;
+    for (size_t n = std::min<size_t>(g_ring.size(), 64); n != 0 && !g_ring.empty(); --n) {
+        if (g_hand >= g_ring.size()) g_hand = 0;
+        TieTemplate* t = g_ring[g_hand];
+        if (!tie_old(*t) || t->life.pins.load(std::memory_order_relaxed) != 0) {
+            ++g_hand;
+            continue;
+        }
+        g_ring[g_hand] = g_ring.back();
+        g_ring.pop_back();
+        const auto at = g_templates.find(t->hash);
+        auto& list = at->second;
+        const auto it = std::find_if(list.begin(), list.end(), [t](const auto& x) { return x.get() == t; });
+        if (dead == nullptr) dead = std::make_unique<TieDead>();
+        dead->push_back(std::move(*it));
+        list.erase(it);
+        if (list.empty()) g_templates.erase(at);
+    }
+    if (dead != nullptr) g_counts.retired.fetch_add(dead->size(), std::memory_order_relaxed);
+    return dead;
+}
+
+void tie_vu_forget(TieDead& dead) {
+    const auto pinned = std::partition(dead.begin(), dead.end(), [](const auto& t) { return t->life.pins.load(std::memory_order_relaxed) == 0; });
+    if (pinned != dead.end()) {
+        std::lock_guard<std::mutex> lock(g_mu);
+        for (auto it = pinned; it != dead.end(); ++it) {
+            g_ring.push_back(it->get());
+            (*it)->life.used.store(g_clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            g_templates[(*it)->hash].push_back(std::move(*it));
+            g_counts.restored.fetch_add(1, std::memory_order_relaxed);
+        }
+        dead.erase(pinned, dead.end());
+    }
+    if (g_tie_forget != nullptr) g_tie_forget(dead);
+    if (g_shrub_forget != nullptr) g_shrub_forget(dead);
+}
+
+void tie_free(std::unique_ptr<TieDead> dead) {
+    if (dead == nullptr) return;
+    uint64_t bytes = 0;
+    for (const auto& t : *dead) bytes += own_bytes(*t);
+    const size_t n = dead->size();
+    dead.reset();
+    g_counts.freed.fetch_add(n, std::memory_order_relaxed);
+    g_counts.held_bytes.fetch_sub(bytes, std::memory_order_relaxed);
+    g_counts.freed_bytes.fetch_add(bytes, std::memory_order_relaxed);
+}
 
 const TieTemplate* tie_intern(TieTemplate&& t) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -364,8 +555,7 @@ const TieTemplate* tie_intern(TieTemplate&& t) {
     t.hash = h;
     std::lock_guard<std::mutex> lock(g_mu);
     auto& list = g_templates[h];
-    for (const auto& k : list)
-        if (same(*k, t)) return k.get();
+    if (const TieTemplate* k = find_kept(list, t)) return k;
     t.id = ++g_ids;
     make_plan(t);
     if (world_native_on()) {  // (the world drawn natively: the geometry the class's exported packet's)
@@ -388,8 +578,7 @@ const TieTemplate* moby_intern(TieTemplate&& t) {
     t.hash = h;
     std::lock_guard<std::mutex> lock(g_mu);
     auto& list = g_templates[h];
-    for (const auto& k : list)
-        if (same(*k, t)) return k.get();
+    if (const TieTemplate* k = find_kept(list, t)) return k;
     t.id = ++g_ids;
     make_moby_plan(t);
     return keep(list, std::move(t));
@@ -638,6 +827,91 @@ WorldZ z_of_rows(const TieRows& m) {
     z.b = r[3][2] - z.a * r[3][3];
     return z;
 }
+// A moby's clipping chunk (0x00a's: some of its vertices may lie behind the camera): tie_main.glsl clips it by the program's box, the
+// clip vector times B+650 against its w. Made here its triangles are cut by the same planes, for the same reason as the world's
+struct MobyClipVertex {
+    float c[4];    // the clip vector
+    float st[3];   // s t q, before Q
+    float rgba[4];
+    float fog;
+    float d[7];    // the distances from the planes: in front of the camera, then the box's sides (all linear in c)
+    bool twice;    // (s t q times Q twice)
+};
+struct MobyClip {
+    float num, off[4];
+    uint32_t fog_least;
+    bool fog_vertex;
+};
+void moby_clip_vertex(const TieDraw& d, const float k[4], const uint32_t* v, uint32_t rgba, float fog, MobyClipVertex& o) {
+    using namespace vun;
+    float q;
+    const uint8_t flags = static_cast<uint8_t>(v[3]);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(o.c), moby_through(d.m, d.num, flags, _mm_loadu_si128(reinterpret_cast<const __m128i*>(v)), q));
+    for (int l = 0; l < 3; ++l) o.st[l] = static_cast<float>(static_cast<int32_t>(v[4 + l])) / 4096.0f;
+    for (int l = 0; l < 4; ++l) o.rgba[l] = static_cast<float>((rgba >> (8 * l)) & 0xff);
+    o.fog = fog;
+    o.twice = (flags & kMobyQTwice) != 0;
+    const float num = f_of(d.num), aw = (num * k[3] < 0.0f ? -1.0f : 1.0f) * o.c[3] * k[3];
+    o.d[0] = o.c[3] / num - 1e-6f;
+    for (int l = 0; l < 3; ++l) {
+        o.d[1 + 2 * l] = aw - o.c[l] * k[l];
+        o.d[2 + 2 * l] = aw + o.c[l] * k[l];
+    }
+}
+bool moby_clip_inside(const MobyClipVertex& v) {
+    for (const float x : v.d)
+        if (!(x >= 0.0f)) return false;
+    return true;
+}
+// (0x00a's fog: the vertex's w plus the offset's, between the least and 255)
+float moby_clip_fog(const MobyClip& m, float w) { return std::min(std::max(w + m.off[3], vun::f_of(m.fog_least)), 255.0f); }
+void clip_moby_triangle(const MobyClipVertex* const tri[3], const MobyClip& m, float ox, float oy, std::vector<gs::Vertex>& out) {
+    constexpr int kPlanes = 7;
+    MobyClipVertex a[3 + kPlanes], b[3 + kPlanes];
+    int n = 3;
+    for (int i = 0; i < 3; ++i) a[i] = *tri[i];
+    for (int p = 0; p < kPlanes && n >= 3; ++p) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            const MobyClipVertex &u = a[i], &v = a[(i + 1) % n];
+            if (u.d[p] >= 0.0f) b[c++] = u;
+            if ((u.d[p] >= 0.0f) == (v.d[p] >= 0.0f)) continue;
+            const float t = u.d[p] / (u.d[p] - v.d[p]);
+            auto mix = [t](float x, float y) { return x + (y - x) * t; };
+            MobyClipVertex& w = b[c++];
+            for (int l = 0; l < 4; ++l) w.c[l] = mix(u.c[l], v.c[l]), w.rgba[l] = mix(u.rgba[l], v.rgba[l]);
+            for (int l = 0; l < 3; ++l) w.st[l] = mix(u.st[l], v.st[l]);
+            for (int l = 0; l < kPlanes; ++l) w.d[l] = mix(u.d[l], v.d[l]);
+            w.d[p] = 0.0f;
+            w.fog = mix(u.fog, v.fog);
+            w.twice = u.twice;
+        }
+        n = c;
+        std::copy(b, b + c, a);
+    }
+    if (n < 3) return;
+    gs::Vertex o[3 + kPlanes];
+    for (int i = 0; i < n; ++i) {
+        const MobyClipVertex& v = a[i];
+        const float q = m.num / v.c[3], sq = v.twice ? q * q : q;
+        o[i].x = (std::clamp(v.c[0] * q + m.off[0], 0.0f, kGsSide) * 16.0f - ox) / 16.0f;
+        o[i].y = (std::clamp(v.c[1] * q + m.off[1], 0.0f, kGsSide) * 16.0f - oy) / 16.0f;
+        o[i].z = static_cast<uint32_t>(std::clamp(v.c[2] * q + m.off[2], 0.0f, 16777215.0f));
+        o[i].s = v.st[0] * sq;
+        o[i].t = v.st[1] * sq;
+        o[i].q = v.st[2] * sq;
+        o[i].r = static_cast<uint8_t>(v.rgba[0] + 0.5f);
+        o[i].g = static_cast<uint8_t>(v.rgba[1] + 0.5f);
+        o[i].b = static_cast<uint8_t>(v.rgba[2] + 0.5f);
+        o[i].a = static_cast<uint8_t>(v.rgba[3] + 0.5f);
+        o[i].fog = static_cast<uint8_t>(m.fog_vertex ? moby_clip_fog(m, v.c[3]) : v.fog);
+    }
+    for (int i = 1; i + 1 < n; ++i) {
+        out.push_back(o[0]);
+        out.push_back(o[i]);
+        out.push_back(o[i + 1]);
+    }
+}
 // the triangle clipped, its fan pushed to `out`
 void clip_triangle(const ClipVertex* const tri[3], float ox, float oy, std::vector<gs::Vertex>& out) {
     ClipVertex a[3 + kClipPlanes], b[3 + kClipPlanes];
@@ -701,6 +975,17 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
     const bool native = !t.moby && !verify && world_native_on();
     thread_local std::vector<ClipVertex> cv;
     thread_local std::vector<uint8_t> in;
+    // (a moby's clipping chunk: its vertices before the divide too, and the triangles 0x00a does not draw left out, as the GPU's draw does)
+    const MobyNativeChunk* const chunk = t.moby && !verify && d.native != nullptr && d.native->clip ? d.native.get() : nullptr;
+    const bool mclip = chunk != nullptr && !chunk->inside && std::isfinite(f_of(d.num)) && f_of(d.num) != 0.0f;
+    thread_local std::vector<MobyClipVertex> mv;
+    MobyClip mc{};
+    if (chunk != nullptr) {
+        mc.num = f_of(d.num);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(mc.off), d.off);
+        mc.fog_least = chunk->fog_least;
+        mc.fog_vertex = chunk->fog_vertex;
+    }
     const float ox = static_cast<float>(xyoffset & 0xffff), oy = static_cast<float>((xyoffset >> 32) & 0xffff);
     if (t.moby && (last != d.serial || vx.size() != t.nocc * 2)) {  // (a moby chunk's: per occurrence, without ADC and with)
         last = d.serial;
@@ -708,6 +993,11 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         moby_occs(d, oc);
         vx.resize(t.nocc * 2);
         const std::vector<uint32_t>& col = tie_col(d);
+        float k[4] = {};
+        if (chunk != nullptr) {
+            for (int l = 0; l < 4; ++l) k[l] = f_of(chunk->clip_scale[l]);
+            mv.resize(t.nocc), in.resize(t.nocc);
+        }
         for (size_t i = 0; i < t.nocc; ++i) {
             gs::Vertex& o = vx[i];
             o = gs::Vertex{};
@@ -723,8 +1013,13 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
             o.y = (static_cast<float>(oc[i * 6 + 4] & 0xffff) - oy) / 16.0f;
             o.z = (oc[i * 6 + 5] >> 4) & 0xffffff;
             o.fog = static_cast<uint8_t>((d.fog >> 4) & 0xff);
+            if (chunk != nullptr) {
+                moby_clip_vertex(d, k, &d.mv[i * 8], c, o.fog, mv[i]);
+                in[i] = moby_clip_inside(mv[i]);
+                if (mc.fog_vertex) o.fog = static_cast<uint8_t>(moby_clip_fog(mc, mv[i].c[3]));
+            }
             vx[t.nocc + i] = o;
-            vx[t.nocc + i].fog = static_cast<uint8_t>((d.fog_adc >> 4) & 0xff);
+            if (chunk == nullptr || !mc.fog_vertex) vx[t.nocc + i].fog = static_cast<uint8_t>((d.fog_adc >> 4) & 0xff);
         }
     } else if (!t.moby && (last != d.serial || vx.size() != t.verts.size())) {
         last = d.serial;
@@ -777,6 +1072,13 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
     }
     const TieGroup& g = pl.groups[group];
     const bool strip = (g.prim & 7) == 4;
+    const std::vector<uint32_t>* const cull = chunk != nullptr && !chunk->cull.empty() ? &chunk->cull : nullptr;
+    uint32_t tri_at = 0;  // (the triangle's place in the plan, the cull bits' order)
+    if (cull != nullptr)
+        for (uint32_t gi = 0; gi < group; ++gi) {
+            const TieGroup& h = pl.groups[gi];
+            for (uint32_t s = h.strip_first; s < h.strip_first + h.strip_n; ++s) tri_at += (h.prim & 7) == 4 ? pl.strips[s].n - 2 : pl.strips[s].n / 3;
+        }
     for (uint32_t s = g.strip_first; s < g.strip_first + g.strip_n; ++s) {
         const TieStrip& sp = pl.strips[s];
         const uint16_t* ix = &pl.vidx[sp.first];
@@ -784,6 +1086,21 @@ void tie_triangles(const TieDraw& d, uint32_t group, uint64_t xyoffset, bool fla
         for (uint32_t k = 0; k < ntri; ++k) {
             const uint32_t i = strip ? k : 3 * k;
             const size_t at = out.size();
+            if (cull != nullptr) {
+                const uint32_t x = tri_at++;
+                if (x / 32 < cull->size() && (((*cull)[x / 32] >> (x % 32)) & 1u) != 0) continue;
+            }
+            if (mclip) {
+                const uint16_t j[3] = {static_cast<uint16_t>(ix[i] & 0x7fffu), static_cast<uint16_t>(ix[i + 1] & 0x7fffu), static_cast<uint16_t>(ix[i + 2] & 0x7fffu)};
+                if (!(in[j[0]] && in[j[1]] && in[j[2]])) {
+                    MobyClipVertex v[3] = {mv[j[0]], mv[j[1]], mv[j[2]]};
+                    if (flat)
+                        for (int l = 0; l < 2; ++l) std::copy(v[2].rgba, v[2].rgba + 4, v[l].rgba);
+                    const MobyClipVertex* const tri[3] = {&v[0], &v[1], &v[2]};
+                    clip_moby_triangle(tri, mc, ox, oy, out);
+                    continue;
+                }
+            }
             if (native && !(in[ix[i]] && in[ix[i + 1]] && in[ix[i + 2]])) {
                 ClipVertex v[3] = {cv[ix[i]], cv[ix[i + 1]], cv[ix[i + 2]]};
                 if (flat)

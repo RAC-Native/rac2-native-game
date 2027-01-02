@@ -1182,7 +1182,7 @@ L_0030ea90:;
     ;
     if (br) { goto L_0030ea70; }
 L_0030ea98:;
-    I_SW(c, 3, 28, static_cast<int32_t>(G.moby_last - t.gp));  // 0030ea98 sw v1,0x358c(gp)
+    I_SW(c, 3, 28, static_cast<int32_t>(G.moby_shadow_count - t.gp));  // 0030ea98 sw v1,0x358c(gp)
     ;  // 0030ea9c nop 
     I_SQ(c, 0, 29, 0);  // 0030eaa0 sq zero,0x0(sp)
     I_LUI(c, 1, 0x1000u);  // 0030eaa4 lui at,0x1000

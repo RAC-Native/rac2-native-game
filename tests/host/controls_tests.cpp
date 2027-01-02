@@ -11,6 +11,7 @@
 #include <cfenv>
 #include <random>
 #include <tuple>
+#include <vector>
 
 using namespace rac2::host::controls;
 
@@ -51,7 +52,36 @@ HostState keys(std::initializer_list<int> codes) {
 }
 }  // namespace
 
+// LockTap: L2's key tapped, then pressed again within kGapMs and held, gives L2 + R2; slow presses and other styles do not
+void lock_tap_checks() {
+    Bindings b = default_bindings();
+    const auto l2_key = [&]() { for (const HostInput& in : b.map[static_cast<int>(PadControl::kL2)]) if (in.kind == InputKind::kKey || in.kind == InputKind::kMouseButton) return in; return HostInput{}; }();
+    CHECK(l2_key.kind != InputKind::kNone);
+    const std::uint16_t both = control_info(PadControl::kL2).bit | control_info(PadControl::kR2).bit;
+    const auto run = [&](const std::vector<std::pair<bool, int>>& steps, rac::control::Style style) {  // (held, frames of 16 ms)
+        LockTap t;
+        PadOutput o;
+        for (const auto& [down, frames] : steps)
+            for (int f = 0; f < frames; ++f) {
+                HostState s;
+                if (l2_key.kind == InputKind::kKey) s.keys[l2_key.code] = down;
+                else s.mouse_buttons[l2_key.code] = down;
+                o = compute(b, s, false, style);
+                t.frame(b, s, 16.0, style, o);
+            }
+        return (o.held & both) == both;
+    };
+    using St = rac::control::Style;
+    CHECK(run({{true, 5}, {false, 5}, {true, 20}}, St::kThirdPerson));    // tap, gap, hold: locks on
+    CHECK(!run({{true, 5}, {false, 5}, {true, 20}, {false, 2}}, St::kThirdPerson));  // let go: no more
+    CHECK(!run({{true, 30}, {false, 5}, {true, 20}}, St::kThirdPerson));  // a long first press is no tap
+    CHECK(!run({{true, 5}, {false, 30}, {true, 20}}, St::kThirdPerson));  // too long a gap
+    CHECK(!run({{true, 40}}, St::kThirdPerson));                          // a plain hold: L2 only
+    CHECK(!run({{true, 5}, {false, 5}, {true, 20}}, St::kModern));         // not in Modern
+}
+
 int main() {
+    lock_tap_checks();
     Bindings b = default_bindings();
     CHECK(b.key_sensitivity[kStickLeft] == 1.0f && b.key_sensitivity[kStickRight] == 1.0f);
 
@@ -241,6 +271,31 @@ int main() {
         CHECK((compute(bindings_from_text(bindings_to_text(c)), notch).held & control_info(PadControl::kR2).bit) != 0);
     }
 
+    // --- a stick on the keyboard: its four directions bound together, or none of them when it is cancelled part way ---
+    {
+        int stick = 0;
+        while (remap_row(stick).count != 4) ++stick;
+        const int keys[] = {SDL_SCANCODE_Z, SDL_SCANCODE_Z, SDL_SCANCODE_SPACE, SDL_SCANCODE_X};  // (the same key twice: it changes place)
+        const HostState idle;
+        for (const int pressed : {0, 1, 3, 4}) {
+            Bindings b = default_bindings(), want = b;
+            for (int k = 0; k < 4 && pressed == 4; ++k)
+                rebind(want, remap_row(stick).controls[k], Device::kKeyboardMouse, {InputKind::kKey, keys[k], 1}, nullptr);
+            Remapper r;
+            r.begin(stick, Device::kKeyboardMouse);
+            r.frame(b, idle, 16.0);
+            for (int k = 0; k < pressed; ++k) {
+                HostState s;
+                s.keys[static_cast<size_t>(keys[k])] = true;
+                r.frame(b, s, 16.0);
+                r.frame(b, idle, 16.0);
+            }
+            if (pressed < 4) r.frame(b, idle, Remapper::kTimeoutMs + 1.0);
+            CHECK(r.take_result(nullptr) == (pressed < 4 ? Remapper::Result::kCancelled : Remapper::Result::kDone));
+            CHECK(bindings_to_text(b) == bindings_to_text(want));
+        }
+    }
+
     // --- the PC's actions: the wheel's by default, also with a file from before them, unless it had given the wheel to something ---
     {
         HostState down, up;
@@ -311,6 +366,28 @@ int main() {
         CHECK(compute(b, s, true).rx > 0.9f);
         b.mouse_direct = false;
         CHECK(!bindings_from_text(bindings_to_text(b)).mouse_direct && bindings_from_text("").mouse_direct);
+    }
+    // Aim Sensitivity: a factor of the mouse's, on the aim's angles only; kept, x1 with the keyboard and mouse's defaults
+    {
+        Bindings b = bindings_from_text("mouse_sensitivity = 2\n");
+        CHECK(b.aim_sensitivity == 1.0f);
+        HostState s;
+        s.mouse_dx = s.mouse_px = 10.0f;
+        s.mouse_dy = s.mouse_py = -4.0f;
+        const PadOutput one = compute(b, s, true);
+        CHECK(one.aim_x == one.look_x && one.aim_y == one.look_y && one.look_x != 0.0f);
+        b.aim_sensitivity = 0.5f;
+        b.invert_look_y = true;
+        const PadOutput half = compute(b, s, true), stick = compute(b, s, false);
+        CHECK(half.look_x == one.look_x && near(half.aim_x, one.look_x * 0.5f) && near(half.aim_y, -one.look_y * 0.5f));
+        CHECK(stick.aim_x == 0.0f && stick.aim_y == 0.0f && same_bytes(stick, compute(bindings_from_text("mouse_sensitivity = 2\ninvert_look_y = 1\n"), s, false)));
+        CHECK(near(bindings_from_text(bindings_to_text(b)).aim_sensitivity, 0.5f));
+        std::vector<std::string> w;
+        CHECK(bindings_from_text("aim_sensitivity = 0\n", &w).aim_sensitivity == 1.0f && w.size() == 1);
+        reset_device(b, Device::kPad);
+        CHECK(near(b.aim_sensitivity, 0.5f));
+        reset_device(b, Device::kKeyboardMouse);
+        CHECK(b.aim_sensitivity == 1.0f);
     }
     // Mouse in Menus: On unless the file says, kept, On again with the keyboard and mouse's defaults
     {

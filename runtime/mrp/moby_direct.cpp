@@ -1,5 +1,6 @@
 #include <runtime/mrp/moby_direct.h>
 
+#include <runtime/mem_stats.h>
 #include <runtime/kernel/ee_memory.h>
 #include <runtime/mrp/moby_native.h>
 #include <runtime/mrp/tie_mrp.h>
@@ -243,6 +244,7 @@ const TieTemplate* MobyDirectTemplate::variant(const uint32_t* w) const {
         if (q * 16 + 16 <= copy.skel.size()) std::memcpy(copy.skel.data() + q * 16, &w[4 * c], 8);
     }
     const TieTemplate* t = moby_intern(std::move(copy));
+    std::erase_if(variants, [](const auto& v) { return tie_old(*v.second); });
     if (variants.size() > 64) variants.clear();
     variants.emplace_back(std::move(key), t);
     return t;
@@ -292,6 +294,18 @@ void moby_direct_learn(uint64_t key, std::shared_ptr<const MobyDirectTemplate> t
     if (key == 0 || t == nullptr) return;
     std::lock_guard<std::mutex> lock(g_known_mu);
     g_known.emplace(key, std::move(t));
+}
+
+void moby_direct_mem() {
+    std::size_t bytes = mem_of_nodes(g_classes);
+    for (const auto& [k, e] : g_classes) bytes += mem_of(e.data) + mem_of(e.ad);
+    mem_stats_tell("mobys: the class packets seen, by address", g_classes.size(), bytes);
+    std::lock_guard<std::mutex> lock(g_known_mu);
+    bytes = mem_of_nodes(g_known);
+    // (its variants and mv_made are the VU1 stage's: mv_made's size is known, eight words an occurrence)
+    for (const auto& [k, t] : g_known)
+        bytes += sizeof *t + mem_of(t->vert) + mem_of(t->flags) + mem_of(t->stq) + mem_of(t->ad_seen) + mem_of(t->ad_at) + t->vert.size() * 32;
+    mem_stats_tell("mobys: the chunks' templates learnt", g_known.size(), bytes);
 }
 
 uint32_t moby_direct_chain(uint32_t tadr) {

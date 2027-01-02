@@ -32,6 +32,8 @@ bool gpu_vsync(std::vector<uint32_t>& rgba, int& w, int& h);
 // (RAC2_GS_DEPTH 2 or more, the GS threads on) `fn(arg)` called on the GS threads each time they finish a vsync (its picture
 // published) instead of by the caller after gpu_vsync: true when so (src/host/game.cpp's pacing); false: the caller's, as before.
 bool gpu_vsync_drawn_async(void (*fn)(void*), void* arg);
+// (any thread) The vsyncs whose picture the GPU renderer has published: the n-th's shows what the game sent before its n-th gpu_vsync.
+uint64_t gpu_vsyncs_published();
 // Primitives drawn since the start (testing).
 uint64_t gpu_primitives();
 
