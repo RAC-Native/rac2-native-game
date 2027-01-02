@@ -4,7 +4,29 @@ What changed in each release. Releases are source only: you build the game with 
 from your own disc (the North American `SCUS-97268`, v1.01). Issue numbers refer to this repository's issues. The
 engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
 
-## Unreleased
+## 0.3.0
+
+The levels drawn by the shared engine, sun shadows and rays, faster controls, and many fixes.
+
+**New, besides what is below**
+
+- **PCSX2 texture packs.** Add one from the launcher (the game's Settings > Textures), or put its folder or ZIP in `mods/`, and turn it on
+  in Options > Mods at the title. No pack is included ([Texture packs](docs/pcsx2-packs.md)).
+- **Fireboots** (Options > Gameplay, Off by default, #101): the boots the game was finished without. Hold the fire button while you move and they leave
+  a trail of flames; a trail that closes a circle blasts what is inside. They are switched only from Options for now.
+- **LaserMines** (Options > Gameplay, Off by default, #101): the weapon the game was finished without, in its unfinished grey textures. It sits in the
+  Recovered row of Weapons and Quick Select (HD Menus). **Its ammo cannot be bought yet**: it is full again each time you enter a level.
+- **Tap Triangle** (Options > Gameplay, Off by default): a short press of Triangle takes the item you used before, among the last two or three.
+- **Intro Movies** (Options > Gameplay): Skip goes to the title without its movies.
+- **Settings kept with each save**: the control style, Skip Cutscenes, Fades, Buy All Ammo and Quick Select Rings come back with the
+  save they were used in ([Settings](docs/settings.md#settings-kept-with-each-save)).
+- **PS2 saves in and out**: one command copies the saves of a PCSX2 memory card into the game, another takes the game's back
+  ([Setup](docs/setup.md)).
+- **Sound**: Audio Mix (Original or High Precision) and Speakers (Stereo, 5.1 or 7.1), in Options > Audio and Language.
+- **HUD at 32:9**, and **Aim Sensitivity** for the mouse in the Modern style.
+- **A new install starts in your system's language**, when the game has it.
+
+**Changed and fixed**
 
 - **The armour shop on Grelbin no longer closes the game** with Level of Detail at its most (#139). The shop draws two models more than
   it prepares; at that detail, what the last frame had left in their place was read as models. It is cleared as the shop opens.
@@ -13,7 +35,7 @@ engine's own changes are in [engine/CHANGELOG.md](engine/CHANGELOG.md).
   and a file cut short is copied to `memcard-backup`, beside the `memcard` folder, before it is made again.
 - **The levels are drawn by the shared engine** (Options > Display > World Renderer: Native, the default; Classic is the drawing of
   before). The ground, the buildings and the plants, with Vulkan and DirectX 12; less work for the computer, above all in wide
-  pictures. The characters and the machines are drawn as before (engine v0.1.33).
+  pictures. The characters and the machines are drawn as before.
 - **The controls answer sooner with V-Sync on**, most of all on a 60 Hz display (most laptops). Finished pictures waited
   in line to be shown, and the pad was read before that wait instead of after it. On a 60 Hz Windows laptop: from 133 ms to 50. ([Pacing](docs/pacing.md#from-the-pad-to-the-screen))
 - **V-Sync turned off and on again** follows the display's refresh again within seconds. The game could stay on its own clock,
