@@ -64,6 +64,7 @@ static bool put_stream(SDL_AudioStream*, const void* data, int bytes) {
 
 #define SDL_WasInit(flags) (flags)
 #define SDL_GetAudioDeviceFormat(...) false
+#define SDL_GetAudioPlaybackDevices(n) (*(n) = available, nullptr)
 #define SDL_OpenAudioDeviceStream open_stream
 #define SDL_PutAudioStreamData put_stream
 #define SDL_ResumeAudioStreamDevice(...) ((void)0)
@@ -90,6 +91,9 @@ int main() {
         wait_for(queued, 0);
         audio.set(6, true);
         check(opens == 1 && played == 0);
+        audio.playback_added();  // (a device gone again before the retry: nothing opened)
+        audio.set(6, true);
+        check(opens == 1 && workers == 1);
         available = true;
         audio.playback_added();
         audio.set(6, true);

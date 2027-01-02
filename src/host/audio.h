@@ -37,7 +37,13 @@ public:
     // Also cover backends that start without an audio subsystem or miss the event.
     void set(int channels, bool hp) {
         if (!playing_) return;
-        if (channels == asked_ && hp == hp_ && (stream_ || SDL_GetTicks() < retry_at_)) return;
+        if (channels == asked_ && hp == hp_) {
+            if (stream_ || SDL_GetTicks() < retry_at_) return;
+            if (!device_there()) {  // (still none: the sound's thread is not stopped for it)
+                retry_at_ = SDL_GetTicks() + 2000;
+                return;
+            }
+        }
         stop();
         const bool silent = !stream_;
         if (stream_) SDL_DestroyAudioStream(stream_);
@@ -63,6 +69,12 @@ public:
     }
 
 private:
+    static bool device_there() {
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
+        int n = 0;
+        SDL_free(SDL_GetAudioPlaybackDevices(&n));
+        return n > 0;
+    }
     // SDL's orders for 6 and 8 channels are the engine's (WAVE's: FL FR FC LFE, then the surrounds; BL BR SL SR). A device with
     // fewer channels gets the game's stereo, not SDL's mix down of the speakers.
     bool device_open(int channels, bool hp) {
